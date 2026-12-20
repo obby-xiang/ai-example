@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -159,7 +160,8 @@ class PublishSemanticsTest {
                 .as("整批回滚：已发布行数不变").hasSize(publishedBefore);
         assertThat(published("XN", "XN|100").getDataJson()).isEqualTo(firstRowBefore);
         assertThat(find("XN", "XN|700")).isEmpty();
-        assertThat(stagingRowRepository.findByTaskIdAndDefCode(task.getId(), DEF))
+        assertThat(stagingRowRepository.findByTaskIdAndDefCodeOrderByIdAsc(
+                        task.getId(), DEF, PageRequest.of(0, 20)).getContent())
                 .as("回滚后暂存行仍为 STAGED（PUBLISHED 写入未提交）")
                 .allMatch(sr -> "STAGED".equals(sr.getStatus()));
     }
@@ -179,7 +181,7 @@ class PublishSemanticsTest {
                 mock(ConfigDataRowRepository.class), staging, taskItems, mock(TaskRepository.class), issues,
                 mock(AppProperties.class), mock(JobCancellationRegistry.class),
                 taskService, mock(ConfigDataService.class), transactionTemplate, progress, terminalWriter,
-                mock(JobHeartbeatRegistry.class));
+                mock(JobHeartbeatRegistry.class), mock(com.example.configmgr.common.ManagedEntityReleaser.class));
         TaskItem item = new TaskItem();
         item.setTaskId(41L);
         item.setDefCode(DEF);

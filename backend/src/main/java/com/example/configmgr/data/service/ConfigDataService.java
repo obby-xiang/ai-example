@@ -3,11 +3,12 @@ package com.example.configmgr.data.service;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.common.BlankText;
 import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.ManagedEntityReleaser;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.entity.ConfigDataRow;
-import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
+import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.ConfigRowIdentity;
@@ -29,25 +30,26 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
+import java.util.function.Consumer;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class ConfigDataService {
 
+    private static final int REPLACE_PAGE_SIZE = 200;
+
     @PersistenceContext
     private EntityManager entityManager;
 
     private final ConfigDataRowRepository dataRowRepository;
     private final DefinitionService definitionService;
+    private final ConfigStagingRowRepository stagingRowRepository;
+    private final ManagedEntityReleaser entityReleaser;
 
     /**
      * 带查询条件的分页列表。
@@ -212,36 +214,60 @@ public class ConfigDataService {
      *
      * <p>
      * 并发保护（无静默覆盖）：未出现在导入数据、但在本次导入之后被其他操作修改过的行
-     * <b>不删除</b>，作为冲突候选返回给调用方落 issue —— 否则并发发布同范围时，
+     * <b>不删除</b>，逐页立即交给调用方落 issue —— 否则并发发布同范围时，
      * 后发者会静默删掉先发者刚写入的行（该行不在后发者的导入数据里，行级快照比对覆盖不到）。
      *
-     * @param staged     本次导入涉及的暂存行（其 scopeKey 集合 = 覆盖范围，rowKey 集合 = 保留键）
-     * @param importedAt 本次导入时刻（暂存行创建时间的最早值）；null 表示不做并发保护
-     * @return 被并发保护而未删除的已发布行
+     * @param taskId                本轮暂存所属任务（暂存行即覆盖范围与保留键的唯一事实源）
+     * @param importedAt            预检暂存时间（本轮暂存行创建时间的最早值）；范围删除的并发保护起点随之前移；
+     *                              null 表示不做并发保护
+     * @param protectedRowConsumer  每页发现并发保护行时即时消费，不跨分页累积 List
+     * @return 被并发保护而未删除的行数
      */
     @Transactional
-    public List<ConfigDataRow> deleteRowsOutOfRange(String defCode, String scopeType,
-                                                    List<ConfigStagingRow> staged,
-                                                    LocalDateTime importedAt) {
-        Map<String, Set<String>> keptKeysByScope = new HashMap<>();
-        for (ConfigStagingRow sr : staged) {
-            keptKeysByScope.computeIfAbsent(sr.getScopeKey(), k -> new HashSet<>()).add(sr.getRowKey());
+    public int deleteRowsOutOfRange(String defCode, String scopeType, Long taskId, LocalDateTime importedAt,
+                                    Consumer<ConfigDataRow> protectedRowConsumer) {
+        if (taskId == null) {
+            return 0;
         }
-
-        List<ConfigDataRow> protectedRows = new ArrayList<>();
-        for (Map.Entry<String, Set<String>> entry : keptKeysByScope.entrySet()) {
-            for (ConfigDataRow row : dataRowRepository.findRowsInScope(defCode, scopeType, entry.getKey())) {
-                if (entry.getValue().contains(row.getRowKey())) {
-                    continue; // 出现在导入数据中：交给 upsert 更新，行 id 保留
-                }
-                if (importedAt != null && row.getUpdatedAt() != null
-                        && !row.getUpdatedAt().isBefore(importedAt)) {
-                    protectedRows.add(row);
-                    continue;
-                }
-                dataRowRepository.delete(row);
+        int conflicts = 0;
+        int scopePage = 0;
+        while (true) {
+            Page<String> scopes = stagingRowRepository.findDistinctScopeKeysPaged(taskId, defCode,
+                    PageRequest.of(scopePage++, REPLACE_PAGE_SIZE));
+            if (scopes.isEmpty()) {
+                break;
+            }
+            for (String scopeKey : scopes.getContent()) {
+                conflicts += consumeProtectedRows(defCode, scopeType, scopeKey, taskId, importedAt,
+                        protectedRowConsumer);
+                dataRowRepository.deleteRangeExcludingStaged(defCode, scopeType, scopeKey, taskId, importedAt);
+            }
+            if (scopes.getContent().size() < REPLACE_PAGE_SIZE) {
+                break;
             }
         }
-        return CollectionUtils.isEmpty(protectedRows) ? List.of() : protectedRows;
+        return conflicts;
+    }
+
+    private int consumeProtectedRows(String defCode, String scopeType, String scopeKey, Long taskId,
+                                     LocalDateTime importedAt, Consumer<ConfigDataRow> protectedRowConsumer) {
+        if (importedAt == null) {
+            return 0;
+        }
+        int conflicts = 0;
+        long afterId = 0L;
+        while (true) {
+            List<ConfigDataRow> page = dataRowRepository.findProtectedRowsAfterId(defCode, scopeType, scopeKey,
+                    taskId, importedAt, afterId, PageRequest.of(0, REPLACE_PAGE_SIZE));
+            if (CollectionUtils.isEmpty(page)) {
+                return conflicts;
+            }
+            for (ConfigDataRow row : page) {
+                protectedRowConsumer.accept(row);
+                conflicts++;
+            }
+            afterId = page.getLast().getId();
+            entityReleaser.detachAll(page);
+        }
     }
 }

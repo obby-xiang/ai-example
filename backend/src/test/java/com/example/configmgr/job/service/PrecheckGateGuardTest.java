@@ -1,10 +1,13 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.excel.ExcelWriter;
+import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.file.StoredFile;
 import com.example.configmgr.job.entity.Job;
@@ -140,7 +143,7 @@ class PrecheckGateGuardTest {
         String uploadPath = writeUpload(taskId, SYS_PARAM);
         Job failed = precheckJob(taskId, Job.JobStatus.FAILED, 5);              // 更早：失败
         Job passed = precheckJob(taskId, Job.JobStatus.COMPLETED, 0,           // 最近：通过
-                fingerprintJson(SYS_PARAM, "UPLOAD", uploadPath));
+                fingerprintJson(taskId, SYS_PARAM, "UPLOAD", uploadPath));
 
         assertThat(failed.getErrorCount()).isEqualTo(5);
         assertThat(passed.getErrorCount()).isZero();
@@ -173,9 +176,18 @@ class PrecheckGateGuardTest {
     @Test
     void exportIsNotGatedByPrecheck() throws Exception {
         long taskId = taskService.create(Task.TaskType.EXPORT, "S5F-守卫-导出不受限").getId();
+        ensureSysParamDefinition();
+        taskService.selectDefs(taskId, List.of(SYS_PARAM));
+        List<ExportJobInput.Item> items = List.of(new ExportJobInput.Item(SYS_PARAM, Map.of()));
+        ExportJobInput input = new ExportJobInput(taskId, items, 0L,
+                ToolPreflightService.exportFingerprint(taskId, items));
 
         mockMvc.perform(post("/api/tasks/{id}/jobs", taskId)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"jobType\":\"EXPORT\"}"))
+                        .header("X-Tenant-Id", "1")
+                        .header("X-User-Id", "101")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                Map.of("jobType", "EXPORT", "input", input))))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.jobType").value("EXPORT"));
     }
@@ -230,6 +242,7 @@ class PrecheckGateGuardTest {
      * {@code task_files(UPLOAD)}（与 {@code ImportFlowJobTest#upload} 同一手法）。
      */
     private String writeUpload(long taskId, String defCode) throws Exception {
+        ensureSysParamDefinition();
         ConfigDefinition def = definitionService.findByCode(defCode);
         StoredFile stored = fileStorage.allocate(".xlsx");
         excelWriter.write(def, List.of(row("paramKey", "s5f.key.1", "paramValue", "v1",
@@ -246,11 +259,48 @@ class PrecheckGateGuardTest {
         return stored.key();
     }
 
-    /** 与上传件一致的<b>真实</b>指纹摘要（走生产侧的流式 digest，不手抄 sha256）。 */
-    private String fingerprintJson(String defCode, String fileType, String storagePath) throws Exception {
+    private void ensureSysParamDefinition() {
+        try {
+            definitionService.findByCode(SYS_PARAM);
+            return;
+        } catch (com.example.configmgr.common.ResourceNotFoundException ignored) {
+            // definition not seeded in this baseline; create the test fixture below
+        }
+        ConfigDefinition definition = new ConfigDefinition();
+        definition.setCode(SYS_PARAM);
+        definition.setName("系统参数");
+        definition.setLevel(ConfigDefinition.ConfigLevel.GLOBAL);
+        ConfigField key = new ConfigField();
+        key.setCode("paramKey");
+        key.setLabel("参数键");
+        key.setFieldType(ConfigField.FieldType.STRING);
+        key.setRequired(true);
+        key.setKey(true);
+        ConfigField value = new ConfigField();
+        value.setCode("paramValue");
+        value.setLabel("参数值");
+        value.setFieldType(ConfigField.FieldType.STRING);
+        ConfigField type = new ConfigField();
+        type.setCode("paramType");
+        type.setLabel("参数类型");
+        type.setFieldType(ConfigField.FieldType.STRING);
+        ConfigField editable = new ConfigField();
+        editable.setCode("editable");
+        editable.setLabel("可编辑");
+        editable.setFieldType(ConfigField.FieldType.STRING);
+        definition.setFields(List.of(key, value, type, editable));
+        definitionService.save(definition);
+    }
+
+    /** 与上传件一致的<b>真实</b>指纹摘要（走生产侧的流式 digest，不手抄 sha256/version/storageKey）。 */
+    private String fingerprintJson(long taskId, String defCode, String fileType, String storagePath) throws Exception {
         var digest = fileStorage.digest(storagePath);
+        TaskFile file = taskFileRepository
+                .findByTaskIdAndDefCodeAndFileType(taskId, defCode, fileType).orElseThrow();
         return objectMapper.writeValueAsString(Map.of(defCode,
-                Map.of(fileType, Map.of("sha256", digest.sha256(), "size", digest.size()))));
+                Map.of(fileType, Map.of("sha256", digest.sha256(), "size", digest.size(),
+                        "version", file.getVersion(), "storageKey", file.getStoragePath(),
+                        "stagingRowCount", 0))));
     }
 
     private Map<String, Object> row(String... kv) {

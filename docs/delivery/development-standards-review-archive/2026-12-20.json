@@ -1,0 +1,955 @@
+{
+  "version": 1,
+  "date": "2026-12-20",
+  "reviews": [
+    {
+      "fingerprint": "sha256:1713279566c6903a2dac1ad2a789a8fd338a299feb3c9bb9adc6657e96ae95bb",
+      "status": "reviewed",
+      "reason": "V4 批次 Task D 顶部测试身份切换提交门禁（执行者 agent-1731 / DeepSeek/deepseek-flash）：严格使用 git apply --cached 精确应用冻结产物 task-d/DIFF.patch（sha256 eef98b682a9fb3c08f135893fccfa7c32aef1ccc925131b5f2616f801e691214；80926 字节；20 个 diff --git 文件条目 / 89 个 hunk；git apply --cached --check 与 git apply --cached 均 EXIT 0），DIFF.stat sha256 32357c1e8f8593903789dae19a2e9a9584543d3c7f7128d5429e4429047dc075，00-whitelist.txt sha256 a011c7fa783d36bd075cd51fad4787aa506f46310d6767e1d058fb24abf4e8e3；暂存 20 个白名单文件（15 生产 + 5 直接测试），DIFF.patch 与暂存 frontend diff 的 git patch-id --stable 均为 bbd4b71985f542ba31b5fd6f80fe15821e680423（无 foreign hunk），git diff --cached --check EXIT 0。上一日期 2026-12-19 的 27 条 review 已原样归档为 docs/delivery/development-standards-review-archive/2026-12-19.json 并追加 archiveIndex（count=27），历史 32 个归档未改；本批新记录 reviewedAt 为 2026-12-20，v4 covered 为 15 个生产文件 + 新归档 JSON，5 个 frontend/tests 测试按 v4 排除、ledger 自身排除；新指纹由最终暂存计算且未在父逻辑历史或历史归档中出现。实现依据 IMPLEMENTATION-PLAN-V2 Task D 与覆盖 URL 前缀口径的 IMPLEMENTATION-PLAN-V4-IDENTITY-ADDENDUM：withTestIdentity 显式 opt-in、ai store /tasks 与 ai 身份隔离、显式同名头优先、reviewApi 统一 opt-in、顶部持久化与空白非法拒绝不覆盖；未修改 AI 代码、后端或依赖，无登录/鉴权/路由守卫。独立审查证据：DEEPSEEK-REVIEW-2（agent-1738 / DeepSeek/deepseek-flash）APPROVED（SPEC_PASS/QUALITY_PASS PASS，Critical/Important 0，Minor 2 非阻断集成边界）；K31-REVIEW（agent-2009 / kimi-code/k3.1-pro）APPROVED（Critical/Important 0，Minor 2 非阻断）；功能逻辑变化清单见 task-d/IMPLEMENTATION.md、FIX-ROUND-1.md。证据：logs/10-red-fix-round1.log 旧前缀实现 3 failed/1 passed 先红；logs/02-green-new-test.log 15/15；logs/11-affected-direct-fix-round1.log 9 文件 54/54；logs/03 与 04 的 20 个既有失败 ID 完全一致，logs/07 与 08 的 22 个既有失败 ID 完全一致；logs/05-typecheck.log exit 0、logs/06-eslint.log exit 0、logs/09-build.log exit 0。提交后回归写入 task-d/COMMIT.md、REGRESSION.md、commit-logs 与 regression-logs，未执行前不写成已通过；全量前端测试、后端、真实服务/模型/Redis/E2E 与 CI 为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T01:06:22+08:00",
+      "reviewer": "agent-1731 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-1738 DEEPSEEK-REVIEW-2 APPROVED；独立 K3.1 Pro 终审 agent-2009 K31-REVIEW APPROVED，Critical/Important 0，Minor 2 非阻断集成边界）",
+      "specChanges": [
+        {
+          "change": "新增顶部测试身份模块：readTestIdentity 默认 tenant=1/user=101，writeTestIdentity 持久化 localStorage 并对空白/非正整数拒绝且不覆盖，提供 withTestIdentity(config) 仅标记 useTestIdentity=true 的显式 opt-in 配置。",
+          "reason": "V2 Task D 与 V4 裁决要求顶部测试身份默认值、持久化、空白输入拒绝提示，并改为业务调用点显式 opt-in 而非 URL 前缀全局注入。",
+          "impact": "仅影响显式 opt-in 的业务请求；未标记请求（含 AI store 的 /tasks 调用与 /api/ai/**）保持原 AI 页签身份逻辑，测试身份与 AI 页签身份各自独立存储。"
+        },
+        {
+          "change": "api/http.ts 请求拦截器仅在 config.useTestIdentity===true 时补 X-Tenant-Id/X-User-Id；显式同名头大小写不敏感优先；业务 API 增加可选 config 透传；ImportWizard/TaskCenter/Definitions/DataBrowser 业务调用点与 api/review.ts 四个复核接口统一显式启用测试身份。",
+          "reason": "V4 裁决要求业务调用点显式 opt-in、显式头优先且 review API 统一启用，同时保证未标记的 /tasks（AI store）与 /api/ai/** 行为完全不变。",
+          "impact": "业务任务/作业/定义/数据/复核请求按顶部测试身份认证；AI 对话与 ExportWizard/export 共享组件维持既有身份与轮询逻辑不变；无新增登录、鉴权或路由守卫。"
+        },
+        {
+          "change": "App.vue 顶部右侧新增测试身份 tenantId/userId 输入、切换按钮与 role=alert 错误提示；成功切换回填规范化值并清错，失败只提示不写存储。",
+          "reason": "V2 Task D 要求提供顶部测试身份切换入口，作为测试辅助而非登录/鉴权系统。",
+          "impact": "仅影响顶部测试辅助交互与 localStorage test-identity；页面导航、AI 面板与业务流程不变。"
+        },
+        {
+          "change": "job-watch 增加可选 requestConfig、publish-mode resolvePublishMode 增加可选 config，task store 方法增加可选 config 并在 pending/watch 时保留业务标记，ImportWizardView 业务调用链统一传入 withTestIdentity()。",
+          "reason": "让 ImportWizard 的任务/作业/定义/文件/轮询业务请求使用顶部测试身份，同时 AI workspace/frontend-tools 与 ExportWizard 未传标记的调用保持原逻辑。",
+          "impact": "仅业务显式传 config 的调用透传 useTestIdentity；直接 watchJob/getJob 调用与无 config 的 store 方法保持原参数与行为。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/delivery/development-standards-review-archive/2026-12-19.json",
+          "status": "checked",
+          "reason": "新增当日归档 JSON：把父 HEAD ledger 的 27 条 2026-12-19 reviews 按原顺序和原内容迁入 version=1/date=2026-12-19/reviews 形状，archiveIndex 追加 {date:2026-12-19,path:docs/delivery/development-standards-review-archive/2026-12-19.json,count:27}；既有 32 个归档文件字节未改，历史条目与 fingerprint 未重排或复用。"
+        },
+        {
+          "path": "frontend/src/App.vue",
+          "status": "checked",
+          "reason": "顶部右侧单选区新增测试身份标签、tenantId/userId 两个 el-input 与切换按钮、role=alert 内联错误提示；readTestIdentity 初始化输入（刷新保留），writeTestIdentity 成功去空白回填并清错、失败只提示不写存储不覆盖；未增加登录/鉴权/路由守卫，原菜单/语言切换/AI 双栏逻辑未改。"
+        },
+        {
+          "path": "frontend/src/api/data.ts",
+          "status": "checked",
+          "reason": "data.ts 的 listData 末尾新增可选 config: AxiosRequestConfig 并透传到 get；调用时合并 { ...config, params } 保留原 params；默认空配置使未传 config 的调用保持原参数与行为，仅 DataBrowserView 业务调用传 withTestIdentity。"
+        },
+        {
+          "path": "frontend/src/api/definitions.ts",
+          "status": "checked",
+          "reason": "definitions.ts 的 listDefinitions/getDefinition/createDefinition/updateDefinition/downloadTemplate 五个方法均新增末尾可选 config 并透传 get/getBlob/post/put；listDefinitions 合并 { ...config, params } 保持 params 语义；AI FormRenderer 等未传 config 调用不带 useTestIdentity 标记。"
+        },
+        {
+          "path": "frontend/src/api/http.ts",
+          "status": "checked",
+          "reason": "请求拦截器删除 URL 前缀业务分支，仅当 config.useTestIdentity === true 时才补 X-Tenant-Id/X-User-Id 测试身份；AI 分支前用 AxiosHeaders.has 大小写不敏感快照显式同名头，opt-in 分支跳过显式头；未标记请求只走原 AI 分支，AI store 的 /tasks 与 /api/ai/** 不变；upload helper 增加可选 config 透传。"
+        },
+        {
+          "path": "frontend/src/api/jobs.ts",
+          "status": "checked",
+          "reason": "jobs.ts 的 createJob/listJobs/getJob/cancelJob/getIssues/getDiff 全部新增可选 config 透传；getIssues 合并 config.params 与 page/size；getJob 配置类型改为 AxiosRequestConfig 以承载 signal 与 opt-in；未传 config 的 ExportWizard/workspace/job-watch 调用仍保持原单参或原 {signal} 形态。"
+        },
+        {
+          "path": "frontend/src/api/review.ts",
+          "status": "checked",
+          "reason": "新增复核域 client：定义 Reviewer {id,name} 与 listReviewers/assignReviewer/rejectReview/approveReview 四接口，均经 reviewConfig(config)->withTestIdentity(config) 统一 opt-in；路径分别为 /reviewers、/tasks/{id}/reviewer、/tasks/{id}/review/reject、/tasks/{id}/review/approve，对齐 Task A 后端复核契约。"
+        },
+        {
+          "path": "frontend/src/api/tasks.ts",
+          "status": "checked",
+          "reason": "tasks.ts 全部任务方法新增末尾可选 config 并透传：listTasks 合并 params，saveFile 合并 octet-stream 与调用方 headers，downloadTemplates 在无 codes 无 config 时仍传 undefined、非空 codes 保持 params.codes 原引用；未传 config 的 AI store tasksApi.getTask 与其他调用不产生 useTestIdentity 标记。"
+        },
+        {
+          "path": "frontend/src/stores/task.ts",
+          "status": "checked",
+          "reason": "task store 的 load/refreshNow/setPage/setSize/applyFilters/createTask/isTaskRemoved/cancelJob/restoreWizard/ensureTaskType 新增可选 config，API 调用在 config===undefined 时保持原单参形态；pendingRefreshConfig 与 watchedRequestConfig 仅在业务显式传入时保存，unwatchCenter 清观察窗配置；AI workspace/frontend-tools 未传 config 的调用保持原逻辑。"
+        },
+        {
+          "path": "frontend/src/utils/job-watch.ts",
+          "status": "checked",
+          "reason": "JobWatchOptions 新增可选 requestConfig；仅当提供 requestConfig 时才用 withTestIdentity({ ...requestConfig, signal }) 调 jobsApi.getJob，未提供时维持原 { signal } 配置；ImportWizard 显式传 marker，ExportWizard 与直接 watchJob 调用不传 marker，轮询/销毁逻辑未改。"
+        },
+        {
+          "path": "frontend/src/utils/publish-mode.ts",
+          "status": "checked",
+          "reason": "resolvePublishMode(taskId, config?) 增加可选 AxiosRequestConfig 并透传 tasksApi.getTask(taskId, config)；未传 config 的调用保持无标记原逻辑，解析与 fail-closed 语义未改；仅 ImportWizard 发布前读取显式传 withTestIdentity。"
+        },
+        {
+          "path": "frontend/src/utils/test-identity.ts",
+          "status": "checked",
+          "reason": "新增测试身份模块：默认 1/101、localStorage 持久化、trim+toTaskIdText 校验正整数、空白/非法输入返回失败提示且不覆盖、存储异常经 logCaughtError 记录并降级默认；提供 testIdentityHeaders 与 withTestIdentity(config) 标记；已删除 isTestIdentityPath 等 URL 前缀匹配逻辑并修正顶部 opt-in 隔离注释。"
+        },
+        {
+          "path": "frontend/src/views/DataBrowserView.vue",
+          "status": "checked",
+          "reason": "DataBrowserView 的 definitionsApi.listDefinitions({}, withTestIdentity()) 与 dataApi.listData(forDef, params, withTestIdentity()) 两个业务调用显式启用测试身份；定义/数据加载、分页、条件查询与错误提示逻辑未改。"
+        },
+        {
+          "path": "frontend/src/views/DefinitionsView.vue",
+          "status": "checked",
+          "reason": "DefinitionsView 的定义列表、模板下载、更新定义、新建定义四个业务调用追加 withTestIdentity() 配置参数；loadDefs/downloadTemplate/openEditor 的业务流程与提示文案未改。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "ImportWizardView 业务调用点统一传 withTestIdentity()：definitionsApi.listDefinitions、tasksApi.getTask/getFiles/selectDefs/downloadTemplates/uploadFile/downloadFile/saveFile/goToStep/setImportMode、jobsApi.listJobs/createJob/getIssues/cancelJob/getDiff、resolvePublishMode、watchJob requestConfig 与 taskStore.createTask；任务代次/上传/步骤/发布流程逻辑未改。"
+        },
+        {
+          "path": "frontend/src/views/TaskCenterView.vue",
+          "status": "checked",
+          "reason": "TaskCenterView 的列表 load/watchCenter/refreshNow/applyFilters/setPage/setSize/cancelJob/isTaskRemoved/createTask/restoreWizard 调用均显式传 withTestIdentity() 配置；列表全静止/手动刷新/取消/删除/新建/恢复行为与业务提示未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批仅复用既有 axios、lodash、vue/element-plus 与既存工具 toTaskIdText/logCaughtError；未新增或升级依赖，withTestIdentity 仅做对象展开标记；test-identity.ts 的 trim/isObjectLike 与 http.ts 的 AxiosHeaders.has 均沿用项目现有依赖能力，未手写替代公共工具。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批 15 个生产文件均为 frontend TypeScript/Vue（App.vue、api/http.ts、api/tasks.ts、api/jobs.ts、api/definitions.ts、api/data.ts、api/review.ts、stores/task.ts、utils/job-watch.ts、utils/publish-mode.ts、utils/test-identity.ts 与四个 views），无 Java 生产代码，不涉及 Java 判空/Optional/BooleanUtils/50 行/复杂度/record/Lombok 规则。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "test-identity.ts 仅在 localStorage 读写 catch 中调用 logCaughtError 记录并回落默认/返回失败，保留 Throwable 与上下文；未新增日志字符串拼接、敏感信息打印或吞错；http/task store/API 的既有 catch 与错误提示边界未改。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "App.vue 顶部仅增加测试辅助输入、切换按钮与 role=alert 错误提示；空白/非法输入可见提示且不覆盖已有身份；未修改业务向导文案、locale 资源、AI 卡片或渲染交互，未新增路由守卫。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 API 路径/JSON 契约/SSE/Redis/TTL/锁；http.ts 仅按 config.useTestIdentity===true 补测试身份头，显式头优先；未标记请求（AI store tasksApi.getTask 的 /tasks 与 /api/ai/**）保持原逻辑；task store 的 pendingRefreshConfig/watchedRequestConfig 仅在显式业务 config 时保留且 unwatchCenter 清理，AI 调用不传标记。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 转码、代理对/字素簇截断或 SSE/流式解析；test-identity.ts 使用 lodash trim 与 toTaskIdText 仅处理 ASCII ID 与空白校验，未新增字符串截断/拼接或 JSON 协议解析逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 20 文件 89 hunk，git apply --cached 精确应用冻结 DIFF.patch（sha256 eef98b...，80926 字节；patch-id bbd4b719... 与暂存 frontend diff 一致，无 foreign hunk），git diff --cached --check EXIT 0；logs/10 先红 3 failed/1 passed，logs/02 15/15，logs/11 54/54，logs/03/04 与 07/08 既有失败 ID 完全一致，logs/05/06/09 exit 0；独立 DeepSeek agent-1738 与 K3.1 Pro agent-2009 APPROVED；未把提交后回归与 NOT_RUN 范围写成已通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:936a332c0e868b1e4fb6f28aa48a3fc75e6e560f66d2d13dba27d6491d931f94",
+      "status": "reviewed",
+      "reason": "V4 批次 Task A 复核模型、轮次绑定与发布门禁提交门禁（执行者 agent-1734 / DeepSeek/deepseek-flash）：严格使用 git apply --cached 精确应用冻结产物 task-a/DIFF.patch（sha256 176caef4d8cd8f1cb8811e3d3231e4dbc43c07fe1723013fc80f1e191004bc1e；151107 字节；32 个 diff --git 文件条目 / 68 个 hunk；路径集合与 00-whitelist.txt 的 32 个白名单路径 32/32 完全一致；git apply --cached --check 与 git apply --cached 均 EXIT 0）；DIFF.stat sha256 fde2d143771c35faec6c86c42d10ef353c603b6765ab8d07cadb609fbc0a19bd，暂存为 32 files changed, 2105 insertions(+), 115 deletions(-)；冻结 patch 与暂存 diff 的 git patch-id --stable 均为 bc812d67435f1041a69bb1a1fdc8720a7a195c76（无 foreign hunk），git diff --cached --check EXIT 0；32 个暂存 blob 按仓库 LF 与工作树 CRLF 行尾规范化后与白名单 SHA-256 逐一一致（10 个新建文件 LF、22 个既有文件 CRLF）。当日 ledger 原含 2026-12-20 Task D 记录 1 条，本批在末尾追加新指纹记录，既有 reviews 与 33 条 archiveIndex（最新 2026-12-19 count 27）未改，历史归档字节未改；新指纹未出现在父逻辑历史或归档。v4 covered 为 19 个非测试生产/配置/迁移文件（14 个计划内生产/配置/迁移 + ErrorCodes/frontend api.ts/messages 双语文案 4 个 Round 1 文件 + PostgreSQL V8 镜像 1 个），13 个测试文件按 v4 排除、ledger 自身排除。实现依据 task-a/IMPLEMENTATION.md 功能逻辑变化清单与 FIX-ROUND-1.md：Task 增加 10 个复核持久化字段与 H2/PostgreSQL V8 迁移；app.review.reviewers 配置 10 名候选人并提供 GET /api/reviewers（Reviewer 显式 @JsonProperty id/name）；POST /api/tasks/{id}/reviewer 分配复核人并绑定 PRECHECK/IMPORT 轮次快照、禁止自复核、驳回后必须新轮次；POST /review/reject 与 /review/approve 仅指定复核人可执行，非指定复核人经 ReviewDecision + ErrorBodyFactory.envelope + RequestContextUtils.currentLocale 返回 403 双语错误体且无异常堆栈，状态不符 409 REVIEW_STATE_INVALID，rejectReason 仅接受字符串且不超过 1000 字符；approve 同事务写 APPROVED 并创建 PUBLISH，失败回滚；PUBLISH 要求 IMPORT 任务 APPROVED 且绑定快照与当前输入指纹一致，否则 REVIEW_NOT_APPROVED 或 REVIEW_IMPORT_STALE；PENDING_REVIEW/APPROVED 下 PRECHECK/IMPORT/输入写入口共享任务行锁并返回 REVIEW_LOCKED；TaskSteps 公开序列改为 UPLOAD/PRECHECK/REVIEW/PUBLISH 且 goToStep 禁止写 REVIEW/PUBLISH；FileController 新增仅操作 UPLOAD 的 GET/PUT /files/{defCode}/upload 且不回退 EXPORT，旧 PUT 增加复核锁；GET /api/tasks?review=PENDING_MINE 按当前身份在数据库分页前过滤并删除 5 参数 list 测试缝；7 个复核错误码集中登记于 ErrorCodes 并同步 frontend/src/types/api.ts 与 messages_zh/en.properties；UPLOAD 指纹与 task_items 集合漂移在 assign/approve/PUBLISH 三入口统一以 REVIEW_IMPORT_STALE 拦截。独立审查证据：DEEPSEEK-REVIEW-2（agent-1738 / DeepSeek/deepseek-flash）APPROVED（SPEC_PASS/QUALITY_PASS PASS，Critical/Important 0，Minor 1 为 00-whitelist 旧哈希已在提交前刷新并 32/32 核对）；K31-REVIEW-2（agent-2010 / kimi-code/k3.1-pro）APPROVED（SPEC_PASS/QUALITY_PASS PASS，Critical/Important/Minor 0，两个 Minor 已闭合）。施工证据：task-a/logs/k3-02-direct-tests.log 49/49、0 Failures、0 Errors、BUILD SUCCESS（ErrorCodesContractTest 9、ErrorCodesSingleSourceTest 5、JobServiceReviewGuardTest 6、ReviewControllerTest 8、TaskControllerTypeTest 9、ReviewServiceTest 12）；logs/k3-04-checkstyle.log 0 Checkstyle violations/BUILD SUCCESS；logs/k3-05-pmd-generate.log 与 logs/k3-06-pmd-check.log 均 BUILD SUCCESS 且 pmd.xml 0 个 violation；logs/round1-03-affected-tests.log 97 项受影响回归仅 4 项 HEAD 既有失败（PrecheckFingerprintGuardTest.legitimateReUploadAndRePrecheckStillAllowsImport、PrecheckGateGuardTest.exportIsNotGatedByPrecheck、PrecheckGateGuardTest.latestPassingPrecheckAllowsImportAndPublish、PrecheckGateGuardTest.importRejectedWhenPassingPrecheckHasNoFingerprint），与 logs/09-pre-existing-failures-evidence.txt 一致；logs/round1-08-frontend-typecheck.log vue-tsc --noEmit exit 0。提交后在干净 git archive HEAD 副本重跑编译、49 项直接测试、97 项受影响回归、Checkstyle 与 PMD，结果写入 task-a/COMMIT.md、REGRESSION.md、commit-logs 与 regression-logs，未执行前不写成已通过；真实 PostgreSQL、完整服务启动、真实 PUBLISH 执行、E2E 与全仓回归为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T01:24:37+08:00",
+      "reviewer": "agent-1734 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 DEEPSEEK-REVIEW-2 APPROVED；独立 K3.1 Pro 终审 agent-2010 / kimi-code/k3.1-pro K31-REVIEW-2 APPROVED，SPEC_PASS=PASS，QUALITY_PASS=PASS，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "Task 实体新增 10 个复核持久化字段（reviewerId、reviewerName、reviewStatus、reviewedAt、rejectReason、rejectedAt、rejectedImportJobId、submitterId、reviewPrecheckJobId、reviewImportJobId）及 ReviewStatus 枚举（PENDING_REVIEW/APPROVED/REJECTED），新增 H2 与 PostgreSQL 两目录 V8__review.sql 迁移为 tasks 增加对应列。",
+          "reason": "Task A 批准的方案要求复核状态、轮次作业绑定与驳回历史持久化，未分配任务保持 reviewStatus=null 以维持既有任务空值省略规则。",
+          "impact": "新建任务与既有任务基础字段、TaskSummary 结构不变；分配/通过/驳回后才写入复核字段，V8 仅新增可空列不修改旧列。"
+        },
+        {
+          "change": "AppProperties 增加 app.review.reviewers，application.yml 配置 id 101–110 共 10 名复核候选人；新增 GET /api/reviewers 返回业务信封内 Reviewer[]，Reviewer 的 id/name 使用显式 @JsonProperty 声明。",
+          "reason": "方案要求后端配置 10 名候选人并由前端按当前身份过滤，K3 复审要求 Reviewer JSON 字段显式声明而不依赖隐式字段名推导。",
+          "impact": "候选人查询不需要身份头且保持业务信封；配置缺失时返回空列表；既有接口响应结构不变。"
+        },
+        {
+          "change": "新增 POST /api/tasks/{id}/reviewer（body reviewerId），校验候选人、禁止自复核（REVIEWER_SELF_NOT_ALLOWED/REVIEWER_INVALID）、IMPORT 且非 CANCELLED 且未处于 PENDING_REVIEW/APPROVED（REVIEW_STATE_INVALID），要求最新 PRECHECK 与 IMPORT 均 COMPLETED 零错误且预检早于导入、驳回后必须新轮次，并要求当前 task_items 集合与 UPLOAD 指纹与该轮 PRECHECK 摘要一致（REVIEW_IMPORT_STALE）；成功写入 submitterId/reviewerId/reviewerName/reviewPrecheckJobId/reviewImportJobId、reviewStatus=PENDING_REVIEW 与 currentStep=REVIEW。",
+          "reason": "方案要求复核分配绑定同一轮预检查与导入作业、禁止自复核，并防止输入漂移后沿用旧轮次快照。",
+          "impact": "任务行锁内执行；旧轮次或不一致输入返回 409；任务基础字段与历史作业保留；未分配任务无 reviewStatus。"
+        },
+        {
+          "change": "新增 POST /api/tasks/{id}/review/reject（reason 可选），仅 PENDING_REVIEW 且当前用户为指定复核人可执行；非指定复核人返回 403 REVIEWER_FORBIDDEN 双语错误体，非 PENDING_REVIEW 返回 409 REVIEW_STATE_INVALID，reason 非字符串返回 400 BAD_REQUEST、超过 1000 字符返回 400 REASON_TOO_LONG；成功写 REJECTED、rejectReason（空白转 null）、rejectedAt、rejectedImportJobId，清空复核绑定并回到 UPLOAD。",
+          "reason": "方案要求驳回后重新分配并重跑预检查/导入，同时校验 reason 类型长度避免数据库约束 500，业务拒绝不采用异常控制流。",
+          "impact": "保留历史作业与驳回记录，不删除文件；合法字符串与空 reason 行为不变；非指定复核人 403 不产生异常堆栈。"
+        },
+        {
+          "change": "新增 POST /api/tasks/{id}/review/approve，仅 PENDING_REVIEW 且当前用户为指定复核人可执行；通过前校验绑定 PRECHECK/IMPORT 仍为最新且均 COMPLETED 零错误、预检早于导入、当前 task_items 集合与 UPLOAD 指纹未漂移；成功在同一事务写 APPROVED、reviewedAt、currentStep=PUBLISH 并调用 JobService.createAndStart(PUBLISH) 返回 201 Job，创建失败回滚。",
+          "reason": "方案要求复核通过绑定快照并在单事务落库发布作业，输入漂移或发布作业创建失败不得留下半状态。",
+          "impact": "合法快照的通过流程返回 201 新 PUBLISH Job；PUBLISH 执行器与响应体形状不变；失败时回滚 APPROVED 与步骤。"
+        },
+        {
+          "change": "JobService.createAndStart 在任务行锁内新增 assertReviewAllowed：新建 PRECHECK/IMPORT 在 PENDING_REVIEW/APPROVED 返回 409 REVIEW_LOCKED；新建 PUBLISH 要求 IMPORT 任务且 reviewStatus=APPROVED，并校验绑定 PRECHECK/IMPORT 快照及当前 task_items 集合与 UPLOAD 指纹，否则 409 REVIEW_NOT_APPROVED 或 REVIEW_IMPORT_STALE；EXPORT 跳过复核门禁。抽取 reviewImportConflict 与 findImportFingerprintProblem 复用输入指纹校验，原 importFingerprintConflict 保持 IMPORT 的 PRECHECK_STALE 语义。",
+          "reason": "方案禁止直接 POST PUBLISH 绕过复核，并防止绑定后新建作业或替换输入静默改变快照；EXPORT 作业不得受复核门禁影响。",
+          "impact": "复核门禁先于既有 PRECHECK 门禁，终态/在途/runner 守卫顺序不变；被拒请求不落 PENDING 作业行；EXPORT 路径不变。"
+        },
+        {
+          "change": "TaskService.selectDefs、goToStep、setImportMode 统一改为 lockForUpdate 任务行锁并调用 assertReviewInputUnlocked（PENDING_REVIEW/APPROVED 返回 409 REVIEW_LOCKED）；TaskSteps 公开序列改为 UPLOAD/PRECHECK/REVIEW/PUBLISH，goToStep 禁止客户端写入 REVIEW/PUBLISH（400 STEP_INVALID），IMPORT 不再属于公开序列返回 STEP_NOT_IN_SEQUENCE；EXPORT 任务步骤与选择逻辑不变。",
+          "reason": "方案要求所有输入写入口与复核操作共享任务行锁，防止 approve 与输入修改交错，并移除客户端直写复核/发布步骤。",
+          "impact": "selectDefs 去重、selectionInitialized 与回落首步语义保持；setImportMode 的 MERGE/REPLACE 校验与终态行为保持；仅复核锁定态新增 409。"
+        },
+        {
+          "change": "FileController 通过 taskService.lockForUpdate 统一锁任务行并在 upload/save/saveUpload/zip 保存路径调用 assertReviewInputUnlocked；新增仅读写 UPLOAD 行的 GET/PUT /api/tasks/{taskId}/files/{defCode}/upload，不存在返回 404 且不回退或写入 EXPORT；旧 GET/PUT /files/{defCode} 保留 EXPORT 优先与新建 EXPORT 行为但 PUT 受复核锁保护；抽取 xlsxResponse 与 writeTaskFileContent 保持写新键换引用、回滚回收、提交后删旧件与乐观锁策略。",
+          "reason": "方案需要独立只读写 UPLOAD 的接口，避免编辑上传件时误写 EXPORT，并保证复核锁定态下文件写入口不可修改任务输入。",
+          "impact": "上传文件名匹配、zip 批量、旧下载接口、模板下载与 download-all 选择逻辑不变；合法快照下的 UPLOAD 保存行为不变。"
+        },
+        {
+          "change": "TaskController.list 增加可选 review 参数；review=PENDING_MINE 时由 TaskService 读取 RequestContextUtils.getUserId() 并经 TaskRepository.searchPendingReview 在数据库分页前过滤 reviewStatus=PENDING_REVIEW 且 reviewerId=当前用户，未知 review 值返回 400 ILLEGAL_ARGUMENT；删除仅测试调用的 5 参数 list 测试缝，测试改走正式 6 参数入口。",
+          "reason": "方案要求待我复核列表按服务端当前身份跨分页过滤，不信任前端传入 reviewerId，并清理仅测试调用的单行委托。",
+          "impact": "空白 review 走原检索；既有 type/status/keyword 筛选、LIKE 转义、createdAt DESC/id DESC 排序与 TaskSummary 结构不变。"
+        },
+        {
+          "change": "7 个复核错误码集中登记于 ErrorCodes.java（REVIEWER_SELF_NOT_ALLOWED、REVIEWER_INVALID、REVIEWER_FORBIDDEN、REVIEW_STATE_INVALID、REVIEW_IMPORT_STALE、REVIEW_NOT_APPROVED、REVIEW_LOCKED），同步 frontend/src/types/api.ts 镜像与 messages_zh/en.properties 7 组双语文案，并补齐 HEAD 缺失的前端镜像 6 码、移除未登记 TOOL_RESULT_OUTCOME_MISMATCH；REVIEWER_FORBIDDEN 经 ErrorBodyFactory.envelope 与 RequestContextUtils.currentLocale 返回 403 双语信封且无异常堆栈。",
+          "reason": "方案指定机器可读错误码与 HTTP 状态契约，错误码单一来源需前后端与多语言对账；K3 复审要求 403 使用统一双语错误出口且不以异常作控制流。",
+          "impact": "错误码值与 HTTP 状态码不变；GlobalExceptionHandler 未改；既有错误码和本地化逻辑不变；403 响应保持业务信封与中英文文案。"
+        },
+        {
+          "change": "复核分配、通过及直接 PUBLISH 三个入口统一校验当前 task_items 的 defCode 集合与当前各 UPLOAD 文件 sha256+size 是否与该轮 PRECHECK 指纹摘要一致，漂移返回 409 REVIEW_IMPORT_STALE；驳回 reason 仅接受字符串且长度不超过 1000 字符，超限返回 400 REASON_TOO_LONG 而不落入数据库 500。",
+          "reason": "防止替换 UPLOAD、修改选择集或在绑定后产生新轮次作业时复用旧快照，并避免 rejectReason 超出列长度导致 500。",
+          "impact": "正常未漂移快照的分配/通过/PUBLISH 与 IMPORT 指纹校验保持原语义；新增漂移校验为强制 fail-closed，无配置开关。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ErrorCodes.java",
+          "status": "checked",
+          "reason": "1 个 hunk：集中新增 7 个复核错误码常量（REVIEWER_SELF_NOT_ALLOWED、REVIEWER_INVALID、REVIEWER_FORBIDDEN、REVIEW_STATE_INVALID、REVIEW_IMPORT_STALE、REVIEW_NOT_APPROVED、REVIEW_LOCKED）及状态说明 Javadoc，作为 ReviewService/ReviewController/TaskService/JobService/前端镜像/双语文案的单一来源；未改既有错误码常量。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/AppProperties.java",
+          "status": "checked",
+          "reason": "4 个 hunk：引入 Reviewer/ArrayList/List，配置根新增 review 字段，新增静态 Review 配置类（Lombok @Getter/@Setter）持有 reviewers 列表，承接 application.yml 的 app.review.reviewers；既有 job/file 配置字段与校验未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "5 个 hunk：createAndStart 锁任务行后新增 assertReviewAllowed，按 jobType 对 PRECHECK/IMPORT 执行输入复核锁、对 PUBLISH 要求 IMPORT+APPROVED 并校验绑定快照与输入指纹，EXPORT 直接跳过；新增 assertPublishSnapshotCurrent/reviewImportConflict/findImportFingerprintProblem，校验 task_items defCode 集合与 UPLOAD sha256+size，漂移统一返回 REVIEW_IMPORT_STALE；原 importFingerprintConflict 抽出为薄包装保持 IMPORT 的 PRECHECK_STALE，保留 IOException 的 log.warn 与既有异常语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java",
+          "status": "checked",
+          "reason": "13 个 hunk：注入 TaskService，lockTask 改为 taskService.lockForUpdate 并返回 Task；upload/uploadZip/storeUploadFile/saveUploadFile/save/saveUpload 均调用 assertReviewInputUnlocked（PENDING_REVIEW/APPROVED 409 REVIEW_LOCKED）；新增 GET/PUT /{defCode}/upload 只读写 UPLOAD 行、不存在 404 且不回退/写入 EXPORT；抽取 xlsxResponse 与 writeTaskFileContent 保持写新键换引用、回滚回收、提交后删旧件、乐观锁 409 与 FK 清理；旧 GET/PUT 保留 EXPORT 优先与新建 EXPORT 但 PUT 加复核锁。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/ReviewController.java",
+          "status": "checked",
+          "reason": "新增 1 个 hunk：提供 GET /api/reviewers、POST /api/tasks/{id}/reviewer、POST /api/tasks/{id}/review/reject、POST /api/tasks/{id}/review/approve 四个端点；parseReviewerId 支持 Number 与数字字符串（非法返回 REVIEWER_INVALID），parseReason 只接受 null/String（其他 400 BAD_REQUEST）；ReviewDecision 拒绝分支调用 ErrorBodyFactory.envelope 与 RequestContextUtils.currentLocale 返回 403 双语业务信封且无 catch/WARN 堆栈，approve 成功返回 201 Job。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java",
+          "status": "checked",
+          "reason": "1 个 hunk：list 方法新增可选 review 查询参数，空白走原 4 参数 taskService.search，非空走带 review 的 5 参数检索（PENDING_MINE），保留 taskType/status 解析与 Page 到 TaskSummary 的映射；仅保留正式 6 参数入口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/ReviewStatus.java",
+          "status": "checked",
+          "reason": "新增 1 个 hunk：定义复核状态枚举 PENDING_REVIEW、APPROVED、REJECTED，Javadoc 说明未分配时 Task 字段为 null；无额外行为或副作用。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/Reviewer.java",
+          "status": "checked",
+          "reason": "新增 1 个 hunk：定义复核候选人 DTO（Lombok @Getter/@Setter，id/name 显式 @JsonProperty 声明），固定对外 JSON 字段为 id 与 name 并闭合 K3 复审 Minor 1；无敏感字段或隐式序列化依赖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/Task.java",
+          "status": "checked",
+          "reason": "1 个 hunk：新增 reviewerId、reviewerName、reviewStatus、reviewedAt、rejectReason、rejectedAt、rejectedImportJobId、submitterId、reviewPrecheckJobId、reviewImportJobId 共 10 个字段，逐个声明 @JsonProperty、@Column 名称/长度及枚举字符串映射；既有任务字段、version 与 NON_NULL 省略规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "2 个 hunk：引入 ReviewStatus 并新增 @Query searchPendingReview，在原 type/status/keyword（LIKE ESCAPE）条件上追加 reviewStatus=:reviewStatus 与 reviewerId=:reviewerId 约束，按 createdAt DESC,id DESC 排序，在数据库分页前完成待我复核过滤；既有 search 查询未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/ReviewService.java",
+          "status": "checked",
+          "reason": "新增 1 个 hunk：实现 listReviewers、assignReviewer、reject、approve 与 ReviewDecision 记录；assign 校验候选人与自复核、任务行锁、IMPORT/CANCELLED、最新 PRECHECK/IMPORT 均 COMPLETED 零错误且预检早于导入、驳回后必须新轮次、输入快照未漂移后写入绑定与 PENDING_REVIEW/REVIEW；reject 校验 reason 长度≤1000、非指定复核人返回 deny、状态不符 409，成功写 REJECTED/rejectedAt/rejectedImportJobId 并清空绑定回 UPLOAD；approve 校验绑定快照与输入指纹后同事务写 APPROVED/reviewedAt/PUBLISH 并调用 jobService.createAndStart(PUBLISH)，失败回滚。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "9 个 hunk：新增带 review 的 search 校验（PENDING_MINE 由 RequestContextUtils.getUserId 确定复核人，未知值 400 ILLEGAL_ARGUMENT）与 assertReviewInputUnlocked（PENDING_REVIEW/APPROVED 409 REVIEW_LOCKED）；selectDefs、goToStep、setImportMode 改用 lockForUpdate 任务行锁并加复核锁；goToStep 禁止客户端写 REVIEW/PUBLISH 返回 400 STEP_INVALID，IMPORT 随新序列校验；既有筛选、终态守卫与设置读写语义保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskSteps.java",
+          "status": "checked",
+          "reason": "2 个 hunk：公开步骤常量 IMPORT 改为 REVIEW，IMPORT 任务公开序列改为 UPLOAD/PRECHECK/REVIEW/PUBLISH；Job.JobType.IMPORT 与 EXPORT 任务序列（SELECT_DEFS/EXPORT）保持不变。"
+        },
+        {
+          "path": "backend/src/main/resources/application.yml",
+          "status": "checked",
+          "reason": "1 个 hunk：新增 app.review.reviewers 配置 10 名候选人（id 101–110、name 复核人01–复核人10），与 Reviewer/AppProperties 及 GET /api/reviewers 契约一致；其他配置项未改。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V8__review.sql",
+          "status": "checked",
+          "reason": "新增 1 个 hunk：为 tasks 表新增 reviewer_id、reviewer_name、review_status、reviewed_at、reject_reason、rejected_at、rejected_import_job_id、submitter_id、review_precheck_job_id、review_import_job_id 共 10 个可空列，未分配任务保持 NULL；列名与长度和 Task 实体 @Column 对应。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V8__review.sql",
+          "status": "checked",
+          "reason": "新增 1 个 hunk：PostgreSQL profile 的 V8 迁移镜像，与 db/migration/V8__review.sql 字节一致（相同 SHA-256），补充 PG 迁移目录使 MigrationSetGuardTest 版本对齐且 PG schema 可启动；不在迁移中添加旧数据兼容逻辑。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_en.properties",
+          "status": "checked",
+          "reason": "1 个 hunk：为 7 个 error.REVIEW* 错误码新增英文文案键，与 ErrorCodes 常量一一对应并供 ErrorBodyFactory 按请求 locale 输出；既有键未改。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_zh.properties",
+          "status": "checked",
+          "reason": "1 个 hunk：为 7 个 error.REVIEW* 错误码新增中文文案键，与英文资源及 ErrorCodes 对齐，用于 403 REVIEWER_FORBIDDEN 双语错误体和其余复核错误；既有键未改。"
+        },
+        {
+          "path": "frontend/src/types/api.ts",
+          "status": "checked",
+          "reason": "3 个 hunk：ErrorCode 镜像同步 7 个复核错误码，补齐 HEAD 缺失的 TASK_TYPE_INVALID、TASK_TITLE_EMPTY 与 DEFINITION_FIELD_LABEL_EMPTY、DEFINITION_FIELD_TYPE_EMPTY、DEFINITION_CODE_EMPTY、DEFINITION_NAME_EMPTY 共 6 码，移除后端未登记且无引用的 TOOL_RESULT_OUTCOME_MISMATCH，使前端镜像与 ErrorCodes.ALL 一致；未改类型交互或页面逻辑。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅复用项目既有 commons-lang3（StringUtils、Strings、NumberUtils）、commons-collections4（CollectionUtils.emptyIfNull）、Spring（@Transactional、ResponseEntity）、Lombok（@Getter/@Setter）与既有 ErrorBodyFactory、FileStorageService、Jackson JsonNode；未新增或升级依赖；集合判空/相等使用公共工具，未手写同义逻辑。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增与修改的 12 个生产 Java 文件使用 List.of/List.copyOf 不可变返回、record ReviewDecision/ImportFingerprintProblem、Lombok 显式 getter/setter（无 @Data/@Value）、Spring @NonNull 边界校验、显式大括号与多行 Javadoc；ReviewService 249 行拆分为职责单一的小方法，方法均不超过 50 行/圈复杂度可控；无 Boolean.TRUE.equals、Optional 容器返回或手写重复代码。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "JobService.findImportFingerprintProblem 对 IOException 保留 log.warn 参数化日志与 Throwable 并转 REVIEW_IMPORT_STALE；ReviewController 非指定复核人走 ReviewDecision 业务结果和 403 双语 ErrorBodyFactory，无异常控制流、无 WARN 堆栈、无空 catch 或吞错；ReviewService 使用 StringUtils.trimToNull 与长度校验，未打印完整响应体/Prompt 或敏感信息。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "复核错误均以机器可读错误码与中英文用户文案输出（messages_zh/en.properties 7 组键），403 REVIEWER_FORBIDDEN 通过统一业务信封返回，错误信息可行动且不引入技术堆栈话术；前端仅同步 ErrorCode 类型镜像，未改页面交互组件或 locale 切换。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "新增 REST 端点与 JSON 契约（/api/reviewers、/tasks/{id}/reviewer、/review/reject、/review/approve、/files/{defCode}/upload、review=PENDING_MINE）均由数据库任务行锁 taskService.lockForUpdate 串联分配/驳回/通过/输入写入口/JobService.createAndStart；approve 与 PUBLISH 作业在同一事务落库并在失败时回滚；全链路无 Redis/TTL/内存共享状态新增，兼容单实例与多实例数据库协调。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 转码、代理对/字素簇截断、分页或 Excel 工作表名截断，也未改 SSE/流解析或 JSON 帧解析；新增中文复核人名称与双语文案按 UTF-8 properties 原样存储传输，前端 api.ts 仅同步错误码枚举，无 substring/truncate 新增。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对冻结 task-a/DIFF.patch 的 32 个白名单文件 68 个 hunk，git apply --cached --check 与 git apply --cached 均 EXIT 0，冻结 patch 与暂存 diff 的 git patch-id 均为 bc812d67...（无 foreign hunk），git diff --cached --check EXIT 0，32 个暂存 blob 按行尾规范化与白名单 SHA-256 32/32 一致；独立 DEEPSEEK-REVIEW-2 与 K31-REVIEW-2 APPROVED；直接测试 49/49、Checkstyle 0、PMD 0、97 项受影响回归仅 4 项既有失败证据在 task-a/logs；提交后干净 git archive HEAD 副本回归写入 task-a/COMMIT.md 与 REGRESSION.md；真实 PostgreSQL、完整服务、真实 PUBLISH 执行、E2E 与全仓回归未执行且未写成通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:eb45f33e8183ebb6ff9b0e371e9c61c314a651fd7e2d5e6bed70cc64b65e66c3",
+      "status": "reviewed",
+      "reason": "V4 批次 Task B 重放及 UPLOAD 身份透传提交门禁（执行者 agent-1738 / DeepSeek/deepseek-flash）：以 git apply --cached 精确应用冻结产物 task-b/REBASE-DIFF.patch（sha256 45b52a04cb80e6753be7aa24c63e97f2d184c5d4f611dbc3c30e3ed3327e5c56；217140 字节；12 个 diff --git 文件条目 / 65 个 hunk；路径集合与 REBASE-whitelist.txt 的 12 个白名单路径 12/12 完全一致；git apply --cached --check 与 git apply --cached 均 EXIT 0）；冻结 patch 与暂存 diff 的 git patch-id --stable 均为 554c89668f154c8c9cd075060f20d8f200a067c8（无 foreign hunk），git diff --cached --check EXIT 0；REBASE-DIFF.stat 为 12 files changed, 2826 insertions(+), 1589 deletions(-)，暂存 diff 与其一致；7 个非测试生产/资源文件为 v4 covered，5 个直接测试文件按 v4 排除，ledger 自身排除。当日 ledger 原含 2026-12-20 的 Task D 与 Task A 两条记录，本批在 reviews 末尾追加第 3 条新指纹记录；既有 reviews 两条与 33 条 archiveIndex（最新 2026-12-19 count 27）未改，历史归档字节未改，当前日期仍为 2026-12-20 故无需新增日期归档；新指纹未出现在父逻辑历史或归档。实现依据 task-b/REBASE-IMPLEMENTATION.md 功能逻辑变化清单：基于 9e3c99cb 重放已批准 Task B——独立 Excel 编辑页（/excel-editor）与路由、DefSelector 可选操作列与 edit 事件、ImportWizard 拆除内嵌 SpreadSheet 编辑区及脏区守卫并新增选择集草稿保存/预留页签打开编辑页/代次与 owner 异步隔离/只提交选择集的步骤推进、i18n 中英文键补齐；三个重叠文件逐项合入并保留 Task A/D 基线：tasks.ts 保留既有 AxiosRequestConfig 透传并新增 downloadUploadFile/saveUploadFile 两个 UPLOAD 专用方法且两者均接受并透传 config（saveUploadFile 合并 Content-Type 与调用方 headers），ImportWizardView 保留全部剩余业务调用的 withTestIdentity()/requestConfig opt-in，import-publish-confirm 保留 Task D 7 处身份断言并替换 Task B 第 1 步用例；ExcelEditorView 四处业务调用（getTask/listDefinitions/downloadUploadFile/saveUploadFile）全部传 withTestIdentity()，excel-editor.spec.ts 新增 23 行参数断言覆盖四条 HTTP 调用配置与 Content-Type；def-selector-edit.spec.ts 5 处、task4-import-file-fidelity.spec.ts 8 处调用断言追加 useTestIdentity 参数匹配，均未放宽产品断言。独立审查证据：REBASE-DEEPSEEK-REVIEW-2（agent-1734 / DeepSeek/deepseek-flash）APPROVED（SPEC_PASS/QUALITY_PASS PASS，Critical/Important/Minor 0）；REBASE-K31-REVIEW（agent-2008 / kimi-code/k3.1-pro）APPROVED（SPEC PASS/QUALITY PASS，Critical/Important/Minor 0）。施工证据在 task-b/rebase-logs：06-identity-optin-red.log 旧实现 1 failed/27 passed 先红；07-identity-optin-green.log 28/28 passed；08-direct-tests-after-identity-fix.log 五个直接测试文件 79 passed/2 failed（总 81，2 项失败仅为既有 import-publish-confirm R-09 两项）；09-typecheck-after-identity-fix.log 无类型错误 exit 0；10-build-after-identity-fix.log 生产构建 ✓ built in 26.98s exit 0；历史基线适配日志 01/02 与身份修复前日志 03/04/05 保留为时序证据。提交后干净 git archive HEAD 副本将重跑 5 个直接测试文件 81 项（允许 2 项 R-09 既有失败）、typecheck 与 build，并写入 task-b/COMMIT.md、REGRESSION.md、rebase-commit-logs 与 rebase-regression-logs；该项在记录形成时尚未执行，不写成已通过。真实浏览器 E2E、真实 /api/tasks 身份头联调、真实后端联调与全仓回归为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T01:53:55+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-1734 REBASE-DEEPSEEK-REVIEW-2 APPROVED；独立 K3.1 Pro 终审 agent-2008 REBASE-K31-REVIEW APPROVED，SPEC_PASS=PASS，QUALITY_PASS=PASS，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "frontend/src/api/tasks.ts 更新 uploadFile JSDoc 选择集提交点说明；新增 downloadUploadFile(id, defCode, config: AxiosRequestConfig = {}) 透传 config 到 getBlob，新增 saveUploadFile(id, defCode, data, config: AxiosRequestConfig = {}) 合并 ...config 与 Content-Type: application/octet-stream headers 后透传 put，并在 tasksApi 导出两个新方法；保留 Task D 既有全部 AxiosRequestConfig 参数与透传。",
+          "reason": "Task B 独立 Excel 编辑页需要只读写 UPLOAD 专用接口而不回退 EXPORT 或创建模板；Task D/V4 要求业务 API 统一支持测试身份 opt-in，新增 UPLOAD 方法与既有 API 保持同一 config 契约。",
+          "impact": "既有 downloadFile/saveFile 与其他任务 API 的参数、headers 合并和默认无标记行为保持不变；新增方法仅在未传 config 时保持无 useTestIdentity 标记，未扩大任何路由或依赖。"
+        },
+        {
+          "change": "frontend/src/router/index.ts 新增 ROUTE_NAMES.excelEditor='excel-editor' 与 /excel-editor 懒加载 ExcelEditorView.vue 路由（meta 复用 route.importWizard titleKey、pageId=excel-editor）；新增 frontend/src/views/ExcelEditorView.vue 独立编辑页，加载任务与已选配置项、404 缺 UPLOAD 提示、非 404 重试、保存单飞闸、validateLocal→toXlsxBlob→saveUploadFile 顺序、contentVersion/gridEditSequence 版本与加载只读保护、任务代次/目标隔离、页签路由同步、离页 beforeunload 保护，并让 getTask/listDefinitions/downloadUploadFile/saveUploadFile 四处业务调用显式传 withTestIdentity()。",
+          "reason": "Task B 批准方案要求将 Excel 在线编辑从导入向导的嵌入式表格迁移到独立页签页面，只通过 UPLOAD 专用接口读写；Task D/V4 要求新页面业务调用显式 opt-in 测试身份，避免 /api/tasks/** 使用错误身份或缺少身份头被拒绝。",
+          "impact": "既有导入向导路由与其它页面路由名称/组件不变；新页面仅由 /excel-editor?taskId=&defCode= 打开；未改旧 downloadFile/saveFile API 或其他业务页面；加载失败、缺 UPLOAD、保存版本变化时保留 dirty 并禁止伪保存的语义与原批准 B 一致。"
+        },
+        {
+          "change": "frontend/src/components/wizard/DefSelector.vue 新增可选 prop showEditAction（默认 false）、edit emit 与 openEdit 守卫；启用时渲染操作列，每行 .def-edit-action 按钮仅已选且未 disabled 时可用，点击 emit(row.code)；未启用时不渲染该列。",
+          "reason": "Task B 要求配置项选择表格每行提供操作列且仅选中项可打开独立 Excel 编辑页；默认关闭以保持导出向导、AI 只读选择卡等其他使用方零变化。",
+          "impact": "既有选择、v-model、只读、字段与默认列渲染不变；仅导入向导显式传入 showEditAction=true 并监听 edit 事件。"
+        },
+        {
+          "change": "frontend/src/views/ImportWizardView.vue 移除第 1 步内嵌 SpreadGrid/el-tabs、编辑区加载与 flushEditors/flushDirtyDefs、离页与勾选脏区结算守卫；新增 saveSelectionDraft 与 openExcelEditor（同步预留页签、失败仅当前 generation/taskId 提示），persistSelection 增加 generation 守卫，uploadOne 增加 owner/isCurrentUpload 隔离，goStep 离开第 1 步仅提交选择集并如实返回失败，resetTaskScopedState/canBindTask/路由 watch 按新架构收敛；保留 Task D 剩余业务调用的 withTestIdentity()/requestConfig opt-in。",
+          "reason": "Task B 将在线 Excel 编辑及写回迁出导入向导，向导仅保留选择集提交、上传与任务切换保护；需避免旧内嵌编辑在换任务/离页时写错任务或弹旧确认，并延续 Task D 的显式测试身份调用契约。",
+          "impact": "旧内嵌编辑入口与旧 flush/脏区守卫按批准方案删除；选择集提交点变为下一步/保存草稿/打开编辑页前，上传仍只携带草案编码不改 task_items；第 2/3/4 步、作业恢复/发布确认与既有 busy 归零保护保留；旧内嵌编辑专属 getFiles/downloadFile/saveFile 调用随功能移除，不再属于业务调用遗漏。"
+        },
+        {
+          "change": "frontend/src/locales/zh-CN.json 与 en-US.json 新增 views.import.edit/editAria/popupBlocked 及 views.excelEditor.* 页面、错误、保存与未保存提示键；新增 frontend/src/tests 中 Task B 直接测试（def-selector-edit、excel-editor、readiness/task4/publish-confirm 重写）并补充测试身份参数断言。",
+          "reason": "Task B 新增独立编辑页与操作列可见文案需统一 i18n 中英文资源，弹窗拦截和错误提示不得写死文本；直接测试覆盖加载链、保存单飞、版本/加载只读、路由同步、跨任务异步隔离及四条测试身份 opt-in 断言。",
+          "impact": "既有 wiki/AI 文案键与页面文案保持不变；中英文键集与占位符保持同步；测试仅收紧参数匹配或新增回归用例，未放宽产品断言；测试文件按 v4 排除不计入指纹。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/api/tasks.ts",
+          "status": "checked",
+          "reason": "3 个 hunk：uploadFile JSDoc 更新选择集提交点；新增 downloadUploadFile 透传 config 至 getBlob 与 saveUploadFile 合并 ...config/Content-Type headers 后透传 put 并在 tasksApi 导出；保留 Task D 既有全部 AxiosRequestConfig 参数与透传语义。"
+        },
+        {
+          "path": "frontend/src/components/wizard/DefSelector.vue",
+          "status": "checked",
+          "reason": "4 个 hunk：新增 showEditAction 可选 prop（默认 false）、edit emit 与 openEdit 校验，模板在启用时渲染操作列与仅已选可用编辑按钮，关闭时不渲染该列；既有选择/只读/字段逻辑不变。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "3 个 hunk：views.import 新增 edit/editAria/popupBlocked，新增 views.excelEditor 标题、任务/配置项标签、未保存/缺上传/重试/字段不可用/各类错误及保存提示英文键；与中文资源键集/占位符对齐，未改既有 AI 文案。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "3 个 hunk：views.import 新增 edit/editAria/popupBlocked，新增 views.excelEditor 对应中文文案键并与英文资源键集/占位符对齐；既有文案键未改。"
+        },
+        {
+          "path": "frontend/src/router/index.ts",
+          "status": "checked",
+          "reason": "2 个 hunk：ROUTE_NAMES 新增 excelEditor 名称，routes 新增 /excel-editor 懒加载 ExcelEditorView 路由并复用 route.importWizard titleKey、pageId=excel-editor；既有路由与顺序不变。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "新增 1 个 hunk 共 765 行：独立编辑页完整实现任务/定义/已选配置/UPLOAD 加载链、404 缺 UPLOAD 与可重试错误区分、切页/显式保存/离页统一单飞保存与版本/编辑序号校验、加载只读与任务代次隔离、页签路由同步、beforeunload 提示；四处业务调用显式传 withTestIdentity，保存保持 application/octet-stream。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "31 个 hunk：移除内嵌 SpreadGrid/编辑区加载/flush/离页及脏区守卫，新增 saveSelectionDraft/openExcelEditor 与 generation/owner 异步隔离，goStep 仅提交选择集，收敛任务绑定与路由 watch；保留全部剩余业务调用 withTestIdentity/requestConfig 测试身份 opt-in。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅复用既有 vue/vue-router/pinia/lodash/element-plus 与项目工具 withTestIdentity、toTaskIdText、logCaughtError、SheetAdapter；未新增或升级依赖；ExcelEditor 使用 lodash head/isEmpty/join/size/trim，复用既有 SpreadGrid 与 API 封装；未手写替代公共工具或引入新库。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批 7 个纳管生产/资源文件均为前端 TypeScript/Vue/JSON（tasks.ts、DefSelector.vue、双语文案、router/index.ts、ExcelEditorView.vue、ImportWizardView.vue），无 Java 生产代码修改，不涉及 Java 判空/Optional/BooleanUtils/record/Lombok/50 行与圈复杂度规则。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ExcelEditorView 所有 catch 分支通过 logCaughtError 记录保留异常上下文或经 userFacingErrorText 输出安全提示，未新增空 catch、吞错或字符串拼接日志；404 缺 UPLOAD 与其它错误分支区分并保留可观测错误状态；ImportWizard 既有上传/请求 catch 的 logCaughtError 与代次提示隔离保持，未打印敏感信息或完整响应体。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "新增文案全部通过 t() 与中英文 locale 参数化插值，缺 UPLOAD、重试加载、保存中/保存期间编辑变化与旧任务失败均给出可行动提示且不弹旧任务错误；编辑页页签禁用、预留空白页签防拦截、只读/加载/保存状态提示符合 ToC 简洁交互要求；无重复确认或技术堆栈话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "API 路径保持既有 /tasks 与新增 /tasks/{id}/files/{defCode}/upload 契约，withTestIdentity 仅在业务调用点显式 opt-in；ExcelEditor 以 generation/routeToken/loadToken/switchingToken/savingToken 隔离并发保存、切换、加载与任务路由切换，saving 单飞闸避免并发 PUT，contentVersion/gridEditSequence 防止旧保存清 dirty；无 Redis/TTL/数据库/SSE 改动，未改变 AI 对话路径。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 转码、代理对/字素簇截断、分页或 Excel 工作表名截断，也未修改 SSE/流解析或 JSON 帧协议；新增行内编辑/错误文案使用现有 locale 字符串参数插值，defCode 使用 encodeURIComponent 沿用既有 API 封装，无新增 substring/truncate 手写逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对冻结 task-b/REBASE-DIFF.patch 的 12 个白名单文件 65 个 hunk，git apply --cached --check 与 git apply --cached 均 EXIT 0，冻结 patch 与暂存 diff 的 git patch-id 均为 554c8966...（无 foreign hunk），git diff --cached --check EXIT 0，REBASE-DIFF.stat 12 files changed/2826 insertions/1589 deletions 与暂存一致；独立 REBASE-DEEPSEEK-REVIEW-2 与 REBASE-K31-REVIEW APPROVED；rebase-logs/06 旧实现 1 failed/27 passed 先红、07 28/28、08 直接测试 79 passed/2 failed（总 81，仅既有 R-09 两项）、09 typecheck exit 0、10 build exit 0；提交后干净 git archive HEAD 回归待执行并写入 task-b/COMMIT.md 与 REGRESSION.md，未写成已通过；全量测试、真实浏览器 E2E 与真实后端/身份头联调为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:1dd3864b819dd52b15b2d886276e0f2ffe5b08223db0fe4bb52b2406217c0fb2",
+      "status": "reviewed",
+      "reason": "Task C 四步向导与复核交互提交门禁（执行者 agent-1738 / DeepSeek/deepseek-flash）：以 git apply --cached 精确应用冻结产物 FIX-ROUND-4-DIFF.patch（sha256 2a5fd248ae3b449a0de859edf421262c7fc57b5de5f100f4dadc15ccccc63274；141046 字节；12 个 diff --git 文件条目 / 92 个 hunk；路径集合与许可 12 文件 12/12 一致；git apply --cached --check 与 git apply --cached 均 EXIT 0）；冻结 patch 与当前暂存 diff 的 git patch-id --stable 均为 2777f87fdd7bf791861c8f42e1c600dd4ad2dab8（无 foreign hunk），git diff --cached --check EXIT 0；暂存 stat 12 files changed, 2272 insertions(+), 205 deletions(-) 与冻结 10 个跟踪文件修改 + 2 个新增文件一致；12 个暂存 blob 与施工 worktree 的 Git hash-object 12/12 匹配；主仓工作区既有无关 AI/业务脏改动未暂存、未作为施工来源、未清理。9 个非测试生产/非测试文档文件进入 v4 covered，3 个直接测试文件按 v4 排除，ledger 自身排除；当日 ledger 原含 2026-12-20 三条记录，本批在 reviews 末尾追加第 4 条新指纹记录，既有 reviews 与 archiveIndex（33 条，最新 2026-12-19 count 27）未改，历史归档字节未改，当前日期仍为 2026-12-20 故无需新增日期归档；新指纹未出现在父逻辑历史或归档。实现依据 task-c/IMPLEMENTATION.md 功能逻辑变化清单：前端导入向导改为准备配置/检查配置/复核确认/发布配置四步，任务中心新增待我复核后端过滤，新增复核类型/API、任务与作业轮次排序/自动预检导入/驳回刷新恢复、指定复核人分配/驳回/通过并发布（approve 唯一 PUBLISH 入口、保留 REPLACE 复选框确认）、锁定只读与同页身份变更通知、候选人 last-wins 与任务快照 fence/旧代次异常日志；中英文 locale 补齐同键同占位符。独立审查证据：DEEPSEEK-REVIEW-ROUND-4（agent-301 / DeepSeek/deepseek-flash）APPROVED；K31-REVIEW-ROUND-4（agent-2011 / kimi-code/k3.1-pro）APPROVED，Critical/Important/Minor 0。证据日志在 task-c：GREEN-ROUND4-import-review-flow 21/21、TYPECHECK-ROUND4 exit 0、ESLINT-ROUND4 空日志、BUILD-ROUND4 ✓ built；前序直接测试 GREEN-ROUND3-test-identity 18/18、GREEN-ROUND3-import-publish-confirm 19/19 与 i18n-bootstrap 11 passed/1 failed（仅 HEAD 既有 #11 AI 文案保留键快照失败）保留为证据。提交后干净 git archive HEAD 副本将重跑直接测试、typecheck、定向 ESLint 与 build 并写入 task-c/COMMIT.md、REGRESSION.md、commit-logs 与 regression-logs，该项在记录形成时尚未执行，不写成已通过；真实浏览器 E2E、真实后端/身份头联调与全仓回归为 NOT_RUN。前端按规范不执行 IDEA Reformat Code，保持项目既有格式与本批前端格式化豁免；测试代码不纳入开发规范门禁。",
+      "reviewedAt": "2026-12-20T03:00:45+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-301 DEEPSEEK-REVIEW-ROUND-4 APPROVED；独立 K3.1 Pro 终审 agent-2011 K31-REVIEW-ROUND-4 APPROVED，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "导入任务公开步骤契约由 UPLOAD/PRECHECK/PUBLISH 改为 UPLOAD/PRECHECK/REVIEW/PUBLISH；Task 新增 reviewerId/reviewerName/reviewStatus/reviewedAt/rejectReason/rejectedAt/rejectedImportJobId/submitterId/reviewPrecheckJobId/reviewImportJobId，TaskListQuery 新增 review 过滤值，新增 ReviewStatus/Reviewer/ReviewFilter 类型并从 api/review.ts 导出 Reviewer。",
+          "reason": "Task C 要求复核确认成为独立步骤并支撑后端复核人分配、驳回、通过与任务中心待我复核过滤的前后端契约一致。",
+          "impact": "既有 UPLOAD/PRECHECK/PUBLISH 步骤在导入任务上按四步顺序重新排列，新增字段均为可选读取；既有任务字段、导出任务步骤和 reviewApi 四个复核接口行为保持不变。"
+        },
+        {
+          "change": "ImportWizardView 交互与状态机改为四步：准备配置保存后自动 PRECHECK 与自动 IMPORT（要求最新 PRECHECK 早于最新 IMPORT，按 createdAt 后 job id 排序）；驳回后回到 UPLOAD 且必须产生 rejectedAt 之后的新 PRECHECK 与新 IMPORT；复核列表从后端加载候选人并过滤当前测试身份、必填单选并禁止自选；仅指定复核人可驳回或通过并发布，approveReview 成为创建 PUBLISH 作业唯一入口且 REPLACE 保留复选框确认；复核锁定态准备/检查写入口全部禁用并 fail-closed；新增 taskSnapshotSeq 快照 fence、reviewersRequestSeq 候选人 last-wins、旧代次与失效请求日志和同页身份变更实时刷新。",
+          "reason": "将 Task C 批准的四步向导与复核交互落到前端，修复重复预检与失败重试死路、锁定态可编辑、身份切换权限不刷新及异步旧响应覆盖新复核状态的问题。",
+          "impact": "旧直接确认发布按钮与 createJob PUBLISH 路径按新规格移除；既有检查/导入/发布进度、问题清单、暂存核查、取消作业与错误提示保留，新增复核写入均携带 withTestIdentity。"
+        },
+        {
+          "change": "TaskCenterView 与 task store 新增待我复核筛选：filterReview 状态输出 review=PENDING_MINE 查询参数，任务中心按钮在 PENDING_MINE 与 null 间切换并纳入筛选草稿、重置与提交，REVIEW 步骤文案在视图内局部映射。",
+          "reason": "待我复核需由后端按当前测试身份跨分页过滤，避免只过滤当前页。",
+          "impact": "既有关键字/类型/状态筛选、分页、刷新和任务入口不变；共享 card-content.ts 未修改。"
+        },
+        {
+          "change": "test-identity.ts 新增 TEST_IDENTITY_CHANGE_EVENT 与 onTestIdentityChange，writeTestIdentity 成功写入后派发同页事件，订阅同时响应原生 storage 事件并解析 newValue，解析异常通过 logCaughtError 记录后返回 null。",
+          "reason": "复核操作权限与候选人过滤需在同页身份切换后立即重算，且所有异常必须可观测。",
+          "impact": "未 opt-in 请求行为、默认身份、失败写入不覆盖已有身份与 AI 页签身份边界均保持不变。"
+        },
+        {
+          "change": "zh-CN.json 与 en-US.json 新增并同步四步步骤文案、importPassed/importFailed、views.import.review.*（含 inputLocked）与 views.tasks.pendingReview，更新 precheckPassed/precheckFailed 语义。",
+          "reason": "四步复核交互与任务中心筛选需要中英文同键同占位符文案，避免英文界面回落中文。",
+          "impact": "既有 AI 文案键未修改；i18n-bootstrap 的 B1/B3/B4 通过，HEAD 既有 #11 AI 保留键快照失败保持为基线问题。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/api/review.ts",
+          "status": "checked",
+          "reason": "1 个 hunk：新增从 types/review 导入 Reviewer 并 re-export type Reviewer；保留既有 listReviewers/assignReviewer/rejectReview/approveReview 与 withTestIdentity 调用配置不变。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "4 个 hunk：更新 views.import.precheckPassed/precheckFailed 并新增 importPassed/importFailed；steps 增加 review 且对齐准备/检查步骤；新增 views.import.review 全部英文键（含 reviewerOption/pendingTitle/rejectedReason/inputLocked 占位符）；新增 views.tasks.pendingReview，未改 AI 文案。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "4 个 hunk：更新 views.import.precheckPassed/precheckFailed 并新增 importPassed/importFailed；steps 增加 review 并调整准备/检查文案；新增 views.import.review 28 个中文键；新增 views.tasks.pendingReview，键集与占位符与英文一致。"
+        },
+        {
+          "path": "frontend/src/stores/task.ts",
+          "status": "checked",
+          "reason": "6 个 hunk：引入 ReviewFilter，state 新增 filterReview null；queryParams 返回类型与实现增加 review 参数；applyFilters 入参与写回支持 review，页面重置为 0 并复用 load，既有筛选逻辑不变。"
+        },
+        {
+          "path": "frontend/src/types/review.ts",
+          "status": "checked",
+          "reason": "1 个新文件 hunk 共 12 行：定义 ReviewStatus 三态、Reviewer id/name 与 ReviewFilter PENDING_MINE，纯类型契约无运行副作用。"
+        },
+        {
+          "path": "frontend/src/types/task.ts",
+          "status": "checked",
+          "reason": "4 个 hunk：引入 ReviewFilter/ReviewStatus；TaskSteps.IMPORT 改为 UPLOAD/PRECHECK/REVIEW/PUBLISH；Task 增加 10 个可选复核字段；TaskListQuery 增加 review 过滤字段。"
+        },
+        {
+          "path": "frontend/src/utils/test-identity.ts",
+          "status": "checked",
+          "reason": "3 个 hunk：新增 TEST_IDENTITY_CHANGE_EVENT；新增 parseStoredIdentityText/notifyTestIdentityChange/onTestIdentityChange，异常使用 logCaughtError 记录并返回 null，订阅响应同页事件与 storage 且支持 newValue；writeTestIdentity 成功后派发事件，失败不派发。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "42 个 hunk：四步步骤与模板新增复核确认/候选弹窗/发布步骤；任务中心无关的向导逻辑保留；新增 isInputReadOnly 锁定只读与写入口 fail-closed、isJobBefore/isJobFromCurrentRound 轮次排序与自动导入恢复、canStartImport/startImport 新轮次守卫、reviewApi 分配/驳回/通过并发布流程、REPLACE 确认保留且移除直接 PUBLISH 创建、taskSnapshotSeq 快照 fence 与 reviewersRequestSeq last-wins、旧代次/失效请求 logCaughtError、同页身份订阅与退出释放。"
+        },
+        {
+          "path": "frontend/src/views/TaskCenterView.vue",
+          "status": "checked",
+          "reason": "8 个 hunk：模板新增待我复核切换按钮；引入 ReviewFilter，新增 filterReview 草稿并纳入 canCommitFilterDraft/applyFilters/resetFilters/togglePendingReview；currentStepText 对 REVIEW 使用 views.import.steps.review 局部映射，既有列表操作与筛选行为不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅复用项目既有 Vue 3、Pinia、Vue Router、Element Plus、lodash（trim/isEmpty/find/join/size/take/head）与既有 API 封装、toTaskIdText、logCaughtError、withTestIdentity；未新增或升级任何依赖；前端数据处理与字符串去空白使用既有 lodash，未手写同义公共工具或引入第二套库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本批无 Java 文件；前端新增布尔计算/函数遵循 is/has/can/should 前缀（isInputReadOnly、isJobBefore、isJobFromCurrentRound、canStartImport、canSubmitReview、isDesignatedReviewer、canDecideReview），无新增 Java 50 行/复杂度、Lombok、Optional 或 BooleanUtils 适用对象，JSON 契约仅在 TS 类型与双语文案中声明。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增 catch 均通过 logCaughtError 保留异常与操作上下文 key 或复用 userFacingErrorText 输出安全业务文案：候选人旧任务 stale、同任务 superseded、分配/驳回/通过旧代次 stale 均记录后返回；当前代次不重复记录；未引入空 catch、吞错、实体序列化日志或敏感信息输出，旧请求失败不污染新任务 UI 与错误位。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "新增步骤、复核状态、驳回原因、候选人必填校验、锁定只读提示与筛选按钮均经 t() 使用中英文同键同占位符文案；复核弹窗使用 el-dialog/el-form 必填与 el-radio-group 的 role=radiogroup/aria-label，错误与加载态明确可行动；未增加技术话术、重复确认或隐藏真实失败。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "前端状态机以 taskGeneration/taskId/taskSnapshotSeq 为单调 fence，会话写成功前失效旧快照，reviewersRequestSeq 实现候选人 last-wins 并在关闭/复位/分配后失效；轮次排序与后端 createdAt→job id 一致且 BigInt 异常 fail-closed 返回 false；approveReview 为唯一 PUBLISH 创建入口，无 SSE/Redis/数据库协议改动，withTestIdentity 仅业务调用点显式 opt-in。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 转码、SSE/流解析、代理对/字素簇截断、分页或 Excel 工作表名；新增文案与复核人名称按 UTF-8 JSON 字符串原样存储与插值，前端未新增 substring/truncate 或二次转码逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对冻结 FIX-ROUND-4-DIFF.patch 的 12 个许可文件 92 个 hunk，git apply --cached --check 与 git apply --cached 均 EXIT 0，冻结 patch 与暂存 diff 的 git patch-id 均为 2777f87f...（无 foreign hunk），暂存 12 个 blob 与施工 worktree 12/12 匹配，git diff --cached --check EXIT 0，9 个 non-test 文件进入 v4 covered、3 个直接测试文件排除；独立 DEEPSEEK-REVIEW-ROUND-4 与 K31-REVIEW-ROUND-4 APPROVED；前序四轮 RED/GREEN 日志与 ROUND4 typecheck/ESLint/build 日志在 task-c；提交后 git archive HEAD 干净副本回归将在记录形成后执行并写入 COMMIT.md、REGRESSION.md、commit-logs 与 regression-logs，此处不写成已通过；全量测试、真实浏览器 E2E、真实后端/身份头联调为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:0f34150d6755d6448f73e384c4b0319b1202deb49c41533bf9884b9e145ade9a",
+      "status": "reviewed",
+      "reason": "Task E E1/E2 最小修复提交门禁（执行者 agent-301 / DeepSeek/deepseek-flash）：先按唯一身份自证并确认主仓 main HEAD 6967198ae86ff4739c348cd554e5e77f4e178cd9、index 暂存 0 行后，使用 git apply --cached --check 与 git apply --cached 精确应用冻结 FIX-DIFF.patch（均 EXIT 0），只改主仓 index、未改主仓工作区既有 253 行无关脏改动；暂存 5 文件（113 insertions / 11 deletions），git diff --cached --check EXIT 0，冻结 patch 与暂存 diff 的 git patch-id --stable 均为 5a4e2b830f85945267083b63e89f31f27211a047（无 foreign hunk），5 个暂存 blob 与施工 worktree import-e-fix 的 git hash-object 5/5 匹配；暂存文件仅为 frontend/src/components/SpreadGrid.vue、frontend/src/views/ExcelEditorView.vue 及 3 个直接测试文件，无 AI/后端/密钥/依赖文件。v4 covered 为 2 个非测试前端生产文件，3 个 frontend/tests 测试文件按 v4 排除，ledger 自身排除；当前 ledger 日期 2026-12-20（archiveIndex 33 条最新 2026-12-19 count 27，当前已有 4 条同日期记录），本批仅向当前 reviews 末尾追加第 5 条新指纹记录，既有 reviews/archiveIndex/归档字节未改，当前日期不变故无需新增日期归档，新指纹未在父逻辑历史出现。功能逻辑变化清单：SpreadGrid 新增公开 rebindActiveSheetEvents() 仅对当前 active sheet 复用既有 bindSheetEvents，空 workbook/spreadNs/sheet 提前返回；ExcelEditorView.loadActive 在 await grid.loadFromXlsx 成功且 isCurrentLoad() 通过后显式调用一次，使 fromJSON 重建后的业务编辑表恢复 CellChanged 等编辑事件并正常置脏保存；未修改 loadFromJson/loadFromXlsx 默认实现与事件语义，AI 对话/导出页无调用点，默认行为不变，UPLOAD 读写/校验/切页/失败保护不变。E2 仅为 task4-import-file-fidelity 直接测试适配 approveAndPublish 的 REPLACE 确认悬挂切任务防 approve/createJob 场景，无生产代码变化，未恢复旧 startPublish 或兼容层，其余 19 项断言未放宽。独立审查：FIX-DEEPSEEK-REVIEW（agent-1738 / DeepSeek/deepseek-flash）APPROVED；FIX-K31-REVIEW（K3.1 Pro）APPROVED，均 Critical/Important/Minor 0，功能逻辑变化清单 APPROVED。真实证据：task-e/fix-logs 中 RED 基线 task4 1 failed/19 passed、sheet-grid-rebuild 1 failed/5 passed、excel-editor 1 failed/29 passed；GREEN sheet-grid-rebuild 6/6、excel-editor 30/30、task4 20/20；vue-tsc --noEmit EXIT 0、2 个生产文件定向 ESLint 空日志 EXIT 0、npm run build EXIT 0（✓ built in 27.94s）。前端按规范禁止 IDEA Reformat Code，本批未对任何前端文件执行 IDEA 格式化，保持既有格式与 ESLint/Vue SFC 风格；无后端代码变更故不涉及后端 Maven 编译。提交后干净 git archive HEAD 副本的 3 文件测试/typecheck/ESLint/build 定向回归在该记录形成时尚未执行，不写成已通过，将在提交后执行并写入 task-e/FIX-COMMIT.md 与 FIX-REGRESSION.md；全量测试、真实浏览器复测、服务启动/重启、后端与 AI 验证为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T05:24:18+08:00",
+      "reviewer": "agent-301 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-1738 FIX-DEEPSEEK-REVIEW APPROVED；独立 K3.1 Pro 终审 FIX-K31-REVIEW APPROVED，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "SpreadGrid 新增公开 rebindActiveSheetEvents() 仅对当前 active sheet 复用既有 bindSheetEvents 绑定；ExcelEditorView.loadActive 在 UPLOAD xlsx 载入成功且 isCurrentLoad() 通过后显式调用一次，恢复 fromJSON 重建工作表的 CellChanged/RangeChanged/RowChanged/SelectionChanged 监听，使独立 Excel 编辑页用户编辑触发 data-changed 并置脏、启用保存。",
+          "reason": "修复 Task E 真实浏览器 E1：fromJSON 重建 worksheet 后新 sheet 未绑定事件，编辑不置脏、保存按钮禁用、切页或回读丢失编辑。",
+          "impact": "仅业务独立 Excel 编辑页显式调用；loadFromJson/loadFromXlsx 默认流程、事件 handler 语义、AI 对话/导出页默认行为、UPLOAD 写回、校验与失败保护均保持不变；E2 仅为测试适配，无生产规格变化。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "2 个 hunk：在 bindSheetEvents 后新增公开 rebindActiveSheetEvents()，对 workbook/spreadNs/sheet 缺失提前返回并仅调用既有 bindSheetEvents(spreadNs, sheet)；defineExpose 注册该方法。未改 loadFromJson/loadFromXlsx/事件 handler/AI 适配器/读取写入逻辑；未被调用时默认行为不变，sheet-grid-rebuild 直接测试覆盖默认不重绑、旧表不重复绑定与新表 CellChanged 单次 data-changed(user)。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "2 个 hunk：GridApi 增加 rebindActiveSheetEvents(): void 契约；loadActive 在 await grid.loadFromXlsx 成功且 isCurrentLoad() 通过后调用一次 grid.rebindActiveSheetEvents()。失败或代次/任务/活动项已变的迟到载入提前返回不调用；UPLOAD 专用下载/保存、validateLocal→toXlsxBlob→saveUploadFile 顺序、dirty/切页/离页/失败保护、测试身份 opt-in 与只读门禁不变，excel-editor 直接测试覆盖成功调用一次、失败不调用、编辑置脏并可保存且仅 PUT UPLOAD。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批未新增或升级任何依赖；SpreadGrid 复用既有 SpreadJS 类型、bindSheetEvents 与事件常量，ExcelEditorView 复用既有 GridApi 与 tasksApi；无新公共工具、无 lodash/字符串/截断同义手写逻辑，未引入第二套状态或事件机制。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 文件、无后端改动；新增前端方法 rebindActiveSheetEvents 为动作型公开绑定入口而非布尔 getter，不涉及 Java 50 行/复杂度 20、Lombok、Optional、BooleanUtils、Long 字符串转换或 JSON 字段契约。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "SpreadGrid 新增方法不含 catch 与日志，空状态直接返回不吞错；ExcelEditorView 调用位于既有 loadActive 的 try 块，异常继续落入既有 catch 并通过 logCaughtError 记录、userFacingErrorText 输出安全文案并展示加载错误，未新增静默失败、吞错、伪造成功或敏感信息日志。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批未修改任何用户可见文案、i18n 键、卡片、按钮标签或渲染结构；E1 仅恢复独立 Excel 编辑页已有网格编辑事件与保存可用性，E2 仅改直接测试标题与 mock 断言，不改变生产交互文案或 ToC 流程。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批不涉及 API/SSE/Redis/数据库协议或后端并发；前端仍复用现有 taskGeneration/loadToken/isCurrentLoad 代次守卫，仅在成功且当前载入后同步调用一次 rebind；未新增锁、轮询、取消或跨实例状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 转码、SSE/流帧解析、代理对或字素簇截断、分页与 Excel 工作表名生成；xlsx 载入、blob 流转与单元格字符串读取路径均未改动。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对冻结 FIX-DIFF.patch 与主仓暂存区 5 文件：git apply --cached --check 与 git apply --cached EXIT 0，暂存 diff 与冻结 patch 的 git patch-id 均为 5a4e2b83...、无 foreign hunk，git diff --cached --check EXIT 0，5 个暂存 blob 与施工 worktree 5/5 一致，3 个测试文件按 v4 排除且无 AI/后端文件；独立 FIX-DEEPSEEK-REVIEW 与 FIX-K31-REVIEW APPROVED；task-e/fix-logs 实跑 RED/GREEN（sheet-grid-rebuild 6/6、excel-editor 30/30、task4 20/20）、vue-tsc EXIT 0、定向 ESLint EXIT 0、npm run build EXIT 0（built in 27.94s）；当前记录提交后干净 git archive HEAD 定向回归尚未执行、不写成通过，全量测试/真实浏览器/服务重启/后端与 AI 为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:034b8ace36d9fa4779df9617da86990e15e5d00f2385f4072e9b9963e62eaea4",
+      "status": "reviewed",
+      "reason": "Excel 未上传编辑提交门禁（执行者 agent-297 / DeepSeek/deepseek-flash）：先按唯一身份自证并确认主仓 main HEAD 8ddc716edc3a7c13315cd7098e5ae24804d72fe7、index 暂存 0 行后，使用 git apply --cached --check 与 git apply --cached 精确应用冻结 EXCEL-MISSING-UPLOAD-DIFF.patch（均 EXIT 0），只改主仓 index 的 4 个白名单文件、未改主仓工作区既有无关脏改动；暂存 4 文件（1389 insertions / 65 deletions，40 hunk），git diff --cached --check EXIT 0，暂存 diff 与冻结 patch 的 sha256 均为 e0a09209e5dd6b933b64064f36176d756cafb181a7f44527183f09bc2b977796（无 foreign hunk），4 个暂存 blob 与施工 worktree excel-missing-upload 的 git hash-object 4/4 匹配；暂存文件仅为 frontend/src/views/ExcelEditorView.vue、frontend/src/locales/zh-CN.json、frontend/src/locales/en-US.json 及 frontend/tests/excel-editor.spec.ts，无 AI/后端/密钥/依赖文件。v4 covered 为 3 个非测试生产文件（ExcelEditorView.vue 26 hunk + 两个 locale 各 2 hunk），1 个 frontend/tests 测试文件按 v4 排除，ledger 自身排除；当前 ledger 日期 2026-12-20（archiveIndex 33 条最新 2026-12-19 count 27，当前已有 5 条同日期记录），本批仅向当前 reviews 末尾追加第 6 条新指纹记录，既有 reviews/archiveIndex/归档字节未改，当前日期不变故无需新增日期归档，新指纹未在父逻辑历史出现。功能逻辑变化清单：未上传（UPLOAD 404）编辑页自动下载定义模板并载入 draft+dirty（失败进入可重试 error，不 EXPORT/不创建空文件）；draft 保存以 `${defCode}.xlsx` POST /tasks/{id}/files/upload 创建 UPLOAD 后转 ready，ready 继续 PUT，POST 成功后内容变化保留 dirty 下次 PUT，POST 未知结局使用结果未确认文案并保留 draft/dirty；新增下载模板与本地 .xlsx 上传入口，本地上传硬校验 xlsx、按 activeDefCode 包装文件名、dirty 禁止覆盖、uploading 单飞只读及切页/离页阻断；POST 成功后的专用权威回读 GET/解析失败进入独立 uploadReadErrors，跨同任务页签保留该事实且普通 loadActive 转专用回读，禁止模板请求/draft/dirty/新 POST，仅 GET 重试成功恢复 ready；PENDING_REVIEW/APPROVED 复核锁只读且 dirty draft 不保存/不阻断导航/beforeunload、解锁后保留 dirty 可保存，REJECTED 恢复；模板/上传/回读迟到回包按 taskGeneration/loadToken/uploadOwner 隔离；zh-CN/en-US 文案同步。未改后端、未新增依赖、未使用 EXPORT 回退、未新增第二套保存状态机。独立审查：DeepSeek 审查（agent-296）APPROVED、3 Minor 经 Round 1 修复；K3.1 Pro 代码复审（agent-2015 EXCEL-MISSING-UPLOAD-K31-CODE-REVIEW-2）APPROVED，Critical/Important/Minor 0，功能逻辑变化清单 APPROVED。真实证据：excel-missing-upload-logs 中 RED 初版 25 failed/29 passed、Round 1 RED 4 failed/56 passed、Round 2 RED 3 failed/60 passed；最终 GREEN excel-editor 63/63，此前关联测试 def-selector-edit 9/9、api-tasks-upload-defcodes 2/2、upload-precheck 9/9；vue-tsc --noEmit EXIT 0、ExcelEditorView 定向 ESLint 空日志 EXIT 0、node scripts/build.mjs EXIT 0（✓ built in 36.61s）。前端按规范禁止 IDEA Reformat Code，本批未对任何前端文件执行 IDEA 格式化，保持现有格式与 ESLint/Vue SFC 风格；无后端代码变更故不涉及后端 Maven 编译。提交后干净 git archive HEAD 副本的 4 文件测试/typecheck/ESLint/build 定向回归在该记录形成时尚未执行，不写成已通过，将在提交后执行并写入 EXCEL-MISSING-UPLOAD-COMMIT.md 与 EXCEL-MISSING-UPLOAD-REGRESSION.md；全量测试、真实浏览器复测、服务启动/重启、后端与 AI 验证为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T17:58:00+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-296 EXCEL-MISSING-UPLOAD-DEEPSEEK-REVIEW APPROVED 且 3 Minor 经 Round 1 修复；独立 K3.1 Pro 终审 agent-2015 EXCEL-MISSING-UPLOAD-K31-CODE-REVIEW-2 APPROVED，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "未上传（UPLOAD 404）独立 Excel 编辑页由终止态改为自动下载定义模板载入 draft+dirty；draft 保存经 POST /tasks/{id}/files/upload 创建 UPLOAD 后转 ready，ready 继续 PUT 更新；POST 成功后内容变化保留 dirty 下次 PUT；draft 创建 POST 失败/未知结局使用结果未确认文案并保留 draft/dirty。",
+          "reason": "已选配置项无 UPLOAD 时也需支持模板在线编辑并保存生成服务端文件，同时保持已有 ready PUT 更新与失败保护语义。",
+          "impact": "仅独立 Excel 编辑页的保存状态与保存失败文案；既有 ready 保存、校验、切页/离页、代次版本保护与后端接口不变。"
+        },
+        {
+          "change": "编辑页新增下载模板与本地 .xlsx 上传入口；本地上传硬校验 xlsx、按 activeDefCode 包装文件名、dirty 禁止覆盖、uploading 单飞只读与切页/离页阻断；POST 成功后专用权威回读 GET/解析失败进入独立 uploadReadErrors，跨同任务页签保持该事实并禁止模板请求/draft/dirty/新 POST，仅 GET 重试成功恢复 ready；PENDING_REVIEW/APPROVED 复核锁只读且 dirty draft 导航放行、解锁后保留 dirty 可保存，REJECTED 恢复；同步中英文模板草稿、上传、回读错误和复核锁文案。",
+          "reason": "满足方案对本地上传与权威回读分离、未上传编辑入口、复核锁定只读和跨页签真实错误持续性的要求，防止覆盖未保存编辑或误触发模板回退/第二次 POST。",
+          "impact": "仅独立 Excel 编辑页交互、状态呈现、错误文案与页面下载/上传请求；不改变后端 API、EXPORT 等其他页面、共享上传向导 zip 能力或共享预检常量。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "2 个 hunk：仅 excelEditor 节点新增 draftLoaded/downloadTemplate/uploadExcel/reviewLocked/uploadDirtyBlocked/uploadFailed/uploadReadbackFailed/uploadReadbackRetry/templateLoadFailed 与 msg.uploadInProgress/msg.xlsxOnly，替换旧 missingUpload 文案；键与非相关英文文案未改。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "2 个 hunk：与 en-US 同键同步新增模板草稿、下载模板、上传 Excel、上传中、仅 xlsx、上传结果未确认、上传已成功但回读失败/重试读取、复核锁与模板加载失败中文文案，替换旧 missingUpload 文案；其余 locale 结构与键未改。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "26 个 hunk：UI 增加下载模板/上传 Excel 按钮、draft 提示与 uploadReadError 告警/重试；状态新增 draft/uploading/uploadReadErrors，loadTemplateDraft 处理初次 404 模板草稿与失败重试；saveCurrent 保留原校验/生成/代次/版本顺序，draft 走 uploadFile POST 创建并处理内容变化与未知结局文案，ready 走 PUT；uploadLocalFile 实现 xlsx 硬校验、activeDefCode 包装、dirty 拒绝、单飞只读与离页阻断；readBackUploadedFile 专用回读失败设 uploadReadErrors、成功才 ready/清错误，loadActive 保留同任务回读错误并转专用回读；复核锁只读/导航放行/解锁保留 dirty；未改后端、依赖或旧 EXPORT 保存接口。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批未新增或升级任何依赖；复用既有 Element Plus el-upload/el-button/el-alert、tasksApi.uploadFile/saveUploadFile/downloadUploadFile、definitionsApi.downloadTemplate、utils/excel 的 downloadBlob/xlsxFileName、constants/upload 的 checkUploadFile/uploadExtensionOf 与 lodash head/isEmpty/join/size/trim；无手写 debounce、分组、深拷贝、字符串截断或新增公共工具类。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 文件、无后端改动，不涉及 Java 集合空返回、Lombok、Optional、BooleanUtils、Long 字符串转换或 50 行/复杂度门槛；仅修改 Vue/TS 与两个 JSON locale 文件，前端布尔命名沿用既有 is* 前缀。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ExcelEditorView 新增 catch 均调用 logCaughtError 并通过 userFacingErrorText 输出安全业务文案，不吞错、不伪造成功；POST/回读未知结局明确展示结果未确认或上传已成功但回读失败；日志不打印密钥、token 或原始响应体；新增 UI 错误/警告经 ElMessage 与 alert 呈现。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "中英文同步新增模板草稿、下载模板、上传 Excel、上传中/仅 xlsx、结果未确认、上传已成功但回读失败/重试读取与复核锁文案；模板草稿提示、上传回读错误提示与按钮沿用现有 Element Plus 组件，不引入技术话术或第二套保存状态机，文案走 i18n 键和参数化插值。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "本批不改后端 API/SSE/Redis 协议；前端复用既有 taskGeneration/loadToken/savingToken 并新增 uploadOwner 隔离模板/上传 POST/权威回读/回读重试迟到结果；uploading 覆盖 POST 到回读单飞只读并阻断切页/离页/保存，同任务 uploadReadErrors 持久保留且仅专用 GET 成功清除，未新增锁、轮询或跨实例状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 增量解码、SSE/JSON 帧解析、代理对或字素簇截断、分页或 Excel 工作表名生成；xlsx Blob/File 包装与 SpreadGrid loadFromXlsx 调用仅复用既有 API，未改解析器与工作表名逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 检查暂存 4 文件 40 hunk：git apply --cached --check 与 git apply --cached EXIT 0，暂存 diff sha256 与冻结 EXCEL-MISSING-UPLOAD-DIFF.patch 一致 e0a09209...，4 个暂存 blob 与施工 worktree 4/4 匹配，git diff --cached --check EXIT 0，无 foreign hunk 及后端/AI 文件；DeepSeek 审查 APPROVED、K3.1 Pro EXCEL-MISSING-UPLOAD-K31-CODE-REVIEW-2 APPROVED 0/0/0；日志实跑 RED 25 failed/29 passed、Round1 RED 4 failed/56 passed、Round2 RED 3 failed/60 passed，最终 excel-editor 63/63、关联三文件 9/9、2/2、9/9、vue-tsc EXIT 0、定向 ESLint EXIT 0、build EXIT 0（36.61s）；记录形成时提交后干净 git archive HEAD 回归尚未执行、不写成通过，全量测试/真实浏览器/服务重启/后端与 AI 为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:904bf7ea4e61961edd1a1da94afaeca7a38a40cec1a506eea576977a370dd595",
+      "status": "reviewed",
+      "reason": "后端身份批次提交门禁（执行者 agent-1738 / DeepSeek/deepseek-flash）：先按唯一命令自证身份并核对主仓 main HEAD 01b6e41b16771f45fc481e11b9a14efa11bb8ade、index 暂存 0 行、主仓工作区既有 255 行无关脏改动未触碰后，确认施工 worktree 的干净 diff 与冻结 IMPLEMENTATION-DIFF.patch 逐字节一致（sha256 7d76bba708838cc5ad7d833494af01144399109e4ef9f20e28521a0c39262e71，29 文件含 RecoveryChainIdentityTest 与 ResumeServiceDiscoveryErrorClassificationTest 2 个新增测试），使用 git apply --cached --check 与 git apply --cached 精确应用冻结补丁（均 EXIT 0），只改主仓 index、不改主仓工作区，不用 git add -A；暂存 29 文件（136 hunk，1423 insertions / 144 deletions；其中 9 个生产文件 66 hunk），29 个暂存 blob 与施工 worktree git hash-object 29/29 匹配，git diff --cached --check EXIT 0，暂存 diff 与冻结 patch 的 git patch-id --stable 均为 3851009f3b640707560246331875ba1f75d9c1eb，无 foreign hunk、无前端或 Excel 文件。v4 covered 仅 9 个非测试生产文件（ConfirmGate 2 hunk、SpToolCallingManager 5 hunk、ToolExecutionEnvelope 7 hunk、RecoveryChain 2 hunk、ResumeService 12 hunk、RunSnapshot 5 hunk、RunStore 21 hunk、StartupResumeRunner 9 hunk、RunContextScope 3 hunk），20 个测试文件按 v4 排除，ledger 自身排除；当前 ledger 日期 2026-12-20（archiveIndex 33 条最新 2026-12-19 count 27，当前已有 6 条同日期记录），本批仅向当前 reviews 末尾追加第 7 条新指纹记录，既有 reviews/archiveIndex/归档字节未改，当前日期不变无需新增日期归档，新指纹未在父逻辑历史出现。功能逻辑变化清单：只有 null 表示无身份，显式 0/负数/任意 long 有效；ToolExecutionEnvelope/RunContextScope/Snapshot 身份改 Long 且 null 拒绝或失败关闭，SpToolCallingManager 无快照/可信信封改 denied 清除残留身份，ConfirmGate/ResumeService 删除 null→0/0 与默认语言分支；RunStore.readSnapshot 对合法 JSON null 按损坏值抛 IllegalStateException、缺身份对象 WARN 返回 null，写侧缺身份拒绝且不拆箱，删除 repair 0:0 回退与无生产调用两参 renewSessionRunsIndex，prune 逐成员异常隔离；RecoveryCandidate 保存 Redis tuple 原始 recoveryMember 与 score，ResumeService 逐条隔离并产出带原始 member/dueAtMs 的 SNAPSHOT_MISSING/SNAPSHOT_INVALID/READ_FAILED 跳过项（先识别 AiStateUnavailableException/非 IllegalStateException 为 READ_FAILED），StartupResumeRunner identityField 精确解析、IDENTITY_INVALID/DISCOVERY_ERROR 逐条跳过无副作用、cursorOfLast 只读原始 recoveryMember 且缺失记 ERROR 不重建，ownedItems 对精确 0:0 调用者排除所有带 discoveryError 的报告项并保留正常 0/0 与其他身份路径；RecoveryChain.NotifyVerifyState 改 Long 并拒绝 null 使缺字段进入既有 invalid-chain 丢弃路径。独立审查：DEEPSEEK-REVIEW-3（agent-296 / DeepSeek/deepseek-flash）APPROVED，K31-CODE-REVIEW-2（agent-2016 / K3.1 Pro）APPROVED，Critical/Important/Minor 0，功能逻辑变化清单批准。真实证据：identity-default-audit/logs 保存各轮 RED、interim、GREEN、regression、baseline 及 JSON null/NPE、异常分类、0:0 discoveryError 切片等专项日志；back worktree 实际 Maven 编译/测试编译 BUILD SUCCESS、Checkstyle 0 violations、PMD BUILD SUCCESS，并逐类运行直接测试类；4 个既有失败在干净 HEAD archive 副本逐类复现并有 baseline 日志，SpToolCallingManagerIdentityTest 旧线程名失败在改动前后日志同现，均未写全绿。IDEA Reformat Code 实际范围：本轮提交门禁不修改已通过独立审查的冻结代码，9 个生产文件未重新执行 IDEA Reformat Code（NOT_RUN），未执行 IDEA Inspect Code；9 个生产文件保持冻结 diff 既有格式，真实 javac 编译、Checkstyle 与 PMD 已覆盖。提交后干净 git archive HEAD 临时副本的 compile/test-compile/checkstyle/pmd 与直接测试类回归在该记录形成时尚未执行、不写成通过，将在提交后执行并写入 identity-default-audit/COMMIT.md、REGRESSION.md、commit-logs 与 regression-logs；全量后端测试、真实模型/浏览器 E2E、服务启动或重启、Redis Cluster/受控滚动为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T19:22:00+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-296 DEEPSEEK-REVIEW-3 APPROVED；独立 K3.1 Pro 终审 agent-2016 K31-CODE-REVIEW-2 APPROVED，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "身份缺失语义统一为仅 null 表示缺失，显式 0、负数及其他 long 值有效：ToolExecutionEnvelope、RunSnapshot、RecoveryChain.NotifyVerifyState 身份字段改为 Long，构造器/精确整数解析拒绝 null、缺字段、非整数、溢出与非法字符串；RunContextScope.isUsable(Long,Long) 只判非 null；SpToolCallingManager 无快照且无匹配可信信封时使用 denied 作用域清除残留身份；ConfirmGate.runDispatchWorker 与 ResumeService.withRunIdentity 删除 null 到 0/0 及默认语言分支。",
+          "reason": "同步执行与持久化边界不得把无身份默认成 0/0 或截断数值，只有 null 表示缺失才能隔离无身份与显式 0/负数。",
+          "impact": "正常记录身份（含显式 0、负数、正数）的协议 JSON、快照读写、工具执行、续跑与派发路径保持原有语义；无快照且无可信身份的工具执行改用显式无身份作用域；缺身份信封、快照、写入和 notify 链失败关闭。"
+        },
+        {
+          "change": "持久化与后台恢复逐条隔离并保留原始 member：RunStore.readSnapshot 对合法 JSON null 抛 IllegalStateException、缺身份 JSON 对象记 WARN 返回 null；recordIdentityOf/openSnapshotWriteScope 对缺身份失败关闭且不拆箱；deleteRunKeys 直接使用删除身份并删除 0:0 repair 回退与两参 renewSessionRunsIndex；RecoveryCandidate 增加原始 recoveryMember（直接取 tuple.getValue()）并保存原始 score；pruneRecoveryMembers 逐成员异常隔离记 WARN 继续；ResumeService.appendDiscovered 逐候选隔离并生成携带原始 recoveryMember/dueAtMs 的 SNAPSHOT_MISSING/SNAPSHOT_INVALID/READ_FAILED 跳过项，先识别 AiStateUnavailableException 与非 IllegalStateException 为 READ_FAILED；StartupResumeRunner identityField 精确解析 Long、IDENTITY_INVALID/DISCOVERY_ERROR 逐条跳过且无副作用、cursorOfLast 只读原始 recoveryMember 缺失记 ERROR 不重建、ownedItems 对精确 0:0 调用者排除带 discoveryError 报告项并保留正常 0/0 与其他身份路径。",
+          "reason": "一条损坏快照、缺身份记录或读取异常不得默认成 0/0 或中止整批；游标必须逐字使用 Redis 原始 member 才能越过非规范同分成员并防止错误归属冒充 0:0 报告项。",
+          "impact": "正常到期候选、显式 0/负数身份、正常 0/0 报告项、其他身份切片、恢复扫描分类与游标推进行为保持；异常分类和跳过项增加 discoveryError 可观测字段；缺身份快照读取为 null 并 WARN，JSON 字面量 null 仍按损坏值抛 IllegalStateException。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "2 个 hunk：删除 runDispatchWorker 中 snapshot 为 null 时 new TenantUser(0L,0L) 与 RequestContext.DEFAULT_LANGUAGE 默认分支，直接使用上游已保证非空的快照身份与语言；同时移除不再使用的 RequestContext import。正常派发身份、语言作用域、租约释放与重试路径不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "5 个 hunk：无快照且无匹配可用信封时由 open(0L,0L) 改为 RunContextScope.denied() 并抽取 executionRecordScope 保持方法不超过 50 行；含缺失身份的快照记 WARN 后按无快照失败关闭；readRecordSnapshot 先用 Long 原值经 isUsable 判空再拆箱读取；相关注释同步为 null 缺失语义。正常快照/信封身份作用域、READ+BACKEND 无快照执行结构保持不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java",
+          "status": "checked",
+          "reason": "7 个 hunk：tenantId/userId 由 primitive long 改为 Long 并在紧凑构造器拒绝 null；fromSnapshot 在快照缺身份时记 WARN 返回 null 不造无主信封；fromMap 身份字段改用 JsonValues.longValueExact 精确解析，缺失/null/非整数/溢出/非法字符串返回 null，显式 0 与负数保留，非身份字段 longOrZero/longOrNull 规则、语言校验与 toSnapshot 行为不变；Javadoc 同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryChain.java",
+          "status": "checked",
+          "reason": "2 个 hunk：NotifyVerifyState 的 tenantId/userId 由 long 改为 Long 并增加紧凑构造器拒绝 null，使 Jackson 缺字段或显式 null 反序列化抛错并进入 RecoveryWorkStore.decodeClaimedChain 既有 catch invalid-chain 丢弃路径；显式 0/负数通过 notifyVerify 装箱保持有效，链类型与校验逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "12 个 hunk：withRunIdentity 删除 snapshot==null 时 open(0L,0L) 分支；listRunsForRecoveryAfter/discoverRecoveryRuns 将候选原始 recoveryMember 与 dueAtMs 传入 appendDiscovered；recoveryRun 正常项写入原始 recoveryMember；appendDiscovered 增加每候选 RuntimeException 边界并产出带 runId/tenantId/userId/dueAtMs/原始 recoveryMember/discoveryError 的跳过项，discoveryFailureCode 先识别 AiStateUnavailableException 与非 IllegalStateException 为 READ_FAILED 再将其余 IllegalStateException 归为 SNAPSHOT_INVALID，缺失快照为 SNAPSHOT_MISSING；普通列表模式不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "5 个 hunk：tenantId/userId 字段由 long 改为 Long 并保留 JsonProperty/JsonFormat(STRING)/ToString.Include；asMap 对 null 输出 null 避免 Long.toString(null) NPE；字段 Javadoc 标明 null 表示缺失身份，显式 0/负数在 JSON 与 asMap 中保持原值。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "21 个 hunk：readSnapshot 对合法 JSON 字面量 null 在访问身份前按损坏值抛 IllegalStateException，对缺身份 JSON 对象记 WARN 返回 null，再做其余校验/归属复核/拆箱；recordIdentityOf 缺身份返回 null，openSnapshotWriteScope 用空值安全错误消息失败关闭；deleteRunKeys 与索引清理直接使用非空删除身份并删除 repair 0:0 与身份为 null 分支，删除无生产调用两参 renewSessionRunsIndex；isActiveRunTouched 对缺身份快照记 WARN 返回 false；RecoveryCandidate 增加 recoveryMember 且三个候选构造入口直接保存 tuple.getValue() 原始字符串与原始 score；pruneRecoveryMembers 拆出 pruneRecoveryMember 逐成员 catch RuntimeException 记 WARN 并继续。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "9 个 hunk：identityField 改返回 Long 并用 JsonValues.longValueExact 精确解析；processPipelineCandidate 对缺失/非法身份追加 IDENTITY_INVALID skipped 后返回，对 discoveryError 候选追加 DISCOVERY_ERROR skipped 且不进入租约/订阅/offer/expired/resume 副作用，显式 0/负数继续；cursorOfLast 只读取候选项携带的 raw recoveryMember，缺失/空白记 ERROR 并返回 null 不重建；ownedItems 经 identityField 判等并新增 isZeroCallerDiscoveryError 仅对精确 0:0 调用者排除带 discoveryError 的报告项，正常 0/0 与其他身份路径保留；asLong 仅继续用于 dueAtMs/updatedAtMs/activeAtMs 等非身份字段。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunContextScope.java",
+          "status": "checked",
+          "reason": "3 个 hunk：isUsable(long,long) 恒 true 改为 isUsable(Long,Long) 仅判两个值非 null；类注释同步为任意 long 含 0/负数有效且只有 null 表示缺失；open/denied/嵌套还原与语言行为保持不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批未新增或升级任何依赖；身份精确整数解析复用项目现有 JsonValues.longValueExact，判空与文本处理复用 RunContextScope.isUsable、StringUtils/ObjectUtils，数组/集合/Map 未新增手写通用工具；日志文案固定、参数化符合现有 SLF4J 用法，未引入第二套 mapper 或公共工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "9 个生产文件使用 Long 可空字段与显式 null 判空，避免自动拆箱 NPE；执行/清理/发现方法在改动后均不超过 50 行（SpToolCallingManager 抽取 executionRecordScope、RunStore 拆出 pruneRecoveryMember），RunStore 清理与候选代码圈复杂度通过 PMD；新增布尔辅助 isZeroCallerDiscoveryError 以 is 前缀命名，保留既有 Lombok 与 record 用法，未新增 Jackson mapper 或禁止的 null 注解；Checkstyle 0 violations、PMD BUILD SUCCESS、真实 javac 编译通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增异常边界均为 catch RuntimeException 后记录 WARN 并保留 Throwable 与 candidate/member/runId/dueAtMs 上下文（ResumeService.appendDiscovered、RunStore.pruneRecoveryMember、RunStore.isActiveRunTouched），cursorOfLast 缺原始 member 记录 ERROR 并保留 runId/dueAtMs，ToolExecutionEnvelope/RunStore 缺身份记录 WARN；无空 catch、无吞错伪造成功、无原始 Prompt/响应体或敏感信息打印，日志参数化且未新增限流或异步掩盖。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只修改后端身份识别、快照读写、工具信封、恢复候选与恢复队列链路，不修改前端页面、i18n 资源键、用户可见文案、卡片、按钮或 ToC 交互流程；未新增技术话术或重复确认。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "只修改现有 Redis 快照/恢复索引读取与写侧身份边界：候选原始 member 与 score 直接来自 ZSET tuple，缺身份快照读取返回 null 且写侧失败关闭，prune 逐成员隔离，恢复发现逐候选跳过并保留原始游标；未新增键、TTL、Lua 脚本、DB 访问、线程池、锁或跨槽操作，Redis Cluster 同槽键形与现有生命周期/TTL 规则保持不变，恢复报告切片仅按既有身份边界加 0:0 discoveryError 排除。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 解码、SSE/JSON 帧解析、代理对或字素簇截断、分页与 Excel 工作表名逻辑；恢复游标直接按原始 Redis member 字符串比较与透传，不做截断、转码或自然语言意图匹配。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对冻结 IMPLEMENTATION-DIFF.patch 与主仓暂存区 29 文件 136 hunk：git apply --cached --check 与 git apply --cached EXIT 0，29 个暂存 blob 与施工 worktree 29/29 hash-object 匹配，git diff --cached --check EXIT 0，暂存 diff 与冻结 patch 的 git patch-id --stable 均为 3851009f... 无 foreign hunk、无前端/Excel 文件；v4 covered 仅 9 个生产文件，20 个测试文件排除，新指纹未在父逻辑历史出现且当前日期 2026-12-20 无需新归档；独立 DEEPSEEK-REVIEW-3 APPROVED 与 K31-CODE-REVIEW-2 APPROVED 0/0/0；identity-default-audit/logs 保存各轮 RED/GREEN/regression/baseline 日志，back worktree 真实 Maven compile/test-compile BUILD SUCCESS、Checkstyle 0 violations、PMD BUILD SUCCESS 并逐类直接测试，4 项既有失败有 HEAD 干净 archive 基线日志；IDEA Reformat Code 在 9 个生产文件上 NOT_RUN（不修改冻结已审代码），未做 IDEA Inspect Code；提交后 git archive HEAD 干净副本回归在本记录形成时尚未执行、不写成通过，全量测试、真实模型/浏览器 E2E、服务启动/重启、Redis Cluster 与受控滚动为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:5a66e01a3592432b1a28ff4c18dd0d20ec1a7d4aa486651cdeb7910f30960b9a",
+      "status": "reviewed",
+      "reason": "公共筛选批次提交门禁（执行者 agent-297 / DeepSeek/deepseek-flash）：先按唯一命令自证身份并核对主仓 main HEAD 0eef0ce7194061dee6a6bc425ba560ca415dd020、index 暂存 0 行、主仓既有无关脏改动未触碰后，确认施工 worktree export-common-filter（detached 基线 0eef0ce7）干净 diff 与冻结 IMPLEMENTATION-DIFF.patch 逐字节一致（均 sha256 2e9da86b3d206a9ea7aef0647b9be8e59cde9eb86b34ebbcbb569901954732ef，1450 行），使用 git apply --cached --check 与 git apply --cached 精确应用补丁（均 EXIT 0），仅暂存白名单 9 文件：4 个批准的生产文件（backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java、frontend/src/components/export/ExportFilterFields.vue、frontend/src/components/export/ExportFilterLaunchDialog.vue、frontend/src/utils/export-filter-form.ts）与 5 个直接相关测试文件（backend/src/test/java/com/example/configmgr/ai/gate/ToolPreflightServiceTest.java、backend/src/test/java/com/example/configmgr/export/filter/TaxUnitConditionValidatorTest.java、frontend/tests/export-filter-fields.spec.ts、frontend/tests/export-filter-form.spec.ts、frontend/tests/export-filter-launch-dialog.spec.ts），无未跟踪/越权/后端其他生产文件；暂存 946 insertions / 78 deletions、47 hunk，git diff --cached --check EXIT 0，暂存 diff sha256 与冻结 patch 一致，9 个暂存 blob 与施工 worktree git hash-object 9/9 匹配。v4 covered 仅 4 个非测试生产文件（validator 5 hunk、Fields 6 hunk、LaunchDialog 2 hunk、export-filter-form 4 hunk），5 个测试文件按 v4 排除，ledger 自身排除；当前 ledger 以 HEAD 7 条同日期记录为基线追加第 8 条新指纹记录（worktree 既有 ledger 旧副本未触碰，index 以 HEAD ledger 追加），archiveIndex 33 条最新 2026-12-19 count 27 未改，当前日期 2026-12-20 不变无需跨日归档，新指纹未在父逻辑历史出现。IDEA Reformat Code 实际执行范围仅为后端生产文件 ExportFilterConditionValidator.java（projectPath 指向施工 worktree，返回 ok；执行后 git diff sha256 仍为 2e9da86b... 无额外变化），前端生产文件按规范禁止 IDEA 格式化、保持既有格式与定向 ESLint 通过；重新核对最终 diff 后后端 compile/checkstyle:check/pmd:check 均 EXIT 0（空日志）。功能逻辑变化清单：公共筛选区始终显示且与 schema/选择集解耦（空 schema 回退固定 taxCalcCommunityCode 字段）；所有选中 TAX_UNIT 共享同一组计税单元值且只写 TAX_UNIT，GLOBAL/COUNTRY/未知层级不接收/被清理，其他条件保留；人工弹窗无 TAX_UNIT 时用组件本地 localCommonSelection ref 保留当前实例选择且不写任何 item，不做跨组件/后续选择迁移；ExportFilterLaunchDialog currentInput/submittedItems 将当前公共卡显示或编辑的共享值统一写入全部 TAX_UNIT（未编辑、刷新恢复、多个 TAX_UNIT 不同旧值直接提交均统一）并清理非目标公共键；后端 draftTargets 仅返回本批 TAX_UNIT、sanitizeConditions 清理非 TAX_UNIT/未知层级公共字段，并每批缓存去重 defCodes 的 levelFor 层级映射，safeLevelFor 捕获 RuntimeException 记录 WARN 并按未知层级处理，buildDraftItems/sanitizeDraftItems 不因目录异常抛出；normalizeLaunchItem/执行查询映射/SchemaService/其他导出流程与 AI 导入代码未改。独立审查：DeepSeek 复审（agent-296 DEEPSEEK-REVIEW-ROUND-1）APPROVED，Critical/Important 0，Minor 1 为集成测试证据时效提示；K3.1 Pro 终审（K31-CODE-REVIEW）APPROVED，Critical/Important/Minor 0 且 Minor 1 时效提示明确不阻塞。核心证据：前端直接测试 export-filter-form 14/14、export-filter-fields 17/17、export-filter-launch-dialog 38/38（logs/green-fix-round-1-*.log）；前端 typecheck/定向 ESLint 空日志 EXIT 0、build EXIT 0（✓ built in 27.84s）；后端 surefire 报告 TaxUnitConditionValidatorTest 6/0/0、CreateTaskExportFilterDraftTest 17/0/0、HtaxRealExcelExportTest 8/0/0（logs/surefire-*.xml 与最终代码逐类补跑日志 delivery-*.log）；ExportStartFormTest 33 tests / 1 failure 与干净基线 baseline-export-start-form.log 同名失败一致（launchPreflightSkipsBlankText），未写全绿；ToolPreflightServiceTest 67 tests / 5 failures + 1 error 与基线 baseline-tool-preflight.log 逐项一致，非本批引入；RED 日志 logs/red-*.log 与 red-fix-round-1-*.log 均留存。提交后干净 git archive HEAD 副本回归在该记录形成时尚未执行，不写成已通过，将在提交后执行并写入 DELIVERY.md；全量前后端测试、真实浏览器、服务启动/重启、真实模型/AI 对话为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T22:22:00+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-296 DEEPSEEK-REVIEW-ROUND-1 APPROVED；独立 K3.1 Pro 终审 agent-2015 K31-CODE-REVIEW APPROVED，Critical/Important/Minor 0，Minor 1 为证据时效提示）",
+      "specChanges": [
+        {
+          "change": "AI inline 计划（export-filter-form.ts）公共筛选区与选择集/层级解耦，始终显示公共计税单元字段（schema 为空回退固定字段定义）；commonTargets 仅取选中 TAX_UNIT，共享值只写全部 TAX_UNIT，GLOBAL/COUNTRY 不收公共字段，其他条件保留；无 TAX_UNIT 时不写任何 item。",
+          "reason": "落实公共筛选始终显示与所有 TAX_UNIT 共享同一组计税单元值、只写 TAX_UNIT 的唯一口径，移除不同 owner/双字段兼容逻辑。",
+          "impact": "仅固定导出筛选表单计划与提交映射；text/enum/multi_select 适配、optionsFrom tax-units、其他字段语义与未知字段丢弃行为不变。"
+        },
+        {
+          "change": "人工弹窗（ExportFilterFields.vue、ExportFilterLaunchDialog.vue）公共分组始终显示；updateCommonTaxUnits 仅写所有 TAX_UNIT 并移除非目标公共键，无 TAX_UNIT 时用组件本地 ref 保留当前实例选择且不写 item；currentInput/submittedItems 未编辑或恢复直接提交时将共享展示/编辑值统一写入全部 TAX_UNIT，清理 GLOBAL/COUNTRY 公共字段并保留其他条件。",
+          "reason": "使人工弹窗与最终口径一致，避免非目标层级携带公共字段、不同 TAX_UNIT 旧值残留或选择后立即清空，覆盖完全未编辑/刷新恢复提交路径。",
+          "impact": "仅独立导出筛选弹窗状态呈现与提交映射；launchHandler/launch payload 身份字段、其他条件、校验/单飞与草稿变更事件保持不变，不新增 store 或迁移逻辑。"
+        },
+        {
+          "change": "后端导出草稿校验（ExportFilterConditionValidator.java）draftTargets 对 taxCalcCommunityCode 只返回本批 TAX_UNIT；sanitizeConditions 清理非 TAX_UNIT/未知层级公共字段并保留其他条件；每批缓存去重 defCodes 的 levelFor 结果，levelFor 抛出 RuntimeException 时记录 WARN 并按未知层级处理，buildDraftItems/sanitizeDraftItems 不抛出。",
+          "reason": "防止 AI 创建草稿与恢复把公共计税单元写入 GLOBAL/COUNTRY/未知层级，避免目录异常阻断建卡或每项重复目录调用。",
+          "impact": "仅导出筛选草稿目标与去噪及层级读取异常处理；normalizeLaunchItem、执行查询映射、SchemaService 与其他导出/导入流程不变，正常 TAX_UNIT 共享值语义保持。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java",
+          "status": "checked",
+          "reason": "5 个 hunk：buildDraftItems/sanitizeDraftItems 每批构造去重 defCodes 层级映射；draftTargets 公共字段忽略 owner 仅返回 TAX_UNIT；sanitizeConditions 按层级清理非 TAX_UNIT/未知层级公共字段并保留其他条件；levelsFor 每批缓存一次 levelFor，safeLevelFor 捕获 RuntimeException 记 WARN（含 defCode 与 Throwable）返回 null 按未知处理；方法规模与命名符合规范，IDEA Reformat 执行后 diff 无变化，compile/Checkstyle/PMD 通过。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterFields.vue",
+          "status": "checked",
+          "reason": "6 个 hunk：公共分组无条件渲染并回退固定 taxCalcCommunityCode 字段；taxUnitDefCodes 精确按 level TAX_UNIT 计算；catalog 加载避免重复；commonTaxUnitValue 仅从 TAX_UNIT 旧值恢复并在无目标时返回组件本地 localCommonSelection ref；updateCommonTaxUnits 只写全部 TAX_UNIT、清理非目标公共键且无目标时仅保留当前实例本地值；其他条件下拉/校验/布局逻辑不变，前端未使用 IDEA 格式化。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "2 个 hunk：引入 isArray/uniq；新增 taxUnitDefCodes/sharedTaxUnitValue/submittedItems，按 activeSchema TAX_UNIT 目标统一写入当前公共卡共享值（无共享值清空），非目标 GLOBAL/COUNTRY/未知层级删除 taxCalcCommunityCode，其他条件保留；currentInput 统一经 submittedItems 覆盖未编辑/恢复/多目标不同旧值与 inline 提交/取消出口，revision/fingerprint/launchHandler 行为不变。"
+        },
+        {
+          "path": "frontend/src/utils/export-filter-form.ts",
+          "status": "checked",
+          "reason": "4 个 hunk：导出固定公共字段定义与查找回退；createExportFilterFormPlan 始终生成 common_tax_unit，commonTargets 仅取 TAX_UNIT；删除 hasDistinctCommonValues/commonOwners/taxUnitSchema 兼容控制，所有配置专属公共字段跳过且其他字段 binding 不变；exportFilterInitialValues 从 TAX_UNIT 首个非空公共值恢复；exportFilterItems 只向 commonTargets(TAX_UNIT) 写共享值，其他条件保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批未新增或升级依赖；前端复用既有 Vue/Element Plus/TaxUnitMultiSelect/lodash 的 isEmpty/isArray/find/uniq/size/trim 等能力，后端复用已有 Strings.CS/CollectionUtils/MapUtils/Objects 等；无手写防抖、深拷贝、字符串截断或新增公共工具类。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "后端仅改 ExportFilterConditionValidator：新增 levelsFor/safeLevelFor/isTaxUnitLevel/draftTargets 方法规模小，集合判空复用 CollectionUtils/MapUtils，字符串比较使用 Strings.CS，Objects::nonNull/方法引用使用既有依赖，异常捕获记录 WARN 并保留 Throwable；无 Boolean 包装误用、无新 Lombok/注解、无 Optional 容器；前端未引入新状态机或 store。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "safeLevelFor 捕获 RuntimeException 后以 log.warn 单行参数化记录固定英文消息、defCode 上下文与 Throwable 末参，返回 null 按未知层级处理且 buildDraftItems/sanitizeDraftItems 不抛出；前端沿用既有 logCaughtError/userFacingErrorText 与 ElMessage 路径，不吞错、不泄露敏感信息、不伪造成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "公共筛选卡始终显示且无 TAX_UNIT 时当前实例本地选择不立即清空，保留 GLOBAL/COUNTRY 等其他条件；未新增文案/key/依赖，既有表单标签、分组、校验与交互流程不变；仅影响固定导出筛选公共字段展示与提交值归属。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改后端 API/SSE/Redis/数据库协议与并发；前端仅调整导出筛选 plan/currentInput 映射与组件本地 ref，不新增请求、锁、缓存或跨实例状态；后端层级映射仅每批调用内缓存并按批结束丢弃，不持有跨请求状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 增量解码、SSE/JSON 帧流解析、代理对或字素簇截断、分页与 Excel 工作表名；仅处理固定筛选字段集合与 JSON DTO 值映射，字符串值原样保留。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 审查最终暂存 9 文件 47 hunk：git apply --cached --check 与 git apply --cached EXIT 0，暂存 diff sha256 与冻结 IMPLEMENTATION-DIFF.patch 一致 2e9da86b...，9 个暂存 blob 与施工 worktree 9/9 匹配，git diff --cached --check EXIT 0，无未跟踪/越权文件；IDEA Reformat 仅后端生产文件且 diff 不变；最终前端 14/17/38 tests、typecheck/ESLint/build 通过；后端 surefire 6/17/8 通过，HtaxRealExcelExportTest/ExportStartFormTest 在最终代码逐类补跑（后者 33/1 失败与干净基线同名一致）、ToolPreflight 基线失败逐项一致；compile/checkstyle/pmd EXIT 0；DeepSeek/K31 审查 APPROVED；记录形成时提交后干净 archive 回归尚未执行不写成通过，全量测试/真实浏览器/服务重启为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:7c3ff15f5bc2f66e71269c701023919ae0903aa155ad98987ccf273400cbb6aa",
+      "status": "reviewed",
+      "reason": "导入暂存前端批次提交门禁（执行者 agent-370 / DeepSeek/deepseek-flash）：先执行规定 node 身份自证并核对 wire.jsonl 中 agent-370 与 DeepSeek/deepseek-flash 匹配；核对主仓 main 已从本批基线 0eef0ce7194061dee6a6bc425ba560ca415dd020 前进到 83bc79035ac144e74d30eb26d10188f6d1133e0c（远端 origin/main 同为 83bc7903），按重放要求将施工 worktree 基线切到 83bc7903 并用 git checkout 仅同步该提交的 10 个无关文件（不含本批 24 文件），随后核对本批 diff 与冻结 DIFF.patch 逐字节一致（均 5584 行、223883 字节、sha256 625016fa2b5a5e59cc6782b3dd2f49492673ab9ca8dc52eb7f39b20af0505f06），逐 hunk 审查全部 10 个非测试前端文件及 14 个测试文件变更，无 AI 对话代码、无后端/日志/密钥/依赖/本地绝对路径进入补丁；使用 git apply --cached --check 与 git apply --cached 精确暂存白名单 24 文件（16 modified + 8 new，4432 insertions / 251 deletions），本 ledger 追加后同批暂存为第 25 个文件，git diff --cached --check EXIT 0。v4 covered 仅 10 个非测试文件（frontend/src/api/jobs.ts、frontend/src/components/wizard/DefSelector.vue、frontend/src/locales/en-US.json、frontend/src/locales/zh-CN.json、frontend/src/types/data.ts、frontend/src/types/job.ts、frontend/src/types/task.ts、frontend/src/utils/import-precheck-binding.ts、frontend/src/views/ExportWizardView.vue、frontend/src/views/ImportWizardView.vue），14 个 frontend/tests 测试文件按 v4 排除，ledger 自身排除；父 ledger 以 83bc7903 树 8 条同日期记录为基线（含 22:22 公共筛选记录）仅末尾追加第 9 条新指纹记录，archiveIndex 33 条最新 2026-12-19 count 27 未改，当前日期 2026-12-20 无需跨日归档，新指纹未在父逻辑历史及归档出现。独立审查：DEEPSEEK-REVIEW-ROUND-1 APPROVED、K31-FINAL 0 问题。真实证据：round3-final-typecheck.log PASS、round3-final-eslint.log PASS（ImportWizardView.vue、types/job.ts、types/data.ts）、round3-final-build.log ✓ built in 33.99s、round3-final-import-shared-def-table.log 15 passed、round3-final-import-check-status-fidelity.log 9 passed，更早各轮 RED/GREEN 与 direct/adjacent 逐文件日志及 HEAD 基线失败日志保留在仓外 logs 目录；前端按规范禁止 IDEA Reformat Code，本批未对任何前端文件执行 IDEA 格式化；提交后干净 git archive HEAD 副本逐文件回归、typecheck/ESLint/build 在本记录形成时尚未执行、不写成已通过，将在提交后执行并写入 DELIVERY.md；后端联调、真实服务启动、浏览器 E2E、全量测试与 AI 对话相关路径为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T23:27:13+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 DEEPSEEK-REVIEW-ROUND-1 APPROVED；独立 K3.1 Pro 终审 K31-FINAL 0 问题 APPROVED）",
+      "specChanges": [
+        {
+          "change": "发布差异接口契约（frontend/src/api/jobs.ts、frontend/src/types/job.ts、ImportWizardView.vue）：GET /jobs/{jobId}/diff 返回 JobDiffSummary { items: [{ defCode, rowCount: number | string }] }（Long 十进制字符串兼容 number），前端 parseDiffSummary 严格归一化为 NormalizedJobDiffSummaryItem[]（拒绝负数、小数、空串、前导零、科学计数、非安全整数等）；新增 GET /jobs/{jobId}/diff/rows?defCode&page&size 分页接口 getDiffRows 并在 jobsApi 导出；发布步骤仅加载摘要，展开配置项行时按需分页读取明细并显示 loading/error/empty/page 信息。",
+          "reason": "后端将整任务暂存行改为摘要与明细分页接口，前端必须按新契约分页读取并避免把无效计数伪造为通过或空数据。",
+          "impact": "仅导入向导发布步骤暂存摘要与明细读取及其响应校验；PUBLISH 作业创建、发布模式确认、冲突展示和其他页面调用不变。"
+        },
+        {
+          "change": "文件版本与预检绑定契约（frontend/src/types/task.ts、frontend/src/utils/import-precheck-binding.ts、ImportWizardView.vue）：TaskFile 新增可选 storageKey?: string | null；PRECHECK 作业 resultJson 摘要结构为 { defCode: { UPLOAD: { version, storageKey, sha256?, size? } } }；evaluatePrecheckBinding 校验任务项 defCode 集合与摘要完全一致、每项唯一 UPLOAD 文件且 version/storageKey 与摘要一致、预检作业 COMPLETED 且 errorCount=0，updatedAt 不参与判定；任一缺失、非法、过期或刷新失败按 fail-closed 非 fresh，并在焦点/可见、上传后、作业快照与终态刷新绑定，非 fresh 阻断自动导入、启动导入、提交复核与下一步。",
+          "reason": "落实预检写暂存、导入消费暂存的新口径，确保只有当前任务项与当前 UPLOAD 文件版本/存储键一致且预检通过的结果才可继续推导导入与复核。",
+          "impact": "仅导入向导预检绑定刷新、门禁判断与相关提示；文件上传/编辑页面、后端接口与作业轮询基础库不变。"
+        },
+        {
+          "change": "共享配置项表格与复核入口交互（DefSelector.vue、ImportWizardView.vue、ExportWizardView.vue、locales/zh-CN.json、locales/en-US.json）：DefSelector 新增 selectionDisabled/editDisabled/showStatus/statusLabel/showExpand props 与 #status/#expand 插槽及 expand-change 事件；导入向导四步共用 TaskWizard 顶部单一 DefSelector 实例并显示按步骤状态列，复核步骤仅只读，goStep 1→2 在非锁定态直接打开复核弹窗并停留在第 1 步，isDesignatedReviewer 排除提交人；导出向导显式 show-edit-action=false；文案改为预检写暂存、导入不重读文件/不重写暂存，补齐状态/明细/绑定提示并移除 groupTitle/first100/status.checkErrorCount/review.submit 等失效键。",
+          "reason": "统一新旧步骤的配置项表格与状态呈现，避免各步骤重复挂载表格和旧文案误导；提交人不可自审与复核弹窗入口按用户操作路径收敛。",
+          "impact": "仅配置项表格展示/操作禁用拆分、导入与导出向导的状态与复核入口及中英文文案；既有默认 props 调用方行为不变，AI 导入/导出筛选业务逻辑不变。"
+        },
+        {
+          "change": "暂存行注释口径（frontend/src/types/data.ts）：ConfigStagingRow.baseVersion 注释由导入时刻改为预检暂存快照时对应已发布行版本号，null 表示预检快照时为新增行。",
+          "reason": "与后端预检写暂存快照口径保持一致，避免注释与实际发布并发冲突检测时机矛盾。",
+          "impact": "仅注释文档变化，字段类型与运行时代码不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/api/jobs.ts",
+          "status": "checked",
+          "reason": "逐 hunk 审查 2 处：getDiff 返回类型由 ConfigStagingRow[] 改为 JobDiffSummary 并更新注释；新增 getDiffRows(jobId, defCode, page=0, size=50, config) 调用 GET /jobs/{jobId}/diff/rows 分页并在 jobsApi 导出。核查交易身份 withTestIdentity 配置透传、错误处理与其他 jobs API 路径未改，无冗余依赖。"
+        },
+        {
+          "path": "frontend/src/components/wizard/DefSelector.vue",
+          "status": "checked",
+          "reason": "逐 hunk 审查模板与脚本：新增 selectionDisabled/editDisabled/showStatus/statusLabel/showExpand props（默认 false/空串保持旧行为），新增 #status/#expand 插槽、展开列与 expand-change 事件及 onExpandChange 行匹配；isSelectionDisabled/isEditDisabled 组合 disabled 控制筛选、全选、行勾选、编辑按钮与 aiAttrs aria-disabled。核查旧调用方仅传 disabled 时行为一致，依赖仅复用已有 lodash。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 审查英文文案：新增 views.import.status 的上传/预检/导入/复核/发布/暂存状态键与 detail 明细分页键、stagingHint/stagingLoadFailed/stagingUnknown/msg.precheckRunning/precheckBindingRefreshing/precheckBindingStale；将 precheckPassed/precheckHint/importHint 改为预检写暂存与导入消费暂存口径；删除 groupTitle/first100/status.checkErrorCount/review.submit 失效键。未改动其他命名空间。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 审查中文文案：与 en-US.json 同步新增 views.import.status/detail/staging* 及 msg.precheckRunning/precheckBindingRefreshing/precheckBindingStale 键，改写 precheckPassed/precheckHint/importHint 为预检写暂存、导入消费暂存本轮且不重读文件/不重写暂存，删除 groupTitle/first100/status.checkErrorCount/review.submit。键集合与英文一致，JSON 由 typecheck/build 校验。"
+        },
+        {
+          "path": "frontend/src/types/data.ts",
+          "status": "checked",
+          "reason": "仅 1 行 baseVersion 注释变更：由导入时刻已发布行版本改为预检暂存快照时已发布行版本号、null 表示预检快照时为新增行；未修改 ConfigStagingRow 字段名、类型或 parseRowData 行为，逐 hunk 无其他改动。"
+        },
+        {
+          "path": "frontend/src/types/job.ts",
+          "status": "checked",
+          "reason": "新增 JobDiffSummaryItem { defCode; rowCount: number | string }、NormalizedJobDiffSummaryItem { defCode; rowCount: number } 与 JobDiffSummary { items } 三个导出接口并注明 Long 计数序列化兼容；未改既有 Job/ValidationIssue 字段，逐 hunk 仅追加 20 行类型定义。"
+        },
+        {
+          "path": "frontend/src/types/task.ts",
+          "status": "checked",
+          "reason": "TaskFile 新增可选字段 storageKey?: string | null 及不可变存储键注释；未改动 Task 其他字段或 readImportMode/TaskSteps 常量，逐 hunk 仅新增 2 行，供预检绑定摘要与当前文件比对使用。"
+        },
+        {
+          "path": "frontend/src/utils/import-precheck-binding.ts",
+          "status": "checked",
+          "reason": "新增 177 行纯工具：parsePrecheckBindingSummary 解析预检 resultJson 的 {defCode:{UPLOAD:{version,storageKey,sha256?,size?}}}，空串/非法 JSON/缺 version 或 storageKey/缺 UPLOAD 均返回 null，JSON.parse 异常经 logCaughtError 记录并带 dedupe:true；readVersion/readStorageKey 仅接受有限数字或非空字符串；evaluatePrecheckBinding 校验 task/files 可用、items 非空、defCode 去重集合与摘要完全一致、每项唯一 UPLOAD 文件、version 与 storageKey 匹配、作业 COMPLETED 且 errorCount=0，忽略 updatedAt，失败返回具体 PrecheckBindingFailure 且不产生副作用。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "仅 1 行新增 :show-edit-action=false 传给 DefSelector，明确导出向导配置项表格不显示编辑入口；未改动导出筛选、步骤、API 或模板其他区域，逐 hunk 核对无连带变更。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 审查 47 处改动：将共享 DefSelector 移出四步 v-show 到 TaskWizard 顶部单实例，新增步骤状态列与展开暂存明细模板、uploadStatusOf/checkStatusOf/reviewStatusOf/importResultOf/publishStatusOf/stagingStatusOf 等纯状态函数；新增 refreshBinding 与焦点/可见/上传后/作业快照与终态刷新，try-catch-finally 记录 import-wizard:binding-* 并以 bindingRequestSeq/generation/taskId fence；门禁接入 isReviewRoundReady/canEnterReviewStage/canSubmitReview/canStartImport/startImport/maybeAutoStartImport/goStep，goStep 1→2 打开复核弹窗停留 step1，isDesignatedReviewer 排除 submitterId；check issues 最多 5 页每页 200 严格解析 Spring Page 并以 issuesRequestSeq/per-kind seq/jobKey fence，失败不伪造通过；暂存摘要与明细 parseDiffSummary/parseDiffRowsPage 严格校验分页页位，独立 request seq/jobKey fence 与 reset/invalidate，错误显示 error/unknown 卡片；precheckPassed/precheckFailed/importPassed 事实与文案更新；卸载移除 focus/visibilitychange 监听；catch 统一 logCaughtError，无吞错、无敏感信息与 AI 对话代码。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批仅复用 fronts 既有依赖与工具：lodash 的 every/filter/isEmpty/isPlainObject/map/some/trim/uniq、既有 jobsApi/tasksApi/withTestIdentity/logCaughtError/userFacingErrorText/watchJob/DefSelector，未新增三方包、未改 package.json 或锁文件，未复制另一套组件或状态机。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批 10 个非测试文件全部为 frontend 的 TypeScript/Vue/JSON 文件，未新增或修改任何 Java 后端文件；前端类型与方法命名沿用现有 jobsApi/DefSelector/ImportWizardView 风格，未新增跨层接口或重复类型定义。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核查异常路径：parsePrecheckBindingSummary 的 JSON.parse catch 调 logCaughtError 带去重标签 utils/import-precheck-binding.ts:parse；refreshBinding 的 files/task/jobs 与整体 catch 记录 import-wizard:binding-files/task/jobs/refresh 并置 currentFiles=null 与失败原因 fail-closed；refreshIssues 记录 import-wizard:issues:<kind> 且失败时 check 状态置 failed/unknown 不伪造通过；loadStaging/loadStagingDetail 记录 import-wizard:staging-summary/-detail 并保留 error/previous 页面状态；未空吞异常、未打印令牌或敏感数据。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核查用户可见交互：共享配置项表格新增步骤状态列与展开暂存明细分页，复核入口在非锁定态由下一步直接打开原复核弹窗且提交人不可自审；预检运行/刷新/失效提示、预检通过/失败提示与暂存摘要 loading/empty/error/unknown 卡片状态均使用 zh-CN/en-US 成对文案，不新增额外确认弹窗或技术话术；移除 groupTitle/first100/review.submit 等过时提示并与新交互一致。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "本批无 Redis/后端协议变更，仅前端并发与分页协议收紧：bindingRequestSeq/taskSnapshotSeq/generation/taskId fence 防止迟到绑定刷新回写，issuesRequestSeq 与 per-kind seq/jobKey fence 防止旧作业问题覆盖，stagingSummaryRequestSeq/stagingDetailRequestSeq 与 latestStagingDetailRequest map 防止旧暂存摘要/明细分页串页，严格校验 Spring Page totalPages/first/last/number/size/numberOfElements/empty 及 Long 十进制计数串；未新增键、TTL、锁或跨槽操作。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "本批未修改 UTF-8 流、SSE/Excel 解析；仅对 JSON 响应与 Long 计数做严格解析：readNonNegativeInteger 字符串仅接受 ASCII 正则 ^(0|[1-9]\\d*)$ 并校验 Number.isSafeInteger，拒绝前导零、空白、科学计数、小数与十六进制；parsePrecheckBindingSummary/parseDiffSummary/parseIssuesPage/parseDiffRowsPage 校验对象与字段类型；中英文文案成对同步，无代理对/字素簇截断逻辑改动。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已执行身份自证（wire.jsonl 匹配 agent-370 与 DeepSeek/deepseek-flash）并核对 main 83bc7903 前进与远端一致，确认本批冻结 DIFF.patch 5584 行 sha256 625016fa... 与重放后 worktree diff 逐字节一致；逐 hunk 审查 10 非测试文件与 14 测试文件，git apply --cached --check 与 git apply --cached 仅暂存白名单 24 文件，ledger 同批追加后共 25 文件，git diff --cached --check EXIT 0，无 foreign/AI/日志文件；fingerprint 7c3ff15f... 经 check-d6-sync 计算且未在父逻辑历史出现，当前日期 2026-12-20 无需归档；round3 最终 typecheck/ESLint/build 日志及 import-shared-def-table 15 passed、import-check-status-fidelity 9 passed 与既有失败基线日志留存；独立审查 DEEPSEEK-REVIEW-ROUND-1 APPROVED、K31-FINAL 0 问题；前端禁止 IDEA Reformat 未执行；提交后干净 archive 逐文件回归在本记录形成时尚未执行不写成通过，后端联调/真实服务/浏览器 E2E/全量测试为 NOT_RUN。"
+        }
+      }
+    }
+  ]
+}

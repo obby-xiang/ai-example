@@ -2,6 +2,7 @@ package com.example.configmgr.job.service;
 
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.data.entity.ConfigDataRow;
+import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
@@ -29,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.TestPropertySource;
 
 import java.util.LinkedHashMap;
@@ -224,10 +226,10 @@ class ImportFlowJobTest {
         assertThat(dataRowRepository.countByDefCode(SYS_PARAM)).isEqualTo(publishedSys);
         assertThat(dataRowRepository.countByDefCode(REGION_NETWORK)).isEqualTo(publishedNet);
 
-        assertThat(stagingRowRepository.findByTaskIdAndDefCode(flowTaskId, SYS_PARAM)).hasSize(3)
+        assertThat(stagingRows(flowTaskId, SYS_PARAM)).hasSize(3)
                 .allSatisfy(sr -> assertThat(sr.getStatus()).isEqualTo("STAGED"));
-        assertThat(stagingRowRepository.findByTaskIdAndDefCode(flowTaskId, ALARM_THRESHOLD)).hasSize(2);
-        assertThat(stagingRowRepository.findByTaskIdAndDefCode(flowTaskId, REGION_NETWORK)).hasSize(1);
+        assertThat(stagingRows(flowTaskId, ALARM_THRESHOLD)).hasSize(2);
+        assertThat(stagingRows(flowTaskId, REGION_NETWORK)).hasSize(1);
     }
 
     // ── 用例 5（核心）：REPLACE 发布 = 行级 upsert（保 id 递增版本）+ 范围差集删除 ──
@@ -240,7 +242,8 @@ class ImportFlowJobTest {
         ConfigDataRow netHeBefore = published(REGION_NETWORK, "REGION", "HE", "HE|100");
         ConfigDataRow netXnBefore = published(REGION_NETWORK, "REGION", "XN", "XN|100");
         String netXnJsonBefore = netXnBefore.getDataJson();
-        long netXnRowsBefore = dataRowRepository.findRowsInScope(REGION_NETWORK, "REGION", "XN").size();
+        long netXnRowsBefore = dataRowRepository.findRowsInScopePaged(
+                REGION_NETWORK, "REGION", "XN", PageRequest.of(0, 100)).getTotalElements();
 
         taskService.setImportMode(flowTaskId, "REPLACE");
         Job job = run(Job.JobType.PUBLISH, flowTaskId);
@@ -268,20 +271,22 @@ class ImportFlowJobTest {
         assertThat(dataRowRepository.countByDefCode(ALARM_THRESHOLD))
                 .as("ALARM_THRESHOLD：1 行保留 + 1 行新增").isEqualTo(2);
         assertThat(dataRowRepository.findRow(ALARM_THRESHOLD, "GLOBAL", null, "阈值规则-002")).isEmpty();
-        assertThat(dataRowRepository.findRowsInScope(REGION_NETWORK, "REGION", "HE"))
+        assertThat(dataRowRepository.findRowsInScopePaged(
+                        REGION_NETWORK, "REGION", "HE", PageRequest.of(0, 100)).getContent())
                 .as("HE 地区覆盖范围内未出现的旧行（HE|150、HE|200）应被删除")
                 .hasSize(1)
                 .extracting(ConfigDataRow::getRowKey).containsExactly("HE|100");
 
         // ③ 未覆盖范围零影响：别地区的行 id 与内容都不动
-        assertThat(dataRowRepository.findRowsInScope(REGION_NETWORK, "REGION", "XN"))
+        assertThat(dataRowRepository.findRowsInScopePaged(
+                        REGION_NETWORK, "REGION", "XN", PageRequest.of(0, 100)).getContent())
                 .as("未被本次导入覆盖的地区行数不变").hasSize((int) netXnRowsBefore);
         ConfigDataRow netXnAfter = published(REGION_NETWORK, "REGION", "XN", "XN|100");
         assertThat(netXnAfter.getId()).isEqualTo(netXnBefore.getId());
         assertThat(netXnAfter.getDataJson()).isEqualTo(netXnJsonBefore);
 
         // ④ 暂存行提升为 PUBLISHED（发布成功的行不再停留在 STAGED）
-        assertThat(stagingRowRepository.findByTaskIdAndDefCode(flowTaskId, SYS_PARAM))
+        assertThat(stagingRows(flowTaskId, SYS_PARAM))
                 .hasSize(3)
                 .allSatisfy(sr -> assertThat(sr.getStatus()).isEqualTo("PUBLISHED"));
 
@@ -356,6 +361,11 @@ class ImportFlowJobTest {
     }
 
     // ───────────────────────── helpers ─────────────────────────
+
+    private List<ConfigStagingRow> stagingRows(Long taskId, String defCode) {
+        return stagingRowRepository.findByTaskIdAndDefCodeOrderByIdAsc(
+                taskId, defCode, PageRequest.of(0, 100)).getContent();
+    }
 
     /**
      * 上传件写入：真写一份 xlsx（生产 {@link ExcelWriter}）+ 真落 {@code task_files(UPLOAD)}，

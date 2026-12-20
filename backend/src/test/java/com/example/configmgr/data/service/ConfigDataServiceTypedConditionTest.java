@@ -1,17 +1,23 @@
 package com.example.configmgr.data.service;
 
 import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.ManagedEntityReleaser;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
+import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -44,7 +50,8 @@ class ConfigDataServiceTypedConditionTest {
         ConfigDataRowRepository rows = mock(ConfigDataRowRepository.class);
         DefinitionService definitions = mock(DefinitionService.class);
         when(definitions.findByCode("D")).thenReturn(definition());
-        ConfigDataService service = new ConfigDataService(rows, definitions);
+        ConfigDataService service = new ConfigDataService(rows, definitions,
+                mock(ConfigStagingRowRepository.class), mock(ManagedEntityReleaser.class));
 
         assertThatThrownBy(() -> service.findPagedFiltered("D", null, cond("bizDate", "EQ", "2026-02-30"), 0, 10))
                 .isInstanceOf(CodedIllegalArgumentException.class)
@@ -61,12 +68,48 @@ class ConfigDataServiceTypedConditionTest {
         when(definitions.findByCode("D")).thenReturn(definition);
         when(rows.findRow(anyString(), anyString(), any(), anyString())).thenReturn(Optional.empty());
         when(rows.save(any(ConfigDataRow.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        ConfigDataService service = new ConfigDataService(rows, definitions);
+        ConfigDataService service = new ConfigDataService(rows, definitions,
+                mock(ConfigStagingRowRepository.class), mock(ManagedEntityReleaser.class));
 
         ConfigDataRow saved = service.save("D", "  ", null, "k", Map.of("code", "1"));
 
         assertThat(saved.getScopeType()).isEqualTo("GLOBAL");
         verify(rows).findRow("D", "GLOBAL", null, "k");
+    }
+
+    @Test
+    void protectedRowsAreConsumedImmediatelyInOrderPerPage() throws Exception {
+        var method = ConfigDataService.class.getMethod("deleteRowsOutOfRange",
+                String.class, String.class, Long.class, LocalDateTime.class, Consumer.class);
+        ConfigDataRowRepository rows = mock(ConfigDataRowRepository.class);
+        ConfigStagingRowRepository staging = mock(ConfigStagingRowRepository.class);
+        ConfigDataService service = new ConfigDataService(rows, mock(DefinitionService.class), staging,
+                mock(ManagedEntityReleaser.class));
+        LocalDateTime importedAt = LocalDateTime.of(2026, 1, 1, 0, 0);
+        when(staging.findDistinctScopeKeysPaged(10L, "D", PageRequest.of(0, 200)))
+                .thenReturn(new PageImpl<>(List.of("HE"), PageRequest.of(0, 200), 1));
+        ConfigDataRow first = rowWithId(1L, "R1");
+        ConfigDataRow second = rowWithId(2L, "R2");
+        ConfigDataRow third = rowWithId(3L, "R3");
+        List<String> consumed = new ArrayList<>();
+        when(rows.findProtectedRowsAfterId("D", "REGION", "HE", 10L, importedAt, 0L, PageRequest.of(0, 200)))
+                .thenReturn(List.of(first, second));
+        when(rows.findProtectedRowsAfterId("D", "REGION", "HE", 10L, importedAt, 2L, PageRequest.of(0, 200)))
+                .thenAnswer(invocation -> {
+                    assertThat(consumed).as("上一页保护行必须在查询下一页前即时消费")
+                            .containsExactly("R1", "R2");
+                    return List.of(third);
+                });
+        when(rows.findProtectedRowsAfterId("D", "REGION", "HE", 10L, importedAt, 3L, PageRequest.of(0, 200)))
+                .thenReturn(List.of());
+
+        @SuppressWarnings("unchecked")
+        Consumer<ConfigDataRow> consumer = row -> consumed.add(row.getRowKey());
+        int conflicts = (Integer) method.invoke(service, "D", "REGION", 10L, importedAt, consumer);
+
+        assertThat(conflicts).isEqualTo(3);
+        assertThat(consumed).containsExactly("R1", "R2", "R3");
+        verify(rows).deleteRangeExcludingStaged("D", "REGION", "HE", 10L, importedAt);
     }
 
     @Test
@@ -84,7 +127,8 @@ class ConfigDataServiceTypedConditionTest {
         DefinitionService definitions = mock(DefinitionService.class);
         when(definitions.findByCode("D")).thenReturn(definition());
         when(rows.findByDefCodeOrderByRowKey("D")).thenReturn(List.of(row));
-        return new ConfigDataService(rows, definitions);
+        return new ConfigDataService(rows, definitions,
+                mock(ConfigStagingRowRepository.class), mock(ManagedEntityReleaser.class));
     }
 
     private static ConfigDefinition definition() {
@@ -105,6 +149,17 @@ class ConfigDataServiceTypedConditionTest {
         field.setLabel(code);
         field.setFieldType(type);
         return field;
+    }
+
+    private static ConfigDataRow rowWithId(long id, String rowKey) {
+        ConfigDataRow row = new ConfigDataRow();
+        row.setId(id);
+        row.setDefCode("D");
+        row.setScopeType("REGION");
+        row.setScopeKey("HE");
+        row.setRowKey(rowKey);
+        row.setDataJson("{}");
+        return row;
     }
 
     private static ConfigDataRow row(String amount, String bizDate, String code) {

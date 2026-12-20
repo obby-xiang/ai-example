@@ -1,6 +1,7 @@
 package com.example.configmgr.job.repo;
 
 import com.example.configmgr.data.entity.ConfigStagingRow;
+import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.job.entity.ValidationIssue;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.TestPropertySource;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -64,11 +66,24 @@ class JobQueryOrderingTest {
         }
         this.stagingRows.saveAndFlush(stagingRow(OTHER_TASK_ID, "OTHER_ROW"));
 
-        List<Long> first = idsOf(this.stagingRows.findByTaskIdOrderByIdAsc(TASK_ID));
-        List<Long> second = idsOf(this.stagingRows.findByTaskIdOrderByIdAsc(TASK_ID));
+        List<Long> first = idsOf(this.stagingRows.findByTaskIdAndDefCodeOrderByIdAsc(
+                TASK_ID, "SYS_PARAM", PageRequest.of(0, 10)).getContent());
+        List<Long> second = idsOf(this.stagingRows.findByTaskIdAndDefCodeOrderByIdAsc(
+                TASK_ID, "SYS_PARAM", PageRequest.of(0, 10)).getContent());
 
         assertThat(first).as("diff 必须按 id 升序返回").containsExactlyElementsOf(expected);
         assertThat(second).as("重复读取 diff 必须得到同一顺序").containsExactlyElementsOf(first);
+    }
+
+    @Test
+    void retiredRepositoryQueriesAreRemovedFromProductionInterfaces() {
+        assertThat(ConfigStagingRowRepository.class.getMethods())
+                .extracting(Method::getName)
+                .doesNotContain("deleteByTaskIdAndDefCode", "findByTaskIdAndDefCode",
+                        "findByTaskIdOrderByIdAsc");
+        assertThat(ConfigDataRowRepository.class.getMethods())
+                .extracting(Method::getName)
+                .doesNotContain("findRowsInScope");
     }
 
     private List<Long> walkIssues() {

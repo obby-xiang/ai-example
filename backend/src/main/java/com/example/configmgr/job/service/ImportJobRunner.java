@@ -1,47 +1,37 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.common.ManagedEntityReleaser;
 import com.example.configmgr.config.AppProperties;
-import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.entity.ConfigStagingRow;
-import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
-import com.example.configmgr.definition.entity.ConfigField;
-import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.definition.service.ConfigRowIdentity;
-import com.example.configmgr.definition.service.ConfigScope;
+import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.definition.service.DependencyResolver;
-import com.example.configmgr.excel.ExcelReader;
-import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.repo.ValidationIssueRepository;
-import com.example.configmgr.task.entity.TaskFile;
-import com.example.configmgr.task.repo.TaskFileRepository;
+import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
-import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
 
 /**
- * 导入作业执行器：逐配置项读文件 → 写暂存行（含发布时并发冲突检测的 baseVersion 快照）。
+ * 导入作业执行器：只消费预检阶段已写入的本轮暂存并推进作业/任务项状态，不再读取 Excel、
+ * 不再删除或重写暂存（预检是暂存的唯一写入口）。
  *
  * <p>状态/进度落库口径见 {@link JobProgressService}（⑤）：数据面（暂存行、校验问题、任务条目）
  * 仍在本方法的事务里；<b>作业行与作业条目</b>一律经 {@link JobProgressService} 的独立事务写入，
- * 于是运行中的 REST 快照不再是 PENDING/0；终态经 {@link JobTerminalWriter} 在事务提交后落地
- * 并联动作业所属任务状态（⑥）。
+ * 终态经 {@link JobTerminalWriter} 在事务提交后落地并联动作业所属任务状态（⑥）。
  */
 @Slf4j
 @Service
@@ -50,18 +40,15 @@ public class ImportJobRunner {
 
     private final DefinitionService definitionService;
     private final DependencyResolver dependencyResolver;
-    private final ConfigDataRowRepository dataRowRepository;
     private final ConfigStagingRowRepository stagingRowRepository;
     private final TaskItemRepository taskItemRepository;
-    private final TaskFileRepository taskFileRepository;
     private final ValidationIssueRepository issueRepository;
-    private final ExcelReader excelReader;
-    private final FileStorageService fileStorage;
     private final AppProperties appProperties;
     private final JobCancellationRegistry cancellationRegistry;
     private final TaskService taskService;
     private final JobProgressService progressService;
     private final JobTerminalWriter terminalWriter;
+    private final ManagedEntityReleaser entityReleaser;
 
     @Transactional
     public void run(Job job) {
@@ -75,7 +62,7 @@ public class ImportJobRunner {
             terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0);
             return;
         }
-        List<String> defCodes = items.stream().map(i -> i.getDefCode()).toList();
+        List<String> defCodes = items.stream().map(TaskItem::getDefCode).toList();
         try {
             List<String> sorted = dependencyResolver.sort(defCodes);
             state.totalRows = JobProgressTotals.denominator(0, 0, CollectionUtils.size(sorted));
@@ -126,24 +113,14 @@ public class ImportJobRunner {
                             RunState state, ItemState item) throws Exception {
         ConfigDefinition def = definitionService.findByCode(defCode);
         ConfigRowIdentity.requireWritable(def);
-        List<ConfigField> keyFields = def.getFields().stream()
-                .filter(ConfigField::isKey).toList();
-        stagingRowRepository.deleteByTaskIdAndDefCode(job.getTaskId(), defCode);
-        Optional<TaskFile> fileOpt = taskFileRepository
-                .findByTaskIdAndDefCodeAndFileType(job.getTaskId(), defCode, "UPLOAD");
-        if (fileOpt.isEmpty()) {
-            throw new RuntimeException("Uploaded file not found");
-        }
-        byte[] fileBytes = fileStorage.read(fileOpt.get().getStoragePath());
-        List<Map<String, Object>> rows = excelReader.read(def, fileBytes);
-        item.defTotal = CollectionUtils.size(rows);
+        item.defTotal = (int) Math.min(Integer.MAX_VALUE,
+                stagingRowRepository.countByTaskIdAndDefCode(job.getTaskId(), defCode));
         state.discoveredRows += item.defTotal;
         state.totalRows = JobProgressTotals.denominator(0, state.discoveredRows,
                 itemCount - state.startedItems);
         progressService.isItemUpdated(itemId, 0, item.defTotal);
         progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
-        String scopeType = ConfigScope.scopeType(def);
-        stageRows(job, def, defCode, scopeType, keyFields, rows, itemId, state, item);
+        consumeStaging(job, defCode, itemId, state, item);
         if (state.cancelled) {
             return;
         }
@@ -151,60 +128,29 @@ public class ImportJobRunner {
         taskService.updateItemStatus(job.getTaskId(), defCode, "IMPORTED");
     }
 
-    private void stageRows(Job job, ConfigDefinition def, String defCode, String scopeType,
-                           List<ConfigField> keyFields, List<Map<String, Object>> rows, Long itemId,
-                           RunState state, ItemState item) throws Exception {
-        List<ConfigStagingRow> stagingBatch = new ArrayList<>();
-        for (Map<String, Object> row : rows) {
-            stagingBatch.add(stagingRow(job, def, defCode, scopeType, keyFields, row));
-            if (CollectionUtils.size(stagingBatch) >= appProperties.getJob().getBatchSize()) {
-                saveStagingBatch(job, itemId, state, item, stagingBatch);
-                if (state.cancelled) {
-                    break;
-                }
+    private void consumeStaging(Job job, String defCode, Long itemId, RunState state, ItemState item)
+            throws InterruptedException {
+        int pageSize = Math.max(1, appProperties.getJob().getBatchSize());
+        long afterId = 0L;
+        while (true) {
+            List<ConfigStagingRow> page = stagingRowRepository
+                    .findByTaskIdAndDefCodeAndIdGreaterThanOrderByIdAsc(job.getTaskId(), defCode, afterId,
+                            PageRequest.of(0, pageSize));
+            if (CollectionUtils.isEmpty(page)) {
+                return;
             }
-        }
-        if (CollectionUtils.isNotEmpty(stagingBatch)) {
-            stagingRowRepository.saveAll(stagingBatch);
-            item.defProcessed += CollectionUtils.size(stagingBatch);
-            state.processedRows += CollectionUtils.size(stagingBatch);
+            item.defProcessed += page.size();
+            state.processedRows += page.size();
+            afterId = page.getLast().getId();
+            entityReleaser.detachAll(page);
+            Thread.sleep(appProperties.getJob().getDemoBatchDelayMs());
             progressService.isItemUpdated(itemId, item.defProcessed, item.defTotal);
             progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
-        }
-    }
-
-    private ConfigStagingRow stagingRow(Job job, ConfigDefinition def, String defCode, String scopeType,
-                                        List<ConfigField> keyFields, Map<String, Object> row) throws Exception {
-        ConfigRowIdentity.requireWritable(def);
-        String rowKey = buildRowKey(row, keyFields);
-        String scopeKey = ConfigScope.scopeKey(def, row);
-        ConfigStagingRow sr = new ConfigStagingRow();
-        sr.setTaskId(job.getTaskId());
-        sr.setDefCode(defCode);
-        sr.setRowKey(rowKey);
-        sr.setScopeType(scopeType);
-        sr.setScopeKey(scopeKey);
-        sr.setDataJson(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(row));
-        sr.setStatus("STAGED");
-        sr.setBaseVersion(dataRowRepository
-                .findRow(defCode, scopeType, scopeKey, rowKey)
-                .map(ConfigDataRow::getVersion)
-                .orElse(null));
-        return sr;
-    }
-
-    private void saveStagingBatch(Job job, Long itemId, RunState state,
-                                  ItemState item, List<ConfigStagingRow> stagingBatch) throws InterruptedException {
-        stagingRowRepository.saveAll(stagingBatch);
-        item.defProcessed += CollectionUtils.size(stagingBatch);
-        state.processedRows += CollectionUtils.size(stagingBatch);
-        stagingBatch.clear();
-        Thread.sleep(appProperties.getJob().getDemoBatchDelayMs());
-        progressService.isItemUpdated(itemId, item.defProcessed, item.defTotal);
-        progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
-        if (cancellationRegistry.isCancelled(job.getId())) {
-            state.cancelled = true;
-            progressService.isItemFinished(itemId, "CANCELLED", item.defProcessed, item.defTotal);
+            if (cancellationRegistry.isCancelled(job.getId())) {
+                state.cancelled = true;
+                progressService.isItemFinished(itemId, "CANCELLED", item.defProcessed, item.defTotal);
+                return;
+            }
         }
     }
 
@@ -236,9 +182,6 @@ public class ImportJobRunner {
         private int defProcessed;
     }
 
-    /**
-     * 作业级 issue 的 {@code def_code} 哨兵（{@code validation_issues.def_code} 为 NOT NULL；同 ExportJobRunner 口径）。
-     */
     private ValidationIssue jobLevelIssue(Long jobId, Long taskId) {
         ValidationIssue issue = new ValidationIssue();
         issue.setJobId(jobId);
@@ -248,16 +191,6 @@ public class ImportJobRunner {
         return issue;
     }
 
-    /**
-     * 回滚收敛（BZ-02，与 {@link ExportJobRunner} 同款）：数据面事务非提交结局时补写 FAILED 终态。
-     *
-     * <p>为什么必须补：{@link JobTerminalWriter#complete} 把终态登记在 {@code afterCommit}，
-     * 事务回滚时那次登记永不执行；而 {@code markRunning}/{@code snapshot} 的进度写是
-     * {@code REQUIRES_NEW}，早已独立提交 ⇒ 作业会以 RUNNING（进度满格）悬置到看门狗 30min 上限，
-     * 期间互斥守卫挡住重跑。补写走 {@code completeNow}（{@code finish} 的条件 UPDATE，
-     * PENDING/RUNNING → FAILED，先到者胜），故不覆盖取消或其它已落终态，
-     * 条目由 {@code finish} 的 FAILED 分支一并收敛。
-     */
     private void registerRollbackConvergence(Job job) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             return;
@@ -273,17 +206,5 @@ public class ImportJobRunner {
                 terminalWriter.completeNow(job, Job.JobStatus.FAILED, 1, 0, 0, 0);
             }
         });
-    }
-
-    private String buildRowKey(Map<String, Object> row, List<ConfigField> keyFields) {
-        StringBuilder sb = new StringBuilder();
-        for (ConfigField f : keyFields) {
-            if (sb.length() > 0) {
-                sb.append("|");
-            }
-            Object v = row.get(f.getCode());
-            sb.append(Objects.toString(v, ""));
-        }
-        return sb.toString();
     }
 }

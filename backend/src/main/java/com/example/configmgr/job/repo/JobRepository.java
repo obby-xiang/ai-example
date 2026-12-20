@@ -34,6 +34,15 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     List<Job> findByTaskId(Long taskId);
 
     /**
+     * 任务下作业 id 的稳定 keyset 页（仅投影 id，避免水合 EAGER items 与 CLOB resultJson），
+     * 用于新预检清理前置判据的固定小批逐页检查。
+     */
+    @Query("SELECT j.id FROM Job j WHERE j.taskId = :taskId AND j.id > :afterId ORDER BY j.id ASC")
+    List<Long> findJobIdsByTaskIdAfter(@Param("taskId") Long taskId,
+                                       @Param("afterId") Long afterId,
+                                       Pageable pageable);
+
+    /**
      * 启动僵尸恢复的候选分页（keyset，按 id 升序，{@code LIMIT} 由 {@link Pageable} 施加）。
      *
      * <p>只投影恢复真正要用的标量列：{@code findAll()} 会把<b>全库</b>作业连同 EAGER 的

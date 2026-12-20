@@ -132,6 +132,9 @@ class FileDownloadByteIdentityTest {
                 .readTree(json).path("data").path(0);
         assertThat(file.path("storagePath").isMissingNode()).isTrue();
         assertThat(file.path("originalPath").isMissingNode()).isTrue();
+        assertThat(file.path("storageKey").asText())
+                .as("文件清单必须暴露当前不可变存储键，供前端预检绑定校验")
+                .isNotBlank();
         assertThat(file.path("taskId").asLong()).isEqualTo(taskId);
         assertThat(file.path("defCode").asText()).isEqualTo("CURRENCY");
         assertThat(file.path("fileType").asText()).isEqualTo("UPLOAD");

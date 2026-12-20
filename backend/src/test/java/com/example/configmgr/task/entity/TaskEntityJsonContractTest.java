@@ -58,8 +58,9 @@ class TaskEntityJsonContractTest {
         JsonNode fileNode = AiJsonUtils.OBJECT_MAPPER.readTree(
                 AiJsonUtils.OBJECT_MAPPER.writeValueAsString(file));
         assertThat(fieldNames(fileNode)).containsExactlyInAnyOrder(
-                "id", "taskId", "defCode", "fileType", "fileName", "rowCount", "version",
+                "id", "taskId", "defCode", "fileType", "fileName", "rowCount", "version", "storageKey",
                 "createdAt", "updatedAt");
+        assertThat(fileNode.path("storageKey").asText()).isEqualTo("/storage/secret.xlsx");
         assertThat(fileNode.has("storagePath")).isFalse();
         assertThat(fileNode.has("originalPath")).isFalse();
 

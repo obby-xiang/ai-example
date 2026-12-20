@@ -4,10 +4,14 @@ import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.job.service.PrecheckReferenceIndexService;
+import com.example.configmgr.job.service.StaleJobRecoveryRunner;
 import com.example.configmgr.masterdata.repo.ProjectRepository;
 import com.example.configmgr.masterdata.repo.RegionRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +22,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyIterable;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -33,6 +38,7 @@ class DataSeedRunnerTest {
     private ConfigDataRowRepository dataRowRepository;
     private SeedLock seedLock;
     private SeedStatus seedStatus;
+    private PrecheckReferenceIndexService referenceIndexService;
     private DataSeedRunner runner;
 
     @BeforeEach
@@ -44,11 +50,33 @@ class DataSeedRunnerTest {
         this.dataRowRepository = mock(ConfigDataRowRepository.class);
         this.seedLock = mock(SeedLock.class);
         this.seedStatus = new SeedStatus();
+        this.referenceIndexService = mock(PrecheckReferenceIndexService.class);
         this.runner = new DataSeedRunner(this.regionRepository, this.projectRepository, this.definitionRepository,
-                this.definitionService, this.dataRowRepository, this.seedLock, this.seedStatus);
+                this.definitionService, this.dataRowRepository, this.seedLock, this.seedStatus,
+                this.referenceIndexService);
         when(this.regionRepository.existsByCode(anyString())).thenReturn(true);
         when(this.projectRepository.existsByCode(anyString())).thenReturn(true);
         when(this.definitionRepository.existsByCode(anyString())).thenReturn(true);
+    }
+
+    @Test
+    void startupReferenceIndexCleanupRunsAfterSeedLockInsideCriticalSection() {
+        this.runner.run(null);
+
+        var ordered = inOrder(this.seedLock, this.referenceIndexService);
+        ordered.verify(this.seedLock).lock(SeedLock.SEED_LOCK);
+        ordered.verify(this.referenceIndexService).clearStaleJobIndexes();
+    }
+
+    @Test
+    void dataSeedRunnerOrderIsLaterThanStaleJobRecoveryRunner() {
+        Order staleOrder = StaleJobRecoveryRunner.class.getAnnotation(Order.class);
+        Order seedOrder = DataSeedRunner.class.getAnnotation(Order.class);
+        int stale = staleOrder == null ? Ordered.LOWEST_PRECEDENCE : staleOrder.value();
+        int seed = seedOrder == null ? Ordered.LOWEST_PRECEDENCE : seedOrder.value();
+
+        assertThat(stale).isEqualTo(0);
+        assertThat(seed).isGreaterThan(stale);
     }
 
     @Test

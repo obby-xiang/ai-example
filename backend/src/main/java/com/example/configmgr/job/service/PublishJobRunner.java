@@ -1,5 +1,6 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.common.ManagedEntityReleaser;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.entity.ConfigStagingRow;
@@ -27,13 +28,14 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -46,8 +48,9 @@ import java.util.Optional;
  * <li>新业务键行：插入，版本从 1 起；</li>
  * <li>范围差集删除：本次导入覆盖范围内、未出现在导入数据中的旧 PUBLISHED 行删除
  *     （按导入模式执行，见 {@link #resolveImportMode}；MERGE 为纯增量 upsert）；</li>
- * <li>baseVersion 快照比对：导入时记快照，发布前比对当前版本，不一致 → 行级 issue + 作业 FAILED，
+ * <li>baseVersion 快照比对：预检暂存时记快照，发布前比对当前版本，不一致 → 行级 issue + 作业 FAILED，
  *     文案沿用基座"发布冲突：行 X 在导入后被其他操作修改（快照版本 n，当前版本 m），请重新导入后再发布"；</li>
+ * <li>REPLACE 并发保护起点 = 预检暂存时间（暂存行 createdAt 最早值），不再表示 IMPORT 时刻；</li>
  * <li>事务边界：整个发布（upsert + 差集删除 + 暂存/任务状态推进）在<b>单个事务</b>内完成 —— 见 {@link #run}。</li>
  * </ol>
  *
@@ -83,6 +86,7 @@ public class PublishJobRunner {
     private final JobProgressService progressService;
     private final JobTerminalWriter terminalWriter;
     private final JobHeartbeatRegistry heartbeatRegistry;
+    private final ManagedEntityReleaser entityReleaser;
 
     /**
      * 作业级 issue 的 {@code def_code} 哨兵（{@code validation_issues.def_code} 为 NOT NULL；同 ExportJobRunner 口径）。
@@ -183,18 +187,17 @@ public class PublishJobRunner {
             ConfigDefinition def = definitionService.findByCode(defCode);
             ConfigRowIdentity.requireWritable(def);
             String scopeType = ConfigScope.scopeType(def);
-            List<ConfigStagingRow> stagingRows = stagingRowRepository
-                    .findByTaskIdAndDefCode(job.getTaskId(), defCode);
-            int defTotal = CollectionUtils.size(stagingRows);
+            int defTotal = (int) Math.min(Integer.MAX_VALUE,
+                    stagingRowRepository.countByTaskIdAndDefCode(job.getTaskId(), defCode));
             state.discoveredRows += defTotal;
             state.totalRows = JobProgressTotals.denominator(estimatedRows, state.discoveredRows,
                     itemCount - state.startedItems);
             progressService.isItemUpdated(itemId, 0, defTotal);
             progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
             if (replaceMode) {
-                state.totalErrors += diffDelete(job, defCode, scopeType, stagingRows);
+                state.totalErrors += diffDelete(job, defCode, scopeType);
             }
-            processStagingRows(job, def, defCode, stagingRows, itemId, state);
+            processStagingRows(job, def, defCode, itemId, defTotal, state);
             if (state.cancelled) {
                 return;
             }
@@ -211,28 +214,44 @@ public class PublishJobRunner {
     }
 
     private void processStagingRows(Job job, ConfigDefinition def, String defCode,
-                                    List<ConfigStagingRow> stagingRows, Long itemId, RunState state)
-            throws Exception {
+                                    Long itemId, int defTotal, RunState state) throws Exception {
         ConfigRowIdentity.requireWritable(def);
+        int pageSize = Math.max(1, appProperties.getJob().getBatchSize());
+        long afterId = 0L;
         int processed = 0;
-        for (ConfigStagingRow sr : stagingRows) {
-            processStagingRow(job, defCode, sr, state);
-            processed++;
-            if (processed % appProperties.getJob().getBatchSize() == 0) {
-                Thread.sleep(appProperties.getJob().getDemoBatchDelayMs());
-                state.processedRows = state.finishedDefRows + processed;
-                progressService.isItemUpdated(itemId, processed, CollectionUtils.size(stagingRows));
-                progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
-                if (cancellationRegistry.isCancelled(job.getId())) {
-                    state.cancelled = true;
-                    progressService.isItemFinished(itemId, "CANCELLED", processed, CollectionUtils.size(stagingRows));
-                    break;
+        while (true) {
+            List<ConfigStagingRow> page = stagingRowRepository
+                    .findByTaskIdAndDefCodeAndIdGreaterThanOrderByIdAsc(job.getTaskId(), defCode, afterId,
+                            PageRequest.of(0, pageSize));
+            if (CollectionUtils.isEmpty(page)) {
+                return;
+            }
+            List<ConfigDataRow> touchedDataRows = new ArrayList<>();
+            for (ConfigStagingRow sr : page) {
+                ConfigDataRow touched = processStagingRow(job, defCode, sr, state);
+                if (touched != null) {
+                    touchedDataRows.add(touched);
                 }
+                processed++;
+                afterId = sr.getId();
+            }
+            entityReleaser.flush();
+            entityReleaser.detachAll(touchedDataRows);
+            entityReleaser.detachAll(page);
+            Thread.sleep(appProperties.getJob().getDemoBatchDelayMs());
+            state.processedRows = state.finishedDefRows + processed;
+            progressService.isItemUpdated(itemId, processed, defTotal);
+            progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
+            if (cancellationRegistry.isCancelled(job.getId())) {
+                state.cancelled = true;
+                progressService.isItemFinished(itemId, "CANCELLED", processed, defTotal);
+                return;
             }
         }
     }
 
-    private void processStagingRow(Job job, String defCode, ConfigStagingRow sr, RunState state) throws Exception {
+    private ConfigDataRow processStagingRow(Job job, String defCode, ConfigStagingRow sr, RunState state)
+            throws Exception {
         AiJsonUtils.OBJECT_MAPPER.readValue(sr.getDataJson(), new TypeReference<Map<String, Object>>() {
         });
         Optional<ConfigDataRow> existing = dataRowRepository
@@ -246,12 +265,13 @@ public class PublishJobRunner {
             state.totalErrors++;
             sr.setStatus("FAILED");
             stagingRowRepository.save(sr);
-            return;
+            return existing.orElse(null);
         }
-        configDataService.upsertPublished(defCode, sr.getScopeType(), sr.getScopeKey(),
+        ConfigDataRow published = configDataService.upsertPublished(defCode, sr.getScopeType(), sr.getScopeKey(),
                 sr.getRowKey(), sr.getDataJson(), existing.orElse(null));
         sr.setStatus("PUBLISHED");
         stagingRowRepository.save(sr);
+        return published;
     }
 
     private static final class RunState {
@@ -266,26 +286,21 @@ public class PublishJobRunner {
 
     /**
      * 范围差集删除 + 并发保护冲突落 issue，返回冲突条数（软冲突，不阻断其余行）。
+     * 保护起点取自预检暂存行 createdAt 最早值（前移后的语义），不构造全量暂存/正式范围 List。
      */
-    private int diffDelete(Job job, String defCode, String scopeType, List<ConfigStagingRow> stagingRows) {
-        LocalDateTime importedAt = stagingRows.stream()
-                .map(ConfigStagingRow::getCreatedAt)
-                .filter(Objects::nonNull)
-                .min(LocalDateTime::compareTo)
+    private int diffDelete(Job job, String defCode, String scopeType) {
+        LocalDateTime importedAt = stagingRowRepository
+                .findMinCreatedAt(job.getTaskId(), defCode)
                 .orElse(null);
 
-        List<ConfigDataRow> protectedRows = configDataService
-                .deleteRowsOutOfRange(defCode, scopeType, stagingRows, importedAt);
+        return configDataService.deleteRowsOutOfRange(defCode, scopeType, job.getTaskId(), importedAt,
+                row -> saveConflictIssue(job, defCode, row.getRowKey(), rangeConflictMessage(row)));
+    }
 
-        int conflicts = 0;
-        for (ConfigDataRow row : protectedRows) {
-            saveConflictIssue(job, defCode, row.getRowKey(),
-                    "发布冲突：行 " + row.getRowKey()
-                            + " 在导入后被其他操作修改（快照版本 无，当前版本 " + row.getVersion()
-                            + "），本次范围内替换未删除该行，请重新导入后再发布");
-            conflicts++;
-        }
-        return conflicts;
+    private static String rangeConflictMessage(ConfigDataRow row) {
+        return "发布冲突：行 " + row.getRowKey()
+                + " 在导入后被其他操作修改（快照版本 无，当前版本 " + row.getVersion()
+                + "），本次范围内替换未删除该行，请重新导入后再发布";
     }
 
     /**

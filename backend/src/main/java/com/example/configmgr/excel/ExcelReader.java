@@ -9,15 +9,23 @@ import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
-import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.openxml4j.opc.OPCPackage;
+import org.apache.poi.openxml4j.opc.PackageAccess;
 import org.apache.poi.ss.usermodel.DataFormatter;
-import org.apache.poi.ss.usermodel.FormulaEvaluator;
-import org.apache.poi.ss.usermodel.Row;
-import org.apache.poi.ss.usermodel.Sheet;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.apache.poi.util.XMLHelper;
+import org.apache.poi.xssf.eventusermodel.XSSFReader;
+import org.apache.poi.xssf.eventusermodel.XSSFSheetXMLHandler;
+import org.apache.poi.xssf.model.SharedStrings;
+import org.apache.poi.xssf.model.Styles;
+import org.apache.poi.xssf.usermodel.XSSFComment;
 import org.springframework.stereotype.Service;
+import org.xml.sax.Attributes;
+import org.xml.sax.InputSource;
+import org.xml.sax.XMLReader;
+import org.xml.sax.helpers.DefaultHandler;
 
-import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -27,104 +35,94 @@ import java.util.Map;
 @Service
 public class ExcelReader {
 
-    /**
-     * Read rows from an Excel file. Returns list of data maps keyed by field code.
-     * Reads _meta sheet first to determine column mapping; falls back to header text matching.
-     */
-    public List<Map<String, Object>> read(ConfigDefinition def, byte[] fileBytes) throws Exception {
-        List<Map<String, Object>> result;
-        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(fileBytes))) {
-            Sheet dataSheet = findDataSheet(wb);
-            if (dataSheet == null) {
-                throw new CodedIllegalArgumentException(ErrorCodes.EXCEL_SHEET_NOT_FOUND, "Data worksheet not found");
-            }
-
-            // Try to find column mapping from _meta sheet
-            MetaSheet meta = readMetaSheet(wb);
-            List<String> fieldCodes = meta == null ? null : meta.fieldCodes();
-            if (meta != null) {
-                requireMetaDefCode(def, meta.defCode());
-            }
-            if (fieldCodes == null) {
-                fieldCodes = readHeaderRow(dataSheet, def);
-            }
-            if (CollectionUtils.isEmpty(fieldCodes)) {
-                throw new CodedIllegalArgumentException(ErrorCodes.EXCEL_COLUMN_MAPPING_INVALID,
-                        "Unable to resolve file column mapping; check the file format");
-            }
-
-            FormulaEvaluator evaluator = wb.getCreationHelper().createFormulaEvaluator();
-            DataFormatter formatter = new DataFormatter();
-            result = readDataRows(dataSheet, fieldCodes, evaluator, formatter);
-        }
-        return CollectionUtils.isEmpty(result) ? List.of() : result;
-    }
-
-    private List<Map<String, Object>> readDataRows(Sheet dataSheet, List<String> fieldCodes,
-                                                   FormulaEvaluator evaluator, DataFormatter formatter) {
-        List<Map<String, Object>> result = new ArrayList<>();
-        // Start from row 1 (skip header row 0)
-        for (int r = 1; r <= dataSheet.getLastRowNum(); r++) {
-            Row row = dataSheet.getRow(r);
-            if (row == null || isRowEmpty(row, formatter)) {
-                continue;
-            }
-
-            Map<String, Object> rowData = new LinkedHashMap<>();
-            for (int c = 0; c < CollectionUtils.size(fieldCodes); c++) {
-                String code = fieldCodes.get(c);
-                if (StringUtils.isBlank(code) || Strings.CS.startsWith(code, "_")) {
-                    continue;
-                }
-                Cell cell = row.getCell(c);
-                Object value = getCellValue(cell, formatter, evaluator);
-                if (value != null) {
-                    rowData.put(code, value);
-                }
-            }
-            if (MapUtils.isNotEmpty(rowData)) {
-                result.add(rowData);
-            }
-        }
-        return result;
+    @FunctionalInterface
+    public interface RowConsumer {
+        void accept(int sourceRowIndex, Map<String, Object> row) throws Exception;
     }
 
     /**
-     * 读取 {@code _meta}：def_code（旧文件可能缺）+ 数据列映射。
-     *
-     * <p>R3-25：第 0 列本来就是为了"这份文件属于哪个配置定义"写的，读取端必须把它交给
-     * {@link #requireMetaDefCode} 比对，而不是只跳过后静默丢掉。
+     * 从磁盘存储键直接打开 OPC 包（不把整个 xlsx 读成 byte[]），单次事件式解析并逐行回调；
+     * sourceRowIndex 为 1-based 源 Excel 行号（表头第 1 行，首数据行第 2 行）。
      */
-    private MetaSheet readMetaSheet(XSSFWorkbook wb) {
-        Sheet meta = wb.getSheet("_meta");
-        if (meta == null) {
+    public void read(ConfigDefinition def, Path file, RowConsumer consumer) throws Exception {
+        try (OPCPackage pkg = OPCPackage.open(file.toFile(), PackageAccess.READ)) {
+            readPackage(def, pkg, consumer);
+        }
+    }
+
+    private void readPackage(ConfigDefinition def, OPCPackage pkg, RowConsumer consumer) throws Exception {
+        XSSFReader reader = new XSSFReader(pkg);
+        reader.setUseReadOnlySharedStringsTable(true);
+        SharedStrings strings = reader.getSharedStringsTable();
+        Styles styles = reader.getStylesTable();
+        DataFormatter formatter = new DataFormatter();
+        SheetIndex index = readWorkbookSheets(reader);
+        if (!index.dataFound()) {
+            throw new CodedIllegalArgumentException(ErrorCodes.EXCEL_SHEET_NOT_FOUND, "Data worksheet not found");
+        }
+        MetaSheet meta = index.metaFound()
+                ? readMetaSheet(reader, index.metaRelId(), strings, styles, formatter) : null;
+        List<String> fieldCodes = meta == null ? null : meta.fieldCodes();
+        if (meta != null) {
+            requireMetaDefCode(def, meta.defCode());
+        }
+        DataSheetHandler handler = new DataSheetHandler(def, fieldCodes, consumer);
+        try {
+            try (InputStream in = reader.getSheet(index.dataRelId())) {
+                parseSheet(in, styles, strings, formatter, handler);
+            }
+        } catch (RowConsumerException e) {
+            if (e.getCause() instanceof Exception cause) {
+                throw cause;
+            }
+            throw e;
+        }
+        if (CollectionUtils.isEmpty(handler.fieldCodes())) {
+            throw new CodedIllegalArgumentException(ErrorCodes.EXCEL_COLUMN_MAPPING_INVALID,
+                    "Unable to resolve file column mapping; check the file format");
+        }
+    }
+
+    private SheetIndex readWorkbookSheets(XSSFReader reader) throws Exception {
+        WorkbookSheetHandler handler = new WorkbookSheetHandler();
+        XMLReader parser = XMLHelper.newXMLReader();
+        parser.setContentHandler(handler);
+        try (InputStream in = reader.getWorkbookData()) {
+            parser.parse(new InputSource(in));
+        }
+        return new SheetIndex(handler.metaFound, handler.metaRelId, handler.dataFound, handler.dataRelId);
+    }
+
+    private MetaSheet readMetaSheet(XSSFReader reader, String relId, SharedStrings strings,
+                                    Styles styles, DataFormatter formatter) throws Exception {
+        MetaHandler handler = new MetaHandler();
+        try (InputStream in = reader.getSheet(relId)) {
+            parseSheet(in, styles, strings, formatter, handler);
+        }
+        if (!handler.row1Seen) {
             return null;
         }
-        Row row = meta.getRow(1); // row 0 = headers, row 1 = values
-        if (row == null) {
-            return null;
-        }
-        DataFormatter fmt = new DataFormatter();
-        // 模板第 0 列是 def_code 元信息列（row0 标签为 "def_code"），跳过以保证与数据列对齐
-        Row labelRow = meta.getRow(0);
-        boolean firstIsDefCode = labelRow != null
-                && Strings.CS.equals("def_code", StringUtils.trim(fmt.formatCellValue(labelRow.getCell(0))));
-        String defCode = firstIsDefCode ? StringUtils.trim(fmt.formatCellValue(row.getCell(0))) : null;
+        boolean firstIsDefCode = Strings.CS.equals("def_code",
+                StringUtils.trim(handler.row0.getOrDefault(0, "")));
+        String defCode = firstIsDefCode ? StringUtils.trim(handler.row1.getOrDefault(0, "")) : null;
         List<String> codes = new ArrayList<>();
-        for (int c = 0; c < row.getLastCellNum(); c++) {
+        for (int c = 0; c <= handler.row1MaxCol; c++) {
             if (c == 0 && firstIsDefCode) {
                 continue;
             }
-            codes.add(StringUtils.trim(fmt.formatCellValue(row.getCell(c))));
+            codes.add(StringUtils.trim(handler.row1.getOrDefault(c, "")));
         }
         return new MetaSheet(codes, defCode);
     }
 
-    /**
-     * R3-25：{@code _meta.def_code} 必须与本次读取的目标定义一致 —— A 配置的文件改名/套错模板
-     * 当 B 上传时立即失败，而不是把对不上的列全丢成 {@code _unknown_*}、0 行后判成功。
-     * 没有 {@code _meta} 或旧文件未写 def_code 时不做比对（沿用既有表头映射回退）。
-     */
+    private void parseSheet(InputStream in, Styles styles, SharedStrings strings,
+                            DataFormatter formatter, XSSFSheetXMLHandler.SheetContentsHandler handler)
+            throws Exception {
+        XMLReader parser = XMLHelper.newXMLReader();
+        parser.setContentHandler(new XSSFSheetXMLHandler(styles, strings, handler, formatter, false));
+        parser.parse(new InputSource(in));
+    }
+
     private void requireMetaDefCode(ConfigDefinition def, String metaDefCode) {
         if (StringUtils.isBlank(metaDefCode)) {
             return;
@@ -136,57 +134,211 @@ public class ExcelReader {
         }
     }
 
-    /**
-     * {@code _meta} 的读取结果：def_code（可能缺失）+ 数据列映射。
-     */
-    private record MetaSheet(List<String> fieldCodes, String defCode) {
-    }
-
-    private List<String> readHeaderRow(Sheet dataSheet, ConfigDefinition def) {
-        Row header = dataSheet.getRow(0);
-        if (header == null) {
+    private static List<String> headerCodes(ConfigDefinition def, Map<Integer, String> cells) {
+        if (MapUtils.isEmpty(cells)) {
             return List.of();
         }
-
-        // Build label -> code map
+        int maxCol = cells.keySet().stream().mapToInt(Integer::intValue).max().orElse(-1);
         Map<String, String> labelToCode = new HashMap<>();
         for (ConfigField f : def.getFields()) {
             labelToCode.put(StringUtils.trim(Strings.CS.remove(f.getLabel(), "*")), f.getCode());
             labelToCode.put(f.getCode(), f.getCode());
         }
-
-        DataFormatter fmt = new DataFormatter();
         List<String> codes = new ArrayList<>();
-        for (int c = 0; c < header.getLastCellNum(); c++) {
-            String label = StringUtils.trim(Strings.CS.remove(fmt.formatCellValue(header.getCell(c)), "*"));
+        for (int c = 0; c <= maxCol; c++) {
+            String label = StringUtils.trim(Strings.CS.remove(cells.getOrDefault(c, ""), "*"));
             codes.add(labelToCode.getOrDefault(label, "_unknown_" + c));
         }
         return CollectionUtils.isEmpty(codes) ? List.of() : codes;
     }
 
-    private Sheet findDataSheet(XSSFWorkbook wb) {
-        for (int i = 0; i < wb.getNumberOfSheets(); i++) {
-            String name = wb.getSheetName(i);
-            if (!Strings.CS.startsWith(name, "_") && !wb.isSheetHidden(i)) {
-                return wb.getSheetAt(i);
+    private static String localName(String localName, String qName) {
+        if (StringUtils.isNotEmpty(localName)) {
+            return localName;
+        }
+        int colon = qName == null ? -1 : qName.indexOf(':');
+        return colon >= 0 ? qName.substring(colon + 1) : qName;
+    }
+
+    private static String attribute(Attributes attrs, String wanted) {
+        for (int i = 0; i < attrs.getLength(); i++) {
+            String name = localName(attrs.getLocalName(i), attrs.getQName(i));
+            if (Strings.CS.equals(wanted, name)) {
+                return attrs.getValue(i);
             }
         }
         return null;
     }
 
-    private Object getCellValue(Cell cell, DataFormatter fmt, FormulaEvaluator evaluator) {
-        if (cell == null) {
-            return null;
+    private static int columnIndex(String reference) {
+        if (StringUtils.isEmpty(reference)) {
+            return -1;
         }
-        return StringUtils.trimToNull(fmt.formatCellValue(cell, evaluator));
+        int col = 0;
+        int i = 0;
+        while (i < reference.length()) {
+            char ch = reference.charAt(i);
+            if (ch == '$') {
+                i++;
+                continue;
+            }
+            if (!Character.isLetter(ch)) {
+                break;
+            }
+            col = col * 26 + (Character.toUpperCase(ch) - 'A' + 1);
+            i++;
+        }
+        return col == 0 ? -1 : col - 1;
     }
 
-    private boolean isRowEmpty(Row row, DataFormatter fmt) {
-        for (int c = row.getFirstCellNum(); c < row.getLastCellNum(); c++) {
-            if (StringUtils.isNotBlank(fmt.formatCellValue(row.getCell(c)))) {
-                return false;
+    private static void invoke(RowConsumer consumer, int sourceRowIndex, Map<String, Object> row) {
+        try {
+            consumer.accept(sourceRowIndex, row);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RowConsumerException(e);
+        }
+    }
+
+    private record MetaSheet(List<String> fieldCodes, String defCode) {
+    }
+
+    private record SheetIndex(boolean metaFound, String metaRelId, boolean dataFound, String dataRelId) {
+    }
+
+    private static final class RowConsumerException extends RuntimeException {
+        RowConsumerException(Throwable cause) {
+            super(cause);
+        }
+    }
+
+    private static final class WorkbookSheetHandler extends DefaultHandler {
+        private boolean metaFound;
+        private String metaRelId;
+        private boolean dataFound;
+        private String dataRelId;
+
+        @Override
+        public void startElement(String uri, String localName, String qName, Attributes attrs) {
+            if (!"sheet".equals(localName(localName, qName))) {
+                return;
+            }
+            String name = attribute(attrs, "name");
+            String state = attribute(attrs, "state");
+            String relId = attribute(attrs, "id");
+            if (StringUtils.isBlank(name) || StringUtils.isBlank(relId)) {
+                return;
+            }
+            if ("_meta".equals(name) && !metaFound) {
+                metaFound = true;
+                metaRelId = relId;
+                return;
+            }
+            boolean visible = StringUtils.isBlank(state) || Strings.CI.equals("visible", state);
+            if (!dataFound && visible && !Strings.CS.startsWith(name, "_")) {
+                dataFound = true;
+                dataRelId = relId;
             }
         }
-        return true;
+    }
+
+    private static final class MetaHandler implements XSSFSheetXMLHandler.SheetContentsHandler {
+        private final Map<Integer, String> row0 = new HashMap<>();
+        private final Map<Integer, String> row1 = new HashMap<>();
+        private boolean row1Seen;
+        private int row1MaxCol = -1;
+        private int currentRow = -1;
+
+        @Override
+        public void startRow(int rowNum) {
+            currentRow = rowNum;
+        }
+
+        @Override
+        public void endRow(int rowNum) {
+            if (rowNum == 1) {
+                row1Seen = true;
+            }
+        }
+
+        @Override
+        public void cell(String cellReference, String formattedValue, XSSFComment comment) {
+            int col = columnIndex(cellReference);
+            if (col < 0) {
+                return;
+            }
+            String value = formattedValue == null ? "" : formattedValue;
+            if (currentRow == 0) {
+                row0.put(col, value);
+            } else if (currentRow == 1) {
+                row1.put(col, value);
+                row1MaxCol = Math.max(row1MaxCol, col);
+            }
+        }
+    }
+
+    private static final class DataSheetHandler implements XSSFSheetXMLHandler.SheetContentsHandler {
+        private final ConfigDefinition def;
+        private final RowConsumer consumer;
+        private List<String> fieldCodes;
+        private final Map<Integer, String> cells = new LinkedHashMap<>();
+        private int currentRow = -1;
+
+        DataSheetHandler(ConfigDefinition def, List<String> fieldCodes, RowConsumer consumer) {
+            this.def = def;
+            this.fieldCodes = fieldCodes;
+            this.consumer = consumer;
+        }
+
+        List<String> fieldCodes() {
+            return fieldCodes;
+        }
+
+        @Override
+        public void startRow(int rowNum) {
+            currentRow = rowNum;
+            cells.clear();
+        }
+
+        @Override
+        public void endRow(int rowNum) {
+            if (rowNum == 0) {
+                if (fieldCodes == null) {
+                    fieldCodes = headerCodes(def, cells);
+                }
+                return;
+            }
+            if (CollectionUtils.isEmpty(fieldCodes)) {
+                return;
+            }
+            Map<String, Object> rowData = rowData(fieldCodes);
+            if (MapUtils.isNotEmpty(rowData)) {
+                invoke(consumer, rowNum + 1, rowData);
+            }
+        }
+
+        private Map<String, Object> rowData(List<String> codes) {
+            Map<String, Object> rowData = new LinkedHashMap<>();
+            for (int c = 0; c < CollectionUtils.size(codes); c++) {
+                String code = codes.get(c);
+                if (StringUtils.isBlank(code) || Strings.CS.startsWith(code, "_")) {
+                    continue;
+                }
+                String value = StringUtils.trimToNull(cells.get(c));
+                if (value != null) {
+                    rowData.put(code, value);
+                }
+            }
+            return rowData;
+        }
+
+        @Override
+        public void cell(String cellReference, String formattedValue, XSSFComment comment) {
+            int col = columnIndex(cellReference);
+            if (col >= 0) {
+                cells.put(col, formattedValue == null ? "" : formattedValue);
+            }
+        }
     }
 }

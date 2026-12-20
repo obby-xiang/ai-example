@@ -10,7 +10,7 @@ import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
-import com.example.configmgr.job.service.ImportJobRunner;
+import com.example.configmgr.job.service.PrecheckJobRunner;
 import com.example.configmgr.job.service.PublishJobRunner;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskRepository;
@@ -41,7 +41,7 @@ class HtaxNoKeyWriteTest {
     private ConfigDataRowRepository dataRowRepository;
 
     @Autowired
-    private ImportJobRunner importJobRunner;
+    private PrecheckJobRunner precheckJobRunner;
 
     @Autowired
     private PublishJobRunner publishJobRunner;
@@ -77,13 +77,13 @@ class HtaxNoKeyWriteTest {
         Job job = new Job();
         job.setTaskId(901L);
 
-        assertNoKeyFailure(() -> ReflectionTestUtils.invokeMethod(this.importJobRunner, "stagingRow",
+        assertNoKeyFailure(() -> ReflectionTestUtils.invokeMethod(this.precheckJobRunner, "stagingRow",
                 job, noKey, noKey.getCode(), "GLOBAL", List.of(), Map.of("value", "one")));
         assertThat(this.dataRowRepository.countByDefCode(noKey.getCode())).isZero();
 
         ConfigDefinition keyed = definition("KEYED_IMPORT", true);
         this.definitionService.save(keyed);
-        ConfigStagingRow staged = ReflectionTestUtils.invokeMethod(this.importJobRunner, "stagingRow",
+        ConfigStagingRow staged = ReflectionTestUtils.invokeMethod(this.precheckJobRunner, "stagingRow",
                 job, keyed, keyed.getCode(), "GLOBAL", keyed.getFields(), Map.of("code", "A"));
         assertThat(staged.getRowKey()).isEqualTo("A");
     }
@@ -105,9 +105,9 @@ class HtaxNoKeyWriteTest {
         Object state = publishState();
 
         assertNoKeyFailure(() -> ReflectionTestUtils.invokeMethod(this.publishJobRunner, "processStagingRows",
-                job, noKey, noKey.getCode(), rows, 1L, state));
+                job, noKey, noKey.getCode(), 1L, rows.size(), state));
         assertNoKeyFailure(() -> ReflectionTestUtils.invokeMethod(this.publishJobRunner, "processStagingRows",
-                job, noKey, noKey.getCode(), rows, 1L, state));
+                job, noKey, noKey.getCode(), 1L, rows.size(), state));
         assertThat(this.dataRowRepository.countByDefCode(noKey.getCode())).isZero();
     }
 

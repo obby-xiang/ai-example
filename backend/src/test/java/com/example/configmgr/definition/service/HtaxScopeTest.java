@@ -4,7 +4,7 @@ import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.job.entity.Job;
-import com.example.configmgr.job.service.ImportJobRunner;
+import com.example.configmgr.job.service.PrecheckJobRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class HtaxScopeTest {
 
     @Autowired
-    private ImportJobRunner importJobRunner;
+    private PrecheckJobRunner precheckJobRunner;
 
     @Test
     void countryAndTaxUnitScopesUseTheirOwnKeys() {
@@ -36,7 +36,7 @@ class HtaxScopeTest {
         Job job = new Job();
         job.setTaskId(1L);
 
-        ConfigStagingRow country = ReflectionTestUtils.invokeMethod(this.importJobRunner, "stagingRow",
+        ConfigStagingRow country = ReflectionTestUtils.invokeMethod(this.precheckJobRunner, "stagingRow",
                 job, definition, "SCOPE_TEST", "COUNTRY", definition.getFields(),
                 Map.of("code", "A", "territoryCode", "CN"));
         assertThat(country.getScopeType()).isEqualTo("COUNTRY");
@@ -45,7 +45,7 @@ class HtaxScopeTest {
         assertThat(countryScope).isEqualTo("COUNTRY");
 
         definition.setLevel(ConfigDefinition.ConfigLevel.valueOf("TAX_UNIT"));
-        ConfigStagingRow taxUnit = ReflectionTestUtils.invokeMethod(this.importJobRunner, "stagingRow",
+        ConfigStagingRow taxUnit = ReflectionTestUtils.invokeMethod(this.precheckJobRunner, "stagingRow",
                 job, definition, "SCOPE_TEST", "TAX_UNIT", definition.getFields(),
                 Map.of("code", "B", "taxUnitCode", "TU-001"));
         assertThat(taxUnit.getScopeType()).isEqualTo("TAX_UNIT");

@@ -241,6 +241,7 @@ class ExportLaunchServiceTest {
             this.jobService = new JobService(this.jobRepository, mock(ValidationIssueRepository.class),
                     mock(JobCancellationRegistry.class), this.heartbeatRegistry,
                     mock(JobTerminalWriter.class), this.asyncJobExecutor, this.taskService, this.taskItemRepository,
+                    mock(com.example.configmgr.data.repo.ConfigStagingRowRepository.class),
                     mock(JobItemRepository.class), mock(TaskFileRepository.class), mock(FileStorageService.class),
                     mock(PlatformTransactionManager.class));
             this.launchService = new ExportLaunchService(

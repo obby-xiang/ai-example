@@ -319,10 +319,12 @@ class JobServiceReviewGuardTest {
         file.setStoragePath(stored.key());
         file.setOriginalPath(stored.key());
         file.setFileName(defCode + ".xlsx");
-        taskFileRepository.saveAndFlush(file);
+        TaskFile saved = taskFileRepository.saveAndFlush(file);
         FileStorageService.FileDigest digest = fileStorage.digest(stored.key());
         return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(
-                Map.of(defCode, Map.of("UPLOAD", Map.of("sha256", digest.sha256(), "size", digest.size()))));
+                Map.of(defCode, Map.of("UPLOAD", Map.of("sha256", digest.sha256(), "size", digest.size(),
+                        "version", saved.getVersion(), "storageKey", saved.getStoragePath(),
+                        "stagingRowCount", 0))));
     }
 
     private Job saveJob(long taskId, Job.JobType type, Job.JobStatus status, int errorCount) {

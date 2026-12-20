@@ -2,6 +2,8 @@ package com.example.configmgr.job.controller;
 
 import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.common.ApiResponse;
+import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.export.filter.ExportFilterDefinition;
@@ -20,7 +22,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -47,8 +51,17 @@ public class JobController {
     private final ExportFilterOptionService exportFilterOptionService;
     private final TaskItemRepository taskItemRepository;
 
+    private static final int MAX_DIFF_PAGE_SIZE = 200;
+
     public record CreateJobRequest(@JsonProperty("jobType") String jobType,
                                    @JsonProperty("input") ExportJobInput input) {
+    }
+
+    public record DiffItem(@JsonProperty("defCode") String defCode,
+                           @JsonProperty("rowCount") long rowCount) {
+    }
+
+    public record DiffSummary(@JsonProperty("items") List<DiffItem> items) {
     }
 
     @PostMapping("/tasks/{taskId}/jobs")
@@ -127,9 +140,30 @@ public class JobController {
     }
 
     @GetMapping("/jobs/{jobId}/diff")
-    public ApiResponse<List<ConfigStagingRow>> getDiff(@PathVariable Long jobId) {
+    public ApiResponse<DiffSummary> getDiff(@PathVariable Long jobId) {
         Job job = jobService.findById(jobId);
-        List<ConfigStagingRow> staging = stagingRowRepository.findByTaskIdOrderByIdAsc(job.getTaskId());
-        return ApiResponse.ok(staging);
+        List<DiffItem> items = new ArrayList<>();
+        for (TaskItem item : taskItemRepository.findByTaskIdOrderBySortOrder(job.getTaskId())) {
+            long rowCount = stagingRowRepository.countByTaskIdAndDefCode(job.getTaskId(), item.getDefCode());
+            items.add(new DiffItem(item.getDefCode(), rowCount));
+        }
+        return ApiResponse.ok(new DiffSummary(items));
+    }
+
+    @GetMapping("/jobs/{jobId}/diff/rows")
+    public ApiResponse<Page<ConfigStagingRow>> getDiffRows(@PathVariable Long jobId,
+                                                           @RequestParam String defCode,
+                                                           @RequestParam(defaultValue = "0") int page,
+                                                           @RequestParam(defaultValue = "50") int size) {
+        if (StringUtils.isBlank(defCode)) {
+            throw new CodedIllegalArgumentException(ErrorCodes.INVALID_PARAM, "defCode is required");
+        }
+        if (page < 0 || size < 1 || size > MAX_DIFF_PAGE_SIZE) {
+            throw new CodedIllegalArgumentException(ErrorCodes.INVALID_PARAM,
+                    "page must be >= 0 and size must be between 1 and " + MAX_DIFF_PAGE_SIZE);
+        }
+        Job job = jobService.findById(jobId);
+        return ApiResponse.ok(stagingRowRepository.findByTaskIdAndDefCodeOrderByIdAsc(
+                job.getTaskId(), defCode, PageRequest.of(page, size)));
     }
 }

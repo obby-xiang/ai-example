@@ -57,12 +57,22 @@ public class ConfigStagingRow {
     private String status = "STAGED"; // STAGED/PUBLISHED/FAILED
 
     /**
-     * 导入时刻对应已发布行的版本号；null 表示当时为新增行。用于发布时并发冲突检测
+     * 预检暂存时对应已发布行的版本号；null 表示快照时为新增行。用于发布时并发冲突检测。
      */
     @JsonProperty("baseVersion")
     @Column(name = "base_version")
     private Long baseVersion;
 
+    /**
+     * 源 Excel 行号（1-based，表头为第 1 行，首个数据行为 2）；保留重复主键与引用问题的源行定位。
+     */
+    @JsonProperty("sourceRowIndex")
+    @Column(name = "source_row_index")
+    private Integer sourceRowIndex;
+
+    /**
+     * 预检暂存时间（不再表示 IMPORT 时刻）；REPLACE 范围删除的并发保护起点随之落在预检阶段。
+     */
     @JsonProperty("createdAt")
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)

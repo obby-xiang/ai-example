@@ -396,7 +396,7 @@ class ReviewServiceTest {
                 .findByTaskIdAndDefCodeAndFileType(taskId, REVIEW_DEF, "UPLOAD")
                 .orElseThrow();
         Job precheck = saveJob(taskId, Job.JobType.PRECHECK, Job.JobStatus.COMPLETED, 0);
-        precheck.setResultJson(snapshotFingerprint(REVIEW_DEF, upload.getStoragePath()));
+        precheck.setResultJson(snapshotFingerprint(REVIEW_DEF, upload.getStoragePath(), upload.getVersion()));
         return jobRepository.saveAndFlush(precheck);
     }
 
@@ -412,14 +412,15 @@ class ReviewServiceTest {
         file.setStoragePath(stored.key());
         file.setOriginalPath(stored.key());
         file.setFileName(defCode + ".xlsx");
-        taskFileRepository.saveAndFlush(file);
-        return snapshotFingerprint(defCode, stored.key());
+        TaskFile saved = taskFileRepository.saveAndFlush(file);
+        return snapshotFingerprint(defCode, stored.key(), saved.getVersion());
     }
 
-    private String snapshotFingerprint(String defCode, String storageKey) throws Exception {
+    private String snapshotFingerprint(String defCode, String storageKey, Long version) throws Exception {
         FileStorageService.FileDigest digest = fileStorage.digest(storageKey);
         return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(
-                Map.of(defCode, Map.of("UPLOAD", Map.of("sha256", digest.sha256(), "size", digest.size()))));
+                Map.of(defCode, Map.of("UPLOAD", Map.of("sha256", digest.sha256(), "size", digest.size(),
+                        "version", version, "storageKey", storageKey, "stagingRowCount", 0))));
     }
 
     private Job saveJob(long taskId, Job.JobType type, Job.JobStatus status, int errorCount) {

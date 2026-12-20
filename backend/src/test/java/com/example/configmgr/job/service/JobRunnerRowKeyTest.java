@@ -15,15 +15,6 @@ import static org.mockito.Mockito.mock;
 class JobRunnerRowKeyTest {
 
     @Test
-    void importRunnerJoinsCompositeRowKeyWithSeparator() {
-        ImportJobRunner runner = mock(ImportJobRunner.class, CALLS_REAL_METHODS);
-
-        String rowKey = ReflectionTestUtils.invokeMethod(runner, "buildRowKey", row(), keyFields());
-
-        assertThat(rowKey).isEqualTo("HE||100");
-    }
-
-    @Test
     void precheckRunnerJoinsCompositeRowKeyWithSeparator() {
         PrecheckJobRunner runner = mock(PrecheckJobRunner.class, CALLS_REAL_METHODS);
 

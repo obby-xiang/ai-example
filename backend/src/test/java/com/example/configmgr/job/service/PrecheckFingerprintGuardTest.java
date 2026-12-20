@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * T3-4 用例：<b>预检查文件指纹锚定（仅 IMPORT 生效）</b>。
+ * T3-4 用例：<b>预检查文件指纹锚定（IMPORT 与 PUBLISH 均生效）</b>。
  *
  * <p>背景（M2-T3 设计卡 §T3-4）：原守卫只判"最近一次 PRECHECK 通过"，不追踪上传件是否已被替换 ——
  * 用户预检查通过后替换上传件，旧的一次通过仍会放行（"检查的是 A、导入的是 B"）。本用例锁住：
@@ -49,7 +49,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <li><b>④ 历史无指纹</b>（{@code resultJson=null} 的 COMPLETED PRECHECK）→ 409 {@code PRECHECK_STALE}；</li>
  * <li><b>⑤ A4 附加义务：合法重跑不误伤</b> —— 预检查通过 → 替换上传件 → <b>重新预检查</b>（写新指纹）
  *     → 导入放行且作业真跑 COMPLETED；</li>
- * <li><b>⑥ 仅 IMPORT 生效</b>：PUBLISH 不查指纹（无指纹也放行），仍按既有状态守卫拒绝未通过的预检查。</li>
+ * <li><b>⑥ IMPORT/PUBLISH 均门禁</b>：两侧都执行同轮文件指纹/暂存快照校验；PUBLISH 先经过复核绑定
+ *     与审批门禁，未通过复核时先返回 {@code REVIEW_NOT_APPROVED}，不得按旧规格把 PUBLISH 当作不查指纹。</li>
  * </ol>
  */
 @SpringBootTest
@@ -170,11 +171,11 @@ class PrecheckFingerprintGuardTest {
         assertThat(importJob.getStatus()).as("合法重跑后导入应真跑完成").isEqualTo(Job.JobStatus.COMPLETED);
     }
 
-    // ── ⑥ 仅 IMPORT 生效：PUBLISH 先受复核门禁约束 ──
+    // ── ⑥ IMPORT/PUBLISH 均执行指纹暂存门禁：PUBLISH 先受复核绑定与审批门禁约束 ──
 
     @Test
     void publishIsGatedByReviewApprovalBeforeFingerprintChecks() throws Exception {
-        long taskId = importTask("T3B-指纹-PUBLISH 不受限");
+        long taskId = importTask("T3B-指纹-PUBLISH 先复核门禁");
         upload(taskId, SYS_PARAM, rows("v1"));
         // 无 resultJson 的通过态预检查（同 ④ 的形态）——未复核仍不允许直接 PUBLISH
         precheckRow(taskId, Job.JobStatus.COMPLETED, 0, null);
@@ -294,7 +295,7 @@ class PrecheckFingerprintGuardTest {
     }
 
     private long jobIdOf(String createResponseBody) {
-        var matcher = java.util.regex.Pattern.compile("\"id\"\\s*:\\s*(\\d+)").matcher(createResponseBody);
+        var matcher = java.util.regex.Pattern.compile("\"id\"\\s*:\\s*\"?(\\d+)").matcher(createResponseBody);
         assertThat(matcher.find()).as("建作业响应中应有 id: " + createResponseBody).isTrue();
         return Long.parseLong(matcher.group(1));
     }

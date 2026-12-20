@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +37,18 @@ class ExcelReaderMetaDefCodeTest {
     private final ExcelTemplateBuilder templateBuilder = new ExcelTemplateBuilder();
 
     private final ExcelReader reader = new ExcelReader();
+
+    private List<Map<String, Object>> read(ConfigDefinition def, byte[] bytes) throws Exception {
+        Path file = Files.createTempFile("k31-excel-meta-", ".xlsx");
+        try {
+            Files.write(file, bytes);
+            List<Map<String, Object>> rows = new ArrayList<>();
+            reader.read(def, file, (sourceRowIndex, row) -> rows.add(row));
+            return rows;
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
 
     private static ConfigDefinition definition(String code, String name, String fieldCode, String label) {
         ConfigDefinition def = new ConfigDefinition();
@@ -88,7 +102,7 @@ class ExcelReaderMetaDefCodeTest {
         ConfigDefinition currency = definition("CURRENCY", "货币字典", "currencyCode", "货币代码");
         byte[] onlyMetaAndDict = withoutDataSheet(templateBuilder.build(currency), currency.getName());
 
-        assertThatThrownBy(() -> reader.read(currency, onlyMetaAndDict))
+        assertThatThrownBy(() -> read(currency, onlyMetaAndDict))
                 .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
                         e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.EXCEL_SHEET_NOT_FOUND));
     }
@@ -99,7 +113,7 @@ class ExcelReaderMetaDefCodeTest {
         ConfigDefinition roleDict = definition("ROLE_DICT", "角色字典", "roleCode", "角色代码");
         byte[] fileOfCurrency = withDataRow(templateBuilder.build(currency), currency.getName(), "CNY");
 
-        assertThatThrownBy(() -> reader.read(roleDict, fileOfCurrency))
+        assertThatThrownBy(() -> read(roleDict, fileOfCurrency))
                 .as("A 配置的文件冒充 B：_meta.def_code=CURRENCY 与目标 ROLE_DICT 不一致必须失败")
                 .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
                         e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.EXCEL_COLUMN_MAPPING_INVALID))
@@ -112,7 +126,7 @@ class ExcelReaderMetaDefCodeTest {
         ConfigDefinition currency = definition("CURRENCY", "货币字典", "currencyCode", "货币代码");
         byte[] file = withDataRow(templateBuilder.build(currency), currency.getName(), "CNY");
 
-        assertThat(reader.read(currency, file)).containsExactly(Map.of("currencyCode", "CNY"));
+        assertThat(read(currency, file)).containsExactly(Map.of("currencyCode", "CNY"));
     }
 
     @Test
@@ -124,7 +138,7 @@ class ExcelReaderMetaDefCodeTest {
         ConfigDefinition sameShapeOtherCode =
                 definition("ROLE_DICT", "角色字典", "currencyCode", "货币代码");
 
-        assertThat(reader.read(sameShapeOtherCode, noMeta))
+        assertThat(read(sameShapeOtherCode, noMeta))
                 .containsExactly(Map.of("currencyCode", "CNY"));
     }
 
@@ -145,8 +159,8 @@ class ExcelReaderMetaDefCodeTest {
         byte[] file = rewriteMetaFirstColumn(
                 withDataRow(templateBuilder.build(currency), currency.getName(), "CNY"), null, "");
 
-        assertThatCode(() -> reader.read(currency, file)).doesNotThrowAnyException();
-        assertThat(reader.read(currency, file))
+        assertThatCode(() -> read(currency, file)).doesNotThrowAnyException();
+        assertThat(read(currency, file))
                 .as("_meta 存在但 def_code 为空串：按旧文件处理，不比对、不报错")
                 .containsExactly(Map.of("currencyCode", "CNY"));
     }
@@ -160,8 +174,8 @@ class ExcelReaderMetaDefCodeTest {
                 "field_code", "CURRENCY");
 
         // 首列表头不是 def_code ⇒ 不把它当元信息列：第 0 列仍按普通数据列处理，不做 def_code 比对
-        assertThatCode(() -> reader.read(roleDict, file)).doesNotThrowAnyException();
-        assertThat(reader.read(roleDict, file))
+        assertThatCode(() -> read(roleDict, file)).doesNotThrowAnyException();
+        assertThat(read(roleDict, file))
                 .as("首列表头非 def_code 的旧文件：不报错，第 0 列照旧参与映射")
                 .containsExactly(Map.of("CURRENCY", "CNY"));
     }

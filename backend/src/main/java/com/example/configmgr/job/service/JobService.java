@@ -3,6 +3,7 @@ package com.example.configmgr.job.service;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.ValidationIssue;
@@ -56,9 +57,9 @@ public class JobService {
             List.of(Job.JobStatus.PENDING, Job.JobStatus.RUNNING);
 
     /**
-     * 导入侧实际读取的文件类型：{@link ImportJobRunner} <b>只读 UPLOAD、无 EXPORT 回落</b>，
-     * 故指纹比对一律对 UPLOAD 项取值（预检查侧可能记的是 EXPORT 回落项 —— 那属于"UPLOAD 指纹缺失"，
-     * 按从严口径走 {@code PRECHECK_STALE}，绝不拿 EXPORT 指纹比 UPLOAD）。
+     * 导入侧暂存只来自 UPLOAD（预检对 EXPORT 回退文件不写暂存），故指纹比对一律对 UPLOAD 项取值
+     * （预检查侧可能记的是 EXPORT 回退项 —— 那属于"UPLOAD 指纹缺失"，按从严口径走
+     * {@code PRECHECK_STALE}，绝不拿 EXPORT 指纹比 UPLOAD）。
      */
     private static final String IMPORT_FILE_TYPE = "UPLOAD";
 
@@ -135,6 +136,7 @@ public class JobService {
     private final AsyncJobExecutor asyncJobExecutor;
     private final TaskService taskService;
     private final TaskItemRepository taskItemRepository;
+    private final ConfigStagingRowRepository stagingRowRepository;
     private final JobItemRepository jobItemRepository;
     private final TaskFileRepository taskFileRepository;
     private final FileStorageService fileStorageService;
@@ -261,10 +263,29 @@ public class JobService {
 
     /**
      * 复核/发布输入漂移校验：当前 task_items 的 defCode 集合与该轮 PRECHECK 指纹摘要一致，
-     * 且当前各 UPLOAD 文件的 sha256+size 与预检查快照一致；漂移返回 409 {@code REVIEW_IMPORT_STALE}。
+     * 当前各 UPLOAD 文件的 sha256+size+@Version+不可变存储键与预检快照一致，且暂存行不引用
+     * 当前任务项之外的配置；漂移返回 409 {@code REVIEW_IMPORT_STALE}。
      */
     public ConflictException reviewImportConflict(Long taskId, Job precheck) {
-        JsonNode summary = parseFingerprintSummary(precheck == null ? null : precheck.getResultJson());
+        SnapshotProblem problem = findSnapshotProblem(taskId, precheck);
+        if (problem == null) {
+            return null;
+        }
+        return new ConflictException(ErrorCodes.REVIEW_IMPORT_STALE,
+                "Task #" + taskId + " review snapshot is stale: " + problem.detail()
+                        + " (" + ErrorCodes.REVIEW_IMPORT_STALE + ")");
+    }
+
+    private ConflictException importFingerprintConflict(Long taskId, Job precheck) {
+        SnapshotProblem problem = findSnapshotProblem(taskId, precheck);
+        return problem == null ? null : stale(problem.defCode(), problem.detail());
+    }
+
+    private SnapshotProblem findSnapshotProblem(Long taskId, Job precheck) {
+        if (precheck == null) {
+            return new SnapshotProblem("-", "no precheck job");
+        }
+        JsonNode summary = parseFingerprintSummary(precheck.getResultJson());
         Set<String> roundCodes = new LinkedHashSet<>();
         summary.fieldNames().forEachRemaining(roundCodes::add);
         Set<String> currentCodes = new LinkedHashSet<>();
@@ -272,65 +293,177 @@ public class JobService {
             currentCodes.add(item.getDefCode());
         }
         if (currentCodes.isEmpty() || !Objects.equals(currentCodes, roundCodes)) {
-            return new ConflictException(ErrorCodes.REVIEW_IMPORT_STALE,
-                    "Task #" + taskId + " review snapshot is stale: current task_items " + currentCodes
-                            + " differ from the precheck round " + roundCodes
-                            + " (" + ErrorCodes.REVIEW_IMPORT_STALE + ")");
+            return new SnapshotProblem("-", "current task_items " + currentCodes
+                    + " differ from the precheck round " + roundCodes);
         }
-        ImportFingerprintProblem problem = findImportFingerprintProblem(taskId, precheck);
-        if (problem == null) {
-            return null;
+        SnapshotProblem fingerprint = findImportFingerprintProblem(taskId, precheck, summary);
+        if (fingerprint != null) {
+            return fingerprint;
         }
-        return new ConflictException(ErrorCodes.REVIEW_IMPORT_STALE,
-                "Task #" + taskId + " review snapshot is stale: definition " + problem.defCode()
-                        + " " + problem.detail() + " (" + ErrorCodes.REVIEW_IMPORT_STALE + ")");
+        return findStagingProblem(taskId, currentCodes);
     }
 
-    private ConflictException importFingerprintConflict(Long taskId, Job precheck) {
-        ImportFingerprintProblem problem = findImportFingerprintProblem(taskId, precheck);
-        return problem == null ? null : stale(problem.defCode(), problem.detail());
-    }
-
-    private ImportFingerprintProblem findImportFingerprintProblem(Long taskId, Job precheck) {
-        JsonNode summary = parseFingerprintSummary(precheck.getResultJson());
+    private SnapshotProblem findImportFingerprintProblem(Long taskId, Job precheck, JsonNode summary) {
         for (TaskItem item : taskItemRepository.findByTaskIdOrderBySortOrder(taskId)) {
             String defCode = item.getDefCode();
             JsonNode recorded = summary.path(defCode).path(IMPORT_FILE_TYPE);
             if (!recorded.isObject()) {
-                return new ImportFingerprintProblem(defCode, "the latest successful precheck job #"
-                        + precheck.getId() + " has no " + IMPORT_FILE_TYPE + " file fingerprint "
-                        + "(it is a historical precheck or recorded another fileType)");
+                return new SnapshotProblem(defCode, "definition " + defCode + " has no " + IMPORT_FILE_TYPE
+                        + " file fingerprint in the latest successful precheck job #" + precheck.getId()
+                        + " (it is a historical precheck or recorded another fileType)");
             }
             TaskFile file = taskFileRepository
                     .findByTaskIdAndDefCodeAndFileType(taskId, defCode, IMPORT_FILE_TYPE)
                     .orElse(null);
             if (file == null) {
-                return new ImportFingerprintProblem(defCode,
-                        "the current task has no " + IMPORT_FILE_TYPE + " file");
+                return new SnapshotProblem(defCode,
+                        "definition " + defCode + " has no current " + IMPORT_FILE_TYPE + " file");
             }
-            FileStorageService.FileDigest current;
-            try {
-                current = fileStorageService.digest(file.getStoragePath());
-            } catch (IOException e) {
-                log.warn("Current upload fingerprint could not be read taskId={} defCode={}", taskId, defCode, e);
-                return new ImportFingerprintProblem(defCode,
-                        "the current " + IMPORT_FILE_TYPE + " file is unreadable");
+            SnapshotProblem metadata = checkRecordedMetadata(recorded, precheck);
+            if (metadata != null) {
+                metadata = new SnapshotProblem(defCode, "definition " + defCode + " " + metadata.detail());
+                return metadata;
             }
-            String expectedSha = recorded.path("sha256").asText(null);
-            long expectedSize = recorded.path("size").asLong(-1L);
-            if (expectedSha == null || ObjectUtils.notEqual(expectedSha, current.sha256())
-                    || expectedSize != current.size()) {
-                return new ImportFingerprintProblem(defCode,
-                        IMPORT_FILE_TYPE + " file was replaced (precheck sha256="
-                                + StringUtils.left(expectedSha, 12)
-                                + " size=" + expectedSize + "; current sha256="
-                                + StringUtils.left(current.sha256(), 12) + " size=" + current.size() + ")");
+            SnapshotProblem drift = checkCurrentFile(taskId, defCode, precheck, file, recorded);
+            if (drift != null) {
+                return drift;
+            }
+            SnapshotProblem staging = checkRecordedStagingCount(taskId, defCode, precheck, recorded);
+            if (staging != null) {
+                return staging;
             }
         }
         return null;
     }
 
-    private record ImportFingerprintProblem(String defCode, String detail) {
+    private SnapshotProblem checkRecordedStagingCount(Long taskId, String defCode, Job precheck, JsonNode recorded) {
+        String gateContext = "precheckGate jobId=" + precheck.getId() + " taskId=" + taskId + " defCode=" + defCode;
+        Long expectedRows = longValue(recorded, "stagingRowCount", gateContext);
+        if (expectedRows == null) {
+            return new SnapshotProblem(defCode, "definition " + defCode
+                    + " has missing or invalid stagingRowCount metadata in the precheck fingerprint");
+        }
+        if (expectedRows < 0) {
+            return new SnapshotProblem(defCode, "definition " + defCode
+                    + " has negative stagingRowCount metadata in the precheck fingerprint");
+        }
+        long actual = stagingRowRepository.countByTaskIdAndDefCode(taskId, defCode);
+        if (actual != expectedRows) {
+            return new SnapshotProblem(defCode, "definition " + defCode
+                    + " staging rows changed since precheck (precheck rows=" + expectedRows
+                    + "; current rows=" + actual + ")");
+        }
+        return null;
+    }
+
+    private SnapshotProblem checkRecordedMetadata(JsonNode recorded, Job precheck) {
+        String gateContext = "precheckGate jobId=" + precheck.getId() + " metadata";
+        String expectedSha = textValue(recorded, "sha256");
+        Long expectedSize = longValue(recorded, "size", gateContext);
+        Long expectedVersion = longValue(recorded, "version", gateContext);
+        String expectedKey = textValue(recorded, "storageKey");
+        if (StringUtils.isBlank(expectedSha) || expectedSize == null || expectedSize < 0
+                || expectedVersion == null || StringUtils.isBlank(expectedKey)) {
+            return new SnapshotProblem("-", "the latest successful precheck job #" + precheck.getId()
+                    + " has incomplete " + IMPORT_FILE_TYPE
+                    + " file fingerprint metadata (sha256/size/version/storageKey required)");
+        }
+        return null;
+    }
+
+    private SnapshotProblem checkCurrentFile(Long taskId, String defCode, Job precheck,
+                                             TaskFile file, JsonNode recorded) {
+        String gateContext = "precheckGate jobId=" + precheck.getId() + " taskId=" + taskId
+                + " defCode=" + defCode + " currentFile";
+        String expectedSha = textValue(recorded, "sha256");
+        Long expectedSize = longValue(recorded, "size", gateContext);
+        Long expectedVersion = longValue(recorded, "version", gateContext);
+        String expectedKey = textValue(recorded, "storageKey");
+        Long currentVersion = file.getVersion();
+        if (currentVersion == null || expectedVersion == null || !currentVersion.equals(expectedVersion)) {
+            return new SnapshotProblem(defCode, "definition " + defCode + " " + IMPORT_FILE_TYPE
+                    + " file version changed (precheck version=" + expectedVersion
+                    + "; current version=" + currentVersion + ")");
+        }
+        String currentKey = file.getStoragePath();
+        if (StringUtils.isBlank(currentKey) || !Objects.equals(expectedKey, currentKey)) {
+            return new SnapshotProblem(defCode, "definition " + defCode + " " + IMPORT_FILE_TYPE
+                    + " file storage key changed (precheck key=" + expectedKey + "; current key=" + currentKey + ")");
+        }
+        FileStorageService.FileDigest current;
+        try {
+            current = fileStorageService.digest(currentKey);
+        } catch (IOException e) {
+            log.warn("Current upload fingerprint could not be read taskId={} defCode={}", taskId, defCode, e);
+            return new SnapshotProblem(defCode, "definition " + defCode + " the current "
+                    + IMPORT_FILE_TYPE + " file is unreadable");
+        }
+        if (StringUtils.isBlank(expectedSha) || expectedSize == null
+                || ObjectUtils.notEqual(expectedSha, current.sha256()) || expectedSize != current.size()) {
+            return new SnapshotProblem(defCode, "definition " + defCode + " " + IMPORT_FILE_TYPE
+                    + " file was replaced (precheck sha256=" + StringUtils.left(expectedSha, 12)
+                    + " size=" + expectedSize + "; current sha256="
+                    + StringUtils.left(current.sha256(), 12) + " size=" + current.size() + ")");
+        }
+        return null;
+    }
+
+    private SnapshotProblem findStagingProblem(Long taskId, Set<String> currentCodes) {
+        List<String> stagedDefs = stagingRowRepository.findDistinctDefCodesByTaskId(taskId);
+        if (stagedDefs == null) {
+            return new SnapshotProblem("-", "staging rows could not be verified");
+        }
+        for (String defCode : stagedDefs) {
+            if (!currentCodes.contains(defCode)) {
+                return new SnapshotProblem(defCode, "definition " + defCode
+                        + " has stale staging rows outside the current task_items");
+            }
+        }
+        return null;
+    }
+
+    private static String textValue(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        return value == null || value.isNull() ? null : value.asText(null);
+    }
+
+    /**
+     * 预检摘要里的整数可能被安全 JSON 序列化为字符串（如 "size":"4018"）；两种形态都接受，
+     * 但小数/非法数字一律记录 WARN 并返回 null 让门禁失败。
+     */
+    private static Long longValue(JsonNode node, String field, String gateContext) {
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (value.isNumber()) {
+            if (!value.isIntegralNumber() || !value.canConvertToLong()) {
+                NumberFormatException error = new NumberFormatException(
+                        "Non-integer metadata value: " + value.asText());
+                log.warn("Invalid integer metadata field={} gate={}", field, gateContext, error);
+                return null;
+            }
+            return value.asLong();
+        }
+        if (!value.isTextual()) {
+            NumberFormatException error = new NumberFormatException(
+                    "Unsupported metadata value type: " + value.getNodeType());
+            log.warn("Invalid integer metadata field={} gate={}", field, gateContext, error);
+            return null;
+        }
+        String text = value.textValue();
+        if (StringUtils.isBlank(text)) {
+            return null;
+        }
+        try {
+            return Long.parseLong(text.trim());
+        } catch (NumberFormatException e) {
+            log.warn("Invalid integer metadata field={} gate={}", field, gateContext, e);
+            return null;
+        }
+    }
+
+    private record SnapshotProblem(String defCode, String detail) {
     }
 
     private void registerRunnerStartSynchronization(Job savedJob) {
@@ -589,10 +722,12 @@ public class JobService {
      *
      * <p>EXPORT/PRECHECK 不受本守卫约束（导出读已发布数据、预检查本身即该守卫的前置动作）。
      *
-     * <p><b>第二道判据（仅 IMPORT）</b>：状态是"最近一次通过"也不再充分 ——
-     * 上传件在预检查通过后被替换时，旧的一次通过<b>不应</b>再放行。故 IMPORT 追加
-     * {@link #importFingerprintConflict} 的文件指纹比对（409 {@code PRECHECK_STALE}）；
-     * PUBLISH 读 staging 不读文件，维持原状态守卫。
+     * <p><b>第二道判据（IMPORT / PUBLISH）</b>：状态是"最近一次通过"也不再充分 ——
+     * 上传件在预检查通过后被替换/重新保存（sha256、size、{@code @Version} 或不可变存储键变化）、
+     * 任务项集合漂移或暂存出现当前任务项之外的旧配置/数量变化时，旧的一次通过<b>不应</b>再放行。
+     * IMPORT 与 PUBLISH 均追加 {@link #importFingerprintConflict} 的同轮快照比对
+     * （409 {@code PRECHECK_STALE}）；PUBLISH 另由复核门禁的绑定快照校验
+     * （{@link #assertPublishSnapshotCurrent}）兜底。
      */
     private void assertPrecheckPassed(Long taskId, Job.JobType jobType) {
         ConflictException conflict = precheckConflict(taskId, jobType);
@@ -623,7 +758,7 @@ public class JobService {
                             + " errors (PRECHECK_NOT_PASSED). Fix the data and pass precheck before starting "
                             + jobType);
         }
-        if (jobType == Job.JobType.IMPORT) {
+        if (jobType == Job.JobType.IMPORT || jobType == Job.JobType.PUBLISH) {
             return importFingerprintConflict(taskId, precheck);
         }
         return null;

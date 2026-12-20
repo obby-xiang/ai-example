@@ -24,6 +24,9 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
@@ -34,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -232,7 +236,34 @@ class JobControllerTest {
     }
 
     @Test
-    void jobDiffReadsStagingRowsInStableIdOrder() {
+    void jobDiffReturnsItemSummaryWithoutLoadingWholeStagingList() {
+        JobService jobService = mock(JobService.class);
+        ConfigStagingRowRepository stagingRows = mock(ConfigStagingRowRepository.class);
+        TaskItemRepository taskItems = mock(TaskItemRepository.class);
+        JobController controller = new JobController(jobService, stagingRows, mock(ExportLaunchService.class),
+                mock(ExportFilterSchemaService.class), mock(ExportFilterOptionService.class), taskItems);
+        Job job = new Job();
+        job.setId(3L);
+        job.setTaskId(9L);
+        when(jobService.findById(3L)).thenReturn(job);
+        TaskItem first = taskItem("SYS_PARAM");
+        TaskItem second = taskItem("ORDER");
+        when(taskItems.findByTaskIdOrderBySortOrder(9L)).thenReturn(List.of(first, second));
+        when(stagingRows.countByTaskIdAndDefCode(9L, "SYS_PARAM")).thenReturn(2L);
+        when(stagingRows.countByTaskIdAndDefCode(9L, "ORDER")).thenReturn(0L);
+
+        ApiResponse<JobController.DiffSummary> response = controller.getDiff(3L);
+
+        assertThat(response.getData().items()).extracting(JobController.DiffItem::defCode)
+                .containsExactly("SYS_PARAM", "ORDER");
+        assertThat(response.getData().items()).extracting(JobController.DiffItem::rowCount)
+                .containsExactly(2L, 0L);
+        verify(stagingRows, never()).findByTaskIdAndDefCodeOrderByIdAsc(anyLong(), anyString(), any());
+        verify(stagingRows, never()).findByTaskId(anyLong());
+    }
+
+    @Test
+    void jobDiffRowsUsesStableIdPageAndValidatesRequiredDefCodeAndBoundedSize() {
         JobService jobService = mock(JobService.class);
         ConfigStagingRowRepository stagingRows = mock(ConfigStagingRowRepository.class);
         JobController controller = new JobController(jobService, stagingRows, mock(ExportLaunchService.class),
@@ -244,13 +275,25 @@ class JobControllerTest {
         when(jobService.findById(3L)).thenReturn(job);
         ConfigStagingRow first = stagingRow(1L);
         ConfigStagingRow second = stagingRow(2L);
-        when(stagingRows.findByTaskIdOrderByIdAsc(9L)).thenReturn(List.of(first, second));
+        Page<ConfigStagingRow> page = new PageImpl<>(List.of(first, second), PageRequest.of(0, 50), 2);
+        when(stagingRows.findByTaskIdAndDefCodeOrderByIdAsc(9L, "SYS_PARAM", PageRequest.of(0, 50)))
+                .thenReturn(page);
 
-        ApiResponse<List<ConfigStagingRow>> response = controller.getDiff(3L);
+        ApiResponse<Page<ConfigStagingRow>> response = controller.getDiffRows(3L, "SYS_PARAM", 0, 50);
 
-        assertThat(response.getData()).containsExactly(first, second);
-        verify(stagingRows).findByTaskIdOrderByIdAsc(9L);
-        verify(stagingRows, never()).findByTaskId(anyLong());
+        assertThat(response.getData().getContent()).containsExactly(first, second);
+        verify(stagingRows).findByTaskIdAndDefCodeOrderByIdAsc(9L, "SYS_PARAM", PageRequest.of(0, 50));
+        assertThatThrownBy(() -> controller.getDiffRows(3L, "  ", 0, 50))
+                .isInstanceOf(com.example.configmgr.common.CodedIllegalArgumentException.class);
+        assertThatThrownBy(() -> controller.getDiffRows(3L, "SYS_PARAM", 0, 0))
+                .isInstanceOf(com.example.configmgr.common.CodedIllegalArgumentException.class);
+    }
+
+    private TaskItem taskItem(String defCode) {
+        TaskItem item = new TaskItem();
+        item.setTaskId(9L);
+        item.setDefCode(defCode);
+        return item;
     }
 
     private ConfigStagingRow stagingRow(long id) {

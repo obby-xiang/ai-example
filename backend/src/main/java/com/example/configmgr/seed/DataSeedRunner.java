@@ -5,6 +5,7 @@ import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
+import com.example.configmgr.job.service.PrecheckReferenceIndexService;
 import com.example.configmgr.masterdata.entity.Project;
 import com.example.configmgr.masterdata.entity.Region;
 import com.example.configmgr.masterdata.repo.ProjectRepository;
@@ -36,12 +37,15 @@ public class DataSeedRunner implements ApplicationRunner {
     private final ConfigDataRowRepository dataRowRepository;
     private final SeedLock seedLock;
     private final SeedStatus seedStatus;
+    private final PrecheckReferenceIndexService referenceIndexService;
 
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
         this.seedStatus.markRunning(SeedStatus.Seed.BASE);
         this.seedLock.lock(SeedLock.SEED_LOCK);
+        // 锁内重新查询候选，清理其他作业遗留临时索引；执行顺序晚于 StaleJobRecoveryRunner。
+        this.referenceIndexService.clearStaleJobIndexes();
         boolean regionsComplete = isRegionsComplete();
         boolean projectsComplete = isProjectsComplete();
         boolean definitionsComplete = isDefinitionsComplete();

@@ -45,6 +45,11 @@ public class TaskFile {
     @Column(name = "storage_path", nullable = false, length = 512)
     private String storagePath;
 
+    @JsonProperty("storageKey")
+    public String getStorageKey() {
+        return this.storagePath;
+    }
+
     @JsonIgnore
     @Column(name = "original_path", length = 512)
     private String originalPath;
