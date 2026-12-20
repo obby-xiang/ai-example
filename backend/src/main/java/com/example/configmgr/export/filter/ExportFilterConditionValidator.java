@@ -60,9 +60,10 @@ public class ExportFilterConditionValidator {
         }
         JsonNode fields = conditions == null || !conditions.isObject() ? null : conditions.get("fields");
         Map<String, Map<String, ExportFilterDefinition>> schemas = schemasFor(selected);
+        Map<String, String> levels = levelsFor(selected);
         if (fields instanceof ArrayNode array) {
             for (JsonNode entry : array) {
-                addDraftEntry(selected, schemas, values, entry);
+                addDraftEntry(selected, schemas, values, entry, levels);
             }
         }
         List<ExportJobInput.Item> items = new ArrayList<>(CollectionUtils.size(selected));
@@ -81,24 +82,36 @@ public class ExportFilterConditionValidator {
         }
         List<ExportJobInput.Item> safe = new ArrayList<>(CollectionUtils.size(items));
         Map<String, Map<String, ExportFilterDefinition>> schemas = new LinkedHashMap<>();
+        List<String> defCodes = items.stream()
+                .filter(Objects::nonNull)
+                .map(ExportJobInput.Item::defCode)
+                .filter(StringUtils::isNotBlank)
+                .distinct()
+                .toList();
+        Map<String, String> levels = levelsFor(defCodes);
         for (ExportJobInput.Item item : items) {
             if (item == null || StringUtils.isBlank(item.defCode())) {
                 continue;
             }
             Map<String, ExportFilterDefinition> declared = schemas.computeIfAbsent(item.defCode(),
                     this::declaredFieldsOrEmpty);
-            safe.add(new ExportJobInput.Item(item.defCode(), sanitizeConditions(declared, item.conditions())));
+            safe.add(new ExportJobInput.Item(item.defCode(),
+                    sanitizeConditions(isTaxUnitLevel(levels, item.defCode()), declared, item.conditions())));
         }
         return List.copyOf(safe);
     }
 
-    private Map<String, Object> sanitizeConditions(Map<String, ExportFilterDefinition> declared,
+    private Map<String, Object> sanitizeConditions(boolean taxUnitLevel,
+                                                   Map<String, ExportFilterDefinition> declared,
                                                    Map<String, Object> conditions) {
         Map<String, Object> safe = new LinkedHashMap<>();
         if (MapUtils.isEmpty(conditions)) {
             return safe;
         }
         for (Map.Entry<String, Object> entry : conditions.entrySet()) {
+            if (!taxUnitLevel && Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, entry.getKey())) {
+                continue;
+            }
             ExportFilterDefinition definition = declared.get(entry.getKey());
             if (definition == null) {
                 continue;
@@ -112,7 +125,8 @@ public class ExportFilterConditionValidator {
     }
 
     private void addDraftEntry(List<String> selected, Map<String, Map<String, ExportFilterDefinition>> schemas,
-                               Map<String, Map<String, Object>> values, JsonNode entry) {
+                               Map<String, Map<String, Object>> values, JsonNode entry,
+                               Map<String, String> levels) {
         if (!(entry instanceof ObjectNode object)) {
             return;
         }
@@ -121,7 +135,7 @@ public class ExportFilterConditionValidator {
             fieldCode = TaxUnitCatalog.COMMON_FIELD_CODE;
         }
         String owner = text(object.get("defCode"));
-        List<String> targets = draftTargets(selected, owner, fieldCode);
+        List<String> targets = draftTargets(selected, owner, fieldCode, levels);
         for (String target : targets) {
             ExportFilterDefinition definition = schemas.getOrDefault(target, Map.of()).get(fieldCode);
             if (definition == null) {
@@ -135,17 +149,45 @@ public class ExportFilterConditionValidator {
     }
 
     /**
-     * 公共字段可共享到全部已选配置；专属字段必须指明所属配置，多配置下没有归属时丢弃。
+     * 公共计税单元只共享到全部已选 TAX_UNIT 配置；专属字段必须指明所属配置，多配置下没有归属时丢弃。
      */
-    private static List<String> draftTargets(List<String> selected, String owner, String fieldCode) {
+    private List<String> draftTargets(List<String> selected, String owner, String fieldCode,
+                                      Map<String, String> levels) {
+        if (Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, fieldCode)) {
+            return selected.stream().filter(defCode -> isTaxUnitLevel(levels, defCode)).toList();
+        }
         if (owner != null) {
             return selected.contains(owner) ? List.of(owner) : List.of();
         }
-        if (Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, fieldCode)
-                || CollectionUtils.size(selected) == 1) {
+        if (CollectionUtils.size(selected) == 1) {
             return selected;
         }
         return List.of();
+    }
+
+    private Map<String, String> levelsFor(List<String> defCodes) {
+        Map<String, String> levels = new LinkedHashMap<>();
+        for (String defCode : defCodes) {
+            if (defCode == null || levels.containsKey(defCode)) {
+                continue;
+            }
+            levels.put(defCode, safeLevelFor(defCode));
+        }
+        return levels;
+    }
+
+    private String safeLevelFor(String defCode) {
+        try {
+            return this.schemaService.levelFor(defCode);
+        } catch (RuntimeException ex) {
+            log.warn("could not read export filter definition level; treating as unknown defCode={}",
+                    defCode, ex);
+            return null;
+        }
+    }
+
+    private static boolean isTaxUnitLevel(Map<String, String> levels, String defCode) {
+        return Strings.CS.equals("TAX_UNIT", levels.get(defCode));
     }
 
     private Map<String, Map<String, ExportFilterDefinition>> schemasFor(List<String> defCodes) {

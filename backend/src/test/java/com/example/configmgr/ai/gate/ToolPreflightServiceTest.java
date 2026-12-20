@@ -888,8 +888,8 @@ class ToolPreflightServiceTest {
 				"taxCalcCommunityCode", "计税单元B", ExportFilterControl.MULTI_SELECT, null, false)));
 		when(schemas.displayNameFor("A")).thenReturn("配置A");
 		when(schemas.displayNameFor("B")).thenReturn("配置B");
-		when(schemas.levelFor("A")).thenReturn("GLOBAL");
-		when(schemas.levelFor("B")).thenReturn("GLOBAL");
+		when(schemas.levelFor("A")).thenReturn("TAX_UNIT");
+		when(schemas.levelFor("B")).thenReturn("TAX_UNIT");
 		ToolPreflightService preflight = prepareExportService(schemas, exportTask(List.of("A", "B")));
 		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
 		preflight.setExportFilterDraftStore(draftStore);
@@ -1117,7 +1117,7 @@ class ToolPreflightServiceTest {
 		when(schemas.schemaFor("CURRENCY")).thenReturn(List.of(new ExportFilterDefinition(
 				"taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
 		when(schemas.displayNameFor("CURRENCY")).thenReturn("货币字典");
-		when(schemas.levelFor("CURRENCY")).thenReturn("GLOBAL");
+		when(schemas.levelFor("CURRENCY")).thenReturn("TAX_UNIT");
 		ToolPreflightService preflight = prepareExportService(schemas);
 		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
 		preflight.setExportFilterDraftStore(draftStore);
@@ -1148,8 +1148,8 @@ class ToolPreflightServiceTest {
 				"taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
 		when(schemas.displayNameFor("A")).thenReturn("配置A");
 		when(schemas.displayNameFor("B")).thenReturn("配置B");
-		when(schemas.levelFor("A")).thenReturn("GLOBAL");
-		when(schemas.levelFor("B")).thenReturn("GLOBAL");
+		when(schemas.levelFor("A")).thenReturn("TAX_UNIT");
+		when(schemas.levelFor("B")).thenReturn("TAX_UNIT");
 		ToolPreflightService preflight = prepareExportService(schemas, exportTask(List.of("A", "B")));
 		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
 		preflight.setExportFilterDraftStore(draftStore);
@@ -1189,8 +1189,8 @@ class ToolPreflightServiceTest {
 				"taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
 		when(schemas.displayNameFor("A")).thenReturn("配置A");
 		when(schemas.displayNameFor("B")).thenReturn("配置B");
-		when(schemas.levelFor("A")).thenReturn("GLOBAL");
-		when(schemas.levelFor("B")).thenReturn("GLOBAL");
+		when(schemas.levelFor("A")).thenReturn("TAX_UNIT");
+		when(schemas.levelFor("B")).thenReturn("TAX_UNIT");
 		ToolPreflightService preflight = prepareExportService(schemas, exportTask(List.of("A", "B")));
 		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
 		preflight.setExportFilterDraftStore(draftStore);

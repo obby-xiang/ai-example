@@ -128,9 +128,28 @@ const htaxValues: ExportFilterItemInput[] = [
   }
 ]
 
+const commonTaxUnits: TaxUnitOption[] = [{
+  taxCalcCommunityCode: 'TU0001',
+  taxCalcCommunityName: 'Synthetic Tax Unit 0001',
+  taxCalcCommunityNameAlias: '示例计税单元0001',
+  territoryCode: 'CN',
+  enableFlag: 'Y',
+  effectiveDate: '2026-01-01',
+  disableDate: ''
+}, {
+  taxCalcCommunityCode: 'TU0002',
+  taxCalcCommunityName: 'Synthetic Tax Unit 0002',
+  taxCalcCommunityNameAlias: '示例计税单元0002',
+  territoryCode: 'HK',
+  enableFlag: 'Y',
+  effectiveDate: '2026-01-01',
+  disableDate: ''
+}]
+
 beforeEach(() => {
   api.options.mockReset()
   api.taxUnits.mockReset()
+  api.taxUnits.mockResolvedValue([])
   api.launch.mockReset()
   api.schema.mockReset()
   HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
@@ -142,8 +161,8 @@ beforeEach(() => {
 })
 
 describe('ExportFilterLaunchDialog', () => {
-  it('keepsDistinctOwnerTaxUnitsInOwnerFieldsAcrossRefreshAndUnchangedSubmit', async () => {
-    api.taxUnits.mockResolvedValue([])
+  it('shares one common tax unit card across tax unit configurations and unifies stored values on submit', async () => {
+    api.taxUnits.mockResolvedValue(commonTaxUnits)
     const launchHandler = vi.fn().mockResolvedValue(undefined)
     const distinctOwnerValues: ExportFilterItemInput[] = [
       {
@@ -169,11 +188,12 @@ describe('ExportFilterLaunchDialog', () => {
     })
     await flushPromises()
 
-    expect(wrapper.findAll('[data-section-key="__common__"]')).toHaveLength(0)
-    expect(wrapper.find('#gf-field-def0_taxCalcCommunityCode').exists()).toBe(true)
-    expect(wrapper.find('#gf-field-def1_taxCalcCommunityCode').exists()).toBe(true)
+    expect(wrapper.findAll('[data-section-key="__common__"]')).toHaveLength(1)
+    expect(wrapper.find('#gf-field-def0_taxCalcCommunityCode').exists()).toBe(false)
+    expect(wrapper.find('#gf-field-def1_taxCalcCommunityCode').exists()).toBe(false)
+    expect(wrapper.find('#gf-field-common_tax_unit').exists()).toBe(true)
     expect(wrapper.findAllComponents(TaxUnitMultiSelect).map((select) => select.props('modelValue'))).toEqual([
-      ['TU0001'], ['TU0002']
+      ['TU0001']
     ])
 
     await wrapper.setProps({
@@ -182,7 +202,7 @@ describe('ExportFilterLaunchDialog', () => {
     })
     await wrapper.vm.$nextTick()
     expect(wrapper.findAllComponents(TaxUnitMultiSelect).map((select) => select.props('modelValue'))).toEqual([
-      ['TU0001'], ['TU0002']
+      ['TU0001']
     ])
 
     await wrapper.get('[data-testid="gf-submit"]').trigger('click')
@@ -196,7 +216,7 @@ describe('ExportFilterLaunchDialog', () => {
         },
         {
           defCode: 'MERP_HTAX_SS_050',
-          conditions: { taxCategoryType: 'VAT', enableFlag: 'Y', taxCalcCommunityCode: ['TU0002'] }
+          conditions: { taxCategoryType: 'VAT', enableFlag: 'Y', taxCalcCommunityCode: ['TU0001'] }
         }
       ],
       revision: '2',
@@ -205,7 +225,7 @@ describe('ExportFilterLaunchDialog', () => {
   })
 
   it('hydrates late arriving owner fields at the same revision without changing submit values', async () => {
-    api.taxUnits.mockResolvedValue([])
+    api.taxUnits.mockResolvedValue(commonTaxUnits)
     const launchHandler = vi.fn().mockResolvedValue(undefined)
     const restoredValues: ExportFilterItemInput[] = [
       {
@@ -238,21 +258,30 @@ describe('ExportFilterLaunchDialog', () => {
     expect((wrapper.get('#gf-field-def1_taxCategoryType').element as HTMLInputElement).value).toBe('VAT')
     expect(wrapper.get('#gf-field-def1_enableFlag input[value="Y"]').element).toHaveProperty('checked', true)
     expect(wrapper.findAllComponents(TaxUnitMultiSelect).map((select) => select.props('modelValue'))).toEqual([
-      ['TU0001'], ['TU0002']
+      ['TU0001']
     ])
 
     await wrapper.get('[data-testid="gf-submit"]').trigger('click')
     await flushPromises()
     expect(launchHandler).toHaveBeenCalledWith({
       taskId: '9',
-      items: restoredValues,
+      items: [
+        {
+          defCode: 'MERP_HTAX_SS_040',
+          conditions: { enableFlag: 'Y', taxCalcCommunityCode: ['TU0001'] }
+        },
+        {
+          defCode: 'MERP_HTAX_SS_050',
+          conditions: { taxCategoryType: 'VAT', enableFlag: 'Y', taxCalcCommunityCode: ['TU0001'] }
+        }
+      ],
       revision: '2',
       fingerprint: 'fp-h-distinct'
     })
   })
 
-  it('restores owner-specific H tax values through a same revision refresh and unchanged submit', async () => {
-    api.taxUnits.mockResolvedValue([])
+  it('restores shared H tax values through a same revision refresh and submits them to all TAX_UNIT items', async () => {
+    api.taxUnits.mockResolvedValue(commonTaxUnits)
     const launchHandler = vi.fn().mockResolvedValue(undefined)
     const wrapper = mount(ExportFilterLaunchDialog, {
       props: {
@@ -286,7 +315,16 @@ describe('ExportFilterLaunchDialog', () => {
     await flushPromises()
     expect(launchHandler).toHaveBeenCalledWith({
       taskId: '9',
-      items: htaxValues,
+      items: [
+        {
+          defCode: 'MERP_HTAX_SS_040',
+          conditions: { enableFlag: 'Y', taxCalcCommunityCode: ['TU0001', 'TU0002'] }
+        },
+        {
+          defCode: 'MERP_HTAX_SS_050',
+          conditions: { taxCategoryType: 'VAT', enableFlag: 'Y', taxCalcCommunityCode: ['TU0001', 'TU0002'] }
+        }
+      ],
       revision: '2',
       fingerprint: 'fp-h'
     })
@@ -331,7 +369,8 @@ describe('ExportFilterLaunchDialog', () => {
 
     expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(true)
     expect(wrapper.find('#gf-field-common_name').exists()).toBe(false)
-    expect(wrapper.findAll('[data-section-key="__common__"]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-section-key="__common__"]')).toHaveLength(1)
+    expect(wrapper.find('#gf-field-common_tax_unit').exists()).toBe(true)
     expect(wrapper.find('[data-section-key="APPROVE_ROLE"]').exists()).toBe(false)
   })
 
@@ -382,7 +421,8 @@ describe('ExportFilterLaunchDialog', () => {
     const name = wrapper.get('#gf-field-def0_name')
     expect(code.element.closest('template')).toBeNull()
     expect(name.element.closest('template')).toBeNull()
-    expect(wrapper.findAll('input[type="text"]')).toHaveLength(2)
+    expect(wrapper.find('#gf-field-common_tax_unit').exists()).toBe(true)
+    expect(wrapper.findAll('input[type="text"]')).toHaveLength(3)
   })
 
   it('keeps text radio and checkbox controls through the FormRenderer adapter', async () => {
@@ -450,6 +490,7 @@ describe('ExportFilterLaunchDialog', () => {
         schema: [{
           defCode: 'MERP_HTAX_SS_040',
           defName: '税制配置',
+          level: 'TAX_UNIT',
           fields: [{ key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }]
         }],
         currentValues: [{
@@ -472,9 +513,9 @@ describe('ExportFilterLaunchDialog', () => {
     expect(api.options).not.toHaveBeenCalled()
     expect(select.exists()).toBe(true)
     expect(select.props('options')).toEqual([{
-      value: 'TU0001', label: 'TU0001 · Synthetic Tax Unit 0001 · 示例计税单元0001 · CN'
+      value: 'TU0001', label: 'TU0001 - Synthetic Tax Unit 0001'
     }, {
-      value: 'TU0002', label: 'TU0002 · Synthetic Tax Unit 0002 · 示例计税单元0002 · HK'
+      value: 'TU0002', label: 'TU0002 - Synthetic Tax Unit 0002'
     }])
     select.findComponent(ElSelect).vm.$emit('update:modelValue', ['TU0001', 'TU0002', 'TU0001'])
     await wrapper.vm.$nextTick()
@@ -503,6 +544,7 @@ describe('ExportFilterLaunchDialog', () => {
         schema: [{
           defCode: 'MERP_HTAX_SS_050',
           defName: '税种配置',
+          level: 'TAX_UNIT',
           fields: [{ key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }]
         }],
         currentValues: [{
@@ -524,6 +566,273 @@ describe('ExportFilterLaunchDialog', () => {
     expect(selected).toContain('+ 1')
     expect(api.taxUnits).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('submit')).toBeUndefined()
+  })
+
+  it('完全不编辑公共卡直接提交：currentInput 移除 GLOBAL/COUNTRY 公共字段并保留其他条件与 TAX_UNIT 值', async () => {
+    const mixedSchema: ExportFilterSchema[] = [
+      {
+        defCode: 'GLOBAL_A',
+        level: 'GLOBAL',
+        fields: [
+          { key: 'code', label: '编码', control: 'EXACT_TEXT', required: false },
+          { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+        ]
+      },
+      {
+        defCode: 'TAX_A',
+        level: 'TAX_UNIT',
+        fields: [{ key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }]
+      },
+      {
+        defCode: 'COUNTRY_B',
+        level: 'COUNTRY',
+        fields: [
+          { key: 'countryCode', label: '国家编码', control: 'EXACT_TEXT', required: false },
+          { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+        ]
+      }
+    ]
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    api.taxUnits.mockResolvedValue(commonTaxUnits)
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        taskId: '9',
+        schema: mixedSchema,
+        currentValues: [
+          { defCode: 'GLOBAL_A', conditions: { code: 'G1', taxCalcCommunityCode: ['OLD_G'] } },
+          { defCode: 'TAX_A', conditions: { taxCalcCommunityCode: ['TU0001'] } },
+          { defCode: 'COUNTRY_B', conditions: { countryCode: 'CN', taxCalcCommunityCode: ['OLD_C'] } }
+        ],
+        revision: '2',
+        fingerprint: 'fp-mixed',
+        launchHandler
+      }
+    })
+    try {
+      await flushPromises()
+      expect(wrapper.find('[data-testid="filter-group-__common__"]').exists()).toBe(true)
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+
+      expect(launchHandler).toHaveBeenCalledWith({
+        taskId: '9',
+        items: [
+          { defCode: 'GLOBAL_A', conditions: { code: 'G1' } },
+          { defCode: 'TAX_A', conditions: { taxCalcCommunityCode: ['TU0001'] } },
+          { defCode: 'COUNTRY_B', conditions: { countryCode: 'CN' } }
+        ],
+        revision: '2',
+        fingerprint: 'fp-mixed'
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('仅 GLOBAL/COUNTRY 完全不编辑公共卡直接提交：不写公共字段且保留其他条件', async () => {
+    const onlyNonTaxSchema: ExportFilterSchema[] = [
+      {
+        defCode: 'GLOBAL_A',
+        level: 'GLOBAL',
+        fields: [
+          { key: 'code', label: '编码', control: 'EXACT_TEXT', required: false },
+          { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+        ]
+      },
+      {
+        defCode: 'COUNTRY_B',
+        level: 'COUNTRY',
+        fields: [
+          { key: 'countryCode', label: '国家编码', control: 'EXACT_TEXT', required: false },
+          { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+        ]
+      }
+    ]
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    api.taxUnits.mockResolvedValue(commonTaxUnits)
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        taskId: '9',
+        schema: onlyNonTaxSchema,
+        currentValues: [
+          { defCode: 'GLOBAL_A', conditions: { code: 'G1', taxCalcCommunityCode: ['OLD_G'] } },
+          { defCode: 'COUNTRY_B', conditions: { countryCode: 'CN', taxCalcCommunityCode: ['OLD_C'] } }
+        ],
+        revision: '2',
+        fingerprint: 'fp-other',
+        launchHandler
+      }
+    })
+    try {
+      await flushPromises()
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+
+      expect(launchHandler).toHaveBeenCalledWith({
+        taskId: '9',
+        items: [
+          { defCode: 'GLOBAL_A', conditions: { code: 'G1' } },
+          { defCode: 'COUNTRY_B', conditions: { countryCode: 'CN' } }
+        ],
+        revision: '2',
+        fingerprint: 'fp-other'
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('多个 TAX_UNIT 不同旧值未编辑直接提交：共享展示值统一写入全部 TAX_UNIT，其他条件保留', async () => {
+    const sharedSchema: ExportFilterSchema[] = [
+      {
+        defCode: 'GLOBAL_A',
+        level: 'GLOBAL',
+        fields: [
+          { key: 'gCode', label: '全局编码', control: 'EXACT_TEXT', required: false },
+          { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+        ]
+      },
+      {
+        defCode: 'TAX_A',
+        level: 'TAX_UNIT',
+        fields: [
+          { key: 'taxCategoryType', label: '税种类型', control: 'EXACT_TEXT', required: false },
+          { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+        ]
+      },
+      {
+        defCode: 'TAX_B',
+        level: 'TAX_UNIT',
+        fields: [
+          { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
+          { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+        ]
+      },
+      {
+        defCode: 'COUNTRY_B',
+        level: 'COUNTRY',
+        fields: [
+          { key: 'countryCode', label: '国家编码', control: 'EXACT_TEXT', required: false },
+          { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+        ]
+      }
+    ]
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    api.taxUnits.mockResolvedValue(commonTaxUnits)
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        taskId: '9',
+        schema: sharedSchema,
+        currentValues: [
+          { defCode: 'GLOBAL_A', conditions: { gCode: 'G1', taxCalcCommunityCode: ['OLD_G'] } },
+          { defCode: 'TAX_A', conditions: { taxCategoryType: 'VAT', taxCalcCommunityCode: ['TU0001'] } },
+          { defCode: 'TAX_B', conditions: { taxRegimeCode: 'R1', taxCalcCommunityCode: ['TU0002'] } },
+          { defCode: 'COUNTRY_B', conditions: { countryCode: 'CN', taxCalcCommunityCode: ['OLD_C'] } }
+        ],
+        revision: '2',
+        fingerprint: 'fp-shared',
+        launchHandler
+      }
+    })
+    try {
+      await flushPromises()
+      expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0001'])
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+
+      expect(launchHandler).toHaveBeenCalledWith({
+        taskId: '9',
+        items: [
+          { defCode: 'GLOBAL_A', conditions: { gCode: 'G1' } },
+          {
+            defCode: 'TAX_A',
+            conditions: { taxCategoryType: 'VAT', taxCalcCommunityCode: ['TU0001'] }
+          },
+          {
+            defCode: 'TAX_B',
+            conditions: { taxRegimeCode: 'R1', taxCalcCommunityCode: ['TU0001'] }
+          },
+          { defCode: 'COUNTRY_B', conditions: { countryCode: 'CN' } }
+        ],
+        revision: '2',
+        fingerprint: 'fp-shared'
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('刷新恢复后直接提交：currentInput 移除 GLOBAL/COUNTRY 公共字段并保留其他条件', async () => {
+    const restoredSchema: ExportFilterSchema[] = [
+      {
+        defCode: 'GLOBAL_A',
+        level: 'GLOBAL',
+        fields: [
+          { key: 'code', label: '编码', control: 'EXACT_TEXT', required: false },
+          { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+        ]
+      },
+      {
+        defCode: 'TAX_A',
+        level: 'TAX_UNIT',
+        fields: [{ key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }]
+      },
+      {
+        defCode: 'COUNTRY_B',
+        level: 'COUNTRY',
+        fields: [
+          { key: 'countryCode', label: '国家编码', control: 'EXACT_TEXT', required: false },
+          { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+        ]
+      }
+    ]
+    const restoredValues: ExportFilterItemInput[] = [
+      { defCode: 'GLOBAL_A', conditions: { code: 'G1', taxCalcCommunityCode: ['RESTORED_G'] } },
+      { defCode: 'TAX_A', conditions: { taxCalcCommunityCode: ['TU0002'] } },
+      { defCode: 'COUNTRY_B', conditions: { countryCode: 'CN', taxCalcCommunityCode: ['RESTORED_C'] } }
+    ]
+    api.schema.mockResolvedValue({
+      schema: restoredSchema,
+      currentValues: restoredValues.map((item) => ({ ...item, conditions: { ...item.conditions } })),
+      revision: '5',
+      fingerprint: 'fp-restore'
+    })
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    api.taxUnits.mockResolvedValue(commonTaxUnits)
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        taskId: '9',
+        restoreDraft: { values: restoredValues, revision: '5', fingerprint: 'fp-restore' },
+        launchHandler
+      }
+    })
+    try {
+      await flushPromises()
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+
+      expect(api.schema).toHaveBeenCalledWith('9')
+      expect(launchHandler).toHaveBeenCalledWith({
+        taskId: '9',
+        items: [
+          { defCode: 'GLOBAL_A', conditions: { code: 'G1' } },
+          { defCode: 'TAX_A', conditions: { taxCalcCommunityCode: ['TU0002'] } },
+          { defCode: 'COUNTRY_B', conditions: { countryCode: 'CN' } }
+        ],
+        revision: '5',
+        fingerprint: 'fp-restore'
+      })
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('shows every export filter field without the advanced disclosure group', async () => {
@@ -549,7 +858,8 @@ describe('ExportFilterLaunchDialog', () => {
     expect(wrapper.find('[data-testid="gf-advanced-toggle"]').exists()).toBe(false)
     expect(wrapper.find('#gf-field-def0_field6').exists()).toBe(true)
     expect(wrapper.find('#gf-field-def0_field7').exists()).toBe(true)
-    expect(wrapper.findAll('input[type="text"]')).toHaveLength(8)
+    expect(wrapper.find('#gf-field-common_tax_unit').exists()).toBe(true)
+    expect(wrapper.findAll('input[type="text"]')).toHaveLength(9)
   })
 
   it('loads dynamic options and submits the complete AI export identity', async () => {
@@ -621,6 +931,7 @@ describe('ExportFilterLaunchDialog', () => {
         schema: [{
           defCode: 'MERP_HTAX_SS_040',
           defName: '税制配置',
+          level: 'TAX_UNIT',
           fields: [
             { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
             { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
@@ -1333,6 +1644,7 @@ describe('ExportWizardView fixed filter launch', () => {
   })
 
   it('草稿存储不可用时只提示一次，不谎称已保存', async () => {
+    vi.mocked(ElMessage.warning).mockClear()
     installDraftIdentity()
     wizardApi.getTask.mockResolvedValue(selectDefsTask())
     api.schema.mockResolvedValue({

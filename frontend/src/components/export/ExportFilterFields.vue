@@ -1,7 +1,6 @@
 <template>
   <div class="flex flex-col gap-[12px]" data-testid="export-filter-fields">
     <fieldset
-        v-if="commonTaxUnitField"
         class="min-w-0 rounded-[8px] border border-solid border-[#e3e6ea] px-[12px] py-[10px]"
         data-testid="filter-group-__common__"
     >
@@ -155,11 +154,12 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onMounted, reactive, watch} from 'vue'
+import {computed, onMounted, reactive, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
-import {isEmpty, isArray, isString, join, trim, uniq} from 'lodash'
+import {isEmpty, isArray, isString, join, size, trim, uniq} from 'lodash'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import {exportFilterApi} from '@/api/export-filter'
+import {EXPORT_FILTER_COMMON_TAX_UNIT_FIELD} from '@/utils/export-filter-form'
 import {logCaughtError} from '@/utils/log-caught-error'
 import type {
   ExportFilterField,
@@ -192,7 +192,11 @@ interface OptionState {
 const optionStates = reactive<Record<string, OptionState>>({})
 const fieldErrors = reactive<Record<string, string>>({})
 const commonTaxUnitField = computed(() => props.schema.flatMap((entry) => entry.fields)
-    .find((field) => isTaxUnitField(field)))
+    .find((field) => isTaxUnitField(field)) ?? EXPORT_FILTER_COMMON_TAX_UNIT_FIELD)
+const taxUnitDefCodes = computed(() => new Set(props.schema
+    .filter((entry) => entry.level === 'TAX_UNIT')
+    .map((entry) => entry.defCode)))
+const localCommonSelection = ref<string[]>([])
 const dedicatedSchema = computed(() => props.schema.map((entry) => ({
   ...entry,
   fields: entry.fields.filter((field) => !isTaxUnitField(field))
@@ -230,8 +234,9 @@ watch(() => props.schema, (next, previous) => {
       }
     }
   }
-  if (commonTaxUnitField.value && !previous.some((entry) => entry.fields.some((field) => isTaxUnitField(field)))) {
-    void loadOptions('__common__', commonTaxUnitField.value)
+  const commonField = commonTaxUnitField.value
+  if (commonField && optionState('__common__', commonField.key).requestSeq === 0) {
+    void loadOptions('__common__', commonField)
   }
 }, {deep: true})
 
@@ -293,9 +298,15 @@ function isTaxUnitField(field: ExportFilterField): boolean {
 }
 
 function commonTaxUnitValue(): string[] {
+  if (size(taxUnitDefCodes.value) === 0) {
+    return localCommonSelection.value
+  }
   for (const item of props.modelValue) {
+    if (!taxUnitDefCodes.value.has(item.defCode)) {
+      continue
+    }
     const value = item.conditions.taxCalcCommunityCode
-    if (isArray(value)) {
+    if (isArray(value) && !isEmpty(value)) {
       return uniq(value)
     }
   }
@@ -304,12 +315,16 @@ function commonTaxUnitValue(): string[] {
 
 function updateCommonTaxUnits(value: string[]): void {
   const selected = uniq(value)
+  if (size(taxUnitDefCodes.value) === 0) {
+    localCommonSelection.value = selected
+  } else {
+    localCommonSelection.value = []
+  }
   const items = props.modelValue.map((item) => {
     const conditions = {...item.conditions}
-    if (!isEmpty(selected)) {
+    delete conditions.taxCalcCommunityCode
+    if (taxUnitDefCodes.value.has(item.defCode) && !isEmpty(selected)) {
       conditions.taxCalcCommunityCode = selected
-    } else {
-      delete conditions.taxCalcCommunityCode
     }
     return {defCode: item.defCode, conditions}
   })

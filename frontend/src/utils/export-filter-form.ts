@@ -1,4 +1,4 @@
-import {first, isEmpty, isEqual, isString, trim, uniq} from 'lodash'
+import {find, isEmpty, isArray, isString, trim, uniq} from 'lodash'
 import type {
     ExportFilterItemInput,
     ExportFilterSchema,
@@ -23,6 +23,19 @@ export interface ExportFilterFormLabels {
     commonTitle: string
 }
 
+export const EXPORT_FILTER_COMMON_TAX_UNIT_FIELD: ExportFilterField = {
+    key: 'taxCalcCommunityCode',
+    label: '计税单元',
+    control: 'MULTI_SELECT',
+    required: false
+}
+
+export function exportFilterCommonTaxUnitField(schema: readonly ExportFilterSchema[]): ExportFilterField {
+    return schema.flatMap((entry) => entry.fields)
+        .find((field) => field.key === 'taxCalcCommunityCode')
+        ?? EXPORT_FILTER_COMMON_TAX_UNIT_FIELD
+}
+
 export function createExportFilterFormPlan(
     schema: readonly ExportFilterSchema[],
     currentValues: readonly ExportFilterItemInput[],
@@ -30,40 +43,22 @@ export function createExportFilterFormPlan(
 ): ExportFilterFormPlan {
     const selectedCodes = new Set(currentValues.map((item) => item.defCode))
     const selectedSchema = schema.filter((entry) => selectedCodes.has(entry.defCode))
-    const taxUnitSchema = selectedSchema.filter((entry) => entry.level === 'TAX_UNIT')
-    const commonField = taxUnitSchema.flatMap((entry) => entry.fields)
-        .find((field) => field.key === 'taxCalcCommunityCode')
-    const normalizedCommonValues = new Map<string, unknown>()
-    const commonOwners = taxUnitSchema.filter((entry) => {
-        const value = currentValues.find((item) => item.defCode === entry.defCode)
-            ?.conditions.taxCalcCommunityCode
-        normalizedCommonValues.set(entry.defCode,
-            Array.isArray(value) ? uniq(value) : value ?? '')
-        return Array.isArray(value) ? !isEmpty(value) : value !== undefined && value !== ''
-    })
-    const firstCommonValue = !isEmpty(commonOwners)
-        ? normalizedCommonValues.get(first(commonOwners)!.defCode)
-        : undefined
-    const hasDistinctCommonValues = commonOwners
-        .some((entry) => !isEqual(normalizedCommonValues.get(entry.defCode), firstCommonValue))
-    const useCommonField = commonField !== undefined && !hasDistinctCommonValues
-    const fields: FormFieldSpec[] = useCommonField ? [{
+    const commonField = exportFilterCommonTaxUnitField(selectedSchema)
+    const fields: FormFieldSpec[] = [{
         ...toExportFormField(commonField, 'common_tax_unit'),
         sectionKey: '__common__',
         sectionTitle: labels.commonTitle
-    }] : []
-    const bindings: ExportFilterFieldBinding[] = useCommonField
-        ? [{formKey: 'common_tax_unit', defCode: null, conditionKey: 'taxCalcCommunityCode'}]
-        : []
-    const commonTargets = useCommonField
-        ? (!isEmpty(commonOwners) ? commonOwners : taxUnitSchema).map((entry) => entry.defCode)
-        : []
+    }]
+    const bindings: ExportFilterFieldBinding[] = [
+        {formKey: 'common_tax_unit', defCode: null, conditionKey: 'taxCalcCommunityCode'}
+    ]
+    const commonTargets = selectedSchema
+        .filter((entry) => entry.level === 'TAX_UNIT')
+        .map((entry) => entry.defCode)
     selectedSchema.forEach((entry, entryIndex) => {
         let sectionPending = true
         entry.fields.forEach((field) => {
-            if (field.key === 'taxCalcCommunityCode'
-                && ((entry.level === 'TAX_UNIT' && useCommonField)
-                    || (entry.level !== undefined && entry.level !== 'TAX_UNIT'))) {
+            if (field.key === 'taxCalcCommunityCode') {
                 return
             }
             const formKey = `def${entryIndex}_${field.key}`
@@ -124,8 +119,19 @@ function toExportFormField(field: ExportFilterField, formKey: string): FormField
 export function exportFilterInitialValues(plan: ExportFilterFormPlan): Record<string, unknown> {
     const values: Record<string, unknown> = {}
     for (const binding of plan.bindings) {
-        const defCode = binding.defCode ?? first(plan.commonTargets)
-        const item = plan.selectedItems.find((candidate) => candidate.defCode === defCode)
+        if (binding.defCode === null) {
+            const sourceCode = find(plan.commonTargets, (candidateCode) => {
+                const value = plan.selectedItems
+                    .find((item) => item.defCode === candidateCode)?.conditions[binding.conditionKey]
+                return isArray(value) ? !isEmpty(value) : value !== undefined && value !== ''
+            })
+            const source = sourceCode === undefined
+                ? undefined
+                : plan.selectedItems.find((item) => item.defCode === sourceCode)
+            values[binding.formKey] = source?.conditions[binding.conditionKey] ?? ''
+            continue
+        }
+        const item = plan.selectedItems.find((candidate) => candidate.defCode === binding.defCode)
         values[binding.formKey] = item?.conditions[binding.conditionKey] ?? ''
     }
     return values

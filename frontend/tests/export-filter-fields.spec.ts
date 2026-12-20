@@ -54,10 +54,12 @@ const taxUnits: TaxUnitOption[] = [{
 const commonTaxUnitSchema: ExportFilterSchema[] = [
   {
     defCode: 'MERP_HTAX_SS_040',
+    level: 'TAX_UNIT',
     fields: [{ key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }]
   },
   {
     defCode: 'MERP_HTAX_SS_050',
+    level: 'TAX_UNIT',
     fields: [{ key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }]
   }
 ]
@@ -66,6 +68,7 @@ describe('ExportFilterFields', () => {
   beforeEach(() => {
     optionApi.list.mockReset()
     optionApi.taxUnits.mockReset()
+    optionApi.taxUnits.mockResolvedValue([])
   })
 
   it('keeps AI prefill editable and supports common fields', async () => {
@@ -437,5 +440,185 @@ describe('ExportFilterFields', () => {
     const forId = label.attributes('for')
     expect(forId).toBe('export-filter-__common__-taxCalcCommunityCode')
     expect(group.find(`#${forId}`).exists()).toBe(true)
+  })
+
+  it('公共分组在仅 GLOBAL/COUNTRY、混合与空 schema 时始终显示', async () => {
+    const onlyGlobal: ExportFilterSchema[] = [
+      { defCode: 'GLOBAL_A', level: 'GLOBAL', fields: [] },
+      { defCode: 'COUNTRY_B', level: 'COUNTRY', fields: [] }
+    ]
+    const globalWrapper = mount(ExportFilterFields, {
+      props: {
+        schema: onlyGlobal,
+        modelValue: [{ defCode: 'GLOBAL_A', conditions: {} }, { defCode: 'COUNTRY_B', conditions: {} }]
+      }
+    })
+    await flushPromises()
+    expect(globalWrapper.find('[data-testid="filter-group-__common__"]').exists()).toBe(true)
+    expect(globalWrapper.find('[data-testid="filter-__common__-taxCalcCommunityCode"]').exists()).toBe(true)
+    expect(optionApi.taxUnits).toHaveBeenCalledTimes(1)
+    globalWrapper.unmount()
+
+    optionApi.taxUnits.mockClear()
+    const emptyWrapper = mount(ExportFilterFields, {
+      props: { schema: [], modelValue: [] }
+    })
+    await flushPromises()
+    expect(emptyWrapper.find('[data-testid="filter-group-__common__"]').exists()).toBe(true)
+    expect(emptyWrapper.find('[data-testid="filter-__common__-taxCalcCommunityCode"]').exists()).toBe(true)
+    expect(optionApi.taxUnits).toHaveBeenCalledTimes(1)
+    emptyWrapper.unmount()
+
+    optionApi.taxUnits.mockClear()
+    const mixedWrapper = mount(ExportFilterFields, {
+      props: {
+        schema: [
+          { defCode: 'GLOBAL_A', level: 'GLOBAL', fields: [] },
+          { defCode: 'TAX_A', level: 'TAX_UNIT', fields: [] },
+          { defCode: 'COUNTRY_B', level: 'COUNTRY', fields: [] },
+          { defCode: 'TAX_B', level: 'TAX_UNIT', fields: [] }
+        ],
+        modelValue: [
+          { defCode: 'GLOBAL_A', conditions: {} },
+          { defCode: 'TAX_A', conditions: {} },
+          { defCode: 'COUNTRY_B', conditions: {} },
+          { defCode: 'TAX_B', conditions: {} }
+        ]
+      }
+    })
+    await flushPromises()
+    expect(mixedWrapper.find('[data-testid="filter-group-__common__"]').exists()).toBe(true)
+    expect(optionApi.taxUnits).toHaveBeenCalledTimes(1)
+    mixedWrapper.unmount()
+  })
+
+  it('updateCommonTaxUnits 只写所有 TAX_UNIT 并剔除 GLOBAL/COUNTRY 公共字段，其他条件保留', async () => {
+    const schema: ExportFilterSchema[] = [
+      {
+        defCode: 'GLOBAL_A',
+        level: 'GLOBAL',
+        fields: [{ key: 'gCode', label: '全局编码', control: 'EXACT_TEXT', required: false }]
+      },
+      {
+        defCode: 'TAX_A',
+        level: 'TAX_UNIT',
+        fields: [{ key: 'tCode', label: '税码', control: 'EXACT_TEXT', required: false }]
+      },
+      {
+        defCode: 'COUNTRY_B',
+        level: 'COUNTRY',
+        fields: [{ key: 'cCode', label: '国家编码', control: 'EXACT_TEXT', required: false }]
+      },
+      {
+        defCode: 'TAX_B',
+        level: 'TAX_UNIT',
+        fields: []
+      }
+    ]
+    const wrapper = mount(ExportFilterFields, {
+      props: {
+        schema,
+        modelValue: [
+          { defCode: 'GLOBAL_A', conditions: { gCode: 'G1', taxCalcCommunityCode: ['OLD'] } },
+          { defCode: 'TAX_A', conditions: { tCode: 'T1', taxCalcCommunityCode: ['OLD_TAX'] } },
+          { defCode: 'COUNTRY_B', conditions: { cCode: 'C1', taxCalcCommunityCode: ['OLD_C'] } },
+          { defCode: 'TAX_B', conditions: {} }
+        ]
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="filter-group-__common__"]').exists()).toBe(true)
+    wrapper.findComponent(TaxUnitMultiSelect).findComponent(ElSelect).vm.$emit(
+        'update:modelValue', ['TU0001', 'TU0002', 'TU0001']
+    )
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([
+      { defCode: 'GLOBAL_A', conditions: { gCode: 'G1' } },
+      { defCode: 'TAX_A', conditions: { tCode: 'T1', taxCalcCommunityCode: ['TU0001', 'TU0002'] } },
+      { defCode: 'COUNTRY_B', conditions: { cCode: 'C1' } },
+      { defCode: 'TAX_B', conditions: { taxCalcCommunityCode: ['TU0001', 'TU0002'] } }
+    ])
+  })
+
+  it('仅 GLOBAL/COUNTRY 时公共卡可编辑但不向任何 item 写入公共值', async () => {
+    const schema: ExportFilterSchema[] = [
+      {
+        defCode: 'GLOBAL_A',
+        level: 'GLOBAL',
+        fields: [{ key: 'gCode', label: '全局编码', control: 'EXACT_TEXT', required: false }]
+      },
+      {
+        defCode: 'COUNTRY_B',
+        level: 'COUNTRY',
+        fields: [{ key: 'cCode', label: '国家编码', control: 'EXACT_TEXT', required: false }]
+      }
+    ]
+    const wrapper = mount(ExportFilterFields, {
+      props: {
+        schema,
+        modelValue: [
+          { defCode: 'GLOBAL_A', conditions: { gCode: 'G1', taxCalcCommunityCode: ['OLD'] } },
+          { defCode: 'COUNTRY_B', conditions: { cCode: 'C1' } }
+        ]
+      }
+    })
+    await flushPromises()
+
+    const select = wrapper.findComponent(TaxUnitMultiSelect)
+    expect(select.exists()).toBe(true)
+    select.findComponent(ElSelect).vm.$emit('update:modelValue', ['TU0001'])
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([
+      { defCode: 'GLOBAL_A', conditions: { gCode: 'G1' } },
+      { defCode: 'COUNTRY_B', conditions: { cCode: 'C1' } }
+    ])
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0001'])
+
+    wrapper.findComponent(TaxUnitMultiSelect).findComponent(ElSelect).vm.$emit('update:modelValue', ['TU0002'])
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([
+      { defCode: 'GLOBAL_A', conditions: { gCode: 'G1' } },
+      { defCode: 'COUNTRY_B', conditions: { cCode: 'C1' } }
+    ])
+  })
+
+  it('空 schema 无 TAX_UNIT 时当前实例本地保留公共选择且不写任何 item', async () => {
+    const wrapper = mount(ExportFilterFields, {
+      props: { schema: [], modelValue: [] }
+    })
+    await flushPromises()
+
+    const select = wrapper.findComponent(TaxUnitMultiSelect)
+    expect(select.exists()).toBe(true)
+    select.findComponent(ElSelect).vm.$emit('update:modelValue', ['TU0001'])
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0001'])
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([])
+  })
+
+  it('公共卡展示值从 TAX_UNIT 现有公共值恢复，忽略非目标层级旧值', async () => {
+    const schema: ExportFilterSchema[] = [
+      { defCode: 'GLOBAL_A', level: 'GLOBAL', fields: [] },
+      {
+        defCode: 'TAX_A',
+        level: 'TAX_UNIT',
+        fields: [{ key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }]
+      }
+    ]
+    const wrapper = mount(ExportFilterFields, {
+      props: {
+        schema,
+        modelValue: [
+          { defCode: 'GLOBAL_A', conditions: { taxCalcCommunityCode: ['OLD'] } },
+          { defCode: 'TAX_A', conditions: { taxCalcCommunityCode: ['TU0002'] } }
+        ]
+      }
+    })
+    await flushPromises()
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
   })
 })

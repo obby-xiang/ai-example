@@ -6,6 +6,7 @@ import ExportFilterForm from '@/components/export/ExportFilterForm.vue'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import {
   createExportFilterFormPlan,
+  exportFilterInitialValues,
   exportFilterItems
 } from '@/utils/export-filter-form'
 import type { ExportFilterSchema } from '@/types/export-filter'
@@ -186,6 +187,125 @@ describe('export filter FormRenderer adapter', () => {
     expect(exportFilterItems(plan, { common_tax_unit: ['0001', '0002'] })).toEqual([
       { defCode: 'MERP_HTAX_SS_010', conditions: {} },
       { defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['0001', '0002'] } }
+    ])
+  })
+
+  it('仅 GLOBAL/COUNTRY 选中时公共卡仍显示，提交不写公共字段且保留其他条件', () => {
+    const plan = createExportFilterFormPlan([
+      {
+        defCode: 'GLOBAL_A',
+        level: 'GLOBAL',
+        fields: [{ key: 'gCode', label: '全局编码', control: 'EXACT_TEXT', required: false }, commonField]
+      },
+      {
+        defCode: 'COUNTRY_B',
+        level: 'COUNTRY',
+        fields: [{ key: 'cCode', label: '国家编码', control: 'EXACT_TEXT', required: false }, commonField]
+      }
+    ], [
+      { defCode: 'GLOBAL_A', conditions: { gCode: 'G1', taxCalcCommunityCode: ['OLD'] } },
+      { defCode: 'COUNTRY_B', conditions: { cCode: 'C1', taxCalcCommunityCode: ['OLD2'] } }
+    ], labels)
+
+    expect(plan.form.fields[0]).toMatchObject({
+      key: 'common_tax_unit',
+      type: 'multi_select',
+      sectionKey: '__common__',
+      sectionTitle: '公共筛选',
+      optionsFrom: { sourceId: 'tax-units' }
+    })
+    expect(plan.commonTargets).toEqual([])
+    expect(exportFilterItems(plan, {
+      common_tax_unit: ['TU0001'],
+      def0_gCode: 'G1',
+      def1_cCode: 'C1'
+    })).toEqual([
+      { defCode: 'GLOBAL_A', conditions: { gCode: 'G1' } },
+      { defCode: 'COUNTRY_B', conditions: { cCode: 'C1' } }
+    ])
+  })
+
+  it('混合选择共享值只写所有 TAX_UNIT 并剔除 GLOBAL/COUNTRY 公共字段，其他条件保留', () => {
+    const plan = createExportFilterFormPlan([
+      {
+        defCode: 'GLOBAL_A',
+        level: 'GLOBAL',
+        fields: [{ key: 'gCode', label: '全局编码', control: 'EXACT_TEXT', required: false }, commonField]
+      },
+      {
+        defCode: 'TAX_A',
+        level: 'TAX_UNIT',
+        fields: [{ key: 'tCode', label: '税码', control: 'EXACT_TEXT', required: false }, commonField]
+      },
+      {
+        defCode: 'COUNTRY_B',
+        level: 'COUNTRY',
+        fields: [{ key: 'cCode', label: '国家编码', control: 'EXACT_TEXT', required: false }, commonField]
+      },
+      {
+        defCode: 'TAX_B',
+        level: 'TAX_UNIT',
+        fields: [commonField]
+      }
+    ], [
+      { defCode: 'GLOBAL_A', conditions: { gCode: 'G1', taxCalcCommunityCode: ['OLD'] } },
+      { defCode: 'TAX_A', conditions: { tCode: 'T1', taxCalcCommunityCode: ['OLD_TAX'] } },
+      { defCode: 'COUNTRY_B', conditions: { cCode: 'C1', taxCalcCommunityCode: ['OLD_C'] } },
+      { defCode: 'TAX_B', conditions: {} }
+    ], labels)
+
+    expect(plan.commonTargets).toEqual(['TAX_A', 'TAX_B'])
+    expect(exportFilterItems(plan, {
+      common_tax_unit: ['TU0001', 'TU0002', 'TU0001'],
+      def0_gCode: 'G1',
+      def1_tCode: 'T1',
+      def2_cCode: 'C1'
+    })).toEqual([
+      { defCode: 'GLOBAL_A', conditions: { gCode: 'G1' } },
+      { defCode: 'TAX_A', conditions: { tCode: 'T1', taxCalcCommunityCode: ['TU0001', 'TU0002'] } },
+      { defCode: 'COUNTRY_B', conditions: { cCode: 'C1' } },
+      { defCode: 'TAX_B', conditions: { taxCalcCommunityCode: ['TU0001', 'TU0002'] } }
+    ])
+  })
+
+  it('空选择与空 schema 时公共卡仍使用固定计税单元字段显示且不写任何 item', () => {
+    const plan = createExportFilterFormPlan([], [], labels)
+
+    expect(plan.form.fields).toHaveLength(1)
+    expect(plan.form.fields[0]).toMatchObject({
+      key: 'common_tax_unit',
+      label: '计税单元',
+      type: 'multi_select',
+      sectionKey: '__common__',
+      sectionTitle: '公共筛选',
+      optionsFrom: { sourceId: 'tax-units' }
+    })
+    expect(plan.commonTargets).toEqual([])
+    expect(exportFilterItems(plan, { common_tax_unit: ['TU0001'] })).toEqual([])
+  })
+
+  it('展示值从 TAX_UNIT 现有公共值恢复，提交写入全部 TAX_UNIT', () => {
+    const schema: ExportFilterSchema[] = [
+      {
+        defCode: 'TAX_A',
+        level: 'TAX_UNIT',
+        fields: [commonField]
+      },
+      {
+        defCode: 'TAX_B',
+        level: 'TAX_UNIT',
+        fields: [commonField]
+      }
+    ]
+    const plan = createExportFilterFormPlan(schema, [
+      { defCode: 'TAX_A', conditions: {} },
+      { defCode: 'TAX_B', conditions: { taxCalcCommunityCode: ['TU0002'] } }
+    ], labels)
+
+    expect(exportFilterInitialValues(plan).common_tax_unit).toEqual(['TU0002'])
+    expect(exportFilterItems(plan, { common_tax_unit: ['TU0002'] })).toEqual([
+      { defCode: 'TAX_A', conditions: { taxCalcCommunityCode: ['TU0002'] } },
+      { defCode: 'TAX_B', conditions: { taxCalcCommunityCode: ['TU0002'] } }
     ])
   })
 })

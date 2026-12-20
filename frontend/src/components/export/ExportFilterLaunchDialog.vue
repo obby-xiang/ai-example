@@ -66,7 +66,7 @@
 
 <script setup lang="ts">
 import {computed, nextTick, onMounted, ref, watch} from 'vue'
-import {cloneDeep, isEmpty, isEqual} from 'lodash'
+import {cloneDeep, isEmpty, isArray, isEqual, uniq} from 'lodash'
 import {useI18n} from 'vue-i18n'
 import ExportFilterFields from './ExportFilterFields.vue'
 import ExportFilterForm from './ExportFilterForm.vue'
@@ -274,13 +274,50 @@ function cancel(): void {
   emit('cancel')
 }
 
+function taxUnitDefCodes(): Set<string> {
+  return new Set(activeSchema.value
+      .filter((entry) => entry.level === 'TAX_UNIT')
+      .map((entry) => entry.defCode))
+}
+
+function sharedTaxUnitValue(taxUnitCodes: Set<string>): string[] {
+  for (const item of draft.value) {
+    if (!taxUnitCodes.has(item.defCode)) {
+      continue
+    }
+    const value = item.conditions.taxCalcCommunityCode
+    if (isArray(value) && !isEmpty(value)) {
+      return uniq(value)
+    }
+  }
+  return []
+}
+
+function submittedItems(): ExportFilterItemInput[] {
+  const taxUnitCodes = taxUnitDefCodes()
+  const shared = sharedTaxUnitValue(taxUnitCodes)
+  return draft.value.map((item) => {
+    const conditions = {...item.conditions}
+    if (taxUnitCodes.has(item.defCode)) {
+      if (isEmpty(shared)) {
+        delete conditions.taxCalcCommunityCode
+      } else {
+        conditions.taxCalcCommunityCode = [...shared]
+      }
+    } else {
+      delete conditions.taxCalcCommunityCode
+    }
+    return {defCode: item.defCode, conditions}
+  })
+}
+
 function currentInput(): ExportJobInput | null {
   if (activeRevision.value === null) {
     return null
   }
   return {
     taskId: props.taskId,
-    items: draft.value,
+    items: submittedItems(),
     revision: activeRevision.value,
     fingerprint: activeFingerprint.value
   }

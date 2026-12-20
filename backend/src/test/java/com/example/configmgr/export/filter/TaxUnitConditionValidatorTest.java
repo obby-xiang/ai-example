@@ -1,7 +1,9 @@
 package com.example.configmgr.export.filter;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.form.FormOptionSourceRegistry;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -10,6 +12,8 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class TaxUnitConditionValidatorTest {
@@ -19,6 +23,8 @@ class TaxUnitConditionValidatorTest {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
         when(schemaService.schemaFor("MERP_HTAX_SS_040")).thenReturn(List.of(new ExportFilterDefinition(
                 TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
+        when(schemaService.executionQueryKey("MERP_HTAX_SS_040", TaxUnitCatalog.COMMON_FIELD_CODE))
+                .thenReturn("taxUnitCode");
         ExportFilterOptionService optionService = new ExportFilterOptionService(mock(DefinitionCatalog.class),
                 mock(FormOptionSourceRegistry.class), new TaxUnitCatalog());
         ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, optionService);
@@ -35,5 +41,152 @@ class TaxUnitConditionValidatorTest {
         assertThatThrownBy(() -> validator.normalizeLaunchItem(unknown))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Unknown or disabled tax unit code");
+    }
+
+    @Test
+    void commonDraftFieldWritesOnlySelectedTaxUnitItems() throws Exception {
+        ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+        stubLevels(schemaService);
+        for (String defCode : List.of("GLOBAL_A", "COUNTRY_B", "TAX_A", "TAX_B")) {
+            when(schemaService.schemaFor(defCode)).thenReturn(List.of(commonDefinition()));
+        }
+        ExportFilterOptionService optionService = realOptionService();
+        ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, optionService);
+        JsonNode conditions = AiJsonUtils.OBJECT_MAPPER.readTree("""
+                {"fields":[{"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021"]}]}
+                """);
+
+        List<ExportJobInput.Item> items = validator.buildDraftItems(
+                List.of("GLOBAL_A", "TAX_A", "COUNTRY_B", "TAX_B"), conditions);
+
+        assertThat(items).containsExactly(
+                new ExportJobInput.Item("GLOBAL_A", Map.of()),
+                new ExportJobInput.Item("TAX_A", Map.of("taxCalcCommunityCode", List.of("0021"))),
+                new ExportJobInput.Item("COUNTRY_B", Map.of()),
+                new ExportJobInput.Item("TAX_B", Map.of("taxCalcCommunityCode", List.of("0021"))));
+    }
+
+    @Test
+    void commonDraftFieldWritesNothingWhenOnlyGlobalOrCountrySelected() throws Exception {
+        ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+        stubLevels(schemaService);
+        when(schemaService.schemaFor("GLOBAL_A")).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor("COUNTRY_B")).thenReturn(List.of(commonDefinition()));
+        ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
+        JsonNode conditions = AiJsonUtils.OBJECT_MAPPER.readTree("""
+                {"fields":[{"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021"]}]}
+                """);
+
+        List<ExportJobInput.Item> items = validator.buildDraftItems(List.of("GLOBAL_A", "COUNTRY_B"), conditions);
+
+        assertThat(items).containsExactly(
+                new ExportJobInput.Item("GLOBAL_A", Map.of()),
+                new ExportJobInput.Item("COUNTRY_B", Map.of()));
+    }
+
+    @Test
+    void sanitizeRemovesCommonFieldFromGlobalAndCountryButKeepsTaxUnitAndOtherConditions() {
+        ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+        stubLevels(schemaService);
+        when(schemaService.schemaFor("GLOBAL_A")).thenReturn(List.of(
+                new ExportFilterDefinition("code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
+                commonDefinition()));
+        when(schemaService.schemaFor("TAX_A")).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor("COUNTRY_B")).thenReturn(List.of(
+                new ExportFilterDefinition("countryCode", "国家编码", ExportFilterControl.EXACT_TEXT, null, false),
+                commonDefinition()));
+        ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
+        List<ExportJobInput.Item> items = List.of(
+                new ExportJobInput.Item("GLOBAL_A", Map.of(
+                        "code", "G1", "taxCalcCommunityCode", List.of("0021"))),
+                new ExportJobInput.Item("TAX_A", Map.of("taxCalcCommunityCode", List.of("0021"))),
+                new ExportJobInput.Item("COUNTRY_B", Map.of(
+                        "countryCode", "CN", "taxCalcCommunityCode", List.of("0022"))));
+
+        List<ExportJobInput.Item> sanitized = validator.sanitizeDraftItems(items);
+
+        assertThat(sanitized).containsExactly(
+                new ExportJobInput.Item("GLOBAL_A", Map.of("code", "G1")),
+                new ExportJobInput.Item("TAX_A", Map.of("taxCalcCommunityCode", List.of("0021"))),
+                new ExportJobInput.Item("COUNTRY_B", Map.of("countryCode", "CN")));
+    }
+
+    @Test
+    void commonDraftFieldCachesLevelLookupAndTreatsCatalogFailureAsUnknown() throws Exception {
+        ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+        when(schemaService.schemaFor("GLOBAL_A")).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor("TAX_A")).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor("UNKNOWN_A")).thenReturn(List.of(commonDefinition()));
+        when(schemaService.levelFor("GLOBAL_A")).thenReturn("GLOBAL");
+        when(schemaService.levelFor("TAX_A")).thenReturn("TAX_UNIT");
+        when(schemaService.levelFor("UNKNOWN_A")).thenThrow(new IllegalStateException("catalog down"));
+        ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
+        JsonNode conditions = AiJsonUtils.OBJECT_MAPPER.readTree("""
+                {"fields":[
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021"]},
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0022"]},
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0023"]}
+                ]}
+                """);
+
+        List<ExportJobInput.Item> items = validator.buildDraftItems(
+                List.of("GLOBAL_A", "TAX_A", "UNKNOWN_A"), conditions);
+
+        assertThat(items).containsExactly(
+                new ExportJobInput.Item("GLOBAL_A", Map.of()),
+                new ExportJobInput.Item("TAX_A", Map.of("taxCalcCommunityCode", List.of("0021"))),
+                new ExportJobInput.Item("UNKNOWN_A", Map.of()));
+        verify(schemaService, times(1)).levelFor("GLOBAL_A");
+        verify(schemaService, times(1)).levelFor("TAX_A");
+        verify(schemaService, times(1)).levelFor("UNKNOWN_A");
+    }
+
+    @Test
+    void sanitizeCachesLevelLookupAndTreatsCatalogFailureAsUnknown() {
+        ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+        when(schemaService.schemaFor("GLOBAL_A")).thenReturn(List.of(
+                new ExportFilterDefinition("code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
+                commonDefinition()));
+        when(schemaService.schemaFor("TAX_A")).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor("UNKNOWN_A")).thenReturn(List.of(
+                new ExportFilterDefinition("code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
+                commonDefinition()));
+        when(schemaService.levelFor("GLOBAL_A")).thenReturn("GLOBAL");
+        when(schemaService.levelFor("TAX_A")).thenReturn("TAX_UNIT");
+        when(schemaService.levelFor("UNKNOWN_A")).thenThrow(new IllegalStateException("catalog down"));
+        ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
+        List<ExportJobInput.Item> items = List.of(
+                new ExportJobInput.Item("GLOBAL_A", Map.of("code", "G1", "taxCalcCommunityCode", List.of("0021"))),
+                new ExportJobInput.Item("TAX_A", Map.of("taxCalcCommunityCode", List.of("0021"))),
+                new ExportJobInput.Item("UNKNOWN_A", Map.of("code", "U1", "taxCalcCommunityCode", List.of("0021"))),
+                new ExportJobInput.Item("TAX_A", Map.of("taxCalcCommunityCode", List.of("0021"))));
+
+        List<ExportJobInput.Item> sanitized = validator.sanitizeDraftItems(items);
+
+        assertThat(sanitized).containsExactly(
+                new ExportJobInput.Item("GLOBAL_A", Map.of("code", "G1")),
+                new ExportJobInput.Item("TAX_A", Map.of("taxCalcCommunityCode", List.of("0021"))),
+                new ExportJobInput.Item("UNKNOWN_A", Map.of("code", "U1")),
+                new ExportJobInput.Item("TAX_A", Map.of("taxCalcCommunityCode", List.of("0021"))));
+        verify(schemaService, times(1)).levelFor("GLOBAL_A");
+        verify(schemaService, times(1)).levelFor("TAX_A");
+        verify(schemaService, times(1)).levelFor("UNKNOWN_A");
+    }
+
+    private static void stubLevels(ExportFilterSchemaService schemaService) {
+        when(schemaService.levelFor("GLOBAL_A")).thenReturn("GLOBAL");
+        when(schemaService.levelFor("TAX_A")).thenReturn("TAX_UNIT");
+        when(schemaService.levelFor("COUNTRY_B")).thenReturn("COUNTRY");
+        when(schemaService.levelFor("TAX_B")).thenReturn("TAX_UNIT");
+    }
+
+    private static ExportFilterDefinition commonDefinition() {
+        return new ExportFilterDefinition(
+                TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元", ExportFilterControl.MULTI_SELECT, null, false);
+    }
+
+    private static ExportFilterOptionService realOptionService() {
+        return new ExportFilterOptionService(mock(DefinitionCatalog.class),
+                mock(FormOptionSourceRegistry.class), new TaxUnitCatalog());
     }
 }

@@ -929,6 +929,82 @@
           "reason": "逐 hunk 核对冻结 IMPLEMENTATION-DIFF.patch 与主仓暂存区 29 文件 136 hunk：git apply --cached --check 与 git apply --cached EXIT 0，29 个暂存 blob 与施工 worktree 29/29 hash-object 匹配，git diff --cached --check EXIT 0，暂存 diff 与冻结 patch 的 git patch-id --stable 均为 3851009f... 无 foreign hunk、无前端/Excel 文件；v4 covered 仅 9 个生产文件，20 个测试文件排除，新指纹未在父逻辑历史出现且当前日期 2026-12-20 无需新归档；独立 DEEPSEEK-REVIEW-3 APPROVED 与 K31-CODE-REVIEW-2 APPROVED 0/0/0；identity-default-audit/logs 保存各轮 RED/GREEN/regression/baseline 日志，back worktree 真实 Maven compile/test-compile BUILD SUCCESS、Checkstyle 0 violations、PMD BUILD SUCCESS 并逐类直接测试，4 项既有失败有 HEAD 干净 archive 基线日志；IDEA Reformat Code 在 9 个生产文件上 NOT_RUN（不修改冻结已审代码），未做 IDEA Inspect Code；提交后 git archive HEAD 干净副本回归在本记录形成时尚未执行、不写成通过，全量测试、真实模型/浏览器 E2E、服务启动/重启、Redis Cluster 与受控滚动为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:5a66e01a3592432b1a28ff4c18dd0d20ec1a7d4aa486651cdeb7910f30960b9a",
+      "status": "reviewed",
+      "reason": "公共筛选批次提交门禁（执行者 agent-297 / DeepSeek/deepseek-flash）：先按唯一命令自证身份并核对主仓 main HEAD 0eef0ce7194061dee6a6bc425ba560ca415dd020、index 暂存 0 行、主仓既有无关脏改动未触碰后，确认施工 worktree export-common-filter（detached 基线 0eef0ce7）干净 diff 与冻结 IMPLEMENTATION-DIFF.patch 逐字节一致（均 sha256 2e9da86b3d206a9ea7aef0647b9be8e59cde9eb86b34ebbcbb569901954732ef，1450 行），使用 git apply --cached --check 与 git apply --cached 精确应用补丁（均 EXIT 0），仅暂存白名单 9 文件：4 个批准的生产文件（backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java、frontend/src/components/export/ExportFilterFields.vue、frontend/src/components/export/ExportFilterLaunchDialog.vue、frontend/src/utils/export-filter-form.ts）与 5 个直接相关测试文件（backend/src/test/java/com/example/configmgr/ai/gate/ToolPreflightServiceTest.java、backend/src/test/java/com/example/configmgr/export/filter/TaxUnitConditionValidatorTest.java、frontend/tests/export-filter-fields.spec.ts、frontend/tests/export-filter-form.spec.ts、frontend/tests/export-filter-launch-dialog.spec.ts），无未跟踪/越权/后端其他生产文件；暂存 946 insertions / 78 deletions、47 hunk，git diff --cached --check EXIT 0，暂存 diff sha256 与冻结 patch 一致，9 个暂存 blob 与施工 worktree git hash-object 9/9 匹配。v4 covered 仅 4 个非测试生产文件（validator 5 hunk、Fields 6 hunk、LaunchDialog 2 hunk、export-filter-form 4 hunk），5 个测试文件按 v4 排除，ledger 自身排除；当前 ledger 以 HEAD 7 条同日期记录为基线追加第 8 条新指纹记录（worktree 既有 ledger 旧副本未触碰，index 以 HEAD ledger 追加），archiveIndex 33 条最新 2026-12-19 count 27 未改，当前日期 2026-12-20 不变无需跨日归档，新指纹未在父逻辑历史出现。IDEA Reformat Code 实际执行范围仅为后端生产文件 ExportFilterConditionValidator.java（projectPath 指向施工 worktree，返回 ok；执行后 git diff sha256 仍为 2e9da86b... 无额外变化），前端生产文件按规范禁止 IDEA 格式化、保持既有格式与定向 ESLint 通过；重新核对最终 diff 后后端 compile/checkstyle:check/pmd:check 均 EXIT 0（空日志）。功能逻辑变化清单：公共筛选区始终显示且与 schema/选择集解耦（空 schema 回退固定 taxCalcCommunityCode 字段）；所有选中 TAX_UNIT 共享同一组计税单元值且只写 TAX_UNIT，GLOBAL/COUNTRY/未知层级不接收/被清理，其他条件保留；人工弹窗无 TAX_UNIT 时用组件本地 localCommonSelection ref 保留当前实例选择且不写任何 item，不做跨组件/后续选择迁移；ExportFilterLaunchDialog currentInput/submittedItems 将当前公共卡显示或编辑的共享值统一写入全部 TAX_UNIT（未编辑、刷新恢复、多个 TAX_UNIT 不同旧值直接提交均统一）并清理非目标公共键；后端 draftTargets 仅返回本批 TAX_UNIT、sanitizeConditions 清理非 TAX_UNIT/未知层级公共字段，并每批缓存去重 defCodes 的 levelFor 层级映射，safeLevelFor 捕获 RuntimeException 记录 WARN 并按未知层级处理，buildDraftItems/sanitizeDraftItems 不因目录异常抛出；normalizeLaunchItem/执行查询映射/SchemaService/其他导出流程与 AI 导入代码未改。独立审查：DeepSeek 复审（agent-296 DEEPSEEK-REVIEW-ROUND-1）APPROVED，Critical/Important 0，Minor 1 为集成测试证据时效提示；K3.1 Pro 终审（K31-CODE-REVIEW）APPROVED，Critical/Important/Minor 0 且 Minor 1 时效提示明确不阻塞。核心证据：前端直接测试 export-filter-form 14/14、export-filter-fields 17/17、export-filter-launch-dialog 38/38（logs/green-fix-round-1-*.log）；前端 typecheck/定向 ESLint 空日志 EXIT 0、build EXIT 0（✓ built in 27.84s）；后端 surefire 报告 TaxUnitConditionValidatorTest 6/0/0、CreateTaskExportFilterDraftTest 17/0/0、HtaxRealExcelExportTest 8/0/0（logs/surefire-*.xml 与最终代码逐类补跑日志 delivery-*.log）；ExportStartFormTest 33 tests / 1 failure 与干净基线 baseline-export-start-form.log 同名失败一致（launchPreflightSkipsBlankText），未写全绿；ToolPreflightServiceTest 67 tests / 5 failures + 1 error 与基线 baseline-tool-preflight.log 逐项一致，非本批引入；RED 日志 logs/red-*.log 与 red-fix-round-1-*.log 均留存。提交后干净 git archive HEAD 副本回归在该记录形成时尚未执行，不写成已通过，将在提交后执行并写入 DELIVERY.md；全量前后端测试、真实浏览器、服务启动/重启、真实模型/AI 对话为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T22:22:00+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-296 DEEPSEEK-REVIEW-ROUND-1 APPROVED；独立 K3.1 Pro 终审 agent-2015 K31-CODE-REVIEW APPROVED，Critical/Important/Minor 0，Minor 1 为证据时效提示）",
+      "specChanges": [
+        {
+          "change": "AI inline 计划（export-filter-form.ts）公共筛选区与选择集/层级解耦，始终显示公共计税单元字段（schema 为空回退固定字段定义）；commonTargets 仅取选中 TAX_UNIT，共享值只写全部 TAX_UNIT，GLOBAL/COUNTRY 不收公共字段，其他条件保留；无 TAX_UNIT 时不写任何 item。",
+          "reason": "落实公共筛选始终显示与所有 TAX_UNIT 共享同一组计税单元值、只写 TAX_UNIT 的唯一口径，移除不同 owner/双字段兼容逻辑。",
+          "impact": "仅固定导出筛选表单计划与提交映射；text/enum/multi_select 适配、optionsFrom tax-units、其他字段语义与未知字段丢弃行为不变。"
+        },
+        {
+          "change": "人工弹窗（ExportFilterFields.vue、ExportFilterLaunchDialog.vue）公共分组始终显示；updateCommonTaxUnits 仅写所有 TAX_UNIT 并移除非目标公共键，无 TAX_UNIT 时用组件本地 ref 保留当前实例选择且不写 item；currentInput/submittedItems 未编辑或恢复直接提交时将共享展示/编辑值统一写入全部 TAX_UNIT，清理 GLOBAL/COUNTRY 公共字段并保留其他条件。",
+          "reason": "使人工弹窗与最终口径一致，避免非目标层级携带公共字段、不同 TAX_UNIT 旧值残留或选择后立即清空，覆盖完全未编辑/刷新恢复提交路径。",
+          "impact": "仅独立导出筛选弹窗状态呈现与提交映射；launchHandler/launch payload 身份字段、其他条件、校验/单飞与草稿变更事件保持不变，不新增 store 或迁移逻辑。"
+        },
+        {
+          "change": "后端导出草稿校验（ExportFilterConditionValidator.java）draftTargets 对 taxCalcCommunityCode 只返回本批 TAX_UNIT；sanitizeConditions 清理非 TAX_UNIT/未知层级公共字段并保留其他条件；每批缓存去重 defCodes 的 levelFor 结果，levelFor 抛出 RuntimeException 时记录 WARN 并按未知层级处理，buildDraftItems/sanitizeDraftItems 不抛出。",
+          "reason": "防止 AI 创建草稿与恢复把公共计税单元写入 GLOBAL/COUNTRY/未知层级，避免目录异常阻断建卡或每项重复目录调用。",
+          "impact": "仅导出筛选草稿目标与去噪及层级读取异常处理；normalizeLaunchItem、执行查询映射、SchemaService 与其他导出/导入流程不变，正常 TAX_UNIT 共享值语义保持。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java",
+          "status": "checked",
+          "reason": "5 个 hunk：buildDraftItems/sanitizeDraftItems 每批构造去重 defCodes 层级映射；draftTargets 公共字段忽略 owner 仅返回 TAX_UNIT；sanitizeConditions 按层级清理非 TAX_UNIT/未知层级公共字段并保留其他条件；levelsFor 每批缓存一次 levelFor，safeLevelFor 捕获 RuntimeException 记 WARN（含 defCode 与 Throwable）返回 null 按未知处理；方法规模与命名符合规范，IDEA Reformat 执行后 diff 无变化，compile/Checkstyle/PMD 通过。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterFields.vue",
+          "status": "checked",
+          "reason": "6 个 hunk：公共分组无条件渲染并回退固定 taxCalcCommunityCode 字段；taxUnitDefCodes 精确按 level TAX_UNIT 计算；catalog 加载避免重复；commonTaxUnitValue 仅从 TAX_UNIT 旧值恢复并在无目标时返回组件本地 localCommonSelection ref；updateCommonTaxUnits 只写全部 TAX_UNIT、清理非目标公共键且无目标时仅保留当前实例本地值；其他条件下拉/校验/布局逻辑不变，前端未使用 IDEA 格式化。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "2 个 hunk：引入 isArray/uniq；新增 taxUnitDefCodes/sharedTaxUnitValue/submittedItems，按 activeSchema TAX_UNIT 目标统一写入当前公共卡共享值（无共享值清空），非目标 GLOBAL/COUNTRY/未知层级删除 taxCalcCommunityCode，其他条件保留；currentInput 统一经 submittedItems 覆盖未编辑/恢复/多目标不同旧值与 inline 提交/取消出口，revision/fingerprint/launchHandler 行为不变。"
+        },
+        {
+          "path": "frontend/src/utils/export-filter-form.ts",
+          "status": "checked",
+          "reason": "4 个 hunk：导出固定公共字段定义与查找回退；createExportFilterFormPlan 始终生成 common_tax_unit，commonTargets 仅取 TAX_UNIT；删除 hasDistinctCommonValues/commonOwners/taxUnitSchema 兼容控制，所有配置专属公共字段跳过且其他字段 binding 不变；exportFilterInitialValues 从 TAX_UNIT 首个非空公共值恢复；exportFilterItems 只向 commonTargets(TAX_UNIT) 写共享值，其他条件保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批未新增或升级依赖；前端复用既有 Vue/Element Plus/TaxUnitMultiSelect/lodash 的 isEmpty/isArray/find/uniq/size/trim 等能力，后端复用已有 Strings.CS/CollectionUtils/MapUtils/Objects 等；无手写防抖、深拷贝、字符串截断或新增公共工具类。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "后端仅改 ExportFilterConditionValidator：新增 levelsFor/safeLevelFor/isTaxUnitLevel/draftTargets 方法规模小，集合判空复用 CollectionUtils/MapUtils，字符串比较使用 Strings.CS，Objects::nonNull/方法引用使用既有依赖，异常捕获记录 WARN 并保留 Throwable；无 Boolean 包装误用、无新 Lombok/注解、无 Optional 容器；前端未引入新状态机或 store。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "safeLevelFor 捕获 RuntimeException 后以 log.warn 单行参数化记录固定英文消息、defCode 上下文与 Throwable 末参，返回 null 按未知层级处理且 buildDraftItems/sanitizeDraftItems 不抛出；前端沿用既有 logCaughtError/userFacingErrorText 与 ElMessage 路径，不吞错、不泄露敏感信息、不伪造成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "公共筛选卡始终显示且无 TAX_UNIT 时当前实例本地选择不立即清空，保留 GLOBAL/COUNTRY 等其他条件；未新增文案/key/依赖，既有表单标签、分组、校验与交互流程不变；仅影响固定导出筛选公共字段展示与提交值归属。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改后端 API/SSE/Redis/数据库协议与并发；前端仅调整导出筛选 plan/currentInput 映射与组件本地 ref，不新增请求、锁、缓存或跨实例状态；后端层级映射仅每批调用内缓存并按批结束丢弃，不持有跨请求状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 增量解码、SSE/JSON 帧流解析、代理对或字素簇截断、分页与 Excel 工作表名；仅处理固定筛选字段集合与 JSON DTO 值映射，字符串值原样保留。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 审查最终暂存 9 文件 47 hunk：git apply --cached --check 与 git apply --cached EXIT 0，暂存 diff sha256 与冻结 IMPLEMENTATION-DIFF.patch 一致 2e9da86b...，9 个暂存 blob 与施工 worktree 9/9 匹配，git diff --cached --check EXIT 0，无未跟踪/越权文件；IDEA Reformat 仅后端生产文件且 diff 不变；最终前端 14/17/38 tests、typecheck/ESLint/build 通过；后端 surefire 6/17/8 通过，HtaxRealExcelExportTest/ExportStartFormTest 在最终代码逐类补跑（后者 33/1 失败与干净基线同名一致）、ToolPreflight 基线失败逐项一致；compile/checkstyle/pmd EXIT 0；DeepSeek/K31 审查 APPROVED；记录形成时提交后干净 archive 回归尚未执行不写成通过，全量测试/真实浏览器/服务重启为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
