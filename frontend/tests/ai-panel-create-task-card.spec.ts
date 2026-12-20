@@ -221,3 +221,41 @@ describe('create_task 确认卡：预检 target 无任务号 ⇒ 用「创建」
     expect((rows.match(/暂未确定/g) ?? []).length).toBeGreaterThanOrEqual(2)
   })
 })
+
+describe('create_task IMPORT 确认卡：复用通用确认卡 + 导入专用后果文案', () => {
+  const IMPORT_PREFLIGHT = {
+    target: {type: 'IMPORT', title: '导入任务'},
+    checks: [{name: '创建类型合法', pass: true, detail: ''}],
+    impact: '将创建 IMPORT 任务「导入任务」（创建≠执行，不启动作业）',
+    publishMode: null,
+    reportHash: 'hash-import'
+  } as unknown as ToolPreflight
+
+  it('通用确认卡渲染 IMPORT 后果文案，且不出现导出筛选两行占位', async () => {
+    const wrapper = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c-import',
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: '{"taskType":"IMPORT","title":"导入任务"}',
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: IMPORT_PREFLIGHT
+      })
+    ])
+
+    // 复用通用确认卡：不新增第二套确认 UI
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="gate-consequence"]').text())
+      .toBe('不会立即开始导入；创建后请先选择配置项并上传文件。')
+    // 导入创建没有导出筛选 schema：不渲染「配置项 / 筛选条件」两行占位
+    const rows = wrapper.get('[data-testid="gate-rows"]').text()
+    expect(rows).not.toContain('筛选条件')
+    expect(rows).not.toContain('暂未确定')
+    expect(rows).toContain('导入配置')
+    wrapper.unmount()
+  })
+})

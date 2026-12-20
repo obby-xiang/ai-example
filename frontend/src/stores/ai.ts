@@ -2307,7 +2307,8 @@ const DERIVE_FRAME_TYPES: ReadonlySet<string> = new Set([
  * AI 侧只给"任务号 + 作业号"，不 import 任何视图。
  */
 const START_JOB_SYNC: Readonly<Record<string, string>> = {
-    start_export: 'export.syncJob'
+    start_export: 'export.syncJob',
+    start_precheck: 'import.syncJob'
 }
 
 /**
@@ -11398,19 +11399,23 @@ export const useAiStore = defineStore('ai', {
          * 既不报“保存失败”，也不用旧集合覆盖用户刚提交的选择。
          *
          * <p>保存已经成功 —— 同步失败只记日志，不得回退成可编辑卡、不得重发写请求。
-         * 响应回来时任务已切换（或不再是 EXPORT）⇒ 丢弃，旧任务的选择不得写进新任务。
+         * 响应回来时任务已切换（或类型不再匹配）⇒ 丢弃，旧任务的选择不得写进新任务。
+         *
+         * @param expectedType 目标任务类型：EXPORT（既有分支，缺省）或 IMPORT（独立导入同步分支，
+         *   只读镜像选择，不写任何导出筛选草案）。
          */
         async syncSelectionFromAuthoritativeTask(
             forTask: string | null,
             submittedCodes: readonly string[],
             ack: FrontendToolResultAck | undefined,
-            fence: SelectionSyncFence | null
+            fence: SelectionSyncFence | null,
+            expectedType: 'EXPORT' | 'IMPORT' = 'EXPORT'
         ): Promise<void> {
             const workspace = useWorkspaceStore()
             if (fence === null || !isSelectionSyncFenceCurrent(fence)) {
                 return
             }
-            if (forTask === null || workspace.taskType !== 'EXPORT' || workspace.taskId !== forTask) {
+            if (forTask === null || workspace.taskType !== expectedType || workspace.taskId !== forTask) {
                 return
             }
             const expected = new Set(submittedCodes)
@@ -11430,7 +11435,7 @@ export const useAiStore = defineStore('ai', {
                     }
                 }
                 if (!isSelectionSyncFenceCurrent(fence)
-                    || workspace.taskType !== 'EXPORT' || workspace.taskId !== forTask) {
+                    || workspace.taskType !== expectedType || workspace.taskId !== forTask) {
                     return
                 }
                 const items = task.items
@@ -11449,7 +11454,7 @@ export const useAiStore = defineStore('ai', {
                 if (attempt < SELECTION_SYNC_ATTEMPTS - 1) {
                     await new Promise((resolve) => setTimeout(resolve, SELECTION_SYNC_RETRY_MS))
                     if (!isSelectionSyncFenceCurrent(fence)
-                        || workspace.taskType !== 'EXPORT' || workspace.taskId !== forTask) {
+                        || workspace.taskType !== expectedType || workspace.taskId !== forTask) {
                         return
                     }
                 }
@@ -11558,8 +11563,10 @@ export const useAiStore = defineStore('ai', {
                 }
                 if (outcome.ok && submittedDefCodes !== null) {
                     // 后端已在 GF 结算链写完选择：前端只读同步，绝不二次保存。
+                    // IMPORT 走独立同步分支：只读镜像导入任务的选择，不触碰导出分支与导出筛选草案。
+                    const selectionType = useWorkspaceStore().taskType === 'IMPORT' ? 'IMPORT' : 'EXPORT'
                     void this.syncSelectionFromAuthoritativeTask(
-                        syncTaskId, submittedDefCodes, outcome.ack, syncFence)
+                        syncTaskId, submittedDefCodes, outcome.ack, syncFence, selectionType)
                 }
                 if (this.activeForm?.toolCallId === form.toolCallId) {
                     form.status = 'submitted'

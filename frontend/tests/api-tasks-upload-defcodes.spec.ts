@@ -1,21 +1,20 @@
 /**
- * `api/tasks.ts#uploadFile` 的 multipart 契约：**当前草案的 defCodes 随上传请求携带**。
+ * `api/tasks.ts#uploadFile` 的**两段上传**契约（PLAN §4.2 / §4.4）：
+ * 1. `POST /api/files`（multipart 单文件）→ 取不透明字符串 `fileId`；
+ * 2. `POST /api/tasks/{taskId}/files/upload`（JSON `kind + fileIds + defCodes`）→ 写 TaskFile。
  *
- * 后端 `FileController#upload` 用请求里的 `defCodes` 做文件名匹配（不再依赖"上传前已写入的
- * TaskItem"）；因此前端必须把页面此刻的选择集放进同一个 multipart 请求，而不是先发一次
- * `POST /select-defs`。
- *
- * 本 spec 只钉 client 层契约（FormData 的字段形态），页面行为见
- * `import-draft-selection-commit-point.spec.ts`。
+ * 不保留 multipart 直达 `/tasks/{id}/files/upload` 的旧路径。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const httpUpload = vi.hoisted(() => vi.fn())
+const httpPost = vi.hoisted(() => vi.fn())
 const httpGetBlob = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/http', async (importOriginal) => ({
   ...(await importOriginal<object>()) as object,
   upload: httpUpload,
+  post: httpPost,
   getBlob: httpGetBlob
 }))
 
@@ -23,28 +22,77 @@ import { downloadTemplates, uploadFile } from '@/api/tasks'
 
 beforeEach(() => {
   vi.clearAllMocks()
-  httpUpload.mockResolvedValue({ matchedFiles: [], unmatchedFiles: [], count: 0 })
+  httpUpload.mockResolvedValue('file-uuid-0001')
+  httpPost.mockResolvedValue({ matchedFiles: [], unmatchedFiles: [], count: 0 })
 })
 
-function formOf(call: unknown[]): FormData {
+function uploadedForm(call: unknown[]): FormData {
   const form = call[1]
   expect(form).toBeInstanceOf(FormData)
   return form as FormData
 }
 
-describe('tasksApi.uploadFile · defCodes 随请求携带', () => {
-  it('defCodes 作为重复的 multipart 字段携带，file 字段不变', async () => {
+describe('tasksApi.uploadFile · 两段上传（先取 fileId，再 JSON 上传）', () => {
+  it('单配置 xlsx：先 POST /files 取 fileId，再 JSON 传 EXCEL + fileIds + defCodes', async () => {
     const file = new File(['x'], 'COUNTRY.xlsx')
+    httpPost.mockResolvedValue({ defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx', matchedFiles: [{ defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx' }], count: 1 })
 
-    await uploadFile(5, file, ['CURRENCY', 'COUNTRY'])
+    const result = await uploadFile(5, file, ['COUNTRY'])
 
     expect(httpUpload).toHaveBeenCalledTimes(1)
-    const [url] = httpUpload.mock.calls[0] ?? []
-    expect(url).toBe('/tasks/5/files/upload')
-    const form = formOf(httpUpload.mock.calls[0] ?? [])
+    const [uploadUrl] = httpUpload.mock.calls[0] ?? []
+    expect(uploadUrl).toBe('/files')
+    const form = uploadedForm(httpUpload.mock.calls[0] ?? [])
     expect(form.get('file')).toBe(file)
-    // 修复前（RED）：FormData 里只有 file ⇒ 后端只能退回"按已写入的 TaskItem 匹配"
-    expect(form.getAll('defCodes')).toEqual(['CURRENCY', 'COUNTRY'])
+
+    expect(httpPost).toHaveBeenCalledTimes(1)
+    const [postUrl, postBody] = httpPost.mock.calls[0] ?? []
+    expect(postUrl).toBe('/tasks/5/files/upload')
+    expect(postBody).toEqual({ kind: 'EXCEL', fileIds: ['file-uuid-0001'], defCodes: ['COUNTRY'] })
+    expect(result.matchedFiles).toEqual([{ defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx' }])
+  })
+
+  it('多配置 xlsx：kind=EXCEL，defCodes 按原顺序传给配置上传', async () => {
+    const file = new File(['x'], 'multi.xlsx')
+    httpUpload.mockResolvedValue('file-uuid-0002')
+
+    await uploadFile(6, file, ['CURRENCY', 'COUNTRY'])
+
+    expect(httpPost).toHaveBeenCalledWith(
+      '/tasks/6/files/upload',
+      { kind: 'EXCEL', fileIds: ['file-uuid-0002'], defCodes: ['CURRENCY', 'COUNTRY'] },
+      {}
+    )
+  })
+
+  it('zip：kind=ZIP（扩展名大小写不敏感），fileIds 只含本段取得的 fileId', async () => {
+    const file = new File(['z'], 'BUNDLE.ZIP')
+    httpUpload.mockResolvedValue('file-uuid-0003')
+
+    await uploadFile(7, file, ['CURRENCY', 'COUNTRY'])
+
+    expect(httpPost).toHaveBeenCalledWith(
+      '/tasks/7/files/upload',
+      { kind: 'ZIP', fileIds: ['file-uuid-0003'], defCodes: ['CURRENCY', 'COUNTRY'] },
+      {}
+    )
+  })
+
+  it('第一段失败 ⇒ 不发第二段（不产生半截配置上传）', async () => {
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    httpUpload.mockRejectedValueOnce(new Error('上传失败'))
+
+    await expect(uploadFile(8, file, ['COUNTRY'])).rejects.toThrow('上传失败')
+
+    expect(httpPost).not.toHaveBeenCalled()
+  })
+
+  it('第一段返回空 fileId ⇒ 以稳定英文技术消息直接拒绝，不发第二段', async () => {
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    httpUpload.mockResolvedValueOnce('')
+
+    await expect(uploadFile(9, file, ['COUNTRY'])).rejects.toThrow('Upload service returned no file id')
+    expect(httpPost).not.toHaveBeenCalled()
   })
 })
 

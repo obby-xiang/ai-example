@@ -1,0 +1,673 @@
+/**
+ * AI 导入配置链路（前端端到端）：
+ * 创建通用确认 → IMPORT 导航绑定 → SELECT_DEFINITIONS 选择卡（FormRenderer/DefSelector +
+ * 独立 IMPORT 只读同步）→ 宿主 start_precheck 准备卡（两段上传外观 + getFiles 对账）→
+ * 同一 toolCallId 走既有 decide/ai.confirm 提交 → 工具结果 PENDING + createdJobId →
+ * `START_JOB_SYNC` 交页面 `import.syncJob` 绑定 PRECHECK 并进入 PRECHECK。
+ *
+ * 断言重点：无状态轮询、无第二张通用确认卡、无后续复核/发布自动推进；
+ * 已知配置默认选已知、未明确默认全选；页面步骤始终正确；EXPORT 断言在其他 spec 保持不变。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import ElementPlus from 'element-plus'
+import AiPanel from '@/components/AiPanel/AiPanel.vue'
+import ImportWizardView from '@/views/ImportWizardView.vue'
+import { useAiStore } from '@/stores/ai'
+import { useWorkspaceStore } from '@/stores/workspace'
+import type { Job } from '@/types/job'
+import type { Task, TaskFile } from '@/types/task'
+import { installIdentityFixture } from './ai-identity-fixture'
+import { resetAiTestState } from './ai-fixtures'
+
+const api = vi.hoisted(() => ({
+  health: vi.fn(),
+  history: vi.fn(),
+  getContext: vi.fn(),
+  runsCurrent: vi.fn(),
+  runs: vi.fn(),
+  run: vi.fn(),
+  resume: vi.fn(),
+  pending: vi.fn(),
+  reattachRun: vi.fn(),
+  chat: vi.fn(),
+  cancel: vi.fn(),
+  cancelStatus: vi.fn(),
+  deleteHistory: vi.fn(),
+  frontendToolResult: vi.fn(),
+  confirm: vi.fn()
+}))
+const tasks = vi.hoisted(() => ({
+  getTask: vi.fn(),
+  getFiles: vi.fn(),
+  listJobs: vi.fn(),
+  getIssues: vi.fn(),
+  getDiff: vi.fn(),
+  getDiffRows: vi.fn(),
+  createJob: vi.fn(),
+  cancelJob: vi.fn(),
+  getJob: vi.fn(),
+  uploadFile: vi.fn(),
+  downloadTemplates: vi.fn(),
+  downloadFile: vi.fn(),
+  downloadUploadFile: vi.fn(),
+  saveUploadFile: vi.fn(),
+  saveFile: vi.fn(),
+  selectDefs: vi.fn(),
+  goToStep: vi.fn(),
+  setImportMode: vi.fn(),
+  listDefinitions: vi.fn(),
+  listTasks: vi.fn(),
+  createTask: vi.fn(),
+  deleteTask: vi.fn(),
+  listReviewers: vi.fn(),
+  assignReviewer: vi.fn(),
+  rejectReview: vi.fn(),
+  approveReview: vi.fn()
+}))
+const watchState = vi.hoisted(() => ({ watchJob: vi.fn() }))
+const routeState = vi.hoisted(() => ({
+  route: null as unknown as { name?: string; query: Record<string, string> },
+  push: vi.fn(),
+  replace: vi.fn()
+}))
+
+vi.mock('@/api/ai', () => ({ aiApi: api }))
+vi.mock('@/api/tasks', () => ({ tasksApi: tasks }))
+vi.mock('@/api/jobs', () => ({ jobsApi: tasks }))
+vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: tasks.listDefinitions } }))
+vi.mock('@/api/review', () => ({
+  reviewApi: {
+    listReviewers: tasks.listReviewers,
+    assignReviewer: tasks.assignReviewer,
+    rejectReview: tasks.rejectReview,
+    approveReview: tasks.approveReview
+  }
+}))
+vi.mock('@/api/data', () => ({ dataApi: {} }))
+vi.mock('@/utils/job-watch', () => ({
+  watchJob: watchState.watchJob,
+  JOB_FALLBACK_POLL_MS: 3000
+}))
+vi.mock('@/utils/confirm-irreversible', () => ({
+  shouldConfirmIrreversible: vi.fn().mockResolvedValue(true),
+  shouldConfirmPublishByMode: vi.fn().mockResolvedValue(true)
+}))
+vi.mock('@/utils/markdown', async (importOriginal) => ({
+  ...(await importOriginal<object>()) as object,
+  renderMermaidSvg: () => Promise.resolve(null),
+  setStreamFlushHandler: () => {}
+}))
+vi.mock('vue-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-router')>()
+  const { reactive } = await import('vue')
+  routeState.route = reactive({ name: 'import-wizard', query: {} as Record<string, string> })
+  return {
+    ...actual,
+    useRoute: () => routeState.route,
+    useRouter: () => ({ push: routeState.push, replace: routeState.replace, resolve: vi.fn(() => ({ href: '/excel-editor' })) })
+  }
+})
+vi.mock('@/router', () => ({
+  default: { push: routeState.push, replace: routeState.replace, currentRoute: { value: routeState.route } },
+  ROUTE_NAMES: new Proxy({}, { get: (_target, key) => String(key) })
+}))
+
+class ResizeObserverStub {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+}
+
+const DEFS = [
+  {
+    code: 'CURRENCY',
+    name: '币种',
+    level: 'GLOBAL' as const,
+    description: '',
+    sortOrder: 1,
+    fields: []
+  },
+  {
+    code: 'COUNTRY',
+    name: '国家',
+    level: 'COUNTRY' as const,
+    description: '',
+    sortOrder: 2,
+    fields: []
+  }
+]
+
+const IMPORT_PREFLIGHT = {
+  target: {type: 'IMPORT', title: '导入任务'},
+  checks: [{name: '创建类型合法', pass: true, detail: ''}],
+  impact: '将创建 IMPORT 任务「导入任务」（创建≠执行，不启动作业）',
+  publishMode: null,
+  reportHash: 'hash-import-create'
+}
+
+interface FlowState {
+  selectedCodes: string[]
+  uploaded: TaskFile[]
+  step: string
+  createArgs: Record<string, unknown>
+  selectionDefaults: string[]
+}
+
+let flow: FlowState
+let seq = 0
+
+function nextSeq(): string {
+  seq += 1
+  return String(seq)
+}
+
+function buildTask(): Task {
+  return {
+    id: 7,
+    type: 'IMPORT',
+    title: '导入任务',
+    currentStep: flow.step,
+    status: 'ACTIVE',
+    settingsJson: '{"importMode":"MERGE"}',
+    version: '1',
+    items: flow.selectedCodes.map((defCode, index) => ({
+      id: index + 1,
+      taskId: 7,
+      defCode,
+      sortOrder: index,
+      status: 'PENDING'
+    }))
+  }
+}
+
+function makeJob(id: number, jobType: Job['jobType'], status: Job['status'] = 'RUNNING'): Job {
+  return {
+    id,
+    taskId: 7,
+    jobType,
+    status,
+    progress: 0,
+    total: 0,
+    errorCount: 0,
+    warningCount: 0,
+    items: []
+  }
+}
+
+function emptyPage() {
+  return {content: [], totalElements: 0, totalPages: 0, number: 0, size: 50, numberOfElements: 0, first: true, last: true, empty: true}
+}
+
+function selectionFormArgs(defaults: string[]): string {
+  return JSON.stringify({
+    form: {
+      purpose: 'SELECT_DEFINITIONS',
+      title: '选择配置项',
+      fields: [{
+        key: 'defCodes',
+        label: '配置项',
+        type: 'multi_select',
+        required: true,
+        options: [
+          {value: 'CURRENCY', label: '币种'},
+          {value: 'COUNTRY', label: '国家'}
+        ],
+        defaultValue: defaults
+      }]
+    }
+  })
+}
+
+function findToolPartOf(store: ReturnType<typeof useAiStore>, toolCallId: string) {
+  return store.messages
+      .flatMap((message) => message.parts)
+      .find((part) => part.kind === 'tool' && part.toolCallId === toolCallId)
+}
+
+function wizardState(wrapper: VueWrapper): { stepIndex: number; checkJob: Job | null } {
+  return (wrapper.vm as unknown as {$: {setupState: {stepIndex: number; checkJob: Job | null}}}).$.setupState
+}
+
+async function waitUntil(cond: () => boolean, timeoutMs = 4000): Promise<void> {
+  const start = Date.now()
+  for (;;) {
+    await flushPromises()
+    if (cond()) {
+      return
+    }
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`waitUntil timeout after ${timeoutMs}ms`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+function submitValuesOf(call: unknown): {defCodes: string[]} {
+  const body = call as {result?: string}
+  const parsed = JSON.parse(String(body.result ?? '{}')) as {defCodes?: unknown}
+  return {defCodes: Array.isArray(parsed.defCodes) ? parsed.defCodes.map((code) => String(code)) : []}
+}
+
+beforeEach(() => {
+  sessionStorage.clear()
+  localStorage.clear()
+  document.body.innerHTML = ''
+  resetAiTestState()
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+  seq = 0
+  flow = {
+    selectedCodes: [],
+    uploaded: [],
+    step: 'UPLOAD',
+    createArgs: {},
+    selectionDefaults: []
+  }
+  routeState.route.query = {}
+  routeState.push.mockImplementation(async (target: {name?: string; query?: Record<string, string>}) => {
+    if (target?.name === 'importWizard' && target.query !== undefined) {
+      routeState.route.query = {...target.query}
+    }
+    return undefined
+  })
+  routeState.replace.mockImplementation(async (target: {name?: string; query?: Record<string, string>}) => {
+    if (target?.name === 'importWizard' && target.query !== undefined) {
+      routeState.route.query = {...target.query}
+    }
+    return undefined
+  })
+  api.health.mockResolvedValue({available: true})
+  api.history.mockResolvedValue({messages: []})
+  api.chat.mockResolvedValue(undefined)
+  api.confirm.mockImplementation(async (request: {toolCallId?: string}) => ({
+    accepted: true,
+    duplicate: false,
+    runId: 'run-import',
+    toolCallId: request?.toolCallId ?? '',
+    status: 'APPROVED',
+    approved: true,
+    executed: true
+  }))
+  api.frontendToolResult.mockResolvedValue({
+    accepted: true, duplicate: false, runId: 'run-import', toolCallId: '', status: 'APPROVED', executed: true
+  })
+  watchState.watchJob.mockReset()
+  watchState.watchJob.mockImplementation(() => vi.fn())
+  tasks.listDefinitions.mockResolvedValue(DEFS)
+  tasks.listTasks.mockResolvedValue({...emptyPage(), totalPages: 0})
+  tasks.listJobs.mockResolvedValue([])
+  tasks.getIssues.mockResolvedValue(emptyPage())
+  tasks.getDiff.mockResolvedValue({items: []})
+  tasks.getDiffRows.mockResolvedValue(emptyPage())
+  tasks.listReviewers.mockResolvedValue([])
+  tasks.downloadTemplates.mockResolvedValue(new Blob(['tpl']))
+  tasks.getTask.mockImplementation(async () => buildTask())
+  tasks.getFiles.mockImplementation(async () => [...flow.uploaded])
+  tasks.getJob.mockResolvedValue(makeJob(88, 'PRECHECK', 'RUNNING'))
+  tasks.uploadFile.mockImplementation(async (_taskId: number | string, file: File, defCodes: readonly string[]) => {
+    const base = file.name.replace(/\.xlsx$/i, '')
+    if (!defCodes.includes(base)) {
+      return {matchedFiles: [], unmatchedFiles: [file.name], count: 0}
+    }
+    const existing = flow.uploaded.find((item) => item.defCode === base && item.fileType === 'UPLOAD')
+    if (existing === undefined) {
+      flow.uploaded.push({id: flow.uploaded.length + 1, taskId: 7, defCode: base, fileType: 'UPLOAD', fileName: file.name})
+    }
+    return {defCode: base, fileName: file.name, matchedFiles: [{defCode: base, fileName: file.name}], count: 1}
+  })
+  installIdentityFixture()
+})
+
+enableAutoUnmount(afterEach)
+
+/**
+ * 完整导入链：创建通用确认 → 导航 → 选择 → start_precheck 准备卡 → 同一 toolCallId 提交 →
+ * PENDING + createdJobId 收尾。knownDefaults=true 表示创建时已点名配置（只选已知）；
+ * false 表示未指定配置（后端表单默认全选）。
+ */
+async function runFullImportFlow(knownDefaults: boolean): Promise<{
+  wrapper: VueWrapper
+  wizardWrapper: VueWrapper
+  store: ReturnType<typeof useAiStore>
+  defaults: string[]
+}> {
+  const defaults = knownDefaults ? ['CURRENCY'] : ['CURRENCY', 'COUNTRY']
+  flow.selectionDefaults = defaults
+  flow.createArgs = knownDefaults
+    ? {taskType: 'IMPORT', title: '导入任务', defCodes: ['CURRENCY']}
+    : {taskType: 'IMPORT', title: '导入任务'}
+
+  const store = useAiStore()
+  const workspace = useWorkspaceStore()
+  store.historyLoaded = true
+  store.sessionId = 'sess-import-e2e'
+  store.activeRunId = 'run-import'
+  store.messages = [{
+    id: 'm-flow',
+    role: 'assistant',
+    content: '',
+    parts: [],
+    reasoning: '',
+    toolRuns: [],
+    pendingCall: null,
+    streaming: false,
+    done: false
+  }]
+  const wrapper = mount(AiPanel, {
+    attachTo: document.body,
+    global: {plugins: [ElementPlus]}
+  })
+  const wizardWrapper = mount(ImportWizardView, {
+    attachTo: document.body,
+    global: {plugins: [ElementPlus]}
+  })
+  await flushPromises()
+
+  // ① 创建导入任务：复用通用确认卡（无第二套确认 UI、尚无准备卡）
+  store.handleFrame({
+    type: 'confirm_request',
+    toolCallId: 'create-1',
+    name: 'create_task',
+    args: JSON.stringify(flow.createArgs),
+    preflight: IMPORT_PREFLIGHT,
+    runId: 'run-import',
+    seq: nextSeq()
+  } as never)
+  await flushPromises()
+  expect(wrapper.get('[data-testid="card-title-create-1"]').text()).toBe('创建任务')
+  expect(wrapper.get('[data-testid="gate-consequence"]').text())
+      .toBe('不会立即开始导入；创建后请先选择配置项并上传文件。')
+  expect(wrapper.find('[data-testid="import-prepare-card"]').exists()).toBe(false)
+  expect(workspace.step).toBeNull()
+  // 通用确认卡批准（同一个 toolCallId）
+  const approve = wrapper.findAll('[data-testid="gate-actions"] button').at(-1)
+  expect(approve).toBeDefined()
+  expect(store.isBusinessWriteBlocked).toBe(false)
+  expect(store.sessionExpiryState).not.toBe('expired')
+  expect(store.gateSubmissionOf('create-1')).toBeNull()
+  expect(approve!.attributes('disabled')).toBeUndefined()
+  await approve!.trigger('click')
+  await flushPromises()
+  expect(store.gateSubmissions['create-1']).toBeDefined()
+  await waitUntil(() => api.confirm.mock.calls.length === 1)
+  expect(api.confirm.mock.calls[0]?.[0]).toMatchObject({toolCallId: 'create-1', approved: true})
+  store.handleFrame({
+    type: 'confirm_decision',
+    toolCallId: 'create-1',
+    name: 'create_task',
+    decision: 'approve',
+    status: 'APPROVED',
+    runId: 'run-import',
+    seq: nextSeq()
+  })
+  store.handleFrame({
+    type: 'tool_result',
+    toolCallId: 'create-1',
+    name: 'create_task',
+    kind: 'CONFIRM',
+    executed: true,
+    outcome: 'ok',
+    result: '已创建导入任务 #7（标题：导入任务）。请调用 navigate_to(page="import", taskId=7)。',
+    target: {taskId: '7', type: 'IMPORT', title: '导入任务'},
+    runId: 'run-import',
+    seq: nextSeq()
+  } as never)
+  await flushPromises()
+  expect(findToolPartOf(store, 'create-1')).toMatchObject({status: 'succeeded'})
+
+  // ② IMPORT 导航：navigate_to(page=import, taskId=7) 经前端工具 → 绑定导入向导
+  store.handleFrame({
+    type: 'frontend_tool_request',
+    toolCallId: 'nav-1',
+    name: 'navigate_to',
+    args: JSON.stringify({page: 'import', taskId: 7}),
+    timeoutSeconds: 120,
+    runId: 'run-import',
+    seq: nextSeq()
+  } as never)
+  await waitUntil(() => api.frontendToolResult.mock.calls.length === 1)
+  expect(routeState.push).toHaveBeenCalledWith({name: 'importWizard', query: {taskId: '7'}})
+  await waitUntil(() => workspace.pageId === 'import' && workspace.taskId === '7')
+  expect(workspace.taskType).toBe('IMPORT')
+  expect(workspace.step).toBe('UPLOAD')
+  expect(wizardState(wizardWrapper).stepIndex).toBe(0)
+  expect(String(api.frontendToolResult.mock.calls[0]?.[0]?.result ?? '')).toContain('已打开任务 #7')
+  // 无 EXPORT 筛选、无筛选卡
+  expect(routeState.push).not.toHaveBeenCalledWith(expect.objectContaining({name: 'exportWizard'}))
+
+  // ③ 选择配置项：FormRenderer/DefSelector + SELECT_DEFINITIONS（后端表单默认值）
+  store.handleFrame({
+    type: 'frontend_tool_request',
+    toolCallId: 'gf-sel-1',
+    name: 'generative_form',
+    args: selectionFormArgs(defaults),
+    timeoutSeconds: 120,
+    runId: 'run-import',
+    seq: nextSeq()
+  } as never)
+  await flushPromises()
+  await waitUntil(() => wrapper.findComponent({name: 'DefSelector'}).exists())
+  const selector = wrapper.findComponent({name: 'DefSelector'})
+  expect(selector.props('modelValue')).toEqual(defaults)
+  // 提交前后端持久化选择（权威任务条目）
+  flow.selectedCodes = [...defaults]
+  await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+  await waitUntil(() => api.frontendToolResult.mock.calls.length === 2)
+  expect(submitValuesOf(api.frontendToolResult.mock.calls[1]?.[0]).defCodes).toEqual(defaults)
+  await waitUntil(() => workspace.selectionInitialized === true)
+  expect(workspace.selectedDefs).toEqual(defaults)
+  expect(workspace.step).toBe('UPLOAD')
+  expect(wizardState(wizardWrapper).stepIndex).toBe(0)
+  expect(tasks.selectDefs).not.toHaveBeenCalled()
+
+  // ④ 宿主 start_precheck 准备卡：最小契约 param（仅 taskId；defCodes 由任务条目权威读取）
+  store.handleFrame({
+    type: 'confirm_request',
+    toolCallId: 'precheck-1',
+    name: 'start_precheck',
+    args: JSON.stringify({taskId: '7'}),
+    runId: 'run-import',
+    seq: nextSeq()
+  } as never)
+  await waitUntil(() => wrapper.find('[data-testid="import-prepare-card"]').exists())
+  expect(wrapper.get('[data-testid="card-title-precheck-1"]').text()).toBe('准备配置并开始预检')
+  // 专用卡面替代通用卡：start_precheck 自身不渲染 hitl-gate/gate-rows/gate-actions，
+  // 且此刻全屏不存在第二张通用确认卡（create_task 已结算为只读）
+  expect(wrapper.find('[data-testid="card-title-precheck-1"]').element.closest('article')
+      ?.querySelector('[data-testid="hitl-gate"]')).toBeNull()
+  expect(wrapper.findAll('[data-testid="hitl-gate"]')).toHaveLength(0)
+  expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(1)
+  expect(wrapper.find('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
+  // 上传全部所选配置文件（EXCEL：单配置 single / 多配置 multiple）
+  const input = wrapper.get('[data-testid="import-prepare-file"]')
+  const picked = defaults.map((code) => new File(['x'], `${code}.xlsx`))
+  expect((input.element as HTMLInputElement).multiple).toBe(defaults.length > 1)
+  Object.defineProperty(input.element, 'files', {value: picked, configurable: true})
+  await input.trigger('change')
+  await waitUntil(() => flow.uploaded.length === defaults.length)
+  await waitUntil(() => wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled') === undefined)
+  expect(tasks.uploadFile).toHaveBeenCalledTimes(defaults.length)
+  expect(tasks.getFiles.mock.calls.length).toBeGreaterThanOrEqual(2)
+
+  // ⑤ 提交同一 toolCallId 走既有 decide/ai.confirm（不产生第二张通用确认卡/第二次确认）
+  await wrapper.get('[data-testid="import-prepare-submit"]').trigger('click')
+  await waitUntil(() => api.confirm.mock.calls.length === 2)
+  expect(api.confirm.mock.calls[1]?.[0]).toMatchObject({toolCallId: 'precheck-1', approved: true})
+  expect(api.confirm.mock.calls[1]?.[0]?.input).toBeUndefined()
+
+  // ⑥ 后端受理快照 PENDING + createdJobId（88）→ START_JOB_SYNC → import.syncJob
+  store.handleFrame({
+    type: 'confirm_decision',
+    toolCallId: 'precheck-1',
+    name: 'start_precheck',
+    decision: 'approve',
+    status: 'APPROVED',
+    runId: 'run-import',
+    seq: nextSeq()
+  })
+  store.handleFrame({
+    type: 'tool_result',
+    toolCallId: 'precheck-1',
+    name: 'start_precheck',
+    kind: 'CONFIRM',
+    executed: true,
+    outcome: 'ok',
+    result: '已受理预检启动，作业 #88 状态 PENDING。请直接结束本轮，不要轮询。',
+    target: {taskId: '7', jobId: '88', status: 'PENDING'},
+    runId: 'run-import',
+    seq: nextSeq()
+  } as never)
+  flow.step = 'PRECHECK'
+  await waitUntil(() => workspace.step === 'PRECHECK' && wizardState(wizardWrapper).stepIndex === 1)
+  expect(wizardState(wizardWrapper).checkJob?.id).toBe(88)
+  expect(watchState.watchJob).toHaveBeenCalledTimes(1)
+  expect(watchState.watchJob.mock.calls[0]?.[0]).toMatchObject({taskId: '7', jobId: '88'})
+
+  return {wrapper, wizardWrapper, store, defaults}
+}
+
+describe('AI 导入配置完整链路（创建→导航→选择→准备卡→提交→PENDING+jobId）', () => {
+  it('已知配置：默认只选已知配置；全链收尾于 PENDING+jobId，无轮询/无第二张确认卡/无后续自动推进', async () => {
+    const {wrapper, wizardWrapper, store} = await runFullImportFlow(true)
+    const workspace = useWorkspaceStore()
+
+    // 终态与步骤：PRECHECK（不自动推进到 REVIEW/PUBLISH）
+    expect(workspace.step).toBe('PRECHECK')
+    expect(wizardState(wizardWrapper).stepIndex).toBe(1)
+    expect(tasks.goToStep).not.toHaveBeenCalled()
+    expect(tasks.createJob).not.toHaveBeenCalled()
+    expect(tasks.listReviewers).not.toHaveBeenCalled()
+    expect(tasks.assignReviewer).not.toHaveBeenCalled()
+    expect(tasks.rejectReview).not.toHaveBeenCalled()
+    expect(tasks.approveReview).not.toHaveBeenCalled()
+
+    // 无状态轮询：AI 侧不调用 chat / 不查作业状态 / 不拉任务列表；页面 watcher 只登记一次
+    expect(api.chat).not.toHaveBeenCalled()
+    expect(api.runsCurrent).not.toHaveBeenCalled()
+    expect(tasks.listTasks).not.toHaveBeenCalled()
+    expect(tasks.getJob).toHaveBeenCalledTimes(1)
+    expect(watchState.watchJob).toHaveBeenCalledTimes(1)
+    const parts = store.messages.flatMap((message) => message.parts)
+    expect(parts.some((part) => part.kind === 'tool' && part.name === 'check_job_status')).toBe(false)
+    expect(parts.some((part) => part.kind === 'tool' && part.name === 'get_workspace_state')).toBe(false)
+
+    // 无第二张通用确认卡：两次确认只有 create_task 与 start_precheck 各一次；收尾后无残留待决卡
+    expect(api.confirm).toHaveBeenCalledTimes(2)
+    const precheck = findToolPartOf(store, 'precheck-1')
+    expect(precheck).toMatchObject({status: 'succeeded', target: {taskId: '7', jobId: '88', status: 'PENDING'}})
+    expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
+    // 选择卡只提交一次、导航工具回灌一次
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-testid="gf-form-selection"]').exists()).toBe(false)
+  })
+
+  it('未明确配置：默认全选；同一全链收尾且步骤/无轮询断言一致', async () => {
+    const {wrapper, wizardWrapper, store, defaults} = await runFullImportFlow(false)
+    expect(defaults).toEqual(['CURRENCY', 'COUNTRY'])
+    const workspace = useWorkspaceStore()
+    expect(workspace.selectedDefs).toEqual(['CURRENCY', 'COUNTRY'])
+    expect(workspace.step).toBe('PRECHECK')
+    expect(wizardState(wizardWrapper).stepIndex).toBe(1)
+    expect(api.confirm).toHaveBeenCalledTimes(2)
+    expect(tasks.selectDefs).not.toHaveBeenCalled()
+    expect(tasks.goToStep).not.toHaveBeenCalled()
+    expect(tasks.createJob).not.toHaveBeenCalled()
+    expect(api.chat).not.toHaveBeenCalled()
+    expect(tasks.listTasks).not.toHaveBeenCalled()
+    expect(tasks.getJob).toHaveBeenCalledTimes(1)
+    expect(watchState.watchJob).toHaveBeenCalledTimes(1)
+    expect(findToolPartOf(store, 'precheck-1')).toMatchObject({status: 'succeeded'})
+    expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('start_precheck 准备卡取消操作', () => {
+  it('点击取消对同一 toolCallId 走 decide(false) → ai.confirm(approved=false)，不上传/不提交', async () => {
+    const store = useAiStore()
+    const workspace = useWorkspaceStore()
+    workspace.enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: 7})
+    store.historyLoaded = true
+    store.sessionId = 'sess-import-e2e'
+    store.activeRunId = 'run-import'
+    store.messages = [{
+      id: 'm-cancel',
+      role: 'assistant',
+      content: '',
+      parts: [],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: false
+    }]
+    const wrapper = mount(AiPanel, {attachTo: document.body, global: {plugins: [ElementPlus]}})
+    await flushPromises()
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId: 'precheck-cancel',
+      name: 'start_precheck',
+      args: JSON.stringify({taskId: '7'}),
+      runId: 'run-import',
+      seq: nextSeq()
+    } as never)
+    await waitUntil(() => wrapper.find('[data-testid="import-prepare-card"]').exists())
+
+    await wrapper.get('[data-testid="import-prepare-cancel"]').trigger('click')
+    await waitUntil(() => api.confirm.mock.calls.length === 1)
+
+    expect(api.confirm.mock.calls[0]?.[0]).toMatchObject({toolCallId: 'precheck-cancel', approved: false})
+    expect(tasks.uploadFile).not.toHaveBeenCalled()
+    expect(tasks.downloadTemplates).not.toHaveBeenCalled()
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
+  })
+
+  it('切到别的任务后旧卡点击取消：不调用 decide/ai.confirm（零 API）', async () => {
+    const store = useAiStore()
+    const workspace = useWorkspaceStore()
+    workspace.enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: 7})
+    store.historyLoaded = true
+    store.sessionId = 'sess-import-e2e'
+    store.activeRunId = 'run-import'
+    store.messages = [{
+      id: 'm-cancel-inactive',
+      role: 'assistant',
+      content: '',
+      parts: [],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: false
+    }]
+    const wrapper = mount(AiPanel, {attachTo: document.body, global: {plugins: [ElementPlus]}})
+    await flushPromises()
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId: 'precheck-cancel-inactive',
+      name: 'start_precheck',
+      args: JSON.stringify({taskId: '7'}),
+      runId: 'run-import',
+      seq: nextSeq()
+    } as never)
+    await waitUntil(() => wrapper.find('[data-testid="import-prepare-card"]').exists())
+
+    // 工作区切到别的任务：旧卡进入 stale 态
+    workspace.enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99'})
+    await flushPromises()
+    const cancelButton = wrapper.get('[data-testid="import-prepare-cancel"]')
+    expect(cancelButton.attributes('disabled')).toBeDefined()
+    await cancelButton.trigger('click')
+    await flushPromises()
+
+    expect(api.confirm).not.toHaveBeenCalled()
+    expect(tasks.uploadFile).not.toHaveBeenCalled()
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
+  })
+})

@@ -10,14 +10,15 @@
  * 本文件**不依赖 store**（纯函数层，循 utils/parts.ts 分层自述）；展开态三态判定在
  * {@link isBlockExpanded}，用户触碰记录存 store 的 `expandedBlocks`（会话内内存态）。
  */
-import {isEmpty, isFinite, isNil, isObjectLike, last, trim} from 'lodash'
+import {isEmpty, isFinite, isNil, isObjectLike, last, toUpper, trim} from 'lodash'
 import {GENERATIVE_FORM_TOOL, type MessagePart, type ReasoningPart, type ToolPart, type ToolRunStatus} from '@/types/ai'
-import type {SseExportFilterPending} from '@/types/sse'
+import type {SseExportFilterPending, SseImportPreparePending} from '@/types/sse'
 import {DEFINITION_DISPLAY_SNAPSHOT_KEY, parseFormSchema, type FormSpec} from '@/types/form-schema'
 import {conditionSummaryText, conditionSummaryView, isConditionEmpty, type ConditionOperator, type ConditionSummaryView, type FieldQueryCondition} from '@/types/condition'
 import {translate} from '@/composables/useCopy'
 import {cardFieldLabel, localizedCardFieldValue, canShowCardField} from '@/utils/card-content'
 import {logCaughtError} from '@/utils/log-caught-error'
+import {toTaskIdText} from '@/utils/task-id'
 
 
 export type ActivityPart = ToolPart | ReasoningPart
@@ -356,6 +357,34 @@ export function exportFilterPendingOf(part: ToolPart): SseExportFilterPending | 
     }
 }
 
+/**
+ * 宿主待决 `start_precheck`（准备配置并开始预检）的挂起参数。
+ *
+ * 契约只依赖 PLAN §4.4 的必需项：`taskId`（十进制字符串或安全正整数，统一收口为字符串）；
+ * `defCodes` 可选且只作展示回退 —— 卡片以 `getTask` 的任务条目为已选配置权威，
+ * 不假设宿主 args 还携带其它字段（真实宿主参数由后端批次对齐）。
+ */
+export function importPreparePendingOf(part: ToolPart): SseImportPreparePending | null {
+    if (part.name !== 'start_precheck') {
+        return null
+    }
+    const value = toolArgsOf(part)
+    if (value === null) {
+        return null
+    }
+    const taskId = toTaskIdText(value.taskId)
+    if (taskId === null) {
+        return null
+    }
+    const defCodes = Array.isArray(value.defCodes)
+        ? value.defCodes
+            .filter((code): code is string => typeof code === 'string')
+            .map((code) => trim(code))
+            .filter((code) => code !== '')
+        : []
+    return {taskId, defCodes}
+}
+
 /** 统一入口：ToolPart 走 WeakMap；原串走有界 LRU；空值直接 null。 */
 function parsedArgsOf(source: ToolPart | string | null | undefined): Record<string, unknown> | null {
     if (isToolPart(source)) {
@@ -546,11 +575,17 @@ function createTaskBaseRows(parsed: Record<string, unknown>, maskSensitive: bool
 /**
  * AI EXPORT 固定创建摘要的字段行：配置与条件两行**始终存在**，且配置归一为唯一 `defCodes` 行。
  * 任一缺失/null/空值/空数组/不可解析时显示“暂未确定”；明确时显示编码（名称）/条件摘要。
+ * IMPORT 创建没有导出筛选 schema：只保留通用参数行（类型/标题），不渲染这两行占位。
  * 只服务于固定创建摘要，通用工具卡继续走 {@link argRows} 的原语义。
  */
 export function createTaskSummaryRows(part: ToolPart, maskSensitive = false): FieldRow[] {
     const parsed = toolArgsOf(part) ?? {}
     const rows = createTaskBaseRows(parsed, maskSensitive)
+    const preflightType = trim(String(part.preflight?.target?.type ?? ''))
+    const rawType = preflightType !== '' ? preflightType : trim(String(parsed['taskType'] ?? parsed['type'] ?? ''))
+    if (toUpper(rawType) === 'IMPORT') {
+        return rows
+    }
     upsertSummaryRow(rows, 'defCodes', fixedConfigText(parsed, part.preflight?.configSummary))
     upsertSummaryRow(rows, 'conditions', fixedConditionText(parsed, part.preflight?.conditionSummary))
     return rows
@@ -850,7 +885,7 @@ export function readOnlyStateOf(part: ToolPart): ReadOnlyState {
     if (part.name === GENERATIVE_FORM_TOOL) {
         return formReadOnlyState(part)
     }
-    if (exportFilterPendingOf(part) !== null) {
+    if (exportFilterPendingOf(part) !== null || importPreparePendingOf(part) !== null) {
         if (part.status === 'rejected' && part.decision === 'rejected') {
             return 'rejected'
         }
@@ -926,7 +961,7 @@ const READ_ONLY_LABEL_KEY: Record<ReadOnlyState, string> = {
 function readOnlyLabelKeyOf(part: ToolPart, state: ReadOnlyState): string {
     if (cardTypeOf(part) === 'form') {
         // 导出筛选卡没有独立"提交审核"步骤：用户点取消/拒绝即一次撤销，按取消呈现而非"提交未通过"。
-        if (exportFilterPendingOf(part) !== null && state === 'rejected') {
+        if ((exportFilterPendingOf(part) !== null || importPreparePendingOf(part) !== null) && state === 'rejected') {
             return 'ai.card.status.cancelled'
         }
         if (state === 'failed') {
@@ -954,21 +989,23 @@ const READ_ONLY_TONE: Record<ReadOnlyState, CardTone> = {
     notExecuted: 'warning'
 }
 
-/** 已决只读色族：导出筛选卡的用户取消（按 cancelled 呈现）走中性，不染失败红。 */
+/** 已决只读色族：导出筛选卡与导入准备卡的用户取消（按 cancelled 呈现）走中性，不染失败红。 */
 function readOnlyToneOf(part: ToolPart, state: ReadOnlyState): CardTone {
-    if (cardTypeOf(part) === 'form' && exportFilterPendingOf(part) !== null && state === 'rejected') {
+    if (cardTypeOf(part) === 'form' && state === 'rejected'
+        && (exportFilterPendingOf(part) !== null || importPreparePendingOf(part) !== null)) {
         return 'neutral'
     }
     return READ_ONLY_TONE[state]
 }
 
 /**
- * 卡片类型（唯一来源）：generative_form 与带固定筛选 schema 的 start_export ⇒ form；
- * 其他 kind2=CONFIRM ⇒ hitl；其余 ⇒ tool。
+ * 卡片类型（唯一来源）：generative_form、带固定筛选 schema 的 start_export 与宿主待决
+ * start_precheck ⇒ form；其他 kind2=CONFIRM ⇒ hitl；其余 ⇒ tool。
  * 已决 / 待决不改变类型（不存在「decided」第四类型），左图标因此整生命周期不变。
  */
 export function cardTypeOf(part: ToolPart): CardType {
-    if (part.name === GENERATIVE_FORM_TOOL || exportFilterPendingOf(part) !== null) {
+    if (part.name === GENERATIVE_FORM_TOOL
+        || exportFilterPendingOf(part) !== null || importPreparePendingOf(part) !== null) {
         return 'form'
     }
     if (part.kind2 === 'CONFIRM') {

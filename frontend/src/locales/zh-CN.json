@@ -362,8 +362,41 @@
     },
     "hitl": {
       "createTaskConsequence": {
-        "EXPORT": "不会立即开始导出。"
+        "EXPORT": "不会立即开始导出。",
+        "IMPORT": "不会立即开始导入；创建后请先选择配置项并上传文件。"
       }
+    },
+    "importPrepare": {
+      "title": "准备配置并开始预检",
+      "selectedDefs": "已选配置项",
+      "noDefs": "尚未选择配置项",
+      "defsFromTaskRecord": "配置项以任务记录为准",
+      "loadingDefs": "正在加载配置项与文件…",
+      "taskSwitched": "任务已切换，此卡片不再对当前任务开放操作。",
+      "singleFileOnly": "「{name}」未上传：当前格式一次只能选择一个文件。",
+      "missingUploads": "仍缺少已上传文件：{codes}",
+      "allUploaded": "全部配置项均已上传文件",
+      "template": "下载模板",
+      "downloading": "正在下载模板…",
+      "downloadFailed": "模板下载失败，请重试。",
+      "modeExcel": "Excel（.xlsx）",
+      "modeZip": "压缩包（.zip）",
+      "chooseExcelSingle": "选择 Excel 文件",
+      "chooseExcelMultiple": "选择多个 Excel 文件（可多选）",
+      "chooseZip": "选择 ZIP 压缩包",
+      "uploading": "正在上传并核对文件…",
+      "reconciling": "正在核对已上传文件…",
+      "uploadFailed": "「{name}」上传未通过，请修正后重新上传。",
+      "uploadUnknown": "「{name}」上传结果未知，请核对文件清单后再决定是否重试。",
+      "unmatchedFiles": "以下文件未匹配任何已选配置项：{names}",
+      "reconcileUnknown": "已上传文件结果未知（文件清单读取失败），请刷新核对后再试。",
+      "loadFailed": "任务配置与文件清单读取失败，请重试。",
+      "fileList": "已上传文件",
+      "submit": "开始预检",
+      "submitting": "正在提交…",
+      "submitFailed": "提交未完成，请稍后重试。",
+      "cancel": "取消",
+      "submitBlockedMissing": "仍有配置项缺少已上传文件，暂不能开始预检。"
     },
     "gf": {
       "title": "请填写以下信息",

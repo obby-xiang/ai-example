@@ -43,11 +43,11 @@ describe('纯页面导航：真实设置/导入页', () => {
     expect(push).toHaveBeenCalledWith({ name: 'aiSettings' })
   })
 
-  it('navigate_to import：纯页面导航且忽略 taskId（不绑定任务）', async () => {
+  it('navigate_to 裸 import（无 taskId）：纯页面导航，不绑定任务', async () => {
     enterTasks()
     const execution = await executeFrontendTool({
       name: 'navigate_to',
-      args: { page: 'import', taskId: 5 },
+      args: { page: 'import' },
       runId: 'run-import-page',
       budgetMs: 5_000
     })

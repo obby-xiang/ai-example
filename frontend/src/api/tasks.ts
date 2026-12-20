@@ -1,6 +1,6 @@
 /** 任务域 client（/api/tasks）。 */
 
-import { isEmpty } from 'lodash'
+import { endsWith, isEmpty, toLower } from 'lodash'
 import type { AxiosRequestConfig } from 'axios'
 import { del, get, getBlob, post, put, upload } from './http'
 import type { PageResult } from '@/types/api'
@@ -48,27 +48,67 @@ export function getFiles(id: number | string, config: AxiosRequestConfig = {}): 
   return get<TaskFile[]>(`/tasks/${id}/files`, config)
 }
 
-/**
- * 上传文件（.xlsx 或 .zip 批量）。
- *
- * <p>`defCodes` = 页面此刻的草案选择集，随同一个 multipart 请求携带：后端按这批编码做文件名
- * 匹配，因此上传不需要先 `POST /select-defs`（选择集的提交点是"下一步"、「保存草稿」以及
- * 打开独立 Excel 编辑页前，不是上传）。
- * 该参数是必填契约，缺失/空集合会被后端按 400 拒绝；调用方必须先确保已勾选配置项。
- */
-export function uploadFile(id: number | string, file: File, defCodes: readonly string[], config: AxiosRequestConfig = {}): Promise<{
+/** 配置上传的类型标识（PLAN §4.2）。 */
+export type TaskFileUploadKind = 'EXCEL' | 'ZIP'
+
+/** 配置文件上传结果（保留既有 `uploadFile` 返回外观）。 */
+export interface TaskFileUploadResult {
   defCode?: string
   fileName?: string
   matchedFiles: Array<{ defCode: string; fileName: string }>
   unmatchedFiles?: string[]
   count: number
-}> {
+}
+
+/**
+ * 按扩展名决定配置上传的 kind（单配置 / 多配置 Excel 都是 EXCEL，压缩包是 ZIP）。
+ * 扩展名比较大小写不敏感；其余类型交给后端按既有匹配规则裁决。
+ */
+export function uploadFileKindOf(fileName: string): TaskFileUploadKind {
+  return endsWith(toLower(fileName), '.zip') ? 'ZIP' : 'EXCEL'
+}
+
+/**
+ * 通用上传第一段：`POST /api/files`（multipart 单文件）→ 不透明字符串 `fileId`。
+ *
+ * <p>后端只有在物理文件与元数据都写入成功后才返回 fileId；这里只做形态收口，
+ * 空值/非字符串一律拒绝（不把不可用的 id 送进第二段）。
+ */
+export async function uploadToFileStorage(file: File, config: AxiosRequestConfig = {}): Promise<string> {
   const form = new FormData()
   form.append('file', file)
-  for (const code of defCodes) {
-    form.append('defCodes', code)
+  const raw: unknown = await upload<unknown>('/files', form, config)
+  if (typeof raw !== 'string' || raw === '') {
+    // 技术异常消息固定英文（只进日志/诊断）；用户可见文案由调用方按 i18n 映射。
+    throw new Error('Upload service returned no file id')
   }
-  return upload(`/tasks/${id}/files/upload`, form, config)
+  return raw
+}
+
+/**
+ * 上传文件（.xlsx 或 .zip）：**两段上传**（PLAN §4.2）。
+ *
+ * <p>保留既有调用外观 `uploadFile(taskId, file, defCodes)`；内部固定先 `POST /api/files`
+ * 取字符串 `fileId`，再 `POST /api/tasks/{taskId}/files/upload` 以 JSON
+ * `{ kind, fileIds, defCodes }` 完成配置上传，不再有 multipart 旁路。
+ *
+ * <p>`defCodes` = 页面此刻的草案选择集，随第二段携带：后端按这批编码做文件名匹配，
+ * 因此上传不需要先 `POST /select-defs`（选择集的提交点是"下一步"、「保存草稿」以及
+ * 打开独立 Excel 编辑页前，不是上传）。
+ * 该参数是必填契约，缺失/空集合会被后端按 400 拒绝；调用方必须先确保已勾选配置项。
+ */
+export async function uploadFile(
+  id: number | string,
+  file: File,
+  defCodes: readonly string[],
+  config: AxiosRequestConfig = {}
+): Promise<TaskFileUploadResult> {
+  const fileId = await uploadToFileStorage(file, config)
+  return await post<TaskFileUploadResult>(
+    `/tasks/${id}/files/upload`,
+    { kind: uploadFileKindOf(file.name), fileIds: [fileId], defCodes: [...defCodes] },
+    config
+  )
 }
 
 /** 下载单个配置的文件（xlsx 字节流；EXPORT 优先，回退 UPLOAD）。 */

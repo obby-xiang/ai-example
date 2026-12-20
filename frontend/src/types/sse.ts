@@ -367,6 +367,16 @@ export interface SseExportFilterPending {
   fingerprint: string
 }
 
+/**
+ * start_precheck（宿主待决上传准备卡）挂起 args 的**必需契约**：只有 `taskId` 必需
+ * （十进制文本或安全正整数，解析后统一为字符串）；`defCodes` 可选且仅作展示回退，
+ * 已选配置以任务条目为权威。真实宿主携带的其它参数由后端批次对齐，前端不假设其形状。
+ */
+export interface SseImportPreparePending {
+  taskId: string
+  defCodes?: string[]
+}
+
 /** HITL 确认请求（挂起等待口径）。 */
 export interface SseConfirmRequestFrame extends SseFrameBase {
   type: 'confirm_request'

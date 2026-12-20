@@ -19,6 +19,11 @@ export type PageHandlerName =
      * 批 D · D3（问题 6）：AI 触发导出作业后由页面把作业绑进自己的跟踪面（入参 taskId/jobId）。
      */
     | 'export.syncJob'
+    /**
+     * 宿主 `start_precheck` 成功后（PENDING + createdJobId）由导入向导把 PRECHECK 作业绑进跟踪面
+     * 并进入 PRECHECK 步（入参 taskId/jobId/toolCallId）。
+     */
+    | 'import.syncJob'
 
 /**
  * 一次前端工具执行的**存活标记**（由 `utils/frontend-tools` 的 `runWithBudget` 持有，

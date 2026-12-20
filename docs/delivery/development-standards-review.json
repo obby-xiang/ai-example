@@ -343,6 +343,127 @@
           "reason": "已按当前暂存区逐文件逐 hunk 审查并通过独立 DeepSeek DEEPSEEK-REVIEW-ROUND-5（APPROVED）与独立 K3.1 Pro K31-FINAL（APPROVED，0 问题）；实际 IDEA Reformat Code 覆盖全部 18 个变更后端生产 Java 文件且格式化 diff 为 0；实际命令 mvn -o -B -s maven-settings.xml -DskipTests compile checkstyle:check pmd:check 通过（0 Checkstyle violations、PMD 7.29.0）；逐类直接测试与干净归档回归结果记录于 backend/logs/DELIVERY-* 与 DELIVERY.md；PostgreSQL 真库、真实服务启动和全量测试明确 NOT_RUN，未将静态/H2 证据外推为真库或服务通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:b83dc6b867278f654ca2e9e5b45def90c9cd3ef0ed03c17f9e3cffb94634c9e6",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 审查本批 12 个前端生产文件（新增 ImportPrepareCard.vue、两段上传 api/tasks.ts、AiPanel 渲染、blocks/frontend-tools/tool-summaries、stores/ai 选择同步与作业同步、ImportWizardView import.syncJob、types/sse/workspace 与中英 locale）：两段 fileId 上传（POST /files 取 fileId 后 JSON kind/fileIds/defCodes，非法响应稳定英文技术异常且不发第二段，无 multipart 旁路）；IMPORT 导航与 create_task/选择同步/start_precheck 专用准备卡（唯一 submitHandler→decide→ai.confirm、对账 known 才计 missing、isTaskActive 约束全部操作与取消、切回任务重载、非激活零 API、lodash drop/take 与 size>0）；START_JOB_SYNC start_precheck→import.syncJob 复用 attachJob/refreshTaskSnapshot 进入 PRECHECK 且不轮询。start_export 与 ExportFilterLaunchDialog 未改；无后端文件与日志入补丁；前端未使用 IDEA 格式化，按项目既有格式；实际命令 npx vue-tsc --noEmit、定向 ESLint（10 个改动生产文件）、npm run build 均 EXIT_CODE=0；逐文件 vitest 与干净归档回归结果及基线失败记录于 frontend/logs 与 DELIVERY.md；全量前端套件、真实模型/浏览器验收与后端联合回归 NOT_RUN，未写成通过。",
+      "reviewedAt": "2026-12-21T03:12:00+08:00",
+      "reviewer": "agent-336 / DeepSeek/deepseek-flash（提交与回归执行者；独立 DeepSeek 审查 DEEPSEEK-REVIEW-ROUND-2 APPROVED；独立 K3.1 Pro 终审 K31-FINAL APPROVED，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "tasksApi.uploadFile 改为两段协议：先 POST /api/files（multipart 单文件）取字符串 fileId（空/非字符串以稳定英文技术异常拒绝且不发第二段），再 JSON POST /tasks/{id}/files/upload {kind,fileIds,defCodes}，kind 按扩展名 .zip 大小写不敏感判定否则 EXCEL；保留 uploadFile(taskId,file,defCodes,config?) 外观与返回形状，删除 multipart 直达旧路径。",
+          "reason": "落实 PLAN §4.2 通用上传取 fileId 再配置上传的协议，不保留 multipart 旁路。",
+          "impact": "仅前端文件上传客户端与 ImportWizard/ExcelEditor/ImportPrepareCard 的上传调用内部协议；用户文案仍走 i18n，EXPORT 启动与筛选协议不变。"
+        },
+        {
+          "change": "新增 ImportPrepareCard.vue 并由 AiPanel 按宿主待决 start_precheck 渲染（标题“准备配置并开始预检”）：模板单配置 xlsx/多配置 zip；单配置 EXCEL single、多配置 EXCEL multiple/ZIP single，多选保留首个并对多余文件逐个提示不上传；每文件经 uploadFile 后 getFiles 对账，对账 loading/unknown 不计算缺失亦不显示“仍缺少已上传文件”，known 才按缺失禁用提交；未匹配/失败/未知真实展示；撤销/提交写操作以 isTaskActive 约束，切任务清旧 task/files/busy 并零 API，切回原任务重新 loadState 恢复；submitHandler 固定必需，删除 confirmed 事件与本地回退，唯一出口为同一 toolCallId 的 decide/ai.confirm；只读配置不可知显示“配置项以任务记录为准”。",
+          "reason": "落实 PLAN §4.4 与 §三.1/2 的宿主待决准备卡、上传对账、代次隔离与唯一确认门提交，并闭合 DEEPSEEK-REVIEW/FIX-ROUND-1/2/3 与 K31-CODE-REVIEW/K31-FINAL 的 Important/Minor。",
+          "impact": "新增 AI 导向上传准备卡面与配套中英文案；通用确认卡、SELECT_DEFINITIONS 表单渲染、start_export/ExportFilterLaunchDialog 与用户手点导入向导既有行为不变。"
+        },
+        {
+          "change": "IMPORT 导航与运行上下文联动：frontend-tools wizardPageOf(IMPORT)=import、resolveNavigateIntent 对 export/import 保留 taskId（裸 import 仍纯页面）；stores/task/workspace 复用既有路由绑定；stores/ai submitGenerativeForm 增加 IMPORT 只读选择镜像（expectedType 缺省 EXPORT，EXPORT 分支不变）；start_precheck 成功后 START_JOB_SYNC→import.syncJob，ImportWizardView 校验 taskId/taskGeneration 与 PRECHECK job，复用 attachJob（内含唯一 watcher 登记）与 refreshTaskSnapshot 进入 PRECHECK，不轮询、不自动推进复核/发布；create_task IMPORT 后果文案与摘要行不显示导出筛选占位。",
+          "reason": "落实 PLAN §二/§三 的导入向导恢复、选择同步、上传卡启动续接与“AI 不轮询”约束，保持 EXPORT 既有语义。",
+          "impact": "导入任务的 AI 导航、选择同步、作业同步与创建确认文案；EXPORT 创建/导航/选择/筛选/作业同步断言与原行为保持。"
+        },
+        {
+          "change": "types/sse.ts 增加 SseImportPreparePending（taskId 必需、defCodes?: string[] 可选回退）；utils/blocks.ts 增加 importPreparePendingOf（taskId 经 toTaskIdText 收口）、start_precheck 视作 form 卡并参与只读态与色调；utils/tool-summaries.ts create_task 参数兼容 taskType；locales 增 ai.hitl.createTaskConsequence.IMPORT 与 ai.importPrepare.* 中英键。",
+          "reason": "补齐前端类型与卡片判据/文案契约，避免假设宿主 start_precheck 携带 PLAN 未要求字段。",
+          "impact": "仅前端挂起卡解析/类型与 i18n 文案；不改变后端协议或既有 EXPORT 卡片类型与状态。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/api/tasks.ts",
+          "status": "checked",
+          "reason": "uploadFile 改为先 uploadToFileStorage（POST /files，multipart 单文件，返回非空字符串 fileId，否则抛稳定英文技术异常 Upload service returned no file id 且不发第二段）再 post JSON {kind:fileIds:[fileId],defCodes}；新增 uploadFileKindOf 用 lodash endsWith/toLower 判 ZIP；返回 TaskFileUploadResult 与既有形状一致；downloadTemplates 等既有函数未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "新增专用准备卡：字段用 lodash drop/take 与正向 size(...)>0，模板/文件选择/EXCEL single|multiple/ZIP single、5MB 与扩展名校验走 constants/upload；两段上传后 getFiles 对账，filesState loading/unknown 不计算 missing 且不显示 missing，all-uploaded 需 isTaskActive+known+defCodes 非空+missing 为空；upload/模板/模式/提交/取消所有入口受 isTaskActive 约束，非激活 loadState 早退零 API 并清旧 task/files/busy，切回原任务 watcher 重载 loadState；owner 键含 session/run/toolCall/task/generation 并复核 workspace.taskId；submitHandler 必需、emit 仅 cancel、submit 只走 props.submitHandler；未使用 inline/readOnlyReasonTone 已删除。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "start_precheck 待决分支渲染 ImportPrepareCard（替代通用 hitl-gate），title 用 ai.importPrepare.title，传 taskId/toolCallId/defCodes??[]/serverError/businessWriteBlocked/readonly/readOnlyReason 与唯一 submit-handler=decide(true,toolCallId)，@cancel=decide(false,toolCallId)；未传入已删 inline；ExportFilterLaunchDialog 分支与 start_export 逻辑保持不变。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "新增 importPreparePendingOf：start_precheck 必需 taskId（toTaskIdText 接受十进制字符串或安全正整数）、defCodes 可选并 trim 过滤；start_precheck 归为 form 卡（cardTypeOf/readOnlyStateOf/readOnlyLabelKeyOf/readOnlyToneOf 与 exportFilterPendingOf 同口径）；createTaskSummaryRows 对 IMPORT 只返回通用参数行不渲染配置/条件占位；既有 export 逻辑与字段行不变。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "wizardPageOf 增加 IMPORT→{page:'import',label:'导入'}；resolveNavigateIntent 对 export/import 保留 taskId、其余页仍 null（裸 import 不查任务）；补充注释说明服务端类型优先；其余预算/回灌路由未改。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "taskTypeLabel 仅将参数读取扩展为 str(args,'type') || str(args,'taskType') 后交 taskTypeText，未改模板、locale key 或未知值语义。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "START_JOB_SYNC 新增 start_precheck:'import.syncJob'；syncSelectionFromAuthoritativeTask 增加 expectedType 参数（缺省 'EXPORT'，既有 EXPORT 守卫/调用不变），IMPORT 分支仅只读 getTask 镜像 selectedDefs/selectionInitialized，不调 selectDefs 不写导出草案；submitGenerativeForm 按当前 workspace.taskType 选择 expectedType；其余轮次/恢复逻辑未改。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "registerImportHandlers 注册 import.syncJob：校验 jobId/taskId 可用、当前绑定 taskId 与 taskGeneration，getJob 后校验 job.taskId 与 jobType=PRECHECK，复用 attachJob('check')（运行中作业内部唯一 beginWatchJob 登记，无重复 watcher）与 refreshTaskSnapshot 按权威 currentStep 进入 PRECHECK；旧任务/在途切任务返回 {ok:false} 不绑定不刷新不切步；onMounted 注册、onBeforeUnmount 注销；未改既有步骤/上传/复核逻辑。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "新增 SseImportPreparePending {taskId:string; defCodes?:string[]} 及注释，明确仅 taskId 必需、defCodes 为可选展示回退；未改既有帧类型字段。"
+        },
+        {
+          "path": "frontend/src/types/workspace.ts",
+          "status": "checked",
+          "reason": "PageHandlerName 联合新增 'import.syncJob' 及注释；其余事件/快照/生命周期类型不变。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "新增 ai.hitl.createTaskConsequence.IMPORT 与 ai.importPrepare.* 中文键（title/selectedDefs/noDefs/defsFromTaskRecord/loadingDefs/taskSwitched/singleFileOnly/missingUploads/allUploaded/template/downloading/downloadFailed/modeExcel/modeZip/choose*/uploading/reconciling/uploadFailed/uploadUnknown/unmatchedFiles/reconcileUnknown/loadFailed/fileList/submit/submitting/submitFailed/cancel/submitBlockedMissing）；未改既有键（含 exportFilter/start_export 文案）。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "与 zh-CN 同步新增同键英文文案，占位符与中文结构一致；未改既有键。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批未新增依赖；新增/改动前端生产代码使用既有依赖与 Tailwind 类：ImportPrepareCard 使用 lodash drop/take/size/head/includes/isEmpty/join/trim/uniq（实测 lodash 4.18.1 无 isNotEmpty 导出，故未匹配判断用正向 size>0 且未新增同义 helper）、constants/upload 既有扩展名/5MB 校验、utils/excel 既有 downloadBlob/xlsxFileName；blocks/frontend-tools 复用既有 toolArgsOf/toTaskIdText/translate；未手写防抖/深拷贝/分组等 lodash 能力。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅修改前端 TypeScript/Vue/JSON，不改任何 Java 文件、Java 方法规模/复杂度、集合返回、Lombok 或 JSON 字段；前端布尔函数命名（isTaskActive/isAllUploaded/uploadFileKindOf）与显式 {} 风格符合既有前端代码。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "前端 catch 均保留 logCaughtError 记录并保留错误对象：ImportPrepareCard 上传/模板/加载/对账/定义名称 catch 按既有 logCaughtError 记录，API 失败通过 userFacingErrorText 映射 i18n 文案；tasks.ts 第一段非法 fileId 技术异常改为稳定英文消息且不直接作为用户文案；未新增吞异常/伪成功或静默降级，失败与未知状态在卡面真实展示。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "新增准备卡标题“准备配置并开始预检”与中英文案走 i18n，不出现 runId/toolCallId/服务器/路径等技术话术；成功提交后保持静默（无新增成功提示），失败/缺失/未知真实可见；复用统一 BusinessCardHeader 与确认卡布局，不改变 ExportFilterLaunchDialog 与 general FormRenderer/DefSelector 既有交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "前端上传按 PLAN 两段协议（先 POST /files 取字符串 fileId 再 JSON kind/fileIds/defCodes）且无 multipart 旁路；start_precheck 复用既有 decide/ai.confirm 同一 toolCallId，不增加第二张确认卡；IMPORT 同步只读 getTask 镜像不写任务；import.syncJob 校验 taskId/taskGeneration/jobType 隔离旧任务与迟到回包；无轮询/后台定时器，AI 不自动推进复核/发布；未改 AI Redis/SSE 协议与 EXPORT 草案。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "本批未修改 SSE/字节流解码与分页游标；前端 JSON 解析保持完整帧后解析；卡片仅展示字符串与文件名，未做会切断代理对/字素的截断逻辑；中英文 i18n 文案使用完整键值；未改变任何协议外层 JSON 结构。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已按当前暂存区逐文件逐 hunk 审查本批 12 个前端生产文件与直接测试：独立 DeepSeek DEEPSEEK-REVIEW-ROUND-2 APPROVED、K31-FINAL APPROVED（0 问题）；实际命令 npx vue-tsc --noEmit、定向 ESLint（10 个改动生产文件）、npm run build 均 EXIT_CODE=0；逐文件 vitest（import-prepare-card 24、ai-import-flow 4、api-tasks-upload-defcodes 6、import-sync-job 4、frontend-tool-restore-task 33 等）与干净归档回归日志保留完整命令/用例名/EXIT_CODE；ai-panel-create-task-card 2、export-filter-ai-panel 3、form-lifecycle-refresh 整文件 9 条失败与 a73821ef 隔离基线逐条一致，未写成通过；全量前端套件、真实模型/浏览器验收与后端联合回归 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -655,7 +655,7 @@
                                   <!-- 确认卡保持单层：标题直接表达动作，字段表只保留必要业务参数，
                                        状态仅由卡头 chip 表达；不重复操作行或后端开发向说明。
                                        待决与只读卡均保留必要后果。 -->
-                                  <div v-if="!exportFilterPending(part)" data-testid="hitl-gate">
+                                  <div v-if="!exportFilterPending(part) && !importPreparePending(part)" data-testid="hitl-gate">
                                     <!-- 字段表在内滚动；后果说明与操作按钮在外。 -->
                                     <div
                                         v-if="!isEmpty(gateRows(part))"
@@ -712,7 +712,7 @@
                                     </div>
                                   </div>
                                   <ExportFilterLaunchDialog
-                                      v-else
+                                      v-else-if="exportFilterPending(part)"
                                       inline
                                       :open="true"
                                       :task-id="exportFilterPending(part)!.taskId"
@@ -724,6 +724,20 @@
                                       :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId)"
                                       :launch-handler="(input) => decide(true, part.toolCallId, input)"
                                       @update:model-value="part.exportFilterDraft = $event"
+                                      @cancel="decide(false, part.toolCallId)"
+                                  />
+                                  <!-- 宿主待决 start_precheck：专用准备卡替代通用确认卡面（不渲染第二张确认卡，
+                                       提交即对同一 toolCallId 走 decide / ai.confirm）。 -->
+                                  <ImportPrepareCard
+                                      v-else
+                                      :task-id="importPreparePending(part)!.taskId"
+                                      :tool-call-id="part.toolCallId"
+                                      :def-codes="importPreparePending(part)!.defCodes ?? []"
+                                      :server-error="part.reason"
+                                      :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId)"
+                                      :readonly="isSessionExpiredReadOnly"
+                                      :read-only-reason="isSessionExpiredReadOnly ? readOnlyReasonText(part) || null : null"
+                                      :submit-handler="() => decide(true, part.toolCallId)"
                                       @cancel="decide(false, part.toolCallId)"
                                   />
                                 </template>
@@ -1341,6 +1355,7 @@ import {
   cardTypeOf,
   createTaskSummaryRows,
   exportFilterPendingOf as exportFilterPending,
+  importPreparePendingOf as importPreparePending,
   formSpecOf,
   isBlankText,
   isFormAwaitingOutcome,
@@ -1367,6 +1382,7 @@ import {projectDisplayText} from '@/utils/display-text'
 import {isRenderableView} from '@/utils/resultview'
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
+import ImportPrepareCard from '@/components/AiPanel/ImportPrepareCard.vue'
 import ResultViewRenderer from '@/components/AiPanel/resultview/ResultViewRenderer.vue'
 import UploadHandoffCard from '@/components/AiPanel/UploadHandoffCard.vue'
 import ContextPill from '@/components/AiPanel/ContextPill.vue'
@@ -4140,6 +4156,9 @@ function cardTitle(part: ToolPart): string {
     }
     if (exportFilterPending(part) !== null) {
       return t('exportFilter.launchTitle')
+    }
+    if (importPreparePending(part) !== null) {
+      return t('ai.importPrepare.title')
     }
     return cardTypeOf(part) === 'form' ? formCardTitle(part) : toolLabel(part.name)
   })

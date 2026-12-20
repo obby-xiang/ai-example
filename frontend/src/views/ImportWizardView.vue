@@ -531,7 +531,7 @@ import {jobsApi} from '@/api/jobs'
 import {reviewApi} from '@/api/review'
 import {tasksApi} from '@/api/tasks'
 import {useTaskStore} from '@/stores/task'
-import {useWorkspaceStore} from '@/stores/workspace'
+import {registerPageHandler, unregisterPageHandler, useWorkspaceStore} from '@/stores/workspace'
 import {downloadBlob, xlsxFileName} from '@/utils/excel'
 import {toTaskIdText} from '@/utils/task-id'
 import {onTestIdentityChange, readTestIdentity, withTestIdentity} from '@/utils/test-identity'
@@ -3184,10 +3184,63 @@ function onDocumentVisibilityChange(): void {
   onWindowFocus()
 }
 
+/**
+ * `import.syncJob`：宿主 `start_precheck` 已受理并创建 PRECHECK 作业（PENDING + createdJobId）。
+ *
+ * 只交一次“任务号 + 作业号”：本页核对当前绑定任务与代次后读取该作业，复用既有
+ * `attachJob` / `beginWatchJob` / `refreshTaskSnapshot` 接线 —— 作业进入本页跟踪面，
+ * 步骤据后端原子写入的 currentStep 进入 PRECHECK，由本页自己的 watcher 展示进度（AI 不轮询）。
+ * 旧任务作业 / 在途切任务（迟到回包）一律拒绝：不绑定、不刷新、不切步。
+ */
+function registerImportHandlers(): void {
+  registerPageHandler('import.syncJob', async (payload) => {
+    const jobId = toTaskIdText(payload.jobId)
+    const jobTaskId = toTaskIdText(payload.taskId)
+    if (jobId === null || jobTaskId === null) {
+      return {ok: false, reason: '未同步：作业号无效'}
+    }
+    if (taskId.value === null || taskId.value !== jobTaskId) {
+      return {
+        ok: false,
+        reason: `未同步：该作业属于任务 #${jobTaskId}，当前导入向导绑定的是任务 #${taskId.value ?? '（无）'}`
+      }
+    }
+    const generation = taskGeneration
+    let job: Job
+    try {
+      job = await jobsApi.getJob(jobId, withTestIdentity())
+    } catch (error) {
+      const reason = userFacingErrorText(error, t('views.import.msg.jobsListLoadFailed'))
+      return {ok: false, reason: `未同步：读取预检作业 #${jobId} 失败（${reason}）`}
+    }
+    if (generation !== taskGeneration || taskId.value !== jobTaskId) {
+      return {ok: false, reason: '未同步：任务已切换或作业未绑定到当前导入向导'}
+    }
+    if (String(job.taskId) !== jobTaskId || job.jobType !== 'PRECHECK') {
+      return {ok: false, reason: `未同步：作业 #${jobId} 不是当前导入任务 #${jobTaskId} 的预检作业`}
+    }
+    // attachJob 内部已对运行中作业复用既有 beginWatchJob 登记 watcher；此处不再重复登记，
+    // 否则同一作业会连续建两次 watcher（旧柄被回收又新建）。
+    await attachJob('check', job, generation)
+    if (generation !== taskGeneration || taskId.value !== jobTaskId) {
+      return {ok: false, reason: '未同步：任务已切换或作业未绑定到当前导入向导'}
+    }
+    const stepSync = await refreshTaskSnapshot(generation, jobTaskId)
+    if (generation !== taskGeneration || taskId.value !== jobTaskId) {
+      return {ok: false, reason: '未同步：任务已切换或作业未绑定到当前导入向导'}
+    }
+    if (stepSync === 'unconfirmed' || stepIndex.value !== STEP_KEYS.indexOf('PRECHECK')) {
+      return {ok: false, reason: `预检作业 #${jobId} 已绑定，但页面步骤未能按任务详情进入预检查`}
+    }
+    return `已同步预检作业 #${jobId}（${job.status}）到导入向导，页面已进入预检查步骤`
+  })
+}
+
 onMounted(async () => {
   // 先声明纯页面身份：任务未读取成功前不得把 URL/上一页的任务当成当前任务。
   // 任务读取成功由 applyImportTaskState 再声明完整导入上下文（taskType+step+taskId）。
   workspace.enterPage({pageId: 'import', page: 'import', taskType: null, step: null, taskId: null})
+  registerImportHandlers()
   disposeIdentityChange = onTestIdentityChange((identity) => {
     currentIdentity.value = identity
     if (selectedReviewerId.value !== '' && selectedReviewerId.value === identity.userId) {
@@ -3203,6 +3256,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('focus', onWindowFocus)
   document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
+  unregisterPageHandler('import.syncJob')
   disposeIdentityChange?.()
   disposeIdentityChange = null
   // 卸载/结束：释放全部在途订阅（原 registry.disposeAll 语义；dispose 会经 onDisposed 摘柄，

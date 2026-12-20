@@ -362,8 +362,41 @@
     },
     "hitl": {
       "createTaskConsequence": {
-        "EXPORT": "Exporting does not start yet."
+        "EXPORT": "Exporting does not start yet.",
+        "IMPORT": "Importing does not start yet; after creation, select configuration items and upload files first."
       }
+    },
+    "importPrepare": {
+      "title": "Prepare configuration and start precheck",
+      "selectedDefs": "Selected configuration items",
+      "noDefs": "No configuration items selected yet",
+      "defsFromTaskRecord": "Configuration items follow the task record",
+      "loadingDefs": "Loading configuration items and files…",
+      "taskSwitched": "The task has changed; this card no longer accepts actions for the current task.",
+      "singleFileOnly": "\"{name}\" was not uploaded: only one file is allowed at a time for the current format.",
+      "missingUploads": "Uploaded files still missing: {codes}",
+      "allUploaded": "All configuration items have uploaded files",
+      "template": "Download template",
+      "downloading": "Downloading template…",
+      "downloadFailed": "Template download failed. Please retry.",
+      "modeExcel": "Excel (.xlsx)",
+      "modeZip": "Archive (.zip)",
+      "chooseExcelSingle": "Choose an Excel file",
+      "chooseExcelMultiple": "Choose Excel files (multiple allowed)",
+      "chooseZip": "Choose a ZIP archive",
+      "uploading": "Uploading and reconciling files…",
+      "reconciling": "Reconciling uploaded files…",
+      "uploadFailed": "\"{name}\" was not accepted. Fix it and upload again.",
+      "uploadUnknown": "The upload result for \"{name}\" is unknown. Check the file list before retrying.",
+      "unmatchedFiles": "These files matched no selected configuration item: {names}",
+      "reconcileUnknown": "Uploaded file results are unknown (file list could not be read). Refresh to verify.",
+      "loadFailed": "Failed to load the task configuration and file list. Please retry.",
+      "fileList": "Uploaded files",
+      "submit": "Start precheck",
+      "submitting": "Submitting…",
+      "submitFailed": "Submission did not complete. Please retry later.",
+      "cancel": "Cancel",
+      "submitBlockedMissing": "Some configuration items still lack uploaded files; precheck cannot start yet."
     },
     "gf": {
       "title": "Please fill in the following",

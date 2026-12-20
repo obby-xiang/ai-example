@@ -989,7 +989,13 @@ function delay(ms: number): Promise<void> {
 
 /** `restore_task` 的目标页（任务类型 → 向导页）：类型由服务端给定，不由调用方猜。 */
 function wizardPageOf(taskType: TaskType): { page: WorkspacePageId; label: string } | null {
-    return taskType === 'EXPORT' ? {page: 'export', label: '导出'} : null
+    if (taskType === 'EXPORT') {
+        return {page: 'export', label: '导出'}
+    }
+    if (taskType === 'IMPORT') {
+        return {page: 'import', label: '导入'}
+    }
+    return null
 }
 
 /**
@@ -1083,8 +1089,9 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
  * 导航是**唯一**同时需要"先查权威任务类型、后等页面就绪"的动作，故单独成体。
  *
  * 关键口径：AI 导航覆盖 `tasks` / `export` / `import` / `definitions` / `data` /
- * `settings_ai`；`import` 与设置页是**纯页面导航**（不绑定任务）。
- * 带 taskId 时以**服务端任务类型**为准：非 EXPORT 任务一律不导航并给出通用失败回执。
+ * `settings_ai`。`export` / `import` 携带 taskId 时按该任务恢复向导并绑定；
+ * 裸 `import`（无 taskId）与其它非向导页仍是**纯页面导航**（不绑定任务）。
+ * 带 taskId 时以**服务端任务类型**为准：目标页由类型决定（EXPORT→导出向导、IMPORT→导入向导）。
  * 类型走 {@link resolveAuthoritativeTaskType}（`ensureTaskType`：**缓存优先，未命中拉一次 GET**），
  * 查不到（任务不存在 / 读取失败）就 **fail-closed 不导航** —— 冷缓存下"按列表缓存兜底成 EXPORT"
  * 正是导入任务被误送进导出向导的根因。
@@ -1179,8 +1186,8 @@ export const WORKSPACE_ACTIONS: readonly WorkspaceAction[] = [
 /**
  * `navigate_to` 的意图解析（{@link runNavigateTo} 的唯一判定入口）。
  *
- * 带 taskId 且目标是向导页 ⇒ 恢复该任务的向导（`restore_task`，会绑定任务）；
- * 否则只是切页（`open_page`，不碰任务绑定）。
+ * 带 taskId 且目标是向导页（export / import）⇒ 恢复该任务的向导（`restore_task`，会绑定任务）；
+ * 否则只是切页（`open_page`，不碰任务绑定）。裸 `import`（无 taskId）仍是纯页面导航。
  */
 function resolveNavigateIntent(args: Record<string, unknown>): { page: WorkspacePageId; taskId: string | null } | null {
     const page = typeof args.page === 'string' ? args.page.toLowerCase() : ''
@@ -1193,7 +1200,8 @@ function resolveNavigateIntent(args: Record<string, unknown>): { page: Workspace
     if (hasTaskId && taskId === null) {
         return null
     }
-    return {page, taskId: page === 'export' ? taskId : null}
+    const bindsTask = page === 'export' || page === 'import'
+    return {page, taskId: bindsTask ? taskId : null}
 }
 
 /** 蓝本名 / ui_event 名 → 动作名（别名表）；选配置与推进步骤的模型动作已删除。 */

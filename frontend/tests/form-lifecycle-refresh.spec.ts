@@ -540,6 +540,40 @@ describe('GF 选择卡提交后的只读同步', () => {
         && (part.name.startsWith('host-def-select') || part.toolCallId.startsWith('host-def-select-')))).toBe(false)
   })
 
+  it('IMPORT 选择卡提交：独立同步分支只读刷新导入任务选择，不碰导出分支/不调用二次保存', async () => {
+    const store = useAiStore()
+    useWorkspaceStore().enterPage({
+      pageId: 'import',
+      page: 'import',
+      taskType: 'IMPORT',
+      step: 'UPLOAD',
+      taskId: '7',
+      selectedDefs: ['A'],
+      selectionInitialized: true
+    })
+    tasksApiMock.getTask.mockResolvedValue({
+      id: 7,
+      type: 'IMPORT',
+      status: 'ACTIVE',
+      currentStep: 'UPLOAD',
+      items: [{defCode: 'B'}]
+    })
+    armSelectionForm(store)
+
+    await store.submitGenerativeForm({defCodes: ['B']})
+    await flushPromises()
+
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+    expect(submittedDefCodes(api.frontendToolResult.mock.calls[0]?.[0])).toEqual(['B'])
+    expect(tasksApiMock.selectDefs).not.toHaveBeenCalled()
+    expect(tasksApiMock.getTask).toHaveBeenCalledWith('7')
+    expect(useWorkspaceStore().selectedDefs).toEqual(['B'])
+    expect(useWorkspaceStore().selectionInitialized).toBe(true)
+    expect(useWorkspaceStore().taskType).toBe('IMPORT')
+    expect(useWorkspaceStore().step).toBe('UPLOAD')
+    expect(store.activeForm?.status).toBe('submitted')
+  })
+
   it('保存已成功但权威刷新失败：不误报保存失败、不重复写库', async () => {
     const store = useAiStore()
     bindExportTask('7', ['A'])

@@ -55,7 +55,7 @@ function num(args: ToolArgs, key: string): string {
 }
 
 function taskTypeLabel(args: ToolArgs): string {
-  return taskTypeText(str(args, 'type'))
+  return taskTypeText(str(args, 'type') || str(args, 'taskType'))
 }
 
 function summaryArgsOf(part: ToolPart): ToolArgs {
