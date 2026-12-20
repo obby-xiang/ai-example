@@ -243,7 +243,7 @@ public class TaskService {
             throw continuationInvalid(continuationTaskId,
                     task.getStatus() != Task.TaskStatus.ACTIVE
                             ? "is " + task.getStatus()
-                            : "is not an ACTIVE EXPORT task");
+                            : "is not an ACTIVE " + type + " task");
         }
     }
 
@@ -574,12 +574,11 @@ public class TaskService {
     }
 
     /**
-     * 显式续接的请求/执行共用资格：任务存在、ACTIVE、同类型 EXPORT。
+     * 显式续接的请求/执行共用资格：任务存在、ACTIVE、请求类型与目标任务类型一致（EXPORT 与 IMPORT 均适用）。
      */
     public static boolean isContinuationEligible(Task task, Task.TaskType type) {
         return task != null && task.getStatus() == Task.TaskStatus.ACTIVE
-                && task.getType() == Task.TaskType.EXPORT
-                && type == Task.TaskType.EXPORT;
+                && type != null && task.getType() == type;
     }
 
     /**
@@ -817,6 +816,20 @@ public class TaskService {
         Task task = taskRepository.findById(taskId)
                 .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
         task.setCurrentStep(TaskSteps.EXPORT);
+        taskRepository.save(task);
+    }
+
+    /**
+     * 真实导入预检作业创建后的 PRECHECK 步写入口（仅供 {@code JobService#createAndStartPrecheck} 调用）。
+     *
+     * <p>与导出 {@link #writeExportStepAfterJobLaunch} 同一口径：调用方已在任务行锁内完成 UPLOAD
+     * 事实复核与作业创建，本方法只把任务权威步骤收口到 {@code PRECHECK}，与作业创建处于同一事务。
+     */
+    @Transactional
+    public void writeImportPrecheckStepAfterJobLaunch(Long taskId) {
+        Task task = taskRepository.findById(taskId)
+                .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
+        task.setCurrentStep(TaskSteps.PRECHECK);
         taskRepository.save(task);
     }
 

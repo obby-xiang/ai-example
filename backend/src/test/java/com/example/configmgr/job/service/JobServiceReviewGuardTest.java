@@ -124,10 +124,10 @@ class JobServiceReviewGuardTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REVIEW_LOCKED"));
 
-        MockMultipartFile upload = new MockMultipartFile("file", DEF + ".xlsx",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "x".getBytes());
-        mockMvc.perform(authed(multipart("/api/tasks/{id}/files/upload", taskId)
-                                .file(upload).param("defCodes", DEF), 101))
+        String uploadFileId = uploadGeneral("x", DEF + ".xlsx", 101);
+        mockMvc.perform(authed(post("/api/tasks/{id}/files/upload", taskId), 101)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(uploadPayload(List.of(uploadFileId))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REVIEW_LOCKED"));
         mockMvc.perform(authed(put("/api/tasks/{id}/files/{defCode}", taskId, DEF), 101)
@@ -220,10 +220,10 @@ class JobServiceReviewGuardTest {
     void uploadOnlyEndpointsNeverFallBackToOrWriteExport() throws Exception {
         ensureDefinition();
         long taskId = taskService.create(Task.TaskType.IMPORT, "guard-upload-only").getId();
-        MockMultipartFile first = new MockMultipartFile("file", DEF + ".xlsx",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "v1".getBytes());
-        mockMvc.perform(authed(multipart("/api/tasks/{id}/files/upload", taskId)
-                                .file(first).param("defCodes", DEF), 101))
+        String firstFileId = uploadGeneral("v1", DEF + ".xlsx", 101);
+        mockMvc.perform(authed(post("/api/tasks/{id}/files/upload", taskId), 101)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(uploadPayload(List.of(firstFileId))))
                 .andExpect(status().isOk());
 
         mockMvc.perform(authed(get("/api/tasks/{id}/files/{defCode}/upload", taskId, DEF), 101))
@@ -375,6 +375,21 @@ class JobServiceReviewGuardTest {
 
     private static MockHttpServletRequestBuilder authed(MockHttpServletRequestBuilder builder, long userId) {
         return builder.header("X-Tenant-Id", "1").header("X-User-Id", String.valueOf(userId));
+    }
+
+    private String uploadGeneral(String content, String filename, long userId) throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", filename,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                content.getBytes(StandardCharsets.UTF_8));
+        String body = mockMvc.perform(authed(multipart("/api/files").file(file), userId))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return AiJsonUtils.OBJECT_MAPPER.readTree(body).path("data").asText();
+    }
+
+    private static String uploadPayload(List<String> fileIds) throws Exception {
+        return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(
+                new com.example.configmgr.task.controller.FileController.UploadRequest("EXCEL", fileIds, List.of(DEF)));
     }
 
     private record JobBinding(long precheckId, long importId) {

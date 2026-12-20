@@ -1,7 +1,10 @@
 package com.example.configmgr.file;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
+import com.example.configmgr.task.controller.FileController;
+import org.springframework.http.MediaType;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
@@ -29,6 +32,7 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -50,9 +54,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:file-download-identity;DB_CLOSE_DELAY=-1",
-        // CI 无 Redis（backend job 不依赖 Redis 服务）；本机若恰有 Redis，这里的 KB 缓存/可用性探测会
-        // 去读写它。钉到不可达端口 ⇒ 行为与 CI 一致，也不会污染开发机的 Redis 键。
-        "spring.data.redis.port=1",
         "app.job.demo-batch-delay-ms=0"
 })
 class FileDownloadByteIdentityTest {
@@ -199,11 +200,20 @@ class FileDownloadByteIdentityTest {
 
     private void upload(long taskId, String defCode, String filename, byte[] content) throws Exception {
         MockMultipartFile file = new MockMultipartFile("file", filename, XLSX, content);
-        this.mockMvc.perform(multipart("/api/tasks/{taskId}/files/upload", taskId)
+        String generalBody = this.mockMvc.perform(multipart("/api/files")
                         .file(file)
-                        .param("defCodes", defCode)
                         .header("X-Tenant-Id", "1")
                         .header("X-User-Id", "101"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String fileId = AiJsonUtils.OBJECT_MAPPER.readTree(generalBody).path("data").asText();
+        String payload = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(
+                new FileController.UploadRequest("EXCEL", java.util.List.of(fileId), java.util.List.of(defCode)));
+        this.mockMvc.perform(post("/api/tasks/{taskId}/files/upload", taskId)
+                        .header("X-Tenant-Id", "1")
+                        .header("X-User-Id", "101")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
                 .andExpect(status().isOk());
     }
 

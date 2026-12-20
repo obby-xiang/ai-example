@@ -21,7 +21,14 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import org.junit.jupiter.api.BeforeEach;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -38,7 +45,10 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -79,6 +89,10 @@ class FileControllerStorageLifecycleTest {
     private FileStorageService fileStorage;
     @MockitoSpyBean
     private TaskFileRepository taskFileRepository;
+    @MockitoBean
+    private FileUploadMetadataStore metadataStore;
+    @Autowired
+    private FileUploadService fileUploadService;
     @Autowired
     private PlatformTransactionManager transactionManager;
     @Autowired
@@ -98,6 +112,23 @@ class FileControllerStorageLifecycleTest {
                 Files.deleteIfExists(path);
             }
         }
+    }
+
+    private final java.util.Map<String, FileUploadMetadataStore.FileUploadMetadata> uploads =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    @BeforeEach
+    void stubUploadMetadata() {
+        when(this.metadataStore.find(anyLong(), anyLong(), anyString()))
+                .thenAnswer(invocation -> java.util.Optional.ofNullable(this.uploads.get(invocation.getArgument(2))));
+        doAnswer(invocation -> {
+            FileUploadMetadataStore.FileUploadMetadata metadata = invocation.getArgument(0);
+            this.uploads.put(metadata.fileId(), metadata);
+            return null;
+        }).when(this.metadataStore).save(any());
+        when(this.metadataStore.consume(any(), anyLong(), anyString(), anyString(), anyString()))
+                .thenAnswer(invocation -> new FileUploadMetadataStore.ConsumeResult(
+                        FileUploadMetadataStore.ConsumeResult.Outcome.CONSUMED, invocation.getArgument(0)));
     }
 
     // ── ① 重复上传：旧物理文件在提交后回收 ──────────────────────────────
@@ -130,10 +161,12 @@ class FileControllerStorageLifecycleTest {
 
         rolledBack(() -> upload(taskId, "v2"));
 
-        assertThat(storedFiles()).as("afterCompletion(STATUS_ROLLED_BACK) 回收本次新写入的文件")
-                .isEqualTo(before);
         assertThat(Files.readString(committed)).as("旧文件不得被回滚清理误删").isEqualTo("v1");
         assertThat(storagePath(taskId, "UPLOAD")).isEqualTo(committed);
+        assertThat(storedFiles()).as("上传字节在回滚后保留供重试，不机械删除 fileId")
+                .hasSize(before.size() + 1)
+                .containsAll(before);
+        verify(this.metadataStore).release(any(), eq(taskId), anyString());
     }
 
     // ── ②b 任务删除：按相对键回收物理文件（TaskService 的删除出口）────────
@@ -186,7 +219,8 @@ class FileControllerStorageLifecycleTest {
             this.taskFileRepository.save(tf);
 
             this.mockMvc
-                .perform(get("/api/tasks/{taskId}/files/{defCode}", taskId, DEF_CODE))
+                .perform(get("/api/tasks/{taskId}/files/{defCode}", taskId, DEF_CODE)
+                        .header("X-Tenant-Id", "1").header("X-User-Id", "101"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("ILLEGAL_ARGUMENT"));
         }
@@ -233,6 +267,7 @@ class FileControllerStorageLifecycleTest {
 
         this.mockMvc
             .perform(put("/api/tasks/{taskId}/files/{defCode}", taskId, DEF_CODE)
+                .header("X-Tenant-Id", "1").header("X-User-Id", "101")
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .content("v2".getBytes()))
             .andExpect(status().isConflict())
@@ -274,7 +309,11 @@ class FileControllerStorageLifecycleTest {
         MockMultipartFile file = new MockMultipartFile("file", DEF_CODE + ".xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 content.getBytes());
-        this.fileController.upload(taskId, file, List.of(DEF_CODE));
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 1L)) {
+            String fileId = this.fileUploadService.uploadGeneral(file);
+            this.fileController.upload(taskId, new FileController.UploadRequest("EXCEL", List.of(fileId),
+                    List.of(DEF_CODE)));
+        }
     }
 
     private Path storagePath(long taskId, String fileType) {

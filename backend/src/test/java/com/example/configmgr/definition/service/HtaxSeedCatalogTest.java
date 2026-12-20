@@ -194,7 +194,7 @@ class HtaxSeedCatalogTest {
 
     @Test
     void removedCurrencyDictionaryIsDroppedAndRawArgumentsStillFailPreflight() {
-        String arguments = "{\"type\":\"EXPORT\",\"title\":\"导出货币字典\",\"defCodes\":[\"CURRENCY\"],"
+        String arguments = "{\"taskType\":\"EXPORT\",\"title\":\"导出货币字典\",\"defCodes\":[\"CURRENCY\"],"
                 + "\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}";
         long tasksBefore = this.taskRepository.count();
 
@@ -208,6 +208,13 @@ class HtaxSeedCatalogTest {
         assertThat(resolution.resolutionAudits())
                 .anySatisfy(audit -> assertThat(audit.reason()).isEqualTo("DROPPED_NOT_FOUND"));
         assertThat(report.pass()).isFalse();
+        assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+                .containsExactly("CREATE_TYPE", "CREATE_DEF_CODES");
+        assertThat(report.checks().getFirst().pass())
+                .as("类型检查应通过，失败不是 CREATE_TYPE 短路").isTrue();
+        assertThat(report.checks().getLast().pass())
+                .as("失败应发生在已移除配置项的定义/选择校验").isFalse();
+        assertThat(report.checks().getLast().detail()).contains("CURRENCY");
         assertThat(this.taskRepository.count()).isEqualTo(tasksBefore);
     }
 

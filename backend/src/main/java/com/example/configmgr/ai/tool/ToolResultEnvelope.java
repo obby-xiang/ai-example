@@ -157,10 +157,20 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
 
     public static ToolResultEnvelope of(ToolOutcome outcome, String code, String message, String argumentsJson,
                                         Long createdTaskId, Long createdJobId) {
+        return of(outcome, code, message, argumentsJson, createdTaskId, createdJobId, null);
+    }
+
+    /**
+     * 统一工厂（带创建受理状态快照）：{@code jobAcceptanceStatus} 只表达创建受理时点的事实
+     * （例如 {@code start_precheck} 创建成功时的 {@code PENDING}），不得读取异步后的当前作业状态。
+     */
+    public static ToolResultEnvelope of(ToolOutcome outcome, String code, String message, String argumentsJson,
+                                        Long createdTaskId, Long createdJobId, String jobAcceptanceStatus) {
         ToolOutcome effective = ObjectUtils.getIfNull(outcome, ToolOutcome.UNKNOWN);
         String text = StringUtils.defaultString(message);
         TargetRead target = readTarget(argumentsJson);
-        Map<String, Object> effectiveTarget = withCreatedIds(target.value(), createdTaskId, createdJobId);
+        Map<String, Object> effectiveTarget = withCreatedIds(target.value(), createdTaskId, createdJobId,
+                jobAcceptanceStatus);
         ToolResultEnvelope.TargetStatus effectiveStatus = MapUtils.isNotEmpty(effectiveTarget)
                 ? ToolResultEnvelope.TargetStatus.PRESENT : target.status();
         return new ToolResultEnvelope(effective.isOk(), code, effective.wire(), effective.isRetryable(code),
@@ -168,25 +178,46 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
     }
 
     /**
+     * {@code start_precheck} 创建受理成功时的固定状态快照；不读取异步执行后的当前作业状态。
+     */
+    public static String acceptedJobStatus(String toolName, ToolOutcome outcome, Long createdJobId) {
+        if (!AiToolNames.START_PRECHECK.equals(toolName) || outcome != ToolOutcome.OK
+                || createdJobId == null || createdJobId <= 0L) {
+            return null;
+        }
+        return "PENDING";
+    }
+
+    /**
      * 从参数 JSON 提取目标资源；读取不到目标时返回不可变空 Map。
      */
     public static Map<String, Object> targetOf(String argumentsJson) {
-        return targetOf(argumentsJson, null, null);
+        return targetOf(argumentsJson, null, null, null);
     }
 
     public static Map<String, Object> targetOf(String argumentsJson, Long createdJobId) {
-        return targetOf(argumentsJson, null, createdJobId);
+        return targetOf(argumentsJson, null, createdJobId, null);
     }
 
     /**
      * 从参数目标与执行事实组成投影；缺失或非法任务号/作业号保持缺失。
      */
     public static Map<String, Object> targetOf(String argumentsJson, Long createdTaskId, Long createdJobId) {
-        return withCreatedIds(readTarget(argumentsJson).value(), createdTaskId, createdJobId);
+        return targetOf(argumentsJson, createdTaskId, createdJobId, null);
     }
 
-    private static Map<String, Object> withCreatedIds(Map<String, Object> target, Long createdTaskId, Long createdJobId) {
-        if ((createdTaskId == null || createdTaskId <= 0L) && (createdJobId == null || createdJobId <= 0L)) {
+    /**
+     * 带创建受理状态快照的目标投影（同槽/同信封三面共用：模型信封、SSE 帧、历史投影）。
+     */
+    public static Map<String, Object> targetOf(String argumentsJson, Long createdTaskId, Long createdJobId,
+                                               String jobAcceptanceStatus) {
+        return withCreatedIds(readTarget(argumentsJson).value(), createdTaskId, createdJobId, jobAcceptanceStatus);
+    }
+
+    private static Map<String, Object> withCreatedIds(Map<String, Object> target, Long createdTaskId,
+                                                      Long createdJobId, String jobAcceptanceStatus) {
+        if ((createdTaskId == null || createdTaskId <= 0L) && (createdJobId == null || createdJobId <= 0L)
+                && StringUtils.isBlank(jobAcceptanceStatus)) {
             return target;
         }
         Map<String, Object> copy = new LinkedHashMap<>(MapUtils.emptyIfNull(target));
@@ -195,6 +226,9 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         }
         if (createdJobId != null && createdJobId > 0L) {
             copy.put("jobId", String.valueOf(createdJobId));
+        }
+        if (StringUtils.isNotBlank(jobAcceptanceStatus)) {
+            copy.put("status", jobAcceptanceStatus);
         }
         return Collections.unmodifiableMap(copy);
     }

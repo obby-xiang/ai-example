@@ -254,11 +254,13 @@ public class RunContextRefresher {
         clearCreateTaskCandidates(base);
         bindCreateTaskCandidates(runId, base, taskId);
         applyCreateTaskDefCodes(base, settled, task);
-        bindCreateTaskConditions(base, settled);
-        try {
-            persistExportFilterDraft(runId, settled, task);
-        } catch (RuntimeException ex) {
-            throw markExportFilterDraftWriteFailure(runId, base, ex);
+        if (task.getType() != Task.TaskType.IMPORT) {
+            bindCreateTaskConditions(base, settled);
+            try {
+                persistExportFilterDraft(runId, settled, task);
+            } catch (RuntimeException ex) {
+                throw markExportFilterDraftWriteFailure(runId, base, ex);
+            }
         }
         persistCreateTaskDraft(runId, task, settled);
         if (isOpenWizard(settled.getArguments()) && (StringUtils.isBlank(base.getPage()))) {

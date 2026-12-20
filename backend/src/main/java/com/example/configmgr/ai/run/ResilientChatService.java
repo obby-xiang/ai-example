@@ -3021,7 +3021,10 @@ public class ResilientChatService {
         ToolOutcome outcome = source.effectiveOutcome();
         if (outcome != ToolOutcome.UNKNOWN) {
             return new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
-                    ToolResultEnvelope.of(outcome, source.effectiveCode(), resultText, source.getArguments()).toJson());
+                    ToolResultEnvelope.of(outcome, source.effectiveCode(), resultText, source.getArguments(),
+                            source.getCreatedTaskId(), source.getCreatedJobId(),
+                            ToolResultEnvelope.acceptedJobStatus(item.getName(), outcome,
+                                    source.getCreatedJobId())).toJson());
         }
         return new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
                 cancelledRoundToolResult(source, resultText).toJson());

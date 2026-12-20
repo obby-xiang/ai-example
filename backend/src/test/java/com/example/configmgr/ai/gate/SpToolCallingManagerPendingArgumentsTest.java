@@ -99,8 +99,10 @@ class SpToolCallingManagerPendingArgumentsTest {
 
     @Test
     void argumentsAreByteIdenticalAcrossUserTexts() {
-        String original = "{\"type\":\"EXPORT\",\"defCodes\":[],\"openWizard\":false,\"conditions\":{}}";
+        String original = "{\"taskType\":\"EXPORT\",\"defCodes\":[],\"openWizard\":false,\"conditions\":{}}";
         String empty = bind(original, "").getArguments();
+        assertThat(read(empty).has("taskType")).isTrue();
+        assertThat(read(empty).has("type")).isFalse();
         assertThat(bind(original, "只创建").getArguments()).isEqualTo(empty);
         assertThat(bind(original, "仅创建").getArguments()).isEqualTo(empty);
         assertThat(bind(original, "不要创建").getArguments()).isEqualTo(empty);
@@ -114,7 +116,8 @@ class SpToolCallingManagerPendingArgumentsTest {
         PendingToolCall pending = bind("{\"defCodes\":[\"货币字典\"],\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}",
                 "导出cny货币字典");
 
-        assertThat(read(pending.getArguments()).path("type").asText()).isEqualTo("EXPORT");
+        assertThat(read(pending.getArguments()).path("taskType").asText()).isEqualTo("EXPORT");
+        assertThat(read(pending.getArguments()).has("type")).isFalse();
         assertThat(read(pending.getArguments()).path("defCodes").get(0).asText()).isEqualTo("CURRENCY");
         assertThat(read(pending.getArguments()).path("conditions").path("fields").get(0).path("fieldCode").asText())
                 .isEqualTo("code");
@@ -123,16 +126,17 @@ class SpToolCallingManagerPendingArgumentsTest {
     }
 
     @Test
-    void modelSuppliedImportTypeIsOverwrittenToExport() {
-        PendingToolCall pending = bind("{\"type\":\"IMPORT\",\"defCodes\":[]}", "导入货币字典");
+    void explicitImportTaskTypeIsPreservedForImportCreation() {
+        PendingToolCall pending = bind("{\"taskType\":\"IMPORT\",\"defCodes\":[]}", "导入货币字典");
 
-        assertThat(read(pending.getArguments()).path("type").asText()).isEqualTo("EXPORT");
+        assertThat(read(pending.getArguments()).path("taskType").asText()).isEqualTo("IMPORT");
+        assertThat(read(pending.getArguments()).has("type")).isFalse();
     }
 
     @Test
     void explicitEmptyDefCodesStayForPostCreateCollection() {
         installResolver(List::of);
-        PendingToolCall pending = bind("{\"type\":\"EXPORT\",\"defCodes\":[],\"conditions\":{}}", "普通问答");
+        PendingToolCall pending = bind("{\"taskType\":\"EXPORT\",\"defCodes\":[],\"conditions\":{}}", "普通问答");
         assertThat(read(pending.getArguments()).path("defCodes").isArray()).isTrue();
         assertThat(read(pending.getArguments()).path("defCodes").isEmpty()).isTrue();
         assertThat(pending.getCode()).isNull();
@@ -140,19 +144,19 @@ class SpToolCallingManagerPendingArgumentsTest {
 
     @Test
     void knownDefCodesPassPreflight() {
-        PendingToolCall pending = bind("{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}", "普通问答");
+        PendingToolCall pending = bind("{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}", "普通问答");
         assertThat(this.preflight.inspect("create_task", pending.getArguments(), AiContext.empty()).pass()).isTrue();
     }
 
     @Test
     void unknownDefCodesFailPreflight() {
-        PendingToolCall pending = bind("{\"type\":\"EXPORT\",\"defCodes\":[\"NOT_REAL\"],\"conditions\":{}}", "普通问答");
+        PendingToolCall pending = bind("{\"taskType\":\"EXPORT\",\"defCodes\":[\"NOT_REAL\"],\"conditions\":{}}", "普通问答");
         assertThat(this.preflight.inspect("create_task", pending.getArguments(), AiContext.empty()).pass()).isFalse();
     }
 
     @Test
     void exportWithoutConditionsIsRejectedEvenWhenTextCouldSupplyThem() {
-        PendingToolCall pending = bind("{\"type\":\"EXPORT\",\"defCodes\":[]}", "导出CNY货币字典");
+        PendingToolCall pending = bind("{\"taskType\":\"EXPORT\",\"defCodes\":[]}", "导出CNY货币字典");
         assertThat(this.preflight.inspect("create_task", pending.getArguments(), AiContext.empty()).pass()).isFalse();
     }
 
@@ -164,7 +168,7 @@ class SpToolCallingManagerPendingArgumentsTest {
             preflightArguments.set(invocation.getArgument(1));
             return failingReport();
         });
-        execute("{\"type\":\"EXPORT\",\"defCodes\":[\"货币字典\"],\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}");
+        execute("{\"taskType\":\"EXPORT\",\"defCodes\":[\"货币字典\"],\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}");
 
         JsonNode canonical = read(preflightArguments.get());
         assertThat(canonical.path("defCodes").get(0).asText()).isEqualTo("CURRENCY");
@@ -183,7 +187,7 @@ class SpToolCallingManagerPendingArgumentsTest {
             return failingReport();
         });
 
-        execute("{\"type\":\"EXPORT\",\"defCodes\":[\"未知字典\"],\"conditions\":{}}");
+        execute("{\"taskType\":\"EXPORT\",\"defCodes\":[\"未知字典\"],\"conditions\":{}}");
 
         JsonNode canonical = read(preflightArguments.get());
         assertThat(canonical.path("defCodes")).isEmpty();
@@ -199,7 +203,7 @@ class SpToolCallingManagerPendingArgumentsTest {
         installResolver(() -> List.of(currencySlot()));
         when(this.preflightProbe.inspect(eq("create_task"), anyString(), any(AiContext.class)))
                 .thenReturn(failingReport());
-        String original = "{\"type\":\"EXPORT\",\"defCodes\":[\"未知字典\"],\"conditions\":{}}";
+        String original = "{\"taskType\":\"EXPORT\",\"defCodes\":[\"未知字典\"],\"conditions\":{}}";
 
         executeCalls(
                 new AssistantMessage.ToolCall("call-create", "function", "create_task", original),
@@ -224,7 +228,7 @@ class SpToolCallingManagerPendingArgumentsTest {
     @Test
     void resolutionFailureIsBlockedWithoutCompensationForm() throws Exception {
         CreateTaskReferenceResolver resolver = mock(CreateTaskReferenceResolver.class);
-        String original = "{\"type\":\"EXPORT\",\"defCodes\":[\"未知字典\"],\"conditions\":{}}";
+        String original = "{\"taskType\":\"EXPORT\",\"defCodes\":[\"未知字典\"],\"conditions\":{}}";
         CreateTaskReferenceResolver.Resolution failed = new CreateTaskReferenceResolver.Resolution(
                 CreateTaskReferenceResolver.Status.FAILED, original,
                 CreateTaskReferenceResolver.FAILED_CODE);
@@ -253,7 +257,7 @@ class SpToolCallingManagerPendingArgumentsTest {
         installResolver(() -> {
             throw new IllegalStateException("catalog unavailable");
         });
-        String original = "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}";
+        String original = "{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}";
         execute(original);
 
         verifyNoInteractions(this.preflightProbe);
@@ -269,7 +273,7 @@ class SpToolCallingManagerPendingArgumentsTest {
     void missingResolverFailsClosedBeforePreflightOrHitl() {
         when(this.preflightProbe.inspect(eq("create_task"), anyString(), any(AiContext.class)))
                 .thenReturn(failingReport());
-        String original = "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}";
+        String original = "{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}";
         execute(original);
 
         verify(this.preflightProbe, never()).inspect(anyString(), anyString(), any(AiContext.class));
@@ -284,13 +288,13 @@ class SpToolCallingManagerPendingArgumentsTest {
     @Test
     void missingDefCodesFailClosedBeforePreflightOrHitl() {
         installResolver(List::of);
-        assertDefCodesOmissionBlocked("{\"type\":\"EXPORT\",\"conditions\":{}}");
+        assertDefCodesOmissionBlocked("{\"taskType\":\"EXPORT\",\"conditions\":{}}");
     }
 
     @Test
     void nullDefCodesFailClosedBeforePreflightOrHitl() {
         installResolver(List::of);
-        assertDefCodesOmissionBlocked("{\"type\":\"EXPORT\",\"defCodes\":null,\"conditions\":{}}");
+        assertDefCodesOmissionBlocked("{\"taskType\":\"EXPORT\",\"defCodes\":null,\"conditions\":{}}");
     }
 
     @Test
@@ -298,7 +302,7 @@ class SpToolCallingManagerPendingArgumentsTest {
         installResolver(List::of);
         when(this.preflightProbe.inspect(eq("create_task"), anyString(), any(AiContext.class)))
                 .thenReturn(failingReport());
-        String original = "{\"type\":\"EXPORT\",\"defCodes\":[],\"conditions\":{}}";
+        String original = "{\"taskType\":\"EXPORT\",\"defCodes\":[],\"conditions\":{}}";
         execute(original);
 
         ArgumentCaptor<String> arguments = ArgumentCaptor.forClass(String.class);
@@ -311,44 +315,50 @@ class SpToolCallingManagerPendingArgumentsTest {
 
     @Test
     void exportNonEmptyConditionsPassUnchanged() {
-        String original = "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}";
+        String original = "{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}";
         PendingToolCall pending = bind(original, "普通问答");
         assertThat(pending.getArguments()).isEqualTo(original);
+        assertThat(read(pending.getArguments()).has("type")).isFalse();
         assertThat(this.preflight.inspect("create_task", pending.getArguments(), AiContext.empty()).pass()).isTrue();
     }
 
     @Test
-    void importTypeIsNeverCreatedAsImport() {
+    void explicitImportTaskTypeIsCreatedAsImport() {
         installResolver(List::of);
-        PendingToolCall pending = bind("{\"type\":\"IMPORT\",\"defCodes\":[],\"conditions\":{}}", "普通问答");
+        PendingToolCall pending = bind("{\"taskType\":\"IMPORT\",\"defCodes\":[],\"conditions\":{}}", "普通问答");
 
-        assertThat(read(pending.getArguments()).path("type").asText()).isEqualTo("EXPORT");
+        assertThat(read(pending.getArguments()).path("taskType").asText()).isEqualTo("IMPORT");
+        assertThat(read(pending.getArguments()).has("type")).isFalse();
         assertThat(this.preflight.inspect("create_task", pending.getArguments(), AiContext.empty()).pass()).isTrue();
     }
 
     @Test
     void openWizardDefaultsToTrue() {
-        PendingToolCall pending = bind("{\"type\":\"EXPORT\",\"defCodes\":[],\"conditions\":{}}", "普通问答");
+        PendingToolCall pending = bind("{\"taskType\":\"EXPORT\",\"defCodes\":[],\"conditions\":{}}", "普通问答");
         assertThat(RunContextRefresher.isOpenWizard(pending.getArguments())).isTrue();
     }
 
     @Test
     void openWizardTrueStaysTrue() {
-        PendingToolCall pending = bind("{\"type\":\"EXPORT\",\"defCodes\":[],\"openWizard\":true,\"conditions\":{}}", "普通问答");
+        PendingToolCall pending = bind("{\"taskType\":\"EXPORT\",\"defCodes\":[],\"openWizard\":true,\"conditions\":{}}", "普通问答");
+        assertThat(read(pending.getArguments()).has("type")).isFalse();
         assertThat(RunContextRefresher.isOpenWizard(pending.getArguments())).isTrue();
     }
 
     @Test
     void openWizardFalseStaysFalse() {
-        String original = "{\"type\":\"EXPORT\",\"defCodes\":[],\"openWizard\":false,\"conditions\":{}}";
+        String original = "{\"taskType\":\"EXPORT\",\"defCodes\":[],\"openWizard\":false,\"conditions\":{}}";
         PendingToolCall pending = bind(original, "普通问答");
         assertThat(pending.getArguments()).isEqualTo(original);
+        assertThat(read(pending.getArguments()).path("taskType").asText()).isEqualTo("EXPORT");
+        assertThat(read(pending.getArguments()).has("type")).isFalse();
         assertThat(RunContextRefresher.isOpenWizard(pending.getArguments())).isFalse();
     }
 
     @Test
     void openWizardNonBooleanStaysFalse() {
-        PendingToolCall pending = bind("{\"type\":\"EXPORT\",\"defCodes\":[],\"openWizard\":\"yes\",\"conditions\":{}}", "普通问答");
+        PendingToolCall pending = bind("{\"taskType\":\"EXPORT\",\"defCodes\":[],\"openWizard\":\"yes\",\"conditions\":{}}", "普通问答");
+        assertThat(read(pending.getArguments()).has("type")).isFalse();
         assertThat(RunContextRefresher.isOpenWizard(pending.getArguments())).isFalse();
     }
 

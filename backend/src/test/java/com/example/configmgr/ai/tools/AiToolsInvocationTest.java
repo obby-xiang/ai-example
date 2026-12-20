@@ -171,7 +171,7 @@ class AiToolsInvocationTest {
 
     @Test
     void createTaskFromAiPersistsTaskAndReportsNextAction() {
-        String text = aiTools.createTask(null, null, null, null, null, null, ctx("s5a-create-1"));
+        String text = aiTools.createTask(null, null, null, null, null, null, null, ctx("s5a-create-1"));
 
         assertThat(text).contains("已创建导出任务").contains("SELECT_DEFS").contains("navigate_to");
         long taskId = firstId(text);
@@ -185,7 +185,7 @@ class AiToolsInvocationTest {
     @Test
     void createTaskWithBoundTaskButNoContinuationCreatesNewTask() {
         Task existing = taskService.create(Task.TaskType.EXPORT, "导出任务");
-        long createdId = firstId(aiTools.createTask("导出任务", null, null, null, null, null,
+        long createdId = firstId(aiTools.createTask("导出任务", null, null, null, null, null, null,
                 ctx("run-new-with-bound", existing.getId())));
 
         assertThat(createdId).isNotEqualTo(existing.getId());
@@ -196,7 +196,7 @@ class AiToolsInvocationTest {
         Task bound = taskService.create(Task.TaskType.EXPORT, "导出任务");
         Task other = taskService.create(Task.TaskType.EXPORT, "另一个导出任务");
 
-        assertThatThrownBy(() -> aiTools.createTask("导出任务", null, null, null, other.getId(), null,
+        assertThatThrownBy(() -> aiTools.createTask("导出任务", null, null, null, other.getId(), null, null,
                 ctx("run-continuation-mismatch", bound.getId())))
                 .isInstanceOf(ConflictException.class)
                 .hasMessageContaining("not the task bound");
@@ -219,19 +219,19 @@ class AiToolsInvocationTest {
 
     @Test
     void createTaskHostIdempotencyAndSingleTurnLimit() {
-        String first = aiTools.createTask("同轮幂等任务", null, null, null, null, null, ctx("run-idem-1"));
+        String first = aiTools.createTask("同轮幂等任务", null, null, null, null, null, null, ctx("run-idem-1"));
         long firstId = firstId(first);
 
-        String repeated = aiTools.createTask("同轮幂等任务", null, null, null, null, null, ctx("run-idem-1"));
+        String repeated = aiTools.createTask("同轮幂等任务", null, null, null, null, null, null, ctx("run-idem-1"));
         assertThat(firstId(repeated)).as("同轮同键复用，绝不二次创建").isEqualTo(firstId);
         assertThat(repeated).contains("复用");
 
-        assertThatThrownBy(() -> aiTools.createTask("同轮另一个标题", null, null, null, null, null, ctx("run-idem-1")))
+        assertThatThrownBy(() -> aiTools.createTask("同轮另一个标题", null, null, null, null, null, null, ctx("run-idem-1")))
             .as("同轮不同键 = 明确冲突，不是静默丢弃")
             .isInstanceOf(ConflictException.class)
             .hasMessageContaining("already created in this turn");
 
-        String nextTurn = aiTools.createTask("同轮幂等任务", null, null, null, null, null, ctx("run-idem-2"));
+        String nextTurn = aiTools.createTask("同轮幂等任务", null, null, null, null, null, null, ctx("run-idem-2"));
         assertThat(firstId(nextTurn)).as("新一轮可再创建（幂等按轮作用域）").isNotEqualTo(firstId);
     }
 
@@ -253,7 +253,7 @@ class AiToolsInvocationTest {
         assertThat(AiToolNames.ALL)
                 .doesNotContain("start_precheck", "start_import", "start_publish",
                         "select_definitions", "confirm_step");
-        String text = aiTools.createTask("不应创建的导入任务", new String[0], null, null, null, null,
+        String text = aiTools.createTask("不应创建的导入任务", new String[0], null, null, null, null, null,
                 ctx("s-neg-import"));
         Task task = taskRepository.findById(firstId(text)).orElseThrow();
         assertThat(task.getType()).isEqualTo(Task.TaskType.EXPORT);

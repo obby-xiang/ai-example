@@ -68,7 +68,7 @@ class ToolPreflightServiceTest {
 		task.setTitle("导出任务");
 		task.setCurrentStep("SELECT_DEFS");
 		when(this.jobService.findTask(5L)).thenReturn(Optional.of(task));
-		String args = "{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[\"CURRENCY\"]}";
+		String args = "{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[\"CURRENCY\"]}";
 
 		assertThat(continuationCheck(this.service.inspect("create_task", args, null)).pass())
 				.as("context null ⇒ 不视为当前任务").isFalse();
@@ -245,19 +245,19 @@ class ToolPreflightServiceTest {
 	@Test
 	void createTaskPreflightAcceptsExplicitEmptyConditionsForExport() {
 		ToolPreflightService.PreflightReport explicitEmpty = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[],\"conditions\":{}}", AiContext.empty());
+				"{\"taskType\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[],\"conditions\":{}}", AiContext.empty());
 		assertThat(explicitEmpty.pass()).as("{} = 显式全量，合法").isTrue();
 		assertThat(explicitEmpty.conditionSummary()).isEqualTo("暂未确定");
 
 		ToolPreflightService.PreflightReport importMissing = this.service.inspect("create_task",
-				"{\"type\":\"IMPORT\",\"title\":\"季度导入\",\"defCodes\":[]}", AiContext.empty());
+				"{\"taskType\":\"IMPORT\",\"title\":\"季度导入\",\"defCodes\":[]}", AiContext.empty());
 		assertThat(importMissing.pass()).as("导入没有筛选步骤，不要求 conditions").isTrue();
 	}
 
 	@Test
 	void createTaskPreflightRequiresDefCodesForNew() {
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"title\":\"季度导出\",\"conditions\":{}}", AiContext.empty());
+				"{\"taskType\":\"EXPORT\",\"title\":\"季度导出\",\"conditions\":{}}", AiContext.empty());
 
 		assertThat(report.pass()).as("NEW 缺失 defCodes 必须失败").isFalse();
 		assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
@@ -267,9 +267,9 @@ class ToolPreflightServiceTest {
 	@Test
 	void createTaskPreflightRequiresConditionsForNewExport() {
 		ToolPreflightService.PreflightReport missing = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[]}", AiContext.empty());
+				"{\"taskType\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[]}", AiContext.empty());
 		ToolPreflightService.PreflightReport explicitNull = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[],\"conditions\":null}",
+				"{\"taskType\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[],\"conditions\":null}",
 				AiContext.empty());
 
 		assertThat(missing.pass()).as("NEW EXPORT 缺失 conditions 必须失败").isFalse();
@@ -291,7 +291,7 @@ class ToolPreflightServiceTest {
 		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 
 		ToolPreflightService.PreflightReport unknownDef = validated.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"NOT_REAL\"],\"conditions\":{}}", AiContext.empty());
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"NOT_REAL\"],\"conditions\":{}}", AiContext.empty());
 		assertThat(unknownDef.pass()).isFalse();
 		assertThat(failure(unknownDef, ToolPreflightService.CheckCode.CREATE_DEF_CODES.label(false)))
 				.contains("NOT_REAL");
@@ -299,7 +299,7 @@ class ToolPreflightServiceTest {
 				.containsExactly("CREATE_TYPE", "CREATE_DEF_CODES");
 
 		ToolPreflightService.PreflightReport malformedConditions = validated.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":[]}", AiContext.empty());
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":[]}", AiContext.empty());
 		assertThat(malformedConditions.pass()).isTrue();
 		assertThat(malformedConditions.conditionSummary()).isEqualTo("暂未确定");
 		assertThat(malformedConditions.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
@@ -311,7 +311,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService validated = createConditionValidationService();
 
 		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":[]}}",
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":[]}}",
 				AiContext.empty());
 
 		assertThat(report.pass()).isTrue();
@@ -326,7 +326,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService validated = createConditionValidationService();
 
 		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"filters\":[]}}",
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"filters\":[]}}",
 				AiContext.empty());
 
 		assertThat(report.pass()).isTrue();
@@ -341,7 +341,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService validated = createConditionValidationService();
 
 		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"code\",\"operator\":\"LIKE\",\"value\":\"CNY\"}]}}",
 				AiContext.empty());
 
@@ -355,21 +355,21 @@ class ToolPreflightServiceTest {
 	@Test
 	void createTaskPreflightValidatesTypeAndCarriesCreationImpact() {
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[],\"conditions\":{}}", AiContext.empty());
+				"{\"taskType\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[],\"conditions\":{}}", AiContext.empty());
 
 		assertThat(report.pass()).isTrue();
 		assertThat(report.impact()).contains("将创建 EXPORT 任务");
 		assertThat(report.conditionSummary()).isEqualTo("暂未确定");
 		assertThat(report.asMap().get("publishMode")).isNull();
 
-		ToolPreflightService.PreflightReport bad = this.service.inspect("create_task", "{\"type\":\"NOPE\"}");
+		ToolPreflightService.PreflightReport bad = this.service.inspect("create_task", "{\"taskType\":\"NOPE\"}");
 		assertThat(bad.pass()).isFalse();
 	}
 
 	@Test
 	void directCreateTaskUsesNormalPreflight() {
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[],\"conditions\":{}}", AiContext.empty());
+				"{\"taskType\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[],\"conditions\":{}}", AiContext.empty());
 
 		assertThat(report.pass()).isTrue();
 		assertThat(report.checks()).allMatch(ToolPreflightService.PreflightReport.Check::pass);
@@ -381,7 +381,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService validated = createConditionValidationService();
 
 		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"  \"}]}}",
 				AiContext.empty());
 
@@ -394,7 +394,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService validated = createConditionValidationService();
 
 		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}",
 				AiContext.empty());
 
@@ -415,7 +415,7 @@ class ToolPreflightServiceTest {
 				schemas, mock(com.example.configmgr.export.filter.ExportFilterOptionService.class)));
 		when(schemas.schemaFor("CURRENCY")).thenReturn(List.of(new com.example.configmgr.export.filter.ExportFilterDefinition(
 				"code", "编码", com.example.configmgr.export.filter.ExportFilterControl.EXACT_TEXT, null, false)));
-		String multiple = "{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\",\"REGION\"],";
+		String multiple = "{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\",\"REGION\"],";
 
 		ToolPreflightService.PreflightReport rejected = validated.inspect("create_task",
 				multiple + "\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}",
@@ -423,7 +423,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService.PreflightReport explicitEmpty = validated.inspect("create_task",
 				multiple + "\"conditions\":{}}", AiContext.empty());
 		ToolPreflightService.PreflightReport single = validated.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],"
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],"
 						+ "\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]}}",
 				AiContext.empty());
 		ToolPreflightService.PreflightReport accepted = validated.inspect("create_task",
@@ -452,7 +452,7 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"title\":\"导出任务\",\"defCodes\":[\"ORDER\"],\"conditions\":{}}", context);
+				"{\"taskType\":\"EXPORT\",\"title\":\"导出任务\",\"defCodes\":[\"ORDER\"],\"conditions\":{}}", context);
 
 		assertThat(report.target()).as("续接目标只由 taskId 表达，不引入 mode")
 				.doesNotContainKey("mode").doesNotContainKey("taskId");
@@ -481,7 +481,7 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[\"ROLE\"],"
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[\"ROLE\"],"
 						+ "\"conditions\":{\"fields\":[{\"fieldCode\":\"roleCode\",\"operator\":\"EQ\",\"value\":\"A\"}]}}",
 				context);
 
@@ -499,7 +499,7 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[],\"conditions\":{}}", context);
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[],\"conditions\":{}}", context);
 
 		assertThat(report.pass()).isTrue();
 		assertThat(report.target()).doesNotContainKey("clearDefinitions");
@@ -514,7 +514,7 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"conditions\":{}}", context);
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"conditions\":{}}", context);
 
 		assertThat(report.pass()).isTrue();
 		assertThat(report.configSummary()).isEqualTo("当前：CURRENCY").doesNotContain("本次候选");
@@ -528,7 +528,7 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":true,"
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":true,"
 						+ "\"defCodes\":[],\"conditions\":{}}", context);
 
 		assertThat(report.pass()).isTrue();
@@ -544,7 +544,7 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":true,"
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":true,"
 						+ "\"conditions\":{}}", context);
 
 		assertThat(report.pass()).isTrue();
@@ -559,7 +559,7 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":true,"
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":true,"
 						+ "\"defCodes\":[\"CURRENCY\"],\"conditions\":{}}", context);
 
 		assertThat(report.pass()).isFalse();
@@ -570,7 +570,7 @@ class ToolPreflightServiceTest {
 	@Test
 	void newCreateWithClearDefinitionsIsRejected() {
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"clearDefinitions\":true,\"defCodes\":[],\"conditions\":{}}",
+				"{\"taskType\":\"EXPORT\",\"clearDefinitions\":true,\"defCodes\":[],\"conditions\":{}}",
 				AiContext.empty());
 
 		assertThat(report.pass()).isFalse();
@@ -586,7 +586,7 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":\"true\","
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":\"true\","
 						+ "\"defCodes\":[],\"conditions\":{}}", context);
 
 		assertThat(report.pass()).isFalse();
@@ -602,9 +602,9 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport noModification = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[],\"conditions\":{}}", context);
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[],\"conditions\":{}}", context);
 		ToolPreflightService.PreflightReport clear = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":true,"
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"clearDefinitions\":true,"
 						+ "\"defCodes\":[],\"conditions\":{}}", context);
 
 		assertThat(noModification.reportHash()).isNotEqualTo(clear.reportHash());
@@ -613,7 +613,7 @@ class ToolPreflightServiceTest {
 	@Test
 	void newEmptyDefCodesStillDefaultsToAll() {
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[],\"conditions\":{}}", AiContext.empty());
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[],\"conditions\":{}}", AiContext.empty());
 
 		assertThat(report.pass()).isTrue();
 		assertThat(report.configSummary()).isEqualTo("暂未确定");
@@ -632,7 +632,7 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[\"ORDER\",\"ROLE\"],"
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[\"ORDER\",\"ROLE\"],"
 						+ "\"conditions\":{}}", context);
 
 		assertThat(report.pass()).isTrue();
@@ -650,7 +650,7 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[\"ROLE\"],"
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[\"ROLE\"],"
 						+ "\"conditions\":{}}", context);
 
 		assertThat(report.pass()).isTrue();
@@ -665,7 +665,7 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[],\"conditions\":{}}", context);
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[],\"conditions\":{}}", context);
 
 		assertThat(report.pass()).isTrue();
 		assertThat(report.configSummary()).isEqualTo("当前：ORDER；本次候选：（空）");
@@ -682,7 +682,7 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[\"ORDER\"],\"conditions\":{}}", context);
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[\"ORDER\"],\"conditions\":{}}", context);
 
 		assertThat(report.pass()).isTrue();
 		assertThat(report.configSummary()).isEqualTo("当前：ORDER、ROLE；本次候选：ORDER");
@@ -696,7 +696,7 @@ class ToolPreflightServiceTest {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"conditions\":{}}", context);
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"conditions\":{}}", context);
 
 		assertThat(report.pass()).isTrue();
 		assertThat(report.target()).containsEntry("taskId", "5").doesNotContainKey("mode");
@@ -709,7 +709,7 @@ class ToolPreflightServiceTest {
 		current.setTitle("旧标题");
 		stubTask(current);
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
-		String arguments = "{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,"
+		String arguments = "{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,"
 				+ "\"title\":\" 完全不同的新标题 \",\"conditions\":{}}";
 
 		ToolPreflightService.PreflightReport eligible = this.service.inspect("create_task", arguments, context);
@@ -741,7 +741,7 @@ class ToolPreflightServiceTest {
 		Task current = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
 		stubTask(current);
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
-		String arguments = "{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"conditions\":{}}";
+		String arguments = "{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"conditions\":{}}";
 
 		ToolPreflightService.PreflightReport before = this.service.inspect("create_task", arguments, context);
 		assertThat(before.pass()).isTrue();
@@ -762,7 +762,7 @@ class ToolPreflightServiceTest {
 		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 
 		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\",\"REGION\"],"
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\",\"REGION\"],"
 						+ "\"conditions\":{\"scopeKeys\":[\"XN\"]}}", AiContext.empty());
 
 		assertThat(report.pass()).isTrue();
@@ -806,13 +806,13 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 
 		ToolPreflightService.PreflightReport missing = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"title\":\"创建导出配置任务\",\"defCodes\":[],\"conditions\":{}}",
+				"{\"taskType\":\"EXPORT\",\"title\":\"创建导出配置任务\",\"defCodes\":[],\"conditions\":{}}",
 				AiContext.empty());
 		assertThat(missing.asMap().get("configSummary")).isEqualTo("暂未确定");
 		assertThat(missing.conditionSummary()).isEqualTo("暂未确定");
 
 		ToolPreflightService.PreflightReport explicitEmpty = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"title\":\"创建导出配置任务\",\"defCodes\":[],\"conditions\":{}}",
+				"{\"taskType\":\"EXPORT\",\"title\":\"创建导出配置任务\",\"defCodes\":[],\"conditions\":{}}",
 				AiContext.empty());
 		assertThat(explicitEmpty.asMap().get("configSummary")).isEqualTo("暂未确定");
 		assertThat(explicitEmpty.conditionSummary()).isEqualTo("暂未确定");
@@ -823,7 +823,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 
 		ToolPreflightService.PreflightReport report = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\",\"MERP_HTAX_SS_030\"],"
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\",\"MERP_HTAX_SS_030\"],"
 						+ "\"conditions\":{}}", AiContext.empty());
 
 		assertThat(report.asMap().get("configSummary"))
@@ -837,7 +837,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 
 		ToolPreflightService.PreflightReport report = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
 				AiContext.empty());
 
@@ -850,7 +850,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 
 		ToolPreflightService.PreflightReport report = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\",\"MERP_HTAX_SS_030\"],"
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\",\"MERP_HTAX_SS_030\"],"
 						+ "\"conditions\":{\"fields\":[{\"defCode\":\"MERP_HTAX_SS_030\","
 						+ "\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
 				AiContext.empty());
@@ -863,7 +863,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 
 		ToolPreflightService.PreflightReport report = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
 				AiContext.empty());
 
@@ -875,7 +875,7 @@ class ToolPreflightServiceTest {
 	void explicitNullDefCodePublicConditionSummaryAndSelectionRebuildTreatAsUnspecified() {
 		ToolPreflightService summaryService = createSummaryService();
 		ToolPreflightService.PreflightReport report = summaryService.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"],"
 						+ "\"defCode\":null}]}}",
 				AiContext.empty());
@@ -916,13 +916,13 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 
 		ToolPreflightService.PreflightReport configured = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
 				AiContext.empty());
 		assertThat(configured.conditionSummary()).as("配置专属标签优先于公共筛选标签").isEqualTo("计税单元A：0021");
 
 		ToolPreflightService.PreflightReport namedUnselected = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
 						+ "{\"defCode\":\"MERP_HTAX_SS_030\",\"fieldCode\":\"taxCalcCommunityCode\","
 						+ "\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
 				AiContext.empty());
@@ -934,19 +934,19 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 
 		ToolPreflightService.PreflightReport unknownOperator = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"NOPE\",\"value\":[\"0021\"]}]}}",
 				AiContext.empty());
 		assertThat(unknownOperator.conditionSummary()).isEqualTo("暂未确定");
 
 		ToolPreflightService.PreflightReport unknownField = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"noSuchField\",\"operator\":\"EQ\",\"value\":\"x\"}]}}",
 				AiContext.empty());
 		assertThat(unknownField.conditionSummary()).isEqualTo("暂未确定");
 
 		ToolPreflightService.PreflightReport objectValue = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"EQ\",\"value\":{\"a\":1}}]}}",
 				AiContext.empty());
 		assertThat(objectValue.conditionSummary()).isEqualTo("暂未确定");
@@ -955,7 +955,7 @@ class ToolPreflightServiceTest {
 	@Test
 	void createTaskSummaryDoesNotChangeTargetOrReportHash() {
 		ToolPreflightService service = createSummaryService();
-		String arguments = "{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{}}";
+		String arguments = "{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{}}";
 
 		ToolPreflightService.PreflightReport first = service.inspect("create_task", arguments, AiContext.empty());
 		when(this.summarySchemas.displayNameFor("MERP_HTAX_SS_140")).thenReturn("改名后的配置项");
@@ -972,7 +972,7 @@ class ToolPreflightServiceTest {
 		when(this.summarySchemas.displayNameFor("MERP_HTAX_SS_140")).thenReturn("MERP_HTAX_SS_140");
 
 		ToolPreflightService.PreflightReport report = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{}}", AiContext.empty());
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{}}", AiContext.empty());
 
 		assertThat(report.asMap().get("configSummary")).isEqualTo("MERP_HTAX_SS_140");
 	}
@@ -982,7 +982,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 
 		ToolPreflightService.PreflightReport report = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\",5],\"conditions\":{}}", AiContext.empty());
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\",5],\"conditions\":{}}", AiContext.empty());
 
 		assertThat(report.asMap().get("configSummary")).isEqualTo("暂未确定");
 	}
@@ -992,7 +992,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 		for (String defCode : List.of("123", "{}", "\"  \"", "null")) {
 			ToolPreflightService.PreflightReport report = service.inspect("create_task",
-					"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\",\"MERP_HTAX_SS_030\"],"
+					"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\",\"MERP_HTAX_SS_030\"],"
 							+ "\"conditions\":{\"fields\":[{\"defCode\":" + defCode + ","
 							+ "\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
 					AiContext.empty());
@@ -1005,7 +1005,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 
 		ToolPreflightService.PreflightReport report = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\",\"\"]}]}}",
 				AiContext.empty());
 
@@ -1017,7 +1017,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 
 		ToolPreflightService.PreflightReport report = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
 				AiContext.empty());
 
@@ -1030,7 +1030,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 
 		ToolPreflightService.PreflightReport report = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[],\"conditions\":{}}", AiContext.empty());
+				"{\"taskType\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[],\"conditions\":{}}", AiContext.empty());
 
 		assertThat(String.valueOf(report.asMap().get("configSummary"))).isEqualTo("暂未确定").doesNotContain("全部");
 		assertThat(report.conditionSummary()).isEqualTo("暂未确定");
@@ -1041,7 +1041,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 
 		ToolPreflightService.PreflightReport report = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
 						+ "{\"operator\":\"IN\",\"value\":[\"0021\"]}]}}", AiContext.empty());
 
 		assertThat(report.conditionSummary()).isEqualTo("计税单元A：0021");
@@ -1052,7 +1052,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService service = createSummaryService();
 
 		ToolPreflightService.PreflightReport report = service.inspect("create_task",
-				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"missing\",\"operator\":\"EQ\",\"value\":\"x\"}]}}", AiContext.empty());
 
 		assertThat(report.pass()).isTrue();

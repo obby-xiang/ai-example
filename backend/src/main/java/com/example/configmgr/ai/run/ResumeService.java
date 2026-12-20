@@ -309,6 +309,29 @@ public class ResumeService {
     private com.example.configmgr.ai.form.ExportStartForm exportStartForm;
 
     /**
+     * 宿主导入配置选择卡（UPLOAD 步骤的 generative_form + SELECT_DEFINITIONS）。
+     */
+    @Autowired(required = false)
+    private com.example.configmgr.ai.form.ImportDefinitionSelectionForm importDefinitionSelectionForm;
+
+    /**
+     * 宿主导入准备卡（UPLOAD 步骤的 KIND_CONFIRM start_precheck）。
+     */
+    @Autowired(required = false)
+    private com.example.configmgr.ai.form.ImportPrepareForm importPrepareForm;
+
+    @Autowired(required = false)
+    public void setImportDefinitionSelectionForm(
+            com.example.configmgr.ai.form.ImportDefinitionSelectionForm importDefinitionSelectionForm) {
+        this.importDefinitionSelectionForm = importDefinitionSelectionForm;
+    }
+
+    @Autowired(required = false)
+    public void setImportPrepareForm(com.example.configmgr.ai.form.ImportPrepareForm importPrepareForm) {
+        this.importPrepareForm = importPrepareForm;
+    }
+
+    /**
      * 进程内续跑互斥（同进程并发续跑的唯一闸；租约管的是跨实例）。
      *
      * <p>键 = <b>身份 + runId</b>（{@link LocalRunKey}）：runId 不是跨身份唯一定性，A 在续跑 X 时
@@ -1771,7 +1794,9 @@ public class ResumeService {
         PendingToolCall source = ObjectUtils.getIfNull(settled, effective);
         ToolResponseMessage.ToolResponse response = new ToolResponseMessage.ToolResponse(effective.getToolCallId(),
                 effective.getName(), ToolResultEnvelope.of(source.effectiveOutcome(), source.effectiveCode(), text,
-                effective.getArguments(), source.getCreatedTaskId(), source.getCreatedJobId()).toModelJson(this.limiter, effective.getName()));
+                effective.getArguments(), source.getCreatedTaskId(), source.getCreatedJobId(),
+                ToolResultEnvelope.acceptedJobStatus(effective.getName(), source.effectiveOutcome(),
+                        source.getCreatedJobId())).toModelJson(this.limiter, effective.getName()));
         return new RebuildItem(null, response, settlementLabel(source), source);
     }
 
@@ -1826,7 +1851,35 @@ public class ResumeService {
         if (result != null) {
             return result;
         }
+        result = parkImportForms(state);
+        if (result != null) {
+            return result;
+        }
         return parkExportStart(state);
+    }
+
+    private ResumeResult parkImportForms(ResumeState state) {
+        String reason = null;
+        if (this.importDefinitionSelectionForm != null
+                && this.importDefinitionSelectionForm.hasParkedSelectDefinitionsIfDue(state.runId,
+                state.nextHopContext, state.settledInBatch, state.history)) {
+            reason = "IMPORT_SELECT_SAVED_PRECHECK_PARKED";
+        } else if (this.importDefinitionSelectionForm != null
+                && this.importDefinitionSelectionForm.hasParkedIfDue(state.runId, state.nextHopContext,
+                state.settledInBatch, state.history)) {
+            reason = "IMPORT_DEFINITION_FORM_PARKED";
+        } else if (this.importPrepareForm != null
+                && this.importPrepareForm.parkIfDueAtUpload(state.runId, state.nextHopContext, state.history)
+                == com.example.configmgr.ai.form.ImportPrepareForm.ParkResult.PARKED) {
+            reason = "IMPORT_PRECHECK_CONFIRM_PARKED";
+        }
+        if (reason == null) {
+            return null;
+        }
+        state.body.put("resumed", false);
+        state.body.put("reason", reason);
+        state.body.put("taskId", state.nextHopContext.getTaskId());
+        return new ResumeResult(Outcome.ACCEPTED, state.body);
     }
 
     private ResumeResult parkDefinitionForms(ResumeState state) {
@@ -3134,7 +3187,9 @@ public class ResumeService {
                 responses.add(new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
                         ToolResultEnvelope.of(source.effectiveOutcome(), source.effectiveCode(),
                                         source.getResultText(), item.getArguments(), source.getCreatedTaskId(),
-                                        source.getCreatedJobId())
+                                        source.getCreatedJobId(),
+                                        ToolResultEnvelope.acceptedJobStatus(item.getName(), source.effectiveOutcome(),
+                                                source.getCreatedJobId()))
                                 .toModelJson(this.limiter, item.getName())));
             }
             history.add(ToolResponseMessage.builder().responses(responses).build());

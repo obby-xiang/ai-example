@@ -62,6 +62,13 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
     private static final String TASK_PREFIX = TASK_ROOT + "/";
 
     /**
+     * 通用文件上传面（取得字符串 fileId）：与任务业务面同一身份边界，元数据按租户+用户隔离。
+     */
+    private static final String FILES_ROOT = "/api/files";
+
+    private static final String FILES_PREFIX = FILES_ROOT + "/";
+
+    /**
      * 不纳入租户边界的<b>精确路径</b>（不做子路径匹配）：健康面、静态工具清单、身份目录。
      *
      * <p>
@@ -105,6 +112,9 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
             path = Strings.CS.removeStart(path, contextPath);
         }
         if (path.equals(TASK_ROOT) || path.startsWith(TASK_PREFIX)) {
+            return false;
+        }
+        if (path.equals(FILES_ROOT) || path.startsWith(FILES_PREFIX)) {
             return false;
         }
         // /api/ai 本身也明确纳入边界（缺头 = 400），不静默跳过。

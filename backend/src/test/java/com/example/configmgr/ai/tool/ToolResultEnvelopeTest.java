@@ -26,12 +26,12 @@ class ToolResultEnvelopeTest {
 		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
 		assertThat(envelope.code()).isNull();
 		assertThat(envelope.retryable()).isFalse();
-		assertThat(envelope.target()).containsExactly(Map.entry("taskId", 7),
+		assertThat(envelope.target()).containsExactly(Map.entry("taskId", "7"),
 				Map.entry("defCode", "CURRENCY"), Map.entry("step", "EXPORT"), Map.entry("page", "export"));
 
 		String json = envelope.toJson();
-		// 信封固定键面：ok/code/outcome/retryable 保留；当前 schema 不再输出 evidence 字段
-		assertThat(json).contains("\"ok\":true").contains("\"code\":null").contains("\"outcome\":\"ok\"")
+		// 信封固定键面：非空字段输出（code 为 null 时由 NON_NULL 省略）；当前 schema 不再输出 evidence 字段
+		assertThat(json).contains("\"ok\":true").doesNotContain("\"code\"").contains("\"outcome\":\"ok\"")
 				.contains("\"retryable\":false").doesNotContain("\"evidence\"");
 
 		ToolResultEnvelope parsed = ToolResultEnvelope.fromJson(json);
@@ -88,6 +88,22 @@ class ToolResultEnvelopeTest {
 	}
 
 	@Test
+	void acceptedJobStatusTargetCarriesPendingOnlyForStartPrecheckOk() {
+		String pendingStatus = ToolResultEnvelope.acceptedJobStatus("start_precheck", ToolOutcome.OK, 601L);
+		ToolResultEnvelope precheck = ToolResultEnvelope.of(ToolOutcome.OK, null, "预检作业已启动",
+				"{\"taskId\":7}", null, 601L, pendingStatus);
+
+		assertThat(pendingStatus).isEqualTo("PENDING");
+		assertThat(precheck.target()).containsEntry("taskId", "7")
+				.containsEntry("jobId", "601")
+				.containsEntry("status", "PENDING");
+		assertThat(ToolResultEnvelope.acceptedJobStatus("start_export", ToolOutcome.OK, 601L)).isNull();
+		assertThat(ToolResultEnvelope.acceptedJobStatus("start_precheck", ToolOutcome.FAILED, 601L)).isNull();
+		assertThat(ToolResultEnvelope.targetOf("{\"taskId\":7}", null, 601L, pendingStatus))
+				.containsEntry("status", "PENDING");
+	}
+
+	@Test
 	void retryableFollowsTheFailureCodeTable() {
 		assertThat(ToolResultEnvelope.of(ToolOutcome.OK, null, "", "{}").retryable()).isFalse();
 		assertThat(ToolResultEnvelope.of(ToolOutcome.UNKNOWN, null, "", "{}").retryable()).isFalse();
@@ -122,7 +138,7 @@ class ToolResultEnvelopeTest {
 		Map<String, Object> parsed = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
 			.readValue(ToolResultEnvelope.unwrapModelJson(json), Map.class);
 		assertThat(parsed).containsEntry("outcome", "ok");
-		assertThat((Map<String, Object>) parsed.get("target")).containsEntry("taskId", 7);
+		assertThat((Map<String, Object>) parsed.get("target")).containsEntry("taskId", "7");
 		assertThat(String.valueOf(parsed.get("message")))
 			.contains(ToolResultLimiter.TRUNCATION_MARKER).contains("原 4 行").doesNotContain("第 4 行");
 	}

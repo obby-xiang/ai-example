@@ -2046,6 +2046,9 @@ public class ConfirmGate {
                 return rejected;
             }
         }
+        if (approved && AiToolNames.START_PRECHECK.equals(pending.getName())) {
+            verifyImportPrecheckConfirmation(runId, pending);
+        }
         applyPendingDecision(runId, pending, approved, reason);
         RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending);
         if (claim != null && !claim.won()) {
@@ -2136,6 +2139,40 @@ public class ConfirmGate {
             }
             throw failure;
         }
+    }
+
+    /**
+     * 导入准备卡的批准前两段复核：先复核准备基线（任务/步骤/排序完整选择集/冲突事实）与挂起时一致；
+     * 再执行完整启动预检（每个 defCode 恰好一个 UPLOAD，读取 storageKey/@Version/sha256/size 计算
+     * launchFactsHash）。卡内上传/替换合法（不影响准备基线），批准后以本次 launchFactsHash 写入同一
+     * pending.preflight 供执行前复核与 JobService 行锁复核使用。
+     */
+    private void verifyImportPrecheckConfirmation(String runId, PendingToolCall pending) {
+        if (this.preflight == null) {
+            return;
+        }
+        RunSnapshot snapshot = this.store.get(runId);
+        AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
+        Map<String, Object> stored = pending.getPreflight();
+        Object storedHash = stored == null ? null : stored.get("reportHash");
+        ToolPreflightService.PreflightReport preparation = this.preflight.inspectStartPrecheckPreparation(
+                pending.getArguments(), context);
+        if (preparation == null || !preparation.pass() || storedHash == null
+                || ObjectUtils.notEqual(String.valueOf(storedHash), preparation.reportHash())) {
+            log.warn("import preparation baseline changed before approval; confirmation refused runId={} toolCallId={}",
+                    runId, pending.getToolCallId());
+            throw new IllegalArgumentException("Import preparation baseline changed; confirmation must be refreshed");
+        }
+        ToolPreflightService.PreflightReport launch = this.preflight.inspectStartPrecheckLaunch(
+                pending.getArguments(), context);
+        if (launch == null || !launch.pass()) {
+            log.warn("import launch precheck failed before approval; confirmation refused runId={} toolCallId={}",
+                    runId, pending.getToolCallId());
+            throw new IllegalArgumentException("Import launch precheck failed; confirmation must be refreshed");
+        }
+        pending.setPreflight(launch.asMap());
+        log.info("import launch facts verified and recorded on pending runId={} toolCallId={} launchFactsHash={}",
+                runId, pending.getToolCallId(), launch.reportHash());
     }
 
     private ExportSubmission writeExportSubmission(String runId, PendingToolCall pending, ExportJobInput input) {

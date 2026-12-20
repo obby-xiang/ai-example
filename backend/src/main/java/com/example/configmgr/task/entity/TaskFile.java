@@ -58,6 +58,10 @@ public class TaskFile {
     @Column(name = "file_name", length = 256)
     private String fileName;
 
+    @JsonIgnore
+    @Column(name = "unmatched_files_json", columnDefinition = "CLOB")
+    private String unmatchedFilesJson;
+
     @JsonProperty("rowCount")
     @Column(name = "row_count")
     private Integer rowCount;

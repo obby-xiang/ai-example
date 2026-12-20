@@ -464,6 +464,227 @@
           "reason": "已按当前暂存区逐文件逐 hunk 审查本批 12 个前端生产文件与直接测试：独立 DeepSeek DEEPSEEK-REVIEW-ROUND-2 APPROVED、K31-FINAL APPROVED（0 问题）；实际命令 npx vue-tsc --noEmit、定向 ESLint（10 个改动生产文件）、npm run build 均 EXIT_CODE=0；逐文件 vitest（import-prepare-card 24、ai-import-flow 4、api-tasks-upload-defcodes 6、import-sync-job 4、frontend-tool-restore-task 33 等）与干净归档回归日志保留完整命令/用例名/EXIT_CODE；ai-panel-create-task-card 2、export-filter-ai-panel 3、form-lifecycle-refresh 整文件 9 条失败与 a73821ef 隔离基线逐条一致，未写成通过；全量前端套件、真实模型/浏览器验收与后端联合回归 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f5dc31c9859be77b5085d2b0649986612fd6e6c1b79bece04b66e761990c1cc0",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 审查本批 31 个纳管后端文件（29 个生产 Java + V11 双数据库方言迁移；31 个测试文件按 v4 排除），覆盖 create_task taskType/IMPORT 创建、导入选择卡与准备卡、start_precheck 两段事实哈希及 PENDING 受理快照、两段上传与 Redis 元数据/代次清理、EXCEL/ZIP 同目标重放与 V11 未匹配事实严格校验、字素安全 label 截断。独立 DeepSeek 审查 APPROVED、独立 K3.1 Pro 终审 K31-FINAL-2 APPROVED（Critical/Important/Minor 0）。IDEA Reformat Code 通过 IDE MCP 覆盖 29 个后端生产 Java 文件（全部返回 ok，reformat 前后完整 diff 逐字节一致，无功能变化）；实际命令 mvn -o -s maven-settings.xml test-compile checkstyle:check pmd:check 为 BUILD SUCCESS、0 Checkstyle violations、PMD 通过；32 个直接/相邻测试类逐类安全 Maven 执行并保存日志，已知基线失败（AiToolsInvocationTest 3、HtaxSeedCatalogTest 1、SpToolCallingManagerPendingArgumentsTest 8F/2E、ToolPreflightServiceTest 5F/1E）未写成通过；前端文件、日志、运行产物未暂存；本次未启动服务，全量后端套件、真实模型/浏览器与滚动验收 NOT_RUN。",
+      "reviewedAt": "2026-12-21T05:22:28+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash（提交与回归执行者；独立 DeepSeek 审查 APPROVED；独立 K3.1 Pro 终审 K31-FINAL-2 APPROVED，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "create_task 增加可选 taskType=EXPORT|IMPORT（缺省 EXPORT）；IMPORT 创建/续接按任务类型与定义编码/向导参数预检并进入通用确认门；删除旧 type 入参回退与旧 type 字段兼容。",
+          "reason": "落实 PLAN 的创建导入任务与统一确认门要求，避免未披露旧字段继续影响生产路径。",
+          "impact": "AiTools/ToolPreflightService/SpToolCallingManager/TaskService/AiToolNames/RunContextRefresher/PromptRulePacks 的创建与上下文刷新分支；EXPORT 默认创建、导出筛选与 start_export 既有行为保持不变。"
+        },
+        {
+          "change": "新增宿主 ImportDefinitionSelectionForm 与 ImportPrepareForm、start_precheck 两段 hash（preparationHash/launchFactsHash）与 JobService.createAndStartPrecheck 任务行锁同事务复核；正常创建与超时精确 createdJobId 对账统一返回创建受理快照 status=PENDING 并写入模型信封/SSE/Transcript target。",
+          "reason": "落实 PLAN/PRECHECK-HASH-ADDENDUM 的导入选择、上传准备卡、批准前基线与批准后文件事实一致性和不轮询收尾。",
+          "impact": "导入任务选择与准备卡挂起/批准/执行及确认门、preflight、manager、JobService、转录与恢复信封 target；EXPORT 确认卡和 start_export 流程不变。"
+        },
+        {
+          "change": "新增两段上传协议（POST /api/files 取字符串 fileId，JSON /api/tasks/{taskId}/files/upload 传 kind+fileIds+defCodes）及 Redis 元数据/索引/owner 同槽原子、consume/release 续期、共享锁启动清理与扫描代次+已处理标记；删除 FileController multipart 直达路径。",
+          "reason": "落实 PLAN §4 两段上传、身份与 CAS 全成或全败、物理文件所有权、TTL 与跨轮可恢复清理。",
+          "impact": "FileUploadController/FileUploadService/FileUploadMetadataStore/FileUploadCleanup/FileStorageService/FileController/TenantIdentityFilter 与任务上传接口，不保留 multipart 旁路；已有任务业务接口与下载语义不变。"
+        },
+        {
+          "change": "同目标重放保留首次响应事实：EXCEL 恢复顶层 defCode/fileName 与完整 matchedFiles/unmatchedFiles/count；ZIP 从 task_files V11 新增 unmatched_files_json（H2 CLOB/PG TEXT，同表列）恢复未匹配列表并严格完整 JSON 校验，JSON null/损坏/非数组/非法元素均 WARN 并抛 IllegalStateException 且不消费元数据，合法 [] 仍表示首次无未匹配。",
+          "reason": "落实 SPEC-2/SPEC-2R，保证同事实重放契约一致且权威事实损坏时失败关闭。",
+          "impact": "FileUploadService 重放分支、TaskFile 实体与 V11 双数据库迁移；首次上传响应与上传匹配/去重/CAS/结算流程不变；旧数据不做兼容迁移。"
+        },
+        {
+          "change": "ImportDefinitionSelectionForm 选项 label 先 trim 再用 GraphemeText.precedingBoundary 求不超过 100 UTF-16 code unit 的字素安全边界并用 StringUtils.left 截取。",
+          "reason": "落实 QUALITY-1 与 Unicode/grapheme 安全要求，避免代理对、组合字符与 ZWJ emoji 被截断损坏。",
+          "impact": "导入配置选择卡选项显示文本；选项 value 编码、默认选择与表单白名单校验语义不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "按 context.taskType 选择向导页面（EXPORT→export，IMPORT→import），未知类型不挂表单；选择卡必填与 openWizard=false 语义保持，EXPORT 默认行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "canSelectModel 拆出 EXPORT（export/SELECT_DEFS）与 IMPORT（import/UPLOAD）分支，统一要求有效 taskId、非 unavailable、selectionInitialized；未知类型失败关闭。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ImportDefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "新增 IMPORT 配置选择宿主表单：目录非空/编码合法/持久选择恢复与默认全选，禁用/未知候选 fail-closed；选项 label 按 GraphemeText 字素边界截断；提交只读既有 SELECT_DEFINITIONS 协议。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ImportPrepareForm.java",
+          "status": "checked",
+          "reason": "新增宿主 start_precheck 准备卡：提交选择后保存/校验 task_items 与 selectionInitialized，准备预检通过后挂起 KIND_CONFIRM；精确宿主 toolCallId、拒绝伪造/重复卡与严格失败语义保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "批准 start_precheck 时先复核 preparationHash 再执行 launch 预检，把 launchFactsHash 写回同一 pending.preflight；失败拒绝且不改变条目 PENDING，复用既有 decision/decision guard/恢复链。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ImportPrecheckFacts.java",
+          "status": "checked",
+          "reason": "统一 preparationHash（taskId/状态/步骤/排序完整选择集/selectionInitialized/冲突事实）与 launchFactsHash（每 defCode 恰一 UPLOAD 的 storageKey/@Version/sha256/size 排序事实），缺失/重复/非法元数据失败关闭。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "create_task 成功刷新上下文时 IMPORT 分支只绑定任务/页面/候选并清理改选标记，不解析条件、不写 EXPORT filter draft；EXPORT 分支保持原逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "create_task 仅规整 taskType（缺失/null 默认 EXPORT、非文本/非法保留、移除旧 type）；start_precheck 宿主批准执行接入 createAndStartPrecheck、精确 createdJobId 回调与超时对账；成功结果与模型数据带固定 PENDING 受理快照。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "新增 inspectStartPrecheckPreparation/Launch 与 IMPORT 创建预检分支，createInputs 仅读 taskType（删除旧 type 回退），EXPORT 检查顺序与 reportHash 口径不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "toolCallState 的 target 使用 acceptedJobStatus helper 传递 start_precheck 成功受理 PENDING 快照；其余历史投影字段与确认卡语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "系统提示规则补充 taskType EXPORT|IMPORT 创建、navigate import 与 start_precheck 提交后只收 PENDING/jobId 并收尾不轮询；原 EXPORT 规则不改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "terminalToolResponse 在已结算非 UNKNOWN 结果重建信封时传递 createdTaskId/createdJobId 与 start_precheck PENDING helper；取消/未知分支保持取消家族语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "parkResumeIfDue 接线 IMPORT 选择/准备卡宿主恢复；恢复重建模型 ToolResponse 时传入 createdTaskId/jobId 与 start_precheck PENDING 受理快照；EXPORT 宿主顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "tool_result/frontend_tool_result target 通过 acceptedJobStatus helper 写入 start_precheck 成功 PENDING 快照；非 start_precheck 或非 OK 不新增 status 字段。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java",
+          "status": "checked",
+          "reason": "将通用上传面 /api/files 纳入既有请求身份边界，元数据按 tenantId+userId 隔离；其他既有认证过滤路径不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "新增宿主内部协议名 START_PRECHECK 并在 ConfirmTool 映射 PRECHECK 作业/IMPORT 任务；不加入模型工具 ALL 列表，不向模型披露。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "SELECTION_PAGE_IDS 增加 import 供导入选择页上下文披露；EXPORT 披露清单与规则不变，start_precheck 不进入披露面。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "新增 acceptedJobStatus helper 与带 jobAcceptanceStatus 的 of/targetOf 重载，仅 start_precheck OK 且有效 createdJobId 写入 target.status=PENDING；旧目标键与序列化语义保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "create_task 说明与参数披露 taskType（可选 EXPORT|IMPORT 默认 EXPORT），navigate_to 支持 import+taskId 绑定恢复；IMPORT 创建结果回填 createdTaskId 与下一跳导航，EXPORT 创建与导航行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/file/FileStorageService.java",
+          "status": "checked",
+          "reason": "新增 isDeleted(key) 返回真实删除结果，异常 WARN 并返回 false 供清理保留索引重试；既有 store/read/digest/deleteAfterCommit 行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/file/FileUploadCleanup.java",
+          "status": "checked",
+          "reason": "启动立即执行一次共享 Redis SET NX PX 锁单飞清理，之后固定周期调度；UUID token compare-delete Lua 释放，有界到期清理与孤儿对账，关闭使用 Guava 有界等待并 WARN。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/file/FileUploadController.java",
+          "status": "checked",
+          "reason": "新增 POST /api/files 通用上传入口，经 TenantIdentityFilter 身份边界调用 FileUploadService.uploadGeneral 返回字符串 fileId；不提供 multipart 配置直达旁路。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/file/FileUploadMetadataStore.java",
+          "status": "checked",
+          "reason": "同槽 hash tag {upload} 元数据/索引/owner 原子 Lua，consume/release 同槽续期 score 与 owner，索引无固定 TTL；到期清理与扫描代次+已处理标记 24h 哈希、单键 UNLINK 重置、单文件异常不标记重试，删除失败保留索引。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/file/FileUploadService.java",
+          "status": "checked",
+          "reason": "两段配置上传全成或全败：校验身份/digest/大小/扩展名/编码匹配，CAS 消费元数据写 TaskFile，提交后清理元数据与 ZIP 原包；同目标重放按 kind 保留 EXCEL 顶层字段与 ZIP V11 未匹配事实，replayUnmatchedFiles 严格完整 JSON 字符串数组校验失败关闭。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "新增 createAndStartPrecheck：任务行锁同一事务内复核 IMPORT/ACTIVE/UPLOAD/items 与 launchFactsHash，失败抛 PRECHECK_STALE 不建作业，成功才创建 PRECHECK 并写步骤，保留 createdJobId 回调。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java",
+          "status": "checked",
+          "reason": "删除 multipart 配置上传实现并改为 JSON kind/fileIds/defCodes 委托 FileUploadService；保留任务文件查询/删除/下载等既有接口语义，不保留 multipart 旧协议分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/TaskFile.java",
+          "status": "checked",
+          "reason": "新增 @JsonIgnore 列 unmatched_files_json（CLOB）承载 ZIP 首次未匹配事实供同目标重放，不改变 TaskFile 对外 JSON 契约；其余字段映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskFileRepository.java",
+          "status": "checked",
+          "reason": "新增文件类型/存储键/原始路径/存在性查询方法供上传重放、清理引用保护和任务文件查询使用；既有查询与删除方法保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "续接资格泛化为 ACTIVE 且请求类型与任务类型一致；新增同事务 writeImportPrecheckStepAfterJobLaunch 收口 PRECHECK 步；EXPORT 步骤与既有任务操作语义不变。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V11__task_file_unmatched_files.sql",
+          "status": "checked",
+          "reason": "H2 增量迁移仅追加 task_files.unmatched_files_json CLOB 可空列，不改既有表结构与数据。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V11__task_file_unmatched_files.sql",
+          "status": "checked",
+          "reason": "PostgreSQL 方言副本使用 TEXT 承载同一可空列，与 H2 版本仅保留 CLOB→TEXT 方言差异，版本号与 H2 对齐。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；生产实现复用既有 Apache Commons StringUtils/CollectionUtils/MapUtils/ObjectUtils、Guava MoreExecutors、Spring Data Redis Lua/RestTemplate、Jackson 只读派生 ObjectReader（FAIL_ON_TRAILING_TOKENS）、项目 GraphemeText/AiJsonUtils/ImportPrecheckFacts；字素截断与 Redis 清理均复用既有公共能力，未引入平行工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增/修改 Java 方法经检查满足 50 行与圈复杂度 20 上限（Checkstyle/PMD 通过）；使用 record、@Slf4j、JDK21 getFirst/getLast、Spring @Autowired/事务、@JsonIgnore 隐藏内部字段；空值/判空/转换复用 StringUtils/CollectionUtils/MapUtils；未新增 ObjectMapper 实例或 Bean；JSON 字段显式 @JsonProperty 或 @JsonIgnore 保持契约。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "所有 catch 均以 WARN 及以上记录并保留 Throwable 与业务上下文（元数据解析、清理删除失败、扫描单文件异常、ZIP 未匹配事实缺失/损坏/非法元素、上传/快照失败）；技术异常消息英文，不输出密钥/原始响应体；未知与失败状态未伪造为成功；未新增日志限流或在正常路径掩盖异常。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "后端选择卡/准备卡文案走既有 i18n 与表单契约，未新增技术话术或独立确认卡协议；选项 label 通过 GraphemeText.precedingBoundary 保持用户可见字素完整且上限 100 UTF-16 code unit；start_precheck 宿主内部协议不向模型披露。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Redis 键全部使用同槽 {upload} hash tag：元数据/索引/owner 原子 Lua、consume/release 续期、共享清理锁 SET NX PX + compare-delete、扫描代次哈希 24h TTL + 条件标记/UNLINK；无跨槽多键、无 KEYS/无界 SCAN/无界批量；两段上传 JSON 协议无 multipart 旁路；start_precheck 复用既有确认门/decision guard/恢复链并返回创建受理 PENDING 快照，不读异步当前状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "ImportDefinitionSelectionForm.label 先 trim 再用 GraphemeText.precedingBoundary + StringUtils.left 在 100 UTF-16 code unit 内按字素边界截取，覆盖代理对/组合字符/ZWJ emoji；replayUnmatchedFiles 使用完整 JSON 解析并拒绝 null/非数组/空白元素/尾随内容；未新增字节流二次解码或协议 JSON 截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存区 62 文件=31 纳管生产文件+31 测试文件（测试按 v4 排除）；逐文件逐 hunk 已审查并留本记录。IDEA Reformat Code 通过 IDE MCP 对 29 个后端生产 Java 执行返回 ok，reformat 前后完整 diff 逐字节一致；实际命令 mvn -o -s maven-settings.xml test-compile checkstyle:check pmd:check BUILD SUCCESS、0 Checkstyle violations、PMD 通过；32 个直接/相邻测试类逐类标准 Maven 执行并保存日志（多数全绿；AiToolsInvocationTest 3、HtaxSeedCatalogTest 1、SpToolCallingManagerPendingArgumentsTest 8F/2E、ToolPreflightServiceTest 5F/1E 为基线既有失败且如实记录）；独立 DeepSeek APPROVED、K31-FINAL-2 APPROVED；干净归档回归、全量后端套件、真实模型/浏览器、多实例滚动验收的未执行边界见 DELIVERY.md（NOT_RUN 部分未写成通过）。"
+        }
+      }
     }
   ]
 }

@@ -111,7 +111,7 @@ public class ContextBuilder {
      * {@code enterPage({pageId, ..., selectedDefs})} 的调用点逐页对应）——
      * 只有这些页面上报的 {@code extra.selectedDefs} 才代表"用户当下在页面上勾的"。
      */
-    public static final List<String> SELECTION_PAGE_IDS = List.of("export");
+    public static final List<String> SELECTION_PAGE_IDS = List.of("export", "import");
 
     private static final List<String> UNSYNCED_SELECTION = Collections.singletonList(null);
 

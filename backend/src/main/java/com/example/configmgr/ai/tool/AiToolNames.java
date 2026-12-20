@@ -46,6 +46,11 @@ public final class AiToolNames {
 
     public static final String START_EXPORT = "start_export";
 
+    /**
+     * 导入准备卡的宿主内部协议名（不是模型工具，不进入 {@link #ALL}、不向模型披露）。
+     */
+    public static final String START_PRECHECK = "start_precheck";
+
     public static final String DOWNLOAD_EXPORT_FILES = "download_export_files";
 
     public static final String NAVIGATE_TO = "navigate_to";
@@ -97,7 +102,8 @@ public final class AiToolNames {
      * <p>预检、目标校验与资源锁共用这一份映射。
      */
     public enum ConfirmTool {
-        START_EXPORT(AiToolNames.START_EXPORT, Job.JobType.EXPORT, Task.TaskType.EXPORT);
+        START_EXPORT(AiToolNames.START_EXPORT, Job.JobType.EXPORT, Task.TaskType.EXPORT),
+        START_PRECHECK(AiToolNames.START_PRECHECK, Job.JobType.PRECHECK, Task.TaskType.IMPORT);
 
         private final String toolName;
 

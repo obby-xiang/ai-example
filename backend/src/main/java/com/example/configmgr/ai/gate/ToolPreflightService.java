@@ -3,7 +3,9 @@ package com.example.configmgr.ai.gate;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ReplyLanguage;
+import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
@@ -41,6 +43,7 @@ import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -117,6 +120,9 @@ public class ToolPreflightService {
         FRESH_PRECHECK("预检结果有效", "Precheck result is current"),
         HAS_ITEMS("配置项齐备", "Configuration items selected"),
         HAS_UPLOAD("上传文件齐备", "Upload present"),
+        SELECTION_INITIALIZED("选择已初始化", "Selection initialized"),
+        UPLOAD_PENDING("待上传文件", "Uploads pending"),
+        RUNNER_IDLE("没有在途执行器", "No active runner"),
         TARGET_CONSISTENT("目标任务一致", "Target task matches"),
         STEP_READY("步骤就绪", "Step ready"),
         CONDITIONS_DECIDED("筛选条件已确认", "Filter conditions confirmed"),
@@ -178,6 +184,20 @@ public class ToolPreflightService {
     private final JobService jobService;
 
     private final TaskFileRepository taskFileRepository;
+
+    private ObjectProvider<FileStorageService> fileStorageProvider;
+
+    /**
+     * 可选：{@code start_precheck} 启动指纹需要读取 UPLOAD 物理文件 sha256/size；缺失时启动预检失败关闭。
+     */
+    @Autowired(required = false)
+    public void setFileStorageProvider(ObjectProvider<FileStorageService> provider) {
+        this.fileStorageProvider = provider;
+    }
+
+    private FileStorageService fileStorageService() {
+        return this.fileStorageProvider == null ? null : this.fileStorageProvider.getIfAvailable();
+    }
 
     private ExportFilterSchemaService exportFilterSchemaService;
 
@@ -449,8 +469,9 @@ public class ToolPreflightService {
      */
     public PreflightReport inspect(String toolName, String argumentsJson, AiContext context,
                                    ExportStepPolicy exportStepPolicy) {
-        if (TOOL_CREATE_TASK.equals(toolName)) {
-            return inspectCreate(argumentsJson, context);
+        PreflightReport special = inspectSpecial(toolName, argumentsJson, context);
+        if (special != null) {
+            return special;
         }
         boolean english = isEnglish();
         AiToolNames.ConfirmTool confirmTool = AiToolNames.ConfirmTool.of(toolName)
@@ -512,6 +533,16 @@ public class ToolPreflightService {
                 reportHash);
     }
 
+    private PreflightReport inspectSpecial(String toolName, String argumentsJson, AiContext context) {
+        if (TOOL_CREATE_TASK.equals(toolName)) {
+            return inspectCreate(argumentsJson, context);
+        }
+        if (AiToolNames.START_PRECHECK.equals(toolName)) {
+            return inspectStartPrecheckLaunch(argumentsJson, context);
+        }
+        return null;
+    }
+
     /**
      * {@code create_task} 的专用预检：判"创建参数可用"。
      *
@@ -561,12 +592,157 @@ public class ToolPreflightService {
     }
 
     /**
+     * 准备阶段预检（挂起准备卡）：只校验 ACTIVE IMPORT、UPLOAD 步骤、选择已初始化且 items 非空、
+     * 无在途作业/runner 冲突与目标一致；缺 UPLOAD 仅作为卡片提示不阻断挂卡。{@code reportHash} 为
+     * {@code preparationHash}（不含卡内可变上传内容/版本/数量）。
+     */
+    public PreflightReport inspectStartPrecheckPreparation(String argumentsJson, AiContext context) {
+        boolean english = isEnglish();
+        Long taskId = taskIdOf(argumentsJson);
+        Optional<Task> found = jobService.findTask(taskId);
+        Task task = found.orElse(null);
+        StartState state = startState(taskId, task);
+        Map<String, Object> target = targetOf(taskId, found);
+        ImportPrecheckFacts.PreparationSnapshot prep = ImportPrecheckFacts.preparation(
+                taskId == null ? 0L : taskId, task, state.inFlight(), state.runner(), state.finalized());
+        List<PreflightReport.Check> checks = preparationChecks(taskId, task, state, english, context);
+        List<String> missing = missingUploadHints(taskId, state.defCodes());
+        checks.add(PreflightReport.check(CheckCode.UPLOAD_PENDING, true,
+                argsOf("taskId", taskId, "missing", missing, "itemCount", state.defCodes().size()),
+                missing.isEmpty() ? "" : english ? "Uploads pending in the preparation card: "
+                        + StringUtils.join(missing, ", ") : "待准备卡内上传：" + StringUtils.join(missing, "、")));
+        boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
+        String impactText = english ? "Will prepare precheck for " + state.defCodes().size() + " configuration items"
+                : "将准备预检：" + state.defCodes().size() + " 个配置项";
+        String configSummary = renderConfigCodes(state.defCodes(), english);
+        return new PreflightReport(pass, target, checks, impactText, configSummary, null, null,
+                ImportPrecheckFacts.preparationHash(prep));
+    }
+
+    /**
+     * 启动阶段预检（批准时）：每个选中 defCode 恰好一个 UPLOAD，读取 storageKey/@Version/sha256/size
+     * 计算 {@code launchFactsHash}；缺失/重复/非法元数据失败关闭。
+     */
+    public PreflightReport inspectStartPrecheckLaunch(String argumentsJson, AiContext context) {
+        boolean english = isEnglish();
+        Long taskId = taskIdOf(argumentsJson);
+        Optional<Task> found = jobService.findTask(taskId);
+        Task task = found.orElse(null);
+        StartState state = startState(taskId, task);
+        Map<String, Object> target = targetOf(taskId, found);
+        List<TaskFile> uploads = taskId == null || this.taskFileRepository == null ? List.of()
+                : this.taskFileRepository.findByTaskIdAndFileType(taskId, "UPLOAD");
+        ImportPrecheckFacts.LaunchSnapshot launch = ImportPrecheckFacts.launch(
+                taskId == null ? 0L : taskId, state.defCodes(), uploads, fileStorageService());
+        List<PreflightReport.Check> checks = preparationChecks(taskId, task, state, english, context);
+        Map<String, Object> uploadArgs = argsOf("taskId", taskId, "itemCount", state.defCodes().size(),
+                "uploaded", launch.files().size(), "missing", launch.missing(), "duplicates", launch.duplicates(),
+                "invalid", launch.invalid());
+        checks.add(PreflightReport.check(CheckCode.HAS_UPLOAD,
+                task != null && !state.defCodes().isEmpty() && launch.isComplete(), uploadArgs,
+                uploadDetail(launch, english)));
+        boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
+        String impactText = english ? "Will start precheck for " + state.defCodes().size() + " configuration items"
+                : "将启动预检：" + state.defCodes().size() + " 个配置项";
+        String configSummary = renderConfigCodes(state.defCodes(), english);
+        return new PreflightReport(pass, target, checks, impactText, configSummary, null, null,
+                ImportPrecheckFacts.launchFactsHash(launch));
+    }
+
+    private List<PreflightReport.Check> preparationChecks(Long taskId, Task task, StartState state, boolean english,
+                                                          AiContext context) {
+        boolean exists = task != null;
+        List<PreflightReport.Check> checks = new ArrayList<>();
+        checks.add(PreflightReport.check(CheckCode.TASK_EXISTS, exists, argsOf("taskId", taskId),
+                exists ? "" : english ? "Task #" + taskId + " not found" : "未找到任务 #" + taskId));
+        checks.add(precheckTypeStatusCheck(taskId, task, state, english));
+        checks.add(precheckUploadStepCheck(taskId, task, english));
+        checks.add(PreflightReport.check(CheckCode.HAS_ITEMS, !state.defCodes().isEmpty(),
+                argsOf("taskId", taskId, "itemCount", state.defCodes().size()),
+                english ? "Select configuration items before precheck" : "请先选择配置项再发起预检"));
+        checks.add(precheckSelectionInitializedCheck(taskId, task, state, english));
+        checks.add(precheckInFlightCheck(taskId, state, english));
+        checks.add(PreflightReport.check(CheckCode.RUNNER_IDLE, !state.runner(), argsOf("taskId", taskId),
+                state.runner() ? english ? "A previous runner is still active" : "上一次执行器仍在收尾" : ""));
+        checks.add(targetConsistencyCheck(taskId, exists, context, english));
+        return checks;
+    }
+
+    private static PreflightReport.Check precheckTypeStatusCheck(Long taskId, Task task, StartState state,
+                                                                 boolean english) {
+        boolean valid = task != null && task.getType() == Task.TaskType.IMPORT
+                && task.getStatus() == Task.TaskStatus.ACTIVE && !state.finalized();
+        return PreflightReport.check(CheckCode.TYPE_MATCH, valid,
+                argsOf("taskId", taskId, "taskType", task == null ? null : String.valueOf(task.getType())),
+                valid ? "" : english ? "Task must be an ACTIVE IMPORT task" : "任务必须是 ACTIVE 的 IMPORT 任务");
+    }
+
+    private static PreflightReport.Check precheckUploadStepCheck(Long taskId, Task task, boolean english) {
+        boolean ready = task != null && TaskSteps.UPLOAD.equals(task.getCurrentStep());
+        return PreflightReport.check(CheckCode.STEP_READY, ready,
+                argsOf("taskId", taskId, "step", task == null ? null : task.getCurrentStep(),
+                        "expectedStep", TaskSteps.UPLOAD),
+                ready ? "" : english ? "Task must be at the UPLOAD step" : "任务必须处于 UPLOAD 步骤");
+    }
+
+    private static PreflightReport.Check precheckSelectionInitializedCheck(Long taskId, Task task, StartState state,
+                                                                          boolean english) {
+        boolean initialized = task != null && TaskSlotResolver.isSelectionInitialized(task)
+                && !state.defCodes().isEmpty();
+        return PreflightReport.check(CheckCode.SELECTION_INITIALIZED, initialized, argsOf("taskId", taskId),
+                initialized ? "" : english ? "Selection must be initialized" : "配置选择尚未初始化");
+    }
+
+    private static PreflightReport.Check precheckInFlightCheck(Long taskId, StartState state, boolean english) {
+        return PreflightReport.check(CheckCode.NO_JOB_IN_FLIGHT, !state.inFlight(),
+                argsOf("taskId", taskId, "jobType", Job.JobType.PRECHECK.name()),
+                state.inFlight() ? english ? "Another precheck is running for this task" : "该任务已有正在执行的预检" : "");
+    }
+
+    private StartState startState(Long taskId, Task task) {
+        if (task == null) {
+            return new StartState(List.of(), false, false, false);
+        }
+        return new StartState(ImportPrecheckFacts.sortedSelection(task),
+                jobService.inFlightConflict(taskId, Job.JobType.PRECHECK) != null,
+                jobService.runnerConflict(taskId) != null,
+                jobService.finalizedConflict(taskId, Job.JobType.PRECHECK) != null);
+    }
+
+    private List<String> missingUploadHints(Long taskId, List<String> defCodes) {
+        if (taskId == null || this.taskFileRepository == null) {
+            return defCodes;
+        }
+        List<TaskFile> uploads = this.taskFileRepository.findByTaskIdAndFileType(taskId, "UPLOAD");
+        List<String> present = ObjectUtils.getIfNull(uploads, List.<TaskFile>of()).stream()
+                .map(TaskFile::getDefCode).filter(StringUtils::isNotBlank).toList();
+        return defCodes.stream().filter(code -> !present.contains(code)).toList();
+    }
+
+    private static String uploadDetail(ImportPrecheckFacts.LaunchSnapshot launch, boolean english) {
+        List<String> parts = new ArrayList<>();
+        if (CollectionUtils.isNotEmpty(launch.missing())) {
+            parts.add((english ? "missing: " : "缺失：") + StringUtils.join(launch.missing(), ", "));
+        }
+        if (CollectionUtils.isNotEmpty(launch.duplicates())) {
+            parts.add((english ? "duplicates: " : "重复：") + StringUtils.join(launch.duplicates(), ", "));
+        }
+        if (CollectionUtils.isNotEmpty(launch.invalid())) {
+            parts.add((english ? "invalid metadata: " : "非法元数据：") + StringUtils.join(launch.invalid(), ", "));
+        }
+        return StringUtils.join(parts, "; ");
+    }
+
+    private record StartState(List<String> defCodes, boolean inFlight, boolean runner, boolean finalized) {
+    }
+
+    /**
      * 解析创建参数并解析续接目标：续接成功时类型/标题/taskId 以目标任务为准。
      */
     private CreateInputs createInputs(String argumentsJson, AiContext context) {
         boolean english = isEnglish();
         Map<String, Object> target = new LinkedHashMap<>();
-        String type = argumentText(argumentsJson, "type");
+        String type = argumentText(argumentsJson, "taskType");
         String title = argumentText(argumentsJson, "title");
         boolean typeValid = Strings.CI.equals("EXPORT", type) || Strings.CI.equals("IMPORT", type);
         Task.TaskType requestedType = typeValid
@@ -825,6 +1001,17 @@ public class ToolPreflightService {
     private CreateImpact renderContinuationImpact(Task task, ConditionView continued, boolean english) {
         String title = task.getTitle();
         String trimmedTitle = StringUtils.trim(title);
+        if (task.getType() == Task.TaskType.IMPORT) {
+            String importText = english
+                    ? "Will continue IMPORT task #" + task.getId()
+                    + (StringUtils.isBlank(title) ? "" : " \"" + trimmedTitle + "\"")
+                    + "; configuration updates will refresh the import selection card and continue after submission"
+                    : "将续接 IMPORT 任务 #" + task.getId()
+                    + (StringUtils.isBlank(title) ? "" : "「" + trimmedTitle + "」")
+                    + "；本次配置更新会刷新导入选择卡，提交后继续";
+            return new CreateImpact(importText, "continue:IMPORT:" + task.getId() + ":" + StringUtils.defaultString(title),
+                    "continue:none");
+        }
         String text = english
                 ? "Will continue " + task.getType() + " task #" + task.getId()
                 + (StringUtils.isBlank(title) ? "" : " \"" + trimmedTitle + "\"")
@@ -926,6 +1113,10 @@ public class ToolPreflightService {
      */
     private String createConditionSummary(ConditionsRequest requested, String type,
                                           List<String> defCodes, boolean english) {
+        if (Strings.CI.equals("IMPORT", type)) {
+            return english ? "not applicable (import tasks have no export filter conditions)"
+                    : "不适用（导入任务不使用导出筛选条件）";
+        }
         if (!Strings.CI.equals("EXPORT", type) || !requested.present()) {
             return notDetermined(english);
         }
@@ -1175,25 +1366,26 @@ public class ToolPreflightService {
                     ? "Task #" + taskId + " is not the task bound to the current context; nothing was continued"
                     : "任务 #" + taskId + " 不是当前上下文绑定的任务，本次未续接");
         }
-        if (requestedType != Task.TaskType.EXPORT) {
+        if (requestedType != Task.TaskType.EXPORT && requestedType != Task.TaskType.IMPORT) {
             return ContinuationTarget.failed(english
-                    ? "create_task can continue only an EXPORT task"
-                    : "create_task 只能续接 EXPORT 任务");
+                    ? "create_task can continue only an EXPORT or IMPORT task"
+                    : "create_task 只能续接 EXPORT 或 IMPORT 任务");
         }
         return null;
     }
 
     private ContinuationTarget continuationEligibilityFailure(Task task, Long taskId, Task.TaskType requestedType,
                                                               boolean english) {
-        if (task.getType() != Task.TaskType.EXPORT) {
+        if (task.getType() != requestedType) {
             return ContinuationTarget.failed(english
-                    ? "Task #" + taskId + " is not an EXPORT task; nothing was continued"
-                    : "任务 #" + taskId + " 不是 EXPORT 任务，本次未续接");
+                    ? "Task #" + taskId + " is not a " + requestedType + " task; nothing was continued"
+                    : "任务 #" + taskId + " 不是 " + requestedType + " 任务，本次未续接");
         }
         if (task.getStatus() != Task.TaskStatus.ACTIVE) {
             return ContinuationTarget.failed(english
-                    ? "Task #" + taskId + " is " + task.getStatus() + "; only ACTIVE EXPORT tasks can be continued"
-                    : "任务 #" + taskId + " 已是 " + task.getStatus() + "，只能续接未完成的 EXPORT 任务");
+                    ? "Task #" + taskId + " is " + task.getStatus() + "; only ACTIVE " + requestedType
+                    + " tasks can be continued"
+                    : "任务 #" + taskId + " 已是 " + task.getStatus() + "，只能续接未完成的 " + requestedType + " 任务");
         }
         if (!TaskService.isContinuationEligible(task, requestedType)) {
             return ContinuationTarget.failed(english

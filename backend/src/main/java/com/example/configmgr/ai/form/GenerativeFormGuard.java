@@ -88,13 +88,17 @@ public class GenerativeFormGuard implements FrontendToolGuard {
      * 首次/未初始化仍由宿主选择卡负责。
      */
     private static boolean canSelectModel(AiContext context, TaskSlots slots) {
-        return context != null
-                && "export".equals(context.getPage())
-                && context.getTaskId() != null && context.getTaskId() > 0L
-                && "EXPORT".equals(context.getTaskType())
-                && "SELECT_DEFS".equals(context.getStep())
-                && !slots.isUnavailable()
-                && slots.selectionInitialized();
+        if (context == null || context.getTaskId() == null || context.getTaskId() <= 0L
+                || slots.isUnavailable() || !slots.selectionInitialized()) {
+            return false;
+        }
+        if ("EXPORT".equals(context.getTaskType())) {
+            return "export".equals(context.getPage()) && "SELECT_DEFS".equals(context.getStep());
+        }
+        if ("IMPORT".equals(context.getTaskType())) {
+            return "import".equals(context.getPage()) && "UPLOAD".equals(context.getStep());
+        }
+        return false;
     }
 
     /**

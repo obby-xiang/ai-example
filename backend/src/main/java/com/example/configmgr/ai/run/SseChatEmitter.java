@@ -3415,7 +3415,8 @@ public class SseChatEmitter {
         frame.put("code", code);
         frame.put("retryable", outcome.isRetryable(code));
         Map<String, Object> target = ToolResultEnvelope.targetOf(pending.getArguments(), pending.getCreatedTaskId(),
-                pending.getCreatedJobId());
+                pending.getCreatedJobId(), ToolResultEnvelope.acceptedJobStatus(pending.getName(), outcome,
+                        pending.getCreatedJobId()));
         if (MapUtils.isNotEmpty(target)) {
             frame.put("target", target);
         }
@@ -3519,7 +3520,8 @@ public class SseChatEmitter {
         frame.put("code", code);
         frame.put("retryable", outcome.isRetryable(code));
         Map<String, Object> target = ToolResultEnvelope.targetOf(pending.getArguments(), pending.getCreatedTaskId(),
-                pending.getCreatedJobId());
+                pending.getCreatedJobId(), ToolResultEnvelope.acceptedJobStatus(pending.getName(), outcome,
+                        pending.getCreatedJobId()));
         if (MapUtils.isNotEmpty(target)) {
             frame.put("target", target);
         }

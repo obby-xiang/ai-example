@@ -47,7 +47,7 @@ class AiToolsCreateTaskFailureTest {
         when(this.taskService.createIdempotent(Task.TaskType.EXPORT, "导出任务", "run-unavailable"))
                 .thenThrow(new AiStateUnavailableException("redis unavailable"));
 
-        assertThatThrownBy(() -> this.aiTools.createTask(null, null, null, null, null, null,
+        assertThatThrownBy(() -> this.aiTools.createTask(null, null, null, null, null, null, null,
                 new ToolContext(Map.of("runId", "run-unavailable"))))
                 .isInstanceOfSatisfying(AiStateUnavailableException.class, ex ->
                         assertThat(ex.getCode()).isEqualTo(ErrorCodes.AI_REDIS_UNAVAILABLE));
@@ -58,7 +58,7 @@ class AiToolsCreateTaskFailureTest {
         when(this.taskService.createIdempotent(Task.TaskType.EXPORT, "导出任务", "run-other-failure"))
                 .thenThrow(new IllegalStateException("database unavailable"));
 
-        assertThatThrownBy(() -> this.aiTools.createTask(null, null, null, null, null, null,
+        assertThatThrownBy(() -> this.aiTools.createTask(null, null, null, null, null, null, null,
                 new ToolContext(Map.of("runId", "run-other-failure"))))
                 .isInstanceOfSatisfying(CodedIllegalStateException.class, ex ->
                         assertThat(ex.getCode()).isEqualTo(ErrorCodes.TOOL_EXECUTION_FAILED))

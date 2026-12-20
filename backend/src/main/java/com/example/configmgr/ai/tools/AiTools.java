@@ -2,6 +2,7 @@ package com.example.configmgr.ai.tools;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
@@ -34,6 +35,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -41,6 +43,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
@@ -461,7 +464,7 @@ public class AiTools {
      * @param openWizard  是否让宿主创建后自动打开向导；省略 = true
      * @param toolContext 宿主上下文（含 {@code runId}，单轮上限/幂等的作用域）；直调测试可为 null
      */
-    @Tool(name = AiToolNames.CREATE_TASK, description = "用户要求导出、筛选或准备导出配置（包括“导出X配置”“导出0021X配置”这类动作句）时：准确配置编码直接调用 create_task；完全未指定配置直接调用 create_task 且 defCodes=[]，不得先用列表摸底；用户点到明确配置名称或简称时，必须先调用 list_config_defs 校准权威编码与名称，再以编码 create_task；不以知识库、get_config_def 作为创建前置，也不以文字追问代替创建。 默认新建：不因当前页已绑定任务或标题相同而续接；只有用户明确要求继续当前导出任务时才传 continuationOfTaskId=当前任务号。 续接只允许当前上下文绑定的同类型未完成 EXPORT 任务；任务不存在、已完成、类型不符或非当前任务时如实说明并停止。 续接未明确修改配置时 defCodes 可省略/null/[]，均表示无修改；只有用户明确清空全部配置时才传 clearDefinitions=true；明确修改传最终完整集合。 续接未明确修改条件时必须整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有用户明确清空全部条件时才传 {}。 续接明确修改时仍传最终完整集合/完整条件；非空 conditions 只对明确点名的 defCode 整体替换其完整条件，未点名配置保留，省略字段视为删除。 续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。标题不是续接身份。 固定创建 EXPORT 任务；NEW（未传 continuationOfTaskId）必须显式传 defCodes：用户点名或引用的配置必须在数组中包含且不得为空；明确名称或简称先经 list_config_defs 校准，defCodes 传校准后的权威编码，一个配置一个数组元素，不合并多个配置；准确编码可直接复用；校准无唯一匹配时不猜测、不反复查询、不阻断，create_task 传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改；用户完全未指定配置时同样传 []。NEW EXPORT 必须显式传 conditions（无筛选传 {}）。 defCodes 只放配置编码；无法唯一校准时传 defCodes=[]（不猜编码），由选择卡按既有默认全选规则兜底且用户可修改；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。 先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。 字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡，不得清空 fields。 非空 conditions 按 defCodes 分组：单配置 entry 保持 fieldCode/operator/value；多配置专属条件必须带属于所选 defCodes 的 defCode，同配置同字段不得重复。 公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法为 operator=IN、value=[明确编码/完整英文名/完整中文别名]，可省略 defCode 共享到所有支持的已选配置；也接受 EQ+单个字符串并由宿主归一为 IN 数组。无法确定或引用不完整时省略该条件并继续创建，由筛选卡兜底；不得放入 defCodes 或配置专属字段，也不因此阻断创建。 公共计税单元编码是四位数字字符串（含前导零）；配置名称前出现该编码且未明确指定其他业务字段时，必须放入 taxCalcCommunityCode，不得放入配置专属编码字段。 字段必须属于目标配置项的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、 FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理；创建条件只接受 fields，不使用独立范围键。 defCodes 只作配置选择卡预选，conditions 只写入当前会话与 run 的导出筛选草案；创建确认只创建任务，不写配置项勾选或任务条目条件。 标题不追问，缺省按导出任务生成。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。 未明确要求限制后续配置、打开或启动时，默认完整续接，openWizard 省略或传 true；用户明确限定创建后停止时才传 false。 完整导出在配置选择后通过筛选启动确认卡核对并冻结当前输入，批准后才真实执行；SUSPENDED 不得提前 DONE。 用户明确要下载已有导出文件时改用 download_export_files；本工具不下载文件，也不得把下载已有文件的请求改写成创建任务。",
+    @Tool(name = AiToolNames.CREATE_TASK, description = "用户要求导出、筛选或准备导出配置（包括“导出X配置”“导出0021X配置”这类动作句）时：准确配置编码直接调用 create_task；完全未指定配置直接调用 create_task 且 defCodes=[]，不得先用列表摸底；用户点到明确配置名称或简称时，必须先调用 list_config_defs 校准权威编码与名称，再以编码 create_task；不以知识库、get_config_def 作为创建前置，也不以文字追问代替创建。 默认新建：不因当前页已绑定任务或标题相同而续接；只有用户明确要求继续当前导出任务时才传 continuationOfTaskId=当前任务号。 续接只允许当前上下文绑定的同类型未完成 EXPORT 任务；任务不存在、已完成、类型不符或非当前任务时如实说明并停止。 续接未明确修改配置时 defCodes 可省略/null/[]，均表示无修改；只有用户明确清空全部配置时才传 clearDefinitions=true；明确修改传最终完整集合。 续接未明确修改条件时必须整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有用户明确清空全部条件时才传 {}。 续接明确修改时仍传最终完整集合/完整条件；非空 conditions 只对明确点名的 defCode 整体替换其完整条件，未点名配置保留，省略字段视为删除。 续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。标题不是续接身份。 固定创建 EXPORT 任务；NEW（未传 continuationOfTaskId）必须显式传 defCodes：用户点名或引用的配置必须在数组中包含且不得为空；明确名称或简称先经 list_config_defs 校准，defCodes 传校准后的权威编码，一个配置一个数组元素，不合并多个配置；准确编码可直接复用；校准无唯一匹配时不猜测、不反复查询、不阻断，create_task 传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改；用户完全未指定配置时同样传 []。NEW EXPORT 必须显式传 conditions（无筛选传 {}）。 defCodes 只放配置编码；无法唯一校准时传 defCodes=[]（不猜编码），由选择卡按既有默认全选规则兜底且用户可修改；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。 先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。 字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡，不得清空 fields。 非空 conditions 按 defCodes 分组：单配置 entry 保持 fieldCode/operator/value；多配置专属条件必须带属于所选 defCodes 的 defCode，同配置同字段不得重复。 公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法为 operator=IN、value=[明确编码/完整英文名/完整中文别名]，可省略 defCode 共享到所有支持的已选配置；也接受 EQ+单个字符串并由宿主归一为 IN 数组。无法确定或引用不完整时省略该条件并继续创建，由筛选卡兜底；不得放入 defCodes 或配置专属字段，也不因此阻断创建。 公共计税单元编码是四位数字字符串（含前导零）；配置名称前出现该编码且未明确指定其他业务字段时，必须放入 taxCalcCommunityCode，不得放入配置专属编码字段。 字段必须属于目标配置项的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、 FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理；创建条件只接受 fields，不使用独立范围键。 defCodes 只作配置选择卡预选，conditions 只写入当前会话与 run 的导出筛选草案；创建确认只创建任务，不写配置项勾选或任务条目条件。 标题不追问，缺省按导出任务生成。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。 未明确要求限制后续配置、打开或启动时，默认完整续接，openWizard 省略或传 true；用户明确限定创建后停止时才传 false。 完整导出在配置选择后通过筛选启动确认卡核对并冻结当前输入，批准后才真实执行；SUSPENDED 不得提前 DONE。 用户明确要下载已有导出文件时改用 download_export_files；本工具不下载文件，也不得把下载已有文件的请求改写成创建任务。 可选 taskType=EXPORT|IMPORT，缺省 EXPORT，上述导出规则在缺省或显式 EXPORT 时不变；用户要求创建导入任务时传 taskType=IMPORT，defCodes 传已知配置编码或 []（未指定时），IMPORT 不使用 conditions 与筛选草案，创建后若完整接续须单独调用 navigate_to(page=\"import\", taskId=任务号) 打开导入向导，不进入导出筛选。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.DANGER)
@@ -473,9 +476,10 @@ public class AiTools {
             @ToolParam(description = "仅续接时明确清空全部配置才传 true；默认 false。false/省略且 defCodes 缺失/null/[] 表示不修改；true 时 defCodes 必须缺失/null/[]，非空冲突。NEW 不得传 true", required = false) Boolean clearDefinitions,
             @ToolParam(description = "续接当前导出任务时才传当前任务号；不传=新建。只有当前上下文绑定的同类型未完成 EXPORT 任务可续接；标题不作为续接身份", required = false) Long continuationOfTaskId,
             @ToolParam(description = "是否打开向导；省略或 true 表示打开，用户明确限定创建后停止时传 false", required = false) Boolean openWizard,
+            @ToolParam(description = "任务类型：EXPORT（导出，缺省）或 IMPORT（导入）；省略按 EXPORT 处理", required = false) String taskType,
             ToolContext toolContext) {
-        Task.TaskType taskType = Task.TaskType.EXPORT;
-        String effectiveTitle = TaskService.effectiveCreateTitle(taskType, title);
+        Task.TaskType resolvedType = resolveCreateTaskType(taskType);
+        String effectiveTitle = TaskService.effectiveCreateTitle(resolvedType, title);
         boolean shouldOpenWizard = BooleanUtils.isNotFalse(openWizard);
         Map<String, Object> context = toolContext == null ? null : toolContext.getContext();
         String runId = context == null ? null : Objects.toString(context.get("runId"), null);
@@ -489,8 +493,8 @@ public class AiTools {
                                 + " is not the task bound to the current context; no task was created or continued");
             }
             TaskService.CreateOutcome outcome = continuationOfTaskId == null
-                    ? taskService.createIdempotent(taskType, effectiveTitle, runId)
-                    : taskService.createIdempotent(taskType, effectiveTitle, runId, continuationOfTaskId);
+                    ? taskService.createIdempotent(resolvedType, effectiveTitle, runId)
+                    : taskService.createIdempotent(resolvedType, effectiveTitle, runId, continuationOfTaskId);
             return createTaskOutcomeText(outcome, shouldOpenWizard, context, continuationOfTaskId != null);
         } catch (ConflictException e) {
             throw e;
@@ -500,6 +504,21 @@ public class AiTools {
             throw new CodedIllegalStateException(ErrorCodes.TOOL_EXECUTION_FAILED,
                     "Failed to create the task; verify the current task state and retry, or contact an administrator", e);
         }
+    }
+
+    private static Task.TaskType resolveCreateTaskType(String raw) {
+        if (StringUtils.isBlank(raw)) {
+            return Task.TaskType.EXPORT;
+        }
+        String normalized = StringUtils.upperCase(StringUtils.trim(raw), Locale.ROOT);
+        if (Strings.CS.equals("EXPORT", normalized)) {
+            return Task.TaskType.EXPORT;
+        }
+        if (Strings.CS.equals("IMPORT", normalized)) {
+            return Task.TaskType.IMPORT;
+        }
+        throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
+                "taskType only supports EXPORT or IMPORT");
     }
 
     private static String createTaskOutcomeText(TaskService.CreateOutcome outcome,
@@ -518,6 +537,12 @@ public class AiTools {
             return String.format("%s（标题：%s，当前步骤：%s）。%s%s",
                     action, task.getTitle(), task.getCurrentStep(), reusedTaskFacts(task), nextAction);
         }
+        if (task.getType() == Task.TaskType.IMPORT) {
+            return String.format("已创建导入任务 #%d（标题：%s，当前步骤：%s）。创建不等于执行：尚未启动任何作业；"
+                            + "导入配置项与文件准备在导入向导与准备卡中由用户确认后继续。"
+                            + "用户明确限定创建后停止时可返回任务号收尾。" + nextAction,
+                    task.getId(), task.getTitle(), task.getCurrentStep());
+        }
         return String.format("已创建导出任务 #%d（标题：%s，当前步骤：%s）。创建不等于执行：尚未启动任何作业；"
                         + "defCodes 仅用于配置选择卡预选，筛选条件仅进入当前导出草案。"
                         + "用户明确限定创建后停止时可返回任务号收尾。" + nextAction
@@ -526,6 +551,12 @@ public class AiTools {
     }
 
     private static String nextCreateTaskAction(Task task, boolean shouldOpenWizard) {
+        if (task.getType() == Task.TaskType.IMPORT) {
+            return shouldOpenWizard
+                    ? "若原始意图是完整导入，下一步 navigate_to(page=\"import\", taskId=" + task.getId() + ") 打开导入向导，"
+                    + "按真实步骤完成配置选择与文件准备；挂起等待不是完成。"
+                    : "仅创建，不自动打开导入向导、代选或生成卡片；以后你明确打开或继续时仍可继续。";
+        }
         return shouldOpenWizard
                 ? "若原始意图是完整导出，下一步 navigate_to(page=\"export\", taskId=" + task.getId() + ") 打开向导，"
                 + "按真实步骤完成所需配置/条件，再经确认启动；挂起等待不是完成。"
@@ -576,14 +607,14 @@ public class AiTools {
      * 页面导航。披露范围为 {@code *}：它是任意页面进入向导的唯一入口动作，
      * 目标页面的合法性由前端动作表白名单（{@code allowPages}）兜底校验。
      */
-    @Tool(name = AiToolNames.NAVIGATE_TO, description = "跳转页面（前端执行）。目标页面：tasks（任务中心）/export（导出向导）/definitions（配置定义）/data（数据浏览）； settings_ai（AI 设置）/import（导入向导）是纯页面目标， 不绑定任务、不读取设置表单、不恢复 AI 导入。 export 可带 taskId 打开已有任务向导；create_task 返回任务 id 后用它打开该任务。 只打开任务时，页面、任务绑定与详情就绪后即可收尾；完整执行时下一批按最新披露继续， 不要在同一批里并排调用后续动作。同一目标页不要重复导航。")
+    @Tool(name = AiToolNames.NAVIGATE_TO, description = "跳转页面（前端执行）。目标页面：tasks（任务中心）/export（导出向导）/definitions（配置定义）/data（数据浏览）； settings_ai（AI 设置）是纯页面目标，不绑定任务、不读取设置表单；import 不带 taskId 时只打开导入纯页面，带 taskId 时绑定并恢复对应导入向导。 export/import 可带 taskId 打开已有任务向导；create_task 返回任务 id 后用它打开该任务。 只打开任务时，页面、任务绑定与详情就绪后即可收尾；完整执行时下一批按最新披露继续， 不要在同一批里并排调用后续动作。同一目标页不要重复导航。")
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.U)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
     public String navigateTo(
-            @ToolParam(description = "目标页面：tasks（任务中心）/export（导出向导）/definitions（配置定义）/data（数据浏览）；settings_ai/import 为纯页面目标，不绑定任务") String page,
-            @ToolParam(description = "任务ID：打开已有任务的导出向导时必填（可从 list_tasks 或任务中心获得）；纯页面目标忽略", required = false) Long taskId) {
+            @ToolParam(description = "目标页面：tasks（任务中心）/export（导出向导）/import（导入向导）/definitions（配置定义）/data（数据浏览）；settings_ai 为纯页面目标，import 不带 taskId 时也仅打开纯页面") String page,
+            @ToolParam(description = "任务ID：打开已有任务的导出或导入向导时必填（可从 list_tasks 或任务中心获得）；纯页面目标忽略", required = false) Long taskId) {
         return FRONTEND_STUB;
     }
 

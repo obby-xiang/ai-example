@@ -1,0 +1,167 @@
+package com.example.configmgr.ai.gate;
+
+import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.job.service.JobService;
+import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.entity.TaskItem;
+import com.example.configmgr.task.repo.TaskFileRepository;
+import com.example.configmgr.ai.tool.AiContext;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class ToolPreflightImportCreateTest {
+
+    private static final long TASK_ID = 42L;
+
+    private final JobService jobService = mock(JobService.class);
+
+    private final DefinitionService definitionService = mock(DefinitionService.class);
+
+    private final ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(this.jobService,
+            mock(TaskFileRepository.class), this.definitionService);
+
+    @BeforeEach
+    void setUp() {
+        when(this.jobService.findTask(anyLong())).thenReturn(Optional.empty());
+        when(this.jobService.findTask(null)).thenReturn(Optional.empty());
+        when(this.jobService.finalizedConflict(anyLong(), any())).thenReturn(null);
+        when(this.jobService.inFlightConflict(anyLong(), any())).thenReturn(null);
+        when(this.jobService.latestPrecheck(anyLong())).thenReturn(Optional.empty());
+        when(this.definitionService.findByCode("A")).thenReturn(new ConfigDefinition());
+        when(this.definitionService.findByCode("B")).thenReturn(new ConfigDefinition());
+    }
+
+    @Test
+    void importNewCreatePreflightHasIndependentSummaryAndHash() {
+        ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"defCodes\":[\"A\"],\"openWizard\":true,\"conditions\":{}}",
+                AiContext.empty());
+
+        assertThat(report.pass()).isTrue();
+        assertThat(report.target()).containsEntry("type", "IMPORT");
+        assertThat(report.configSummary()).contains("A");
+        assertThat(report.conditionSummary()).contains("不适用");
+
+        ToolPreflightService.PreflightReport export = this.preflight.inspect("create_task",
+                "{\"taskType\":\"EXPORT\",\"defCodes\":[\"A\"],\"openWizard\":true,\"conditions\":{}}",
+                AiContext.empty());
+        assertThat(export.pass()).isTrue();
+        assertThat(export.reportHash()).isNotEqualTo(report.reportHash());
+        assertThat(export.conditionSummary()).doesNotContain("不适用");
+    }
+
+    @Test
+    void importOpenWizardChangesReportHash() {
+        ToolPreflightService.PreflightReport open = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"defCodes\":[\"A\"],\"openWizard\":true}", AiContext.empty());
+        ToolPreflightService.PreflightReport closed = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"defCodes\":[\"A\"],\"openWizard\":false}", AiContext.empty());
+
+        assertThat(open.pass()).isTrue();
+        assertThat(closed.pass()).isTrue();
+        assertThat(open.target()).containsEntry("openWizard", true);
+        assertThat(closed.target()).containsEntry("openWizard", false);
+        assertThat(open.reportHash()).isNotEqualTo(closed.reportHash());
+    }
+
+    @Test
+    void importContinuationAcceptsBoundActiveImportTaskAndRejectsOtherTypes() {
+        Task importTask = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+        when(this.jobService.findTask(TASK_ID)).thenReturn(Optional.of(importTask));
+        AiContext bound = AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, "ACTIVE", Map.of());
+
+        ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"continuationOfTaskId\":" + TASK_ID + "}", bound);
+
+        assertThat(report.pass()).isTrue();
+        assertThat(report.target()).containsEntry("taskId", String.valueOf(TASK_ID));
+        assertThat(report.impact()).contains("IMPORT");
+        assertThat(report.conditionSummary()).contains("不适用");
+
+        Task exportTask = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
+        when(this.jobService.findTask(TASK_ID)).thenReturn(Optional.of(exportTask));
+        ToolPreflightService.PreflightReport mismatch = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"continuationOfTaskId\":" + TASK_ID + "}", bound);
+        assertThat(mismatch.pass()).isFalse();
+    }
+
+    @Test
+    void importContinuationRejectsNonActiveOrNonCurrentTask() {
+        Task active = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+        when(this.jobService.findTask(TASK_ID)).thenReturn(Optional.of(active));
+
+        ToolPreflightService.PreflightReport otherBound = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"continuationOfTaskId\":" + TASK_ID + "}",
+                AiContext.of("import", "IMPORT", "UPLOAD", 99L, "ACTIVE", Map.of()));
+        assertThat(otherBound.pass()).isFalse();
+
+        Task completed = task(Task.TaskType.IMPORT, Task.TaskStatus.COMPLETED);
+        when(this.jobService.findTask(TASK_ID)).thenReturn(Optional.of(completed));
+        ToolPreflightService.PreflightReport notActive = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"continuationOfTaskId\":" + TASK_ID + "}",
+                AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, "COMPLETED", Map.of()));
+        assertThat(notActive.pass()).isFalse();
+    }
+
+    @Test
+    void importCreateRejectsUnknownDefCodeAndMissingDefCodes() {
+        when(this.definitionService.findByCode("UNKNOWN")).thenThrow(
+                new ResourceNotFoundException("RESOURCE_NOT_FOUND", "not found"));
+        ToolPreflightService.PreflightReport unknown = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"defCodes\":[\"UNKNOWN\"]}", AiContext.empty());
+        assertThat(unknown.pass()).isFalse();
+
+        ToolPreflightService.PreflightReport missing = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\"}", AiContext.empty());
+        assertThat(missing.pass()).isFalse();
+    }
+
+    @Test
+    void exportCreatePreflightContractRemainsUnchanged() {
+        ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task",
+                "{\"taskType\":\"EXPORT\",\"defCodes\":[\"A\",\"B\"],\"conditions\":{}}", AiContext.empty());
+
+        assertThat(report.pass()).isTrue();
+        assertThat(report.target()).containsEntry("type", "EXPORT");
+        assertThat(report.impact()).contains("EXPORT");
+    }
+
+    @Test
+    void nonTextOrInvalidTaskTypeFailsClosedInCreatePreflight() {
+        assertThat(this.preflight.inspect("create_task",
+                "{\"taskType\":123,\"defCodes\":[\"A\"]}", AiContext.empty()).pass()).isFalse();
+        assertThat(this.preflight.inspect("create_task",
+                "{\"taskType\":{\"v\":\"IMPORT\"},\"defCodes\":[\"A\"]}", AiContext.empty()).pass()).isFalse();
+        assertThat(this.preflight.inspect("create_task",
+                "{\"taskType\":\"OTHER\",\"defCodes\":[\"A\"]}", AiContext.empty()).pass()).isFalse();
+    }
+
+    private static Task task(Task.TaskType type, Task.TaskStatus status) {
+        Task task = new Task();
+        task.setId(TASK_ID);
+        task.setType(type);
+        task.setTitle("任务");
+        task.setCurrentStep(type == Task.TaskType.IMPORT ? "UPLOAD" : "SELECT_DEFS");
+        task.setStatus(status);
+        List<TaskItem> items = new ArrayList<>();
+        TaskItem item = new TaskItem();
+        item.setDefCode("A");
+        items.add(item);
+        task.setItems(items);
+        return task;
+    }
+}

@@ -1,5 +1,6 @@
 package com.example.configmgr.task.controller;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
@@ -8,11 +9,13 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -29,7 +32,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -37,30 +39,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 导入侧上传契约：<b>文件名匹配按请求携带的 {@code defCodes}</b>，不依赖预先写入的 task_items。
- *
- * <h2>契约</h2>
- * 配置项选择是页面草案，只有"下一步"才提交 task_items。上传是用户明确动作，落库对象是
- * {@code task_files} + 文件存储；文件名 → 配置编码的匹配只需要"页面此刻选了哪些编码"，
- * 因此前端把草案 {@code defCodes} 随 multipart 请求带上：
- * <ul>
- * <li>给了 {@code defCodes} ⇒ 只在这些编码里匹配（最长前缀，既有语义不变），且<b>不写 task_items</b>；</li>
- * <li>{@code defCodes} 里有不存在的配置编码 ⇒ 400 {@code BAD_REQUEST}，零业务写入；</li>
- * <li>没给 {@code defCodes} 或空集合/空白编码 ⇒ 400 {@code BAD_REQUEST}，零业务写入，
- * <b>不再</b>回退任务已有的 task_items。</li>
- * </ul>
- *
- * <p>ZIP 批量、多文件匹配、文件名不匹配时报错等既有行为都在本用例里钉住。
+ * 导入侧两段上传契约：先 POST /api/files 取得字符串 fileId，再 JSON 上传 kind + fileIds + defCodes。
+ * 文件名匹配只用请求携带的 defCodes；不写 task_items；非法请求不落任何 task_files。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
-        "spring.datasource.url=jdbc:h2:mem:file-upload-defcodes;DB_CLOSE_DELAY=-1",
-        "spring.data.redis.port=1"
+        "spring.datasource.url=jdbc:h2:mem:file-upload-defcodes;DB_CLOSE_DELAY=-1"
 })
 class FileUploadDefCodesContractTest {
 
@@ -78,7 +68,7 @@ class FileUploadDefCodesContractTest {
         if (!Files.exists(STORAGE_ROOT)) {
             return;
         }
-        try (Stream<Path> walk = Files.walk(STORAGE_ROOT)) {
+        try (var walk = Files.walk(STORAGE_ROOT)) {
             for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
                 Files.deleteIfExists(path);
             }
@@ -101,26 +91,19 @@ class FileUploadDefCodesContractTest {
         String code = "DEFCODES_SINGLE";
         define(code);
         long taskId = importTask("单文件-defCodes");
+        String fileId = uploadGeneral(new MockMultipartFile("file", code + "_2026.xlsx", XLSX, "x".getBytes()));
 
-        MockMultipartFile file = new MockMultipartFile("file", code + "_2026.xlsx", XLSX, "x".getBytes());
-
-        this.mockMvc.perform(uploadRequest(taskId)
-                        .file(file)
-                        .param("defCodes", code))
+        uploadJson(taskId, "EXCEL", List.of(fileId), List.of(code))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.defCode").value(code))
                 .andExpect(jsonPath("$.data.count").value(1));
 
-        assertThat(taskFileRepository.findByTaskId(taskId))
-                .as("上传落库的是 task_files（文件本身），编码来自请求 defCodes")
-                .hasSize(1)
-                .allSatisfy(tf -> {
-                    assertThat(tf.getDefCode()).isEqualTo(code);
-                    assertThat(tf.getFileType()).isEqualTo("UPLOAD");
-                });
-        assertThat(taskItemRepository.findByTaskIdOrderBySortOrder(taskId))
-                .as("上传不得顺带提交选择集：task_items 仍为空")
-                .isEmpty();
+        assertThat(taskFileRepository.findByTaskId(taskId)).hasSize(1).allSatisfy(tf -> {
+            assertThat(tf.getDefCode()).isEqualTo(code);
+            assertThat(tf.getFileType()).isEqualTo("UPLOAD");
+            assertThat(tf.getStoragePath()).isEqualTo(fileId);
+        });
+        assertThat(taskItemRepository.findByTaskIdOrderBySortOrder(taskId)).isEmpty();
     }
 
     @Test
@@ -129,25 +112,18 @@ class FileUploadDefCodesContractTest {
         define("DEFCODES_BASE_LONG");
         define("DEFCODES_OTHER");
         long taskId = importTask("ZIP-defCodes");
+        byte[] zip = zipOf("DEFCODES_BASE_LONG-2026.xlsx", "DEFCODES_OTHER_2026.xlsx", "NOT_AN_EXCEL.txt");
+        String fileId = uploadGeneral(new MockMultipartFile("file", "batch.zip", "application/zip", zip));
 
-        byte[] zip = zipOf(
-                "DEFCODES_BASE_LONG-2026.xlsx",
-                "DEFCODES_OTHER_2026.xlsx",
-                "NOT_AN_EXCEL.txt");
-        MockMultipartFile file = new MockMultipartFile("file", "batch.zip", "application/zip", zip);
-
-        this.mockMvc.perform(uploadRequest(taskId)
-                        .file(file)
-                        .param("defCodes", "DEFCODES_BASE", "DEFCODES_BASE_LONG", "DEFCODES_OTHER"))
+        uploadJson(taskId, "ZIP", List.of(fileId),
+                List.of("DEFCODES_BASE", "DEFCODES_BASE_LONG", "DEFCODES_OTHER"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.count").value(2))
                 .andExpect(jsonPath("$.data.matchedFiles[0].defCode").value("DEFCODES_BASE_LONG"))
                 .andExpect(jsonPath("$.data.matchedFiles[1].defCode").value("DEFCODES_OTHER"))
                 .andExpect(jsonPath("$.data.unmatchedFiles[0]").value(containsString("NOT_AN_EXCEL.txt")));
 
-        assertThat(taskFileRepository.findByTaskId(taskId))
-                .as("两个匹配项各自落一份 task_files")
-                .hasSize(2);
+        assertThat(taskFileRepository.findByTaskId(taskId)).hasSize(2);
         assertThat(taskItemRepository.findByTaskIdOrderBySortOrder(taskId)).isEmpty();
     }
 
@@ -156,21 +132,19 @@ class FileUploadDefCodesContractTest {
         String code = "locale_title";
         define(code);
         long singleTask = importTask("tr-TR 单文件");
-        MockMultipartFile single = new MockMultipartFile("file", "LOCALE_TITLE_2026.XLSX", XLSX,
-                "x".getBytes(StandardCharsets.UTF_8));
+        String singleId = uploadGeneral(new MockMultipartFile("file", "LOCALE_TITLE_2026.XLSX", XLSX,
+                "x".getBytes(StandardCharsets.UTF_8)));
         long zipTask = importTask("tr-TR ZIP");
-        MockMultipartFile zip = new MockMultipartFile("file", "BATCH_TR_UPPER.ZIP", "application/zip",
-                zipOf("LOCALE_TITLE_2026.XLSX"));
+        String zipId = uploadGeneral(new MockMultipartFile("file", "BATCH_TR_UPPER.ZIP", "application/zip",
+                zipOf("LOCALE_TITLE_2026.XLSX")));
 
         Locale previous = Locale.getDefault();
         try {
             Locale.setDefault(Locale.forLanguageTag("tr-TR"));
-
-            this.mockMvc.perform(uploadRequest(singleTask).file(single).param("defCodes", code))
+            uploadJson(singleTask, "EXCEL", List.of(singleId), List.of(code))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.defCode").value(code));
-
-            this.mockMvc.perform(uploadRequest(zipTask).file(zip).param("defCodes", code))
+            uploadJson(zipTask, "ZIP", List.of(zipId), List.of(code))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.matchedFiles[0].defCode").value(code));
         } finally {
@@ -181,36 +155,28 @@ class FileUploadDefCodesContractTest {
     @Test
     void unknownDefCodeIsRejectedBeforeAnyBusinessWrite() throws Exception {
         long taskId = importTask("未知编码");
+        String fileId = uploadGeneral(new MockMultipartFile("file", "DEFCODES_UNKNOWN.xlsx", XLSX, "x".getBytes()));
 
-        MockMultipartFile file = new MockMultipartFile("file", "DEFCODES_UNKNOWN.xlsx", XLSX, "x".getBytes());
-
-        this.mockMvc.perform(uploadRequest(taskId)
-                        .file(file)
-                        .param("defCodes", "DEFCODES_UNKNOWN"))
+        uploadJson(taskId, "EXCEL", List.of(fileId), List.of("DEFCODES_UNKNOWN"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
                 .andExpect(jsonPath("$.message").value("请求参数不合法"))
                 .andExpect(jsonPath("$.message").value(not(containsString("DEFCODES_UNKNOWN"))));
 
-        assertThat(taskFileRepository.findByTaskId(taskId)).as("非法编码不得落任何文件行").isEmpty();
-        assertEmptyStorage();
+        assertThat(taskFileRepository.findByTaskId(taskId)).isEmpty();
     }
 
     @Test
     void filenameMatchingNoRequestedCodeIsRejected() throws Exception {
         define("DEFCODES_ONLY_ALLOWED");
         long taskId = importTask("文件名不匹配");
+        String fileId = uploadGeneral(new MockMultipartFile("file", "SOMETHING_ELSE.xlsx", XLSX, "x".getBytes()));
 
-        MockMultipartFile file = new MockMultipartFile("file", "SOMETHING_ELSE.xlsx", XLSX, "x".getBytes());
-
-        this.mockMvc.perform(uploadRequest(taskId)
-                        .file(file)
-                        .param("defCodes", "DEFCODES_ONLY_ALLOWED"))
+        uploadJson(taskId, "EXCEL", List.of(fileId), List.of("DEFCODES_ONLY_ALLOWED"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("ILLEGAL_ARGUMENT"));
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
         assertThat(taskFileRepository.findByTaskId(taskId)).isEmpty();
-        assertEmptyStorage();
     }
 
     @Test
@@ -222,39 +188,99 @@ class FileUploadDefCodesContractTest {
         item.setTaskId(taskId);
         item.setDefCode(code);
         taskItemRepository.save(item);
+        String fileId = uploadGeneral(new MockMultipartFile("file", code + ".xlsx", XLSX, "x".getBytes()));
 
-        MockMultipartFile file = new MockMultipartFile("file", code + ".xlsx", XLSX, "x".getBytes());
-
-        this.mockMvc.perform(uploadRequest(taskId).file(file))
+        uploadJson(taskId, "EXCEL", List.of(fileId), List.of())
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
                 .andExpect(jsonPath("$.message").value("请求参数不合法"))
                 .andExpect(jsonPath("$.message").value(not(containsString("defCodes is required"))));
-
-        this.mockMvc.perform(uploadRequest(taskId)
-                        .file(file)
-                        .param("defCodes", "  "))
+        uploadJson(taskId, "EXCEL", List.of(fileId), List.of("  "))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
-                .andExpect(jsonPath("$.message").value("请求参数不合法"))
-                .andExpect(jsonPath("$.message").value(not(containsString("blank"))));
+                .andExpect(jsonPath("$.message").value("请求参数不合法"));
 
-        assertThat(taskFileRepository.findByTaskId(taskId)).as("缺省 defCodes 不得落任何文件行").isEmpty();
-        assertThat(taskItemRepository.findByTaskIdOrderBySortOrder(taskId))
-                .as("缺省 defCodes 不得回退或改写任务选择集")
-                .hasSize(1)
+        assertThat(taskFileRepository.findByTaskId(taskId)).isEmpty();
+        assertThat(taskItemRepository.findByTaskIdOrderBySortOrder(taskId)).hasSize(1)
                 .allSatisfy(saved -> assertThat(saved.getDefCode()).isEqualTo(code));
-        assertEmptyStorage();
+    }
+
+    @Test
+    void excelReplayReturnsCompleteFirstResponseFields() throws Exception {
+        String code = "DEFCODES_REPLAY_EXCEL";
+        define(code);
+        long taskId = importTask("EXCEL-replay");
+        String fileId = uploadGeneral(new MockMultipartFile("file", code + "_2026.xlsx", XLSX,
+                "x".getBytes(StandardCharsets.UTF_8)));
+
+        JsonNode first = uploadData(taskId, "EXCEL", List.of(fileId), List.of(code));
+        JsonNode replay = uploadData(taskId, "EXCEL", List.of(fileId), List.of(code));
+
+        assertThat(replay).isEqualTo(first);
+        assertThat(replay.path("defCode").asText()).isEqualTo(code);
+        assertThat(replay.path("fileName").asText()).isEqualTo(code + "_2026.xlsx");
+        assertThat(replay.path("matchedFiles")).hasSize(1);
+        assertThat(replay.path("matchedFiles").get(0).path("defCode").asText()).isEqualTo(code);
+        assertThat(replay.path("matchedFiles").get(0).path("fileName").asText()).isEqualTo(code + "_2026.xlsx");
+        assertThat(replay.path("unmatchedFiles")).isEmpty();
+        assertThat(replay.path("count").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void zipReplayPreservesMatchedAndUnmatchedFirstResponse() throws Exception {
+        String code = "DEFCODES_REPLAY_ZIP";
+        define(code);
+        long taskId = importTask("ZIP-replay");
+        byte[] zip = zipOf(code + "-2026.xlsx", "NOT_AN_EXCEL.txt");
+        String fileId = uploadGeneral(new MockMultipartFile("file", "batch-replay.zip", "application/zip", zip));
+
+        JsonNode first = uploadData(taskId, "ZIP", List.of(fileId), List.of(code));
+        assertThat(first.path("unmatchedFiles")).hasSize(1);
+        assertThat(first.path("unmatchedFiles").get(0).asText()).contains("NOT_AN_EXCEL.txt");
+        JsonNode replay = uploadData(taskId, "ZIP", List.of(fileId), List.of(code));
+
+        assertThat(replay).isEqualTo(first);
+        assertThat(replay.path("matchedFiles")).hasSize(1);
+        assertThat(replay.path("matchedFiles").get(0).path("defCode").asText()).isEqualTo(code);
+        assertThat(replay.path("unmatchedFiles")).hasSize(1);
+        assertThat(replay.path("unmatchedFiles").get(0).asText()).contains("NOT_AN_EXCEL.txt");
+        assertThat(replay.path("count").asInt()).isEqualTo(1);
     }
 
     // ---------- helpers ----------
 
-    private MockMultipartHttpServletRequestBuilder uploadRequest(long taskId) {
-        MockMultipartHttpServletRequestBuilder builder =
-                multipart("/api/tasks/{taskId}/files/upload", taskId);
+    private JsonNode uploadData(long taskId, String kind, List<String> fileIds, List<String> defCodes)
+            throws Exception {
+        String body = uploadJson(taskId, kind, fileIds, defCodes)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return AiJsonUtils.OBJECT_MAPPER.readTree(body).path("data");
+    }
+
+    private String uploadGeneral(MockMultipartFile file) throws Exception {
+        MockMultipartHttpServletRequestBuilder builder = multipart("/api/files");
         builder.header("X-Tenant-Id", "1");
         builder.header("X-User-Id", "101");
-        return builder;
+        builder.file(file);
+        String body = this.mockMvc.perform(builder)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(body);
+        String fileId = root.path("data").asText();
+        assertThat(fileId).isNotBlank();
+        return fileId;
+    }
+
+    private org.springframework.test.web.servlet.ResultActions uploadJson(long taskId, String kind,
+                                                                        List<String> fileIds, List<String> defCodes)
+            throws Exception {
+        String payload = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(
+                new FileController.UploadRequest(kind, fileIds, defCodes));
+        return this.mockMvc.perform(post("/api/tasks/{taskId}/files/upload", taskId)
+                .header("X-Tenant-Id", "1")
+                .header("X-User-Id", "101")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload));
     }
 
     private long importTask(String title) {
@@ -268,7 +294,6 @@ class FileUploadDefCodesContractTest {
         key.setFieldType(ConfigField.FieldType.STRING);
         key.setRequired(true);
         key.setKey(true);
-
         ConfigDefinition def = new ConfigDefinition();
         def.setCode(code);
         def.setName("上传匹配-" + code);
@@ -290,25 +315,11 @@ class FileUploadDefCodesContractTest {
         return bos.toByteArray();
     }
 
-    private static void assertEmptyStorage() throws IOException {
-        if (!Files.exists(STORAGE_ROOT)) {
-            return;
-        }
-        try (Stream<Path> walk = Files.walk(STORAGE_ROOT)) {
-            assertThat(walk.filter(Files::isRegularFile).toList())
-                    .as("请求非法时不得往存储里写任何文件")
-                    .isEmpty();
-        }
-    }
-
     private static Path createStorageRoot() {
         try {
-            Path root = Files.createTempDirectory("file-upload-defcodes-");
-            root.toFile().deleteOnExit();
-            return root;
-        }
-        catch (IOException ex) {
-            throw new IllegalStateException("无法创建测试存储目录", ex);
+            return Files.createTempDirectory("defcodes-contract-storage-");
+        } catch (IOException ex) {
+            throw new IllegalStateException(ex);
         }
     }
 }

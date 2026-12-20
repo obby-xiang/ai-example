@@ -243,8 +243,12 @@ public class DefinitionSelectionForm extends HostForm {
             if (createdInBatch == null || createdTaskId != createdInBatch) {
                 return null;
             }
-            // create_task 固定创建 EXPORT；配置选择卡是必需流程，openWizard=false 也不能跳过。
-            String page = EXPORT_PAGE;
+            // 目标页按任务类型：导出任务进入导出向导，导入任务进入导入向导；配置选择卡是必需流程，
+            // openWizard=false 也不能跳过。
+            String page = wizardPage(context.getTaskType());
+            if (page == null) {
+                return null;
+            }
             if (settledBatch.stream()
                     .filter(settled -> settled != null && AiToolNames.NAVIGATE_TO.equals(settled.getName()))
                     .anyMatch(settled -> !settled.isResolved() || settled.effectiveOutcome() == ToolOutcome.OK)) {
@@ -353,6 +357,9 @@ public class DefinitionSelectionForm extends HostForm {
         }
         if (Strings.CI.equals(Task.TaskType.EXPORT.name(), StringUtils.trim(taskType))) {
             return EXPORT_PAGE;
+        }
+        if (Strings.CI.equals(Task.TaskType.IMPORT.name(), StringUtils.trim(taskType))) {
+            return "import";
         }
         return null;
     }

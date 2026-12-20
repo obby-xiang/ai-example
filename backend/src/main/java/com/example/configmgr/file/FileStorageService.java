@@ -205,6 +205,20 @@ public class FileStorageService {
     }
 
     /**
+     * 删除物理文件并返回真实结果：{@code true} = 已删除或原本不存在；{@code false} = 删除失败
+     * （异常路径已记 WARN，调用方必须保留索引以便下轮重试，不得计为成功）。
+     */
+    public boolean isDeleted(String key) {
+        try {
+            Files.deleteIfExists(resolve(key));
+            return true;
+        } catch (IOException | RuntimeException e) {
+            log.warn("Failed to delete file key={}", key, e);
+            return false;
+        }
+    }
+
+    /**
      * 事务<b>提交成功后</b>删除（覆盖写换路径后回收旧件）。
      *
      * <p>提交前不删的原因：新行可能因 FK/唯一约束/提交期回滚而放弃落库，此时旧件仍是

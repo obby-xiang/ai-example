@@ -20,6 +20,7 @@ import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.form.ExportStartForm;
+import com.example.configmgr.ai.form.ImportPrepareForm;
 import com.example.configmgr.ai.form.FormIssue;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.form.GenerativeFormRules;
@@ -940,7 +941,11 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (!TOOL_CREATE_TASK.equals(pending.getName())) {
             return;
         }
-        pending.setArguments(withFixedExportType(pending.getArguments()));
+        pending.setArguments(normalizeCreateTaskType(pending.getArguments()));
+        if (isImportCreateTask(pending.getArguments())) {
+            // 导入创建只使用 defCodes/openWizard/continuation，不解析导出筛选条件与目录引用。
+            return;
+        }
         if (this.createTaskReferenceResolver == null) {
             blockCreateTaskReferences(runId, pending, new CreateTaskReferenceResolver.Resolution(
                     CreateTaskReferenceResolver.Status.FAILED, pending.getArguments(),
@@ -957,20 +962,36 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * create_task 的模型 schema 不再含 {@code type}：宿主在解析引用前固定写入 EXPORT。
-     * 模型即使夹带其他类型也会被覆盖，保证创建路径只有 EXPORT。
+     * create_task 的 {@code taskType}（可选 EXPORT/IMPORT）规范化：只有缺失/null 才默认 EXPORT；
+     * 非文本或非法文本原样保留，由预检按 CREATE_TYPE 失败关闭；未披露的旧 {@code type} 字段直接移除，
+     * 不作为回退来源。
      */
-    private static String withFixedExportType(String argumentsJson) {
+    private static String normalizeCreateTaskType(String argumentsJson) {
         try {
             JsonNode parsed = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
             if (!(parsed instanceof ObjectNode root)) {
                 return argumentsJson;
             }
-            root.put("type", "EXPORT");
+            root.remove("type");
+            JsonNode taskTypeNode = root.get("taskType");
+            if (taskTypeNode == null || taskTypeNode.isNull()) {
+                root.put("taskType", "EXPORT");
+            }
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(root);
         } catch (Exception ex) {
-            log.warn("Failed to inject fixed export type into tool arguments; keeping original", ex);
+            log.warn("Failed to normalize create_task type in tool arguments; keeping original", ex);
             return argumentsJson;
+        }
+    }
+
+    private static boolean isImportCreateTask(String argumentsJson) {
+        try {
+            JsonNode parsed = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+            JsonNode type = parsed == null ? null : parsed.get("taskType");
+            return type != null && type.isTextual() && Strings.CI.equals("IMPORT", type.asText());
+        } catch (Exception ex) {
+            log.warn("Failed to read create_task type from tool arguments; treating as non-import", ex);
+            return false;
         }
     }
 
@@ -2965,6 +2986,13 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 宿主启动同步返回 null Job / null jobId 的固定口径：不是超时，也不是成功；结局保持
      * {@code UNKNOWN} + 既有 {@code TOOL_RESULT_MISSING}，不得声称未执行或已启动。
      */
+    /**
+     * 非宿主 {@code start_precheck} 的固定口径：它是宿主准备卡的内部协议名，不向模型披露；
+     * 只有服务端存储的宿主确认条目（host + APPROVED）才允许启动预检。
+     */
+    public static final String NON_HOST_START_PRECHECK_TEXT = ToolOutcome.CODE_SCOPE_NOT_DISCLOSED
+            + "：start_precheck 是宿主导入准备卡的内部协议，不向模型披露；本次未执行（blocked），未创建作业。";
+
     public static final String HOST_START_UNRECOGNIZABLE_TEXT = "导出启动未返回可识别的作业；"
             + "是否已创建尚不确定，请先核对任务与页面状态，不要直接重复执行。\n" + RECONCILIATION_NOTE;
 
@@ -3068,10 +3096,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         // start_export 已退出模型工具注册：只有精确的宿主筛选确认卡（host 条目 + APPROVED）
         // 才能在 claimed execution 叶直接启动；模型直调/PENDING/拒绝/取消一律不执行。
         // 闸门放在 confirmed draft 读取之前：非宿主条目不得触碰草案/预检，也不得被别的阻断文案掩盖。
-        if (AiToolNames.START_EXPORT.equals(pending.getName()) && !isHostStartApproved(runId, pending)) {
-            log.warn("refused non-host start_export execution (model tool retired) runId={} toolCallId={} status={}",
-                    runId, pending.getToolCallId(), pending.getStatus());
-            return settleBlocked(runId, pending, ToolOutcome.CODE_SCOPE_NOT_DISCLOSED, NON_HOST_START_EXPORT_TEXT);
+        String hostGate = enforceHostToolGate(runId, pending);
+        if (hostGate != null) {
+            return hostGate;
         }
         String unreadableExport = applyConfirmedExportInput(runId, pending, context);
         if (unreadableExport != null) {
@@ -3110,6 +3137,20 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
     }
 
+    private String enforceHostToolGate(String runId, PendingToolCall pending) {
+        if (AiToolNames.START_EXPORT.equals(pending.getName()) && !isHostStartApproved(runId, pending)) {
+            log.warn("refused non-host start_export execution (model tool retired) runId={} toolCallId={} status={}",
+                    runId, pending.getToolCallId(), pending.getStatus());
+            return settleBlocked(runId, pending, ToolOutcome.CODE_SCOPE_NOT_DISCLOSED, NON_HOST_START_EXPORT_TEXT);
+        }
+        if (AiToolNames.START_PRECHECK.equals(pending.getName()) && !isHostPrecheckApproved(runId, pending)) {
+            log.warn("refused non-host start_precheck execution runId={} toolCallId={} status={}",
+                    runId, pending.getToolCallId(), pending.getStatus());
+            return settleBlocked(runId, pending, ToolOutcome.CODE_SCOPE_NOT_DISCLOSED, NON_HOST_START_PRECHECK_TEXT);
+        }
+        return null;
+    }
+
     /**
      * 只有服务端 RunStore 中身份精确匹配的宿主启动卡，才允许配置选择后仍停留 {@code SELECT_DEFS}
      * 直接进入筛选/启动；其余（含模型直调）一律只认执行步骤。
@@ -3135,6 +3176,17 @@ public class SpToolCallingManager implements ToolCallingManager {
                 && PendingToolCall.KIND_CONFIRM.equals(pending.getKind())
                 && PendingToolCall.APPROVED.equals(pending.getStatus())
                 && ExportStartForm.isHostLaunchApproved(this.store, runId, pending);
+    }
+
+    /**
+     * 宿主导入准备卡的精确执行身份：KIND_CONFIRM + APPROVED，且服务端存储条目同样为 APPROVED 的宿主卡。
+     */
+    private boolean isHostPrecheckApproved(String runId, PendingToolCall pending) {
+        return pending != null
+                && AiToolNames.START_PRECHECK.equals(pending.getName())
+                && PendingToolCall.KIND_CONFIRM.equals(pending.getKind())
+                && PendingToolCall.APPROVED.equals(pending.getStatus())
+                && ImportPrepareForm.isHostPrecheckApproved(this.store, runId, pending);
     }
 
     private String applyConfirmedExportInput(String runId, PendingToolCall pending, AiContext context) {
@@ -3283,6 +3335,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         // start_export 已退出工具注册：riskOf 对未登记工具回落 READ，必须显式排除宿主启动，
         // 保证作业启动后的非 READ 结算不会被取消丢弃（respectCancel=false）。
         boolean respectCancel = !AiToolNames.START_EXPORT.equals(pending.getName())
+                && !AiToolNames.START_PRECHECK.equals(pending.getName())
                 && this.toolRegistry.riskOf(pending.getName()) == ToolMeta.RiskLevel.READ;
         if (!this.store.isExecutionCompletedWithLedger(runId, fresh, execution.text(), claimedEpoch, claimedBy,
                 respectCancel)) {
@@ -3343,6 +3396,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (AiToolNames.START_EXPORT.equals(pending.getName())) {
             return executeHostStartExport(runId, prompt, pending, claimedAtMs);
         }
+        if (AiToolNames.START_PRECHECK.equals(pending.getName())) {
+            return executeHostStartPrecheck(runId, prompt, pending, claimedAtMs);
+        }
         try {
             String text = executeWithTimeout(prompt, pending);
             if (text == null) {
@@ -3397,6 +3453,81 @@ public class SpToolCallingManager implements ToolCallingManager {
         } catch (Exception ex) {
             return toolFailureResult(runId, pending, ex);
         }
+    }
+
+    /**
+     * 宿主导入准备卡的 claimed execution 叶：直接调用作业域 {@code createAndStartPrecheck}，
+     * 同事务复核 UPLOAD 事实、创建 PRECHECK 并写 PRECHECK 步；不经过任何导出启动路径。
+     */
+    private ToolExecution executeHostStartPrecheck(String runId, Prompt prompt, PendingToolCall pending,
+                                                   long claimedAtMs) {
+        if (this.jobService == null) {
+            throw new IllegalStateException("Job service is not configured");
+        }
+        Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
+        if (taskId == null) {
+            pending.setOutcome(ToolOutcome.UNKNOWN.wire());
+            pending.setCode(ToolOutcome.CODE_TARGET_INVALID);
+            return new ToolExecution(HOST_START_UNRECOGNIZABLE_TEXT, false, false);
+        }
+        try {
+            String approvedLaunchFactsHash = approvedLaunchFactsHash(pending);
+            Job job = executeHostPrecheckBounded(prompt, pending, taskId, approvedLaunchFactsHash);
+            if (job == null || job.getId() == null) {
+                log.warn("host start_precheck returned no identifiable job; outcome stays unknown runId={} toolCallId={}",
+                        runId, pending.getToolCallId());
+                pending.setStatus(PendingToolCall.EXECUTED);
+                pending.setOutcome(ToolOutcome.UNKNOWN.wire());
+                pending.setCode(ToolOutcome.CODE_TOOL_RESULT_MISSING);
+                return new ToolExecution(HOST_START_UNRECOGNIZABLE_TEXT, false, false);
+            }
+            recordCreatedJobId(prompt, job.getId());
+            pending.setOutcome(ToolOutcome.OK.wire());
+            pending.setCode(null);
+            return new ToolExecution(precheckStartedText(job, pending), true, false);
+        } catch (ToolExecutionTimeoutException ex) {
+            return reconcileHostStartTimeout(runId, prompt, pending, claimedAtMs, ex);
+        } catch (ToolExecutorSaturatedException ex) {
+            return toolSaturatedResult(runId, pending, ex);
+        } catch (Exception ex) {
+            return toolFailureResult(runId, pending, ex);
+        }
+    }
+
+    private static String approvedLaunchFactsHash(PendingToolCall pending) {
+        Map<String, Object> preflight = pending == null ? null : pending.getPreflight();
+        Object hash = preflight == null ? null : preflight.get("reportHash");
+        if (!(hash instanceof String text) || StringUtils.isBlank(text)) {
+            throw new IllegalStateException("Approved launch facts hash is missing from pending preflight");
+        }
+        return text;
+    }
+
+    private Job executeHostPrecheckBounded(Prompt prompt, PendingToolCall pending, long taskId,
+                                           String approvedLaunchFactsHash) {
+        Callable<Job> call = () -> this.jobService.createAndStartPrecheck(taskId, approvedLaunchFactsHash,
+                jobId -> recordCreatedJobId(prompt, jobId));
+        Duration timeout = this.properties.getTool().getExecTimeout();
+        if (timeout == null || timeout.isZero() || timeout.isNegative()) {
+            try {
+                return call.call();
+            } catch (RuntimeException ex) {
+                throw ex;
+            } catch (Exception ex) {
+                throw new IllegalStateException("Host precheck launch failed", ex);
+            }
+        }
+        return executeBounded(call, timeout, pending.getName(), pending.getToolCallId());
+    }
+
+    private String precheckStartedText(Job job, PendingToolCall pending) {
+        String base = job == null || job.getId() == null ? "预检作业已启动"
+                : "预检作业已启动（作业 #" + job.getId() + "）";
+        boolean confirmed = pending != null && PendingToolCall.KIND_CONFIRM.equals(pending.getKind())
+                && (PendingToolCall.APPROVED.equals(pending.getStatus())
+                || PendingToolCall.EXECUTED.equals(pending.getStatus()));
+        return (confirmed ? "经用户确认后" : "") + base
+                + "；创建受理快照 status=PENDING；任务已进入预检步骤，进度由页面展示；本轮到此结束，不要轮询作业状态。";
     }
 
     private Job executeHostLaunchBounded(String runId, Prompt prompt, PendingToolCall pending) {
@@ -3557,15 +3688,19 @@ public class SpToolCallingManager implements ToolCallingManager {
             return hostStartUnknown(pending);
         }
         Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
-        if (job != null && job.getId() != null && job.getJobType() == Job.JobType.EXPORT
+        Job.JobType expectedJobType = AiToolNames.ConfirmTool.of(pending.getName())
+                .map(AiToolNames.ConfirmTool::jobType).orElse(Job.JobType.EXPORT);
+        if (job != null && job.getId() != null && job.getJobType() == expectedJobType
                 && taskId != null && taskId.equals(job.getTaskId())) {
             recordCreatedJobId(prompt, job.getId());
             pending.setCreatedJobId(job.getId());
             pending.setOutcome(ToolOutcome.OK.wire());
             pending.setCode(null);
-            log.info("host start_export timeout reconciled by exact created job runId={} taskId={} jobId={}",
-                    runId, taskId, job.getId());
-            return new ToolExecution(launchStartedText(job, pending), true, false);
+            log.info("host start timeout reconciled by exact created job runId={} tool={} taskId={} jobId={}",
+                    runId, pending.getName(), taskId, job.getId());
+            String text = AiToolNames.START_PRECHECK.equals(pending.getName())
+                    ? precheckStartedText(job, pending) : launchStartedText(job, pending);
+            return new ToolExecution(text, true, false);
         }
         log.warn("host start_export timeout found created job id but could not confirm it; outcome stays unknown runId={} jobId={}",
                 runId, exactJobId);
@@ -4187,7 +4322,9 @@ public class SpToolCallingManager implements ToolCallingManager {
     private String modelData(PendingToolCall pending, String text, ModelWriteBudget budget) {
         String modelJson = ToolResultEnvelope
                 .of(pending.effectiveOutcome(), pending.effectiveCode(), text, pending.getArguments(),
-                        pending.getCreatedTaskId(), pending.getCreatedJobId())
+                        pending.getCreatedTaskId(), pending.getCreatedJobId(),
+                        ToolResultEnvelope.acceptedJobStatus(pending.getName(), pending.effectiveOutcome(),
+                                pending.getCreatedJobId()))
                 .toModelJson(this.limiter, pending.getName(), budget.nextCapChars());
         budget.consume(modelJson);
         return modelJson;
@@ -4274,7 +4411,9 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private String modelData(PendingToolCall pending, String text) {
         return ToolResultEnvelope.of(pending.effectiveOutcome(), pending.effectiveCode(), text,
-                        pending.getArguments(), pending.getCreatedTaskId(), pending.getCreatedJobId())
+                        pending.getArguments(), pending.getCreatedTaskId(), pending.getCreatedJobId(),
+                        ToolResultEnvelope.acceptedJobStatus(pending.getName(), pending.effectiveOutcome(),
+                                pending.getCreatedJobId()))
                 .toModelJson(this.limiter, pending.getName());
     }
 

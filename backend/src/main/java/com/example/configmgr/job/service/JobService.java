@@ -17,8 +17,10 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
+import com.example.configmgr.task.service.TaskSteps;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.gate.ImportPrecheckFacts;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -123,6 +125,29 @@ public class JobService {
         return taskId == null ? Optional.empty() : taskService.findByIdRaw(taskId);
     }
 
+    /**
+     * 旧 runner 仍存活时的只读冲突口径（AI 预检与执行前复核共用；无冲突返回 {@code null}）。
+     */
+    public ConflictException runnerConflict(Long taskId) {
+        for (Job existing : jobRepository.findByTaskId(taskId)) {
+            boolean alive;
+            try {
+                alive = heartbeatRegistry.isRunnerAlive(existing.getId());
+            } catch (JobHeartbeatRegistry.RunnerActiveStateUnavailableException e) {
+                log.warn("Runner state is unavailable for precheck taskId={}", taskId, e);
+                return new ConflictException(ErrorCodes.JOB_ALREADY_RUNNING,
+                        "Could not confirm whether the previous job for task #" + taskId
+                                + " has finished because Redis is unavailable; please retry later");
+            }
+            if (alive) {
+                return new ConflictException(ErrorCodes.JOB_ALREADY_RUNNING,
+                        "Previous job #" + existing.getId() + " [" + existing.getJobType() + "] for task #"
+                                + taskId + " is still finishing");
+            }
+        }
+        return null;
+    }
+
     private Task task(Long taskId) {
         return taskService.findByIdRaw(taskId)
                 .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
@@ -167,6 +192,59 @@ public class JobService {
     @Transactional
     public Job createAndStartExport(Long taskId, LongConsumer freezeInput) {
         return createAndStart(taskId, Job.JobType.EXPORT, freezeInput);
+    }
+
+    /**
+     * 导入准备卡提交域的原子启动：同一任务行锁与事务内复核准备前置、重算并比对批准时
+     * {@code launchFactsHash}（文件缺失/重复/替换/版本/存储键/digest/size 变化即 {@code PRECHECK_STALE}
+     * 失败关闭不创建），一致后才创建 PRECHECK 作业并同事务写 {@code PRECHECK} 步；作业行创建时把精确
+     * jobId 回报调用方（宿主执行态记录 createdJobId，超时仅按该 ID 对账）。
+     */
+    @Transactional
+    public Job createAndStartPrecheck(Long taskId, String approvedLaunchFactsHash, LongConsumer createdJobIdCallback) {
+        Task lockedTask = taskService.lockForUpdate(taskId);
+        assertImportUploadReady(lockedTask);
+        verifyApprovedLaunchFacts(lockedTask, approvedLaunchFactsHash);
+        Job job = createAndStart(taskId, Job.JobType.PRECHECK, jobId -> {
+            if (createdJobIdCallback != null) {
+                createdJobIdCallback.accept(jobId);
+            }
+        });
+        taskService.writeImportPrecheckStepAfterJobLaunch(taskId);
+        return job;
+    }
+
+    private void assertImportUploadReady(Task task) {
+        if (task.getType() != Task.TaskType.IMPORT) {
+            throw new ConflictException(ErrorCodes.TASK_TYPE_INVALID,
+                    "Task #" + task.getId() + " is not an IMPORT task; precheck launch is refused");
+        }
+        if (task.getStatus() != Task.TaskStatus.ACTIVE) {
+            throw new ConflictException(ErrorCodes.TASK_FINALIZED,
+                    "Task #" + task.getId() + " is not ACTIVE; precheck launch is refused");
+        }
+        if (!TaskSteps.UPLOAD.equals(task.getCurrentStep())) {
+            throw new ConflictException(ErrorCodes.STEP_NOT_IN_SEQUENCE,
+                    "Task #" + task.getId() + " is not at the UPLOAD step; precheck launch is refused");
+        }
+        List<TaskItem> items = ObjectUtils.getIfNull(task.getItems(), List::of);
+        if (items.isEmpty()) {
+            throw new ConflictException(ErrorCodes.STEP_NOT_IN_SEQUENCE,
+                    "Task #" + task.getId() + " has no selected configurations; precheck launch is refused");
+        }
+    }
+
+    private void verifyApprovedLaunchFacts(Task task, String approvedLaunchFactsHash) {
+        List<TaskFile> uploads = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), IMPORT_FILE_TYPE);
+        ImportPrecheckFacts.LaunchSnapshot snapshot = ImportPrecheckFacts.launch(task.getId(),
+                ImportPrecheckFacts.sortedSelection(task), uploads, this.fileStorageService);
+        if (!snapshot.isComplete() || StringUtils.isBlank(approvedLaunchFactsHash)
+                || ObjectUtils.notEqual(approvedLaunchFactsHash, ImportPrecheckFacts.launchFactsHash(snapshot))) {
+            log.warn("Approved upload launch facts changed before precheck job creation; refusing taskId={} complete={}",
+                    task.getId(), snapshot.isComplete());
+            throw new ConflictException(ErrorCodes.PRECHECK_STALE,
+                    "Approved upload facts changed before precheck launch; confirmation must be refreshed");
+        }
     }
 
     private Job createAndStart(Long taskId, Job.JobType jobType, LongConsumer beforeStart) {

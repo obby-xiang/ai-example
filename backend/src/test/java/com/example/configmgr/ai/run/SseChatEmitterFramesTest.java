@@ -301,7 +301,7 @@ class SseChatEmitterFramesTest {
         verify(subscriber).send(sent.capture());
         assertThat(sent.getValue()).contains("\"type\":\"heartbeat\"").contains("\"suspendKind\":\"confirm\"");
         // ①′ S5c-1：心跳在独立序号空间里计数，不带业务 seq
-        assertThat(sent.getValue()).contains("\"heartbeatSeq\":1").doesNotContain("\"seq\"");
+        assertThat(sent.getValue()).contains("\"heartbeatSeq\":\"1\"").doesNotContain("\"seq\"");
         // ② 归档里没有它（回放瘦身），但活动戳留下了
         assertThat(archivedFrames()).isEmpty();
         verify(this.store).touchActivity(RUN_ID);
@@ -389,8 +389,8 @@ class SseChatEmitterFramesTest {
         assertThat(sent).isEqualTo(2);
         ArgumentCaptor<String> payloads = ArgumentCaptor.forClass(String.class);
         verify(subscriber, org.mockito.Mockito.times(2)).send(payloads.capture());
-        assertThat(payloads.getAllValues().get(0)).contains("\"seq\":4");
-        assertThat(payloads.getAllValues().get(1)).contains("\"seq\":5");
+        assertThat(payloads.getAllValues().get(0)).contains("\"seq\":\"4\"");
+        assertThat(payloads.getAllValues().get(1)).contains("\"seq\":\"5\"");
     }
 
     @Test
@@ -429,6 +429,21 @@ class SseChatEmitterFramesTest {
                 .containsEntry("taskId", "7")
                 .containsEntry("jobId", "4242");
         assertThat(frame.get("result")).isEqualTo("导入作业已启动（作业 #999）");
+    }
+
+    @Test
+    void startPrecheckToolResultTargetCarriesPendingAcceptanceSnapshot() {
+        PendingToolCall pending = executed("call-precheck-job");
+        pending.setName(com.example.configmgr.ai.tool.AiToolNames.START_PRECHECK);
+        pending.setCreatedJobId(601L);
+
+        this.emitter.toolResult(pending, false, "预检作业已启动（作业 #601）；创建受理快照 status=PENDING");
+
+        Map<String, Object> frame = archivedFrames().getFirst();
+        assertThat(frame.get("target")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.MAP)
+                .containsEntry("taskId", "7")
+                .containsEntry("jobId", "601")
+                .containsEntry("status", "PENDING");
     }
 
     // ── 辅助 ────────────────────────────────────────────────────────────────

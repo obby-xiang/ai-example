@@ -35,7 +35,7 @@ final class PromptRulePacks {
                 续接未明确修改条件时必须整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有用户明确清空全部条件时才传 {}。
                 续接明确修改时仍传最终完整集合/完整条件；非空 conditions 只对明确点名的 defCode 整体替换其完整条件，未点名配置保留，省略字段视为删除。
                 续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。
-                准确配置编码与已知条件可直接复用；名称或简称须先经 list_config_defs 校准后使用；只有真实缺失或歧义才补充，不得猜测。任务固定为 EXPORT。
+                准确配置编码与已知条件可直接复用；名称或简称须先经 list_config_defs 校准后使用；只有真实缺失或歧义才补充，不得猜测。任务类型可选 taskType=EXPORT|IMPORT，缺省 EXPORT；EXPORT 规则与结果不变；创建导入任务传 taskType=IMPORT，defCodes 传已知配置编码或 []，不使用 conditions/clearDefinitions 语义，创建后按完整接续单独调用 navigate_to(page="import", taskId=任务号) 打开导入向导，不进入导出筛选；导入预检与后续导入由导入向导和准备卡提交，AI 只收 PENDING 与作业号并立即收尾，不轮询、不自动推进复核或发布。
                 NEW（未传 continuationOfTaskId）必须显式传 defCodes：用户点名或引用的配置必须包含且不得为空；明确名称/简称传校准后的权威编码，一个配置一个数组元素，不合并多个配置；准确编码可直接复用；校准无唯一匹配时不猜测、不反复查询、不阻断，create_task 传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改。用户完全未指定配置时同样传 []。
                 NEW EXPORT 必须显式传 conditions；用户没有提出数据限定时传 conditions={}。
                 defCodes 只放配置编码；无法唯一校准时传 defCodes=[]（不猜编码），由选择卡按既有默认全选规则兜底且用户可修改；同时提到配置与数据限定时分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。
