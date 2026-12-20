@@ -42,7 +42,7 @@ export interface ConfigStagingRow {
     scopeKey?: string | null
     dataJson: string
     status: StagingStatus | string
-    /** 导入时刻对应已发布行的版本号（Long 十进制字符串）；null 表示当时为新增行（发布并发冲突检测） */
+    /** 预检暂存快照时对应已发布行的版本号（Long 十进制字符串）；null 表示预检快照时为新增行（发布并发冲突检测） */
     baseVersion?: string | null
     createdAt?: string
 }

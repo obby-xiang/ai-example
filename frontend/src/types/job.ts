@@ -49,6 +49,26 @@ export interface Job {
   finishedAt?: string | null
 }
 
+/**
+ * 发布差异摘要项原始响应（GET /api/jobs/{jobId}/diff）：仅含各配置项暂存行数。
+ * 后端 Long 计数序列化为十进制字符串，同时兼容 number 输入；前端解析时统一归一为 number。
+ */
+export interface JobDiffSummaryItem {
+  defCode: string
+  rowCount: number | string
+}
+
+/** 归一化后的发布差异摘要项（rowCount 统一为 number）。 */
+export interface NormalizedJobDiffSummaryItem {
+  defCode: string
+  rowCount: number
+}
+
+/** 发布差异摘要响应；暂存行明细通过分页接口按需读取。 */
+export interface JobDiffSummary {
+  items: JobDiffSummaryItem[]
+}
+
 /** 校验问题严重级（ValidationIssue.Severity）。 */
 export type Severity = 'ERROR' | 'WARNING' | 'INFO'
 

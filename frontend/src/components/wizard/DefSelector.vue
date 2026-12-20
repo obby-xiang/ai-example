@@ -1,7 +1,7 @@
 <template>
   <div>
     <div v-if="props.showFilters" class="flex gap-3 mb-2.5">
-      <el-radio-group v-model="levelFilter" size="small" :disabled="props.disabled">
+      <el-radio-group v-model="levelFilter" size="small" :disabled="isSelectionDisabled()">
         <el-radio-button
             v-for="level in LEVEL_FILTERS"
             :key="level.value"
@@ -22,7 +22,7 @@
           :placeholder="t('wizard.defs.searchPlaceholder')"
           clearable
           class="w-[220px]"
-          :disabled="props.disabled"
+          :disabled="isSelectionDisabled()"
           v-bind="aiAttrs('search', {
           'data-ai-fill': 'allow',
           'data-ai-risk': 'mutate-local',
@@ -37,13 +37,19 @@
         size="small"
         border
         :height="height"
+        @expand-change="onExpandChange"
     >
+      <el-table-column v-if="props.showExpand" type="expand" width="48">
+        <template #default="{ row }">
+          <slot name="expand" :row="row"/>
+        </template>
+      </el-table-column>
       <el-table-column width="48">
         <template #header>
           <el-checkbox
               :model-value="isAllVisibleSelected"
               :indeterminate="isPartiallyVisibleSelected"
-              :disabled="props.disabled || isEmpty(filteredDefs)"
+              :disabled="isSelectionDisabled() || isEmpty(filteredDefs)"
               :aria-label="t('wizard.defs.selectAllAria')"
               @change="toggleAllVisible"
           />
@@ -51,7 +57,7 @@
         <template #default="{ row }">
           <el-checkbox
               :model-value="isSelected(row)"
-              :disabled="props.disabled"
+              :disabled="isSelectionDisabled()"
               :aria-label="t('wizard.defs.selectAria', { name: row.name, code: row.code })"
               v-bind="aiAttrs(row.code, {
               role: 'checkbox',
@@ -82,6 +88,11 @@
         </template>
       </el-table-column>
       <el-table-column v-if="hasDescription" prop="description" :label="t('wizard.defs.description')" min-width="160" show-overflow-tooltip/>
+      <el-table-column v-if="props.showStatus" :label="props.statusLabel" min-width="180">
+        <template #default="{ row }">
+          <slot name="status" :row="row"/>
+        </template>
+      </el-table-column>
       <el-table-column v-if="props.showEditAction" :label="t('views.import.actions')" width="90">
         <template #default="{ row }">
           <el-button
@@ -90,7 +101,7 @@
               size="small"
               class="def-edit-action"
               :data-def-code="row.code"
-              :disabled="props.disabled || !isSelected(row)"
+              :disabled="isEditDisabled() || !isSelected(row)"
               :aria-label="t('views.import.editAria', {name: row.name, code: row.code})"
               @click="openEdit(row)"
           >{{ t('views.import.edit') }}</el-button>
@@ -114,9 +125,12 @@ import {useI18n} from 'vue-i18n'
  *
  * AI 标注（visop 批 B）：传入 `aiRefPrefix`（区域 id）时，搜索框 / 层级单选 / 行勾选框
  * 带 `data-ai-*`；行勾选框与表头全选由本组件渲染，选中集以 `modelValue` 为权威。
+ *
+ * 共享配置项表格扩展：`showStatus` 渲染 `#status` 作用域插槽列，`showExpand` 渲染 `#expand`
+ * 展开行并向外发出 `expand-change`；`selectionDisabled` 仅关闭筛选/勾选，`editDisabled` 仅关闭编辑。
  */
 import {computed, nextTick, ref, watch} from 'vue'
-import {includes, isEmpty, join, size, toLower, trim} from 'lodash'
+import {includes, isObjectLike, isEmpty, join, size, some, toLower, trim} from 'lodash'
 import type {ConfigLevel, SelectorDefRow} from '@/types/definition'
 
 const {t} = useI18n()
@@ -128,8 +142,17 @@ const props = withDefaults(
       modelValue: readonly string[]
       loading?: boolean
       height?: string | number
-      /** 只读态：禁止改选与筛选（只读查看用） */
+      /** 只读态：禁止改选、筛选与编辑（只读查看用） */
       disabled?: boolean
+      /** 仅禁止改选与筛选（不关闭编辑操作） */
+      selectionDisabled?: boolean
+      /** 仅禁止行内编辑入口（不关闭筛选与勾选） */
+      editDisabled?: boolean
+      /** 状态列（由宿主通过 `#status` 插槽渲染） */
+      showStatus?: boolean
+      statusLabel?: string
+      /** 展开列（由宿主通过 `#expand` 插槽渲染，并通过 `expand-change` 感知展开） */
+      showExpand?: boolean
       /**
        * AI 标注前缀（形如 `export.selectDefs`）：给出时本组件的搜索框 / 层级单选 /
        * 行勾选框才带 `data-ai-*`，缺省不标注（数据浏览等未扩面用途零变化）。
@@ -150,6 +173,11 @@ const props = withDefaults(
       loading: false,
       height: 380,
       disabled: false,
+      selectionDisabled: false,
+      editDisabled: false,
+      showStatus: false,
+      statusLabel: '',
+      showExpand: false,
       aiRefPrefix: '',
       showMeta: true,
       showIndex: false,
@@ -161,6 +189,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   (event: 'update:modelValue', value: string[]): void
   (event: 'edit', code: string): void
+  (event: 'expand-change', row: SelectorDefRow, expanded: boolean): void
 }>()
 
 const LEVEL_FILTERS = computed<ReadonlyArray<{ value: '' | ConfigLevel; label: string }>>(() => [
@@ -180,7 +209,7 @@ function aiAttrs(suffix: string, extra: Record<string, string> = {}): Record<str
   }
   // 只读态：el-checkbox / el-radio-button 的 root 是 label，原生 disabled 落在内层 input 上，
   // 快照的 state 推导读不到 ⇒ 补 aria-disabled（否则禁用控件会被显示成 enabled）。
-  const attrs: Record<string, string> = props.disabled ? {'aria-disabled': 'true', ...extra} : {...extra}
+  const attrs: Record<string, string> = isSelectionDisabled() ? {'aria-disabled': 'true', ...extra} : {...extra}
   attrs['data-ai-ref'] = `${props.aiRefPrefix}.${suffix}`
   return attrs
 }
@@ -219,6 +248,14 @@ function isSelected(row: SelectorDefRow): boolean {
   return selectedSet.value.has(row.code)
 }
 
+function isSelectionDisabled(): boolean {
+  return props.disabled || props.selectionDisabled
+}
+
+function isEditDisabled(): boolean {
+  return props.disabled || props.editDisabled
+}
+
 const filteredDefs = computed(() => {
   const kw = toLower(trim(keyword.value))
   return props.defs.filter((item) => {
@@ -248,7 +285,7 @@ const isPartiallyVisibleSelected = computed(() => {
  * `pendingSelection`），筛选隐藏的行保留原状态。
  */
 function toggleRow(row: SelectorDefRow): void {
-  if (props.disabled) {
+  if (isSelectionDisabled()) {
     return
   }
   const current = effectiveSelection.value
@@ -262,7 +299,7 @@ function toggleRow(row: SelectorDefRow): void {
 
 /** 表头全选：只作用于当前可见行；隐藏行保留原状态。 */
 function toggleAllVisible(): void {
-  if (props.disabled) {
+  if (isSelectionDisabled()) {
     return
   }
   const visible = new Set(visibleCodes.value)
@@ -275,10 +312,18 @@ function toggleAllVisible(): void {
 
 /** 行内编辑：仅在已选中且非禁用时发出，由宿主页面按任务/配置打开独立编辑页。 */
 function openEdit(row: SelectorDefRow): void {
-  if (props.disabled || !isSelected(row)) {
+  if (isEditDisabled() || !isSelected(row)) {
     return
   }
   emit('edit', row.code)
+}
+
+function onExpandChange(row: SelectorDefRow, expandedRows: unknown): void {
+  const expanded = Array.isArray(expandedRows)
+      ? some(expandedRows, (item) => item === row
+          || (isObjectLike(item) && (item as SelectorDefRow).code === row.code))
+      : Boolean(expandedRows)
+  emit('expand-change', row, expanded)
 }
 
 /** 依赖：REFERENCE 字段引用的配置编码（去重、排除自身） */

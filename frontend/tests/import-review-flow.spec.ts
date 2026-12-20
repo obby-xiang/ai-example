@@ -22,12 +22,14 @@ const confirmIrreversible = vi.hoisted(() => ({
 
 const api = vi.hoisted(() => ({
   getTask: vi.fn(),
+  getFiles: vi.fn(),
   createTask: vi.fn(),
   deleteTask: vi.fn(),
   listTasks: vi.fn(),
   listJobs: vi.fn(),
   getIssues: vi.fn(),
   getDiff: vi.fn(),
+  getDiffRows: vi.fn(),
   listDefinitions: vi.fn(),
   setImportMode: vi.fn(),
   selectDefs: vi.fn(),
@@ -132,6 +134,11 @@ function importTask(overrides: Partial<Task> = {}): Task {
   }
 }
 
+const PRECHECK_STORAGE_KEY = 'tasks/3/files/CURRENCY-v1.xlsx'
+const PRECHECK_RESULT_JSON = JSON.stringify({
+  CURRENCY: {UPLOAD: {sha256: 'sha-1', size: 12, version: '1', storageKey: PRECHECK_STORAGE_KEY}}
+})
+
 function makeJob(id: number, jobType: Job['jobType'], status: Job['status'] = 'RUNNING', overrides: Partial<Job> = {}): Job {
   return {
     id,
@@ -142,6 +149,7 @@ function makeJob(id: number, jobType: Job['jobType'], status: Job['status'] = 'R
     total: 0,
     errorCount: 0,
     warningCount: 0,
+    resultJson: jobType === 'PRECHECK' && status === 'COMPLETED' ? PRECHECK_RESULT_JSON : null,
     items: [],
     ...overrides
   }
@@ -228,9 +236,21 @@ beforeEach(() => {
   confirmIrreversible.shouldConfirmIrreversible.mockResolvedValue(true)
   confirmIrreversible.shouldConfirmPublishByMode.mockResolvedValue(true)
   api.getTask.mockResolvedValue(importTask())
+  api.getFiles.mockResolvedValue([{
+    taskId: 3,
+    defCode: 'CURRENCY',
+    fileType: 'UPLOAD',
+    fileName: 'CURRENCY.xlsx',
+    version: '1',
+    storageKey: PRECHECK_STORAGE_KEY
+  }])
   api.listJobs.mockResolvedValue([])
   api.getIssues.mockResolvedValue({ content: [] })
-  api.getDiff.mockResolvedValue([])
+  api.getDiff.mockResolvedValue({ items: [] })
+  api.getDiffRows.mockResolvedValue({
+    content: [], totalElements: 0, totalPages: 0, number: 0, size: 50, numberOfElements: 0,
+    first: true, last: true, empty: true
+  })
   api.listDefinitions.mockResolvedValue(DEFS)
   api.setImportMode.mockResolvedValue(importTask())
   api.selectDefs.mockResolvedValue(importTask({ currentStep: 'PRECHECK' }))
@@ -316,16 +336,18 @@ describe('Task C：导入向导自动预检、自动导入与无 SSE', () => {
 
     expect(blocked.ok).toBe(false)
     expect(state.stepIndex).toBe(1)
-    expect(findButton(view, '提交复核')?.attributes('disabled')).toBeDefined()
+    expect(findButton(view, '提交复核')).toBeUndefined()
+    expect(state.reviewDialogVisible).toBe(false)
 
     importGate.resolve(makeJob(12, 'IMPORT', 'COMPLETED', { errorCount: 0 }))
-    await flushPromises()
-    await flushPromises()
+    await flushMany()
 
     const passed = await state.goStep(2) as { ok: boolean }
     expect(passed.ok).toBe(true)
-    expect(state.stepIndex).toBe(2)
-    expect(findButton(view, '提交复核')?.attributes('disabled')).toBeUndefined()
+    expect(state.stepIndex).toBe(1)
+    expect(state.reviewDialogVisible).toBe(true)
+    expect(view.find('[data-testid="review-dialog"]').exists()).toBe(true)
+    expect(api.listReviewers).toHaveBeenCalled()
   })
 })
 
@@ -343,11 +365,9 @@ describe('Task C：提交复核弹窗、候选人过滤与提交人只读', () =
       submitterId: 101
     }))
 
-    const view = await mountWizard(importTask({ currentStep: 'REVIEW' }))
-    const submit = findButton(view, '提交复核')
-    expect(submit?.attributes('disabled')).toBeUndefined()
-    await submit!.trigger('click')
-    await flushPromises()
+    const view = await mountWizard(importTask({ currentStep: 'PRECHECK' }))
+    await (setupState(view).nextStep as () => Promise<void>)()
+    await flushMany()
 
     expect(api.listReviewers).toHaveBeenCalledWith(expect.objectContaining({ useTestIdentity: true }))
     const dialogText = view.text()
@@ -454,7 +474,9 @@ describe('Task C：指定复核人驳回、重新预检导入与重新分配', (
 
     const passed = await state.goStep(2) as { ok: boolean }
     expect(passed.ok).toBe(true)
-    expect(findButton(view, '提交复核')?.attributes('disabled')).toBeUndefined()
+    expect(state.stepIndex).toBe(1)
+    expect(state.reviewDialogVisible).toBe(true)
+    expect(view.find('[data-testid="review-dialog"]').exists()).toBe(true)
   })
 })
 
@@ -605,7 +627,9 @@ describe('Task C 返修：轮次顺序、重复 PRECHECK 与失败/驳回刷新�
     await flushMany(8)
     const passed = await state.goStep(2) as { ok: boolean }
     expect(passed.ok).toBe(true)
-    expect(findButton(view, '提交复核')?.attributes('disabled')).toBeUndefined()
+    expect(state.stepIndex).toBe(1)
+    expect(state.reviewDialogVisible).toBe(true)
+    expect(view.find('[data-testid="review-dialog"]').exists()).toBe(true)
   })
 
   it('从准备配置再次点下一步会创建新 PRECHECK，并在其完成后自动创建新 IMPORT', async () => {
@@ -726,7 +750,7 @@ describe('Task C 返修：轮次顺序、重复 PRECHECK 与失败/驳回刷新�
     const state = setupState(view)
     expect(state.checkJob?.id).toBe(21)
     expect(state.importJob?.id).toBe(22)
-    expect(findButton(view, '提交复核')?.attributes('disabled')).toBeUndefined()
+    expect((state as unknown as { canSubmitReview: boolean }).canSubmitReview).toBe(true)
   })
 
   it('REJECTED 状态下旧 PRECHECK 不能单独启动新 IMPORT；必须先产生新 PRECHECK', async () => {
@@ -844,8 +868,8 @@ describe('Task C 返修：复核锁定态只读与同页身份切换', () => {
       makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T02:01:00' }),
       makeJob(12, 'IMPORT', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T02:02:00' })
     ])
-    const view = await mountWizard(importTask({ currentStep: 'REVIEW' }))
-    await findButton(view, '提交复核')!.trigger('click')
+    const view = await mountWizard(importTask({ currentStep: 'PRECHECK' }))
+    await (setupState(view).nextStep as () => Promise<void>)()
     await flushMany()
     const values = (): string[] => view.find('[data-testid="review-dialog"]')
       .findAll('input[type="radio"]')
@@ -877,14 +901,14 @@ describe('Task C 返修：复核快照 fence 与候选人请求竞态', () => {
       reviewerName: '复核人02',
       submitterId: 101
     }))
-    const view = await mountWizard(importTask({ currentStep: 'REVIEW' }))
+    const view = await mountWizard(importTask({ currentStep: 'PRECHECK' }))
     const state = setupState(view)
     const staleGate = deferred<Task>()
     api.getTask.mockReturnValueOnce(staleGate.promise)
     const staleRefresh = state.refreshTaskSnapshot() as Promise<unknown>
     await flushPromises()
 
-    await findButton(view, '提交复核')!.trigger('click')
+    await (state.nextStep as () => Promise<void>)()
     await flushMany()
     const radio = view.find('input[type="radio"][value="102"]')
     expect(radio.exists()).toBe(true)

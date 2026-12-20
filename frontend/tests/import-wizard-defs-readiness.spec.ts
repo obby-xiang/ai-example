@@ -1,6 +1,7 @@
 /**
  * Task B：导入向导仍加载定义列表供 `DefSelector` 展示配置项；
- * Excel 编辑已移至独立编辑页，本页不再挂载内嵌 `SpreadGrid`、不再拉文件或写回文件。
+ * Excel 编辑已移至独立编辑页，本页不再挂载内嵌 `SpreadGrid`、不再写回文件；文件清单仅用于
+ * 预检绑定刷新，不触发下载或保存。
  * 首轮定义加载失败后换任务会补一次定义加载（否则新任务没有可选项）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +16,7 @@ const api = vi.hoisted(() => ({
   listJobs: vi.fn(),
   getIssues: vi.fn(),
   getDiff: vi.fn(),
+  getDiffRows: vi.fn(),
   listDefinitions: vi.fn(),
   setImportMode: vi.fn(),
   selectDefs: vi.fn(),
@@ -142,7 +144,11 @@ beforeEach(() => {
   api.getFiles.mockResolvedValue([])
   api.listJobs.mockResolvedValue([])
   api.getIssues.mockResolvedValue({ content: [] })
-  api.getDiff.mockResolvedValue([])
+  api.getDiff.mockResolvedValue({ items: [] })
+  api.getDiffRows.mockResolvedValue({
+    content: [], totalElements: 0, totalPages: 0, number: 0, size: 50, numberOfElements: 0,
+    first: true, last: true, empty: true
+  })
   api.listDefinitions.mockResolvedValue([CURRENCY_DEF])
   api.setImportMode.mockResolvedValue({})
   api.selectDefs.mockResolvedValue({})
@@ -159,7 +165,7 @@ afterEach(() => {
 })
 
 describe('Task B：导入向导的配置项选择与定义加载', () => {
-  it('定义就绪 ⇒ DefSelector 收到定义列表；页面不挂载内嵌编辑区、不拉文件也不写回文件', async () => {
+  it('定义就绪 ⇒ DefSelector 收到定义列表；页面不挂载内嵌编辑区、不下载也不写回文件', async () => {
     const wrapper = await mountWizard()
 
     expect(defSelector(wrapper).props('showEditAction')).toBe(true)

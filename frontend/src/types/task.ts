@@ -102,6 +102,8 @@ export interface TaskFile {
     rowCount?: number | null
     /** @Version Long，十进制字符串 */
     version?: string
+    /** 不可变文件存储键（预检绑定摘要与当前文件比对用） */
+    storageKey?: string | null
     createdAt?: string
     updatedAt?: string
 }

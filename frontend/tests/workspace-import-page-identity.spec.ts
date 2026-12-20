@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   listJobs: vi.fn(),
   getIssues: vi.fn(),
   getDiff: vi.fn(),
+  getDiffRows: vi.fn(),
   listDefinitions: vi.fn(),
   setImportMode: vi.fn(),
   setCondition: vi.fn(),
@@ -134,6 +135,11 @@ beforeEach(() => {
   api.listDefinitions.mockResolvedValue([])
   api.getFiles.mockResolvedValue([])
   api.listJobs.mockResolvedValue([])
+  api.getDiff.mockResolvedValue({ items: [] })
+  api.getDiffRows.mockResolvedValue({
+    content: [], totalElements: 0, totalPages: 0, number: 0, size: 50, numberOfElements: 0,
+    first: true, last: true, empty: true
+  })
 })
 
 afterEach(() => {

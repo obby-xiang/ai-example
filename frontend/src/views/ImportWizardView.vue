@@ -16,6 +16,129 @@
       @next="nextStep"
       @step-click="viewStep"
   >
+    <DefSelector
+        v-model="selectedDefs"
+        :defs="defs"
+        :loading="defsLoading"
+        :disabled="isInputReadOnly"
+        :selection-disabled="stepIndex !== 0 || isInputReadOnly"
+        :edit-disabled="isInputReadOnly || stepIndex >= 2"
+        :show-edit-action="true"
+        :show-status="true"
+        :status-label="t('views.import.statusLabel')"
+        :show-expand="stepIndex === 3"
+        @edit="openExcelEditor"
+        @expand-change="onDefExpandChange"
+    >
+      <template #status="{ row }">
+        <div class="def-status-cell" :data-def-code="row.code" data-testid="def-status-cell">
+          <template v-if="stepIndex === 0">
+            <el-tag size="small" :type="uploadStatusOf(row.code).tagType" class="def-status-upload">
+              {{ uploadStatusOf(row.code).label }}
+            </el-tag>
+          </template>
+          <template v-else-if="stepIndex === 1">
+            <div class="flex flex-wrap items-center gap-1">
+              <el-tag size="small" :type="uploadStatusOf(row.code).tagType" class="def-status-upload">
+                {{ uploadStatusOf(row.code).label }}
+              </el-tag>
+              <el-tag size="small" :type="checkStatusOf(row.code).tagType" class="def-status-check">
+                {{ checkStatusOf(row.code).label }}
+              </el-tag>
+            </div>
+            <div v-if="checkErrorTextOf(row.code)" class="mt-1 text-xs text-[#f56c6c] def-status-check-error">
+              {{ checkErrorTextOf(row.code) }}
+            </div>
+          </template>
+          <template v-else-if="stepIndex === 2">
+            <el-tag size="small" :type="reviewStatusOf().tagType" class="def-status-review">
+              {{ reviewStatusOf().label }}
+            </el-tag>
+          </template>
+          <template v-else>
+            <div class="flex flex-wrap items-center gap-1">
+              <el-tag size="small" :type="importResultOf().tagType" class="def-status-import">
+                {{ importResultOf().label }}
+              </el-tag>
+              <el-tag size="small" :type="publishStatusOf().tagType" class="def-status-publish">
+                {{ publishStatusOf().label }}
+              </el-tag>
+              <el-tag size="small" :type="stagingStatusOf(row.code).tagType" class="def-status-staging">
+                {{ stagingStatusOf(row.code).label }}
+              </el-tag>
+            </div>
+          </template>
+        </div>
+      </template>
+      <template #expand="{ row }">
+        <div class="p-2" data-testid="staging-detail" :data-def-code="row.code">
+          <template v-if="stagingDetailOf(row.code)">
+            <div v-if="stagingDetailOf(row.code)?.loading" class="text-xs text-[#909399]" data-testid="staging-detail-loading">
+              {{ t('views.import.detail.loading') }}
+            </div>
+            <el-alert
+                v-else-if="stagingDetailOf(row.code)?.error"
+                type="error"
+                :closable="false"
+                show-icon
+                data-testid="staging-detail-error"
+                :title="stagingDetailOf(row.code)?.error ?? ''"/>
+            <template v-else>
+              <el-table
+                  v-if="!isEmpty(stagingDetailOf(row.code)?.rows ?? [])"
+                  :data="stagingDetailOf(row.code)?.rows ?? []"
+                  size="small"
+                  border
+                  max-height="300"
+              >
+                <el-table-column prop="rowKey" :label="t('views.import.rowKey')" width="150"/>
+                <el-table-column prop="opType" :label="t('views.import.actions')" width="90">
+                  <template #default="{ row: stagingRow }: { row: ConfigStagingRow }">
+                    <el-tag size="small" :type="stagingRow.opType === 'DELETE' ? 'danger' : 'success'">
+                      {{ stagingRow.opType === 'DELETE' ? t('views.import.opDelete') : t('views.import.opWrite') }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column
+                    v-for="field in fieldsOf(row.code)"
+                    :key="field.code"
+                    :label="field.label"
+                    min-width="120"
+                >
+                  <template #default="{ row: stagingRow }: { row: ConfigStagingRow }">{{ cellValue(stagingRow, field.code) }}</template>
+                </el-table-column>
+              </el-table>
+              <el-empty v-else :description="t('views.import.detail.empty')" :image-size="50"/>
+              <div v-if="(stagingDetailOf(row.code)?.totalPages ?? 0) > 1" class="flex items-center gap-2 mt-2">
+                <el-button
+                    size="small"
+                    data-testid="staging-detail-prev"
+                    :disabled="(stagingDetailOf(row.code)?.loading ?? false) || (stagingDetailOf(row.code)?.page ?? 0) <= 0"
+                    @click="loadStagingDetail(row.code, (stagingDetailOf(row.code)?.page ?? 0) - 1)"
+                >{{ t('views.import.detail.prev') }}
+                </el-button>
+                <span class="text-xs text-[#909399]">
+                  {{ t('views.import.detail.pageInfo', {
+                    page: (stagingDetailOf(row.code)?.page ?? 0) + 1,
+                    pages: stagingDetailOf(row.code)?.totalPages ?? 0,
+                    total: stagingDetailOf(row.code)?.totalElements ?? 0
+                  }) }}
+                </span>
+                <el-button
+                    size="small"
+                    data-testid="staging-detail-next"
+                    :disabled="(stagingDetailOf(row.code)?.loading ?? false)
+                      || (stagingDetailOf(row.code)?.page ?? 0) + 1 >= (stagingDetailOf(row.code)?.totalPages ?? 0)"
+                    @click="loadStagingDetail(row.code, (stagingDetailOf(row.code)?.page ?? 0) + 1)"
+                >{{ t('views.import.detail.next') }}
+                </el-button>
+              </div>
+            </template>
+          </template>
+        </div>
+      </template>
+    </DefSelector>
+
     <el-alert
         v-if="jobsLoadError !== null"
         type="error"
@@ -57,15 +180,6 @@
           :title="task.rejectReason ? t('views.import.review.rejectedReason', {reason: task.rejectReason}) : t('views.import.review.rejected')"
       />
 
-      <DefSelector
-          v-model="selectedDefs"
-          :defs="defs"
-          :loading="defsLoading"
-          :disabled="isInputReadOnly"
-          :show-edit-action="true"
-          @edit="openExcelEditor"
-      />
-
       <div
           class="flex items-center gap-3 my-3"
       >
@@ -97,6 +211,34 @@
 
     <!-- ============ 第 2 步：检查配置 ============ -->
     <div v-show="stepIndex === 1">
+      <el-alert
+          v-if="checkJob && isJobRunning(checkJob)"
+          type="info"
+          :closable="false"
+          show-icon
+          class="mb-3"
+          data-testid="precheck-binding-progress"
+          :title="t('views.import.msg.precheckRunning')"
+      />
+      <el-alert
+          v-else-if="checkJob && precheckBindingState === 'loading'"
+          type="info"
+          :closable="false"
+          show-icon
+          class="mb-3"
+          data-testid="precheck-binding-refreshing"
+          :title="t('views.import.msg.precheckBindingRefreshing')"
+      />
+      <el-alert
+          v-else-if="checkJob && !isPrecheckBindingFresh"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="mb-3"
+          data-testid="precheck-binding-stale"
+          :data-binding-reason="precheckBindingReason ?? ''"
+          :title="t('views.import.msg.precheckBindingStale')"
+      />
       <div class="flex items-center gap-3 mb-3">
         <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'check'"
                    :disabled="isInputReadOnly || !isJobsKnown || isJobRunning(checkJob) || isJobRunning(importJob)"
@@ -114,19 +256,22 @@
           @cancel="cancelJob(checkJob)"
       />
       <el-alert
-          v-if="checkJob && checkJob.status === 'COMPLETED'"
+          v-if="checkPassed"
           type="success"
           :closable="false"
           show-icon
           class="mt-3"
+          data-testid="precheck-passed-alert"
           :title="t('views.import.precheckPassed')"
       />
       <el-alert
-          v-else-if="checkJob && checkJob.status === 'FAILED'"
+          v-else-if="checkJob && (checkJob.status === 'FAILED'
+            || (checkJob.status === 'COMPLETED' && !checkPassed))"
           type="warning"
           :closable="false"
           show-icon
           class="mt-3"
+          data-testid="precheck-failed-alert"
           :title="t('views.import.precheckFailed')"
       />
 
@@ -211,20 +356,6 @@
         </div>
         <p v-else class="text-[13px] text-[#606266]">{{ t('views.import.review.readOnly') }}</p>
       </template>
-      <template v-else>
-        <div class="flex items-center gap-3 mb-3">
-          <el-button
-              type="primary"
-              :disabled="!canSubmitReview"
-              :loading="reviewBusy === 'assign'"
-              data-testid="submit-review-button"
-              @click="openReviewDialog"
-          >{{ t('views.import.review.submit') }}</el-button>
-          <span class="text-xs text-[#909399]">
-            {{ canSubmitReview ? t('views.import.review.dialogHint') : t('views.import.review.notReady') }}
-          </span>
-        </div>
-      </template>
     </div>
 
     <!-- ============ 第 4 步：发布配置 ============ -->
@@ -255,43 +386,33 @@
             </div>
           </div>
         </template>
-        <el-empty v-if="isEmpty(staging)" :description="t('views.import.emptyStaging')" :image-size="60"/>
-        <el-collapse v-else v-model="stagingOpen">
-          <el-collapse-item v-for="group in staging" :key="group.defCode" :name="group.defCode">
-            <template #title>
-              <!-- 行高必须落在这个块级元素上：inline 子元素的小 line-height 会被 el-collapse-item__title 的 48px 行高「撑」回去 -->
-              <span class="block whitespace-normal leading-snug">{{
-                  t('views.import.groupTitle', {
-                    name: defName(group.defCode),
-                    code: group.defCode,
-                    rows: group.rowCount
-                  })
-                }}</span>
-            </template>
-            <el-table :data="group.rows.slice(0, 100)" size="small" border max-height="300">
-              <el-table-column prop="rowKey" :label="t('views.import.rowKey')" width="150"/>
-              <el-table-column prop="opType" :label="t('views.import.actions')" width="90">
-                <template #default="{ row }: { row: ConfigStagingRow }">
-                  <el-tag size="small" :type="row.opType === 'DELETE' ? 'danger' : 'success'">
-                    {{ row.opType === 'DELETE' ? t('views.import.opDelete') : t('views.import.opWrite') }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column
-                  v-for="field in fieldsOf(group.defCode)"
-                  :key="field.code"
-                  :label="field.label"
-                  min-width="120"
-              >
-                <template #default="{ row }: { row: ConfigStagingRow }">{{ cellValue(row, field.code) }}</template>
-              </el-table-column>
-            </el-table>
-            <div v-if="group.rowCount > 100" class="py-1.5 text-xs text-[#909399]">{{
-                t('views.import.first100')
-              }}
-            </div>
-          </el-collapse-item>
-        </el-collapse>
+        <el-alert
+            v-if="stagingCardState === 'error'"
+            type="error"
+            :closable="false"
+            show-icon
+            data-testid="staging-summary-error"
+            :title="t('views.import.stagingLoadFailed')"
+        />
+        <el-alert
+            v-else-if="stagingCardState === 'unknown'"
+            type="warning"
+            :closable="false"
+            show-icon
+            data-testid="staging-summary-unknown"
+            :title="t('views.import.stagingUnknown')"
+        />
+        <el-empty
+            v-else-if="stagingCardState === 'empty'"
+            :description="t('views.import.emptyStaging')"
+            :image-size="60"
+        />
+        <div
+            v-else-if="stagingCardState === 'loading'"
+            class="text-xs text-[#909399]"
+            data-testid="staging-summary-loading"
+        >{{ t('views.import.status.stagingLoading') }}</div>
+        <div v-else class="text-xs text-[#909399]">{{ t('views.import.stagingHint') }}</div>
       </el-card>
 
       <div class="flex items-center gap-3 mb-3">
@@ -384,19 +505,24 @@ import {useI18n} from 'vue-i18n'
  * 导入配置向导（四步：准备配置 → 检查配置 → 复核确认 → 发布配置）。
  *
  * 与蓝本的关键差别：
- * 1. **文件即接口**：后端预检查/导入/发布读取的是任务下已落盘的 UPLOAD 文件
- *    （ImportJobRunner/PrecheckJobRunner 经 ExcelReader 读盘），不是请求体里的行数组；
- *    Excel 在线编辑已移至独立编辑页（`/excel-editor`），由编辑页通过 UPLOAD 专用接口读写；
- * 2. 准备保存成功后自动启动预检，预检成功后自动启动导入；导入完成后进入复核确认，
- *    仅指定复核人可驳回或通过并发布（approve 接口创建 PUBLISH 作业）；
+ * 1. **预检写暂存、导入消费暂存**：后端 PRECHECK 经 ExcelReader 读取任务下已落盘的 UPLOAD 文件，
+ *    校验后按整任务替换写入暂存（失败/取消保留本轮已处理暂存，不混旧轮次）；IMPORT 只消费本轮
+ *    暂存的暂存行并推进状态（不重新解析 Excel、不重写 UPLOAD 或暂存）；PUBLISH 按暂存消费发布；
+ *    不是请求体里的行数组；Excel 在线编辑已移至独立编辑页（`/excel-editor`），由编辑页通过
+ *    UPLOAD 专用接口读写；
+ * 2. 准备保存成功后自动启动预检，预检通过且文件/任务绑定一致时自动启动导入；预检绑定摘要与当前文件版本/存储键/
+ *    任务项一致且同轮导入完成后，下一步直接打开原复核弹窗，仅指定复核人可驳回或通过并发布
+ *    （approve 接口创建 PUBLISH 作业）；
  * 3. 发布冲突按 **Q4 异步形态**处理：`POST .../jobs` 恒 201，冲突表现为作业 FAILED +
  *    `GET /jobs/{id}/issues` 文案 —— 前端只盯作业终态，绝不按同步错误判错；
- * 4. 作业进度按任务快照直接轮询（GET /jobs/{id}，3s）；不建立任务事件通道。
+ * 4. 作业进度按任务快照直接轮询（GET /jobs/{id}，3s）；不建立任务事件通道；
+ * 5. 准备/检查/复核/发布共用同一个 `DefSelector` 实例，步骤只切换操作区与状态列；发布步骤只读取
+ *    暂存摘要（`GET /jobs/{id}/diff`），展开配置项行时再按需分页读取暂存行明细。
  */
 import {computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {ElMessage, ElMessageBox, type UploadFile} from 'element-plus'
-import {find, head, isEmpty, isNil, isObjectLike, join, size, take, trim} from 'lodash'
+import {filter, find, head, isArray, isEmpty, isNil, isObjectLike, isPlainObject, join, size, some, take, trim} from 'lodash'
 import DefSelector from '@/components/wizard/DefSelector.vue'
 import JobProgress from '@/components/JobProgress.vue'
 import TaskWizard from '@/components/TaskWizard.vue'
@@ -414,24 +540,35 @@ import {userFacingErrorText} from '@/utils/ui-error'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {shouldConfirmIrreversible, shouldConfirmPublishByMode} from '@/utils/confirm-irreversible'
 import {resolvePublishMode} from '@/utils/publish-mode'
+import {evaluatePrecheckBinding, type PrecheckBindingFailure} from '@/utils/import-precheck-binding'
 import {UPLOAD_ACCEPT, checkUploadFile} from '@/constants/upload'
 import type {PublishConflictAsync} from '@/types/api'
 import {parseRowData, type ConfigStagingRow} from '@/types/data'
-import type {ConfigDefinition, ConfigField} from '@/types/definition'
-import type {Job, ValidationIssue} from '@/types/job'
+import type {ConfigDefinition, ConfigField, SelectorDefRow} from '@/types/definition'
+import {isJobFinal, type Job, type NormalizedJobDiffSummaryItem, type ValidationIssue} from '@/types/job'
 import type {Reviewer} from '@/types/review'
-import {readImportMode, TaskSteps, type ImportMode, type Task} from '@/types/task'
+import {readImportMode, TaskSteps, type ImportMode, type Task, type TaskFile} from '@/types/task'
 import type {WorkspaceActionSource} from '@/types/tools'
 
 const {t, locale} = useI18n()
 
-interface StagingGroup {
-  defCode: string
-  rowCount: number
+interface StagingDetailState {
   rows: ConfigStagingRow[]
+  page: number
+  size: number
+  totalElements: number
+  totalPages: number
+  loading: boolean
+  error: string | null
+}
+
+interface StatusView {
+  label: string
+  tagType: 'success' | 'warning' | 'info' | 'danger'
 }
 
 type BusyKind = 'persist' | 'templates' | 'upload' | 'flush' | 'check' | 'import' | null
+const STAGING_PAGE_SIZE = 50
 
 const STEP_KEYS = TaskSteps.IMPORT
 /** 步骤文案（label 由 locale 派生，渲染期读 ⇒ 切语言即重算） */
@@ -466,6 +603,15 @@ const checkIssues = ref<ValidationIssue[]>([])
 const importIssues = ref<ValidationIssue[]>([])
 const publishIssues = ref<ValidationIssue[]>([])
 const publishConflict = ref<PublishConflictAsync | null>(null)
+type IssuesLoadState = 'idle' | 'loading' | 'ready' | 'failed'
+const checkIssuesState = ref<IssuesLoadState>('idle')
+const checkIssuesJobKey = ref<string | null>(null)
+const checkIssuesComplete = ref(false)
+/** 问题清单请求序号（只增不减，禁复用）。 */
+let issuesRequestSeq = 0
+const issueRequestSeqs = new Map<'check' | 'import' | 'publish', number>()
+const CHECK_ISSUES_PAGE_SIZE = 200
+const CHECK_ISSUES_MAX_PAGES = 5
 /**
  * 作业清单状态：只有**当前代次**的 `listJobs` 成功才是 `known`；默认与换任务后都是 `loading`，
  * 读取失败为 `unknown`。三个启动按钮与所有 handler 创建入口只认 `known`（fail-closed）。
@@ -484,9 +630,19 @@ let taskSnapshotSeq = 0
 /** 复核候选人请求序号：只允许最新请求写回候选人、错误与 loading。 */
 let reviewersRequestSeq = 0
 
-const staging = ref<StagingGroup[]>([])
+const stagingSummary = ref<NormalizedJobDiffSummaryItem[]>([])
+const stagingDetails = ref<Record<string, StagingDetailState>>({})
+const stagingSummaryState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
+const stagingSummaryJobKey = ref<string | null>(null)
+const latestStagingDetailRequest = new Map<string, number>()
+let stagingSummaryRequestSeq = 0
+let stagingDetailRequestSeq = 0
 const stagingLoading = ref(false)
-const stagingOpen = ref<string[]>([])
+const currentFiles = ref<TaskFile[] | null>(null)
+const bindingRefreshing = ref(false)
+const bindingRefreshFailure = ref<PrecheckBindingFailure | null>(null)
+/** 绑定刷新请求序号：迟到的旧响应不得覆盖新一次刷新结果。 */
+let bindingRequestSeq = 0
 const importMode = ref<ImportMode>('MERGE')
 /** 通过并发布的确认/请求期间 pending 闸（防双击弹两个确认框）。 */
 const publishPending = ref(false)
@@ -525,6 +681,8 @@ let taskGeneration = 0
  * 卸载/结束全释放；在途快照作废由 job-watch.ts 的 disposed 复检承载（与注册表时代同一道闸）。
  */
 const jobWatchDisposes = new Map<string, () => void>()
+/** 每个 kind 当前已登记的 watcher 作业号（绑定刷新重拉作业时避免重复登记同一作业）。 */
+const jobWatchIds = new Map<string, string>()
 
 const taskSubtitle = computed(() => {
   if (!task.value) {
@@ -595,6 +753,35 @@ const isReviewLocked = computed(
 /** 复核锁定态允许返回查看，但准备配置/检查配置的全部写入口必须只读。 */
 const isInputReadOnly = computed(() => isReadOnly.value || isReviewLocked.value)
 
+const bindingEvaluation = computed(() => evaluatePrecheckBinding({
+  task: task.value ? {items: task.value.items ?? []} : null,
+  precheckJob: checkJob.value,
+  files: currentFiles.value
+}))
+
+/** 预检绑定状态：刷新中或任一来源失败都按非 fresh（fail-closed）。 */
+const precheckBindingState = computed<'loading' | 'fresh' | 'stale'>(() => {
+  if (bindingRefreshing.value) {
+    return 'loading'
+  }
+  if (bindingRefreshFailure.value !== null) {
+    return 'stale'
+  }
+  return bindingEvaluation.value.isFresh ? 'fresh' : 'stale'
+})
+
+const precheckBindingReason = computed<PrecheckBindingFailure | null>(() => {
+  if (bindingRefreshing.value) {
+    return null
+  }
+  if (bindingRefreshFailure.value !== null) {
+    return bindingRefreshFailure.value
+  }
+  return bindingEvaluation.value.reason
+})
+
+const isPrecheckBindingFresh = computed(() => precheckBindingState.value === 'fresh')
+
 const currentTestUserId = computed(() => currentIdentity.value.userId)
 
 function jobCreatedMs(job: Job): number | null {
@@ -664,6 +851,7 @@ const isReviewRoundReady = computed(() => {
       && isJobFromCurrentRound(checkJob.value, 'check')
       && isJobFromCurrentRound(importJob.value, 'import')
       && isJobBefore(checkJob.value, importJob.value)
+      && isPrecheckBindingFresh.value
 })
 
 const canEnterReviewStage = computed(() => {
@@ -685,6 +873,7 @@ const canStartImport = computed(
         && isJobsKnown.value
         && checkPassed.value
         && isJobFromCurrentRound(checkJob.value, 'check')
+        && isPrecheckBindingFresh.value
         && !isJobRunning(checkJob.value)
         && !isJobRunning(importJob.value)
         && !isReviewRoundReady.value
@@ -693,9 +882,12 @@ const canStartImport = computed(
 
 const isDesignatedReviewer = computed(() => {
   const currentTask = task.value
-  return currentTask?.reviewStatus === 'PENDING_REVIEW'
-      && currentTask.reviewerId != null
-      && String(currentTask.reviewerId) === currentTestUserId.value
+  if (currentTask?.reviewStatus !== 'PENDING_REVIEW'
+      || currentTask.reviewerId == null
+      || String(currentTask.reviewerId) !== currentTestUserId.value) {
+    return false
+  }
+  return currentTask.submitterId == null || String(currentTask.submitterId) !== currentTestUserId.value
 })
 
 const canDecideReview = computed(
@@ -746,9 +938,213 @@ function errorMessageOf(job: Job | null, issues: readonly ValidationIssue[]): st
 }
 
 function cellValue(row: ConfigStagingRow, fieldCode: string): string {
+  if (!isObjectLike(row) || typeof row.dataJson !== 'string') {
+    return ''
+  }
   const data = parseRowData(row)
   const value = data[fieldCode]
   return isNil(value) ? '' : String(value)
+}
+
+// ── 共享配置项表格：步骤状态列 ──────────────────────────────────────────────────
+
+function isUploaded(defCode: string): boolean {
+  return currentFiles.value !== null
+      && some(currentFiles.value, (file) => file.defCode === defCode && file.fileType === 'UPLOAD')
+}
+
+function uploadStatusOf(defCode: string): StatusView {
+  if (currentFiles.value === null) {
+    return {label: t('views.import.status.uploadUnknown'), tagType: 'info'}
+  }
+  return isUploaded(defCode)
+      ? {label: t('views.import.status.uploaded'), tagType: 'success'}
+      : {label: t('views.import.status.notUploaded'), tagType: 'info'}
+}
+
+function stagingStatusOf(defCode: string): StatusView {
+  const currentJobKey = currentJobKeyOf('import')
+  const isCurrentJob = currentJobKey !== null && stagingSummaryJobKey.value === currentJobKey
+  if (stagingSummaryState.value === 'loading' && isCurrentJob) {
+    return {label: t('views.import.status.stagingLoading'), tagType: 'info'}
+  }
+  if (stagingSummaryState.value === 'error' && isCurrentJob) {
+    return {label: t('views.import.status.stagingLoadError'), tagType: 'danger'}
+  }
+  if (stagingSummaryState.value !== 'ready' || !isCurrentJob) {
+    return {label: t('views.import.status.stagingUnknown'), tagType: 'info'}
+  }
+  const count = stagingRowCountOf(defCode)
+  if (count === null) {
+    return {label: t('views.import.status.noStagingRows'), tagType: 'info'}
+  }
+  return {label: t('views.import.status.stagingRows', {count}), tagType: 'info'}
+}
+
+const stagingCardState = computed<'loading' | 'ready' | 'empty' | 'error' | 'unknown'>(() => {
+  const currentJobKey = currentJobKeyOf('import')
+  const isCurrentJob = currentJobKey !== null && stagingSummaryJobKey.value === currentJobKey
+  if (stagingSummaryState.value === 'loading' && isCurrentJob) {
+    return 'loading'
+  }
+  if (stagingSummaryState.value === 'error' && isCurrentJob) {
+    return 'error'
+  }
+  if (stagingSummaryState.value !== 'ready' || !isCurrentJob) {
+    return 'unknown'
+  }
+  return isEmpty(stagingSummary.value) ? 'empty' : 'ready'
+})
+
+function currentJobOfKind(kind: 'check' | 'import' | 'publish'): Job | null {
+  if (kind === 'check') {
+    return checkJob.value
+  }
+  return kind === 'import' ? importJob.value : publishJob.value
+}
+
+function jobKeyOfId(raw: number | string | undefined): string | null {
+  return raw === undefined ? null : toTaskIdText(raw)
+}
+
+function currentJobKeyOf(kind: 'check' | 'import' | 'publish'): string | null {
+  return jobKeyOfId(currentJobOfKind(kind)?.id)
+}
+
+function isCheckIssuesReadyForJob(job: Job): boolean {
+  const jobKey = jobKeyOfId(job.id)
+  return jobKey !== null
+      && checkIssuesState.value === 'ready'
+      && checkIssuesJobKey.value === jobKey
+}
+
+function loadedCheckErrorIssues(): ValidationIssue[] {
+  return filter(checkIssues.value, (issue) => issue.severity === 'ERROR')
+}
+
+function checkErrorIssuesOf(defCode: string): ValidationIssue[] {
+  const job = checkJob.value
+  if (!job || !isCheckIssuesReadyForJob(job)) {
+    return []
+  }
+  return filter(checkIssues.value, (issue) => issue.defCode === defCode && issue.severity === 'ERROR')
+}
+
+function checkStatusOf(defCode: string): StatusView {
+  const job = checkJob.value
+  if (!job) {
+    return {label: t('views.import.status.notChecked'), tagType: 'info'}
+  }
+  if (isJobRunning(job)) {
+    return {label: t('views.import.status.checking'), tagType: 'info'}
+  }
+  if (job.status !== 'COMPLETED') {
+    return {label: t('views.import.status.checkFailed'), tagType: 'danger'}
+  }
+  const jobKey = jobKeyOfId(job.id)
+  if (jobKey === null) {
+    return {label: t('views.import.status.checkUnknown'), tagType: 'warning'}
+  }
+  if (checkIssuesJobKey.value !== jobKey
+      || checkIssuesState.value === 'idle'
+      || checkIssuesState.value === 'loading') {
+    return {label: t('views.import.status.checkVerifying'), tagType: 'info'}
+  }
+  if (checkIssuesState.value === 'failed') {
+    return {label: t('views.import.status.checkUnknown'), tagType: 'warning'}
+  }
+  const errors = checkErrorIssuesOf(defCode)
+  if (!isEmpty(errors)) {
+    return {label: t('views.import.status.checkFailed'), tagType: 'danger'}
+  }
+  const loadedErrorCount = size(loadedCheckErrorIssues())
+  const isComplete = checkIssuesComplete.value && loadedErrorCount >= (job.errorCount ?? 0)
+  if (!isComplete) {
+    return {label: t('views.import.status.checkUnknown'), tagType: 'warning'}
+  }
+  return {label: t('views.import.status.checkPassed'), tagType: 'success'}
+}
+
+function checkErrorTextOf(defCode: string): string | null {
+  const errors = checkErrorIssuesOf(defCode)
+  if (isEmpty(errors)) {
+    return null
+  }
+  const first = head(errors)
+  const job = checkJob.value
+  const loadedErrorCount = size(loadedCheckErrorIssues())
+  const isComplete = checkIssuesComplete.value && loadedErrorCount >= (job?.errorCount ?? 0)
+  return t(isComplete
+      ? 'views.import.status.checkErrorDetail'
+      : 'views.import.status.checkErrorDetailAtLeast', {
+    count: size(errors),
+    message: first?.message ?? ''
+  })
+}
+
+function reviewStatusOf(): StatusView {
+  const status = task.value?.reviewStatus
+  if (status === 'PENDING_REVIEW') {
+    return {label: t('views.import.status.reviewPending'), tagType: 'warning'}
+  }
+  if (status === 'APPROVED') {
+    return {label: t('views.import.status.reviewApproved'), tagType: 'success'}
+  }
+  if (status === 'REJECTED') {
+    return {label: t('views.import.status.reviewRejected'), tagType: 'danger'}
+  }
+  return {label: t('views.import.status.notSubmitted'), tagType: 'info'}
+}
+
+function importResultOf(): StatusView {
+  const job = importJob.value
+  if (!job) {
+    return {label: t('views.import.status.notImported'), tagType: 'info'}
+  }
+  if (!isJobFinal(job.status)) {
+    return {label: t('views.import.status.importing'), tagType: 'warning'}
+  }
+  if (job.status === 'COMPLETED' && (job.errorCount ?? 0) === 0) {
+    return {label: t('views.import.status.importPassed'), tagType: 'success'}
+  }
+  if (job.status === 'CANCELLED') {
+    return {label: t('views.import.status.importCancelled'), tagType: 'info'}
+  }
+  return {label: t('views.import.status.importFailed'), tagType: 'danger'}
+}
+
+function publishStatusOf(): StatusView {
+  const job = publishJob.value
+  if (!job) {
+    return {label: t('views.import.status.waitingPublish'), tagType: 'info'}
+  }
+  if (!isJobFinal(job.status)) {
+    return {label: t('views.import.status.publishing'), tagType: 'warning'}
+  }
+  if (job.status === 'COMPLETED') {
+    return {label: t('views.import.status.published'), tagType: 'success'}
+  }
+  if (job.status === 'CANCELLED') {
+    return {label: t('views.import.status.publishCancelled'), tagType: 'info'}
+  }
+  return {label: t('views.import.status.publishFailed'), tagType: 'danger'}
+}
+
+const stagingSummaryByDef = computed(() => {
+  const map = new Map<string, number>()
+  for (const item of stagingSummary.value) {
+    map.set(item.defCode, item.rowCount)
+  }
+  return map
+})
+
+function stagingRowCountOf(defCode: string): number | null {
+  const count = stagingSummaryByDef.value.get(defCode)
+  return count === undefined ? null : count
+}
+
+function stagingDetailOf(defCode: string): StagingDetailState | null {
+  return stagingDetails.value[defCode] ?? null
 }
 
 // ── 选中集 → 工作区（本页唯一写入口） ────────────────────────────────────────────
@@ -825,6 +1221,180 @@ function applyImportTaskState(loaded: Task): void {
   })
 }
 
+// ── 预检绑定刷新（文件版本 / 存储键 / 任务项 / 最新作业） ──────────────────────────
+
+function latestJobOfType(jobs: readonly Job[], type: Job['jobType']): Job | undefined {
+  let selected: Job | undefined
+  for (const job of jobs) {
+    if (job.jobType !== type) {
+      continue
+    }
+    if (!selected || isJobBefore(selected, job)) {
+      selected = job
+    }
+  }
+  return selected
+}
+
+function ensureJobWatched(kind: 'check' | 'import' | 'publish', job: Job, generation: number): void {
+  if (!isJobRunning(job) || job.id === undefined) {
+    return
+  }
+  const jobId = toTaskIdText(job.id)
+  if (jobId === null || jobWatchIds.get(kind) === jobId) {
+    return
+  }
+  beginWatchJob(kind, job.id, generation)
+}
+
+function syncJobForBinding(
+    kind: 'check' | 'import' | 'publish',
+    latest: Job | undefined,
+    generation: number
+): void {
+  if (!latest) {
+    return
+  }
+  const current = kind === 'check' ? checkJob.value : kind === 'import' ? importJob.value : publishJob.value
+  if (!current) {
+    setJob(kind, latest)
+    if (latest.id !== undefined) {
+      void refreshIssues(kind, latest.id, generation)
+    }
+    ensureJobWatched(kind, latest, generation)
+    return
+  }
+  const hasSameId = latest.id !== undefined && current.id !== undefined && String(latest.id) === String(current.id)
+  if (hasSameId) {
+    const shouldTakeLatest = !isJobFinal(current.status)
+        && (isJobFinal(latest.status)
+            || latest.status !== current.status
+            || (latest.resultJson ?? null) !== (current.resultJson ?? null))
+    if (shouldTakeLatest) {
+      setJob(kind, latest)
+      if (latest.id !== undefined) {
+        void refreshIssues(kind, latest.id, generation)
+      }
+    }
+    const effective = kind === 'check' ? checkJob.value : kind === 'import' ? importJob.value : publishJob.value
+    if (effective) {
+      ensureJobWatched(kind, effective, generation)
+    }
+    return
+  }
+  if (isJobBefore(current, latest)) {
+    setJob(kind, latest)
+    if (latest.id !== undefined) {
+      void refreshIssues(kind, latest.id, generation)
+    }
+    ensureJobWatched(kind, latest, generation)
+  }
+}
+
+function syncLatestJobsForBinding(jobs: readonly Job[], generation: number): void {
+  syncJobForBinding('check', latestJobOfType(jobs, 'PRECHECK'), generation)
+  syncJobForBinding('import', latestJobOfType(jobs, 'IMPORT'), generation)
+  syncJobForBinding('publish', latestJobOfType(jobs, 'PUBLISH'), generation)
+}
+
+interface RefreshBindingOptions {
+  refreshTask?: boolean
+  refreshJobs?: boolean
+}
+
+/**
+ * 重新拉取文件清单（聚焦/可见时连同任务详情与最新作业），并重新评估预检绑定。
+ * 任一请求失败或其他来源不可用都记为刷新失败（fail-closed）。
+ */
+async function refreshBinding(
+    generation: number = taskGeneration,
+    forTask: string | null = taskId.value,
+    options: RefreshBindingOptions = {}
+): Promise<void> {
+  if (generation !== taskGeneration || forTask === null || taskId.value !== forTask) {
+    return
+  }
+  const requestSeq = bindingRequestSeq += 1
+  const taskSeqAtStart = taskSnapshotSeq
+  bindingRefreshing.value = true
+  bindingRefreshFailure.value = null
+  const refreshTask = options.refreshTask === true
+  const refreshJobs = options.refreshJobs === true
+  try {
+    const filesPromise: Promise<{ok: boolean; files: TaskFile[] | null}> = tasksApi.getFiles(forTask, withTestIdentity()).then(
+        (result) => isArray(result)
+            ? {ok: true, files: result}
+            : {ok: false, files: null},
+        (error) => {
+          logCaughtError(error, 'import-wizard:binding-files')
+          return {ok: false, files: null}
+        }
+    )
+    const taskPromise: Promise<{ok: boolean; task: Task | null}> = refreshTask
+        ? tasksApi.getTask(forTask, withTestIdentity()).then(
+            (result) => ({ok: true, task: result}),
+            (error) => {
+              logCaughtError(error, 'import-wizard:binding-task')
+              return {ok: false, task: null}
+            }
+        )
+        : Promise.resolve({ok: true, task: null})
+    const jobsPromise: Promise<{ok: boolean; jobs: Job[] | null}> = refreshJobs
+        ? jobsApi.listJobs(forTask, withTestIdentity()).then(
+            (result) => isArray(result)
+                ? {ok: true, jobs: result}
+                : {ok: false, jobs: null},
+            (error) => {
+              logCaughtError(error, 'import-wizard:binding-jobs')
+              return {ok: false, jobs: null}
+            }
+        )
+        : Promise.resolve({ok: true, jobs: null})
+
+    const [filesOutcome, taskOutcome, jobsOutcome] = await Promise.all([filesPromise, taskPromise, jobsPromise])
+
+    if (generation !== taskGeneration || taskId.value !== forTask || requestSeq !== bindingRequestSeq) {
+      return
+    }
+    let hasTask = taskOutcome.ok
+    if (refreshTask) {
+      if (taskSeqAtStart !== taskSnapshotSeq
+          || taskOutcome.task === null
+          || taskOutcome.task.type !== 'IMPORT') {
+        hasTask = false
+      } else {
+        task.value = taskOutcome.task
+        workspace.setTaskStatus(taskOutcome.task.status)
+      }
+    }
+    if (jobsOutcome.ok && jobsOutcome.jobs !== null) {
+      syncLatestJobsForBinding(jobsOutcome.jobs, generation)
+      jobsListState.value = 'known'
+      jobsLoadError.value = null
+    }
+    currentFiles.value = filesOutcome.ok ? filesOutcome.files : null
+    if (!filesOutcome.ok) {
+      bindingRefreshFailure.value = 'files-refresh-failed'
+    } else if (!hasTask) {
+      bindingRefreshFailure.value = refreshTask ? 'task-refresh-failed' : 'task-missing'
+    } else if (!jobsOutcome.ok) {
+      bindingRefreshFailure.value = 'jobs-refresh-failed'
+    } else {
+      bindingRefreshFailure.value = null
+    }
+  } catch (error) {
+    logCaughtError(error, 'import-wizard:binding-refresh')
+    if (generation === taskGeneration && taskId.value === forTask && requestSeq === bindingRequestSeq) {
+      currentFiles.value = null
+      bindingRefreshFailure.value = 'refresh-failed'
+    }
+  } finally {
+    if (generation === taskGeneration && taskId.value === forTask && requestSeq === bindingRequestSeq) {
+      bindingRefreshing.value = false
+    }
+  }
+}
+
 async function loadTask(): Promise<void> {
   const generation = taskGeneration
   const forTask = taskId.value
@@ -883,15 +1453,20 @@ function resetTaskScopedState(): void {
     dispose()
   }
   jobWatchDisposes.clear()
+  jobWatchIds.clear()
   checkJob.value = null
   importJob.value = null
   publishJob.value = null
   checkIssues.value = []
   importIssues.value = []
   publishIssues.value = []
+  invalidateAllIssues()
   publishConflict.value = null
-  staging.value = []
-  stagingOpen.value = []
+  bindingRequestSeq += 1
+  bindingRefreshing.value = false
+  bindingRefreshFailure.value = null
+  currentFiles.value = null
+  resetStagingState()
   // 作业清单的“未知”是任务级事实：换任务后默认 loading，只有新任务的 listJobs 成功才 known。
   jobsListRequestSeq += 1
   jobsListState.value = 'loading'
@@ -944,28 +1519,16 @@ async function resumeJobs(): Promise<JobsResumeOutcome> {
   if (!isCurrentJobsRequest(generation, requestSeq, forTask)) {
     return 'stale'
   }
-  const latest = (type: 'PRECHECK' | 'IMPORT' | 'PUBLISH'): Job | undefined => {
-    let selected: Job | undefined
-    for (const job of jobs) {
-      if (job.jobType !== type) {
-        continue
-      }
-      if (!selected || isJobBefore(selected, job)) {
-        selected = job
-      }
-    }
-    return selected
-  }
   try {
-    const check = latest('PRECHECK')
+    const check = latestJobOfType(jobs, 'PRECHECK')
     if (check) {
       await attachJob('check', check, generation)
     }
-    const importOne = latest('IMPORT')
+    const importOne = latestJobOfType(jobs, 'IMPORT')
     if (importOne) {
       await attachJob('import', importOne, generation)
     }
-    const publish = latest('PUBLISH')
+    const publish = latestJobOfType(jobs, 'PUBLISH')
     if (publish) {
       await attachJob('publish', publish, generation)
     }
@@ -986,7 +1549,8 @@ async function resumeJobs(): Promise<JobsResumeOutcome> {
   }
   jobsListState.value = 'known'
   jobsLoadError.value = null
-  if (generation === taskGeneration && !isInputReadOnly.value) {
+  await refreshBinding(generation, forTask, {refreshTask: false, refreshJobs: false})
+  if (generation === taskGeneration && taskId.value === forTask && !isInputReadOnly.value) {
     await maybeAutoStartImport(generation, forTask, checkJob.value)
   }
   return 'known'
@@ -1015,13 +1579,7 @@ async function attachJob(
   if (generation !== taskGeneration) {
     return
   }
-  if (kind === 'check') {
-    checkJob.value = job
-  } else if (kind === 'import') {
-    importJob.value = job
-  } else {
-    publishJob.value = job
-  }
+  setJob(kind, job)
   if (job.id !== undefined) {
     await refreshIssues(kind, job.id, generation)
   }
@@ -1237,6 +1795,10 @@ async function uploadOne(file: File): Promise<string> {
       return '上传已提交给原任务，但页面已切换到别的任务，本次结果未应用到当前页面'
     }
     const matched = result.matchedFiles ?? []
+    await refreshBinding(generation, forTask, {refreshTask: true, refreshJobs: true})
+    if (!isCurrentUpload()) {
+      return '上传已提交给原任务，但页面已切换到别的任务，本次结果未应用到当前页面'
+    }
     await showUnmatchedFiles(result.unmatchedFiles)
     if (!isCurrentUpload()) {
       return '上传已提交给原任务，但页面已切换到别的任务，本次结果未应用到当前页面'
@@ -1363,6 +1925,17 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
       reason: '前端工具预算已到点或本轮已停止：步骤未推进（工作区与页面步骤均未改动）',
       savedDefs: writtenDefs
     }
+  }
+  if (from === 1 && next === 2 && !isReviewLocked.value) {
+    if (reviewBusy.value !== null) {
+      ElMessage.warning(t('views.import.review.busy'))
+      return {ok: false, reason: '复核请求正在处理中，请勿重复点击', savedDefs: writtenDefs}
+    }
+    openReviewDialog()
+    if (!reviewDialogVisible.value) {
+      return {ok: false, reason: '复核条件未满足，未打开复核弹窗', savedDefs: writtenDefs}
+    }
+    return {ok: true, savedDefs: writtenDefs}
   }
   stepIndex.value = next
   workspace.setStep(STEP_KEYS[next] ?? null)
@@ -1606,6 +2179,10 @@ async function startImport(): Promise<void> {
     ElMessage.warning(t('views.import.review.inputLocked'))
     return
   }
+  if (!isPrecheckBindingFresh.value) {
+    ElMessage.warning(t('views.import.msg.precheckBindingStale'))
+    return
+  }
   if (!isJobFromCurrentRound(checkJob.value, 'check')) {
     const message = task.value?.reviewStatus === 'REJECTED'
         ? t('views.import.review.rejected')
@@ -1634,15 +2211,16 @@ function clearRoundJobs(): void {
     dispose()
   }
   jobWatchDisposes.clear()
+  jobWatchIds.clear()
   checkJob.value = null
   importJob.value = null
   publishJob.value = null
   checkIssues.value = []
   importIssues.value = []
   publishIssues.value = []
+  invalidateAllIssues()
   publishConflict.value = null
-  staging.value = []
-  stagingOpen.value = []
+  resetStagingState()
   autoImportTriggeredFor = null
   freshRoundJobIds.clear()
 }
@@ -1894,7 +2472,8 @@ async function maybeAutoStartImport(
   if (!precheckJob || precheckJob.status !== 'COMPLETED' || (precheckJob.errorCount ?? 0) !== 0) {
     return
   }
-  if (isInputReadOnly.value || !isJobFromCurrentRound(precheckJob, 'check')) {
+  if (isInputReadOnly.value || !isPrecheckBindingFresh.value
+      || !isJobFromCurrentRound(precheckJob, 'check')) {
     return
   }
   if (isJobRunning(importJob.value)) {
@@ -1929,65 +2508,94 @@ function beginWatchJob(
     jobWatchDisposes.delete(kind)
     previous()
   }
-  const dispose = watchJob({
-    taskId: forTask,
-    jobId,
-    requestConfig: withTestIdentity(),
-    // F10：跟踪器自制 dispose（终态）不经登记入口 —— 结束时同步摘柄；对已摘 kind 是幂等空操作，
-    // 外部回收路径不会双 dispose。
-    onDisposed: () => {
-      if (jobWatchDisposes.get(kind) === dispose) {
-        jobWatchDisposes.delete(kind)
-      }
-    },
-    onSnapshot: (job) => {
-      if (generation !== taskGeneration) {
-        return
-      }
-      setJob(kind, job)
-    },
-    onFinal: async (job) => {
-      if (generation !== taskGeneration) {
-        return
-      }
-      setJob(kind, job)
-      await refreshIssues(kind, jobId, generation)
-      // 取问题清单也是 await：之后一律按**入口捕获**的 (generation, forTask) 继续，
-      // 不得用实时 taskId 去刷新另一个任务的快照
-      if (generation !== taskGeneration) {
-        return
-      }
-      if (kind === 'publish') {
-        // Q4：发布恒 201，冲突只能从终态 + issues 读出
-        if (job.status === 'FAILED') {
-          await buildPublishConflict(job)
-          ElMessage.error(t('views.import.msg.publishConflict'))
-        } else if (job.status === 'COMPLETED') {
-          ElMessage.success(t('views.import.msg.publishDone'))
-        } else {
-          ElMessage.info(t('views.import.msg.publishCancelled'))
+  // 先登记作业号再建 watcher：watchJob 立即拉快照时 onSnapshot 触发的绑定刷新不得重复登记同一作业
+  jobWatchIds.set(kind, jobId)
+  let dispose: () => void
+  try {
+    dispose = watchJob({
+      taskId: forTask,
+      jobId,
+      requestConfig: withTestIdentity(),
+      // F10：跟踪器自制 dispose（终态）不经登记入口 —— 结束时同步摘柄；对已摘 kind 是幂等空操作，
+      // 外部回收路径不会双 dispose。
+      onDisposed: () => {
+        if (jobWatchDisposes.get(kind) === dispose) {
+          jobWatchDisposes.delete(kind)
         }
-        // 任务状态由后端 JobTerminalWriter 联动作业终态，这里一律刷新快照（失败也要显示 FAILED）
-        await refreshTaskSnapshot(generation, forTask)
-        return
+        if (jobWatchIds.get(kind) === jobId) {
+          jobWatchIds.delete(kind)
+        }
+      },
+      onSnapshot: (job) => {
+        if (generation !== taskGeneration || taskId.value !== forTask) {
+          return
+        }
+        setJob(kind, job)
+        if (kind !== 'publish') {
+          void refreshBinding(generation, forTask, {refreshTask: false, refreshJobs: true})
+        }
+      },
+      onFinal: async (job) => {
+        if (generation !== taskGeneration || taskId.value !== forTask) {
+          return
+        }
+        setJob(kind, job)
+        if (kind !== 'publish') {
+          bindingRequestSeq += 1
+          bindingRefreshing.value = true
+        }
+        await refreshIssues(kind, jobId, generation)
+        // 取问题清单也是 await：之后一律按**入口捕获**的 (generation, forTask) 继续，
+        // 不得用实时 taskId 去刷新另一个任务的快照
+        if (generation !== taskGeneration) {
+          return
+        }
+        if (kind === 'publish') {
+          // Q4：发布恒 201，冲突只能从终态 + issues 读出
+          if (job.status === 'FAILED') {
+            await buildPublishConflict(job)
+            ElMessage.error(t('views.import.msg.publishConflict'))
+          } else if (job.status === 'COMPLETED') {
+            ElMessage.success(t('views.import.msg.publishDone'))
+          } else {
+            ElMessage.info(t('views.import.msg.publishCancelled'))
+          }
+          // 任务状态由后端 JobTerminalWriter 联动作业终态，这里一律刷新快照（失败也要显示 FAILED）
+          await refreshTaskSnapshot(generation, forTask)
+          return
+        }
+        if (job.status === 'COMPLETED') {
+          ElMessage.success(t('views.import.msg.jobDone', {kind: t(`views.import.kinds.${kind}`)}))
+        } else if (job.status === 'FAILED') {
+          ElMessage.error(t('views.import.msg.jobFailed', {kind: t(`views.import.kinds.${kind}`)}))
+        }
+        if (kind === 'import' && job.status === 'COMPLETED') {
+          await loadStaging()
+        }
+        const snapshotOutcome = await refreshTaskSnapshot(generation, forTask)
+        if (generation !== taskGeneration || taskId.value !== forTask) {
+          return
+        }
+        await refreshBinding(generation, forTask, {
+          refreshTask: snapshotOutcome === 'unconfirmed',
+          refreshJobs: true
+        })
+        if (generation !== taskGeneration || taskId.value !== forTask) {
+          return
+        }
+        if (kind === 'check' && job.status === 'COMPLETED' && (job.errorCount ?? 0) === 0) {
+          await maybeAutoStartImport(generation, forTask, job)
+        } else if (kind === 'import') {
+          await maybeAutoStartImport(generation, forTask, checkJob.value)
+        }
       }
-      if (job.status === 'COMPLETED') {
-        ElMessage.success(t('views.import.msg.jobDone', {kind: t(`views.import.kinds.${kind}`)}))
-      } else if (job.status === 'FAILED') {
-        ElMessage.error(t('views.import.msg.jobFailed', {kind: t(`views.import.kinds.${kind}`)}))
-      }
-      if (kind === 'import' && job.status === 'COMPLETED') {
-        await loadStaging()
-      }
-      await refreshTaskSnapshot(generation, forTask)
-      if (generation === taskGeneration && taskId.value === forTask
-          && kind === 'check' && job.status === 'COMPLETED' && (job.errorCount ?? 0) === 0) {
-        await maybeAutoStartImport(generation, forTask, job)
-      } else if (generation === taskGeneration && taskId.value === forTask && kind === 'import') {
-        await maybeAutoStartImport(generation, forTask, checkJob.value)
-      }
+    })
+  } catch (error) {
+    if (jobWatchIds.get(kind) === jobId) {
+      jobWatchIds.delete(kind)
     }
-  })
+    throw error
+  }
   jobWatchDisposes.set(kind, dispose)
 }
 
@@ -2008,6 +2616,8 @@ type TaskSnapshotOutcome = 'synced' | 'unchanged' | 'unconfirmed'
 
 function invalidateTaskSnapshots(): void {
   taskSnapshotSeq += 1
+  bindingRequestSeq += 1
+  bindingRefreshing.value = false
 }
 
 async function refreshTaskSnapshot(
@@ -2050,7 +2660,137 @@ async function refreshTaskSnapshot(
   }
 }
 
+function invalidateIssuesForKind(kind: 'check' | 'import' | 'publish'): void {
+  issueRequestSeqs.delete(kind)
+  if (kind === 'check') {
+    checkIssuesState.value = 'idle'
+    checkIssuesJobKey.value = null
+    checkIssuesComplete.value = false
+    checkIssues.value = []
+  } else if (kind === 'import') {
+    importIssues.value = []
+  } else {
+    publishIssues.value = []
+  }
+}
+
+function invalidateAllIssues(): void {
+  issuesRequestSeq += 1
+  issueRequestSeqs.clear()
+  checkIssuesState.value = 'idle'
+  checkIssuesJobKey.value = null
+  checkIssuesComplete.value = false
+}
+
+function readNonNegativeInteger(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) && raw >= 0 ? raw : null
+  }
+  if (typeof raw === 'string') {
+    if (!/^(0|[1-9]\d*)$/.test(raw)) {
+      return null
+    }
+    const parsed = Number(raw)
+    return Number.isSafeInteger(parsed) ? parsed : null
+  }
+  return null
+}
+
+interface ParsedIssuesPage {
+  content: ValidationIssue[]
+  totalElements: number
+  totalPages: number
+  number: number
+  size: number
+}
+
+/**
+ * 校验 Spring Page 分页页位一致性：totalPages = ceil(totalElements / size)（空集 0 页）、
+ * first = (number === 0)、last = (number + 1 >= totalPages)；空集按 Spring Page 约定 last=true。
+ */
+function isConsistentPagePosition(
+    number: number,
+    size: number,
+    totalElements: number,
+    totalPages: number,
+    first: boolean,
+    last: boolean
+): boolean {
+  const expectedTotalPages = totalElements === 0 ? 0 : Math.ceil(totalElements / size)
+  if (totalPages !== expectedTotalPages) {
+    return false
+  }
+  if (totalPages === 0 && number !== 0) {
+    return false
+  }
+  if (first !== (number === 0)) {
+    return false
+  }
+  return last === (number + 1 >= totalPages)
+}
+
+function parseIssuesPage(result: unknown, expectedPage: number, requireCompleteMeta: boolean): ParsedIssuesPage | null {
+  if (!isPlainObject(result)) {
+    return null
+  }
+  const source = result as Record<string, unknown>
+  if (!isArray(source.content) || some(source.content, (item) => !isPlainObject(item))) {
+    return null
+  }
+  const content = source.content as ValidationIssue[]
+  if (!requireCompleteMeta) {
+    return {content, totalElements: content.length, totalPages: 1, number: expectedPage, size: content.length}
+  }
+  const totalElements = readNonNegativeInteger(source.totalElements)
+  const totalPages = readNonNegativeInteger(source.totalPages)
+  const number = readNonNegativeInteger(source.number)
+  const size = readNonNegativeInteger(source.size)
+  const numberOfElements = readNonNegativeInteger(source.numberOfElements)
+  if (totalElements === null || totalPages === null || number === null || size === null
+      || numberOfElements === null
+      || typeof source.first !== 'boolean' || typeof source.last !== 'boolean' || typeof source.empty !== 'boolean') {
+    return null
+  }
+  if (size <= 0 || number !== expectedPage || numberOfElements !== content.length
+      || source.empty !== (content.length === 0)) {
+    return null
+  }
+  if (!isConsistentPagePosition(number, size, totalElements, totalPages, source.first, source.last)) {
+    return null
+  }
+  if (totalPages > 0 && number >= totalPages) {
+    return null
+  }
+  return {content, totalElements, totalPages, number, size}
+}
+
+function isCurrentIssuesRequest(
+    kind: 'check' | 'import' | 'publish',
+    generation: number,
+    forTask: string | null,
+    jobKey: string | null,
+    seq: number
+): boolean {
+  if (jobKey === null) {
+    return false
+  }
+  return generation === taskGeneration
+      && forTask !== null
+      && taskId.value === forTask
+      && issueRequestSeqs.get(kind) === seq
+      && currentJobKeyOf(kind) === jobKey
+}
+
 function setJob(kind: 'check' | 'import' | 'publish', job: Job): void {
+  const current = currentJobOfKind(kind)
+  const currentKey = jobKeyOfId(current?.id)
+  const nextKey = jobKeyOfId(job.id)
+  if (currentKey !== nextKey || (current !== null && current.status !== job.status)) {
+    invalidateIssuesForKind(kind)
+  }
+  if (kind === 'import' && currentKey !== nextKey) {
+    resetStagingState()
+  }
   if (kind === 'check') {
     checkJob.value = job
   } else if (kind === 'import') {
@@ -2065,23 +2805,80 @@ async function refreshIssues(
     jobId: number | string,
     generation: number = taskGeneration
 ): Promise<void> {
+  issuesRequestSeq += 1
+  const seq = issuesRequestSeq
+  issueRequestSeqs.set(kind, seq)
+  const forTask = taskId.value
+  const jobKey = jobKeyOfId(jobId)
+  if (kind === 'check') {
+    checkIssuesState.value = 'loading'
+    checkIssuesJobKey.value = jobKey
+    checkIssuesComplete.value = false
+  }
   try {
-    const page = await jobsApi.getIssues(jobId, 0, 200, withTestIdentity())
-    // 旧任务的作业问题晚到：不得写进新任务的问题清单
-    if (generation !== taskGeneration) {
+    if (kind === 'check') {
+      const first = await jobsApi.getIssues(jobId, 0, CHECK_ISSUES_PAGE_SIZE, withTestIdentity())
+      if (!isCurrentIssuesRequest(kind, generation, forTask, jobKey, seq)) {
+        return
+      }
+      const firstPage = parseIssuesPage(first, 0, true)
+      if (firstPage === null) {
+        throw new Error('无效的校验问题分页响应')
+      }
+      let issuesAccum = firstPage.content
+      let totalElements = firstPage.totalElements
+      let totalPages = firstPage.totalPages
+      let lastPage = 0
+      let isComplete = totalPages <= 1 && issuesAccum.length >= totalElements
+      while (!isComplete && lastPage + 1 < totalPages && lastPage + 1 < CHECK_ISSUES_MAX_PAGES) {
+        lastPage += 1
+        const next = await jobsApi.getIssues(jobId, lastPage, CHECK_ISSUES_PAGE_SIZE, withTestIdentity())
+        if (!isCurrentIssuesRequest(kind, generation, forTask, jobKey, seq)) {
+          return
+        }
+        const parsedNext = parseIssuesPage(next, lastPage, true)
+        if (parsedNext === null) {
+          throw new Error('无效的校验问题分页响应')
+        }
+        issuesAccum = [...issuesAccum, ...parsedNext.content]
+        totalElements = Math.max(totalElements, parsedNext.totalElements)
+        totalPages = parsedNext.totalPages
+        isComplete = lastPage + 1 >= totalPages && issuesAccum.length >= totalElements
+      }
+      checkIssues.value = issuesAccum
+      checkIssuesComplete.value = isComplete
+      checkIssuesState.value = 'ready'
+      checkIssuesJobKey.value = jobKey
       return
     }
-    const list = page.content ?? []
-    if (kind === 'check') {
-      checkIssues.value = list
-    } else if (kind === 'import') {
-      importIssues.value = list
+    const page = await jobsApi.getIssues(jobId, 0, CHECK_ISSUES_PAGE_SIZE, withTestIdentity())
+    if (!isCurrentIssuesRequest(kind, generation, forTask, jobKey, seq)) {
+      return
+    }
+    const parsed = parseIssuesPage(page, 0, false)
+    if (parsed === null) {
+      throw new Error('无效的校验问题分页响应')
+    }
+    if (kind === 'import') {
+      importIssues.value = parsed.content
     } else {
-      publishIssues.value = list
+      publishIssues.value = parsed.content
     }
   } catch (error) {
-    logCaughtError(error, 'import-wizard:request')
-    // 问题清单拉取失败不阻断主流程
+    logCaughtError(error, `import-wizard:issues:${kind}`)
+    if (!isCurrentIssuesRequest(kind, generation, forTask, jobKey, seq)) {
+      return
+    }
+    if (kind === 'check') {
+      checkIssues.value = []
+      checkIssuesComplete.value = false
+      checkIssuesState.value = 'failed'
+      checkIssuesJobKey.value = jobKey
+    } else if (kind === 'import') {
+      importIssues.value = []
+    } else {
+      publishIssues.value = []
+    }
   }
 }
 
@@ -2127,41 +2924,210 @@ async function cancelJob(job: Job | null): Promise<void> {
 
 // ── 第 4 步：暂存核查与发布模式 ────────────────────────────────────────────────
 
+function parseDiffSummary(result: unknown): NormalizedJobDiffSummaryItem[] | null {
+  if (!isPlainObject(result)) {
+    return null
+  }
+  const items = (result as {items?: unknown}).items
+  if (!isArray(items)) {
+    return null
+  }
+  const parsed: NormalizedJobDiffSummaryItem[] = []
+  for (const item of items) {
+    if (!isPlainObject(item)) {
+      return null
+    }
+    const source = item as Record<string, unknown>
+    const defCode = typeof source.defCode === 'string' ? trim(source.defCode) : ''
+    const rowCount = readNonNegativeInteger(source.rowCount)
+    if (defCode === '' || rowCount === null) {
+      return null
+    }
+    parsed.push({defCode, rowCount})
+  }
+  return parsed
+}
+
+interface ParsedDiffRowsPage {
+  rows: ConfigStagingRow[]
+  page: number
+  size: number
+  totalElements: number
+  totalPages: number
+}
+
+function parseDiffRowsPage(result: unknown, fallbackPage: number): ParsedDiffRowsPage | null {
+  if (!isPlainObject(result)) {
+    return null
+  }
+  const source = result as Record<string, unknown>
+  if (!isArray(source.content) || some(source.content, (item) => !isPlainObject(item))) {
+    return null
+  }
+  const rows = source.content as ConfigStagingRow[]
+  const totalElements = readNonNegativeInteger(source.totalElements)
+  const totalPages = readNonNegativeInteger(source.totalPages)
+  const number = readNonNegativeInteger(source.number)
+  const size = readNonNegativeInteger(source.size)
+  const numberOfElements = readNonNegativeInteger(source.numberOfElements)
+  if (totalElements === null || totalPages === null || number === null || size === null
+      || numberOfElements === null
+      || typeof source.first !== 'boolean' || typeof source.last !== 'boolean' || typeof source.empty !== 'boolean') {
+    return null
+  }
+  if (size <= 0 || number !== fallbackPage || numberOfElements !== rows.length
+      || source.empty !== (rows.length === 0)) {
+    return null
+  }
+  if (!isConsistentPagePosition(number, size, totalElements, totalPages, source.first, source.last)) {
+    return null
+  }
+  if (totalPages > 0 && number >= totalPages) {
+    return null
+  }
+  return {rows, page: number, size, totalElements, totalPages}
+}
+
+function updateStagingDetail(defCode: string, state: StagingDetailState): void {
+  stagingDetails.value = {...stagingDetails.value, [defCode]: state}
+}
+
+function invalidateStagingDetails(): void {
+  stagingDetailRequestSeq += 1
+  latestStagingDetailRequest.clear()
+  stagingDetails.value = {}
+}
+
+function resetStagingState(): void {
+  stagingSummaryRequestSeq += 1
+  stagingSummary.value = []
+  stagingSummaryState.value = 'idle'
+  stagingSummaryJobKey.value = null
+  invalidateStagingDetails()
+  stagingLoading.value = false
+}
+
+function clearStagingSummaryForError(jobKey: string | null): void {
+  stagingSummary.value = []
+  stagingSummaryState.value = 'error'
+  stagingSummaryJobKey.value = jobKey
+  invalidateStagingDetails()
+}
+
 async function loadStaging(): Promise<void> {
   const generation = taskGeneration
+  const forTask = taskId.value
   const jobId = importJob.value?.id
-  if (!jobId) {
-    staging.value = []
+  const jobKey = jobKeyOfId(jobId)
+  if (jobId === undefined || jobKey === null || forTask === null) {
+    resetStagingState()
     return
   }
+  stagingSummaryRequestSeq += 1
+  const seq = stagingSummaryRequestSeq
+  const isCurrent = (): boolean =>
+      generation === taskGeneration
+      && taskId.value === forTask
+      && stagingSummaryRequestSeq === seq
+      && currentJobKeyOf('import') === jobKey
   stagingLoading.value = true
+  stagingSummaryState.value = 'loading'
+  stagingSummaryJobKey.value = jobKey
+  invalidateStagingDetails()
   try {
-    const rows = await jobsApi.getDiff(jobId, withTestIdentity())
-    // 旧任务的暂存行晚到：不得渲染到新任务
-    if (generation !== taskGeneration) {
+    const result = await jobsApi.getDiff(jobId, withTestIdentity())
+    if (!isCurrent()) {
       return
     }
-    const grouped = new Map<string, ConfigStagingRow[]>()
-    for (const row of rows) {
-      const list = grouped.get(row.defCode) ?? []
-      list.push(row)
-      grouped.set(row.defCode, list)
+    const items = parseDiffSummary(result)
+    if (items === null) {
+      logCaughtError(new Error('无效的暂存摘要响应'), 'import-wizard:staging-summary')
+      clearStagingSummaryForError(jobKey)
+      ElMessage.error(t('views.import.msg.stagingLoadFailed'))
+      return
     }
-    staging.value = [...grouped.entries()].map(([defCode, list]) => ({
-      defCode,
-      rowCount: size(list),
-      rows: list
-    }))
-    stagingOpen.value = staging.value.map((group) => group.defCode)
+    stagingSummary.value = items
+    stagingSummaryState.value = 'ready'
+    stagingSummaryJobKey.value = jobKey
+    invalidateStagingDetails()
   } catch (error) {
-    if (generation === taskGeneration) {
-      ElMessage.error(userFacingErrorText(error, t('views.import.msg.stagingLoadFailed')))
+    logCaughtError(error, 'import-wizard:staging-summary')
+    if (!isCurrent()) {
+      return
     }
+    clearStagingSummaryForError(jobKey)
+    ElMessage.error(userFacingErrorText(error, t('views.import.msg.stagingLoadFailed')))
   } finally {
-    if (generation === taskGeneration) {
+    if (isCurrent()) {
       stagingLoading.value = false
     }
   }
+}
+
+async function loadStagingDetail(defCode: string, page: number): Promise<void> {
+  const generation = taskGeneration
+  const forTask = taskId.value
+  const jobId = importJob.value?.id
+  const jobKey = jobKeyOfId(jobId)
+  if (jobId === undefined || jobKey === null || forTask === null) {
+    return
+  }
+  const safePage = Math.max(0, Math.floor(page))
+  stagingDetailRequestSeq += 1
+  const seq = stagingDetailRequestSeq
+  latestStagingDetailRequest.set(defCode, seq)
+  const isCurrent = (): boolean =>
+      generation === taskGeneration
+      && taskId.value === forTask
+      && currentJobKeyOf('import') === jobKey
+      && latestStagingDetailRequest.get(defCode) === seq
+  const previous = stagingDetailOf(defCode)
+  updateStagingDetail(defCode, {
+    rows: previous?.rows ?? [],
+    page: safePage,
+    size: STAGING_PAGE_SIZE,
+    totalElements: previous?.totalElements ?? 0,
+    totalPages: previous?.totalPages ?? 0,
+    loading: true,
+    error: null
+  })
+  try {
+    const result = await jobsApi.getDiffRows(jobId, defCode, safePage, STAGING_PAGE_SIZE, withTestIdentity())
+    if (!isCurrent()) {
+      return
+    }
+    const parsed = parseDiffRowsPage(result, safePage)
+    if (parsed === null) {
+      throw new Error('无效的暂存行明细分页响应')
+    }
+    updateStagingDetail(defCode, {...parsed, loading: false, error: null})
+  } catch (error) {
+    logCaughtError(error, 'import-wizard:staging-detail')
+    const message = userFacingErrorText(error, t('views.import.detail.loadFailed'))
+    if (!isCurrent()) {
+      return
+    }
+    updateStagingDetail(defCode, {
+      rows: previous?.rows ?? [],
+      page: previous?.page ?? 0,
+      size: previous?.size ?? STAGING_PAGE_SIZE,
+      totalElements: previous?.totalElements ?? 0,
+      totalPages: previous?.totalPages ?? 0,
+      loading: false,
+      error: message
+    })
+  }
+}
+
+function onDefExpandChange(row: SelectorDefRow, expanded: boolean): void {
+  if (!expanded || stepIndex.value !== 3) {
+    return
+  }
+  const existing = stagingDetailOf(row.code)
+  if (existing && existing.error === null) {
+    return
+  }
+  void loadStagingDetail(row.code, existing?.page ?? 0)
 }
 
 async function onImportModeChange(): Promise<void> {
@@ -2203,6 +3169,21 @@ async function onImportModeChange(): Promise<void> {
 
 // ── 页面生命周期 ─────────────────────────────────────────────────────────────
 
+/** 窗口重新聚焦/页面重新可见时重拉文件清单、任务详情与最新作业并重新评估预检绑定。 */
+function onWindowFocus(): void {
+  if (taskId.value === null) {
+    return
+  }
+  void refreshBinding(taskGeneration, taskId.value, {refreshTask: true, refreshJobs: true})
+}
+
+function onDocumentVisibilityChange(): void {
+  if (document.visibilityState !== 'visible') {
+    return
+  }
+  onWindowFocus()
+}
+
 onMounted(async () => {
   // 先声明纯页面身份：任务未读取成功前不得把 URL/上一页的任务当成当前任务。
   // 任务读取成功由 applyImportTaskState 再声明完整导入上下文（taskType+step+taskId）。
@@ -2214,10 +3195,14 @@ onMounted(async () => {
       reviewerError.value = ''
     }
   })
+  window.addEventListener('focus', onWindowFocus)
+  document.addEventListener('visibilitychange', onDocumentVisibilityChange)
   await Promise.all([canLoadDefinitions(), loadTask()])
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('focus', onWindowFocus)
+  document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
   disposeIdentityChange?.()
   disposeIdentityChange = null
   // 卸载/结束：释放全部在途订阅（原 registry.disposeAll 语义；dispose 会经 onDisposed 摘柄，
@@ -2226,6 +3211,7 @@ onBeforeUnmount(() => {
     dispose()
   }
   jobWatchDisposes.clear()
+  jobWatchIds.clear()
 })
 
 // ── 任务绑定 ──────────────────────────────────────────────────────────────────

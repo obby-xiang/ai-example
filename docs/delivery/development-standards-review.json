@@ -1005,6 +1005,117 @@
           "reason": "逐 hunk 审查最终暂存 9 文件 47 hunk：git apply --cached --check 与 git apply --cached EXIT 0，暂存 diff sha256 与冻结 IMPLEMENTATION-DIFF.patch 一致 2e9da86b...，9 个暂存 blob 与施工 worktree 9/9 匹配，git diff --cached --check EXIT 0，无未跟踪/越权文件；IDEA Reformat 仅后端生产文件且 diff 不变；最终前端 14/17/38 tests、typecheck/ESLint/build 通过；后端 surefire 6/17/8 通过，HtaxRealExcelExportTest/ExportStartFormTest 在最终代码逐类补跑（后者 33/1 失败与干净基线同名一致）、ToolPreflight 基线失败逐项一致；compile/checkstyle/pmd EXIT 0；DeepSeek/K31 审查 APPROVED；记录形成时提交后干净 archive 回归尚未执行不写成通过，全量测试/真实浏览器/服务重启为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7c3ff15f5bc2f66e71269c701023919ae0903aa155ad98987ccf273400cbb6aa",
+      "status": "reviewed",
+      "reason": "导入暂存前端批次提交门禁（执行者 agent-370 / DeepSeek/deepseek-flash）：先执行规定 node 身份自证并核对 wire.jsonl 中 agent-370 与 DeepSeek/deepseek-flash 匹配；核对主仓 main 已从本批基线 0eef0ce7194061dee6a6bc425ba560ca415dd020 前进到 83bc79035ac144e74d30eb26d10188f6d1133e0c（远端 origin/main 同为 83bc7903），按重放要求将施工 worktree 基线切到 83bc7903 并用 git checkout 仅同步该提交的 10 个无关文件（不含本批 24 文件），随后核对本批 diff 与冻结 DIFF.patch 逐字节一致（均 5584 行、223883 字节、sha256 625016fa2b5a5e59cc6782b3dd2f49492673ab9ca8dc52eb7f39b20af0505f06），逐 hunk 审查全部 10 个非测试前端文件及 14 个测试文件变更，无 AI 对话代码、无后端/日志/密钥/依赖/本地绝对路径进入补丁；使用 git apply --cached --check 与 git apply --cached 精确暂存白名单 24 文件（16 modified + 8 new，4432 insertions / 251 deletions），本 ledger 追加后同批暂存为第 25 个文件，git diff --cached --check EXIT 0。v4 covered 仅 10 个非测试文件（frontend/src/api/jobs.ts、frontend/src/components/wizard/DefSelector.vue、frontend/src/locales/en-US.json、frontend/src/locales/zh-CN.json、frontend/src/types/data.ts、frontend/src/types/job.ts、frontend/src/types/task.ts、frontend/src/utils/import-precheck-binding.ts、frontend/src/views/ExportWizardView.vue、frontend/src/views/ImportWizardView.vue），14 个 frontend/tests 测试文件按 v4 排除，ledger 自身排除；父 ledger 以 83bc7903 树 8 条同日期记录为基线（含 22:22 公共筛选记录）仅末尾追加第 9 条新指纹记录，archiveIndex 33 条最新 2026-12-19 count 27 未改，当前日期 2026-12-20 无需跨日归档，新指纹未在父逻辑历史及归档出现。独立审查：DEEPSEEK-REVIEW-ROUND-1 APPROVED、K31-FINAL 0 问题。真实证据：round3-final-typecheck.log PASS、round3-final-eslint.log PASS（ImportWizardView.vue、types/job.ts、types/data.ts）、round3-final-build.log ✓ built in 33.99s、round3-final-import-shared-def-table.log 15 passed、round3-final-import-check-status-fidelity.log 9 passed，更早各轮 RED/GREEN 与 direct/adjacent 逐文件日志及 HEAD 基线失败日志保留在仓外 logs 目录；前端按规范禁止 IDEA Reformat Code，本批未对任何前端文件执行 IDEA 格式化；提交后干净 git archive HEAD 副本逐文件回归、typecheck/ESLint/build 在本记录形成时尚未执行、不写成已通过，将在提交后执行并写入 DELIVERY.md；后端联调、真实服务启动、浏览器 E2E、全量测试与 AI 对话相关路径为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T23:27:13+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 DEEPSEEK-REVIEW-ROUND-1 APPROVED；独立 K3.1 Pro 终审 K31-FINAL 0 问题 APPROVED）",
+      "specChanges": [
+        {
+          "change": "发布差异接口契约（frontend/src/api/jobs.ts、frontend/src/types/job.ts、ImportWizardView.vue）：GET /jobs/{jobId}/diff 返回 JobDiffSummary { items: [{ defCode, rowCount: number | string }] }（Long 十进制字符串兼容 number），前端 parseDiffSummary 严格归一化为 NormalizedJobDiffSummaryItem[]（拒绝负数、小数、空串、前导零、科学计数、非安全整数等）；新增 GET /jobs/{jobId}/diff/rows?defCode&page&size 分页接口 getDiffRows 并在 jobsApi 导出；发布步骤仅加载摘要，展开配置项行时按需分页读取明细并显示 loading/error/empty/page 信息。",
+          "reason": "后端将整任务暂存行改为摘要与明细分页接口，前端必须按新契约分页读取并避免把无效计数伪造为通过或空数据。",
+          "impact": "仅导入向导发布步骤暂存摘要与明细读取及其响应校验；PUBLISH 作业创建、发布模式确认、冲突展示和其他页面调用不变。"
+        },
+        {
+          "change": "文件版本与预检绑定契约（frontend/src/types/task.ts、frontend/src/utils/import-precheck-binding.ts、ImportWizardView.vue）：TaskFile 新增可选 storageKey?: string | null；PRECHECK 作业 resultJson 摘要结构为 { defCode: { UPLOAD: { version, storageKey, sha256?, size? } } }；evaluatePrecheckBinding 校验任务项 defCode 集合与摘要完全一致、每项唯一 UPLOAD 文件且 version/storageKey 与摘要一致、预检作业 COMPLETED 且 errorCount=0，updatedAt 不参与判定；任一缺失、非法、过期或刷新失败按 fail-closed 非 fresh，并在焦点/可见、上传后、作业快照与终态刷新绑定，非 fresh 阻断自动导入、启动导入、提交复核与下一步。",
+          "reason": "落实预检写暂存、导入消费暂存的新口径，确保只有当前任务项与当前 UPLOAD 文件版本/存储键一致且预检通过的结果才可继续推导导入与复核。",
+          "impact": "仅导入向导预检绑定刷新、门禁判断与相关提示；文件上传/编辑页面、后端接口与作业轮询基础库不变。"
+        },
+        {
+          "change": "共享配置项表格与复核入口交互（DefSelector.vue、ImportWizardView.vue、ExportWizardView.vue、locales/zh-CN.json、locales/en-US.json）：DefSelector 新增 selectionDisabled/editDisabled/showStatus/statusLabel/showExpand props 与 #status/#expand 插槽及 expand-change 事件；导入向导四步共用 TaskWizard 顶部单一 DefSelector 实例并显示按步骤状态列，复核步骤仅只读，goStep 1→2 在非锁定态直接打开复核弹窗并停留在第 1 步，isDesignatedReviewer 排除提交人；导出向导显式 show-edit-action=false；文案改为预检写暂存、导入不重读文件/不重写暂存，补齐状态/明细/绑定提示并移除 groupTitle/first100/status.checkErrorCount/review.submit 等失效键。",
+          "reason": "统一新旧步骤的配置项表格与状态呈现，避免各步骤重复挂载表格和旧文案误导；提交人不可自审与复核弹窗入口按用户操作路径收敛。",
+          "impact": "仅配置项表格展示/操作禁用拆分、导入与导出向导的状态与复核入口及中英文文案；既有默认 props 调用方行为不变，AI 导入/导出筛选业务逻辑不变。"
+        },
+        {
+          "change": "暂存行注释口径（frontend/src/types/data.ts）：ConfigStagingRow.baseVersion 注释由导入时刻改为预检暂存快照时对应已发布行版本号，null 表示预检快照时为新增行。",
+          "reason": "与后端预检写暂存快照口径保持一致，避免注释与实际发布并发冲突检测时机矛盾。",
+          "impact": "仅注释文档变化，字段类型与运行时代码不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/api/jobs.ts",
+          "status": "checked",
+          "reason": "逐 hunk 审查 2 处：getDiff 返回类型由 ConfigStagingRow[] 改为 JobDiffSummary 并更新注释；新增 getDiffRows(jobId, defCode, page=0, size=50, config) 调用 GET /jobs/{jobId}/diff/rows 分页并在 jobsApi 导出。核查交易身份 withTestIdentity 配置透传、错误处理与其他 jobs API 路径未改，无冗余依赖。"
+        },
+        {
+          "path": "frontend/src/components/wizard/DefSelector.vue",
+          "status": "checked",
+          "reason": "逐 hunk 审查模板与脚本：新增 selectionDisabled/editDisabled/showStatus/statusLabel/showExpand props（默认 false/空串保持旧行为），新增 #status/#expand 插槽、展开列与 expand-change 事件及 onExpandChange 行匹配；isSelectionDisabled/isEditDisabled 组合 disabled 控制筛选、全选、行勾选、编辑按钮与 aiAttrs aria-disabled。核查旧调用方仅传 disabled 时行为一致，依赖仅复用已有 lodash。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 审查英文文案：新增 views.import.status 的上传/预检/导入/复核/发布/暂存状态键与 detail 明细分页键、stagingHint/stagingLoadFailed/stagingUnknown/msg.precheckRunning/precheckBindingRefreshing/precheckBindingStale；将 precheckPassed/precheckHint/importHint 改为预检写暂存与导入消费暂存口径；删除 groupTitle/first100/status.checkErrorCount/review.submit 失效键。未改动其他命名空间。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 审查中文文案：与 en-US.json 同步新增 views.import.status/detail/staging* 及 msg.precheckRunning/precheckBindingRefreshing/precheckBindingStale 键，改写 precheckPassed/precheckHint/importHint 为预检写暂存、导入消费暂存本轮且不重读文件/不重写暂存，删除 groupTitle/first100/status.checkErrorCount/review.submit。键集合与英文一致，JSON 由 typecheck/build 校验。"
+        },
+        {
+          "path": "frontend/src/types/data.ts",
+          "status": "checked",
+          "reason": "仅 1 行 baseVersion 注释变更：由导入时刻已发布行版本改为预检暂存快照时已发布行版本号、null 表示预检快照时为新增行；未修改 ConfigStagingRow 字段名、类型或 parseRowData 行为，逐 hunk 无其他改动。"
+        },
+        {
+          "path": "frontend/src/types/job.ts",
+          "status": "checked",
+          "reason": "新增 JobDiffSummaryItem { defCode; rowCount: number | string }、NormalizedJobDiffSummaryItem { defCode; rowCount: number } 与 JobDiffSummary { items } 三个导出接口并注明 Long 计数序列化兼容；未改既有 Job/ValidationIssue 字段，逐 hunk 仅追加 20 行类型定义。"
+        },
+        {
+          "path": "frontend/src/types/task.ts",
+          "status": "checked",
+          "reason": "TaskFile 新增可选字段 storageKey?: string | null 及不可变存储键注释；未改动 Task 其他字段或 readImportMode/TaskSteps 常量，逐 hunk 仅新增 2 行，供预检绑定摘要与当前文件比对使用。"
+        },
+        {
+          "path": "frontend/src/utils/import-precheck-binding.ts",
+          "status": "checked",
+          "reason": "新增 177 行纯工具：parsePrecheckBindingSummary 解析预检 resultJson 的 {defCode:{UPLOAD:{version,storageKey,sha256?,size?}}}，空串/非法 JSON/缺 version 或 storageKey/缺 UPLOAD 均返回 null，JSON.parse 异常经 logCaughtError 记录并带 dedupe:true；readVersion/readStorageKey 仅接受有限数字或非空字符串；evaluatePrecheckBinding 校验 task/files 可用、items 非空、defCode 去重集合与摘要完全一致、每项唯一 UPLOAD 文件、version 与 storageKey 匹配、作业 COMPLETED 且 errorCount=0，忽略 updatedAt，失败返回具体 PrecheckBindingFailure 且不产生副作用。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "仅 1 行新增 :show-edit-action=false 传给 DefSelector，明确导出向导配置项表格不显示编辑入口；未改动导出筛选、步骤、API 或模板其他区域，逐 hunk 核对无连带变更。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 审查 47 处改动：将共享 DefSelector 移出四步 v-show 到 TaskWizard 顶部单实例，新增步骤状态列与展开暂存明细模板、uploadStatusOf/checkStatusOf/reviewStatusOf/importResultOf/publishStatusOf/stagingStatusOf 等纯状态函数；新增 refreshBinding 与焦点/可见/上传后/作业快照与终态刷新，try-catch-finally 记录 import-wizard:binding-* 并以 bindingRequestSeq/generation/taskId fence；门禁接入 isReviewRoundReady/canEnterReviewStage/canSubmitReview/canStartImport/startImport/maybeAutoStartImport/goStep，goStep 1→2 打开复核弹窗停留 step1，isDesignatedReviewer 排除 submitterId；check issues 最多 5 页每页 200 严格解析 Spring Page 并以 issuesRequestSeq/per-kind seq/jobKey fence，失败不伪造通过；暂存摘要与明细 parseDiffSummary/parseDiffRowsPage 严格校验分页页位，独立 request seq/jobKey fence 与 reset/invalidate，错误显示 error/unknown 卡片；precheckPassed/precheckFailed/importPassed 事实与文案更新；卸载移除 focus/visibilitychange 监听；catch 统一 logCaughtError，无吞错、无敏感信息与 AI 对话代码。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批仅复用 fronts 既有依赖与工具：lodash 的 every/filter/isEmpty/isPlainObject/map/some/trim/uniq、既有 jobsApi/tasksApi/withTestIdentity/logCaughtError/userFacingErrorText/watchJob/DefSelector，未新增三方包、未改 package.json 或锁文件，未复制另一套组件或状态机。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批 10 个非测试文件全部为 frontend 的 TypeScript/Vue/JSON 文件，未新增或修改任何 Java 后端文件；前端类型与方法命名沿用现有 jobsApi/DefSelector/ImportWizardView 风格，未新增跨层接口或重复类型定义。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核查异常路径：parsePrecheckBindingSummary 的 JSON.parse catch 调 logCaughtError 带去重标签 utils/import-precheck-binding.ts:parse；refreshBinding 的 files/task/jobs 与整体 catch 记录 import-wizard:binding-files/task/jobs/refresh 并置 currentFiles=null 与失败原因 fail-closed；refreshIssues 记录 import-wizard:issues:<kind> 且失败时 check 状态置 failed/unknown 不伪造通过；loadStaging/loadStagingDetail 记录 import-wizard:staging-summary/-detail 并保留 error/previous 页面状态；未空吞异常、未打印令牌或敏感数据。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核查用户可见交互：共享配置项表格新增步骤状态列与展开暂存明细分页，复核入口在非锁定态由下一步直接打开原复核弹窗且提交人不可自审；预检运行/刷新/失效提示、预检通过/失败提示与暂存摘要 loading/empty/error/unknown 卡片状态均使用 zh-CN/en-US 成对文案，不新增额外确认弹窗或技术话术；移除 groupTitle/first100/review.submit 等过时提示并与新交互一致。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "本批无 Redis/后端协议变更，仅前端并发与分页协议收紧：bindingRequestSeq/taskSnapshotSeq/generation/taskId fence 防止迟到绑定刷新回写，issuesRequestSeq 与 per-kind seq/jobKey fence 防止旧作业问题覆盖，stagingSummaryRequestSeq/stagingDetailRequestSeq 与 latestStagingDetailRequest map 防止旧暂存摘要/明细分页串页，严格校验 Spring Page totalPages/first/last/number/size/numberOfElements/empty 及 Long 十进制计数串；未新增键、TTL、锁或跨槽操作。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "本批未修改 UTF-8 流、SSE/Excel 解析；仅对 JSON 响应与 Long 计数做严格解析：readNonNegativeInteger 字符串仅接受 ASCII 正则 ^(0|[1-9]\\d*)$ 并校验 Number.isSafeInteger，拒绝前导零、空白、科学计数、小数与十六进制；parsePrecheckBindingSummary/parseDiffSummary/parseIssuesPage/parseDiffRowsPage 校验对象与字段类型；中英文文案成对同步，无代理对/字素簇截断逻辑改动。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已执行身份自证（wire.jsonl 匹配 agent-370 与 DeepSeek/deepseek-flash）并核对 main 83bc7903 前进与远端一致，确认本批冻结 DIFF.patch 5584 行 sha256 625016fa... 与重放后 worktree diff 逐字节一致；逐 hunk 审查 10 非测试文件与 14 测试文件，git apply --cached --check 与 git apply --cached 仅暂存白名单 24 文件，ledger 同批追加后共 25 文件，git diff --cached --check EXIT 0，无 foreign/AI/日志文件；fingerprint 7c3ff15f... 经 check-d6-sync 计算且未在父逻辑历史出现，当前日期 2026-12-20 无需归档；round3 最终 typecheck/ESLint/build 日志及 import-shared-def-table 15 passed、import-check-status-fidelity 9 passed 与既有失败基线日志留存；独立审查 DEEPSEEK-REVIEW-ROUND-1 APPROVED、K31-FINAL 0 问题；前端禁止 IDEA Reformat 未执行；提交后干净 archive 逐文件回归在本记录形成时尚未执行不写成通过，后端联调/真实服务/浏览器 E2E/全量测试为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

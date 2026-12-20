@@ -25,6 +25,7 @@ const api = vi.hoisted(() => ({
   listJobs: vi.fn(),
   getIssues: vi.fn(),
   getDiff: vi.fn(),
+  getDiffRows: vi.fn(),
   listDefinitions: vi.fn(),
   setImportMode: vi.fn(),
   setCondition: vi.fn(),
@@ -175,7 +176,11 @@ beforeEach(() => {
   api.getFiles.mockResolvedValue([])
   api.listJobs.mockResolvedValue([])
   api.getIssues.mockResolvedValue({ content: [] })
-  api.getDiff.mockResolvedValue({ added: 0, changed: 0, removed: 0 })
+  api.getDiff.mockResolvedValue({ items: [] })
+  api.getDiffRows.mockResolvedValue({
+    content: [], totalElements: 0, totalPages: 0, number: 0, size: 50, numberOfElements: 0,
+    first: true, last: true, empty: true
+  })
   api.listDefinitions.mockResolvedValue([CURRENCY_DEF, COUNTRY_DEF])
   api.setImportMode.mockResolvedValue({})
   api.setCondition.mockResolvedValue({})

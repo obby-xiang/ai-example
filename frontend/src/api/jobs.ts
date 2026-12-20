@@ -4,7 +4,7 @@ import type { AxiosRequestConfig } from 'axios'
 import { del, get, post } from './http'
 import type { PageResult } from '@/types/api'
 import type { ConfigStagingRow } from '@/types/data'
-import type { Job, JobCancelResult, JobType, ValidationIssue } from '@/types/job'
+import type { Job, JobCancelResult, JobDiffSummary, JobType, ValidationIssue } from '@/types/job'
 import type { TaskJobCreateRequest } from '@/types/task'
 
 /** 创建并启动作业（201；执行在事务提交后异步开始）。 */
@@ -33,9 +33,23 @@ export function getIssues(jobId: number | string, page = 0, size = 50, config: A
   return get<PageResult<ValidationIssue>>(`/jobs/${jobId}/issues`, { ...config, params: { page, size } })
 }
 
-/** 发布差异（暂存行列表）。 */
-export function getDiff(jobId: number | string, config: AxiosRequestConfig = {}): Promise<ConfigStagingRow[]> {
-  return get<ConfigStagingRow[]>(`/jobs/${jobId}/diff`, config)
+/** 发布差异摘要（各配置项暂存行数，不返回整任务暂存行）。 */
+export function getDiff(jobId: number | string, config: AxiosRequestConfig = {}): Promise<JobDiffSummary> {
+  return get<JobDiffSummary>(`/jobs/${jobId}/diff`, config)
+}
+
+/** 发布差异行明细分页（按配置项按需读取）。 */
+export function getDiffRows(
+    jobId: number | string,
+    defCode: string,
+    page = 0,
+    size = 50,
+    config: AxiosRequestConfig = {}
+): Promise<PageResult<ConfigStagingRow>> {
+  return get<PageResult<ConfigStagingRow>>(`/jobs/${jobId}/diff/rows`, {
+    ...config,
+    params: { defCode, page, size }
+  })
 }
 
 export const jobsApi = {
@@ -44,5 +58,6 @@ export const jobsApi = {
   getJob,
   cancelJob,
   getIssues,
-  getDiff
+  getDiff,
+  getDiffRows
 }

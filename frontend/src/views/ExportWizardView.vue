@@ -33,6 +33,7 @@
       <div ref="aiExportSelectDefsRef">
         <DefSelector :model-value="selectedDefs" :defs="defs" :loading="defsLoading" :disabled="isReadOnly"
                      :show-meta="false"
+                     :show-edit-action="false"
                      ai-ref-prefix="export.selectDefs"
                      @update:model-value="onUserSelectionChanged"/>
       </div>

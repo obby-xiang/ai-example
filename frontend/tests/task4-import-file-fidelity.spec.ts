@@ -4,7 +4,7 @@
  * 三条真实入口都挂载真 `ImportWizardView`（子组件/API 全桩，SpreadGrid 用可编程假实现：
  * `toXlsxBlob()` 返回"当前表格里是什么字节"），断言的是**服务端调用面**，不是 mock 行为：
  *  ① A→B 换任务：A 的编辑区字节不得被 PUT 到 B（换任务后编辑区未载入 ⇒ 不得写）；
- *  ② GET /files 失败：页面不知道服务端有哪些文件 ⇒ 不得写回（否则空模板覆盖真文件）；
+ *  ② 文件清单读取仅用于预检绑定刷新，不得因此触发下载或写回；
  *  ③ 编辑区未载入（下载失败）：不得把空工作簿 PUT 上去。
  *
  * 修复前的失败面（RED）见各用例注释。
@@ -28,6 +28,7 @@ const api = vi.hoisted(() => ({
   createJob: vi.fn(),
   cancelJob: vi.fn(),
   getDiff: vi.fn(),
+  getDiffRows: vi.fn(),
   listDefinitions: vi.fn(),
   buildTemplate: vi.fn(),
   openTaskEvents: vi.fn(),
@@ -279,6 +280,11 @@ beforeEach(() => {
   api.goToStep.mockImplementation((id: number) => Promise.resolve(task(id, ['CURRENCY'])))
   api.listJobs.mockResolvedValue([])
   api.getIssues.mockResolvedValue({ content: [] })
+  api.getDiff.mockResolvedValue({ items: [] })
+  api.getDiffRows.mockResolvedValue({
+    content: [], totalElements: 0, totalPages: 0, number: 0, size: 50, numberOfElements: 0,
+    first: true, last: true, empty: true
+  })
   // 作业跟踪（直接轮询作业快照）：默认返回一个不终态的作业
   api.getJob.mockResolvedValue({ id: 31, jobType: 'PRECHECK', status: 'RUNNING', progress: 0, total: 0 })
   api.shouldConfirmPublishByMode.mockResolvedValue(true)
@@ -286,13 +292,13 @@ beforeEach(() => {
   api.buildTemplate.mockResolvedValue('{"template":"empty"}')
 })
 
-describe('Task B：导入向导移除内嵌编辑区后不再读写文件', () => {
-  it('挂载后第 1 步不渲染内嵌表格、不下载/写回文件；下一步只提交选择集', async () => {
+describe('Task B：导入向导移除内嵌编辑区后不下载也不写回文件', () => {
+  it('挂载后第 1 步不渲染内嵌表格、仅读取文件清单且不下载/写回文件；下一步只提交选择集', async () => {
     await mountWizard()
 
     const wrapper = mounted.at(-1)!
     expect(wrapper.find('.grid-stub').exists()).toBe(false)
-    expect(api.getFiles).not.toHaveBeenCalled()
+    expect(api.getFiles).toHaveBeenCalledWith('1', expect.objectContaining({ useTestIdentity: true }))
     expect(api.downloadFile).not.toHaveBeenCalled()
     expect(api.saveFile).not.toHaveBeenCalled()
 
@@ -410,7 +416,7 @@ describe('Fix1 I4：新建任务走同一条"换任务"链路', () => {
 
     expect(createTask).toHaveBeenCalledTimes(1)
     expect(api.getTask).toHaveBeenCalledWith('9', expect.objectContaining({ useTestIdentity: true }))
-    expect(api.getFiles).not.toHaveBeenCalled()
+    expect(api.getFiles).toHaveBeenCalledWith('9', expect.objectContaining({ useTestIdentity: true }))
     expect(api.downloadFile).not.toHaveBeenCalled()
 
     await nextStep()
