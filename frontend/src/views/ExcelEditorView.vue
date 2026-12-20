@@ -11,6 +11,24 @@
         <el-tag v-if="activeDirty" size="small" type="warning">{{ t('views.excelEditor.unsaved') }}</el-tag>
         <el-button
             size="small"
+            :disabled="isDownloadTemplateDisabled"
+            @click="downloadTemplate"
+        >{{ t('views.excelEditor.downloadTemplate') }}</el-button>
+        <el-upload
+            :auto-upload="false"
+            :show-file-list="false"
+            accept=".xlsx"
+            :disabled="isUploadDisabled"
+            :on-change="handleUpload"
+        >
+          <el-button
+              size="small"
+              :loading="uploading"
+              :disabled="isUploadDisabled"
+          >{{ t('views.excelEditor.uploadExcel') }}</el-button>
+        </el-upload>
+        <el-button
+            size="small"
             type="primary"
             :loading="saving"
             :disabled="!canSaveActive"
@@ -29,14 +47,34 @@
     />
 
     <el-alert
-        v-if="activeMissingUpload"
-        type="warning"
+        v-if="activeDraft"
+        type="info"
         :closable="false"
         show-icon
         class="mb-3"
-        data-testid="excel-editor-missing-upload"
-        :title="missingUploadMessage"
+        data-testid="excel-editor-draft-hint"
+        :title="t('views.excelEditor.draftLoaded')"
     />
+
+    <el-alert
+        v-if="activeUploadReadError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="mb-3"
+        data-testid="excel-editor-upload-read-error"
+        :title="activeUploadReadError"
+    >
+      <el-button
+          size="small"
+          type="primary"
+          class="mt-2"
+          :loading="uploading"
+          :disabled="uploading"
+          data-testid="excel-editor-upload-read-retry"
+          @click="retryUploadReadBack"
+      >{{ t('views.excelEditor.uploadReadbackRetry') }}</el-button>
+    </el-alert>
 
     <el-alert
         v-if="activeLoadError"
@@ -62,7 +100,7 @@
               : 'border-[#e4e7ed] bg-white text-[#303133]'"
             :aria-selected="activeDefCode === code ? 'true' : 'false'"
             :data-def-code="code"
-            :disabled="switching || loading || saving"
+            :disabled="switching || loading || saving || uploading"
             @click="switchTo(code)"
         >
           <span class="truncate">{{ t('views.excelEditor.defLabel', {name: defName(code), code}) }}</span>
@@ -97,13 +135,14 @@
 import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {onBeforeRouteLeave, useRoute, useRouter} from 'vue-router'
-import {ElMessage} from 'element-plus'
+import {ElMessage, type UploadFile} from 'element-plus'
 import {head, isEmpty, join, size, trim} from 'lodash'
 import SpreadGrid from '@/components/SpreadGrid.vue'
 import {ApiError} from '@/api/http'
 import {definitionsApi} from '@/api/definitions'
 import {tasksApi} from '@/api/tasks'
-import {excelIssueText, type ExcelRowIssue} from '@/utils/excel'
+import {checkUploadFile, uploadExtensionOf} from '@/constants/upload'
+import {downloadBlob, excelIssueText, xlsxFileName, type ExcelRowIssue} from '@/utils/excel'
 import {toTaskIdText} from '@/utils/task-id'
 import {withTestIdentity} from '@/utils/test-identity'
 import {logCaughtError} from '@/utils/log-caught-error'
@@ -124,7 +163,7 @@ interface GridApi {
   getSheetAdapter(): SheetAdapter
 }
 
-type UploadState = 'loading' | 'ready' | 'missing' | 'error'
+type UploadState = 'loading' | 'ready' | 'draft' | 'missing' | 'error'
 
 interface SaveOutcome {
   ok: boolean
@@ -144,9 +183,11 @@ const activeDefCode = ref('')
 const loading = ref(true)
 const switching = ref(false)
 const saving = ref(false)
+const uploading = ref(false)
 const rootError = ref<string | null>(null)
 const uploadStates = reactive<Record<string, UploadState>>({})
 const loadErrors = reactive<Record<string, string>>({})
+const uploadReadErrors = reactive<Record<string, string>>({})
 const dirtyDefs = reactive(new Set<string>())
 const gridRef = ref<GridApi | null>(null)
 
@@ -157,6 +198,7 @@ let loadToken = 0
 let switchingToken = 0
 let savingToken = 0
 let gridEditSequence = 0
+let uploadOwner: object | null = null
 
 function readRequestedDefCode(): string {
   const raw = route.query.defCode
@@ -226,22 +268,28 @@ function gridContentVersion(grid: GridApi | null = gridRef.value): number | null
   }
 }
 
-const missingUploadMessage = computed(() => t('views.excelEditor.missingUpload'))
-
 const activeDirty = computed(() => activeDefCode.value !== '' && dirtyDefs.has(activeDefCode.value))
 
-const activeMissingUpload = computed(
-    () => activeDefCode.value !== '' && uploadStates[activeDefCode.value] === 'missing'
+const activeDraft = computed(
+    () => activeDefCode.value !== '' && uploadStates[activeDefCode.value] === 'draft'
+)
+
+const activeUploadReadError = computed(
+    () => activeDefCode.value === '' ? '' : (uploadReadErrors[activeDefCode.value] ?? '')
+)
+
+const isReviewLocked = computed(
+    () => task.value?.reviewStatus === 'PENDING_REVIEW' || task.value?.reviewStatus === 'APPROVED'
 )
 
 const activeLoadError = computed(
     () => activeDefCode.value === '' ? '' : (loadErrors[activeDefCode.value] ?? '')
 )
 
-const activeLoading = computed(
-    () => switching.value || loading.value
-        || (activeDefCode.value !== '' && uploadStates[activeDefCode.value] === 'loading')
-)
+const activeLoading = computed(() => {
+  const state = activeDefCode.value === '' ? undefined : uploadStates[activeDefCode.value]
+  return switching.value || loading.value || state === 'loading' || state === 'missing'
+})
 
 const shouldRenderGrid = computed(() => {
   const code = activeDefCode.value
@@ -249,7 +297,7 @@ const shouldRenderGrid = computed(() => {
     return false
   }
   const state = uploadStates[code]
-  if (state === 'missing' || state === 'error') {
+  if (state === 'error') {
     return false
   }
   return hasUsableFields(code)
@@ -258,16 +306,30 @@ const shouldRenderGrid = computed(() => {
 const canSaveActive = computed(
     () => activeDirty.value
         && activeDefCode.value !== ''
-        && uploadStates[activeDefCode.value] === 'ready'
+        && ['ready', 'draft'].includes(uploadStates[activeDefCode.value] ?? '')
         && !saving.value
         && !switching.value
         && !loading.value
+        && !uploading.value
+        && !isReviewLocked.value
+        && activeUploadReadError.value === ''
 )
 
 const gridReadOnly = computed(
-    () => saving.value || switching.value || loading.value
+    () => saving.value || switching.value || loading.value || uploading.value || isReviewLocked.value
         || activeDefCode.value === ''
-        || uploadStates[activeDefCode.value] !== 'ready'
+        || !['ready', 'draft'].includes(uploadStates[activeDefCode.value] ?? '')
+        || activeUploadReadError.value !== ''
+)
+
+const isDownloadTemplateDisabled = computed(
+    () => activeDefCode.value === '' || loading.value || switching.value || saving.value || uploading.value
+)
+
+const isUploadDisabled = computed(
+    () => loading.value || switching.value || saving.value || uploading.value || isReviewLocked.value
+        || activeDefCode.value === '' || uploadStates[activeDefCode.value] === 'error'
+        || activeUploadReadError.value !== ''
 )
 
 function clearTaskScopedState(): void {
@@ -280,6 +342,14 @@ function clearTaskScopedState(): void {
   for (const code of Object.keys(loadErrors)) {
     delete loadErrors[code]
   }
+  for (const code of Object.keys(uploadReadErrors)) {
+    delete uploadReadErrors[code]
+  }
+}
+
+function resetUploadScope(): void {
+  uploadOwner = null
+  uploading.value = false
 }
 
 function onGridChanged(): void {
@@ -287,6 +357,53 @@ function onGridChanged(): void {
   const code = activeDefCode.value
   if (code !== '') {
     dirtyDefs.add(code)
+  }
+}
+
+async function loadTemplateDraft(
+    code: string,
+    grid: GridApi,
+    isCurrentLoad: () => boolean
+): Promise<void> {
+  uploadStates[code] = 'missing'
+  let blob: Blob
+  try {
+    blob = await definitionsApi.downloadTemplate(code, withTestIdentity())
+  } catch (error) {
+    if (!isCurrentLoad()) {
+      return
+    }
+    logCaughtError(error, 'views/ExcelEditorView.vue:downloadTemplate')
+    uploadStates[code] = 'error'
+    const message = userFacingErrorText(error, t('views.excelEditor.templateLoadFailed', {code}))
+    loadErrors[code] = message
+    ElMessage.error(message)
+    return
+  }
+  if (!isCurrentLoad()) {
+    return
+  }
+  try {
+    const {missingHeaders} = await grid.loadFromXlsx(blob, defOf(code)?.fields ?? [])
+    if (!isCurrentLoad()) {
+      return
+    }
+    grid.rebindActiveSheetEvents()
+    if (!isEmpty(missingHeaders)) {
+      ElMessage.warning(t('views.import.msg.missingHeaders', {code, headers: join(missingHeaders, ', ')}))
+    }
+    uploadStates[code] = 'draft'
+    delete loadErrors[code]
+    dirtyDefs.add(code)
+  } catch (error) {
+    if (!isCurrentLoad()) {
+      return
+    }
+    logCaughtError(error, 'views/ExcelEditorView.vue:loadTemplateGrid')
+    uploadStates[code] = 'error'
+    const message = userFacingErrorText(error, t('views.excelEditor.templateLoadFailed', {code}))
+    loadErrors[code] = message
+    ElMessage.error(message)
   }
 }
 
@@ -311,16 +428,27 @@ async function loadActive(generation: number, code: string): Promise<void> {
     ElMessage.warning(loadErrors[code])
     return
   }
-  uploadStates[code] = 'loading'
-  delete loadErrors[code]
+  const hasPendingReadError = uploadReadErrors[code] !== undefined
+  if (!hasPendingReadError) {
+    uploadStates[code] = 'loading'
+    delete loadErrors[code]
+  }
   await nextTick()
   if (!isCurrentLoad()) {
     return
   }
   const grid = gridRef.value
   if (!grid) {
+    if (hasPendingReadError) {
+      uploadReadErrors[code] = t('views.excelEditor.uploadReadbackFailed')
+      return
+    }
     uploadStates[code] = 'error'
     loadErrors[code] = t('views.excelEditor.gridNotReady')
+    return
+  }
+  if (hasPendingReadError) {
+    await readBackUploadedFile(code, forTask, grid, isCurrentLoad)
     return
   }
   let blob: Blob
@@ -332,9 +460,7 @@ async function loadActive(generation: number, code: string): Promise<void> {
     }
     logCaughtError(error, 'views/ExcelEditorView.vue:loadUpload')
     if (isMissingUploadError(error)) {
-      // 只有 404/明确缺文件才是“尚未上传 UPLOAD”，禁止回退 EXPORT 或新建模板。
-      uploadStates[code] = 'missing'
-      delete loadErrors[code]
+      await loadTemplateDraft(code, grid, isCurrentLoad)
     } else {
       uploadStates[code] = 'error'
       const message = userFacingErrorText(error, t('views.excelEditor.uploadReadFailed'))
@@ -373,7 +499,7 @@ async function loadActive(generation: number, code: string): Promise<void> {
 }
 
 async function reloadActive(): Promise<void> {
-  if (switching.value || loading.value || saving.value) {
+  if (switching.value || loading.value || saving.value || uploading.value) {
     return
   }
   const generation = taskGeneration
@@ -398,6 +524,7 @@ async function initializeFromRoute(): Promise<void> {
   loadToken += 1
   switchingToken += 1
   switching.value = false
+  resetUploadScope()
   const targetTaskId = toTaskIdText(route.query.taskId)
   const targetDefCode = readRequestedDefCode()
   const hasBoundTask = taskId.value !== null
@@ -426,7 +553,7 @@ async function initializeFromRoute(): Promise<void> {
         revertRouteToBound()
         return
       }
-      if (dirtyDefs.size > 0) {
+      if (dirtyDefs.size > 0 && !isReviewLocked.value) {
         const outcome = await saveCurrent(false)
         if (token !== routeToken) {
           return
@@ -520,7 +647,7 @@ async function initializeFromRoute(): Promise<void> {
       }
       return
     }
-    if (hasBoundTask && dirtyDefs.size > 0) {
+    if (hasBoundTask && dirtyDefs.size > 0 && !isReviewLocked.value) {
       const outcome = await saveCurrent(false)
       if (token !== routeToken) {
         return
@@ -557,6 +684,16 @@ async function saveCurrent(force = false): Promise<SaveOutcome> {
   if (saving.value) {
     return {ok: false, reason: t('views.excelEditor.msg.saveInProgress')}
   }
+  if (isReviewLocked.value) {
+    const message = t('views.excelEditor.reviewLocked')
+    ElMessage.warning(message)
+    return {ok: false, reason: message}
+  }
+  if (uploading.value) {
+    const message = t('views.excelEditor.msg.uploadInProgress')
+    ElMessage.warning(message)
+    return {ok: false, reason: message}
+  }
   const code = activeDefCode.value
   const forTask = taskId.value
   if (forTask === null) {
@@ -567,10 +704,14 @@ async function saveCurrent(force = false): Promise<SaveOutcome> {
   if (code === '' || (!force && !dirtyDefs.has(code))) {
     return {ok: true}
   }
-  if (uploadStates[code] !== 'ready') {
-    const message = uploadStates[code] === 'missing'
-        ? missingUploadMessage.value
-        : t('views.excelEditor.uploadNotReady', {code})
+  const uploadState = uploadStates[code]
+  if (uploadState !== 'ready' && uploadState !== 'draft') {
+    const message = t('views.excelEditor.uploadNotReady', {code})
+    ElMessage.warning(message)
+    return {ok: false, reason: message}
+  }
+  if (activeUploadReadError.value !== '') {
+    const message = activeUploadReadError.value
     ElMessage.warning(message)
     return {ok: false, reason: message}
   }
@@ -642,17 +783,31 @@ async function saveCurrent(force = false): Promise<SaveOutcome> {
     if (!isCurrentSave()) {
       return {ok: false, reason: t('views.import.msg.writeBackAbortedOnSwitch')}
     }
+    const isDraft = uploadState === 'draft'
     try {
-      await tasksApi.saveUploadFile(forTask, code, payload, withTestIdentity())
+      if (isDraft) {
+        const file = new File([blob], `${code}.xlsx`, {
+          type: blob.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        })
+        await tasksApi.uploadFile(forTask, file, [code], withTestIdentity())
+      } else {
+        await tasksApi.saveUploadFile(forTask, code, payload, withTestIdentity())
+      }
     } catch (error) {
       logCaughtError(error, 'views/ExcelEditorView.vue:saveUpload')
-      const reason = userFacingErrorText(error, t('views.import.msg.draftSaveFailed'))
+      const fallback = isDraft
+          ? t('views.excelEditor.uploadFailed')
+          : t('views.import.msg.draftSaveFailed')
+      const reason = userFacingErrorText(error, fallback)
       ElMessage.error(reason)
       return {ok: false, reason}
     }
     if (!isCurrentSave()) {
       // 保存已发出但任务代次/活动项/表格已变：不得清 dirty、不得更新活动项。
       return {ok: false, reason: t('views.import.msg.writeBackAbortedOnSwitch')}
+    }
+    if (isDraft) {
+      uploadStates[code] = 'ready'
     }
     const currentVersion = gridContentVersion(grid)
     const versionChanged = capturedVersion !== null && currentVersion !== null
@@ -679,11 +834,184 @@ async function saveDraft(): Promise<void> {
   }
 }
 
+async function downloadTemplate(): Promise<void> {
+  if (isDownloadTemplateDisabled.value) {
+    return
+  }
+  const code = activeDefCode.value
+  try {
+    const blob = await definitionsApi.downloadTemplate(code, withTestIdentity())
+    const fileName = xlsxFileName(code, defName(code))
+    downloadBlob(blob, fileName)
+    ElMessage.success(t('views.import.msg.templateDownloaded', {name: fileName}))
+  } catch (error) {
+    logCaughtError(error, 'views/ExcelEditorView.vue:downloadTemplate')
+    ElMessage.error(userFacingErrorText(error, t('views.import.msg.templateDownloadFailed')))
+  }
+}
+
+async function readBackUploadedFile(
+    code: string,
+    forTask: string,
+    grid: GridApi,
+    isCurrentUpload: () => boolean
+): Promise<void> {
+  let blob: Blob
+  try {
+    blob = await tasksApi.downloadUploadFile(forTask, code, withTestIdentity())
+  } catch (error) {
+    if (!isCurrentUpload()) {
+      return
+    }
+    logCaughtError(error, 'views/ExcelEditorView.vue:uploadReadBack')
+    const message = t('views.excelEditor.uploadReadbackFailed')
+    uploadReadErrors[code] = message
+    ElMessage.error(message)
+    return
+  }
+  if (!isCurrentUpload()) {
+    return
+  }
+  try {
+    const {missingHeaders} = await grid.loadFromXlsx(blob, defOf(code)?.fields ?? [])
+    if (!isCurrentUpload()) {
+      return
+    }
+    grid.rebindActiveSheetEvents()
+    if (!isEmpty(missingHeaders)) {
+      ElMessage.warning(t('views.import.msg.missingHeaders', {code, headers: join(missingHeaders, ', ')}))
+    }
+    uploadStates[code] = 'ready'
+    delete uploadReadErrors[code]
+    delete loadErrors[code]
+    dirtyDefs.delete(code)
+  } catch (error) {
+    if (!isCurrentUpload()) {
+      return
+    }
+    logCaughtError(error, 'views/ExcelEditorView.vue:uploadReadBackGrid')
+    const message = t('views.excelEditor.uploadReadbackFailed')
+    uploadReadErrors[code] = message
+    ElMessage.error(message)
+  }
+}
+
+async function retryUploadReadBack(): Promise<void> {
+  if (uploading.value || saving.value || switching.value || loading.value) {
+    return
+  }
+  const code = activeDefCode.value
+  const forTask = taskId.value
+  const grid = gridRef.value
+  if (forTask === null || code === '' || grid === null) {
+    return
+  }
+  const generation = taskGeneration
+  const owner = {}
+  uploadOwner = owner
+  uploading.value = true
+  const isCurrentUpload = (): boolean =>
+      generation === taskGeneration
+      && forTask === taskId.value
+      && activeDefCode.value === code
+      && gridRef.value === grid
+      && uploadOwner === owner
+  try {
+    await readBackUploadedFile(code, forTask, grid, isCurrentUpload)
+  } finally {
+    if (uploadOwner === owner) {
+      uploadOwner = null
+      uploading.value = false
+    }
+  }
+}
+
+async function uploadLocalFile(file: File): Promise<void> {
+  if (isReviewLocked.value) {
+    ElMessage.warning(t('views.excelEditor.reviewLocked'))
+    return
+  }
+  if (uploading.value || saving.value || switching.value || loading.value) {
+    ElMessage.warning(t('views.excelEditor.msg.uploadInProgress'))
+    return
+  }
+  if (activeUploadReadError.value !== '') {
+    ElMessage.warning(activeUploadReadError.value)
+    return
+  }
+  const code = activeDefCode.value
+  const forTask = taskId.value
+  if (forTask === null || code === '') {
+    ElMessage.warning(t('views.excelEditor.noTaskBound'))
+    return
+  }
+  if (dirtyDefs.has(code)) {
+    ElMessage.warning(t('views.excelEditor.uploadDirtyBlocked'))
+    return
+  }
+  if (uploadExtensionOf(file.name) !== '.xlsx') {
+    ElMessage.warning(t('views.excelEditor.msg.xlsxOnly', {name: file.name}))
+    return
+  }
+  const rejection = checkUploadFile(file)
+  if (rejection !== null) {
+    ElMessage.warning(t(rejection.key, {name: rejection.name}))
+    return
+  }
+  const grid = gridRef.value
+  if (grid === null || !shouldRenderGrid.value || uploadStates[code] !== 'ready') {
+    ElMessage.warning(t('views.excelEditor.gridNotReady'))
+    return
+  }
+  const generation = taskGeneration
+  const owner = {}
+  uploadOwner = owner
+  uploading.value = true
+  delete uploadReadErrors[code]
+  const isCurrentUpload = (): boolean =>
+      generation === taskGeneration
+      && forTask === taskId.value
+      && activeDefCode.value === code
+      && gridRef.value === grid
+      && uploadOwner === owner
+  try {
+    const wrapped = new File([file], `${code}.xlsx`, {
+      type: file.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    })
+    try {
+      await tasksApi.uploadFile(forTask, wrapped, [code], withTestIdentity())
+    } catch (error) {
+      logCaughtError(error, 'views/ExcelEditorView.vue:uploadFile')
+      if (isCurrentUpload()) {
+        ElMessage.error(userFacingErrorText(error, t('views.excelEditor.uploadFailed')))
+      }
+      return
+    }
+    if (!isCurrentUpload()) {
+      return
+    }
+    await readBackUploadedFile(code, forTask, grid, isCurrentUpload)
+  } finally {
+    if (uploadOwner === owner) {
+      uploadOwner = null
+      uploading.value = false
+    }
+  }
+}
+
+async function handleUpload(uploadFile: UploadFile): Promise<void> {
+  const file = uploadFile.raw
+  if (file === undefined) {
+    return
+  }
+  await uploadLocalFile(file)
+}
+
 async function switchTo(code: string): Promise<boolean> {
   if (code === activeDefCode.value) {
     return true
   }
-  if (!selectedCodes.value.includes(code) || switching.value || loading.value || saving.value) {
+  if (!selectedCodes.value.includes(code) || switching.value || loading.value || saving.value || uploading.value) {
     return false
   }
   const generation = taskGeneration
@@ -692,7 +1020,7 @@ async function switchTo(code: string): Promise<boolean> {
   switching.value = true
   try {
     const oldCode = activeDefCode.value
-    if (oldCode !== '' && dirtyDefs.has(oldCode)) {
+    if (oldCode !== '' && dirtyDefs.has(oldCode) && !isReviewLocked.value) {
       const outcome = await saveCurrent(false)
       if (!outcome.ok) {
         return false
@@ -721,7 +1049,7 @@ async function switchTo(code: string): Promise<boolean> {
 }
 
 function handleBeforeUnload(event: BeforeUnloadEvent): string | undefined {
-  if (dirtyDefs.size === 0) {
+  if (isReviewLocked.value || (dirtyDefs.size === 0 && !uploading.value)) {
     return undefined
   }
   event.preventDefault()
@@ -740,11 +1068,15 @@ onBeforeUnmount(() => {
   loadToken += 1
   switchingToken += 1
   savingToken += 1
+  resetUploadScope()
   window.removeEventListener('beforeunload', handleBeforeUnload)
 })
 
 onBeforeRouteLeave(async () => {
-  if (dirtyDefs.size === 0) {
+  if (uploading.value) {
+    return false
+  }
+  if (isReviewLocked.value || dirtyDefs.size === 0) {
     return true
   }
   if (switching.value || loading.value || saving.value) {

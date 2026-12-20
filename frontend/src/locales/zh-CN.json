@@ -1513,7 +1513,15 @@
       "taskHeading": "任务 #{id} · {title}",
       "defLabel": "{name}（{code}）",
       "unsaved": "未保存",
-      "missingUpload": "该配置项尚未上传 UPLOAD 文件，请先回到导入向导上传文件后再编辑。",
+      "draftLoaded": "已载入模板，保存后生成文件",
+      "downloadTemplate": "下载模板",
+      "uploadExcel": "上传 Excel",
+      "reviewLocked": "任务已进入复核或发布阶段，编辑内容已锁定，不能修改。",
+      "uploadDirtyBlocked": "当前编辑有未保存的修改，请先保存后再上传",
+      "uploadFailed": "上传结果未确认，当前编辑内容已保留，请重试",
+      "uploadReadbackFailed": "上传已成功，但回读失败，请重试读取。",
+      "uploadReadbackRetry": "重试读取",
+      "templateLoadFailed": "{code} 的模板未能加载，请重试",
       "retryLoad": "重试加载",
       "selectDef": "请选择左侧已选配置项",
       "noSelectedDefs": "当前任务尚未选择配置项",
@@ -1531,7 +1539,9 @@
       "gridNotReadyToSave": "「{code}」的编辑表格未就绪，无法保存",
       "msg": {
         "saveInProgress": "正在保存当前编辑，请稍候",
-        "editsChangedDuringSave": "保存期间编辑已更新，仍有未保存修改，请再次保存"
+        "editsChangedDuringSave": "保存期间编辑已更新，仍有未保存修改，请再次保存",
+        "uploadInProgress": "正在上传并读取文件，请稍候",
+        "xlsxOnly": "「{name}」不是支持的格式：仅支持 .xlsx，本次未上传"
       }
     },
     "tasks": {

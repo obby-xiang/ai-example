@@ -767,6 +767,72 @@
           "reason": "逐 hunk 核对冻结 FIX-DIFF.patch 与主仓暂存区 5 文件：git apply --cached --check 与 git apply --cached EXIT 0，暂存 diff 与冻结 patch 的 git patch-id 均为 5a4e2b83...、无 foreign hunk，git diff --cached --check EXIT 0，5 个暂存 blob 与施工 worktree 5/5 一致，3 个测试文件按 v4 排除且无 AI/后端文件；独立 FIX-DEEPSEEK-REVIEW 与 FIX-K31-REVIEW APPROVED；task-e/fix-logs 实跑 RED/GREEN（sheet-grid-rebuild 6/6、excel-editor 30/30、task4 20/20）、vue-tsc EXIT 0、定向 ESLint EXIT 0、npm run build EXIT 0（built in 27.94s）；当前记录提交后干净 git archive HEAD 定向回归尚未执行、不写成通过，全量测试/真实浏览器/服务重启/后端与 AI 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:034b8ace36d9fa4779df9617da86990e15e5d00f2385f4072e9b9963e62eaea4",
+      "status": "reviewed",
+      "reason": "Excel 未上传编辑提交门禁（执行者 agent-297 / DeepSeek/deepseek-flash）：先按唯一身份自证并确认主仓 main HEAD 8ddc716edc3a7c13315cd7098e5ae24804d72fe7、index 暂存 0 行后，使用 git apply --cached --check 与 git apply --cached 精确应用冻结 EXCEL-MISSING-UPLOAD-DIFF.patch（均 EXIT 0），只改主仓 index 的 4 个白名单文件、未改主仓工作区既有无关脏改动；暂存 4 文件（1389 insertions / 65 deletions，40 hunk），git diff --cached --check EXIT 0，暂存 diff 与冻结 patch 的 sha256 均为 e0a09209e5dd6b933b64064f36176d756cafb181a7f44527183f09bc2b977796（无 foreign hunk），4 个暂存 blob 与施工 worktree excel-missing-upload 的 git hash-object 4/4 匹配；暂存文件仅为 frontend/src/views/ExcelEditorView.vue、frontend/src/locales/zh-CN.json、frontend/src/locales/en-US.json 及 frontend/tests/excel-editor.spec.ts，无 AI/后端/密钥/依赖文件。v4 covered 为 3 个非测试生产文件（ExcelEditorView.vue 26 hunk + 两个 locale 各 2 hunk），1 个 frontend/tests 测试文件按 v4 排除，ledger 自身排除；当前 ledger 日期 2026-12-20（archiveIndex 33 条最新 2026-12-19 count 27，当前已有 5 条同日期记录），本批仅向当前 reviews 末尾追加第 6 条新指纹记录，既有 reviews/archiveIndex/归档字节未改，当前日期不变故无需新增日期归档，新指纹未在父逻辑历史出现。功能逻辑变化清单：未上传（UPLOAD 404）编辑页自动下载定义模板并载入 draft+dirty（失败进入可重试 error，不 EXPORT/不创建空文件）；draft 保存以 `${defCode}.xlsx` POST /tasks/{id}/files/upload 创建 UPLOAD 后转 ready，ready 继续 PUT，POST 成功后内容变化保留 dirty 下次 PUT，POST 未知结局使用结果未确认文案并保留 draft/dirty；新增下载模板与本地 .xlsx 上传入口，本地上传硬校验 xlsx、按 activeDefCode 包装文件名、dirty 禁止覆盖、uploading 单飞只读及切页/离页阻断；POST 成功后的专用权威回读 GET/解析失败进入独立 uploadReadErrors，跨同任务页签保留该事实且普通 loadActive 转专用回读，禁止模板请求/draft/dirty/新 POST，仅 GET 重试成功恢复 ready；PENDING_REVIEW/APPROVED 复核锁只读且 dirty draft 不保存/不阻断导航/beforeunload、解锁后保留 dirty 可保存，REJECTED 恢复；模板/上传/回读迟到回包按 taskGeneration/loadToken/uploadOwner 隔离；zh-CN/en-US 文案同步。未改后端、未新增依赖、未使用 EXPORT 回退、未新增第二套保存状态机。独立审查：DeepSeek 审查（agent-296）APPROVED、3 Minor 经 Round 1 修复；K3.1 Pro 代码复审（agent-2015 EXCEL-MISSING-UPLOAD-K31-CODE-REVIEW-2）APPROVED，Critical/Important/Minor 0，功能逻辑变化清单 APPROVED。真实证据：excel-missing-upload-logs 中 RED 初版 25 failed/29 passed、Round 1 RED 4 failed/56 passed、Round 2 RED 3 failed/60 passed；最终 GREEN excel-editor 63/63，此前关联测试 def-selector-edit 9/9、api-tasks-upload-defcodes 2/2、upload-precheck 9/9；vue-tsc --noEmit EXIT 0、ExcelEditorView 定向 ESLint 空日志 EXIT 0、node scripts/build.mjs EXIT 0（✓ built in 36.61s）。前端按规范禁止 IDEA Reformat Code，本批未对任何前端文件执行 IDEA 格式化，保持现有格式与 ESLint/Vue SFC 风格；无后端代码变更故不涉及后端 Maven 编译。提交后干净 git archive HEAD 副本的 4 文件测试/typecheck/ESLint/build 定向回归在该记录形成时尚未执行，不写成已通过，将在提交后执行并写入 EXCEL-MISSING-UPLOAD-COMMIT.md 与 EXCEL-MISSING-UPLOAD-REGRESSION.md；全量测试、真实浏览器复测、服务启动/重启、后端与 AI 验证为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T17:58:00+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-296 EXCEL-MISSING-UPLOAD-DEEPSEEK-REVIEW APPROVED 且 3 Minor 经 Round 1 修复；独立 K3.1 Pro 终审 agent-2015 EXCEL-MISSING-UPLOAD-K31-CODE-REVIEW-2 APPROVED，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "未上传（UPLOAD 404）独立 Excel 编辑页由终止态改为自动下载定义模板载入 draft+dirty；draft 保存经 POST /tasks/{id}/files/upload 创建 UPLOAD 后转 ready，ready 继续 PUT 更新；POST 成功后内容变化保留 dirty 下次 PUT；draft 创建 POST 失败/未知结局使用结果未确认文案并保留 draft/dirty。",
+          "reason": "已选配置项无 UPLOAD 时也需支持模板在线编辑并保存生成服务端文件，同时保持已有 ready PUT 更新与失败保护语义。",
+          "impact": "仅独立 Excel 编辑页的保存状态与保存失败文案；既有 ready 保存、校验、切页/离页、代次版本保护与后端接口不变。"
+        },
+        {
+          "change": "编辑页新增下载模板与本地 .xlsx 上传入口；本地上传硬校验 xlsx、按 activeDefCode 包装文件名、dirty 禁止覆盖、uploading 单飞只读与切页/离页阻断；POST 成功后专用权威回读 GET/解析失败进入独立 uploadReadErrors，跨同任务页签保持该事实并禁止模板请求/draft/dirty/新 POST，仅 GET 重试成功恢复 ready；PENDING_REVIEW/APPROVED 复核锁只读且 dirty draft 导航放行、解锁后保留 dirty 可保存，REJECTED 恢复；同步中英文模板草稿、上传、回读错误和复核锁文案。",
+          "reason": "满足方案对本地上传与权威回读分离、未上传编辑入口、复核锁定只读和跨页签真实错误持续性的要求，防止覆盖未保存编辑或误触发模板回退/第二次 POST。",
+          "impact": "仅独立 Excel 编辑页交互、状态呈现、错误文案与页面下载/上传请求；不改变后端 API、EXPORT 等其他页面、共享上传向导 zip 能力或共享预检常量。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "2 个 hunk：仅 excelEditor 节点新增 draftLoaded/downloadTemplate/uploadExcel/reviewLocked/uploadDirtyBlocked/uploadFailed/uploadReadbackFailed/uploadReadbackRetry/templateLoadFailed 与 msg.uploadInProgress/msg.xlsxOnly，替换旧 missingUpload 文案；键与非相关英文文案未改。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "2 个 hunk：与 en-US 同键同步新增模板草稿、下载模板、上传 Excel、上传中、仅 xlsx、上传结果未确认、上传已成功但回读失败/重试读取、复核锁与模板加载失败中文文案，替换旧 missingUpload 文案；其余 locale 结构与键未改。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "26 个 hunk：UI 增加下载模板/上传 Excel 按钮、draft 提示与 uploadReadError 告警/重试；状态新增 draft/uploading/uploadReadErrors，loadTemplateDraft 处理初次 404 模板草稿与失败重试；saveCurrent 保留原校验/生成/代次/版本顺序，draft 走 uploadFile POST 创建并处理内容变化与未知结局文案，ready 走 PUT；uploadLocalFile 实现 xlsx 硬校验、activeDefCode 包装、dirty 拒绝、单飞只读与离页阻断；readBackUploadedFile 专用回读失败设 uploadReadErrors、成功才 ready/清错误，loadActive 保留同任务回读错误并转专用回读；复核锁只读/导航放行/解锁保留 dirty；未改后端、依赖或旧 EXPORT 保存接口。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批未新增或升级任何依赖；复用既有 Element Plus el-upload/el-button/el-alert、tasksApi.uploadFile/saveUploadFile/downloadUploadFile、definitionsApi.downloadTemplate、utils/excel 的 downloadBlob/xlsxFileName、constants/upload 的 checkUploadFile/uploadExtensionOf 与 lodash head/isEmpty/join/size/trim；无手写 debounce、分组、深拷贝、字符串截断或新增公共工具类。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 文件、无后端改动，不涉及 Java 集合空返回、Lombok、Optional、BooleanUtils、Long 字符串转换或 50 行/复杂度门槛；仅修改 Vue/TS 与两个 JSON locale 文件，前端布尔命名沿用既有 is* 前缀。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ExcelEditorView 新增 catch 均调用 logCaughtError 并通过 userFacingErrorText 输出安全业务文案，不吞错、不伪造成功；POST/回读未知结局明确展示结果未确认或上传已成功但回读失败；日志不打印密钥、token 或原始响应体；新增 UI 错误/警告经 ElMessage 与 alert 呈现。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "中英文同步新增模板草稿、下载模板、上传 Excel、上传中/仅 xlsx、结果未确认、上传已成功但回读失败/重试读取与复核锁文案；模板草稿提示、上传回读错误提示与按钮沿用现有 Element Plus 组件，不引入技术话术或第二套保存状态机，文案走 i18n 键和参数化插值。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "本批不改后端 API/SSE/Redis 协议；前端复用既有 taskGeneration/loadToken/savingToken 并新增 uploadOwner 隔离模板/上传 POST/权威回读/回读重试迟到结果；uploading 覆盖 POST 到回读单飞只读并阻断切页/离页/保存，同任务 uploadReadErrors 持久保留且仅专用 GET 成功清除，未新增锁、轮询或跨实例状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 增量解码、SSE/JSON 帧解析、代理对或字素簇截断、分页或 Excel 工作表名生成；xlsx Blob/File 包装与 SpreadGrid loadFromXlsx 调用仅复用既有 API，未改解析器与工作表名逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 检查暂存 4 文件 40 hunk：git apply --cached --check 与 git apply --cached EXIT 0，暂存 diff sha256 与冻结 EXCEL-MISSING-UPLOAD-DIFF.patch 一致 e0a09209...，4 个暂存 blob 与施工 worktree 4/4 匹配，git diff --cached --check EXIT 0，无 foreign hunk 及后端/AI 文件；DeepSeek 审查 APPROVED、K3.1 Pro EXCEL-MISSING-UPLOAD-K31-CODE-REVIEW-2 APPROVED 0/0/0；日志实跑 RED 25 failed/29 passed、Round1 RED 4 failed/56 passed、Round2 RED 3 failed/60 passed，最终 excel-editor 63/63、关联三文件 9/9、2/2、9/9、vue-tsc EXIT 0、定向 ESLint EXIT 0、build EXIT 0（36.61s）；记录形成时提交后干净 git archive HEAD 回归尚未执行、不写成通过，全量测试/真实浏览器/服务重启/后端与 AI 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

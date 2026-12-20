@@ -1513,7 +1513,15 @@
       "taskHeading": "Task #{id} · {title}",
       "defLabel": "{name} ({code})",
       "unsaved": "Unsaved",
-      "missingUpload": "No UPLOAD file has been uploaded for this definition. Upload one in the import wizard before editing.",
+      "draftLoaded": "Template loaded; save to create the file.",
+      "downloadTemplate": "Download template",
+      "uploadExcel": "Upload Excel",
+      "reviewLocked": "The task is in review or publish; the editor is locked and cannot be modified.",
+      "uploadDirtyBlocked": "Save the unsaved edits before uploading",
+      "uploadFailed": "The upload result could not be confirmed; your current edits are preserved. Please retry.",
+      "uploadReadbackFailed": "The upload succeeded, but reading the file back failed. Please retry.",
+      "uploadReadbackRetry": "Retry reading",
+      "templateLoadFailed": "The template for {code} could not be loaded; please retry.",
       "retryLoad": "Retry loading",
       "selectDef": "Select a definition on the left",
       "noSelectedDefs": "No definitions are selected for this task",
@@ -1531,7 +1539,9 @@
       "gridNotReadyToSave": "The editor grid for \"{code}\" is not ready; it cannot be saved",
       "msg": {
         "saveInProgress": "The current edits are being saved; please wait",
-        "editsChangedDuringSave": "Edits changed while saving; unsaved changes remain. Please save again."
+        "editsChangedDuringSave": "Edits changed while saving; unsaved changes remain. Please save again.",
+        "uploadInProgress": "An upload or read-back is in progress; please wait",
+        "xlsxOnly": "\"{name}\" is not supported here: only .xlsx files can be uploaded; it was not uploaded"
       }
     },
     "tasks": {
