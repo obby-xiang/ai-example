@@ -33,8 +33,6 @@ class ToolPreflightImportCreateTest {
 
     private static final long TASK_ID = 42L;
 
-    private static final int MAX_CREATE_DEF_CODES = 200;
-
     private final JobService jobService = mock(JobService.class);
 
     private final DefinitionService definitionService = mock(DefinitionService.class);
@@ -148,18 +146,18 @@ class ToolPreflightImportCreateTest {
     }
 
     @Test
-    void createPreflightRejectsDefCodesOverBatchLimitBeforeLookup() {
-        String codes = IntStream.rangeClosed(1, MAX_CREATE_DEF_CODES + 1)
+    void createPreflightAcceptsMoreThanTwoHundredValidDefCodesWithSingleRead() {
+        when(this.definitionService.findAll()).thenReturn(IntStream.rangeClosed(1, 201)
+                .mapToObj(index -> definition("C" + index)).toList());
+        String codes = IntStream.rangeClosed(1, 201)
                 .mapToObj(index -> "\"C" + index + "\"")
                 .collect(Collectors.joining(","));
 
         ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task",
                 "{\"taskType\":\"IMPORT\",\"defCodes\":[" + codes + "]}", AiContext.empty());
 
-        assertThat(report.pass()).isFalse();
-        assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
-                .contains("CREATE_DEF_CODES");
-        verify(this.definitionService, never()).findAll();
+        assertThat(report.pass()).isTrue();
+        verify(this.definitionService, times(1)).findAll();
         verify(this.definitionService, never()).findByCode(anyString());
     }
 
@@ -186,22 +184,30 @@ class ToolPreflightImportCreateTest {
     }
 
     @Test
-    void createPreflightOverBatchLimitDoesNotReadCatalogWhenSchemaAssembled() {
+    void createPreflightAcceptsMoreThanTwoHundredValidDefCodesWithSingleSharedSnapshotAndSummary() {
         DefinitionService definitions = mock(DefinitionService.class);
-        when(definitions.findAll()).thenReturn(List.of(definition("C1")));
+        List<ConfigDefinition> all = IntStream.rangeClosed(1, 201)
+                .mapToObj(index -> {
+                    ConfigDefinition definition = definition("C" + index);
+                    definition.setName("配置C" + index);
+                    return definition;
+                })
+                .toList();
+        when(definitions.findAll()).thenReturn(all);
         DefinitionSlotCatalog catalog = new DefinitionSlotCatalog(definitions);
         ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(this.jobService,
                 mock(TaskFileRepository.class), definitions);
         preflight.setExportFilterSchemaService(new ExportFilterSchemaService(catalog));
-        String codes = IntStream.rangeClosed(1, MAX_CREATE_DEF_CODES + 1)
+        String codes = IntStream.rangeClosed(1, 201)
                 .mapToObj(index -> "\"C" + index + "\"")
                 .collect(Collectors.joining(","));
 
         ToolPreflightService.PreflightReport report = preflight.inspect("create_task",
                 "{\"taskType\":\"EXPORT\",\"defCodes\":[" + codes + "],\"conditions\":{}}", AiContext.empty());
 
-        assertThat(report.pass()).isFalse();
-        verify(definitions, never()).findAll();
+        assertThat(report.pass()).isTrue();
+        assertThat(report.configSummary()).contains("C1（配置C1）").contains("C201（配置C201）");
+        verify(definitions, times(1)).findAll();
         verify(definitions, never()).findByCode(anyString());
     }
 

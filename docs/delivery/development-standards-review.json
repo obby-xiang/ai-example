@@ -1177,6 +1177,62 @@
           "reason": "最终暂存区为 8 生产 Java、19 既有测试/替身、2 新增测试、1 交付文档与本记录，已逐文件逐 hunk 审查并核对 ConfirmGate 合并保留宿主 SchemaSnapshotContext、且宿主已回退 Task B resultData 快照 API，未夹带回退；IDEA Reformat 通过指向 worktree 的目录联接实际命中 8 个生产 Java（ResumeService 一处续行缩进变化，其余 ok）；实际 compile BUILD SUCCESS（409 源文件）、逐类定向测试通过，test-compile/checkstyle:check/pmd:check 提交前及干净 archive 复验；真实服务启动/模型/多 JVM/Cluster/受控滚动/全量套件为 NOT_RUN，未写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:92503dc08a2c0a9a0cf8e0561d1d55c4bb790110307c180a32e1e1aa07253d08",
+      "status": "reviewed",
+      "reason": "按 K3.1 Pro 终审 REMOVE-CREATE-LIMIT-K31 APPROVED 范围提交移除 create_task 200 上限：逐 hunk 核对 ToolPreflightService.java 的 5 处删除与 Javadoc 同步（删除 MAX_CREATE_DEF_CODES=200 常量、checkCreateDefCodes 超限拒绝分支、isCreateDefCodesOverLimit 与 createDefCodesBatchLimitCheck 辅助方法、inspectCreate 的 limitExceeded 局部变量与 configSummary/conditionSummary 短路），以及 ToolPreflightImportCreateTest.java 将两条超限拒绝用例替换为 201 个有效 defCodes 正常预检且仅一次 findAll/findByCode=0 的正向用例；未夹带其他修复。IDEA Reformat Code 仅对 worktree 生产文件 ToolPreflightService.java 执行并返回 ok，工作区文件哈希与 diff 均无变化，主仓同名文件哈希未变。实际执行 RED 11/2 -> GREEN 11/0、ToolPreflightDirectorySnapshotTest 5/0、CreateTaskExportFilterDraftTest 17/0、SpToolCallingManagerHostStartCallbackTest 25/0、compile/checkstyle:check（0 violations）/pmd:check 均 BUILD SUCCESS；提交前 check-d6-sync --standards 按本记录校验通过，提交后干净归档回归结果另行记录；全量测试、真实服务与模型 E2E 为 NOT_RUN，未写成通过。",
+      "reviewedAt": "2026-12-21T16:25:31+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（提交与归档回归执行者；独立 DeepSeek 审查与 K3.1 Pro 终审 REMOVE-CREATE-LIMIT-K31 APPROVED）",
+      "specChanges": [
+        {
+          "change": "移除 create_task 预检的配置项 200 项上限：删除 MAX_CREATE_DEF_CODES=200 常量及 200 上限 Javadoc、checkCreateDefCodes 超限拒绝分支、isCreateDefCodesOverLimit 与 createDefCodesBatchLimitCheck 辅助方法，以及 inspectCreate 中 limitExceeded 对 configSummary/conditionSummary 的短路；任意数量非空有效 defCodes 统一经既有共享目录快照校验并正常生成摘要，快照不可用时回退单次 DefinitionService.findAll()。",
+          "reason": "用户明确配置项数量天然很少、MAX_CREATE_DEF_CODES=200 属于擅自规格变更并要求立即去掉；按已批准 K3 审查范围仅删除该上限及相关测试断言，不改变其他业务逻辑。",
+          "impact": "超过 200 个 defCodes 的 create_task 预检从失败短路改为正常通过共享目录快照校验并生成配置/条件摘要；未知编码、形状非法、NEW 缺失 defCodes 仍 fail-closed，单次 findAll、findByCode=0、target/impact/reportHash 及 IMPORT/EXPORT 其他预检逻辑保持不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 5 处生产变更：删除 MAX_CREATE_DEF_CODES 常量与 200 上限 Javadoc；checkCreateDefCodes 删除超限拒绝分支；删除 isCreateDefCodesOverLimit 与 createDefCodesBatchLimitCheck；inspectCreate 删除 limitExceeded 并恢复 configSummary/conditionSummary 既有摘要调用。保留共享 SchemaSnapshotContext 快照、单次 findAll、findByCode=0 与未知编码 fail-closed；IDEA Reformat 命中本文件返回 ok，diff 无格式变化。"
+        },
+        {
+          "path": "docs/delivery/ai-remove-create-def-limit-delivery-2026-12-21.md",
+          "status": "checked",
+          "reason": "新增本批简短交付摘要，范围、功能逻辑变化、K3 APPROVED 结论、RED/GREEN 与 compile/checkstyle/pmd 真实结果及 NOT_RUN 边界与实现一致，不含本机绝对路径或敏感信息。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖，未改动工具库、JSON mapper 或 Redis 脚本；仅删除既有常量、方法和分支，继续复用既有 DefinitionSlotCatalog、DefinitionService、CollectionUtils/StringUtils 能力与单次目录快照。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "生产仅删除常量、辅助方法与分支并同步 Javadoc，无新增方法或签名；实际 compile、checkstyle:check（0 violations）与 pmd:check 通过，IDEA Reformat 仅命中 worktree 生产文件且无 diff 变化，未引入格式、集合、Boolean 三态或 Lombok 违规。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "仅删除上限拒绝检查与摘要短路，未新增或修改 catch、日志与异常出口；未知编码的既有 WARN 日志和失败检查保留，原日志参数化语义不变，未吞异常或伪造成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未修改用户可见模板、i18n 文案、确认卡协议或前端交互；删除的 200 上限失败文案不再存在，其余 CREATE_DEF_CODES 检查文案与摘要行为保持，未新增技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未修改 Redis 键、TTL、锁、SSE 帧、消息协议、确认门或跨实例状态；仅移除单次 create_task 请求内 defCodes 数量判断与摘要短路，SchemaSnapshotContext 仍是单次操作局部对象，无跨请求缓存。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅删除 create_task defCodes 数量上限常量、拒绝分支、摘要短路及相关测试断言，不涉及 UTF-8 字节流、SSE/JSON 帧解析、代理对/字素截断或分页游标处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交前实际执行 RED（ToolPreflightImportCreateTest 11 运行 2 失败）→ GREEN（11/0），逐类 ToolPreflightDirectorySnapshotTest 5/0、CreateTaskExportFilterDraftTest 17/0、SpToolCallingManagerHostStartCallbackTest 25/0，compile/checkstyle:check（0 violations）/pmd:check 均 BUILD SUCCESS；IDEA Reformat 仅 worktree 生产文件返回 ok 且 diff 无变化；真实 check-d6-sync --standards 与 pre-commit 通过；提交后干净归档逐类回归与 test-compile/checkstyle/pmd 结果见仓外交付报告，全量测试/真实服务/模型 E2E 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

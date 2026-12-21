@@ -176,11 +176,6 @@ public class ToolPreflightService {
 
     private static final String EXPORT_FILE_TYPE = "EXPORT";
 
-    /**
-     * 创建预检单次可校验的配置项上限；超过上限不做任何定义读取，直接 fail-closed。
-     */
-    static final int MAX_CREATE_DEF_CODES = 200;
-
     private static final ObjectWriter CANONICAL_JSON = AiJsonUtils.OBJECT_MAPPER.writer()
             .with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
 
@@ -646,8 +641,8 @@ public class ToolPreflightService {
      * {@code create_task} 的 {@code defCodes} 会经 {@code RunContextRefresher} 写成
      * "配置选择卡预选候选"（{@code taskSlots.defCodes}）。若候选来自模型拼出的编码而未校验，
      * 等于让<b>模型参数直接成为宿主事实</b>（不存在的编码会一路成为"已知"，直到保存才 400）。
-     * 因此创建预检对非空 {@code defCodes} 先做 200 项批次上限检查（超过即失败并短路），未超限时
-     * 优先使用本次操作目录快照批量校验（{@link DefinitionSlotCatalog.Snapshot#contains(String)}），
+     * 因此创建预检对非空 {@code defCodes} 优先使用本次操作目录快照批量校验
+     * （{@link DefinitionSlotCatalog.Snapshot#contains(String)}），
      * 快照不可用时回退一次 {@link DefinitionService#findAll()} 建立已知编码集合；任一缺失仍 fail-closed：
      * <ul>
      * <li>全部存在 ⇒ 通过，且编码写进 {@code target.defCodes}、{@code CREATE_DEF_CODES.args}、
@@ -666,7 +661,6 @@ public class ToolPreflightService {
         CreateInputs create = createInputs(argumentsJson, context);
         List<PreflightReport.Check> checks = createTargetChecks(create);
         DefCodes requested = defCodesOf(argumentsJson);
-        boolean limitExceeded = isCreateDefCodesOverLimit(requested);
         SchemaSnapshotContext schema = newSchemaSnapshotContext();
         applyCreateDefCodeCheck(requested, create, checks, schema);
         boolean clear = isClearDefinitionsApplied(argumentsJson, create, requested, checks);
@@ -677,11 +671,10 @@ public class ToolPreflightService {
                 requested.present() ? defCodes : null, clear);
         CreateImpact impact = renderCreateImpact(argumentsJson, create.type(), create.title(), defCodes,
                 requestedConditions, create.continuationTask(), create.english());
-        String configSummary = limitExceeded ? notDetermined(create.english())
-                : createConfigSummary(requested, create.continuationTask(), clear, create.english(), schema);
-        String conditionSummary = limitExceeded ? notDetermined(create.english())
-                : createConditionSummary(requestedConditions, create.type(), summaryDefCodes, create.english(),
+        String configSummary = createConfigSummary(requested, create.continuationTask(), clear, create.english(),
                 schema);
+        String conditionSummary = createConditionSummary(requestedConditions, create.type(), summaryDefCodes,
+                create.english(), schema);
         boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
         String reportHash = reportHash(TOOL_CREATE_TASK, create.target(), checks, impact.fact(),
                 impact.conditionFact(), null);
@@ -1014,20 +1007,12 @@ public class ToolPreflightService {
                 // 空数组没有可校验项；NEW 由选择卡默认全选，续接按无修改处理（清空只由 clearDefinitions 表达）。
                 return null;
             }
-            if (defCodes.size() > MAX_CREATE_DEF_CODES) {
-                return createDefCodesBatchLimitCheck(defCodes, english);
-            }
             return validateKnownCreateDefCodes(defCodes, english, snapshotOrNull(schema));
         }
         if (requested.present()) {
             return invalidCreateDefCodesCheck(defCodes, english);
         }
         return null;
-    }
-
-    private static boolean isCreateDefCodesOverLimit(DefCodes requested) {
-        return requested.present() && !requested.invalid()
-                && requested.codes().size() > MAX_CREATE_DEF_CODES;
     }
 
     private PreflightReport.Check missingCreateDefCodesCheck(boolean english) {
@@ -1092,15 +1077,6 @@ public class ToolPreflightService {
             }
         }
         return knownCodes;
-    }
-
-    private PreflightReport.Check createDefCodesBatchLimitCheck(List<String> defCodes, boolean english) {
-        String detail = english
-                ? "Too many configuration items in one create_task request (limit " + MAX_CREATE_DEF_CODES
-                + "); the task was not created"
-                : "单次创建请求的配置项过多（上限 " + MAX_CREATE_DEF_CODES + "），本次未创建";
-        return PreflightReport.check(CheckCode.CREATE_DEF_CODES, false,
-                argsOf("defCodes", defCodes, "missing", List.of(), "limit", MAX_CREATE_DEF_CODES), detail);
     }
 
     private PreflightReport.Check invalidCreateDefCodesCheck(List<String> defCodes, boolean english) {
