@@ -14,6 +14,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import type { ToolPreflight } from '@/types/sse'
 import { useAiStore } from '@/stores/ai'
+import { applyLocale } from '@/locales'
 import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
@@ -222,16 +223,18 @@ describe('create_task 确认卡：预检 target 无任务号 ⇒ 用「创建」
   })
 })
 
-describe('create_task IMPORT 确认卡：复用通用确认卡 + 导入专用后果文案', () => {
+describe('create_task 确认卡：任务类型单行与 IMPORT 摘要防御', () => {
   const IMPORT_PREFLIGHT = {
     target: {type: 'IMPORT', title: '导入任务'},
     checks: [{name: '创建类型合法', pass: true, detail: ''}],
     impact: '将创建 IMPORT 任务「导入任务」（创建≠执行，不启动作业）',
+    conditionSummary: '不适用（导入任务不使用导出筛选条件）',
+    configSummary: '暂未确定',
     publishMode: null,
     reportHash: 'hash-import'
   } as unknown as ToolPreflight
 
-  it('通用确认卡渲染 IMPORT 后果文案，且不出现导出筛选两行占位', async () => {
+  it('IMPORT 通用确认卡：只显示一行工具 taskType，不渲染后果句与导出筛选占位', async () => {
     const wrapper = await mountPanel([
       hitlMessage({
         kind: 'tool',
@@ -249,13 +252,242 @@ describe('create_task IMPORT 确认卡：复用通用确认卡 + 导入专用后
 
     // 复用通用确认卡：不新增第二套确认 UI
     expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="gate-consequence"]').text())
-      .toBe('不会立即开始导入；创建后请先选择配置项并上传文件。')
-    // 导入创建没有导出筛选 schema：不渲染「配置项 / 筛选条件」两行占位
+    expect(wrapper.find('[data-testid="gate-consequence"]').exists()).toBe(false)
     const rows = wrapper.get('[data-testid="gate-rows"]').text()
+    expect((rows.match(/任务类型/g) ?? []).length).toBe(1)
+    expect(rows).toContain('导入配置')
+    expect(rows).toContain('导入任务')
     expect(rows).not.toContain('筛选条件')
     expect(rows).not.toContain('暂未确定')
-    expect(rows).toContain('导入配置')
+    wrapper.unmount()
+  })
+
+  it('IMPORT 通用确认卡保留有意义的配置摘要，仍不渲染筛选条件', async () => {
+    const wrapper = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c-import-defs',
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: '{"taskType":"IMPORT","title":"导入任务","defCodes":["COUNTRY"]}',
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: {
+          ...IMPORT_PREFLIGHT,
+          configSummary: 'COUNTRY（国家）',
+          conditionSummary: '不适用（导入任务不使用导出筛选条件）'
+        } as unknown as ToolPreflight
+      })
+    ])
+
+    const rows = wrapper.get('[data-testid="gate-rows"]').text()
+    expect((rows.match(/任务类型/g) ?? []).length).toBe(1)
+    expect(rows).toContain('配置项')
+    expect(rows).toContain('COUNTRY（国家）')
+    expect(rows).not.toContain('筛选条件')
+    wrapper.unmount()
+  })
+
+  it('IMPORT 确认卡：旧载荷“当前：暂未确定”不渲染配置项行，真实候选与明确清空保留', async () => {
+    const hidden = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c-import-current-undetermined',
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: '{"taskType":"IMPORT","title":"导入任务"}',
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: {
+          ...IMPORT_PREFLIGHT,
+          configSummary: '当前：暂未确定'
+        } as unknown as ToolPreflight
+      })
+    ])
+    const hiddenRows = hidden.get('[data-testid="gate-rows"]').text()
+    expect(hiddenRows).not.toContain('配置项')
+    expect(hiddenRows).not.toContain('当前：暂未确定')
+    expect(hiddenRows).not.toContain('暂未确定')
+    hidden.unmount()
+
+    const candidate = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c-import-current-candidate',
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: '{"taskType":"IMPORT","title":"导入任务"}',
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: {
+          ...IMPORT_PREFLIGHT,
+          configSummary: '当前：暂未确定；本次候选：COUNTRY'
+        } as unknown as ToolPreflight
+      })
+    ])
+    const candidateRows = candidate.get('[data-testid="gate-rows"]').text()
+    expect(candidateRows).toContain('配置项')
+    expect(candidateRows).toContain('当前：暂未确定；本次候选：COUNTRY')
+    candidate.unmount()
+
+    const cleared = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c-import-current-empty',
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: '{"taskType":"IMPORT","title":"导入任务"}',
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: {
+          ...IMPORT_PREFLIGHT,
+          configSummary: '当前：暂未确定；本次候选：（空）'
+        } as unknown as ToolPreflight
+      })
+    ])
+    const clearedRows = cleared.get('[data-testid="gate-rows"]').text()
+    expect(clearedRows).toContain('配置项')
+    expect(clearedRows).toContain('当前：暂未确定；本次候选：（空）')
+    cleared.unmount()
+  })
+
+  it('IMPORT 确认卡英文旧载荷：Current: Not determined 不渲染，真实候选与 (empty) 保留', async () => {
+    applyLocale('en-US')
+    const hidden = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c-import-current-undetermined-en',
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: '{"taskType":"IMPORT","title":"导入任务"}',
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: {
+          ...IMPORT_PREFLIGHT,
+          configSummary: 'Current: Not determined'
+        } as unknown as ToolPreflight
+      })
+    ])
+    const hiddenRows = hidden.get('[data-testid="gate-rows"]').text()
+    expect(hiddenRows).not.toContain('Definitions')
+    expect(hiddenRows).not.toContain('Current: Not determined')
+    expect(hiddenRows).not.toContain('Not determined')
+    hidden.unmount()
+
+    const candidate = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c-import-current-candidate-en',
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: '{"taskType":"IMPORT","title":"导入任务"}',
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: {
+          ...IMPORT_PREFLIGHT,
+          configSummary: 'Current: Not determined; this request: COUNTRY'
+        } as unknown as ToolPreflight
+      })
+    ])
+    const candidateRows = candidate.get('[data-testid="gate-rows"]').text()
+    expect(candidateRows).toContain('Definitions')
+    expect(candidateRows).toContain('Current: Not determined; this request: COUNTRY')
+    candidate.unmount()
+
+    const cleared = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c-import-current-empty-en',
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: '{"taskType":"IMPORT","title":"导入任务"}',
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: {
+          ...IMPORT_PREFLIGHT,
+          configSummary: 'Current: Not determined; this request: (empty)'
+        } as unknown as ToolPreflight
+      })
+    ])
+    const clearedRows = cleared.get('[data-testid="gate-rows"]').text()
+    expect(clearedRows).toContain('Definitions')
+    expect(clearedRows).toContain('Current: Not determined; this request: (empty)')
+    cleared.unmount()
+    applyLocale('zh-CN')
+  })
+
+  it('EXPORT 确认卡不套用 IMPORT 占位过滤：当前：暂未确定照常显示', async () => {
+    const wrapper = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c-export-current-undetermined',
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: '{"taskType":"EXPORT","title":"月报"}',
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: {
+          ...CREATE_PREFLIGHT,
+          target: {type: 'EXPORT', title: '月报'},
+          configSummary: '当前：暂未确定',
+          conditionSummary: '计税单元：0021'
+        } as unknown as ToolPreflight
+      })
+    ])
+
+    const rows = wrapper.get('[data-testid="gate-rows"]').text()
+    expect(rows).toContain('配置项')
+    expect(rows).toContain('当前：暂未确定')
+    expect(rows).toContain('筛选条件')
+    expect(rows).toContain('计税单元：0021')
+    wrapper.unmount()
+  })
+
+  it('EXPORT 通用确认卡：以工具 taskType 为权威只显示一行，配置与条件摘要保留', async () => {
+    const wrapper = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'c-export-tasktype',
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: '{"taskType":"EXPORT","title":"月报","defCodes":["COUNTRY"],"conditions":{"fields":[{"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021"]}]}}',
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: {
+          ...CREATE_PREFLIGHT,
+          target: {type: 'EXPORT', title: '月报'},
+          configSummary: 'COUNTRY（国家）',
+          conditionSummary: '计税单元：0021'
+        } as unknown as ToolPreflight
+      })
+    ])
+
+    const rows = wrapper.get('[data-testid="gate-rows"]').text()
+    expect((rows.match(/任务类型/g) ?? []).length).toBe(1)
+    expect(rows).toContain('导出配置')
+    expect(rows).toContain('配置项')
+    expect(rows).toContain('COUNTRY（国家）')
+    expect(rows).toContain('筛选条件')
+    expect(rows).toContain('计税单元：0021')
+    expect(wrapper.get('[data-testid="gate-consequence"]').text()).toBe('不会立即开始导出。')
     wrapper.unmount()
   })
 })

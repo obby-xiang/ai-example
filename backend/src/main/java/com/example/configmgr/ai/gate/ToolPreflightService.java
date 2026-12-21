@@ -672,7 +672,7 @@ public class ToolPreflightService {
         CreateImpact impact = renderCreateImpact(argumentsJson, create.type(), create.title(), defCodes,
                 requestedConditions, create.continuationTask(), create.english());
         String configSummary = createConfigSummary(requested, create.continuationTask(), clear, create.english(),
-                schema);
+                schema, create.type());
         String conditionSummary = createConditionSummary(requestedConditions, create.type(), summaryDefCodes,
                 create.english(), schema);
         boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
@@ -777,7 +777,7 @@ public class ToolPreflightService {
     }
 
     private static PreflightReport.Check precheckSelectionInitializedCheck(Long taskId, Task task, StartState state,
-                                                                          boolean english) {
+                                                                           boolean english) {
         boolean initialized = task != null && TaskSlotResolver.isSelectionInitialized(task)
                 && !state.defCodes().isEmpty();
         return PreflightReport.check(CheckCode.SELECTION_INITIALIZED, initialized, argsOf("taskId", taskId),
@@ -1158,10 +1158,38 @@ public class ToolPreflightService {
     }
 
     /**
-     * 创建摘要的配置行：新建按本次参数，续接展示当前集合与本次最终候选。
-     * 无事实时统一“暂未确定”；不推断“全部配置项”，也不读页面选择状态。
+     * 创建摘要的配置行：IMPORT 无具体配置事实时不产生该行，避免“暂未确定”占位。
      */
     private String createConfigSummary(DefCodes requested, Task continuationTask, boolean clear, boolean english,
+                                       SchemaSnapshotContext schema, String type) {
+        String summary = renderConfigSummary(requested, continuationTask, clear, english, schema);
+        if (Strings.CI.equals("IMPORT", type) && isUndeterminedImportConfig(requested, continuationTask, clear)) {
+            return null;
+        }
+        return summary;
+    }
+
+    /**
+     * IMPORT 配置摘要无事实且无真实候选时属于占位：本次非法/新建空配置，或续接当前无配置项且
+     * 本次省略/空 defCodes 且未明确清空；真实候选与明确清空的“（空）”不命中。
+     */
+    private static boolean isUndeterminedImportConfig(DefCodes requested, Task continuationTask, boolean clear) {
+        if (requested.invalid()) {
+            return true;
+        }
+        List<String> requestedCodes = requested.codes();
+        if (continuationTask == null) {
+            return CollectionUtils.isEmpty(requestedCodes);
+        }
+        boolean noCandidate = !clear && (!requested.present() || CollectionUtils.isEmpty(requestedCodes));
+        return CollectionUtils.isEmpty(taskDefCodes(continuationTask)) && noCandidate;
+    }
+
+    /**
+     * 配置摘要正文：新建按本次参数，续接展示当前集合与本次最终候选。
+     * 无事实时统一“暂未确定”；不推断“全部配置项”，也不读页面选择状态。
+     */
+    private String renderConfigSummary(DefCodes requested, Task continuationTask, boolean clear, boolean english,
                                        SchemaSnapshotContext schema) {
         if (requested.invalid()) {
             return notDetermined(english);
@@ -1226,13 +1254,13 @@ public class ToolPreflightService {
 
     /**
      * 创建摘要的条件行：只读 {@code {fields:[{fieldCode,operator,value,defCode?}]}} 的展示解析。
-     * 不做 normalize、不新增通过/拒绝结论；缺失、空、未知字段/算子或畸形值统一“暂未确定”。
+     * 不做 normalize、不新增通过/拒绝结论；IMPORT 没有导出筛选条件时不产生该行，返回 {@code null}；
+     * EXPORT 缺失、空、未知字段/算子或畸形值统一“暂未确定”。
      */
     private String createConditionSummary(ConditionsRequest requested, String type,
                                           List<String> defCodes, boolean english, SchemaSnapshotContext schema) {
         if (Strings.CI.equals("IMPORT", type)) {
-            return english ? "not applicable (import tasks have no export filter conditions)"
-                    : "不适用（导入任务不使用导出筛选条件）";
+            return null;
         }
         if (!Strings.CI.equals("EXPORT", type) || !requested.present()) {
             return notDetermined(english);

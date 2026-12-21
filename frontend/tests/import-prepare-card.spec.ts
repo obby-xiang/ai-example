@@ -1,7 +1,7 @@
 /**
  * `ImportPrepareCard.vue`：宿主待决 `start_precheck` 的专用卡面（PLAN §4.4 / §三.2）。
  *
- * 锁住：模板单配置 xlsx / 多配置 zip；EXCEL 多配置 multiple、单配置 single；ZIP 始终 single；
+ * 锁住：模板单配置 xlsx / 多配置 zip；单配置也可选 EXCEL/ZIP；EXCEL 多配置 multiple、单配置 single；ZIP 始终 single；
  * 两段上传后每批 getFiles 对账；缺失/失败/未知真实展示；上传中禁止重复与提交；
  * operation 代次在切任务/卸载/换模式后作废迟到回包；提交走宿主同一个 toolCallId。
  */
@@ -98,17 +98,22 @@ beforeEach(() => {
 })
 
 describe('ImportPrepareCard：配置、模板与文件约束', () => {
-  it('单配置：不出现模式切换；文件选择器 single .xlsx；缺 UPLOAD 时禁止提交', async () => {
+  it('单配置：可选择 EXCEL/ZIP；默认 single .xlsx，切 ZIP 后 single .zip；缺 UPLOAD 时禁止提交', async () => {
     const wrapper = mountCard()
     await flushPromises()
 
     expect(wrapper.get('[data-testid="import-prepare-defs"]').text()).toContain('COUNTRY')
-    expect(wrapper.find('[data-testid="import-prepare-modes"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="import-prepare-modes"]').exists()).toBe(true)
     const input = wrapper.get('[data-testid="import-prepare-file"]').element as HTMLInputElement
     expect(input.accept).toBe('.xlsx')
     expect(input.multiple).toBe(false)
     expect(wrapper.get('[data-testid="import-prepare-missing"]').text()).toContain('COUNTRY')
     expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
+
+    await wrapper.get('[data-testid="import-prepare-mode-ZIP"]').trigger('click')
+    const zipInput = wrapper.get('[data-testid="import-prepare-file"]').element as HTMLInputElement
+    expect(zipInput.accept).toBe('.zip')
+    expect(zipInput.multiple).toBe(false)
     wrapper.unmount()
   })
 
@@ -178,6 +183,40 @@ describe('ImportPrepareCard：配置、模板与文件约束', () => {
 
     expect(wrapper.find('[data-testid="import-prepare-unmatched"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="import-prepare-error"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('单配置 ZIP 模式：只上传单个压缩包并携带已选 defCodes', async () => {
+    const uploaded: TaskFile[] = []
+    api.uploadFile.mockImplementationOnce(async () => {
+      uploaded.push({id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: 'COUNTRY.xlsx'})
+      return {matchedFiles: [{defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx'}], count: 1}
+    })
+    api.getFiles.mockImplementation(async () => [...uploaded])
+    const wrapper = mountCard()
+    await flushPromises()
+    await wrapper.get('[data-testid="import-prepare-mode-ZIP"]').trigger('click')
+
+    const zip = new File(['z'], 'bundle.zip')
+    await pickFiles(wrapper, [zip])
+
+    expect(api.uploadFile).toHaveBeenCalledTimes(1)
+    expect(api.uploadFile).toHaveBeenCalledWith('7', zip, ['COUNTRY'], {useTestIdentity: true})
+    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('单配置 ZIP 模式多选：只上传首个压缩包，其余文件给出明确错误提示且不上传', async () => {
+    const wrapper = mountCard()
+    await flushPromises()
+    await wrapper.get('[data-testid="import-prepare-mode-ZIP"]').trigger('click')
+
+    await pickFiles(wrapper, [new File(['a'], 'first.zip'), new File(['b'], 'second.zip')])
+
+    expect(api.uploadFile).toHaveBeenCalledTimes(1)
+    expect((api.uploadFile.mock.calls[0]?.[1] as File).name).toBe('first.zip')
+    const errors = wrapper.findAll('[data-testid="import-prepare-file-error"]')
+    expect(errors.map((item) => item.text()).join('；')).toContain('second.zip')
     wrapper.unmount()
   })
 

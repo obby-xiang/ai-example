@@ -362,8 +362,7 @@
     },
     "hitl": {
       "createTaskConsequence": {
-        "EXPORT": "不会立即开始导出。",
-        "IMPORT": "不会立即开始导入；创建后请先选择配置项并上传文件。"
+        "EXPORT": "不会立即开始导出。"
       }
     },
     "importPrepare": {

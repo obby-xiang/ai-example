@@ -143,6 +143,8 @@ const IMPORT_PREFLIGHT = {
   target: {type: 'IMPORT', title: '导入任务'},
   checks: [{name: '创建类型合法', pass: true, detail: ''}],
   impact: '将创建 IMPORT 任务「导入任务」（创建≠执行，不启动作业）',
+  conditionSummary: '不适用（导入任务不使用导出筛选条件）',
+  configSummary: '暂未确定',
   publishMode: null,
   reportHash: 'hash-import-create'
 }
@@ -378,8 +380,12 @@ async function runFullImportFlow(knownDefaults: boolean): Promise<{
   } as never)
   await flushPromises()
   expect(wrapper.get('[data-testid="card-title-create-1"]').text()).toBe('创建任务')
-  expect(wrapper.get('[data-testid="gate-consequence"]').text())
-      .toBe('不会立即开始导入；创建后请先选择配置项并上传文件。')
+  expect(wrapper.find('[data-testid="gate-consequence"]').exists()).toBe(false)
+  const createRows = wrapper.get('[data-testid="gate-rows"]').text()
+  expect((createRows.match(/任务类型/g) ?? []).length).toBe(1)
+  expect(createRows).toContain('导入配置')
+  expect(createRows).not.toContain('筛选条件')
+  expect(createRows).not.toContain('暂未确定')
   expect(wrapper.find('[data-testid="import-prepare-card"]').exists()).toBe(false)
   expect(workspace.step).toBeNull()
   // 通用确认卡批准（同一个 toolCallId）

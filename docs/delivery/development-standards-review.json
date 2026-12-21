@@ -1465,6 +1465,92 @@
           "reason": "逐文件逐 hunk 复核 5 个生产文件、9 个测试文件与交付摘要；真实 RED→GREEN 日志 28/29/30、hash 更新日志 31/32、既有契约测试日志 13-24 与最终 compile/checkstyle/pmd 日志 36/37/38 均核对；IDEA Reformat 仅对 5 个生产文件以 worktree 绝对路径调用返回 ok，worktree 与主仓文件 SHA-256 前后一致且主仓干净；check-d6-sync --standards 记录校验与真实 pre-commit 未绕过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:dfd6b002e5b88046abf39b0dc8b784766225691e9246e6b3b66abea6e69eba41",
+      "status": "reviewed",
+      "reason": "按 K31-FINAL.md（§2 阻断项 CHANGES_REQUIRED）与 K31-REREVIEW.md（APPROVED）提交 AI 导入/创建卡三项修复及续接占位返修；提交前已集成 origin/main 的 8bd72287（含 7183b403）并完整保留提示词与导出文案改动，未修改该两提交的文件。逐文件逐 hunk 复核 5 个生产文件：ToolPreflightService.java 仅在 createConfigSummary 增加 IMPORT 结构化判定并让 IMPORT 条件摘要返回 null，附加一处 IDEA Reformat 既有参数续行对齐；AiPanel.vue 仅增加 taskType 单行去重、IMPORT 条件/无意义配置行过滤与 EXPORT-only 后果句；ImportPrepareCard.vue 仅移除模式切换的 isMultiDef 条件；两份 locale 仅删除 IMPORT 后果 key。5 个测试文件仅更新/新增对应断言，未改产品行为。实测：ToolPreflightImportCreateTest 16/16；ai-import-flow 4/4；import-prepare-card 27/27；ai-panel-create-task-card 8 passed/2 failed（2 条为未改动既有卡头标题基线失败，RED 阶段已复现）；typecheck、定向 ESLint、build 成功；compile、checkstyle:check（0 violations）、pmd:check BUILD SUCCESS。IDEA MCP 固定项目根无法直接写入被排除的 worktree 路径：尝试命中主仓同名文件后已用内置 Edit 恢复主仓（主仓 SHA-256 回到调用前且工作区干净），并将 IDEA Reformat 产生的同一处既有参数缩进对齐经内置 Edit 应用到 worktree ToolPreflightService.java；前端未使用 IDEA 格式化。",
+      "reviewedAt": "2026-12-21T17:54:32+08:00",
+      "reviewer": "agent-369 / DeepSeek/deepseek-flash（提交执行者；K3.1 Pro 独立复审 K31-REREVIEW.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "创建任务确认卡不再渲染重复的“任务类型”行：create_task 以工具 taskType/type/task 行作为权威，合并预检 target 时跳过重复 type 行，其它参数行与其它工具卡不变。",
+          "reason": "修复模型参数 taskType 与预检 target.type 同时渲染两行同名“任务类型”的卡面缺陷。",
+          "impact": "仅影响 create_task 确认卡字段行去重；EXPORT/IMPORT 本地化值和通用确认卡其它行保持不变。"
+        },
+        {
+          "change": "IMPORT 创建卡不显示筛选条件、无意义配置占位及长后果句：后端 IMPORT conditionSummary 与无配置事实且无候选的 configSummary 返回 null（含续接当前 items 为空且本次省略/空 defCodes 且未明确清空）；前端精确隐藏完整及带当前/Current 前缀的中英文占位，真实候选与明确清空（空）保留；删除中英文 IMPORT 后果 key。",
+          "reason": "落实用户裁决与 K31-FINAL §2 阻断项，移除 IMPORT 无意义导出摘要、占位和冗余提示且不新增文案。",
+          "impact": "仅影响 IMPORT 创建卡展示与 IMPORT 预检展示字段；EXPORT 的摘要、后果句与原校验行为不变，reportHash 不受展示摘要影响。"
+        },
+        {
+          "change": "单配置准备卡可选择 EXCEL 或 ZIP（两种模式均仅允许单文件）；多配置 EXCEL 可多选、ZIP 单文件保持。",
+          "reason": "对齐用户原始要求与裁决“单配置允许 ZIP 且只能一个文件，Excel 仍只能一个”。",
+          "impact": "仅前端 ImportPrepareCard 模式切换与文件选择可见性；两段上传、validatePicked 规则与后端 ZIP 校验未改，前端仍无解压。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 inspectCreate 传 create.type()；新增 createConfigSummary 包装与结构化 isUndeterminedImportConfig（仅 IMPORT 在 invalid、新建空 requestedCodes、或续接当前 taskDefCodes 空且 !clear 且省略/空 defCodes 时返回 null），renderConfigSummary 原算法、reportHash 与 EXPORT 路径未改；createConditionSummary 仅将 IMPORT 的“不适用…”替换为 null；另含 IDEA Reformat 对齐既有 precheckSelectionInitializedCheck 参数续行一处空格；ToolPreflightImportCreateTest 16/16，compile/checkstyle 0 violations/PMD 通过。"
+        },
+        {
+          "path": "docs/delivery/ai-import-card-fixes-delivery-2026-12-21.md",
+          "status": "checked",
+          "reason": "新增简短交付摘要，覆盖范围、三项功能逻辑变化、集成 origin/main 说明、测试与基线失败边界及 NOT_RUN；不含本机绝对路径、用户名或密钥。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 gateConsequenceText 仅 create_task EXPORT 渲染后果句；isUndeterminedConfigSummary 使用既有 ai.value.undetermined 的 zh-CN/en-US 文本精确比较 4 个占位形式且不使用 contains；gateRows 仅对 create_task 跳过重复 type 行并仅对 IMPORT 隐藏条件行与无意义配置行，保留真实候选、（空）与 EXPORT；typecheck/eslint/build 通过，ai-import-flow 4/4、ai-panel-create-task-card 8 passed/2 既有卡头失败。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "仅移除模式容器 v-if=\"isMultiDef\"，使单配置也显示 EXCEL/ZIP；isExcelMulti、accept、validatePicked 的单文件规则与多配置行为保持不变，后端 ZIP 校验与上传逻辑未改；import-prepare-card 27/27 通过。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "仅删除 ai.hitl.createTaskConsequence.IMPORT 长句 key 并保留 EXPORT 原文兼容逗号；其它键与键集对齐未被破坏，未新增文案。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "仅删除 ai.hitl.createTaskConsequence.IMPORT 长句 key，保留 EXPORT 原文与其它全部键；未新增文案，i18n-bootstrap 中已删除该 key 的保留快照引用。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；前端复用既有 i18n key ai.value.undetermined 与 lodash 工具，未新增工具库或手写翻译表；后端复用既有 CollectionUtils.isEmpty 与 Strings.CI.equals，无新公共工具类。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ToolPreflightService 仅新增私有静态布尔方法 isUndeterminedImportConfig（is 前缀、显式大括号、方法远小于 50 行）与包装调用，复用 CollectionUtils.isEmpty/Strings.CI.equals；无新集合返回值、Optional、Boolean 或 JSON 序列化改动；compile、checkstyle:check（0 violations）与 pmd:check BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志、异常类型/出口、重试或限流代码；本次仅调整预检展示摘要与前端卡片渲染，不改变错误上报路径。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "ToC 卡片调整限于 create_task 字段行去重、IMPORT 不显示筛选条件/无意义占位/长后果句、准备卡单配置可选 EXCEL/ZIP；未新增文案并删除无用 key，EXPORT 文案与交互保留；两条既有卡头基线失败已在测试日志如实记录。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "PreflightReport 展示字段 configSummary 在新增 IMPORT 场景为 null（asMap 既有逻辑省略 null），conditionSummary 既有 null 行为不变；reportHash 仍不包含展示摘要，无 API 字段结构、SSE、Redis、锁、状态机或并发路径变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 字节流解码、JSON/SSE 帧解析、代理对/字素截断或分页游标；前端仅对后端固定摘要字符串做精确相等判断，未做截断或编码转换。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对 10 个改动文件与交付摘要；已集成 origin/main 8bd72287/7183b403 且提示词与导出文件相对 origin/main 无差异；前后端 RED→GREEN 与最终定向日志均核对：ToolPreflightImportCreateTest 16/16、ai-import-flow 4/4、import-prepare-card 27/27、ai-panel-create-task-card 8 passed/2 既有基线卡头失败、typecheck/eslint/build EXIT 0、compile/checkstyle 0 violations/PMD BUILD SUCCESS；IDEA Reformat 主仓误触已恢复且格式化结果应用至 worktree 文件、前端未用 IDEA；check-d6-sync --standards 与真实 pre-commit 执行结果见交付报告；未将全量/真实服务写成通过。"
+        }
+      }
     }
   ]
 }

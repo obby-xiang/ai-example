@@ -4571,13 +4571,21 @@ function alertIcon(tone: keyof typeof ALERT_TONE): string {
 /** 创建任务只说明用户需要的后果；其他确认卡保留预检给出的真实业务影响。 */
 function gateConsequenceText(part: ToolPart): string | null {
   if (part.name === 'create_task') {
-    const type = toUpper(part.preflight?.target?.type ?? '')
-    return type === 'EXPORT' || type === 'IMPORT'
-        ? t(`ai.hitl.createTaskConsequence.${type}`)
+    return toUpper(part.preflight?.target?.type ?? '') === 'EXPORT'
+        ? t('ai.hitl.createTaskConsequence.EXPORT')
         : null
   }
   const impact = trim(part.preflight?.impact ?? '')
   return !isEmpty(impact) ? impact : null
+}
+
+function isUndeterminedConfigSummary(summary: string): boolean {
+  const zh = t('ai.value.undetermined', {}, {locale: 'zh-CN'})
+  const en = t('ai.value.undetermined', {}, {locale: 'en-US'})
+  return summary === zh
+      || summary === en
+      || summary === `当前：${zh}`
+      || summary === `Current: ${en}`
 }
 
 /** 门卡卡体展示确认时的参数与 preflight 快照；权威快照覆盖同义参数，避免重复。 */
@@ -4596,6 +4604,8 @@ function gateRows(part: ToolPart): FieldRow[] {
           return rows.filter((row) => row.key !== 'title' || (typeof row.value === 'string' && !isEmpty(trim(row.value))))
         }
         const target = preflight.target
+        const isCreateTask = part.name === 'create_task'
+        const importCreateTask = isCreateTask && toUpper(trim(String(target.type ?? ''))) === 'IMPORT'
         const targetRows: FieldRow[] = [
           ...(!isNil(target.taskId) && !isEmpty(String(target.taskId))
               ? [{key: 'taskId', label: cardFieldLabel('taskId'), value: String(target.taskId)}]
@@ -4607,20 +4617,27 @@ function gateRows(part: ToolPart): FieldRow[] {
           },
           {key: 'title', label: cardFieldLabel('title'), value: target.title}
         ]
+        const hasTaskTypeRow = isCreateTask && rows.some((existing) =>
+            existing.key === 'type' || existing.key === 'taskType' || existing.key === 'task')
         for (const row of targetRows) {
+          if (isCreateTask && row.key === 'type' && hasTaskTypeRow) {
+            continue
+          }
           if (!rows.some((existing) => existing.key === row.key)) {
             rows.push(row)
           }
         }
         const configSummary = trim(preflight.configSummary ?? '')
-        if (configSummary) {
+        if (configSummary && (!importCreateTask || !isUndeterminedConfigSummary(configSummary))) {
           rows = rows.filter((row) => row.key !== 'defCodes')
           rows.push({key: 'defCodes', label: cardFieldLabel('defCodes'), value: configSummary})
         }
-        const conditionSummary = trim(preflight.conditionSummary ?? '')
-        if (conditionSummary) {
-          rows = rows.filter((row) => row.key !== 'conditions')
-          rows.push({key: 'conditions', label: cardFieldLabel('conditions'), value: conditionSummary})
+        if (!importCreateTask) {
+          const conditionSummary = trim(preflight.conditionSummary ?? '')
+          if (conditionSummary) {
+            rows = rows.filter((row) => row.key !== 'conditions')
+            rows.push({key: 'conditions', label: cardFieldLabel('conditions'), value: conditionSummary})
+          }
         }
         const publishMode = trim(preflight.publishMode ?? '')
         if (publishMode) {

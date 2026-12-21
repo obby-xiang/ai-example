@@ -362,8 +362,7 @@
     },
     "hitl": {
       "createTaskConsequence": {
-        "EXPORT": "Exporting does not start yet.",
-        "IMPORT": "Importing does not start yet; after creation, select configuration items and upload files first."
+        "EXPORT": "Exporting does not start yet."
       }
     },
     "importPrepare": {

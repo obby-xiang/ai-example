@@ -59,7 +59,7 @@ class ToolPreflightImportCreateTest {
         assertThat(report.pass()).isTrue();
         assertThat(report.target()).containsEntry("type", "IMPORT");
         assertThat(report.configSummary()).contains("A");
-        assertThat(report.conditionSummary()).contains("不适用");
+        assertThat(report.conditionSummary()).isNull();
 
         ToolPreflightService.PreflightReport export = this.preflight.inspect("create_task",
                 "{\"taskType\":\"EXPORT\",\"defCodes\":[\"A\"],\"openWizard\":true,\"conditions\":{}}",
@@ -67,6 +67,17 @@ class ToolPreflightImportCreateTest {
         assertThat(export.pass()).isTrue();
         assertThat(export.reportHash()).isNotEqualTo(report.reportHash());
         assertThat(export.conditionSummary()).doesNotContain("不适用");
+    }
+
+    @Test
+    void importCreateWithEmptyDefCodesOmitsUndeterminedSummaries() {
+        ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"title\":\"导入任务\",\"defCodes\":[]}", AiContext.empty());
+
+        assertThat(report.pass()).isTrue();
+        assertThat(report.configSummary()).isNull();
+        assertThat(report.conditionSummary()).isNull();
+        assertThat(report.asMap().get("conditionSummary")).isNull();
     }
 
     @Test
@@ -95,13 +106,77 @@ class ToolPreflightImportCreateTest {
         assertThat(report.pass()).isTrue();
         assertThat(report.target()).containsEntry("taskId", String.valueOf(TASK_ID));
         assertThat(report.impact()).contains("IMPORT");
-        assertThat(report.conditionSummary()).contains("不适用");
+        assertThat(report.conditionSummary()).isNull();
 
         Task exportTask = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
         when(this.jobService.findTask(TASK_ID)).thenReturn(Optional.of(exportTask));
         ToolPreflightService.PreflightReport mismatch = this.preflight.inspect("create_task",
                 "{\"taskType\":\"IMPORT\",\"continuationOfTaskId\":" + TASK_ID + "}", bound);
         assertThat(mismatch.pass()).isFalse();
+    }
+
+    @Test
+    void importContinuationWithEmptyCurrentItemsOmitsUndeterminedConfigSummary() {
+        Task importTask = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+        importTask.setItems(List.of());
+        when(this.jobService.findTask(TASK_ID)).thenReturn(Optional.of(importTask));
+        AiContext bound = AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, "ACTIVE", Map.of());
+
+        ToolPreflightService.PreflightReport omitted = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"continuationOfTaskId\":" + TASK_ID + "}", bound);
+        ToolPreflightService.PreflightReport empty = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"continuationOfTaskId\":" + TASK_ID + ",\"defCodes\":[]}", bound);
+
+        assertThat(omitted.pass()).isTrue();
+        assertThat(omitted.configSummary()).isNull();
+        assertThat(omitted.conditionSummary()).isNull();
+        assertThat(empty.pass()).isTrue();
+        assertThat(empty.configSummary()).isNull();
+        assertThat(empty.conditionSummary()).isNull();
+    }
+
+    @Test
+    void importContinuationWithEmptyCurrentKeepsRealCandidateSummary() {
+        Task importTask = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+        importTask.setItems(List.of());
+        when(this.jobService.findTask(TASK_ID)).thenReturn(Optional.of(importTask));
+        AiContext bound = AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, "ACTIVE", Map.of());
+
+        ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"continuationOfTaskId\":" + TASK_ID + ",\"defCodes\":[\"A\"]}", bound);
+
+        assertThat(report.pass()).isTrue();
+        assertThat(report.configSummary()).isEqualTo("当前：暂未确定；本次候选：A");
+    }
+
+    @Test
+    void importContinuationExplicitClearWithEmptyCurrentKeepsEmptyCandidateSummary() {
+        Task importTask = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+        importTask.setItems(List.of());
+        when(this.jobService.findTask(TASK_ID)).thenReturn(Optional.of(importTask));
+        AiContext bound = AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, "ACTIVE", Map.of());
+
+        ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"continuationOfTaskId\":" + TASK_ID
+                        + ",\"clearDefinitions\":true,\"defCodes\":[]}", bound);
+
+        assertThat(report.pass()).isTrue();
+        assertThat(report.configSummary()).isEqualTo("当前：暂未确定；本次候选：（空）");
+    }
+
+    @Test
+    void exportContinuationWithEmptyCurrentKeepsUndeterminedSummary() {
+        Task exportTask = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
+        exportTask.setItems(List.of());
+        when(this.jobService.findTask(TASK_ID)).thenReturn(Optional.of(exportTask));
+        AiContext bound = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task",
+                "{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":" + TASK_ID
+                        + ",\"defCodes\":[],\"conditions\":{}}", bound);
+
+        assertThat(report.pass()).isTrue();
+        assertThat(report.configSummary()).isEqualTo("当前：暂未确定");
     }
 
     @Test

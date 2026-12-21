@@ -37,7 +37,7 @@
             @click="downloadTemplate"
         >{{ busy === 'templates' ? t('ai.importPrepare.downloading') : t('ai.importPrepare.template') }}
         </button>
-        <div v-if="isMultiDef" class="flex items-center gap-[6px]" data-testid="import-prepare-modes">
+        <div class="flex items-center gap-[6px]" data-testid="import-prepare-modes">
           <button
               type="button"
               class="min-h-[32px] rounded-[8px] border border-solid px-[11px] text-[12.5px]"
