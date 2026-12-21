@@ -26,11 +26,8 @@ class CreateTaskOpenWizardPromptContractTest {
     void capabilityRulesLeaveDetailedOpenWizardBranchesToTheTool() {
         String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK));
 
-        assertThat(rules).contains("用户明确新建时直接 create_task")
-                .contains("NEW（未传 continuationOfTaskId）必须显式传 defCodes")
-                .contains("用户点名或引用的配置必须在数组中包含其编码或名称且不得为空")
-                .contains("只有用户完全未指定配置时才传 []")
-                .contains("NEW EXPORT 必须显式传 conditions")
+        assertThat(rules).contains("创建任务：默认 NEW")
+                .contains("NEW EXPORT 必须显式传 defCodes 和 conditions；无筛选时 conditions={}。")
                 .contains("续接未明确修改配置时 defCodes 可省略/null/[]")
                 .contains("只有用户明确清空全部配置时才传 clearDefinitions=true")
                 .contains("续接未明确修改条件时必须整个省略 conditions")
@@ -44,10 +41,13 @@ class CreateTaskOpenWizardPromptContractTest {
     void toolDefinitionsShareTheDefaultAndParameterOnlyDescribesItsShape() throws NoSuchMethodException {
         Method method = AiTools.class.getMethod("createTask", String.class, String[].class,
                 AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
-                ToolContext.class);
+                String.class, ToolContext.class);
         Tool tool = method.getAnnotation(Tool.class);
 
         assertThat(tool.description()).contains("默认新建")
+                .contains("NEW EXPORT 必须显式传 defCodes 和 conditions，无筛选传 {}。")
+                .contains("NEW EXPORT 的公共计税单元数据编码放 conditions.fields.taxCalcCommunityCode，operator=IN、value=字符串数组，不作为 defCodes。")
+                .contains("IMPORT 不使用 conditions/clearDefinitions；defCodes 仅传已知配置编码或 []，后续沿用现有导入导航与向导规则。")
                 .contains("只有用户明确要求继续当前导出任务时才传 continuationOfTaskId")
                 .contains("标题不是续接身份")
                 .contains(DEFAULT_CONTINUATION);

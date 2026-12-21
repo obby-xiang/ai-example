@@ -15,26 +15,31 @@ class PromptRulePacksTest {
     void createTaskRulesKeepOnlyActionPriorityAndKnownInformation() {
         String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK));
 
-        assertThat(rules).contains("用户明确新建时直接 create_task")
-                .contains("不先用列表摸底")
-                .contains("已知")
-                .contains("NEW（未传 continuationOfTaskId）必须显式传 defCodes")
-                .contains("用户点名或引用的配置必须在数组中包含其编码或名称且不得为空")
-                .contains("只有用户完全未指定配置时才传 []")
-                .contains("续接未明确修改配置时必须整个省略 defCodes")
-                .contains("不得传 null，也不得以 [] 表示不修改")
-                .contains("只有用户明确清空全部配置时才传 []")
-                .contains("EXPORT 必须显式传 conditions")
-                .contains("用户没有提出数据限定时传 conditions={}")
-                .contains("不得把限定词拼入 defCodes")
+        assertThat(rules).contains("创建任务：默认 NEW")
+                .contains("配置定义编码仅来自用户或可信上下文的明确事实")
+                .contains("名称、简称、别名使用 list_config_defs 校准")
+                .contains("唯一匹配后传权威编码，不能唯一匹配则传 defCodes=[] 交选择卡")
+                .contains("完全未指定配置且未指定层级时直接创建并传 []")
+                .contains("不使用目录或 KB 摸底")
+                .contains("IMPORT 不使用 conditions/clearDefinitions；defCodes 仅传已知配置编码或 []，后续沿用现有导入导航与向导规则。")
+                .contains("不得把 NEW EXPORT 的 conditions.fields 数据筛选文案套用于 IMPORT。")
+                .contains("NEW EXPORT 必须显式传 defCodes 和 conditions；无筛选时 conditions={}。")
+                .contains("待校准引用唯一匹配后使用权威编码，不能唯一匹配传 []")
+                .contains("只有裸公共计税单元编码与泛称配置时")
+                .contains("同时给出配置限定与数据限定时分别填写 defCodes 和 conditions.fields")
                 .contains("先按用户语义选择字段，再规范化值")
                 .contains("有效性、类型、状态等描述不得放入编码或名称字段")
                 .contains("字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析")
-                .contains("未识别的配置引用由创建后的选择卡收集")
+                .contains("配置简称、多配置、未识别的配置引用照样创建，由创建后的选择卡兜底")
                 .contains("多配置专属条件必须带目标 defCode")
                 .contains("公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode")
                 .contains("公共字段也接受 EQ+单个字符串并确定性归一为 IN 数组")
                 .contains("完整英文名或完整中文别名")
+                .contains("层级名不是 fieldCode，裸公共计税单元编码在 NEW EXPORT 中只进入 taxCalcCommunityCode。")
+                .contains("国家/国家地区=COUNTRY、计税单元层级=TAX_UNIT、全局=GLOBAL")
+                .contains("已创建的任务不得重建或重复批准")
+                .doesNotContain("只有用户明确询问定义本身时")
+                .doesNotContain("本批允许创建前一次 list_config_defs 校准")
                 .doesNotContain("set_conditions")
                 .doesNotContain("QUERY_COND");
     }
@@ -70,14 +75,20 @@ class PromptRulePacksTest {
     void toolDescriptionsUseFixedFilterLaunchWorkflow() throws NoSuchMethodException {
         Tool annotation = AiTools.class.getMethod("createTask", String.class, String[].class,
                         AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
-                        org.springframework.ai.chat.model.ToolContext.class).getAnnotation(Tool.class);
+                        String.class, org.springframework.ai.chat.model.ToolContext.class).getAnnotation(Tool.class);
 
         assertThat(annotation.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS")
+                .contains("NEW EXPORT 必须显式传 defCodes 和 conditions，无筛选传 {}。")
+                .contains("本工具没有 levels/level。")
+                .contains("NEW EXPORT 的公共计税单元数据编码放 conditions.fields.taxCalcCommunityCode，operator=IN、value=字符串数组，不作为 defCodes。")
+                .contains("IMPORT 不使用 conditions/clearDefinitions；defCodes 仅传已知配置编码或 []，后续沿用现有导入导航与向导规则。")
                 .contains("多配置专属条件必须带属于所选 defCodes 的 defCode")
                 .contains("公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode")
                 .contains("也接受 EQ+单个字符串并由宿主归一为 IN 数组")
                 .contains("完整英文名/完整中文别名")
-                .doesNotContain("非空 conditions 只允许一个 defCode");
+                .doesNotContain("非空 conditions 只允许一个 defCode")
+                .doesNotContain("准确配置编码直接调用 create_task")
+                .doesNotContain("用户点到明确配置名称或简称时，必须先调用 list_config_defs 校准权威编码与名称，再以编码 create_task");
     }
 
     @Test

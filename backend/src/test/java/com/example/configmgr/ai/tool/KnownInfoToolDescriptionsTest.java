@@ -47,7 +47,7 @@ class KnownInfoToolDescriptionsTest {
     void createTaskDescriptionSelectsSemanticFieldBeforeNormalizingValues() throws Exception {
         String annotation = annotationDescription("createTask", String.class, String[].class,
                 AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
-                org.springframework.ai.chat.model.ToolContext.class);
+                String.class, org.springframework.ai.chat.model.ToolContext.class);
 
         assertTrue(annotation.contains("先按用户语义选择字段，再规范化值"), annotation);
         assertTrue(annotation.contains("有效性、类型、状态等描述不得放入编码或名称字段"), annotation);

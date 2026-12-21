@@ -154,7 +154,7 @@ public class AiTools {
      * {@code DefinitionService#findAll} 同一口径；始终返回完整目录、权威总数、本次返回数和层级分布，
      * 不把截断清单当完整目录。
      */
-    @Tool(name = AiToolNames.LIST_CONFIG_DEFS, description = "列出配置定义目录，用于定义问答及创建前名称/简称校准：用户明确询问配置定义本身时可查询；用户点到明确配置名称或简称时，创建前必须调用本工具校准权威编码与名称；完全未指定配置时不得摸底；返回编码、名称、层级和完整说明， 按 sortOrder、code 稳定排序。始终给出权威总数、本次返回数和层级分布，数量与层级统计必须使用这些值，不自行估算； 始终返回完整目录，不省略条目。 用户要求列出全部配置定义时，最终回答必须逐项展示本次返回的全部编码、名称、层级和完整说明， 不得省略说明、合并条目或只展示部分条目；数量直接使用权威总数。 无匹配时返回“没有找到配置定义”。 已确知编码且需要字段详情时改用 get_config_def；用户要求导出/筛选/创建任务且完全未指定配置时，不得先用本工具摸底；用户点到明确配置名称或简称时，必须先调用本工具校准权威编码与名称，再以编码调用 create_task；校准无唯一匹配时不猜测、不反复查询、不阻断，create_task 传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改；不得用本工具代替创建任务。",
+    @Tool(name = AiToolNames.LIST_CONFIG_DEFS, description = "列出配置定义目录，用于配置定义问答、创建前名称/简称/别名校准，以及用户指定层级时的定义选择；不以 KB 或 get_config_def 代替。完全未指定配置且未指定层级时不用于摸底，裸数据编码与泛称配置不构成调用理由。\n\n具体名称、简称或别名等配置引用校准唯一匹配时，才把目录返回的权威编码用于 create_task；不能唯一匹配时传 defCodes=[] 交选择卡。仅指定层级时不适用唯一匹配要求，选择目录中该层级的全部定义编码；多个层级取并集并去重；同时存在具体定义引用时取交集。国家/国家地区=COUNTRY、计税单元层级=TAX_UNIT、全局=GLOBAL。本工具无层级过滤参数，不得虚构 levels/level。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
@@ -188,7 +188,7 @@ public class AiTools {
      * {@code target}（{@code ToolResultEnvelope#TARGET_KEYS} 已登记 {@code code}）—— 模型/前端拿到的是
      * "码 + 参数"，不是一句只能靠关键词猜的中文。异常人读文案固定英文，不以其承担前端本地化。
      */
-    @Tool(name = AiToolNames.GET_CONFIG_DEF, description = "按配置定义编码读取单个定义的字段详情（编码、标签、类型、必填、主键、引用、枚举值及显示标签）， STRING 的声明选项是带标签的开放建议而非闭集。用于已确知编码后的精确查询。 code 必填且大小写敏感；不要猜测或改用其他编码；仅在用户明确询问已确知编码的定义字段时使用；导出/创建任务前的名称解析不得使用本工具，用户点到明确名称或简称时应先查 list_config_defs 校准权威编码，再以编码创建。 找不到时返回结构化 not-found；本工具只读，不修改定义，也不代替创建任务。",
+    @Tool(name = AiToolNames.GET_CONFIG_DEF, description = "仅在用户明确询问已确知配置编码的字段详情时使用；不用于名称、简称、别名或层级解析，不代替 list_config_defs，也不作为任务动作前置。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
@@ -464,15 +464,15 @@ public class AiTools {
      * @param openWizard  是否让宿主创建后自动打开向导；省略 = true
      * @param toolContext 宿主上下文（含 {@code runId}，单轮上限/幂等的作用域）；直调测试可为 null
      */
-    @Tool(name = AiToolNames.CREATE_TASK, description = "用户要求导出、筛选或准备导出配置（包括“导出X配置”“导出0021X配置”这类动作句）时：准确配置编码直接调用 create_task；完全未指定配置直接调用 create_task 且 defCodes=[]，不得先用列表摸底；用户点到明确配置名称或简称时，必须先调用 list_config_defs 校准权威编码与名称，再以编码 create_task；不以知识库、get_config_def 作为创建前置，也不以文字追问代替创建。 默认新建：不因当前页已绑定任务或标题相同而续接；只有用户明确要求继续当前导出任务时才传 continuationOfTaskId=当前任务号。 续接只允许当前上下文绑定的同类型未完成 EXPORT 任务；任务不存在、已完成、类型不符或非当前任务时如实说明并停止。 续接未明确修改配置时 defCodes 可省略/null/[]，均表示无修改；只有用户明确清空全部配置时才传 clearDefinitions=true；明确修改传最终完整集合。 续接未明确修改条件时必须整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有用户明确清空全部条件时才传 {}。 续接明确修改时仍传最终完整集合/完整条件；非空 conditions 只对明确点名的 defCode 整体替换其完整条件，未点名配置保留，省略字段视为删除。 续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。标题不是续接身份。 固定创建 EXPORT 任务；NEW（未传 continuationOfTaskId）必须显式传 defCodes：用户点名或引用的配置必须在数组中包含且不得为空；明确名称或简称先经 list_config_defs 校准，defCodes 传校准后的权威编码，一个配置一个数组元素，不合并多个配置；准确编码可直接复用；校准无唯一匹配时不猜测、不反复查询、不阻断，create_task 传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改；用户完全未指定配置时同样传 []。NEW EXPORT 必须显式传 conditions（无筛选传 {}）。 defCodes 只放配置编码；无法唯一校准时传 defCodes=[]（不猜编码），由选择卡按既有默认全选规则兜底且用户可修改；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。 先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。 字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡，不得清空 fields。 非空 conditions 按 defCodes 分组：单配置 entry 保持 fieldCode/operator/value；多配置专属条件必须带属于所选 defCodes 的 defCode，同配置同字段不得重复。 公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法为 operator=IN、value=[明确编码/完整英文名/完整中文别名]，可省略 defCode 共享到所有支持的已选配置；也接受 EQ+单个字符串并由宿主归一为 IN 数组。无法确定或引用不完整时省略该条件并继续创建，由筛选卡兜底；不得放入 defCodes 或配置专属字段，也不因此阻断创建。 公共计税单元编码是四位数字字符串（含前导零）；配置名称前出现该编码且未明确指定其他业务字段时，必须放入 taxCalcCommunityCode，不得放入配置专属编码字段。 字段必须属于目标配置项的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、 FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理；创建条件只接受 fields，不使用独立范围键。 defCodes 只作配置选择卡预选，conditions 只写入当前会话与 run 的导出筛选草案；创建确认只创建任务，不写配置项勾选或任务条目条件。 标题不追问，缺省按导出任务生成。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。 未明确要求限制后续配置、打开或启动时，默认完整续接，openWizard 省略或传 true；用户明确限定创建后停止时才传 false。 完整导出在配置选择后通过筛选启动确认卡核对并冻结当前输入，批准后才真实执行；SUSPENDED 不得提前 DONE。 用户明确要下载已有导出文件时改用 download_export_files；本工具不下载文件，也不得把下载已有文件的请求改写成创建任务。 可选 taskType=EXPORT|IMPORT，缺省 EXPORT，上述导出规则在缺省或显式 EXPORT 时不变；用户要求创建导入任务时传 taskType=IMPORT，defCodes 传已知配置编码或 []（未指定时），IMPORT 不使用 conditions 与筛选草案，创建后若完整接续须单独调用 navigate_to(page=\"import\", taskId=任务号) 打开导入向导，不进入导出筛选。",
+    @Tool(name = AiToolNames.CREATE_TASK, description = "用户要求导出、筛选或准备导出配置（包括“导出X配置”“导出0021X配置”这类动作句）时：NEW EXPORT 必须显式传 defCodes 和 conditions，无筛选传 {}。defCodes 仅使用用户或可信上下文明确的配置定义编码、list_config_defs 的具体引用唯一匹配结果或其层级选择结果。具体名称、简称或别名校准不能唯一匹配时传 defCodes=[] 交选择卡；仅指定层级时不适用唯一匹配要求，按 list_config_defs 的层级集合规则填写全部目标定义。完全未指定配置且未指定层级时传 defCodes=[]。本工具没有 levels/level。\n\nNEW EXPORT 的公共计税单元数据编码放 conditions.fields.taxCalcCommunityCode，operator=IN、value=字符串数组，不作为 defCodes。IMPORT 不使用 conditions/clearDefinitions；defCodes 仅传已知配置编码或 []，后续沿用现有导入导航与向导规则。 默认新建：不因当前页已绑定任务或标题相同而续接；只有用户明确要求继续当前导出任务时才传 continuationOfTaskId=当前任务号。 续接只允许当前上下文绑定的同类型未完成 EXPORT 任务；任务不存在、已完成、类型不符或非当前任务时如实说明并停止。 续接未明确修改配置时 defCodes 可省略/null/[]，均表示无修改；只有用户明确清空全部配置时才传 clearDefinitions=true；明确修改传最终完整集合。 续接未明确修改条件时必须整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有用户明确清空全部条件时才传 {}。 续接明确修改时仍传最终完整集合/完整条件；非空 conditions 只对明确点名的 defCode 整体替换其完整条件，未点名配置保留，省略字段视为删除。 续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。标题不是续接身份。 先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。 字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡，不得清空 fields。 非空 conditions 按 defCodes 分组：单配置 entry 保持 fieldCode/operator/value；多配置专属条件必须带属于所选 defCodes 的 defCode，同配置同字段不得重复。 公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法为 operator=IN、value=[明确编码/完整英文名/完整中文别名]，可省略 defCode 共享到所有支持的已选配置；也接受 EQ+单个字符串并由宿主归一为 IN 数组。无法确定或引用不完整时省略该条件并继续创建，由筛选卡兜底；不得放入 defCodes 或配置专属字段，也不因此阻断创建。 公共计税单元编码是四位数字字符串（含前导零）；配置名称前出现该编码且未明确指定其他业务字段时，必须放入 taxCalcCommunityCode，不得放入配置专属编码字段。 字段必须属于目标配置项的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、 FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理；创建条件只接受 fields，不使用独立范围键。 defCodes 只作配置选择卡预选，conditions 只写入当前会话与 run 的导出筛选草案；创建确认只创建任务，不写配置项勾选或任务条目条件。 标题不追问，缺省按导出任务生成。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。 未明确要求限制后续配置、打开或启动时，默认完整续接，openWizard 省略或传 true；用户明确限定创建后停止时才传 false。 完整导出在配置选择后通过筛选启动确认卡核对并冻结当前输入，批准后才真实执行；SUSPENDED 不得提前 DONE。 用户明确要下载已有导出文件时改用 download_export_files；本工具不下载文件，也不得把下载已有文件的请求改写成创建任务。 可选 taskType=EXPORT|IMPORT，缺省 EXPORT，上述导出规则在缺省或显式 EXPORT 时不变；用户要求创建导入任务时传 taskType=IMPORT，defCodes 传已知配置编码或 []（未指定时），IMPORT 不使用 conditions 与筛选草案，创建后若完整接续须单独调用 navigate_to(page=\"import\", taskId=任务号) 打开导入向导，不进入导出筛选。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.DANGER)
     @ToolCategory(ToolMeta.Category.W)
     public String createTask(
             @ToolParam(description = "任务标题，不传则按导出任务生成默认标题", required = false) String title,
-            @ToolParam(description = "NEW 必传：配置定义编码的结构化数组；明确名称/简称须先经 list_config_defs 校准为权威编码，一个配置一个元素，不合并多个配置；准确编码可直接复用；无法唯一校准时传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改。用户点名或引用的配置必须包含且不得为空，完全未指定配置时同样传 []。续接未明确修改配置时可省略/null/[]，均表示无修改；明确修改传最终完整集合；明确清空传 clearDefinitions=true。仅作宿主槽位候选，不在创建时隐式落库", required = false) String[] defCodes,
-            @ToolParam(description = "NEW 必传条件对象；无筛选传 {}。续接未明确修改条件时整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有明确清空全部条件才传 {}；非清空修改传最终完整条件，只对明确点名的 defCode 整体替换其条件，未点名配置保留。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡", required = false) CreateTaskFieldQueryCondition conditions,
+            @ToolParam(description = "NEW 必传：配置定义编码的结构化数组；具体名称、简称或别名经 list_config_defs 校准，唯一匹配后使用权威编码，不能唯一匹配时传 defCodes=[] 交选择卡；仅指定层级时不适用唯一匹配要求，按目录层级集合规则填写全部目标定义；准确编码仅按用户或可信上下文的明确事实复用；完全未指定配置且未指定层级时同样传 []。一个配置一个元素，不合并多个配置。续接未明确修改配置时可省略/null/[]，均表示无修改；明确修改传最终完整集合；明确清空传 clearDefinitions=true。仅作宿主槽位候选，不在创建时隐式落库", required = false) String[] defCodes,
+            @ToolParam(description = "NEW EXPORT 必传条件对象，无筛选传 {}；IMPORT 不使用 conditions。续接未明确修改条件时整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有明确清空全部条件才传 {}；非清空修改传最终完整条件，只对明确点名的 defCode 整体替换其条件，未点名配置保留。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡", required = false) CreateTaskFieldQueryCondition conditions,
             @ToolParam(description = "仅续接时明确清空全部配置才传 true；默认 false。false/省略且 defCodes 缺失/null/[] 表示不修改；true 时 defCodes 必须缺失/null/[]，非空冲突。NEW 不得传 true", required = false) Boolean clearDefinitions,
             @ToolParam(description = "续接当前导出任务时才传当前任务号；不传=新建。只有当前上下文绑定的同类型未完成 EXPORT 任务可续接；标题不作为续接身份", required = false) Long continuationOfTaskId,
             @ToolParam(description = "是否打开向导；省略或 true 表示打开，用户明确限定创建后停止时传 false", required = false) Boolean openWizard,
@@ -622,15 +622,15 @@ public class AiTools {
      * create_task 的导出创建条件；只暴露执行器支持的 fields 契约。
      */
     public record CreateTaskFieldQueryCondition(
-            @JsonProperty("fields") @ToolParam(description = "字段级过滤条件（多条之间 AND）。公共计税单元标准写法：{fieldCode=taxCalcCommunityCode,operator=IN,value=[编码/完整英文名/完整中文别名]}；也接受 EQ+单个字符串并归一为 IN。多配置专属 entry 必须带 defCode，公共 entry 可省略表示共享", required = false) List<FieldCondition> fields) {
+            @JsonProperty("fields") @ToolParam(description = "仅承载业务数据筛选，不承载定义层级。", required = false) List<FieldCondition> fields) {
     }
 
     /**
      * 单字段条件。
      */
     public record FieldCondition(
-            @JsonProperty("defCode") @ToolParam(description = "仅 create_task 多配置条件使用：目标配置编码，必须属于 defCodes；专属条件必传，公共 taxCalcCommunityCode 可省略表示共享；其他工具忽略此字段", required = false) String defCode,
-            @JsonProperty("fieldCode") @ToolParam(description = "字段编码；仅 create_task 接受精确字段标签。先按用户语义选字段再规范化值，有效性、类型、状态不得放入编码或名称字段；字段未知时查已披露元数据或用既有澄清。未提供或 null 时宿主按公共计税单元解析；其他工具不接受标签或 null") String fieldCode,
+            @JsonProperty("defCode") @ToolParam(description = "仅表示条件所属配置定义编码，不从层级名或裸数据编码猜测。", required = false) String defCode,
+            @JsonProperty("fieldCode") @ToolParam(description = "公共计税单元沿用 taxCalcCommunityCode 与缺省解析；COUNTRY/TAX_UNIT/GLOBAL 不是字段编码。") String fieldCode,
             @JsonProperty("operator") @ToolParam(description = "操作符（闭集，见 ConditionOperators）：" + ConditionOperators.JOINED_NAMES) String operator,
             @JsonProperty("value") @ToolParam(description = "条件值（文本/数字）；EMPTY/NOT_EMPTY 不传，IN 传字符串数组", required = false) Object value) {
     }

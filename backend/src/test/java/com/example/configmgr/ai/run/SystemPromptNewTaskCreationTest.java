@@ -13,24 +13,30 @@ class SystemPromptNewTaskCreationTest {
     void creationPromptKeepsActionPriorityWithoutReadOnlyPrerequisites() {
         String prompt = ResilientChatService.SYSTEM_PROMPT;
 
-        assertThat(prompt).contains("用户明确要求创建任务时直接调用 create_task")
-                .contains("已知配置名和条件直接复用")
-                .contains("不得以任何只读工具作为创建前置")
-                .contains("list_config_defs")
-                .contains("get_config_def")
-                .contains("用户提及的配置传编码或名称，未提及时 defCodes=[]")
-                .contains("字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析")
-                .doesNotContain("即使需要确认配置编码也先创建任务，由宿主继续选择/补充");
+        assertThat(prompt).contains("行动与输出：已知信息直接行动，沿单一必要路径推进")
+                .contains("无信息增益不调用工具")
+                .contains("配置引用不能唯一匹配时不猜测，传 defCodes=[] 交现有选择卡")
+                .contains("只输出必要工具调用和简短结果，不写冗长分析")
+                .contains("任务边界：创建、续接、导出、筛选和下载是操作请求")
+                .contains("只有用户或现有可信上下文已经明确某值是配置定义编码时，才把它作为准确编码直接复用")
+                .contains("不得仅凭数字位数或字符串形态认定")
+                .contains("名称、简称或别名按待校准配置引用使用 list_config_defs")
+                .contains("完全未指定配置且未指定层级时直接创建并传 defCodes=[]，不做目录或 KB 摸底")
+                .contains("NEW EXPORT 必须显式传 conditions，无筛选传 {}。")
+                .contains("IMPORT 不使用 conditions/clearDefinitions；defCodes 仅传已知配置编码或 []，后续沿用现有导入导航与向导规则。")
+                .contains("定义层级通过 list_config_defs 的现有元数据选择，不虚构 levels/level，也不写入 conditions.fields。")
+                .doesNotContain("用户点到明确配置名称或简称时，必须先调用 list_config_defs")
+                .doesNotContain("不得用知识库或 get_config_def 作为创建前置");
     }
 
     @Test
     void creationPromptKeepsZeroKnownInformationSemantics() {
         String prompt = ResilientChatService.SYSTEM_PROMPT;
 
-        assertThat(prompt).contains("已知信息复用")
-                .contains("直接用于对应工具")
-                .contains("禁止重复收集")
-                .contains("只有真实缺失或存在歧义时才做结构化补充");
+        assertThat(prompt).contains("已知信息直接行动")
+                .contains("只有用户或现有可信上下文已经明确某值是配置定义编码时")
+                .contains("完全未指定配置且未指定层级时直接创建并传 defCodes=[]")
+                .contains("不做目录或 KB 摸底");
     }
 
     @Test

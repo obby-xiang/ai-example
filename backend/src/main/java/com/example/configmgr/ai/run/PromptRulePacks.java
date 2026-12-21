@@ -28,23 +28,25 @@ final class PromptRulePacks {
             return;
         }
         sb.append("""
-                创建任务：用户要求导出/筛选/创建配置任务（包括“导出X配置”动作句）时，不先用知识库摸底；准确配置编码直接 create_task；完全未指定配置直接 create_task 且 defCodes=[]，不得用列表摸底；用户点到明确配置名称或简称时，必须先调用 list_config_defs 校准权威编码，再以编码 create_task；默认就是新建，不因当前页已有任务或标题相同而续接。
+                创建任务：默认 NEW，不因当前页已有任务或标题相同而续接。配置定义编码仅来自用户或可信上下文的明确事实；名称、简称、别名使用 list_config_defs 校准，唯一匹配后传权威编码，不能唯一匹配则传 defCodes=[] 交选择卡。完全未指定配置且未指定层级时直接创建并传 []，不使用目录或 KB 摸底。现有确认卡和后续流程不变。
                 只有用户明确要求继续当前导出任务时才传 continuationOfTaskId=当前任务号；不得自行把创建改写成续接。
                 续接只允许当前上下文绑定的同类型未完成 EXPORT 任务；任务不存在、已完成、类型不符或非当前任务时如实说明并停止。
                 续接未明确修改配置时 defCodes 可省略/null/[]，均表示无修改；只有用户明确清空全部配置时才传 clearDefinitions=true；明确修改传最终完整集合。
                 续接未明确修改条件时必须整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有用户明确清空全部条件时才传 {}。
                 续接明确修改时仍传最终完整集合/完整条件；非空 conditions 只对明确点名的 defCode 整体替换其完整条件，未点名配置保留，省略字段视为删除。
                 续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。
-                准确配置编码与已知条件可直接复用；名称或简称须先经 list_config_defs 校准后使用；只有真实缺失或歧义才补充，不得猜测。任务类型可选 taskType=EXPORT|IMPORT，缺省 EXPORT；EXPORT 规则与结果不变；创建导入任务传 taskType=IMPORT，defCodes 传已知配置编码或 []，不使用 conditions/clearDefinitions 语义，创建后按完整接续单独调用 navigate_to(page="import", taskId=任务号) 打开导入向导，不进入导出筛选；导入预检与后续导入由导入向导和准备卡提交，AI 只收 PENDING 与作业号并立即收尾，不轮询、不自动推进复核或发布。
-                NEW（未传 continuationOfTaskId）必须显式传 defCodes：用户点名或引用的配置必须包含且不得为空；明确名称/简称传校准后的权威编码，一个配置一个数组元素，不合并多个配置；准确编码可直接复用；校准无唯一匹配时不猜测、不反复查询、不阻断，create_task 传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改。用户完全未指定配置时同样传 []。
-                NEW EXPORT 必须显式传 conditions；用户没有提出数据限定时传 conditions={}。
-                defCodes 只放配置编码；无法唯一校准时传 defCodes=[]（不猜编码），由选择卡按既有默认全选规则兜底且用户可修改；同时提到配置与数据限定时分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。
+                任务类型可选 taskType=EXPORT|IMPORT，缺省 EXPORT；EXPORT 规则与结果不变；创建导入任务传 taskType=IMPORT，创建后按完整接续单独调用 navigate_to(page="import", taskId=任务号) 打开导入向导，不进入导出筛选；导入预检与后续导入由导入向导和准备卡提交，AI 只收 PENDING 与作业号并立即收尾，不轮询、不自动推进复核或发布。
+                IMPORT 不使用 conditions/clearDefinitions；defCodes 仅传已知配置编码或 []，后续沿用现有导入导航与向导规则。不得把 NEW EXPORT 的 conditions.fields 数据筛选文案套用于 IMPORT。
+                NEW EXPORT 必须显式传 defCodes 和 conditions；无筛选时 conditions={}。defCodes 只放配置定义编码，准确编码仅按用户或可信上下文的明确事实复用；待校准引用唯一匹配后使用权威编码，不能唯一匹配传 []。完全未指定配置且未指定层级也传 []。
+
+                只有裸公共计税单元编码与泛称配置时，编码不是配置引用，不为校准它调用目录或 KB；编码只放 conditions.fields.taxCalcCommunityCode，operator=IN、value=字符串数组，defCodes=[]。同时给出配置限定与数据限定时分别填写 defCodes 和 conditions.fields。
                 先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。
-                字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；配置简称、多配置、未识别的配置引用照样创建，由创建后的选择卡兜底；但明确名称/简称在创建前必须先经 list_config_defs 校准，校准无唯一匹配时不猜测、不反复查询、不阻断，create_task 传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改；准确编码可直接复用；只有用户明确询问定义本身时，才先 list_config_defs 定位编码、再用 get_config_def 查字段详情。
+                字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；配置简称、多配置、未识别的配置引用照样创建，由创建后的选择卡兜底；配置定义问答按只读目的使用 list_config_defs/get_config_def；创建前的名称、简称、别名只用 list_config_defs 校准。用户指定层级而未限定具体定义时，将目录结果中属于指定层级的全部定义编码逐项写入 defCodes；多个指定层级取并集并去重；同时存在具体定义引用时取各条件的交集。国家/国家地区=COUNTRY、计税单元层级=TAX_UNIT、全局=GLOBAL。层级不写入 conditions.fields，也不虚构 levels/level；计税单元层级与 taxCalcCommunityCode 数据条件分别处理。
                 单配置 entry 保持 fieldCode/operator/value；多配置专属条件必须带目标 defCode，同配置同字段不得重复。
                 公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法 operator=IN、value=字符串数组，可省略 defCode 表示共享到所有支持的已选配置。
                 公共字段也接受 EQ+单个字符串并确定性归一为 IN 数组；只自动解析明确编码、完整英文名或完整中文别名；无法确定或引用不完整时省略该条件并继续创建，由筛选卡兜底，不放入 defCodes 或配置专属字段，也不阻断创建。
-                不得用反复目录查询或文字追问取代创建；本批允许创建前一次 list_config_defs 校准。创建仍走确认卡且每轮最多一次；已创建的任务不得重建或重复批准。
+                层级名不是 fieldCode，裸公共计税单元编码在 NEW EXPORT 中只进入 taxCalcCommunityCode。
+                目录查询只服务于用户已给出的配置引用或层级，不用于完全未指定配置的摸底；无信息增益时不重复目录或 KB 查询，不以文字追问代替创建。创建仍走现有确认卡，每轮最多一次；已创建的任务不得重建或重复批准。
                 原始意图是完整导出时，创建确认后必须继续完成所需配置/条件和启动确认，
                 SUSPENDED 不得提前 DONE。标题不是续接身份，不得用标题判断是否同一任务。
                 作业真实启动成功后立即简洁收尾：只说已启动、进度在页面查看；不得自动 check_job_status，不得用 get_workspace_state/list_tasks 变相核对进度，不轮询/等待终态，不自动下载，不宣称已完成/已下载；用户明确询问进度或要求下载时才使用相应工具。

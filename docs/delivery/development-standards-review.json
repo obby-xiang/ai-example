@@ -1379,6 +1379,92 @@
           "reason": "逐文件逐 hunk 复核 6 个定稿文件与交付摘要，确认未改 locale JSON/其它文件；三新用例逐用例 RED→GREEN（日志 01-06），逐文件回归 07-12 通过项与基线对照 13/14 一致；后端单方法 GREEN、整类基线同 5 failures+1 error（19/20）；typecheck、定向 eslint、build（15/16/17）与 compile/checkstyle/pmd（18）通过；IDEA MCP 未实际改写 worktree 文件且主仓误改已恢复（主仓哈希 68f7c69b...）；check-d6-sync --standards 与真实 pre-commit 通过；NOT_RUN 见交付报告，未将全量/真实服务写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ec7f7163ef51f2c07610ffb07e2f8c14166d57987def631b7ed4eaba4743dddf",
+      "status": "reviewed",
+      "reason": "按 PROMPT-ONLY-PROPOSAL.md Revision 2、K31-FINAL.md、K31-IMPLEMENTATION-FINAL.md（I-1/I-2）与 K31-REREVIEW-IMPLEMENTATION.md（APPROVED）提交 5 个生产文件、9 个测试文件、本 v4 记录与简短交付摘要；已集成 origin/main 7183b403 并保留导出筛选英文兜底与 EXPORT 续接英文冠词修复，未改该提交文件。逐文件逐 hunk 核对：5 个生产 Java 文件仅修改模型可见字符串字面量与文本块（系统提示、规则包、KB 提示段、@Tool 描述、嵌套及顶层 @ToolParam 描述），无方法签名、record 组件、字段类型、required、schema 结构、工具注册、调度、解析器、选择卡或业务逻辑变化；9 个测试文件仅更新契约断言、反射签名与真实 hash 基线。实测：顶层参数全文精确断言真实 RED（日志 28）→ GREEN（日志 29/30），ToolDefinitionConvergenceTest 按真实渲染 schema hash 更新后 GREEN（日志 31/32），既有直接契约测试日志 13-24 与最终 compile/checkstyle（0 violations）/pmd 日志 36/37/38 均通过；IDEA Reformat 仅对 5 个生产文件按 worktree 绝对路径调用并返回 ok（无待格式化差异），调用前后 worktree 与主仓同名文件 SHA-256 一致且主仓工作区干净；check-d6-sync --standards 记录校验与真实 pre-commit 未绕过。",
+      "reviewedAt": "2026-12-21T17:45:27+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（提交执行者；K3.1 Pro 独立复审 K31-REREVIEW-IMPLEMENTATION.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "系统主提示与能力规则包改写为行动原则、任务边界、NEW EXPORT/IMPORT 条件边界、定义层级集合与 KB 数据边界定稿文案，并统一目录/层级查询与创建防重复规则。",
+          "reason": "依据 PROMPT-ONLY-PROPOSAL.md Revision 2 与 K31-FINAL.md 消除提示词冲突并统一模型可见契约。",
+          "impact": "仅影响模型可见提示词文本；工具参数解析、确认卡/HITL、调度、解析器与业务逻辑不变。"
+        },
+        {
+          "change": "KB 提示段与 kb_search/kb_read_doc/kb_lookup_term 工具描述更新路由与数据来源边界，保留任务排除行、规则 3-7 原文与全部 KB @ToolParam 描述。",
+          "reason": "按方案 4.3/4.5 精简 KB 路由并保留既有非路由契约与参数使用说明。",
+          "impact": "仅影响模型可见 KB 规则与工具描述；KB 启用判断、返回结构、翻页与未命中行为不变。"
+        },
+        {
+          "change": "list_config_defs/get_config_def/create_task 描述及 5 个 @ToolParam 描述（fields、defCode、fieldCode、顶层 defCodes、顶层 conditions）更新为定稿文案，顶层 defCodes 补全别名/空数组/层级集合规则，顶层 conditions 明确 NEW EXPORT 与 IMPORT 不使用 conditions。",
+          "reason": "按方案 4.4 与 K31-IMPLEMENTATION-FINAL.md I-1/I-2 闭合工具描述及顶层参数冲突描述。",
+          "impact": "仅影响模型可见工具/参数描述；JSON schema 的字段名、类型、required 结构与创建/续接/确认流程不变（描述文本变化导致真实 schema hash 更新）。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbPromptSection.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅将 RULES 第 1/2 条替换为定稿两行；任务排除行、规则 3-7、render() 启用判断与不可用文案未改；compile、checkstyle:check（0 violations）与 pmd:check 通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅替换 3 个 @Tool 路由描述并移除旧排除句；保留行为/翻页/未命中说明与全部 @ToolParam；方法体、scope/risk/channel/resultConverter 未改；compile、checkstyle:check 与 pmd:check 通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅更新规则包模型可见文本块（A-E 定稿、IMPORT 边界、NEW EXPORT 契约、目录/层级、补充与防重复句），保留续接/确认/收尾规则；无 Java 逻辑变化；compile、checkstyle:check 与 pmd:check 通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 SYSTEM_PROMPT 仅替换配置/任务规则段为四段定稿并保留确认契约句及确认/收尾/进度规则；无逻辑、签名或装配变化；PromptOnlyAlignmentContractTest 与相关契约测试通过；compile、checkstyle:check 与 pmd:check 通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅改 3 个 @Tool 描述及 5 个 @ToolParam 描述；record 组件/类型/required、createTask 方法签名、逻辑与注解未改；PromptOnlyAlignmentContractTest 精确断言与 ToolDefinitionConvergenceTest 真实 hash 通过；compile、checkstyle:check 与 pmd:check 通过。"
+        },
+        {
+          "path": "docs/delivery/prompt-only-alignment-delivery-2026-12-21.md",
+          "status": "checked",
+          "reason": "新增简短交付摘要，说明范围、仅模型可见文案变化、测试与门禁边界及 NOT_RUN；不含本机绝对路径、用户名或密钥。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级任何依赖，不修改公共工具库、lodash、Tailwind 或后端通用组件；仅调整既有 Java 字符串字面量文案。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 5 个生产 Java 文件仅变更模型可见字符串文本，无方法签名、集合、空值、Boolean、JSON 序列化或 API 结构变化；compile、checkstyle:check（0 violations）与 pmd:check（PMD 7.29.0）BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志、异常类型/出口、重试或限流代码，仅替换提示词与工具描述文字。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改前端 ToC、选择卡、确认卡、i18n 资源或页面交互逻辑，仅调整模型可见提示词与工具描述文字。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API 字段、SSE 帧、Redis 键/TTL、锁、任务状态机或并发路径，仅修改静态提示词与描述文本。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 解码、JSON/SSE 帧解析、代理对/字素截断或分页游标，仅修改静态中文/英文提示词文本。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 复核 5 个生产文件、9 个测试文件与交付摘要；真实 RED→GREEN 日志 28/29/30、hash 更新日志 31/32、既有契约测试日志 13-24 与最终 compile/checkstyle/pmd 日志 36/37/38 均核对；IDEA Reformat 仅对 5 个生产文件以 worktree 绝对路径调用返回 ok，worktree 与主仓文件 SHA-256 前后一致且主仓干净；check-d6-sync --standards 记录校验与真实 pre-commit 未绕过。"
+        }
+      }
     }
   ]
 }
