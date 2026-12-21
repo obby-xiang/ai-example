@@ -1688,6 +1688,57 @@
           "reason": "逐文件逐 hunk 复核 4 个代码/测试文件与交付摘要；施工阶段日志确认 PromptOnlyAlignmentContractTest 4/0、CreateTaskReferenceResolverTest 新增单点通过（整类 1 个基线既有反射 Error 如实保留边界）、HtaxReferenceResolutionTest 12/0、ToolDefinitionConvergenceTest 1/0；compile/checkstyle/pmd BUILD SUCCESS；IDEA Reformat 仅对 worktree 的 AiTools.java 返回 ok 且前后 SHA-256 未变；check-d6-sync --standards 与真实 pre-commit 结果及提交后干净 archive 逐类回归记录见仓外交付报告，未将全量写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:9f6ce95904eccc37685f48728db2af1fbeffaadcb67ffd7a718ff7b1240df113",
+      "status": "reviewed",
+      "reason": "按用户明确要求取消单点测试限制，仅修改 AGENTS.md 第一段测试执行规则：原“测试按项目标准命令执行，可按方法、类、包或全量批量运行，不再要求逐方法单独调用”改为“测试按项目标准命令和改动范围选择相关方法、类或包执行，允许批量运行，不再要求逐方法或逐类单独调用；不得把全量测试作为默认或无差别验证手段，确有必要时方可执行”。逐 hunk 核对 AGENTS.md 仅此一行变化，语义为用户要求的按改动范围批量跑相关测试、取消逐方法/逐类单点限制且不无脑全量；本次仅提交 AGENTS.md 与该 v4 记录，未夹带代码、测试或配置修改；文档变更无需运行测试。",
+      "reviewedAt": "2026-12-21T21:02:40+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash（文档提交执行者；用户明确指示修改 AGENTS.md 测试范围规则）",
+      "specChanges": [
+        {
+          "change": "AGENTS.md 第一段测试执行规则由“测试按项目标准命令执行，可按方法、类、包或全量批量运行，不再要求逐方法单独调用”调整为“测试按项目标准命令和改动范围选择相关方法、类或包执行，允许批量运行，不再要求逐方法或逐类单独调用；不得把全量测试作为默认或无差别验证手段，确有必要时方可执行。”",
+          "reason": "用户明确要求取消单点测试限制，按改动范围批量运行相关测试，且不无脑执行全量测试。",
+          "impact": "仅调整开发与测试流程文档约定；不改变产品代码、运行时行为、API、数据库或测试实现。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对 AGENTS.md 仅第一段测试执行规则一行变化，删除逐方法/逐类单点调用要求和按全量批量运行表述，明确按改动范围批量执行且不得默认或无差别全量；文档变更无需测试，未修改其它文档内容。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "AGENTS.md 仅调整测试执行范围文档约定，未新增或升级依赖，未修改后端公共工具库或前端 lodash/Tailwind 复用。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "AGENTS.md 文档变更未修改任何 Java 类、方法、集合/空值处理和 API 代码。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "AGENTS.md 文档变更未涉及日志、异常类型、错误响应或重试逻辑代码。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "AGENTS.md 文档变更未修改前端 ToC 文案、卡片交互、i18n 或页面行为。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "AGENTS.md 文档变更未修改 API/SSE 协议、Redis 键/TTL、并发锁或任务状态机。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "AGENTS.md 文档变更未修改 UTF-8 解码、流式解析或字素截断代码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 AGENTS.md 唯一修改与用户测试范围要求一致；文档变更无需运行测试；check-d6-sync --standards 与真实 pre-commit 校验该 v4 记录，提交后按门禁要求推送 main。"
+        }
+      }
     }
   ]
 }
