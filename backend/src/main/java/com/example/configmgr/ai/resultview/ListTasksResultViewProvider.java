@@ -2,7 +2,6 @@ package com.example.configmgr.ai.resultview;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tools.AiTools;
-import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -21,11 +20,13 @@ import java.util.Optional;
  * {@code list_tasks} 的 {@code kind=table} 视图（首个后端工具结果视图）。
  *
  * <h2>两条通道，两个真值来源</h2>
- * <b>实时帧</b>（{@code SpToolCallingManager#resultViewOf}）走 {@link #build(String, String, String)}：
- * 行值来自服务层重新取数，而不是解析工具结果文本 —— 工具结果是给人/模型看的一行行文本，
+ * <b>实时帧</b>（{@code SpToolCallingManager#resultViewOf}）走
+ * {@link #build(String, String, String, Object)}：行值来自本次 {@code list_tasks} 工具调用产生的
+ * 同一份 {@link TaskService.TaskListSnapshot}（由 {@code AiTools#listTasks(ToolContext)} 写入执行链
+ * 持有的单次调用结果数据持有器），而不是解析工具结果文本，也不再自行查库。工具结果是给人/模型看的一行行文本，
  * 把它反解回结构化行等于把设计稿 §1.2 缺口 A 的"借文本当协议"原样搬进新契约，文案一改即静默失配。
- * 这里改为<b>同一数据源</b>（{@link TaskService#findAll()}，与 {@code AiTools#listTasks()} 同一次查询同一排序）
- * 取结构化行：视图与文本同源不同投影，与 {@code ResultView} 的"两通道同源"取向一致。
+ * 视图与文本同源于同一份限量投影快照（同排序、标量投影、上限与权威总数），与 {@code ResultView} 的
+ * "两通道同源"取向一致。
  *
  * <p><b>历史归档</b>（{@code AiController#historyResultView}）走
  * {@link #build(String, String, String, boolean)} 的 {@code historical=true} 分支：那时"当时的
@@ -36,12 +37,12 @@ import java.util.Optional;
  *
  * <h2>与工具自身上限的关系</h2>
  * 工具回填模型的口径是“按任务记录更新时间倒序的前 {@link AiTools#LIST_TASKS_MAX_ROWS} 条 + 共 N 条”
- * （{@code AiTools}）。视图按同一口径裁行，因此卡面看到的行数 = 模型看到的行数，不会出现"卡面比模型多出几行"的
+ * （{@code AiTools}）。视图按同一快照裁行，因此卡面看到的行数 = 模型看到的行数，不会出现"卡面比模型多出几行"的
  * 两套事实；超出部分体现在 {@code meta.truncated{shownRows,totalRows}} 上（归档侧取当时的"共 N 条"）。
  *
  * <h2>失败姿态</h2>
- * 取数异常 ⇒ 返回 {@code null}（本次不出视图）。视图是展示增强，<b>绝不</b>因为构造失败而让
- * 工具结果帧发不出去或让工具判失败（{@code status:error} 只用于"视图构造失败但工具成功"的显式降级，
+ * 快照缺失或视图构造异常 ⇒ 返回 {@code null}（本次不出视图），绝不回退查库。视图是展示增强，<b>绝不</b>
+ * 因为构造失败而让工具结果帧发不出去或让工具判失败（{@code status:error} 只用于"视图构造失败但工具成功"的显式降级，
  * 而这里连降级都省了 —— 旧卡面本来就是完整的）。
  */
 @Slf4j
@@ -63,13 +64,10 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
 
     private static final int MIN_VIEW_BUDGET = 4 * 1024;
 
-    private final TaskService taskService;
-
     private final AiProperties properties;
 
     @Autowired
-    public ListTasksResultViewProvider(TaskService taskService, AiProperties properties) {
-        this.taskService = taskService;
+    public ListTasksResultViewProvider(AiProperties properties) {
         this.properties = ObjectUtils.getIfNull(properties, AiProperties::new);
     }
 
@@ -80,20 +78,25 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
 
     @Override
     public ResultView build(String toolCallId, String toolName, String resultText) {
-        if (!canSupport(toolName)) {
+        return build(toolCallId, toolName, resultText, (Object) null);
+    }
+
+    @Override
+    public ResultView build(String toolCallId, String toolName, String resultText, Object resultData) {
+        if (!canSupport(toolName) || !(resultData instanceof TaskService.TaskListSnapshot snapshot)) {
             return null;
         }
         try {
-            List<Task> tasks = this.taskService.findAll();
             List<Map<String, Object>> rows = new ArrayList<>();
-            for (Task task : tasks) {
+            for (TaskService.TaskListRow row : snapshot.rows()) {
                 if (rows.size() >= AiTools.LIST_TASKS_MAX_ROWS) {
                     break;
                 }
-                rows.add(row(task));
+                rows.add(row(row));
             }
             return ResultViews.table("rv-" + toolCallId, "i18n:resultview.listTasks.title", columns(), rows,
-                    "i18n:resultview.listTasks.fallback", "list_tasks", viewBudget(), tasks.size(), EMPTY_TEXT);
+                    "i18n:resultview.listTasks.fallback", "list_tasks", viewBudget(),
+                    Math.toIntExact(snapshot.total()), EMPTY_TEXT);
         } catch (RuntimeException ex) {
             log.warn("list_tasks view build failed (no resultView this time; card falls back to legacy shape) toolCallId={}",
                     toolCallId, ex);
@@ -102,13 +105,12 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
     }
 
     /**
-     * 带通道标记的构造：实时帧仍走服务层结构化数据（{@link #build(String, String, String)}），
-     * 历史归档改走<b>持久化结果原文</b>。
+     * 带通道标记的构造：实时帧使用执行链传入的本次调用快照，历史归档改走<b>持久化结果原文</b>。
      *
      * <p><b>为什么归档不能查库</b>（BZ-33）：{@code /history} 每次刷新都为每条历史 {@code list_tasks}
-     * 重跑一次 {@code taskService.findAll()} —— 任务被改名/推进/删除后，归档卡面显示的是<b>今天</b>
-     * 的任务行，与同轮 assistant 文本、与当时的"共 N 条"告知全都对不上；顺带每次刷新还要全量载入
-     * 一遍任务表。归档时"当时的结构化数据源"已经不存在，唯一忠实的事实是那次调用的结果原文。
+     * 重查实时任务表 —— 任务被改名/推进/删除后，归档卡面显示的是<b>今天</b>
+     * 的任务行，与同轮 assistant 文本、与当时的"共 N 条"告知全都对不上。归档时"当时的结构化数据源"
+     * 已经不存在，唯一忠实的事实是那次调用的结果原文。
      */
     @Override
     public ResultView build(String toolCallId, String toolName, String resultText, boolean historical) {
@@ -239,13 +241,13 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
                 ResultViewColumn.of("status", ResultViewColumnType.STRING, "i18n:resultview.listTasks.col.status", 2));
     }
 
-    private static Map<String, Object> row(Task task) {
+    private static Map<String, Object> row(TaskService.TaskListRow task) {
         Map<String, Object> row = new LinkedHashMap<>();
-        row.put("id", task.getId());
-        row.put("type", task.getType() == null ? null : task.getType().name());
-        row.put("title", task.getTitle());
-        row.put("step", task.getCurrentStep());
-        row.put("status", task.getStatus() == null ? null : task.getStatus().name());
+        row.put("id", task.id());
+        row.put("type", task.type() == null ? null : task.type().name());
+        row.put("title", task.title());
+        row.put("step", task.currentStep());
+        row.put("status", task.status() == null ? null : task.status().name());
         return row;
     }
 }

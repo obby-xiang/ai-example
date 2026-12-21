@@ -11,6 +11,8 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -35,7 +37,8 @@ class AiToolsListTasksTruncationTest {
 
     @Test
     void truncatesToMaxRowsAndAppendsTotalCountNotice() {
-        when(taskService.findAll()).thenReturn(tasks(SPEC_MAX_ROWS + 1));
+        when(taskService.listRecentTasks(AiTools.LIST_TASKS_MAX_ROWS))
+                .thenReturn(snapshot(SPEC_MAX_ROWS + 1, SPEC_MAX_ROWS));
 
         String text = aiTools.listTasks();
         List<String> lines = List.of(text.split("\n", -1));
@@ -47,11 +50,14 @@ class AiToolsListTasksTruncationTest {
         assertThat(lines.stream().filter(line -> line.startsWith("- #")).count()).isEqualTo(SPEC_MAX_ROWS);
         // 第 21 条只允许出现在告知里的数字中，不得作为任务行出现
         assertThat(text).doesNotContain("任务 21");
+        verify(taskService, never()).findAll();
+        verify(taskService).listRecentTasks(AiTools.LIST_TASKS_MAX_ROWS);
     }
 
     @Test
     void doesNotAppendNoticeWhenRowCountEqualsMaxRows() {
-        when(taskService.findAll()).thenReturn(tasks(SPEC_MAX_ROWS));
+        when(taskService.listRecentTasks(AiTools.LIST_TASKS_MAX_ROWS))
+                .thenReturn(snapshot(SPEC_MAX_ROWS, SPEC_MAX_ROWS));
 
         String text = aiTools.listTasks();
 
@@ -59,19 +65,16 @@ class AiToolsListTasksTruncationTest {
         assertThat(text).doesNotContain("仅显示前");
         assertThat(text).contains("共 20 条").contains("本次返回 20 条");
         assertThat(text).contains("任务 20");
+        verify(taskService, never()).findAll();
     }
 
-    private static List<Task> tasks(int count) {
-        List<Task> tasks = new ArrayList<>();
-        for (int i = 1; i <= count; i++) {
-            Task task = new Task();
-            task.setId((long) i);
-            task.setType(i % 2 == 0 ? Task.TaskType.IMPORT : Task.TaskType.EXPORT);
-            task.setTitle("任务 " + i);
-            task.setCurrentStep("STEP-" + i);
-            task.setStatus(Task.TaskStatus.ACTIVE);
-            tasks.add(task);
+    private static TaskService.TaskListSnapshot snapshot(int total, int shown) {
+        List<TaskService.TaskListRow> rows = new ArrayList<>();
+        for (int i = 1; i <= shown; i++) {
+            rows.add(new TaskService.TaskListRow((long) i,
+                    i % 2 == 0 ? Task.TaskType.IMPORT : Task.TaskType.EXPORT,
+                    "任务 " + i, "STEP-" + i, Task.TaskStatus.ACTIVE));
         }
-        return tasks;
+        return new TaskService.TaskListSnapshot(total, rows);
     }
 }

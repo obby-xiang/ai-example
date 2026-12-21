@@ -787,6 +787,97 @@
           "reason": "已逐 hunk 核对当前暂存内容并生成有效 v4 指纹；实际 compile 通过。按用户要求未执行独立审查、测试或真实多实例复测，均为 NOT_RUN，后续根治与测试另补。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c6b31390ee50d7b657c29d7ef75309e8d3e48fcdaa5b96373ebb984769d4ea25",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 审查 Task B 9 个纳管非测试文件（8 个后端生产 Java + 1 个交付文档）：list_tasks 限量标量投影 TaskRepository.findRecentRows/TaskService.listRecentTasks 经 ToolContext 单次调用 AtomicReference 持有器把同一 TaskListSnapshot 传给 ListTasksResultViewProvider.build(..., Object resultData)，实时视图不再查库，工具文本与历史 fromPersistedText 不变；getWorkspaceState 改用 JobRepository.findLatestRefs 六列 LIMIT 1 与 TaskFileRepository.findDefCodesByTaskIdAndFileType 仅投影 EXPORT 的 defCode；TaskService.findById 移除显式 taskItemRepository 二次查询并依赖 EAGER @OrderBy，findByIdRaw Javadoc 对齐 EAGER 行为；listConfigDefs 在 AiTools 内以四列标量 JPQL 避免 EAGER fields，输出排序与统计不变。IDEA Reformat Code 通过 IDE MCP 覆盖 8 个后端生产文件（返回 ok，格式化前后 worktree diff 无变化，格式化差异逐 hunk 复核为 0）；实际编译与静态检查命令 mvn -o -s maven-settings.xml test-compile checkstyle:check pmd:check 执行成功（0 Checkstyle violations、PMD 通过，见 workspace/logs/51-compile-checkstyle-pmd.log）。独立 DeepSeek 复审 DEEPSEEK-REREVIEW-1 APPROVED（I-1/M-1 ADDRESSED），独立 K3.1 Pro 终审 K31-FINAL APPROVED；M-2/M-3 经终审裁定不阻碍验收。测试证据：I-1 RED logs/30-i1-shared-red.log、M-1 RED logs/31-m1-red.log；ListTasksResultViewProviderTest 8/0、ListTasksHistoryProjectionTest 8/0、SpToolCallingManagerJobExecutionScopeTest 4/0、TaskServiceTargetedReadTest 7/0、TaskReadReductionIntegrationTest 7/0、AiToolsWorkspaceFactsTest 7/0、AiToolsListConfigDefsMetadataTest 2/0 等既有日志。基线既有失败 ToolDefinitionConvergenceTest（仅 create_task/navigate_to）与 AiControllerHistoryPayloadTest（transcript 投影缺 resultView）静态同源证明非本改动引入；全量测试与真实服务/模型/Redis/SSE E2E NOT_RUN，提交后干净归档回归结果另行记录。",
+      "reviewedAt": "2026-12-21T12:42:00+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash（提交与回归执行者；独立 DeepSeek 复审 DEEPSEEK-REREVIEW-1 APPROVED；独立 K3.1 Pro 终审 K31-FINAL APPROVED，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "Task B 生产差异：SpToolCallingManager 在单次工具调用 ToolContext 注入结果数据持有器并把 resultData 传入 resultViewOf/provider.build；AiTools.listTasks(ToolContext) 发布同一 TaskListSnapshot；ListTasksResultViewProvider 实时分支只消费该快照并移除 TaskService 查询；TaskRepository/TaskService 新增按 updatedAt DESC,id DESC 的限量标量投影与只读事务权威 count；JobRepository/TaskFileRepository 新增最近作业六列 LIMIT 1 与 EXPORT defCode 标量投影；TaskService.findById 移除显式 taskItemRepository 二次 items 查询；AiTools.listConfigDefs 改用四列标量 JPQL。",
+          "reason": "按已批准 PLAN Task B 与 K31-FINAL 终审要求，消除 AI 任务列表/工作区/配置目录重复与全表读取，并保证 list_tasks 工具与实时结果视图复用同一快照、listRecentTasks 行与 count 同一只读事务且空行保留权威总数。",
+          "impact": "工具文本、空态、截断告知、结果视图字段/截断元数据、历史归档文本解析、任务步骤/状态/选择集与配置目录输出保持契约不变；每次成功 list_tasks 只执行一次限量行查询与一次 count，实时视图零查库；无新增跨请求缓存、Redis 键/TTL/协议或终帧变化。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "仅 resultView 传递链 hunk：jobExecutionScope 在 provider.canSupport 命中时复制 ToolCallingChatOptions 并放入本次调用 AtomicReference<Object> toolResultData 持有器，同时保留确认工具 CREATED_JOB_ID 持有器与原有复制语义；claimAndExecute 把 jobScope.resultDataValue() 传入 emitClaimedResult；emitClaimedResult/resultViewOf 将 resultData 透传 provider.build(..., resultData)。未改挂起、认领、台账、结算、取消、超时或终帧逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java",
+          "status": "checked",
+          "reason": "实时 build(String,String,String,Object) 只接受 TaskService.TaskListSnapshot，按 LIST_TASKS_MAX_ROWS 与快照 total 构造既有表格并保留异常 WARN/返回 null；3 参 build 回落无快照空结果；移除 TaskService 字段与构造器依赖，实时分支零查库；historical=true 仍走未改动的 fromPersistedText 原文反解，空态/截断三件套保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ToolResultViewProvider.java",
+          "status": "checked",
+          "reason": "新增单次调用 ToolContext 结果持有器键 TOOL_CONTEXT_RESULT_DATA_KEY 与 default build(toolCallId,toolName,resultText,Object resultData) 重载；默认实现原样回落三参 build，未声明结果数据的投影器行为不变，原有历史 boolean 重载未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "listTasks(ToolContext) 单次调用 listRecentTasks(20) 后将同一快照写入持有器并经 renderTaskList 生成原格式文本，保留无参 listTasks() 直接调用重载；appendLatestJob 改读 findLatestJob 六列投影并保留原输出/findByIdRaw 语义；appendExportFiles 改读 findExportDefCodes 并保留空白过滤、50 条截断与省略文案；listConfigDefs 以四列标量 JPQL 投影 code/name/level/description 按 sortOrder,code 排序并保留完整目录/层级分布/空态；EntityManager 经新构造器注入，旧构造器未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/repo/JobRepository.java",
+          "status": "checked",
+          "reason": "新增 JobRepository.findLatestRefs(taskId, Pageable) 标量投影六列（id/jobType/status/progress/total/errorCount）按 createdAt DESC,id DESC，由调用方 PageRequest.of(0,1) 施加 LIMIT；新增 LatestJobRef 接口投影；既有 findByTaskIdOrderByCreatedAtDescIdDesc 等全部查询未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskFileRepository.java",
+          "status": "checked",
+          "reason": "新增 findDefCodesByTaskIdAndFileType(taskId,fileType) 仅投影 defCode 并过滤 taskId/fileType 且 ORDER BY id ASC；保留既有全部查询方法，未改实体或表结构。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "新增 findRecentRows(Pageable) 标量投影 id/type/title/currentStep/status 按 updatedAt DESC,id DESC 并由 Pageable 限量；新增 RecentTaskRow 接口投影；既有 findAllOrdered、search、searchPendingReview 与行锁查询未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "listRecentTasks 增加 @Transactional(readOnly=true)，maxRows<=0 或行查询为空时仍执行 taskRepository.count() 并在 TaskListSnapshot 不可变复制行；findById 仅保留 taskRepository.findById 并移除显式 taskItemRepository.findByTaskIdOrderBySortOrder；findByIdRaw 实现未变、Javadoc 说明 EAGER items 仍水合；新增 findLatestJob(PageRequest 0,1) 与 findExportDefCodes(EXPORT) 委托标量投影；其余服务方法未改。"
+        },
+        {
+          "path": "docs/delivery/ai-read-reduction-task-b-delivery-2026-12-21.md",
+          "status": "checked",
+          "reason": "新增 Task B 交付摘要文档，仅记录 8 生产/17 测试文件范围、功能变化摘要、DeepSeek 与 K31-FINAL 审查结论、RED/GREEN 与编译/静态检查证据、基线失败与 NOT_RUN 边界；无生产逻辑或协议描述冲突。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级任何依赖；沿用 Spring Data JPA 派生/JPQL 投影、Spring AI ToolContext、Apache Commons 工具方法与既有 TaskService/TaskRepository 结构，无手写替代或新库引入。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "TaskListRow/TaskListSnapshot 使用 record 且 Snapshot 对 rows 做 List.copyOf 不可变复制；接口投影只承载单值字段；findLatestJob 返回 Optional<LatestJobRef> 非容器值；新增/修改方法均低于 50 行与复杂度限制；集合返回非 null，异常/空态沿用既有 ResourceNotFoundException。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ListTasksResultViewProvider 快照构造异常仍由 catch(RuntimeException) 记录 WARN 并保留 Throwable 与 toolCallId，不吞异常；SpToolCallingManager 既有 warn 日志与参数化未改；未新增未记录 catch、日志拼接或敏感字段输出。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "list_tasks 行文本/完整列表头/超限告知/空态，get_workspace_state 最近作业与导出文件文案，list_config_defs 目录行与层级统计均逐字保持不变；无前端、i18n、确认卡或交互改动。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "结果数据持有器仅随单次工具调用 JobExecutionScope/ToolContext 存活，非 Redis、非跨请求缓存，跨实例恢复与 pending/台账协议未改；listRecentTasks 以只读事务固定行查询与 count 同一快照；未改 SSE 帧、取消/确认门、租约或模型调用资源边界。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批修改仅涉及 JPA 标量投影、事务注解、内存快照传递与结果视图映射，不改 UTF-8 解码、代理对/字素簇截断、JSON/SSE 帧解析或分页游标逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "对当前暂存区 8 生产文件与 1 交付文档逐文件逐 hunk 复核；I-1/M-1 先 RED（logs/30、31）后 GREEN（provider 8/0、targeted 7/0、job scope 4/0、integration 7/0、history 8/0 等）；实际运行 mvn -o -s maven-settings.xml test-compile checkstyle:check pmd:check 成功且 0 Checkstyle violations；IDEA Reformat Code 经 IDE MCP 覆盖 8 后端生产文件返回 ok 且 diff 无变化；基线失败与全量/真实服务 NOT_RUN 已如实记录，未伪造通过。"
+        }
+      }
     }
   ]
 }

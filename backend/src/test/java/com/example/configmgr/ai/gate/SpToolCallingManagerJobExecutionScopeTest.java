@@ -1,6 +1,8 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.resultview.ResultView;
+import com.example.configmgr.ai.resultview.ToolResultViewProvider;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
@@ -48,6 +50,58 @@ class SpToolCallingManagerJobExecutionScopeTest {
         ArgumentCaptor<Map<String, Object>> context = ArgumentCaptor.forClass(Map.class);
         verify(copy).setToolContext(context.capture());
         assertThat(context.getValue().get(PendingToolCall.CREATED_JOB_ID)).isInstanceOf(AtomicReference.class);
+    }
+
+    @Test
+    void listTasksScopeInjectsResultDataHolderWhenProviderSupports() {
+        ToolCallingChatOptions options = mock(ToolCallingChatOptions.class);
+        ToolCallingChatOptions copy = mock(ToolCallingChatOptions.class);
+        when(options.getToolContext()).thenReturn(Map.of("runId", "run-1"));
+        when(options.copy()).thenReturn(copy);
+        Prompt prompt = new Prompt(List.of(), options);
+        PendingToolCall pending = new PendingToolCall();
+        pending.setName(AiToolNames.LIST_TASKS);
+        pending.setToolCallId("tc-1");
+        ToolResultViewProvider provider = mock(ToolResultViewProvider.class);
+        when(provider.canSupport(AiToolNames.LIST_TASKS)).thenReturn(true);
+        SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(mock(RunStore.class),
+                mock(RunRegistry.class), mock(ConfirmGate.class), mock(ToolRegistry.class),
+                mock(MessageJsonCodec.class), mock(ToolActivityBeacon.class), mock(CancellationRegistry.class),
+                mock(ToolResultLimiter.class), List.of());
+        manager.setResultViewProviders(List.of(provider));
+
+        assertThatCode(() -> ReflectionTestUtils.invokeMethod(manager, "jobExecutionScope", prompt, pending))
+                .doesNotThrowAnyException();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> context = ArgumentCaptor.forClass(Map.class);
+        verify(copy).setToolContext(context.capture());
+        assertThat(context.getValue().get(ToolResultViewProvider.TOOL_CONTEXT_RESULT_DATA_KEY))
+                .isInstanceOf(AtomicReference.class);
+        assertThat(context.getValue()).doesNotContainKey(PendingToolCall.CREATED_JOB_ID);
+    }
+
+    @Test
+    void resultViewOfPassesToolResultDataToProvider() {
+        ToolResultViewProvider provider = mock(ToolResultViewProvider.class);
+        ResultView view = mock(ResultView.class);
+        Object resultData = new Object();
+        when(provider.canSupport(AiToolNames.LIST_TASKS)).thenReturn(true);
+        when(provider.build("tc-1", AiToolNames.LIST_TASKS, "text", resultData)).thenReturn(view);
+        SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(mock(RunStore.class),
+                mock(RunRegistry.class), mock(ConfirmGate.class), mock(ToolRegistry.class),
+                mock(MessageJsonCodec.class), mock(ToolActivityBeacon.class), mock(CancellationRegistry.class),
+                mock(ToolResultLimiter.class), List.of());
+        manager.setResultViewProviders(List.of(provider));
+        PendingToolCall pending = new PendingToolCall();
+        pending.setName(AiToolNames.LIST_TASKS);
+        pending.setToolCallId("tc-1");
+
+        ResultView built = ReflectionTestUtils.invokeMethod(manager, "resultViewOf",
+                pending, "text", true, resultData);
+
+        assertThat(built).isSameAs(view);
+        verify(provider).build("tc-1", AiToolNames.LIST_TASKS, "text", resultData);
     }
 
     @Test

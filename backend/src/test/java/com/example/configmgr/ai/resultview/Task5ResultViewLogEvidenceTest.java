@@ -5,7 +5,6 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
@@ -14,18 +13,15 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 
 class Task5ResultViewLogEvidenceTest {
-
-	private final TaskService taskService = mock(TaskService.class);
 
 	@Test
 	void unparseableTaskIdRowStillYieldsNoViewAndLogsWarnWithThrowable() {
 		Logger logger = (Logger) LoggerFactory.getLogger(ListTasksResultViewProvider.class);
 		ListAppender<ILoggingEvent> appender = capture(logger);
 		try {
-			ListTasksResultViewProvider provider = new ListTasksResultViewProvider(this.taskService, new AiProperties());
+			ListTasksResultViewProvider provider = new ListTasksResultViewProvider(new AiProperties());
 
 			ResultView view = provider.build("call-bad-id", "list_tasks",
 				"- #not-a-number [EXPORT] 标题 步骤:EXPORT 状态:ACTIVE", true);

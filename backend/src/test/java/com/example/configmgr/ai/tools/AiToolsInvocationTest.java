@@ -138,11 +138,15 @@ class AiToolsInvocationTest {
                 "MERP_HTAX_SS_210", "MERP_HTAX_SS_220", "MERP_HTAX_SS_230", "MERP_HTAX_SS_240",
                 "MERP_HTAX_SS_250", "MERP_HTAX_SS_260", "MERP_HTAX_SS_160", "MERP_HTAX_SS_170");
         String[] lines = all.split("\n");
-        assertThat(lines).hasSize(27);
+        assertThat(lines).hasSize(28);
+        assertThat(lines[0]).startsWith(AiTools.LIST_CONFIG_DEFS_TOTAL_PREFIX + "27 个，本次返回 27 个，完整目录")
+                .contains("GLOBAL=12")
+                .contains("COUNTRY=1")
+                .contains("TAX_UNIT=14");
         for (int index = 0; index < expected.size(); index++) {
-            assertThat(lines[index]).startsWith(AiTools.LIST_CONFIG_DEFS_ROW_PREFIX + expected.get(index));
+            assertThat(lines[index + 1]).startsWith(AiTools.LIST_CONFIG_DEFS_ROW_PREFIX + expected.get(index));
         }
-        assertThat(all).doesNotContain(AiTools.LIST_CONFIG_DEFS_TOTAL_PREFIX);
+        assertThat(all).doesNotContain("仅显示前");
 
         String detail = aiTools.getConfigDef("MERP_HTAX_SS_140");
         assertThat(detail).contains("配置定义: MERP_HTAX_SS_140").contains("taxRuleCode");
@@ -156,7 +160,7 @@ class AiToolsInvocationTest {
         // P0-1：不存在的任务不再吞成字符串 —— 抛带 RESOURCE_NOT_FOUND 的异常，由信封如实呈给模型
         assertThatThrownBy(() -> aiTools.getWorkspaceState(999_999L))
                 .isInstanceOf(ResourceNotFoundException.class)
-                .hasMessageContaining("不存在");
+                .hasMessageContaining("Task not found: 999999");
 
         Task task = taskService.create(Task.TaskType.EXPORT, "S5A-AI-工作区");
         taskService.selectDefs(task.getId(), List.of(SYS_PARAM));

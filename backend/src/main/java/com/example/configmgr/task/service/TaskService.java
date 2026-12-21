@@ -41,6 +41,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -92,6 +93,41 @@ public class TaskService {
     }
 
     /**
+     * 按 {@code updatedAt DESC, id DESC} 限量读取最近任务及权威总数（工具与结果视图共用的同一批量口径）。
+     *
+     * <p>只读事务保证限量行查询与权威 {@code count()} 处于同一数据库快照；即使行查询为空
+     * （或 {@code maxRows <= 0}），权威总数仍由同事务 {@code count()} 给出。
+     */
+    @Transactional(readOnly = true)
+    public TaskListSnapshot listRecentTasks(int maxRows) {
+        List<TaskRepository.RecentTaskRow> rows = maxRows <= 0
+                ? List.of()
+                : taskRepository.findRecentRows(PageRequest.of(0, maxRows));
+        List<TaskListRow> mapped = rows.stream().map(TaskService::toTaskListRow).toList();
+        return new TaskListSnapshot(taskRepository.count(), mapped);
+    }
+
+    private static TaskListRow toTaskListRow(TaskRepository.RecentTaskRow row) {
+        return new TaskListRow(row.getId(), row.getType(), row.getTitle(), row.getCurrentStep(), row.getStatus());
+    }
+
+    /**
+     * {@code list_tasks} 单行标量投影（只含工具文本与结果视图使用的字段）。
+     */
+    public record TaskListRow(Long id, Task.TaskType type, String title, String currentStep, Task.TaskStatus status) {
+    }
+
+    /**
+     * 最近任务限量读取结果：{@code rows} 为受限行，{@code total} 为权威总数。
+     */
+    public record TaskListSnapshot(long total, List<TaskListRow> rows) {
+
+        public TaskListSnapshot {
+            rows = List.copyOf(rows);
+        }
+    }
+
+    /**
      * 历史任务检索（任务中心列表）。
      *
      * <p>关键词里的 LIKE 通配符在此转义（Q16②）：调换 {@code \} 在前，避免二次转义；
@@ -124,11 +160,13 @@ public class TaskService {
                 new String[]{"\\", "%", "_"}, new String[]{"\\\\", "\\%", "\\_"});
     }
 
+    /**
+     * 读取任务及其条目；{@code Task.items} 为 EAGER 且 {@code @OrderBy("sortOrder ASC")}，
+     * 实体映射已按排序加载，不再额外查询一次 task_items。
+     */
     public Task findById(Long id) {
-        Task task = taskRepository.findById(id)
+        return taskRepository.findById(id)
                 .orElseThrow(() -> ResourceNotFoundException.of("Task", id));
-        task.setItems(taskItemRepository.findByTaskIdOrderBySortOrder(id));
-        return task;
     }
 
     /**
@@ -164,8 +202,9 @@ public class TaskService {
     }
 
     /**
-     * 仅供状态判定的裸取（不水合 items）—— 守卫只读 status/type，
-     * 不该为一次布尔判定拉整份任务条目集合。
+     * 状态判定等路径的裸取：直接委托 {@link TaskRepository#findById}，不额外查询 task_items。
+     * 注意 {@code Task.items} 是实体级 EAGER 映射，裸取仍会随实体水合 items 集合，
+     * 并不保证“不加载 items”；调用方需要无 items 的投影时应使用专门的标量投影查询。
      */
     public Optional<Task> findByIdRaw(Long id) {
         return taskRepository.findById(id);
@@ -1116,5 +1155,20 @@ public class TaskService {
 
     public List<TaskFile> getFiles(Long taskId) {
         return taskFileRepository.findByTaskId(taskId);
+    }
+
+    /**
+     * 最近一条作业（任意类型）的标量投影：单条 LIMIT 查询，按 createdAt DESC, id DESC。
+     */
+    public Optional<JobRepository.LatestJobRef> findLatestJob(Long taskId) {
+        List<JobRepository.LatestJobRef> rows = jobRepository.findLatestRefs(taskId, PageRequest.of(0, 1));
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.getFirst());
+    }
+
+    /**
+     * 指定任务 EXPORT 文件的 defCode 列表（仅必要列、仅 EXPORT 类型）。
+     */
+    public List<String> findExportDefCodes(Long taskId) {
+        return taskFileRepository.findDefCodesByTaskIdAndFileType(taskId, "EXPORT");
     }
 }

@@ -21,6 +21,32 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     List<Job> findByTaskIdOrderByCreatedAtDescIdDesc(Long taskId);
 
     /**
+     * 任务最近一条作业的标量投影查询（按 createdAt DESC, id DESC，由 {@link Pageable} 施加 LIMIT）。
+     * 只读取工具展示所需的 6 列，避免水合历史全部 Job、EAGER job_items 与 CLOB resultJson。
+     */
+    @Query("SELECT j.id AS id, j.jobType AS jobType, j.status AS status, j.progress AS progress, "
+            + "j.total AS total, j.errorCount AS errorCount FROM Job j WHERE j.taskId = :taskId "
+            + "ORDER BY j.createdAt DESC, j.id DESC")
+    List<LatestJobRef> findLatestRefs(@Param("taskId") Long taskId, Pageable pageable);
+
+    /**
+     * {@link #findLatestRefs} 的标量投影。
+     */
+    interface LatestJobRef {
+        Long getId();
+
+        Job.JobType getJobType();
+
+        Job.JobStatus getStatus();
+
+        int getProgress();
+
+        int getTotal();
+
+        int getErrorCount();
+    }
+
+    /**
      * 最近一次该类作业（同刻创建时按 id 兜底）。
      */
     Optional<Job> findTopByTaskIdAndJobTypeOrderByCreatedAtDescIdDesc(Long taskId, Job.JobType jobType);

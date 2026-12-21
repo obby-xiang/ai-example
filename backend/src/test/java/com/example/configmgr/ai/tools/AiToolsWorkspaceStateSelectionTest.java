@@ -37,6 +37,8 @@ class AiToolsWorkspaceStateSelectionTest {
         task.setItems(List.of(item));
         task.setSettingsJson("{\"selectionInitialized\":true}");
         when(this.taskService.findById(TASK_ID)).thenReturn(task);
+        when(this.taskService.findLatestJob(TASK_ID)).thenReturn(java.util.Optional.empty());
+        when(this.taskService.findExportDefCodes(TASK_ID)).thenReturn(List.of());
 
         String text = this.tools.getWorkspaceState(TASK_ID);
 
@@ -50,6 +52,8 @@ class AiToolsWorkspaceStateSelectionTest {
         task.setItems(List.of(item("CURRENCY"), item("DOC_TYPE")));
         task.setSettingsJson("{}");
         when(this.taskService.findById(TASK_ID)).thenReturn(task);
+        when(this.taskService.findLatestJob(TASK_ID)).thenReturn(java.util.Optional.empty());
+        when(this.taskService.findExportDefCodes(TASK_ID)).thenReturn(List.of());
 
         String text = this.tools.getWorkspaceState(TASK_ID);
 
@@ -64,6 +68,8 @@ class AiToolsWorkspaceStateSelectionTest {
         task.setItems(List.of());
         task.setSettingsJson("{\"selectionInitialized\":true}");
         when(this.taskService.findById(TASK_ID)).thenReturn(task);
+        when(this.taskService.findLatestJob(TASK_ID)).thenReturn(java.util.Optional.empty());
+        when(this.taskService.findExportDefCodes(TASK_ID)).thenReturn(List.of());
 
         String text = this.tools.getWorkspaceState(TASK_ID);
 
@@ -77,6 +83,8 @@ class AiToolsWorkspaceStateSelectionTest {
         Task task = task();
         task.setItems(List.of());
         when(this.taskService.findById(TASK_ID)).thenReturn(task);
+        when(this.taskService.findLatestJob(TASK_ID)).thenReturn(java.util.Optional.empty());
+        when(this.taskService.findExportDefCodes(TASK_ID)).thenReturn(List.of());
 
         String text = this.tools.getWorkspaceState(TASK_ID);
 

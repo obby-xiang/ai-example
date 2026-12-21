@@ -528,7 +528,7 @@ class AiControllerHistoryPayloadTest {
 
 		AiController controller = controller(this.availability);
 		ReflectionTestUtils.setField(controller, "resultViewProviders",
-				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
+				List.of(new ListTasksResultViewProvider(new AiProperties())));
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		ToolResponseMessage ok = ToolResponseMessage.builder()
@@ -572,7 +572,7 @@ class AiControllerHistoryPayloadTest {
 
 		AiController controller = controller(this.availability);
 		ReflectionTestUtils.setField(controller, "resultViewProviders",
-				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
+				List.of(new ListTasksResultViewProvider(new AiProperties())));
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		String historicalText = "- #7 [IMPORT] 当时的标题 步骤:PRECHECK 状态:ACTIVE\n"
@@ -608,7 +608,7 @@ class AiControllerHistoryPayloadTest {
 
 		AiController controller = controller(this.availability);
 		ReflectionTestUtils.setField(controller, "resultViewProviders",
-				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
+				List.of(new ListTasksResultViewProvider(new AiProperties())));
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		ToolResponseMessage ok = ToolResponseMessage.builder()
@@ -631,7 +631,7 @@ class AiControllerHistoryPayloadTest {
 		when(taskService.findAll()).thenReturn(List.of());
 		AiController controller = controller(this.availability);
 		ReflectionTestUtils.setField(controller, "resultViewProviders",
-				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
+				List.of(new ListTasksResultViewProvider(new AiProperties())));
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		ToolResponseMessage failed = ToolResponseMessage.builder()

@@ -32,6 +32,7 @@ import java.util.TreeMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -108,12 +109,19 @@ class AiToolsToolResultPlainTextTest {
     private static AiTools tools() {
         DefinitionService definitionService = mock(DefinitionService.class);
         ConfigDefinition currency = definition("CURRENCY", "货币字典", "currencyCode", "货币代码");
-        when(definitionService.findAll()).thenReturn(List.of(currency));
         when(definitionService.findByLevel(ConfigDefinition.ConfigLevel.GLOBAL)).thenReturn(List.of(currency));
         when(definitionService.findByCode("CURRENCY")).thenReturn(currency);
 
+        jakarta.persistence.EntityManager entityManager = mock(jakarta.persistence.EntityManager.class);
+        jakarta.persistence.Query query = mock(jakarta.persistence.Query.class);
+        when(entityManager.createQuery(anyString())).thenReturn(query);
+        when(query.getResultList()).thenReturn(java.util.Collections.singletonList(new Object[]{
+                currency.getCode(), currency.getName(), currency.getLevel(), currency.getDescription()}));
+
         TaskService taskService = mock(TaskService.class);
-        when(taskService.findAll()).thenReturn(List.of(task()));
+        when(taskService.listRecentTasks(AiTools.LIST_TASKS_MAX_ROWS))
+                .thenReturn(new TaskService.TaskListSnapshot(1L, List.of(new TaskService.TaskListRow(
+                        1L, Task.TaskType.EXPORT, "导出任务", "SELECT", Task.TaskStatus.ACTIVE))));
         when(taskService.findById(1L)).thenReturn(task());
         when(taskService.createIdempotent(any(), any(), any()))
                 .thenReturn(new TaskService.CreateOutcome(task(), false));
@@ -122,7 +130,8 @@ class AiToolsToolResultPlainTextTest {
         when(jobService.findById(9L)).thenReturn(job());
         when(jobService.createAndStart(any(), any())).thenReturn(job());
 
-        return new AiTools(definitionService, taskService, jobService);
+        return new AiTools(definitionService, taskService, jobService, null,
+                new com.example.configmgr.ai.slot.DefinitionSlotCatalog(definitionService), entityManager);
     }
 
     @Test
