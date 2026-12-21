@@ -1,4 +1,5 @@
 import {find, isEmpty, isArray, isString, trim, uniq} from 'lodash'
+import {i18n} from '@/locales'
 import type {
     ExportFilterItemInput,
     ExportFilterSchema,
@@ -23,17 +24,15 @@ export interface ExportFilterFormLabels {
     commonTitle: string
 }
 
-export const EXPORT_FILTER_COMMON_TAX_UNIT_FIELD: ExportFilterField = {
-    key: 'taxCalcCommunityCode',
-    label: '计税单元',
-    control: 'MULTI_SELECT',
-    required: false
-}
-
 export function exportFilterCommonTaxUnitField(schema: readonly ExportFilterSchema[]): ExportFilterField {
     return schema.flatMap((entry) => entry.fields)
         .find((field) => field.key === 'taxCalcCommunityCode')
-        ?? EXPORT_FILTER_COMMON_TAX_UNIT_FIELD
+        ?? {
+            key: 'taxCalcCommunityCode',
+            label: i18n.global.t('ai.values.level.TAX_UNIT'),
+            control: 'MULTI_SELECT',
+            required: false
+        }
 }
 
 export function createExportFilterFormPlan(

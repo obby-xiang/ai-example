@@ -2,6 +2,9 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
@@ -80,6 +83,23 @@ class ToolPreflightServiceTest {
 		assertThat(continuationCheck(this.service.inspect("create_task", args,
 				AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, null, Map.of()))).pass())
 				.as("同一任务 ⇒ 通过绑定检查").isTrue();
+	}
+
+	@Test
+	void continuationTypeMismatchUsesAnBeforeExportInEnglish() {
+		Task current = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		stubTask(current);
+		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
+		String arguments = "{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"conditions\":{}}";
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.EN)) {
+			ToolPreflightService.PreflightReport report = this.service.inspect("create_task", arguments, context);
+
+			assertThat(continuationCheck(report).pass()).isFalse();
+			assertThat(continuationCheck(report).detail())
+					.isEqualTo("Task #5 is not an EXPORT task; nothing was continued");
+		}
 	}
 
 	private static ToolPreflightService.PreflightReport.Check continuationCheck(

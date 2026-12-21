@@ -159,7 +159,7 @@ import {useI18n} from 'vue-i18n'
 import {isEmpty, isArray, isString, join, size, trim, uniq} from 'lodash'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import {exportFilterApi} from '@/api/export-filter'
-import {EXPORT_FILTER_COMMON_TAX_UNIT_FIELD} from '@/utils/export-filter-form'
+import {exportFilterCommonTaxUnitField} from '@/utils/export-filter-form'
 import {logCaughtError} from '@/utils/log-caught-error'
 import type {
   ExportFilterField,
@@ -191,8 +191,7 @@ interface OptionState {
 
 const optionStates = reactive<Record<string, OptionState>>({})
 const fieldErrors = reactive<Record<string, string>>({})
-const commonTaxUnitField = computed(() => props.schema.flatMap((entry) => entry.fields)
-    .find((field) => isTaxUnitField(field)) ?? EXPORT_FILTER_COMMON_TAX_UNIT_FIELD)
+const commonTaxUnitField = computed(() => exportFilterCommonTaxUnitField(props.schema))
 const taxUnitDefCodes = computed(() => new Set(props.schema
     .filter((entry) => entry.level === 'TAX_UNIT')
     .map((entry) => entry.defCode)))

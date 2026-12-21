@@ -11,6 +11,7 @@ import {
 } from '@/utils/export-filter-form'
 import type { ExportFilterSchema } from '@/types/export-filter'
 import type { FormSpec } from '@/types/form-schema'
+import { applyLocale } from '@/locales'
 
 const efApi = vi.hoisted(() => ({ taxUnits: vi.fn(), options: vi.fn() }))
 vi.mock('@/api/export-filter', () => ({ exportFilterApi: efApi }))
@@ -282,6 +283,25 @@ describe('export filter FormRenderer adapter', () => {
     })
     expect(plan.commonTargets).toEqual([])
     expect(exportFilterItems(plan, { common_tax_unit: ['TU0001'] })).toEqual([])
+  })
+
+  it('空 schema 兜底在 en-US 下复用既有 Tax unit 文案', () => {
+    applyLocale('en-US')
+    try {
+      const plan = createExportFilterFormPlan([], [], labels)
+
+      expect(plan.form.fields).toHaveLength(1)
+      expect(plan.form.fields[0]).toMatchObject({
+        key: 'common_tax_unit',
+        label: 'Tax unit',
+        type: 'multi_select',
+        sectionKey: '__common__',
+        sectionTitle: '公共筛选',
+        optionsFrom: {sourceId: 'tax-units'}
+      })
+    } finally {
+      applyLocale('zh-CN')
+    }
   })
 
   it('展示值从 TAX_UNIT 现有公共值恢复，提交写入全部 TAX_UNIT', () => {

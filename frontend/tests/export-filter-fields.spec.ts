@@ -4,6 +4,7 @@ import ExportFilterFields from '@/components/export/ExportFilterFields.vue'
 import type { ExportFilterItemInput, ExportFilterOption, ExportFilterSchema, TaxUnitOption } from '@/types/export-filter'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import { ElSelect } from 'element-plus'
+import { applyLocale } from '@/locales'
 
 const optionApi = vi.hoisted(() => ({ list: vi.fn(), taxUnits: vi.fn() }))
 vi.mock('@/api/export-filter', () => ({ exportFilterApi: { options: optionApi.list, taxUnits: optionApi.taxUnits } }))
@@ -490,6 +491,22 @@ describe('ExportFilterFields', () => {
     expect(mixedWrapper.find('[data-testid="filter-group-__common__"]').exists()).toBe(true)
     expect(optionApi.taxUnits).toHaveBeenCalledTimes(1)
     mixedWrapper.unmount()
+  })
+
+  it('空 schema 的公共字段标签随 en-US 使用既有 Tax unit 文案', async () => {
+    applyLocale('en-US')
+    const wrapper = mount(ExportFilterFields, {
+      props: {schema: [], modelValue: []}
+    })
+    try {
+      await flushPromises()
+
+      expect(wrapper.get('label[for="export-filter-__common__-taxCalcCommunityCode"]').text())
+        .toBe('Tax unit')
+    } finally {
+      wrapper.unmount()
+      applyLocale('zh-CN')
+    }
   })
 
   it('updateCommonTaxUnits 只写所有 TAX_UNIT 并剔除 GLOBAL/COUNTRY 公共字段，其他条件保留', async () => {

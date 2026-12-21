@@ -1308,6 +1308,77 @@
           "reason": "逐文件核对 6 份新文档与仓外源稿：raw-ag-ui/raw-copilot/raw-other 与源 cmp 一致；raw-vercel 与 summary 仅经确认的脱敏/相对链接差异，官方 URL 保留；敏感路径与密钥扫描 clean；按用户指示执行文档/规范检查而不跑测试编译，check-docs 当前有 5 项既有命名纪律基线 FAIL（本批新增文档 0 命中），check-d6-sync --standards 与真实 pre-commit 通过；NOT_RUN：测试/编译/服务/真实模型。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:8226300ceb19da1f81a02769cff666d3ae4acf459c706e427d48c0d22f13b3b9",
+      "status": "reviewed",
+      "reason": "按 K31-COPY.md 定稿与 K31-FINAL.md（K3.1 Pro 终审 APPROVED）提交 6 个定稿文件、本交付摘要与 v4 记录；逐文件逐 hunk 核对：生产改动仅 export-filter-form.ts 的 i18n 兜底取词、ExportFilterFields.vue 复用同一兜底函数、ToolPreflightService.java 的 EXPORT 英文冠词分支，两份 locale JSON 与 schema 服务未改；测试改动仅新增 import 与三个定稿用例，未改其他断言。实测：三个新用例逐用例 RED→GREEN；逐文件回归 form 15/15、fields 18/18、launch-dialog 38/38、tax-unit-multi-select 8/8；export-filter-ai-panel 与 export-filter-draft-mirror 的既有失败与 fbea2d19 基线同名同数；后端单方法 GREEN，整类 68 run 与基线 67 run 同为 5 failures+1 error；typecheck、定向 eslint、build 成功；compile/checkstyle:check（0 violations）/pmd:check BUILD SUCCESS。IDEA Reformat 尝试命中主仓同名文件并改一处既有参数缩进，已立即用内置 Edit 恢复（主仓文件 SHA-256 回到 68f7c69b...，主仓工作区干净）；worktree ToolPreflightService.java 哈希与 diff 调用前后无变化（未实际被 IDEA 改写），前端未使用 IDEA 格式化。",
+      "reviewedAt": "2026-12-21T17:23:00+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash（提交执行者；K3.1 Pro 独立终审 K31-FINAL.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "导出筛选公共计税单元兜底标签由固定中文“计税单元”改为读取既有 i18n key ai.values.level.TAX_UNIT（zh-CN 计税单元 / en-US Tax unit）。",
+          "reason": "K31-COPY.md 定稿修复空 schema/缺失公共字段时英文界面仍显示中文的文案缺陷。",
+          "impact": "仅影响 schema 未提供 taxCalcCommunityCode 字段时的兜底 label；schema 标签优先、字段 key/control/required/optionsFrom/公共条件写回与分组交互不变。"
+        },
+        {
+          "change": "EXPORT 续接类型不符的英文提示由 “Task #<id> is not a EXPORT task; nothing was continued” 改为 “Task #<id> is not an EXPORT task; nothing was continued”。",
+          "reason": "K31-COPY.md 定稿修正 EXPORT 前的英文冠词。",
+          "impact": "仅影响 continuationEligibilityFailure 的英文 EXPORT 分支；IMPORT 仍使用 a，中文分支、续接校验与失败关闭语义不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 continuationEligibilityFailure 仅将英文类型不符分支改为按 requestedType == Task.TaskType.EXPORT 选择 an/a；中文分支、其他续接失败文案与逻辑未改；checkstyle 0 violations、PMD BUILD SUCCESS；worktree 文件在 IDEA 调用尝试前后哈希不变。"
+        },
+        {
+          "path": "docs/delivery/export-copy-fixes-delivery-2026-12-21.md",
+          "status": "checked",
+          "reason": "新增简短交付摘要，覆盖范围、两项功能逻辑变化、测试与基线失败边界、类型检查/构建/后端检查及 NOT_RUN；不包含本机绝对路径、密钥或未完成项冒充通过。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterFields.vue",
+          "status": "checked",
+          "reason": "仅替换 export-filter-form 的导入符号并把 commonTaxUnitField computed 改为调用 exportFilterCommonTaxUnitField(props.schema)；保留 isTaxUnitField 与 useI18n，模板与其他逻辑未改；逐文件 fields 18/18、launch-dialog 38/38、tax-unit-multi-select 8/8 通过。"
+        },
+        {
+          "path": "frontend/src/utils/export-filter-form.ts",
+          "status": "checked",
+          "reason": "新增 @/locales 的 i18n 导入；删除固定中文常量，仅 schema 未命中 taxCalcCommunityCode 时返回以 i18n.global.t('ai.values.level.TAX_UNIT') 为 label 的兜底对象；字段 key/control/required 与 schema 标签优先逻辑保持不变；form 15/15 通过、typecheck/build 成功。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；前端复用既有 @/locales i18n 实例与既有 key ai.values.level.TAX_UNIT，没有新增工具库或手写翻译表；后端仅调整既有字符串拼接。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "Backend 仅在 ToolPreflightService.continuationEligibilityFailure 的既有表达式内选择冠词，未新增方法、集合或空值处理；compile、checkstyle:check（0 violations）与 pmd:check 均通过。前端未使用 IDEA 格式化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改 catch、日志、异常类型/出口、重试或限流；ToolPreflightService 仅改变英文连续任务的提示字符串，前端不改错误处理。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "ToC 可见文案限定在公共计税单元兜底标签使用既有 i18n key（zh-CN 计税单元 / en-US Tax unit）与 EXPORT 续接英文冠词；schema 自带标签优先、中文文案、IMPORT 分支、字段控件、分组与表单交互均未改变，未新增交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API 字段、SSE 帧、Redis 键/TTL、锁、作业状态机或并发路径；冠词选择仅作用于现有 continuationEligibilityFailure 的展示字符串。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 字节流解码、JSON/SSE 帧解析、代理对/字素截断或分页游标；仅静态英文短句拼接与既有 i18n 标签取词。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 复核 6 个定稿文件与交付摘要，确认未改 locale JSON/其它文件；三新用例逐用例 RED→GREEN（日志 01-06），逐文件回归 07-12 通过项与基线对照 13/14 一致；后端单方法 GREEN、整类基线同 5 failures+1 error（19/20）；typecheck、定向 eslint、build（15/16/17）与 compile/checkstyle/pmd（18）通过；IDEA MCP 未实际改写 worktree 文件且主仓误改已恢复（主仓哈希 68f7c69b...）；check-d6-sync --standards 与真实 pre-commit 通过；NOT_RUN 见交付报告，未将全量/真实服务写成通过。"
+        }
+      }
     }
   ]
 }

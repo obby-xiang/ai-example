@@ -1497,7 +1497,9 @@ public class ToolPreflightService {
                                                               boolean english) {
         if (task.getType() != requestedType) {
             return ContinuationTarget.failed(english
-                    ? "Task #" + taskId + " is not a " + requestedType + " task; nothing was continued"
+                    ? "Task #" + taskId + " is not "
+                    + (requestedType == Task.TaskType.EXPORT ? "an" : "a")
+                    + " " + requestedType + " task; nothing was continued"
                     : "任务 #" + taskId + " 不是 " + requestedType + " 任务，本次未续接");
         }
         if (task.getStatus() != Task.TaskStatus.ACTIVE) {
