@@ -1551,6 +1551,87 @@
           "reason": "逐文件逐 hunk 核对 10 个改动文件与交付摘要；已集成 origin/main 8bd72287/7183b403 且提示词与导出文件相对 origin/main 无差异；前后端 RED→GREEN 与最终定向日志均核对：ToolPreflightImportCreateTest 16/16、ai-import-flow 4/4、import-prepare-card 27/27、ai-panel-create-task-card 8 passed/2 既有基线卡头失败、typecheck/eslint/build EXIT 0、compile/checkstyle 0 violations/PMD BUILD SUCCESS；IDEA Reformat 主仓误触已恢复且格式化结果应用至 worktree 文件、前端未用 IDEA；check-d6-sync --standards 与真实 pre-commit 执行结果见交付报告；未将全量/真实服务写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:948ff289582c7591741e3c08d3f2dafc4a7277b7b204ce9d8cd2e9fe7a5ed112",
+      "status": "reviewed",
+      "reason": "按 K31-FINAL.md（APPROVED）与 ANALYSIS.md 完成提示词文字与 Java 文本块最终对齐。逐文件逐 hunk 复核 4 个生产文件：KbPromptSection.java 仅将 RULES 补为 1.–8. 连续编号并保留规则原文；ResilientChatService.java 仅调整 systemPromptText 段间分隔符，使 SYSTEM/能力规则/KB/语言/工作区之间恰好两个换行；KbTools.java 与 AiTools.java 仅将长 @Tool/@ToolParam 描述改为 Java 文本块并落实 create_task IMPORT 入口、默认标题三处定稿文字，普通业务字符串与 schema 结构未改。核对测试：02-red 为 7 tests/3 failures，06/07/08/05 逐类 GREEN（PromptOnly 4/0、KbPrompt 3/0、KbDisclosure 9/0、ToolDefinitionConvergence 1/0），04 hash 记录除 create_task 外 12 工具 description/schema 逐字不变，create_task 真实 hash 已同步；09 compile、10 checkstyle（0 violations）、11 pmd BUILD SUCCESS。IDEA Reformat 仅对 4 个生产文件按 worktree 路径调用返回 ok，前后 SHA-256 未变，主仓保持干净。",
+      "reviewedAt": "2026-12-21T19:42:29+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash（提交执行者；K3.1 Pro 独立终审 K31-FINAL.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "KbPromptSection.RULES 由三条未编号规则加 3.–7. 改为连续编号 1.–8.，规则正文与顺序不变。",
+          "reason": "修复 K31-FINAL.md §1 I-1 指出的知识库规则编号断裂。",
+          "impact": "仅改变模型可见 KB 系统提示的编号前缀；render() 分支、不可用提示与禁用行为不变。"
+        },
+        {
+          "change": "create_task 的 @Tool 描述入口补为“用户要求导出、筛选、准备导出配置或创建导入任务（……）时：”，并将 @Tool 与顶层 title 参数两处默认标题改为按任务类型生成。",
+          "reason": "落实 K31-FINAL.md §1 I-2，补齐已有 IMPORT 创建入口并消除对 IMPORT 默认标题的误导。",
+          "impact": "仅改变模型可见工具/参数描述；任务创建、类型解析、标题生成逻辑与参数 schema 字段/类型/required 均不变（create_task description/schema hash 已按真实值更新）。"
+        },
+        {
+          "change": "ResilientChatService.systemPromptText 段间分隔符由叠加尾换行改为恰好两个换行；AiTools/KbTools 长 @Tool/@ToolParam 描述改为 Java 文本块。",
+          "reason": "修复 SYSTEM_PROMPT 与 KB 段拼接多余空行并按本次任务统一长描述文本块表达，同时保持非批准描述逐字不变。",
+          "impact": "仅影响模型可见提示拼接空行与源码表达；工具注册、披露、方法签名、普通业务字符串及 schema 结构不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbPromptSection.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅将 RULES 八条规则补为连续编号 1.–8.，与 K31-FINAL.md §3 定稿一致；规则正文、render() 启用/未就绪/禁用分支均未改；KbPromptAlignmentContractTest 全文断言与 KbDisclosurePromptTest 通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅将 KB_SEARCH、KB_READ_DOC、KB_LOOKUP_TERM 三个 @Tool 描述改为 Java 文本块；行末续行与公共缩进保留原字符串字节，KbPromptAlignmentContractTest 全量精确断言与 ToolDefinitionConvergenceTest 的 KB 工具 hash 不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅调整 systemPromptText 返回表达式的段间分隔符，KB 启用/禁用分支均形成恰好两个换行且无三连换行；未改方法签名、分段顺序、能力规则计算或调度；PromptOnlyAlignmentContractTest 精确拼接断言通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅将 10 个长 @Tool 与 defCodes、conditions、form 三个 @ToolParam 描述改为 Java 文本块，并落实 create_task IMPORT 入口与两处默认标题定稿文字；普通业务字符串、方法签名、record 组件/类型/required 与工具注册未改；PromptOnlyAlignmentContractTest 与 ToolDefinitionConvergenceTest 通过，create_task 真实 hash 已同步。"
+        },
+        {
+          "path": "docs/delivery/prompt-text-final-audit-delivery-2026-12-21.md",
+          "status": "checked",
+          "reason": "新增简短交付摘要，说明范围、仅模型可见文案变化、测试与门禁证据、IDEA Reformat 结果和 NOT_RUN 边界；不含本机绝对路径、用户名或密钥。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖，未修改公共工具库、前端工具链或后端通用组件；本次仅调整 Java 字符串字面量与注解描述文本块。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 4 个生产 Java 文件仅调整模型可见字符串、文本块表达与提示分隔符，无方法签名、集合返回、判空、Boolean、JSON 序列化或 API 结构变化；compile、checkstyle:check（0 violations）与 pmd:check（PMD 7.29.0）BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志模板、异常类型/出口、重试、超时或限流代码；变化仅在模型可见静态提示文字与 @Tool/@ToolParam 描述。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改前端 ToC、选择卡、确认卡、i18n 资源、页面交互或用户可见错误提示；仅模型可见系统提示与工具描述文字变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API 字段、SSE 帧、Redis 键/TTL、锁、任务状态机、确认门或并发路径；仅静态提示词与工具描述文本变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 解码、JSON/SSE 解析、代理对/字素截断或分页游标；文本块保留既有中文标点、空格与转义引号字节。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 复核 4 个生产文件、3 个测试文件与交付摘要；施工阶段真实 RED 7/3（02 日志），逐类 GREEN：PromptOnly 4/0、KbPrompt 3/0、KbDisclosure 9/0、ToolDefinitionConvergence 1/0；04 日志确认除 create_task 外 12 工具 description/schema hash 不变，create_task 真实 hash 已同步；compile/checkstyle（0 violations）/pmd 均 BUILD SUCCESS；IDEA Reformat 按 worktree 路径仅调用 4 个生产文件返回 ok 且前后 SHA-256 未变；check-d6-sync 与真实 pre-commit 结果见交付报告。"
+        }
+      }
     }
   ]
 }

@@ -115,11 +115,13 @@ public class KbTools {
 
     // ---------------------------------------------------------------- kb_search
 
-    @Tool(name = AiToolNames.KB_SEARCH, description = "用于制度、流程、规范、口径、操作步骤、系统使用说明和 FAQ；不用于配置引用校准、任务参数生成或进度核对。"
-            + "每条返回 doc_id/title/section/snippet/updated_at/match（high/medium/low）；不返回检索分数。"
-            + "空结果状态为 no_match（含检索词与近似标题；近似标题只用于换词重查，不是命中，"
-            + "不得在答复中列举或引用）或 low_confidence（仅 1–2 条，全部标 low）；"
-            + "拿到片段后如需条款原文，用 kb_read_doc 读取，不要仅凭片段推测。",
+    @Tool(name = AiToolNames.KB_SEARCH, description = """
+            用于制度、流程、规范、口径、操作步骤、系统使用说明和 FAQ；不用于配置引用校准、任务参数生成或进度核对。\
+            每条返回 doc_id/title/section/snippet/updated_at/match（high/medium/low）；不返回检索分数。\
+            空结果状态为 no_match（含检索词与近似标题；近似标题只用于换词重查，不是命中，\
+            不得在答复中列举或引用）或 low_confidence（仅 1–2 条，全部标 low）；\
+            拿到片段后如需条款原文，用 kb_read_doc 读取，不要仅凭片段推测。\
+            """,
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
@@ -176,12 +178,14 @@ public class KbTools {
 
     // ---------------------------------------------------------------- kb_read_doc
 
-    @Tool(name = AiToolNames.KB_READ_DOC, description = "用于阅读 KB 检索已命中的文档；不作为配置目录或任务状态来源。"
-            + "省略 section 时先回目录 + 前 1200 字；max_chars 默认 4000、上限 8000，是字符预算而非严格正文长度上限"
-            + "（预算不足一个完整字素时返回一个完整字素，单页同时受行数预算约束，实际页可能短于 max_chars，"
-            + "next_offset 才是唯一翻页依据）；"
-            + "返回 truncated/next_offset —— 还有下一页就用 next_offset 继续读，不要跳读或凭片段推测。"
-            + "doc_id/section 不存在时返回候选，不会报错中断。",
+    @Tool(name = AiToolNames.KB_READ_DOC, description = """
+            用于阅读 KB 检索已命中的文档；不作为配置目录或任务状态来源。\
+            省略 section 时先回目录 + 前 1200 字；max_chars 默认 4000、上限 8000，是字符预算而非严格正文长度上限\
+            （预算不足一个完整字素时返回一个完整字素，单页同时受行数预算约束，实际页可能短于 max_chars，\
+            next_offset 才是唯一翻页依据）；\
+            返回 truncated/next_offset —— 还有下一页就用 next_offset 继续读，不要跳读或凭片段推测。\
+            doc_id/section 不存在时返回候选，不会报错中断。\
+            """,
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
@@ -307,9 +311,11 @@ public class KbTools {
 
     // ---------------------------------------------------------------- kb_lookup_term
 
-    @Tool(name = AiToolNames.KB_LOOKUP_TERM, description = "仅用于业务术语的含义、定义或别名解释；不用于配置目录、字段、层级、defCodes、conditions、任务动作或进度。"
-            + "命中返回答案与 source_doc/section/updated_at；未命中返回 found=false 与 next=use kb_search，"
-            + "不做模糊兜底 —— 不要把近似词当成命中，也不要自行补写解释。",
+    @Tool(name = AiToolNames.KB_LOOKUP_TERM, description = """
+            仅用于业务术语的含义、定义或别名解释；不用于配置目录、字段、层级、defCodes、conditions、任务动作或进度。\
+            命中返回答案与 source_doc/section/updated_at；未命中返回 found=false 与 next=use kb_search，\
+            不做模糊兜底 —— 不要把近似词当成命中，也不要自行补写解释。\
+            """,
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)

@@ -6270,8 +6270,9 @@ public class ResilientChatService {
         String languageSection = ReplyLanguage.of(RequestContextUtils.currentLocale()).directive();
         AiContext effective = ObjectUtils.getIfNull(context, AiContext::empty);
         String capabilityRules = capabilityRulesText(effective);
-        return SYSTEM_PROMPT + (capabilityRules.isEmpty() ? "" : "\n\n" + capabilityRules) + "\n\n"
-                + (kbSection.isEmpty() ? "" : kbSection + "\n\n")
+        return SYSTEM_PROMPT
+                + (capabilityRules.isEmpty() ? "\n" : "\n" + capabilityRules + "\n\n")
+                + (kbSection.isEmpty() ? "" : kbSection + "\n")
                 + languageSection + "\n"
                 + this.contextBuilder.buildContextMessage(effective);
     }

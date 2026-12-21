@@ -1,18 +1,39 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.config.AiProviderRegistry;
+import com.example.configmgr.ai.kb.KbPromptSection;
+import com.example.configmgr.ai.kb.KbService;
+import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.session.AiSessionService;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.ai.tool.ContextBuilder;
+import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tools.AiTools;
+import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ScheduledExecutorService;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class PromptOnlyAlignmentContractTest {
 
@@ -114,6 +135,52 @@ class PromptOnlyAlignmentContractTest {
     }
 
     @Test
+    void systemPromptTextKeepsExactlyTwoNewlinesBetweenSections() throws Exception {
+        ToolRegistry toolRegistry = mock(ToolRegistry.class);
+        ToolCallback createTaskCallback = toolCallback(AiToolNames.CREATE_TASK);
+        ToolCallback navigateToCallback = toolCallback(AiToolNames.NAVIGATE_TO);
+        when(toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of(createTaskCallback, navigateToCallback));
+        TaskService taskService = mock(TaskService.class);
+        ContextBuilder contextBuilder = new ContextBuilder(taskService);
+        ResilientChatService service = new ResilientChatService(
+                mock(AiProviderRegistry.class), mock(ChatMemory.class), new MessageJsonCodec(),
+                mock(RunStore.class), mock(RunRegistry.class), toolRegistry, contextBuilder,
+                mock(AiSessionService.class), new AiProperties(), mock(CancellationRegistry.class),
+                mock(ToolActivityBeacon.class), mock(ScheduledExecutorService.class));
+        KbService kbService = mock(KbService.class);
+        when(kbService.isEnabled()).thenReturn(true);
+        when(kbService.catalog()).thenReturn(List.of());
+        KbPromptSection kbSection = new KbPromptSection(kbService);
+        ReflectionTestUtils.setField(service, "kbPromptSection", kbSection);
+
+        String capabilityRules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.NAVIGATE_TO));
+        String languageSection = ReplyLanguage.of(RequestContext.ZH).directive();
+        String workspace = contextBuilder.buildContextMessage(AiContext.empty());
+        String text;
+        String withoutKb;
+        try (RequestContextUtils.SafeCloseable ignored =
+                RequestContextUtils.useContext(new TenantUser(1L, 101L), RequestContext.ZH)) {
+            text = service.systemPromptText(AiContext.empty());
+            KbService disabledKb = mock(KbService.class);
+            when(disabledKb.isEnabled()).thenReturn(false);
+            ReflectionTestUtils.setField(service, "kbPromptSection", new KbPromptSection(disabledKb));
+            withoutKb = service.systemPromptText(AiContext.empty());
+        }
+
+        assertThat(text).isEqualTo(ResilientChatService.SYSTEM_PROMPT
+                + "\n" + capabilityRules + "\n\n"
+                + kbSection.render() + "\n"
+                + languageSection + "\n"
+                + workspace);
+        assertThat(text).doesNotContain("\n\n\n");
+        assertThat(withoutKb).isEqualTo(ResilientChatService.SYSTEM_PROMPT
+                + "\n" + capabilityRules + "\n\n"
+                + languageSection + "\n"
+                + workspace);
+        assertThat(withoutKb).doesNotContain("\n\n\n");
+    }
+
+    @Test
     void toolDescriptionsCarryFinalContractsAndPreserveSchemaShape() throws Exception {
         Tool listConfigDefs = AiTools.class.getMethod("listConfigDefs").getAnnotation(Tool.class);
         Tool getConfigDef = AiTools.class.getMethod("getConfigDef", String.class).getAnnotation(Tool.class);
@@ -125,16 +192,20 @@ class PromptOnlyAlignmentContractTest {
         assertThat(listConfigDefs.description()).isEqualTo(LIST_CONFIG_DEFS_DESCRIPTION);
         assertThat(getConfigDef.description()).isEqualTo(GET_CONFIG_DEF_DESCRIPTION);
         assertThat(createTask.description())
+                .startsWith("用户要求导出、筛选、准备导出配置或创建导入任务（包括“导出X配置”“导出0021X配置”这类动作句）时：")
                 .contains(CREATE_TASK_PARAM_BLOCK_1)
                 .contains(CREATE_TASK_PARAM_BLOCK_2)
                 .contains("默认新建：")
                 .contains("续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。")
-                .contains("标题不追问，缺省按导出任务生成。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。")
+                .contains("标题不追问，缺省按任务类型生成。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。")
+                .doesNotContain("标题不追问，缺省按导出任务生成。")
                 .doesNotContain("准确配置编码直接调用 create_task")
                 .doesNotContain("固定创建 EXPORT 任务；NEW（未传 continuationOfTaskId）必须显式传 defCodes")
                 .doesNotContain("用户点到明确配置名称或简称时，必须先调用 list_config_defs 校准权威编码与名称，再以编码 create_task");
 
         java.lang.reflect.Parameter[] createTaskParameters = createTaskMethod.getParameters();
+        assertThat(toolParam(createTaskParameters[0]))
+                .isEqualTo("任务标题，不传则按任务类型生成默认标题");
         assertThat(toolParam(createTaskParameters[1]))
                 .as("defCodes 顶层参数描述：别名、空数组与层级集合边界")
                 .isEqualTo(CREATE_TASK_DEF_CODES_DESCRIPTION)
@@ -145,6 +216,10 @@ class PromptOnlyAlignmentContractTest {
                 .as("conditions 顶层参数描述：NEW EXPORT 与 IMPORT 边界并保留续接语义")
                 .isEqualTo(CREATE_TASK_CONDITIONS_DESCRIPTION)
                 .doesNotContain("NEW 必传条件对象");
+
+        Method generativeForm = AiTools.class.getMethod("generativeForm", AiTools.FormSpec.class);
+        assertThat(toolParam(generativeForm.getParameters()[0]))
+                .isEqualTo("选择表单对象：purpose 固定 SELECT_DEFINITIONS，fields 恰好一个 defCodes（multi_select、required=true、options 为完整配置目录）");
 
         assertThat(recordComponents(AiTools.CreateTaskFieldQueryCondition.class))
                 .containsExactly("fields");
@@ -175,5 +250,13 @@ class PromptOnlyAlignmentContractTest {
 
     private static String toolParam(java.lang.reflect.Parameter parameter) {
         return parameter.getAnnotation(ToolParam.class).description();
+    }
+
+    private static ToolCallback toolCallback(String name) {
+        ToolDefinition definition = mock(ToolDefinition.class);
+        when(definition.name()).thenReturn(name);
+        ToolCallback callback = mock(ToolCallback.class);
+        when(callback.getToolDefinition()).thenReturn(definition);
+        return callback;
     }
 }
