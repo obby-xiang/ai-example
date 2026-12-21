@@ -156,6 +156,90 @@ class CreateTaskReferenceResolverTest {
     }
 
     @Test
+    void fuzzyTaxUnitMatchToleratesNullCodeNameAndAlias() {
+        List<TaxUnitOption> nullFieldOptions = List.of(
+                taxUnit(null, "名称甲", "别名甲"),
+                taxUnit("CODE_B", null, "别名乙"),
+                taxUnit("CODE_C", "名称丙", null));
+
+        for (TaxUnitOption option : nullFieldOptions) {
+            TaxUnitCatalog taxUnitCatalog = mock(TaxUnitCatalog.class);
+            when(taxUnitCatalog.enabledUnits()).thenReturn(List.of(option));
+            CreateTaskReferenceResolver.Resolution resolution = taxUnitResolver(taxUnitCatalog).resolve("""
+                    {"type":"EXPORT","defCodes":["MERP_HTAX_SS_140"],"conditions":{"fields":[
+                      {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["完全不存在"]}
+                    ]}}
+                    """);
+
+            assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+            assertThat(resolution.failureCode()).isNull();
+            assertThat(read(resolution.canonicalArguments()).path("conditions").path("fields")).isEmpty();
+            assertThat(resolution.discardedConditions()).singleElement()
+                    .satisfies(discarded -> assertThat(discarded.reason()).isEqualTo("NOT_FOUND"));
+        }
+    }
+
+    @Test
+    void fuzzyTaxUnitMatchMatchesRemainingFieldsWhenAnotherFieldIsNull() throws Exception {
+        TaxUnitOption nullCode = taxUnit(null, "名称甲", "别名甲");
+        TaxUnitOption nullName = taxUnit("CODE_B", null, "别名乙");
+        TaxUnitOption nullAlias = taxUnit("CODE_C", "名称丙", null);
+
+        assertThat(fuzzyCandidates(nullCode, "名称")).containsExactly(nullCode);
+        assertThat(fuzzyCandidates(nullCode, "别名")).containsExactly(nullCode);
+        assertThat(fuzzyCandidates(nullName, "code_b")).containsExactly(nullName);
+        assertThat(fuzzyCandidates(nullName, "别名")).containsExactly(nullName);
+        assertThat(fuzzyCandidates(nullAlias, "code_c")).containsExactly(nullAlias);
+        assertThat(fuzzyCandidates(nullAlias, "名称")).containsExactly(nullAlias);
+        assertThat(fuzzyCandidates(nullCode, "完全不存在")).isEmpty();
+        assertThat(fuzzyCandidates(nullName, "完全不存在")).isEmpty();
+        assertThat(fuzzyCandidates(nullAlias, "完全不存在")).isEmpty();
+    }
+
+    @Test
+    void fuzzyTaxUnitMatchKeepsAliasCaseSensitiveAndCodeNameCaseInsensitive() throws Exception {
+        TaxUnitOption first = taxUnit("CN_UNIT_1", "中国单元一", "AliasOne");
+        TaxUnitOption second = taxUnit("CN_UNIT_2", "China Unit Two", "aliasTwo");
+        TaxUnitCatalog taxUnitCatalog = mock(TaxUnitCatalog.class);
+        when(taxUnitCatalog.enabledUnits()).thenReturn(List.of(first, second));
+        CreateTaskReferenceResolver resolver = taxUnitResolver(taxUnitCatalog);
+
+        assertThat(taxUnitList(resolver, "aliasone", "candidates")).isEmpty();
+        assertThat(taxUnitList(resolver, "Alias", "candidates")).containsExactly(first);
+        assertThat(taxUnitList(resolver, "cn_unit_1", "exact")).isEmpty();
+        assertThat(taxUnitList(resolver, "cn_unit_1", "candidates")).containsExactly(first);
+        assertThat(taxUnitList(resolver, "china unit", "candidates")).containsExactly(second);
+        assertThat(taxUnitList(resolver, "UNIT_", "candidates")).containsExactly(first, second);
+        assertThat(taxUnitReason(resolver, "UNIT_")).isEqualTo("AMBIGUOUS");
+    }
+
+    @Test
+    void taxUnitExactFuzzyAmbiguousOrderAndDedupStayUnchanged() throws Exception {
+        TaxUnitCatalog taxUnitCatalog = mock(TaxUnitCatalog.class);
+        when(taxUnitCatalog.enabledUnits()).thenReturn(List.of(
+                taxUnit("CN_UNIT_1", "中国单元一", "别名一"),
+                taxUnit("CN_UNIT_2", "中国单元二", "别名二")));
+        CreateTaskReferenceResolver resolver = taxUnitResolver(taxUnitCatalog);
+
+        CreateTaskReferenceResolver.Resolution exact = resolver.resolve("""
+                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_140"],"conditions":{"fields":[
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["别名一","中国单元二","别名一"]}
+                ]}}
+                """);
+        assertThat(exact.status()).isEqualTo(Status.RESOLVED);
+        assertThat(read(exact.canonicalArguments()).path("conditions").path("fields").get(0).path("value"))
+                .containsExactly(json("CN_UNIT_1"), json("CN_UNIT_2"));
+        assertThat(taxUnitList(resolver, "别名一", "exact")).extracting(TaxUnitOption::taxCalcCommunityCode)
+                .containsExactly("CN_UNIT_1");
+        assertThat(taxUnitList(resolver, "中国", "candidates")).extracting(TaxUnitOption::taxCalcCommunityCode)
+                .containsExactly("CN_UNIT_1", "CN_UNIT_2");
+        assertThat(taxUnitReason(resolver, "中国")).isEqualTo("AMBIGUOUS");
+        assertThat(taxUnitList(resolver, "单元二", "candidates")).extracting(TaxUnitOption::taxCalcCommunityCode)
+                .containsExactly("CN_UNIT_2");
+        assertThat(taxUnitReason(resolver, "单元二")).isEqualTo("NOT_FOUND");
+    }
+
+    @Test
     void missingDefCodesIsTreatedAsEmptyWithoutBlockingCreation() {
         CreateTaskReferenceResolver resolver = resolver(() -> List.of(currency()));
 
@@ -793,6 +877,46 @@ class CreateTaskReferenceResolverTest {
 
     private CreateTaskReferenceResolver resolver(DefinitionCatalog catalog) {
         return new CreateTaskReferenceResolver(catalog);
+    }
+
+    private CreateTaskReferenceResolver taxUnitResolver(TaxUnitCatalog taxUnitCatalog) {
+        return new CreateTaskReferenceResolver(
+                () -> List.of(new SlotDefinition("MERP_HTAX_SS_140", "税则配置",
+                        List.of(new SlotField("taxCalcCommunityCode", "计税单元", false, List.of())))),
+                null, null, taxUnitCatalog);
+    }
+
+    private static TaxUnitOption taxUnit(String code, String name, String alias) {
+        return new TaxUnitOption(code, name, alias, "CN", "Y", "2026-01-01", null);
+    }
+
+    private List<TaxUnitOption> fuzzyCandidates(TaxUnitOption option, String reference) throws Exception {
+        TaxUnitCatalog taxUnitCatalog = mock(TaxUnitCatalog.class);
+        when(taxUnitCatalog.enabledUnits()).thenReturn(List.of(option));
+        return taxUnitList(taxUnitResolver(taxUnitCatalog), reference, "candidates");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<TaxUnitOption> taxUnitList(CreateTaskReferenceResolver resolver, String reference,
+                                                  String accessor) throws Exception {
+        Object match = invokeTaxUnitMatch(resolver, reference);
+        Method method = match.getClass().getDeclaredMethod(accessor);
+        method.setAccessible(true);
+        return (List<TaxUnitOption>) method.invoke(match);
+    }
+
+    private static String taxUnitReason(CreateTaskReferenceResolver resolver, String reference) throws Exception {
+        Object match = invokeTaxUnitMatch(resolver, reference);
+        Method method = match.getClass().getDeclaredMethod("reason");
+        method.setAccessible(true);
+        return String.valueOf(method.invoke(match));
+    }
+
+    private static Object invokeTaxUnitMatch(CreateTaskReferenceResolver resolver, String reference)
+            throws Exception {
+        Method method = CreateTaskReferenceResolver.class.getDeclaredMethod("taxUnitMatch", String.class);
+        method.setAccessible(true);
+        return method.invoke(resolver, reference);
     }
 
     private CreateTaskReferenceResolver verifiedResolver(SlotDefinition definition, DefinitionService definitions,

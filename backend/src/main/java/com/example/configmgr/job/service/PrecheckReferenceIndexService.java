@@ -70,6 +70,11 @@ public class PrecheckReferenceIndexService {
             List<PrecheckReferenceValue> values = new ArrayList<>();
             for (ConfigDataRow row : page) {
                 Map<String, Object> data = parseRow(row.getDataJson());
+                if (data == null) {
+                    log.warn("Stored row JSON is literal null; skipping published index row jobId={} rowId={}",
+                            jobId, row.getId());
+                    continue;
+                }
                 String scalar = scalarValue(data.get(refFieldCode));
                 if (scalar != null) {
                     values.add(indexValue(jobId, taskId, PrecheckReferenceValue.SOURCE_PUBLISHED,
@@ -105,6 +110,11 @@ public class PrecheckReferenceIndexService {
                 throw new IllegalStateException("Staged row id is not assigned before reference indexing");
             }
             Map<String, Object> data = parseRow(row.getDataJson());
+            if (data == null) {
+                log.warn("Stored row JSON is literal null; skipping staged index row jobId={} rowId={}",
+                        jobId, row.getId());
+                continue;
+            }
             for (Map.Entry<String, Object> entry : data.entrySet()) {
                 String scalar = scalarValue(entry.getValue());
                 if (scalar != null) {

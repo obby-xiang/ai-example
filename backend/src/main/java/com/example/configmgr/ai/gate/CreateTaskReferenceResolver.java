@@ -595,9 +595,9 @@ public class CreateTaskReferenceResolver {
         }
         String lower = StringUtils.lowerCase(reference, Locale.ROOT);
         List<TaxUnitOption> candidates = this.taxUnitCatalog.enabledUnits().stream()
-                .filter(unit -> StringUtils.lowerCase(unit.taxCalcCommunityCode(), Locale.ROOT).contains(lower)
-                        || StringUtils.lowerCase(unit.taxCalcCommunityName(), Locale.ROOT).contains(lower)
-                        || unit.taxCalcCommunityNameAlias().contains(reference)).toList();
+                .filter(unit -> Strings.CS.contains(StringUtils.lowerCase(unit.taxCalcCommunityCode(), Locale.ROOT), lower)
+                        || Strings.CS.contains(StringUtils.lowerCase(unit.taxCalcCommunityName(), Locale.ROOT), lower)
+                        || Strings.CS.contains(unit.taxCalcCommunityNameAlias(), reference)).toList();
         Reason reason = candidates.size() > 1 ? Reason.AMBIGUOUS : Reason.NOT_FOUND;
         return new TaxUnitMatch(List.of(), candidates, reason);
     }

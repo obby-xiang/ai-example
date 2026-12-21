@@ -116,6 +116,11 @@ public class ConfigDataService {
                         log.warn("Stored row JSON is invalid; excluding row", e);
                         return false;
                     }
+                    if (data == null) {
+                        log.warn("Stored row JSON is literal null; excluding row defCode={} rowKey={}",
+                                defCode, r.getRowKey());
+                        return false;
+                    }
                     // 求值异常（如未登记的操作符）必须冒泡 → 400，不能被"行级兜底"吞成 0 行
                     return ConditionEvaluator.isMatched(data, cond, fieldTypes);
                 })

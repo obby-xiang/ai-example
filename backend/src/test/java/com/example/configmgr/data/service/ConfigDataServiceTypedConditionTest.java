@@ -46,6 +46,30 @@ class ConfigDataServiceTypedConditionTest {
     }
 
     @Test
+    void literalNullStoredJsonRowIsSkippedWhileObjectRowStillMatches() {
+        ConfigDataRow nullJsonRow = row("10", "2026/10/1", "001");
+        nullJsonRow.setRowKey("null-json");
+        nullJsonRow.setDataJson("null");
+        ConfigDataRow validRow = row("10", "2026/10/1", "002");
+        validRow.setRowKey("valid");
+        ConfigDataRowRepository rows = mock(ConfigDataRowRepository.class);
+        DefinitionService definitions = mock(DefinitionService.class);
+        when(definitions.findByCode("D")).thenReturn(definition());
+        when(rows.findByDefCodeOrderByRowKey("D")).thenReturn(List.of(nullJsonRow, validRow));
+        ConfigDataService service = new ConfigDataService(rows, definitions,
+                mock(ConfigStagingRowRepository.class), mock(ManagedEntityReleaser.class));
+
+        var filtered = service.findPagedFiltered("D", null, cond("code", "EQ", "002"), 0, 10);
+
+        assertThat(filtered.getTotalElements()).isEqualTo(1);
+        assertThat(filtered.getContent()).singleElement()
+                .satisfies(row -> assertThat(row.getRowKey()).isEqualTo("valid"));
+        var unfiltered = service.findPagedFiltered("D", null, null, 0, 10);
+        assertThat(unfiltered.getContent()).singleElement()
+                .satisfies(row -> assertThat(row.getRowKey()).isEqualTo("valid"));
+    }
+
+    @Test
     void invalidDateIsRejectedBeforeAnyRowScan() {
         ConfigDataRowRepository rows = mock(ConfigDataRowRepository.class);
         DefinitionService definitions = mock(DefinitionService.class);

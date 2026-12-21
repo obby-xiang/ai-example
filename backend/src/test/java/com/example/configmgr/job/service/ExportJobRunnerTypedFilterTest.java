@@ -39,6 +39,22 @@ class ExportJobRunnerTypedFilterTest {
         assertThat(matched.getFirst()).containsEntry("amount", "10").containsEntry("bizDate", "2026/10/1");
     }
 
+    @Test
+    void exportFilterSkipsLiteralNullJsonRowAndKeepsMatchingObjectRow() throws Exception {
+        ConfigDefinition definition = definition();
+        QueryCondition condition = new QueryCondition();
+        condition.setFields(List.of(field("amount", "EQ", "10.0")));
+        List<ConfigDataRow> rows = List.of(
+                row("null-json", "null"),
+                row("r1", "{\"amount\":\"10\",\"bizDate\":\"2026/10/1\"}"),
+                row("r2", "{\"amount\":\"20\",\"bizDate\":\"2026/10/2\"}"));
+
+        List<Map<String, Object>> matched = filter(definition, condition, rows);
+
+        assertThat(matched).singleElement()
+                .satisfies(data -> assertThat(data).containsEntry("amount", "10"));
+    }
+
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> filter(ConfigDefinition definition, QueryCondition condition,
                                                     List<ConfigDataRow> rows) throws Exception {

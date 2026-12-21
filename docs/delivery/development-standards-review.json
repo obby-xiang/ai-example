@@ -1739,6 +1739,82 @@
           "reason": "逐 hunk 核对 AGENTS.md 唯一修改与用户测试范围要求一致；文档变更无需运行测试；check-d6-sync --standards 与真实 pre-commit 校验该 v4 记录，提交后按门禁要求推送 main。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:01c59e275c297125d4923e76efbbb30c23cab842b084e2c151ec5c8f092838b0",
+      "status": "reviewed",
+      "reason": "按 K3 独立终审 CONFIG-K31-FINAL.md（APPROVED）提交 A1/A9 修复：CreateTaskReferenceResolver.java 的 taxUnitMatch 三段模糊匹配改为 Strings.CS.contains，code/name 保留 lowerCase(..., Locale.ROOT) 忽略大小写，alias 保持大小写敏感，null 安全返回 false，精确匹配/候选顺序/歧义/去重不变；ConfigDataService.filterRows、ExportJobRunner.filterRows、PrecheckReferenceIndexService.indexPublishedPair/indexStagedRows 在合法 JSON 字面量 null 时逐行 WARN 跳过，其他解析/求值异常边界保持。已集成 origin/main c7ef0fbd，保留 AGENTS 测试规则与 c94eeded 提示词提交及新增测试。逐 hunk 复核仅 8 个代码/测试文件、简短交付摘要与 v4 记录，未夹带 runtime/条件摘要；IDEA Reformat 仅对 worktree 4 个生产文件返回 ok 且前后 SHA-256 一致、主仓未改；集成后 worktree compile、checkstyle（0 violations）、pmd 均 BUILD SUCCESS；提交后干净 archive 批量回归记录见仓外交付报告。",
+      "reviewedAt": "2026-12-21T21:10:08+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash（提交执行者；K3.1 Pro 独立终审 CONFIG-K31-FINAL.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "CreateTaskReferenceResolver.taxUnitMatch 的目录模糊匹配改为 null 安全：code/name 继续忽略大小写包含，alias 保持大小写敏感包含，任一字段为 null 时跳过该字段并继续检查其余字段，不再产生 NPE 或 CREATE_TASK_REFERENCE_RESOLUTION_FAILED。",
+          "reason": "修复已确认的目录字段可空导致的 NPE，并移除 commons-lang3 3.18 已废弃的 StringUtils.containsIgnoreCase 调用。",
+          "impact": "仅影响目录模糊匹配的 null 安全；精确匹配、trim/blank、候选顺序、limit(20)、歧义/未命中判定及精确命中后的编码写回、EQ→IN、去重顺序不变。"
+        },
+        {
+          "change": "ConfigDataService.filterRows、ExportJobRunner.filterRows、PrecheckReferenceIndexService 两处索引对 data_json 合法 JSON 字面量 null 的行记录 WARN 并跳过，不再将 null 行交给 ConditionEvaluator、data.get 或 data.entrySet。",
+          "reason": "修复已确认的 data_json 字面量 null 导致的条件筛选/导出/引用索引 NPE。",
+          "impact": "仅跳过合法 JSON null 的无效行；有效对象行的筛选、导出与索引结果不变，解析异常和求值异常边界保持，合法 0 行仍为成功终态。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 taxUnitMatch 模糊匹配三行改为 Strings.CS.contains：code/name 用 StringUtils.lowerCase(..., Locale.ROOT) 与 lower 比较保持忽略大小写，alias 直接与 reference 比较保持大小写敏感；Strings.CS.contains 对 null 安全，无 containsIgnoreCase 废弃 API，精确匹配/候选顺序/歧义/去重及写回逻辑未改；IDEA Reformat 命中 worktree 且 SHA-256 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/service/ConfigDataService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 filterRows 的 readValue 后新增 data == null 判断，记录含 defCode/rowKey 的 WARN 并 return false；readValue 解析异常 catch 与 ConditionEvaluator 求值异常冒泡边界未改；IDEA Reformat 命中 worktree 且 SHA-256 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 filterRows 的 readValue 后新增 data == null 判断，记录含 jobId/rowId 的 WARN 并 continue；后续有效行过滤与 readValue/ConditionEvaluator 异常边界未改；IDEA Reformat 命中 worktree 且 SHA-256 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/PrecheckReferenceIndexService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 indexPublishedPair 与 indexStagedRows 两处 parseRow 后新增 data == null 判断，分别记录含 jobId/rowId 的 WARN 并 continue；parseRow 解析异常、暂存行 id 校验及有效对象行标量索引逻辑未改；IDEA Reformat 命中 worktree 且 SHA-256 未变。"
+        },
+        {
+          "path": "docs/delivery/null-config-data-fix-delivery-2026-12-21.md",
+          "status": "checked",
+          "reason": "新增简短交付摘要，记录 A1/A9 范围、功能逻辑变化、验证边界与 NOT_RUN；无本机绝对路径、用户名或密钥，未夹带 runtime 或条件摘要变更。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "A1 使用已有 Apache Commons Lang 非废弃 API Strings.CS.contains 与 StringUtils.lowerCase，替代废弃的 StringUtils.containsIgnoreCase；未新增依赖或工具类；A9 复用既有 SLF4J 参数化日志。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 resolver 的 null 处理与大小写语义、三处 data == null 分支和参数化日志；未改集合/Map 返回、包装类型、Boolean 或 JSON 轮廓；方法规模与复杂度未增；集成后 worktree compile、checkstyle:check（0 violations）、pmd:check 均 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增三处 data == null 均为 WARN 且仅记录 defCode/rowKey 或 jobId/rowId 等安全标识，不打印完整 JSON 或敏感信息；未吞并 readValue parseRow 解析异常或 ConditionEvaluator 求值异常，catch 记录 WARN 与 Throwable 的既有边界保持。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "A1/A9 仅修改后端税单元引用解析、配置数据筛选、导出过滤与预检引用索引，未改前端 ToC 文案、卡片交互、i18n 或页面行为。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API/SSE 字段、Redis 键/TTL、租约、并发锁或任务状态机；仅对既有行数据 null 的逐行跳过逻辑做最小修改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "A1 保留 StringUtils.lowerCase(..., Locale.ROOT) 与基线 Locale.ROOT 语义；未改 UTF-8 解码、流式 JSON/SSE 解析、字素截断或分页游标；null 字面量判断位于 Jackson 完整解析之后。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核集成 c7ef0fbd 后的 8 个文件与交付摘要，确认保留 c94eeded 测试和 AGENTS 规则更新；IDEA Reformat 仅 worktree 4 个生产文件返回 ok 且 SHA-256 不变；集成后 worktree compile/checkstyle/pmd 通过；提交后干净 archive 按相关类批量运行 5 个测试类与质量门禁，既有反射 Error 与 H2 种子失败如实记录于仓外交付报告，不以全量或未执行结果冒充通过。"
+        }
+      }
     }
   ]
 }

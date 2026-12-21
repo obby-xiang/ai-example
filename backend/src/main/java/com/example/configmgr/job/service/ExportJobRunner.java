@@ -278,6 +278,11 @@ public class ExportJobRunner {
             item.rowsSeen++;
             Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(r.getDataJson(), new TypeReference<>() {
             });
+            if (data == null) {
+                log.warn("Stored row JSON is literal null; skipping export row jobId={} rowId={}",
+                        job.getId(), r.getId());
+                continue;
+            }
             if (!ConditionEvaluator.isMatched(data, cond, fieldTypes)) {
                 continue;
             }

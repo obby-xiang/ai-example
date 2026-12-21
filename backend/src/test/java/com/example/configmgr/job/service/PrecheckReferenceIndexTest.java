@@ -177,6 +177,59 @@ class PrecheckReferenceIndexTest {
     }
 
     @Test
+    void publishedIndexSkipsLiteralNullJsonRowAndKeepsObjectRows(CapturedOutput output) throws Exception {
+        ConfigDefinition target = globalDef("REF_NULL_JSON_TARGET", keyField("code", "编码"));
+        this.definitionService.save(target);
+        ConfigDataRow valid = this.configDataService.save("REF_NULL_JSON_TARGET", "GLOBAL", null, "VALID",
+                row("code", "VALID"));
+        ConfigDataRow literalNull = new ConfigDataRow();
+        literalNull.setDefCode("REF_NULL_JSON_TARGET");
+        literalNull.setScopeType("GLOBAL");
+        literalNull.setRowKey("NULL_JSON");
+        literalNull.setDataJson("null");
+        this.dataRowRepository.saveAndFlush(literalNull);
+        Task task = this.taskService.create(Task.TaskType.IMPORT, "ref-null-json-published");
+        Job job = saveJob(task.getId(), Job.JobStatus.RUNNING);
+
+        int indexed = this.referenceIndexService.indexPublishedPair(
+                job.getId(), task.getId(), "REF_NULL_JSON_TARGET", "code");
+
+        assertThat(indexed).isEqualTo(1);
+        assertThat(this.legacyLookup.findExisting(false, job.getId(), "REF_NULL_JSON_TARGET", "code",
+                List.of("VALID", "NULL_JSON"))).containsExactly("VALID");
+        assertThat(this.jdbcTemplate.queryForList(
+                "SELECT source_row_id FROM precheck_reference_values WHERE job_id = ? AND source_type = ? "
+                        + "AND field_code = ?",
+                Long.class, job.getId(), "PUBLISHED", "code"))
+                .containsExactly(valid.getId())
+                .doesNotContain(literalNull.getId());
+        assertThat(output.getOut())
+                .contains("Stored row JSON is literal null")
+                .contains("skipping published index row");
+    }
+
+    @Test
+    void stagedIndexSkipsLiteralNullJsonRowAndKeepsObjectRows(CapturedOutput output) throws Exception {
+        ConfigDefinition target = globalDef("REF_NULL_JSON_STAGED_TARGET", keyField("code", "编码"));
+        this.definitionService.save(target);
+        Task task = this.taskService.create(Task.TaskType.IMPORT, "ref-null-json-staged");
+        Job job = saveJob(task.getId(), Job.JobStatus.RUNNING);
+        ConfigStagingRow literalNull = stagingRow(task.getId(), "REF_NULL_JSON_STAGED_TARGET", "S_NULL", "null");
+        ConfigStagingRow valid = stagingRow(task.getId(), "REF_NULL_JSON_STAGED_TARGET", "S_VALID",
+                "{\"code\":\"STAGED_VALID\"}");
+        List<ConfigStagingRow> saved = this.stagingRowRepository.saveAllAndFlush(List.of(literalNull, valid));
+
+        int indexed = this.referenceIndexService.indexStagedRows(job.getId(), task.getId(), saved);
+
+        assertThat(indexed).isEqualTo(1);
+        assertThat(this.legacyLookup.findExisting(true, job.getId(), "REF_NULL_JSON_STAGED_TARGET", "code",
+                List.of("STAGED_VALID"))).containsExactly("STAGED_VALID");
+        assertThat(output.getOut())
+                .contains("Stored row JSON is literal null")
+                .contains("skipping staged index row");
+    }
+
+    @Test
     void publishedIndexPagesByKeysetPastFiveHundredRows() throws Exception {
         ConfigDefinition target = globalDef("REF_KEYSET_TARGET", keyField("code", "编码"));
         this.definitionService.save(target);
