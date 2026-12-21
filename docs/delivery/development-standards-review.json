@@ -1233,6 +1233,81 @@
           "reason": "提交前实际执行 RED（ToolPreflightImportCreateTest 11 运行 2 失败）→ GREEN（11/0），逐类 ToolPreflightDirectorySnapshotTest 5/0、CreateTaskExportFilterDraftTest 17/0、SpToolCallingManagerHostStartCallbackTest 25/0，compile/checkstyle:check（0 violations）/pmd:check 均 BUILD SUCCESS；IDEA Reformat 仅 worktree 生产文件返回 ok 且 diff 无变化；真实 check-d6-sync --standards 与 pre-commit 通过；提交后干净归档逐类回归与 test-compile/checkstyle/pmd 结果见仓外交付报告，全量测试/真实服务/模型 E2E 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:daa57f38a180a0ceb85ada8e0ae22daa9b2964bf6c887e338abaa5bf570a5494",
+      "status": "reviewed",
+      "reason": "按 K31-REVIEW.md（SUMMARY.md APPROVED）与用户指示，仅提交四份官方调研原始调用报告、汇总、目录 README 与 docs/research/README.md 第 106 条补登；逐文件核对 6 份新文档正文、事实与官方 URL 与仓外源稿一致（raw-vercel 仅 6 处本机绝对路径按 DC-08 脱敏为会话工具结果目录说明与自身相对链接；summary 仅相对链接及 INITIAL-ANALYSIS 仓外输入标注；其余三份 raw 与源逐字节一致）。未纳入 PROMPT-ONLY-PROPOSAL 与 INITIAL-ANALYSIS，未改生产/测试/配置；文档变更不跑测试与编译。已执行 check-docs（5 项既有命名纪律基线 FAIL，本批新增文档 0 命中）与 check-d6-sync --standards。",
+      "reviewedAt": "2026-12-21T16:43:00+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash（文档整理提交执行者；SUMMARY.md 由 K3.1 Pro 独立审查 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/research/README.md",
+          "status": "checked",
+          "reason": "顶层索引仅在表尾追加第 106 条目录条目并把头部末次补登更新为 2026-12-21（105 → 106 件）；新增文案严格采用 K3 定稿的“AI 提示词与工具调用官方调研（2026-12-21）：Vercel、AG-UI、GitHub Copilot、OpenAI、Anthropic 原始调用记录与汇总。”按现有表格列拆分，无自创结论，链接指向新目录 README.md。"
+        },
+        {
+          "path": "docs/research/prompt-industry-research-2026-12-21/README.md",
+          "status": "checked",
+          "reason": "新建本批文档包目录索引，列出 6 个入库文件的相对链接、行数/字节数、来源与主题，说明证据口径、脱敏与相对链接处理；不含仓外绝对路径、密钥或 PROMPT-ONLY-PROPOSAL/INITIAL-ANALYSIS 正文。"
+        },
+        {
+          "path": "docs/research/prompt-industry-research-2026-12-21/raw-ag-ui.md",
+          "status": "checked",
+          "reason": "官方 AG-UI 调研原始调用报告；与仓外源稿逐字节一致（cmp 通过），无本机绝对路径/个人用户名/密钥，官方 URL 原样保留，符合 K3 APPROVED 范围。"
+        },
+        {
+          "path": "docs/research/prompt-industry-research-2026-12-21/raw-copilot.md",
+          "status": "checked",
+          "reason": "官方 GitHub Copilot / VS Code 调研原始调用报告；与仓外源稿逐字节一致（cmp 通过），无本机绝对路径/个人用户名/密钥，官方 URL 原样保留，符合 K3 APPROVED 范围。"
+        },
+        {
+          "path": "docs/research/prompt-industry-research-2026-12-21/raw-other.md",
+          "status": "checked",
+          "reason": "OpenAI / Anthropic 官方调研原始调用报告；与仓外源稿逐字节一致（cmp 通过），无本机绝对路径/个人用户名/密钥，官方 URL 原样保留，符合 K3 APPROVED 范围。"
+        },
+        {
+          "path": "docs/research/prompt-industry-research-2026-12-21/raw-vercel.md",
+          "status": "checked",
+          "reason": "Vercel AI SDK 官方调研原始调用报告；与源稿仅 6 处本机绝对路径改动：第 5 行自身报告路径改为指向本文件相对链接，第 123/237/248/313/632 行工具输出保存路径改为会话工具结果目录（仓外临时目录，未随文档入库）说明；工具结果与字符数等事实、官方 URL 均保留，无密钥。"
+        },
+        {
+          "path": "docs/research/prompt-industry-research-2026-12-21/summary.md",
+          "status": "checked",
+          "reason": "官方调研汇总；相对源稿仅将第 6/95-98 行原始报告名改为 ./raw-*.md 相对链接，并在第 6/89/99 行把 INITIAL-ANALYSIS.md 标注为仓外研究输入未随本组入库；其余事实正文、章节与官方 URL 未改，无本机路径/密钥。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅新增 docs/research 调研文档并修改索引 README.md，不涉及依赖声明、工具库复用顺序、公共方法或 lodash/Tailwind 代码。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "仅 Markdown 文档与 JSON 审查记录，无 Java/TypeScript 源码、方法、集合/空值/Boolean/JSON 序列化改动。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "仅静态调研文档，不涉及 catch、日志、异常出口、限流或用户错误提示代码。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "文档内容为厂商协议与提示词官方事实汇总和目录导航，不修改 ToC 交互、确认卡、i18n 或前端渲染实现。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "调研文档记录外部官方能力事实，不修改本项目 API/SSE、Redis、锁、模型调用或并发状态机代码。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批 Markdown 文档使用 UTF-8 与既有换行，不修改字节流解码、JSON/SSE 帧解析、代理对/字素截断或游标逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件核对 6 份新文档与仓外源稿：raw-ag-ui/raw-copilot/raw-other 与源 cmp 一致；raw-vercel 与 summary 仅经确认的脱敏/相对链接差异，官方 URL 保留；敏感路径与密钥扫描 clean；按用户指示执行文档/规范检查而不跑测试编译，check-docs 当前有 5 项既有命名纪律基线 FAIL（本批新增文档 0 命中），check-d6-sync --standards 与真实 pre-commit 通过；NOT_RUN：测试/编译/服务/真实模型。"
+        }
+      }
     }
   ]
 }
