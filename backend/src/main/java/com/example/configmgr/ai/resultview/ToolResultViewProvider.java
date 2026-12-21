@@ -25,13 +25,6 @@ package com.example.configmgr.ai.resultview;
 public interface ToolResultViewProvider {
 
     /**
-     * 执行链在本次工具调用的 ToolContext 中放入的<b>结果数据持有器</b>键（值为 {@code AtomicReference<Object>}）。
-     * 工具把本次调用产生的结构化结果写入该持有器，结果视图投影器随后读取同一对象，
-     * 不重复查库；持有器只随本次调用存在，不是跨请求缓存。
-     */
-    String TOOL_CONTEXT_RESULT_DATA_KEY = "toolResultData";
-
-    /**
      * 是否由本实现为该工具出视图。
      */
     boolean canSupport(String toolName);
@@ -45,19 +38,6 @@ public interface ToolResultViewProvider {
      * @return 视图；返回 {@code null} = 本次不出视图（旧卡面），异常也不得穿出执行链
      */
     ResultView build(String toolCallId, String toolName, String resultText);
-
-    /**
-     * 实时帧视图构造（携带工具执行期产生的结构化结果数据）。
-     *
-     * <p>执行链把本次工具调用写入的结果对象原样传回；数据属于<b>单次调用</b>，不得作为跨请求缓存。
-     * 缺省实现忽略 {@code resultData} 并回落 {@link #build(String, String, String)}，
-     * 未声明结果数据的投影器行为逐字不变。
-     *
-     * @param resultData 本次工具调用产生的结构化结果（可为 {@code null}）
-     */
-    default ResultView build(String toolCallId, String toolName, String resultText, Object resultData) {
-        return build(toolCallId, toolName, resultText);
-    }
 
     /**
      * 带通道标记的构造：{@code historical=true} 表示这是历史归档的<b>重放</b>，不是实时帧。

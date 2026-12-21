@@ -326,10 +326,9 @@ class SpToolCallingManagerHostStartCallbackTest {
 		when(holder.getAndSet(any())).thenAnswer(invocation -> takes.getAndIncrement() == 0 ? 700L : null);
 		Class<?> scopeType = Class.forName("com.example.configmgr.ai.gate.SpToolCallingManager$JobExecutionScope");
 		java.lang.reflect.Constructor<?> scopeConstructor = scopeType
-				.getDeclaredConstructor(Prompt.class, java.util.concurrent.atomic.AtomicReference.class,
-						java.util.concurrent.atomic.AtomicReference.class);
+				.getDeclaredConstructor(Prompt.class, java.util.concurrent.atomic.AtomicReference.class);
 		scopeConstructor.setAccessible(true);
-		Object scope = scopeConstructor.newInstance(prompt(), holder, null);
+		Object scope = scopeConstructor.newInstance(prompt(), holder);
 		Class<?> executionType = Class.forName("com.example.configmgr.ai.gate.SpToolCallingManager$ToolExecution");
 		java.lang.reflect.Constructor<?> executionConstructor = executionType
 				.getDeclaredConstructor(String.class, boolean.class, boolean.class, boolean.class);

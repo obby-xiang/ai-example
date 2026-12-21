@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.util.List;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,23 +52,25 @@ class LogOutputBehaviorTest {
 
     @Test
     void directBLogEmitsTwiceWithSameMessageAndThrowableLast() {
-        TaskService.TaskListSnapshot overflowing = new TaskService.TaskListSnapshot(Long.MAX_VALUE, List.of());
-        ListTasksResultViewProvider provider = new ListTasksResultViewProvider(new AiProperties());
+        TaskService taskService = mock(TaskService.class);
+        RuntimeException failure = new RuntimeException("db down");
+        when(taskService.findAll()).thenThrow(failure);
+        ListTasksResultViewProvider provider = new ListTasksResultViewProvider(taskService, new AiProperties());
         Logger logger = (Logger) LoggerFactory.getLogger(ListTasksResultViewProvider.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);
         try {
-            provider.build("call-1", "list_tasks", "", overflowing);
-            provider.build("call-1", "list_tasks", "", overflowing);
+            provider.build("call-1", "list_tasks", "");
+            provider.build("call-1", "list_tasks", "");
 
             assertThat(appender.list).hasSize(2);
             for (ILoggingEvent event : appender.list) {
                 assertThat(event.getLevel()).isEqualTo(Level.WARN);
                 assertThat(event.getFormattedMessage()).contains("list_tasks view build failed");
                 assertThat(event.getThrowableProxy()).isNotNull();
-                assertThat(event.getThrowableProxy().getClassName()).isEqualTo(ArithmeticException.class.getName());
-                assertThat(event.getThrowableProxy().getMessage()).isEqualTo("integer overflow");
+                assertThat(event.getThrowableProxy().getClassName()).isEqualTo(RuntimeException.class.getName());
+                assertThat(event.getThrowableProxy().getMessage()).isEqualTo("db down");
             }
         } finally {
             logger.detachAppender(appender);

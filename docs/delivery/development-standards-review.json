@@ -985,6 +985,97 @@
           "reason": "合入 origin/main 后暂存区为 9 生产 Java+15 测试（按 v4 排除）+1 交付文档，逐文件逐 hunk 已核对；SpToolCallingManager 自动合并冲突已按双方最终语义验证，Task B list_tasks ToolContext 快照复用与 Task A SchemaSnapshotContext/导出复核均保留；IDEA Reformat Code 仅对 9 个生产 Java 由 worktree 绝对路径执行并返回 ok、格式化前后 diff 一致且主仓文件哈希未变；实际 compile BUILD SUCCESS（409 源文件）、checkstyle:check 0 violations、pmd:check BUILD SUCCESS；组合读取计数与导出复核测试有 RED→GREEN 日志，基线既有整类失败已用干净 HEAD archive 逐类对照；全量测试、服务启动、真实模型/浏览器 E2E 与终帧/87fe 回归为 NOT_RUN，未写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:d71cef3c51d1f3715420ecc18a8de09f8876c7ed5e8546af69f57a060a38a38b",
+      "status": "reviewed",
+      "reason": "回退 Task B 提交 4c3a6e5d 并保留 Task A 8b9dd9b8：逐文件逐 hunk 核对 8 个生产 Java 的反向变更与 Task B 交付文档删除。SpToolCallingManager 自动合并反向撤回 resultData/JobExecutionScope 3 参 hunk，同时保留 Task A 的 runPreflight、SchemaSnapshotContext、refreshConfirmedExportArguments 与 verifyApprovedReport 复核 hunk；ListTasksResultViewProvider 恢复 TaskService 查库构造器、ToolResultViewProvider 移除 resultData 重载、AiTools 恢复原 listTasks/getWorkspaceState/listConfigDefs 实现，JobRepository/TaskFileRepository/TaskRepository/TaskService 恢复 Task B 前查询方法。审查记录保留 Task B/Task A 历史并追加本记录；SpToolCallingManagerHostStartCallbackTest 的 JobExecutionScope 反射回到 2 参。未新增/修改 Redis 键、TTL、协议、配置或 AI 数据库边界；Task A 文件未回退。回退后 test-compile、checkstyle、5 个定向测试通过，PMD 5 项均为既有 RedisFrameStore 违规未修。",
+      "reviewedAt": "2026-12-21T15:04:00+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash（回退施工与回归执行者）",
+      "specChanges": [
+        {
+          "change": "回退 Task B（4c3a6e5d）全部生产变更：移除 list_tasks 单次 ToolContext 结果快照持有器与 resultData 视图投影传参，恢复 ListTasksResultViewProvider 实时查库、AiTools.listTasks 无参实现、getWorkspaceState/listConfigDefs 原查询路径及 TaskService/仓储原方法；删除 Task B 新增测试与交付文档；保留 Task A（8b9dd9b8）全部变更。",
+          "reason": "用户明确决定回退 4c3a6e5d、保留 8b9dd9b8；本批按 git revert --no-commit 反向应用 Task B 并解决审查记录冲突与测试反射构造器参数。",
+          "impact": "恢复 Task B 前 list_tasks 实时结果视图查库、get_workspace_state 全量作业/文件查询、list_config_defs findAll 目录输出；Task A 的目录快照、start_export 批准/执行复核、start_precheck 行锁校验保持不变；无新增依赖、配置键、Redis 键/TTL、消息/终帧协议或前端改动。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对自动合并结果：撤回 Task B 的 emitClaimedResult/resultViewOf resultData 参数、JobExecutionScope resultData 字段与 jobExecutionScope 注入，保留 Task A 的 runPreflight、newSchemaSnapshotContext、applyConfirmedExportInput/refreshConfirmedExportArguments 与 verifyApprovedReport 相关 hunk，未出现冲突残留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java",
+          "status": "checked",
+          "reason": "恢复 Task B 前实时视图实现：重新持有 TaskService 并按 findAll 构造表格，移除接受 TaskListSnapshot 的 build(..., Object) 重载；历史 fromPersistedText 逻辑未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ToolResultViewProvider.java",
+          "status": "checked",
+          "reason": "移除 Task B 新增的 TOOL_CONTEXT_RESULT_DATA_KEY 与四参 build default 重载，保留历史 boolean 通道 build 方法。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "恢复 Task B 前 listTasks() 全量查询、getWorkspaceState 原作业/文件读取与 listConfigDefs definitionService.findAll 实现，移除 TaskListSnapshot/ToolContext 发布及内建 JPQL/EntityManager 注入相关改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/repo/JobRepository.java",
+          "status": "checked",
+          "reason": "删除 Task B 新增 findLatestRefs 标量投影与 LatestJobRef 接口投影，恢复原仓储方法集合。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskFileRepository.java",
+          "status": "checked",
+          "reason": "删除 Task B 新增 findDefCodesByTaskIdAndFileType 查询，恢复原仓储方法。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "删除 Task B 新增 findRecentRows 标量投影与 RecentTaskRow 接口投影，恢复原仓储查询。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "移除 Task B 新增 TaskListRow/TaskListSnapshot/listRecentTasks/findLatestJob/findExportDefCodes，恢复 findById 显式 taskItemRepository 排序加载与 findByIdRaw 原实现。"
+        },
+        {
+          "path": "docs/delivery/ai-read-reduction-task-b-delivery-2026-12-21.md",
+          "status": "checked",
+          "reason": "按 Task B 回退内容删除该新增 Task B 交付摘要文档；Task A 交付摘要 docs/delivery/ai-read-reduction-task-a-delivery-2026-12-21.md 保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "回退移除 Task B 新增 JPA 投影接口/JPQL 与 resultData 扩展，恢复 Task B 前既有 TaskService/仓储与 ToolResultViewProvider 调用；未新增或升级依赖，未引入平行工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "回退恢复 Task B 前生产方法与构造器签名，移除 Object resultData 参数与相对路径方法；SpToolCallingManager 自动合并无残留冲突；test-compile 编译通过，checkstyle 0 violations；无新增 Boolean 三态、Lombok 或 import 违规。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "回退恢复 Task B 前既有异常/WARN 处理，ListTasksResultViewProvider 等既有异常捕获保留；未新增吞异常、日志拼接或敏感信息输出；SpToolCallingManager 合并未改变既有错误路径。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "恢复 Task B 前工具文案/视图路径，未新增或修改确认卡、i18n 文案、前端交互或协议；Task A 的预检卡片与 start_export/start_precheck 交互保持。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "移除 Task B 单次调用 resultData 内存持有器与 ToolContext 发布，恢复查库投影；未新增/修改 Redis 键、TTL、锁、租约、SSE 帧或数据库边界；Task A SchemaSnapshotContext 局部对象与 start_export/start_precheck 复核未回退。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅回退 Task B 的读取投影与结果视图传参，不涉及 UTF-8 字节流、代理对/字素簇截断、完整 SSE/JSON 帧解析或分页游标处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐 hunk 核对当前暂存区非测试变更并生成有效 v4 指纹；实际执行 test-compile BUILD SUCCESS、checkstyle 0 violations、ListTasksResultViewProviderTest 6/0、ListTasksHistoryProjectionTest 8/0、SpToolCallingManagerJobExecutionScopeTest 2/0、SpToolCallingManagerHostStartCallbackTest 25/0、ToolPreflightDirectorySnapshotTest 5/0；TaskServiceFindByIdTest 随回退删除未运行；pmd:check 5 项均为既有 RedisFrameStore 违规未在本回退修；全量测试、服务启动、真实模型/浏览器/E2E、多实例与 Redis 动态验证均为 NOT_RUN，未写成通过。"
+        }
+      }
     }
   ]
 }

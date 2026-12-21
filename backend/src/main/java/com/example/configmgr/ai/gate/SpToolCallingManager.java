@@ -3354,7 +3354,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             throw new StreamViolationException(StreamViolationException.CANCELLED,
                     "Run cancelled; read-only result was discarded before atomic settlement (runId=" + runId + ")");
         }
-        emitClaimedResult(runId, pending, fresh, execution, settleObservation, jobScope.resultDataValue());
+        emitClaimedResult(runId, pending, fresh, execution, settleObservation);
         return execution.text();
     }
 
@@ -3864,8 +3864,8 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private void emitClaimedResult(String runId, PendingToolCall pending, PendingToolCall fresh,
-                                   ToolExecution execution, boolean settleObservation, Object resultData) {
-        ResultView resultView = resultViewOf(fresh, execution.text(), execution.ok(), resultData);
+                                   ToolExecution execution, boolean settleObservation) {
+        ResultView resultView = resultViewOf(fresh, execution.text(), execution.ok());
         if (resultView == null) {
             this.registry.of(runId).toolResult(fresh, false, StringUtils.defaultString(execution.text()));
         } else {
@@ -3877,43 +3877,29 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
     }
 
-    private record JobExecutionScope(Prompt prompt, AtomicReference<Long> createdJobId,
-                                     AtomicReference<Object> resultData) {
+    private record JobExecutionScope(Prompt prompt, AtomicReference<Long> createdJobId) {
 
         private Long takeCreatedJobId() {
             return this.createdJobId == null ? null : this.createdJobId.getAndSet(null);
         }
 
-        private Object resultDataValue() {
-            return this.resultData == null ? null : this.resultData.get();
-        }
-
     }
 
     private JobExecutionScope jobExecutionScope(Prompt prompt, PendingToolCall pending) {
-        boolean confirm = AiToolNames.ConfirmTool.of(pending.getName()).isPresent();
-        boolean needsResultData = this.resultViewProviders.stream()
-                .anyMatch(provider -> provider.canSupport(pending.getName()));
-        if ((!confirm && !needsResultData)
+        if (AiToolNames.ConfirmTool.of(pending.getName()).isEmpty()
                 || !(prompt.getOptions() instanceof ToolCallingChatOptions options)) {
-            return new JobExecutionScope(prompt, null, null);
+            return new JobExecutionScope(prompt, null);
         }
         ToolCallingChatOptions copy = options.copy();
         if (copy == null) {
-            return new JobExecutionScope(prompt, null, null);
+            return new JobExecutionScope(prompt, null);
         }
         Map<String, Object> toolContext = options.getToolContext();
         Map<String, Object> context = toolContext == null ? new LinkedHashMap<>() : new LinkedHashMap<>(toolContext);
-        AtomicReference<Long> holder = confirm ? new AtomicReference<>() : null;
-        if (holder != null) {
-            context.put(PendingToolCall.CREATED_JOB_ID, holder);
-        }
-        AtomicReference<Object> resultData = needsResultData ? new AtomicReference<>() : null;
-        if (resultData != null) {
-            context.put(ToolResultViewProvider.TOOL_CONTEXT_RESULT_DATA_KEY, resultData);
-        }
+        AtomicReference<Long> holder = new AtomicReference<>();
+        context.put(PendingToolCall.CREATED_JOB_ID, holder);
         copy.setToolContext(context);
-        return new JobExecutionScope(new Prompt(prompt.getInstructions(), copy), holder, resultData);
+        return new JobExecutionScope(new Prompt(prompt.getInstructions(), copy), holder);
     }
 
     private record ClaimStep(boolean finished, String result, RunStore.ClaimResult claim) {
@@ -3939,7 +3925,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * ② 投影器异常一律吞掉并 WARN —— 展示增强不得让工具结果帧发不出去；③ 未认领 ⇒ null
      * （帧上不多键，旧卡面逐字不变）。
      */
-    private ResultView resultViewOf(PendingToolCall pending, String text, boolean ok, Object resultData) {
+    private ResultView resultViewOf(PendingToolCall pending, String text, boolean ok) {
         if (!ok || this.resultViewProviders.isEmpty()) {
             return null;
         }
@@ -3948,7 +3934,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 continue;
             }
             try {
-                ResultView view = provider.build(pending.getToolCallId(), pending.getName(), text, resultData);
+                ResultView view = provider.build(pending.getToolCallId(), pending.getName(), text);
                 if (view != null) {
                     return view;
                 }

@@ -37,29 +37,6 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
     List<Task> findAllOrdered();
 
     /**
-     * 最近任务列表的标量投影查询：只取任务列表工具与结果视图需要的 5 列，
-     * 由 {@link Pageable} 施加 LIMIT，避免全表读取并水合 EAGER items、settingsJson 等无关列。
-     */
-    @Query("SELECT t.id AS id, t.type AS type, t.title AS title, t.currentStep AS currentStep, t.status AS status "
-            + "FROM Task t ORDER BY t.updatedAt DESC, t.id DESC")
-    List<RecentTaskRow> findRecentRows(Pageable pageable);
-
-    /**
-     * {@link #findRecentRows} 的标量投影。
-     */
-    interface RecentTaskRow {
-        Long getId();
-
-        Task.TaskType getType();
-
-        String getTitle();
-
-        String getCurrentStep();
-
-        Task.TaskStatus getStatus();
-    }
-
-    /**
      * 历史任务检索：类型 / 状态 / 关键词（标题或 ID）筛选 + 分页，按创建时间倒序、id 兜底。
      *
      * <p>关键词里的 {@code %} / {@code _} / {@code \} 由调用方按 ESCAPE '\' 口径转义后传入

@@ -4,7 +4,6 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.job.entity.Job;
-import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskFile;
@@ -13,12 +12,9 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -39,8 +35,8 @@ class AiToolsWorkspaceFactsTest {
     @Test
     void pageLineComesFirstForSettingsPage() {
         when(this.taskService.findById(TASK_ID)).thenReturn(task());
-        when(this.taskService.findExportDefCodes(TASK_ID)).thenReturn(List.of());
-        when(this.taskService.findLatestJob(TASK_ID)).thenReturn(Optional.empty());
+        when(this.taskService.getFiles(TASK_ID)).thenReturn(List.of());
+        when(this.jobService.findByTaskId(TASK_ID)).thenReturn(List.of());
 
         String text = this.tools.workspaceState(TASK_ID, "settings_ai");
 
@@ -59,13 +55,10 @@ class AiToolsWorkspaceFactsTest {
     @Test
     void showsLatestJobAndExportFiles() {
         when(this.taskService.findById(TASK_ID)).thenReturn(task());
-        JobRepository.LatestJobRef latest = latestJob(7L, Job.JobStatus.FAILED, 3, 22, 5);
-        when(this.taskService.findLatestJob(TASK_ID)).thenReturn(Optional.of(latest));
-        when(this.taskService.findExportDefCodes(TASK_ID))
-                .thenReturn(files("EXPORT", 22, "D", "TEMPLATE", "T1").stream()
-                        .filter(file -> "EXPORT".equals(file.getFileType()))
-                        .map(TaskFile::getDefCode)
-                        .toList());
+        Job latest = job(7L, Job.JobStatus.FAILED, 3, 22, 5);
+        Job older = job(1L, Job.JobStatus.COMPLETED, 22, 22, 0);
+        when(this.jobService.findByTaskId(TASK_ID)).thenReturn(List.of(latest, older));
+        when(this.taskService.getFiles(TASK_ID)).thenReturn(files("EXPORT", 22, "D", "TEMPLATE", "T1"));
 
         String text = this.tools.workspaceState(TASK_ID, null);
 
@@ -77,16 +70,13 @@ class AiToolsWorkspaceFactsTest {
                 .doesNotContain("T1")
                 .doesNotContain("storage")
                 .doesNotContain("secret-storage");
-        verify(this.jobService, never()).findByTaskId(TASK_ID);
-        verify(this.taskService, never()).getFiles(TASK_ID);
-        verifyNoInteractions(this.jobService);
     }
 
     @Test
     void showsNoJobAndNoFilesExplicitly() {
         when(this.taskService.findById(TASK_ID)).thenReturn(task());
-        when(this.taskService.findLatestJob(TASK_ID)).thenReturn(Optional.empty());
-        when(this.taskService.findExportDefCodes(TASK_ID)).thenReturn(List.of());
+        when(this.jobService.findByTaskId(TASK_ID)).thenReturn(List.of());
+        when(this.taskService.getFiles(TASK_ID)).thenReturn(List.of());
 
         String text = this.tools.workspaceState(TASK_ID, null);
 
@@ -97,12 +87,8 @@ class AiToolsWorkspaceFactsTest {
     @Test
     void capsExportFileCodeList() {
         when(this.taskService.findById(TASK_ID)).thenReturn(task());
-        when(this.taskService.findLatestJob(TASK_ID)).thenReturn(Optional.empty());
-        when(this.taskService.findExportDefCodes(TASK_ID))
-                .thenReturn(files("EXPORT", 60, "F", "EXPORT", null).stream()
-                        .filter(file -> "EXPORT".equals(file.getFileType()))
-                        .map(TaskFile::getDefCode)
-                        .toList());
+        when(this.jobService.findByTaskId(TASK_ID)).thenReturn(List.of());
+        when(this.taskService.getFiles(TASK_ID)).thenReturn(files("EXPORT", 60, "F", "EXPORT", null));
 
         String text = this.tools.workspaceState(TASK_ID, null);
 
@@ -113,25 +99,12 @@ class AiToolsWorkspaceFactsTest {
     @Test
     void nullFileListShowsNoFiles() {
         when(this.taskService.findById(TASK_ID)).thenReturn(task());
-        when(this.taskService.findLatestJob(TASK_ID)).thenReturn(Optional.empty());
-        when(this.taskService.findExportDefCodes(TASK_ID)).thenReturn(null);
+        when(this.jobService.findByTaskId(TASK_ID)).thenReturn(List.of());
+        when(this.taskService.getFiles(TASK_ID)).thenReturn(null);
 
         String text = this.tools.workspaceState(TASK_ID, null);
 
         assertThat(text).contains("导出文件: 无导出文件");
-    }
-
-    @Test
-    void filtersBlankExportDefCodes() {
-        when(this.taskService.findById(TASK_ID)).thenReturn(task());
-        when(this.taskService.findLatestJob(TASK_ID)).thenReturn(Optional.empty());
-        when(this.taskService.findExportDefCodes(TASK_ID)).thenReturn(java.util.Arrays.asList("D01", " ", null, "D02"));
-
-        String text = this.tools.workspaceState(TASK_ID, null);
-
-        assertThat(text).contains("导出文件: 2 个")
-                .contains("D01, D02")
-                .doesNotContain("null");
     }
 
     private static Task task() {
@@ -146,15 +119,15 @@ class AiToolsWorkspaceFactsTest {
         return task;
     }
 
-    private static JobRepository.LatestJobRef latestJob(long id, Job.JobStatus status, int progress, int total,
-                                                        int errors) {
-        JobRepository.LatestJobRef job = mock(JobRepository.LatestJobRef.class);
-        when(job.getId()).thenReturn(id);
-        when(job.getJobType()).thenReturn(Job.JobType.EXPORT);
-        when(job.getStatus()).thenReturn(status);
-        when(job.getProgress()).thenReturn(progress);
-        when(job.getTotal()).thenReturn(total);
-        when(job.getErrorCount()).thenReturn(errors);
+    private static Job job(long id, Job.JobStatus status, int progress, int total, int errors) {
+        Job job = new Job();
+        job.setId(id);
+        job.setTaskId(TASK_ID);
+        job.setJobType(Job.JobType.EXPORT);
+        job.setStatus(status);
+        job.setProgress(progress);
+        job.setTotal(total);
+        job.setErrorCount(errors);
         return job;
     }
 

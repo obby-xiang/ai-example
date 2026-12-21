@@ -16,7 +16,6 @@ import com.example.configmgr.ai.tool.ToolRisk;
 import com.example.configmgr.ai.tool.ToolScope;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.resultview.ToolResultViewProvider;
 import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.TaskSlotResolver;
@@ -28,11 +27,10 @@ import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.job.entity.Job;
-import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.service.TaskService;
-import jakarta.persistence.EntityManager;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -44,12 +42,10 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
@@ -58,9 +54,7 @@ import java.util.stream.Collectors;
  *
  * <h2>与 REST 同服务层（单一事实源 FR-5.4/D2）</h2>
  * 每个工具方法都直接调用基座业务服务（DefinitionService/TaskService/JobService），
- * 与 REST 控制器走同一服务层，不复制业务逻辑、不另建数据访问路径；唯一例外是
- * {@link #listConfigDefs()} 在缺少专用目录投影服务方法时按所需标量列直读（不水合 EAGER fields），
- * 输出口径与排序仍与 {@code DefinitionService#findAll} 一致。JSON Schema 由 Spring AI 从
+ * 与 REST 控制器走同一服务层，不复制业务逻辑、不另建数据访问路径；JSON Schema 由 Spring AI 从
  * 方法签名生成（不自建工具协议）。渐进披露标签见 {@link ToolScope}，风险等级见 {@link ToolRisk}，
  * 执行通道见 {@link ToolChannel}，批策略类别见 {@link ToolCategory} —— 这四份元数据正是
  * {@code gate/SpToolCallingManager} 判定"要不要挂起、挂哪种、失败后要不要停"的依据
@@ -117,22 +111,14 @@ public class AiTools {
 
     private final DefinitionSlotCatalog definitionSlotCatalog;
 
-    private final EntityManager entityManager;
-
     @Autowired
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService,
-                   RunStore runStore, DefinitionSlotCatalog definitionSlotCatalog, EntityManager entityManager) {
+                   RunStore runStore, DefinitionSlotCatalog definitionSlotCatalog) {
         this.definitionService = definitionService;
         this.taskService = taskService;
         this.jobService = jobService;
         this.runStore = runStore;
         this.definitionSlotCatalog = definitionSlotCatalog;
-        this.entityManager = entityManager;
-    }
-
-    public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService,
-                   RunStore runStore, DefinitionSlotCatalog definitionSlotCatalog) {
-        this(definitionService, taskService, jobService, runStore, definitionSlotCatalog, null);
     }
 
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService, RunStore runStore) {
@@ -161,15 +147,11 @@ public class AiTools {
      */
     public static final String LIST_CONFIG_DEFS_TOTAL_PREFIX = "（共 ";
 
-    private static final String LIST_CONFIG_DEFS_QUERY =
-            "SELECT d.code, d.name, d.level, d.description FROM ConfigDefinition d ORDER BY d.sortOrder, d.code";
-
     /**
      * 列出配置定义（编码/名称/层级/完整说明）。
      *
      * <p><b>完整目录 + 总数 + 稳定顺序</b>：排序为 {@code sortOrder, code}，与
-     * {@code DefinitionService#findAll} 同一口径；只投影目录输出所需的标量列，
-     * 不水合 {@code ConfigDefinition.fields} EAGER 集合。始终返回完整目录、权威总数、本次返回数和层级分布，
+     * {@code DefinitionService#findAll} 同一口径；始终返回完整目录、权威总数、本次返回数和层级分布，
      * 不把截断清单当完整目录。
      */
     @Tool(name = AiToolNames.LIST_CONFIG_DEFS, description = "列出配置定义目录，用于定义问答及创建前名称/简称校准：用户明确询问配置定义本身时可查询；用户点到明确配置名称或简称时，创建前必须调用本工具校准权威编码与名称；完全未指定配置时不得摸底；返回编码、名称、层级和完整说明， 按 sortOrder、code 稳定排序。始终给出权威总数、本次返回数和层级分布，数量与层级统计必须使用这些值，不自行估算； 始终返回完整目录，不省略条目。 用户要求列出全部配置定义时，最终回答必须逐项展示本次返回的全部编码、名称、层级和完整说明， 不得省略说明、合并条目或只展示部分条目；数量直接使用权威总数。 无匹配时返回“没有找到配置定义”。 已确知编码且需要字段详情时改用 get_config_def；用户要求导出/筛选/创建任务且完全未指定配置时，不得先用本工具摸底；用户点到明确配置名称或简称时，必须先调用本工具校准权威编码与名称，再以编码调用 create_task；校准无唯一匹配时不猜测、不反复查询、不阻断，create_task 传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改；不得用本工具代替创建任务。",
@@ -178,14 +160,14 @@ public class AiTools {
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
     public String listConfigDefs() {
-        List<ConfigDefCatalogRow> defs = loadConfigDefCatalogRows();
+        List<ConfigDefinition> defs = definitionService.findAll();
         if (defs.isEmpty()) {
             return LIST_CONFIG_DEFS_EMPTY_TEXT;
         }
         String rows = defs.stream().map(d ->
                         String.format("%s%s（%s）层级:%s 说明:%s",
-                                LIST_CONFIG_DEFS_ROW_PREFIX, d.code(), d.name(), d.level().name(),
-                                StringUtils.defaultString(d.description())))
+                                LIST_CONFIG_DEFS_ROW_PREFIX, d.getCode(), d.getName(), d.getLevel().name(),
+                                StringUtils.defaultString(d.getDescription())))
                 .collect(Collectors.joining("\n"));
         return LIST_CONFIG_DEFS_TOTAL_PREFIX + defs.size() + " 个，本次返回 " + defs.size()
                 + " 个，完整目录；层级分布:GLOBAL=" + configLevelCount(defs, ConfigDefinition.ConfigLevel.GLOBAL)
@@ -193,22 +175,8 @@ public class AiTools {
                 + ",TAX_UNIT=" + configLevelCount(defs, ConfigDefinition.ConfigLevel.TAX_UNIT) + "）\n" + rows;
     }
 
-    private List<ConfigDefCatalogRow> loadConfigDefCatalogRows() {
-        List<ConfigDefCatalogRow> rows = new ArrayList<>();
-        for (Object value : entityManager.createQuery(LIST_CONFIG_DEFS_QUERY).getResultList()) {
-            Object[] columns = (Object[]) value;
-            rows.add(new ConfigDefCatalogRow((String) columns[0], (String) columns[1],
-                    (ConfigDefinition.ConfigLevel) columns[2], (String) columns[3]));
-        }
-        return rows;
-    }
-
-    private static long configLevelCount(List<ConfigDefCatalogRow> defs, ConfigDefinition.ConfigLevel level) {
-        return defs.stream().filter(def -> def.level() == level).count();
-    }
-
-    private record ConfigDefCatalogRow(String code, String name, ConfigDefinition.ConfigLevel level,
-                                       String description) {
+    private static long configLevelCount(List<ConfigDefinition> defs, ConfigDefinition.ConfigLevel level) {
+        return defs.stream().filter(def -> def.getLevel() == level).count();
     }
 
     /**
@@ -324,39 +292,22 @@ public class AiTools {
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
-    public String listTasks(ToolContext toolContext) {
-        TaskService.TaskListSnapshot snapshot = taskService.listRecentTasks(LIST_TASKS_MAX_ROWS);
-        publishResultData(toolContext, snapshot);
-        return renderTaskList(snapshot);
-    }
-
     public String listTasks() {
-        return listTasks((ToolContext) null);
-    }
-
-    private static void publishResultData(ToolContext toolContext, Object resultData) {
-        Map<String, Object> context = toolContext == null ? null : toolContext.getContext();
-        if (context != null
-                && context.get(ToolResultViewProvider.TOOL_CONTEXT_RESULT_DATA_KEY) instanceof AtomicReference<?> holder) {
-            ((AtomicReference<Object>) holder).set(resultData);
-        }
-    }
-
-    private static String renderTaskList(TaskService.TaskListSnapshot snapshot) {
-        if (snapshot.total() == 0L) {
+        List<Task> tasks = taskService.findAll();
+        if (tasks.isEmpty()) {
             return LIST_TASKS_EMPTY_TEXT;
         }
-        String rows = snapshot.rows().stream().map(row ->
+        String rows = tasks.stream().limit(LIST_TASKS_MAX_ROWS).map(t ->
                         String.format("%s%d [%s] %s%s%s%s%s",
-                                LIST_TASKS_ROW_PREFIX, row.id(), row.type(), row.title(),
-                                LIST_TASKS_STEP_TOKEN, row.currentStep(),
-                                LIST_TASKS_STATUS_TOKEN, row.status()))
+                                LIST_TASKS_ROW_PREFIX, t.getId(), t.getType(), t.getTitle(),
+                                LIST_TASKS_STEP_TOKEN, t.getCurrentStep(),
+                                LIST_TASKS_STATUS_TOKEN, t.getStatus()))
                 .collect(Collectors.joining("\n"));
-        if (snapshot.total() <= LIST_TASKS_MAX_ROWS) {
-            return LIST_TASKS_TOTAL_PREFIX + snapshot.total() + " 条，本次返回 " + snapshot.rows().size()
+        if (tasks.size() <= LIST_TASKS_MAX_ROWS) {
+            return LIST_TASKS_TOTAL_PREFIX + tasks.size() + " 条，本次返回 " + tasks.size()
                     + " 条，完整列表）\n" + rows;
         }
-        return rows + "\n" + LIST_TASKS_TOTAL_PREFIX + snapshot.total() + LIST_TASKS_TOTAL_SUFFIX;
+        return rows + "\n" + LIST_TASKS_TOTAL_PREFIX + tasks.size() + LIST_TASKS_TOTAL_SUFFIX;
     }
 
     @Tool(name = AiToolNames.GET_WORKSPACE_STATE, description = "读取当前页面与工作区绑定任务的状态快照：第一行是当前页面；有任务时返回任务 ID、标题、类型、当前步骤、状态、 最近一条作业（id/类型/状态/进度/错误数）、EXPORT 导出文件数量与编码、选择是否已初始化及已保存配置项； 无作业/无文件时明确返回“无作业/无导出文件”。 选择已初始化且当前集合为空时明确返回“空，已明确清空”；未初始化时返回“未初始化”。 未打开任务时只返回页面与提示，不查询任务、作业或文件；只输出最近一条作业和文件数量/编码， 不输出 storagePath、全部历史作业或文件内容。 任务上下文由宿主提供；不自动创建或选择任务。 需要查找已有任务时改用 list_tasks；需要单个作业详情时改用 check_job_status。本工具只读，不推进步骤或启动作业；不得用于作业启动成功后的进度轮询或终态等待。",
@@ -401,19 +352,22 @@ public class AiTools {
     }
 
     private void appendLatestJob(StringBuilder sb, Long taskId) {
-        Optional<JobRepository.LatestJobRef> latest = this.taskService.findLatestJob(taskId);
-        if (latest.isEmpty()) {
+        List<Job> jobs = this.jobService.findByTaskId(taskId);
+        if (CollectionUtils.isEmpty(jobs)) {
             sb.append("最近作业: 无作业\n");
             return;
         }
-        JobRepository.LatestJobRef job = latest.get();
+        Job job = jobs.getFirst();
         sb.append(String.format("最近作业: 作业 #%d [%s] 状态:%s 进度:%d/%d 错误:%d",
                 job.getId(), job.getJobType(), job.getStatus(),
                 job.getProgress(), job.getTotal(), job.getErrorCount())).append("\n");
     }
 
     private void appendExportFiles(StringBuilder sb, Long taskId) {
-        List<String> codes = CollectionUtils.emptyIfNull(this.taskService.findExportDefCodes(taskId)).stream()
+        List<TaskFile> files = this.taskService.getFiles(taskId);
+        List<String> codes = CollectionUtils.emptyIfNull(files).stream()
+                .filter(file -> "EXPORT".equals(file.getFileType()))
+                .map(TaskFile::getDefCode)
                 .filter(StringUtils::isNotBlank)
                 .toList();
         if (codes.isEmpty()) {
