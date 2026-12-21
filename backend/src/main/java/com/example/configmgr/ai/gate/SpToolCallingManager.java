@@ -904,9 +904,13 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (runId == null || snapshot == null) {
             return executeWithoutSnapshot(prompt, chatResponse, runId, assistant);
         }
-        SseChatEmitter out = this.registry.of(runId);
+        PendingPlan plan = newPendings(runId, assistant);
+        if (plan.hasInvalidToolCall()) {
+            return invalidToolCallsResult(prompt);
+        }
         assistant = ReasoningOrigin.stamp(assistant, snapshot.getProviderId(), snapshot.getModelId());
-        List<PendingToolCall> pendings = newPendings(assistant);
+        SseChatEmitter out = this.registry.of(runId);
+        List<PendingToolCall> pendings = plan.pendings();
         AiContext context = AiContext.fromMap(snapshot.getContext());
         bindPendingArguments(runId, context, pendings);
         ModelWriteBudget modelBudget = modelWriteBudget(snapshot, prompt, assistant, pendings.size());
@@ -4592,21 +4596,56 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
     }
 
+    private static final String INVALID_TOOL_CALL_TEXT = ToolOutcome.CODE_ILLEGAL_ARGUMENT
+            + "：工具调用缺少非空的 name 或 toolCallId，本次未执行。";
+
     /**
      * 挂起种类由基座元数据决定：通道优先（前端工具不可被后端执行），其次风险等级。
      */
-    private List<PendingToolCall> newPendings(AssistantMessage assistant) {
-        List<PendingToolCall> out = new ArrayList<>();
-        for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+    private PendingPlan newPendings(String runId, AssistantMessage assistant) {
+        List<AssistantMessage.ToolCall> calls = ObjectUtils.getIfNull(assistant.getToolCalls(),
+                List.<AssistantMessage.ToolCall>of());
+        if (hasInvalidToolCall(calls)) {
+            log.warn("model tool call batch rejected: missing non-blank name or toolCallId runId={} callCount={}",
+                    runId, CollectionUtils.size(calls));
+            return PendingPlan.invalid();
+        }
+        List<PendingToolCall> pendings = new ArrayList<>(calls.size());
+        for (AssistantMessage.ToolCall call : calls) {
             PendingToolCall pending = new PendingToolCall();
             pending.setToolCallId(call.id());
             pending.setName(call.name());
             pending.setType(ObjectUtils.getIfNull(call.type(), "function"));
             pending.setArguments(call.arguments());
             pending.setKind(kindOf(call.name()));
-            out.add(pending);
+            pendings.add(pending);
         }
-        return out;
+        return new PendingPlan(false, pendings);
+    }
+
+    private static boolean hasInvalidToolCall(List<AssistantMessage.ToolCall> calls) {
+        for (AssistantMessage.ToolCall call : ObjectUtils.getIfNull(calls,
+                List.<AssistantMessage.ToolCall>of())) {
+            if (call == null || StringUtils.isBlank(call.id()) || StringUtils.isBlank(call.name())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private ToolExecutionResult invalidToolCallsResult(Prompt prompt) {
+        String failureText = ToolResultEnvelope.failed(ToolOutcome.CODE_ILLEGAL_ARGUMENT, INVALID_TOOL_CALL_TEXT, null)
+                .toModelJson(this.limiter, null);
+        List<Message> history = new ArrayList<>(prompt.getInstructions());
+        history.add(UserMessage.builder().text(failureText).build());
+        return ToolExecutionResult.builder().conversationHistory(history).build();
+    }
+
+    private record PendingPlan(boolean hasInvalidToolCall, List<PendingToolCall> pendings) {
+
+        private static PendingPlan invalid() {
+            return new PendingPlan(true, List.of());
+        }
     }
 
     private String kindOf(String toolName) {
@@ -5306,6 +5345,11 @@ public class SpToolCallingManager implements ToolCallingManager {
     private ToolExecutionResult executeWithoutSnapshot(Prompt prompt, ChatResponse chatResponse, String runId,
                                                        AssistantMessage assistant) {
         List<AssistantMessage.ToolCall> calls = assistant.getToolCalls();
+        if (hasInvalidToolCall(calls)) {
+            log.warn("tool call batch rejected without snapshot: missing non-blank name or toolCallId runId={} callCount={}",
+                    runId, CollectionUtils.size(calls));
+            return invalidToolCallsResult(prompt);
+        }
         List<AssistantMessage.ToolCall> allowed = new ArrayList<>(calls.size());
         List<AssistantMessage.ToolCall> refused = new ArrayList<>(calls.size());
         for (AssistantMessage.ToolCall call : calls) {

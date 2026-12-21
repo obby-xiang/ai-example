@@ -657,6 +657,39 @@ class ExportStartFormTest {
     }
 
     @Test
+    void strictRejectsMissingRunSnapshotWithIllegalState() {
+        Task task = exportTaskAtSelectDefs();
+        ToolPreflightService preflight = mock(ToolPreflightService.class);
+        ExportStartForm form = hostForm(task, mock(JobService.class), preflight);
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of());
+        when(this.store.get(RUN_ID)).thenReturn(null);
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        assertThatThrownBy(() -> form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next"))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(RUN_ID);
+        verifyNoInteractions(preflight);
+        verify(this.store, never()).saveSuspended(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void nonStrictMissingRunSnapshotStaysNotDue() {
+        stubHostContinuation();
+        when(this.store.get(RUN_ID)).thenReturn(null);
+        ToolPreflightService preflight = mock(ToolPreflightService.class);
+        ExportStartForm form = hostForm(exportTask(), mock(JobService.class), preflight);
+        AiContext context = AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE", Map.of());
+
+        ExportStartForm.ParkResult result = form.parkIfDueAtExportResult(RUN_ID, context,
+                List.of(new UserMessage("next")));
+
+        assertThat(result).isEqualTo(ExportStartForm.ParkResult.NOT_DUE);
+        verifyNoInteractions(preflight);
+        verify(this.store, never()).saveSuspended(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void strictRejectsHostCardForAnotherTask() {
         Task task = exportTaskAtSelectDefs();
         ExportStartForm form = hostForm(task, mock(JobService.class), mock(ToolPreflightService.class));

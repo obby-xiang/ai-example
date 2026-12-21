@@ -169,6 +169,14 @@ public class ExportStartForm extends HostForm {
     private Optional<PendingToolCall> prepareLaunch(String runId, long taskId, String toolCallId, AiContext context,
                                                     boolean definitionSelectionCompleted, boolean strict,
                                                     Task readyTask) {
+        RunSnapshot snapshot = this.store.get(runId);
+        if (snapshot == null) {
+            log.warn("export launch snapshot missing; no confirmation parked runId={} taskId={}", runId, taskId);
+            if (strict) {
+                throw new IllegalStateException("Run snapshot missing while preparing export launch runId=" + runId);
+            }
+            return Optional.empty();
+        }
         if (hasIssued(runId, toolCallId)
                 || MapUtils.isNotEmpty(ObjectUtils.getIfNull(this.store.ledgerFor(runId, toolCallId), Map.<String, Object>of()))
                 || hasJobConflict(readyTask)) {
@@ -176,9 +184,9 @@ public class ExportStartForm extends HostForm {
         }
         ToolPreflightService.SchemaSnapshotContext schemaContext = this.preflight.newSchemaSnapshotContext();
         String arguments = schemaContext == null
-                ? this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
+                ? this.preflight.prepareExport(snapshot.getSessionId(), runId,
                 exportArguments(taskId), context)
-                : this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
+                : this.preflight.prepareExport(snapshot.getSessionId(), runId,
                 exportArguments(taskId), context, schemaContext);
         ToolPreflightService.ExportStepPolicy policy = definitionSelectionCompleted
                 ? ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION

@@ -5,6 +5,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -123,6 +124,26 @@ class MessageJsonCodecProtocolTest {
                 "{\"type\":\"TOOL\",\"content\":\"\",\"toolResponses\":null}")).getResponses()).isEmpty();
         assertThat(((ToolResponseMessage) this.codec.deserialize(
                 "{\"type\":\"TOOL\",\"content\":\"\",\"toolResponses\":[]}")).getResponses()).isEmpty();
+    }
+
+    @Test
+    void deserializeAllSkipsNullAndBlankEntriesWhileKeepingValidOrder() {
+        String first = this.codec.serialize(AssistantMessage.builder().content("first").build());
+        String second = this.codec.serialize(AssistantMessage.builder().content("second").build());
+
+        List<Message> messages = this.codec.deserializeAll(Arrays.asList(first, null, "  ", "", second));
+
+        assertThat(messages).extracting(Message::getText).containsExactly("first", "second");
+    }
+
+    @Test
+    void deserializeAllKeepsInvalidTypeAndMalformedJsonAsExplicitFailures() {
+        String valid = this.codec.serialize(AssistantMessage.builder().content("valid").build());
+
+        assertThatThrownBy(() -> this.codec.deserializeAll(List.of(valid, "{\"type\":\"BOGUS\",\"content\":\"x\"}")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> this.codec.deserializeAll(List.of(valid, "{not-json")))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test

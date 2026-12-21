@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tool;
 
+import com.example.configmgr.common.jackson.JsonValues;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
@@ -102,18 +103,42 @@ public class AiContext {
     }
 
     /**
-     * {@link #toMap()} 的逆操作；容忍缺字段与 null。
+     * {@link #toMap()} 的逆操作；容忍缺字段与 null，字段类型不合法时明确失败。
      */
     @SuppressWarnings("unchecked")
     public static AiContext fromMap(Map<String, Object> map) {
         if (map == null) {
             return empty();
         }
-        Object taskId = map.get("taskId");
-        return of((String) map.get("page"), (String) map.get("taskType"), (String) map.get("step"),
-                taskId == null ? null : Long.valueOf(String.valueOf(taskId)),
-                (String) map.get("taskStatus"),
-                map.get("extra") instanceof Map<?, ?> extra ? (Map<String, Object>) extra : null);
+        String page = textValue(map, "page");
+        String taskType = textValue(map, "taskType");
+        String step = textValue(map, "step");
+        String taskStatus = textValue(map, "taskStatus");
+        Long taskId = taskIdValue(map.get("taskId"));
+        Object rawExtra = map.get("extra");
+        if (rawExtra != null && !(rawExtra instanceof Map<?, ?>)) {
+            throw new IllegalArgumentException("AiContext.extra must be a map");
+        }
+        return of(page, taskType, step, taskId, taskStatus, (Map<String, Object>) rawExtra);
+    }
+
+    private static String textValue(Map<String, Object> map, String field) {
+        Object value = map.get(field);
+        if (value != null && !(value instanceof String)) {
+            throw new IllegalArgumentException("AiContext." + field + " must be a string");
+        }
+        return (String) value;
+    }
+
+    private static Long taskIdValue(Object rawTaskId) {
+        if (rawTaskId == null) {
+            return null;
+        }
+        Long value = JsonValues.longValueExact(rawTaskId);
+        if (value == null) {
+            throw new IllegalArgumentException("AiContext.taskId must be a decimal string or exact integer");
+        }
+        return value;
     }
 
 }

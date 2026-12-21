@@ -4480,15 +4480,26 @@ public class RunStore {
                                                  Map<Object, Object> decisions) {
         List<PendingToolCall> out = new ArrayList<>();
         for (Map.Entry<Object, Object> entry : all.entrySet()) {
+            PendingToolCall pending;
             try {
-                PendingToolCall pending = AiJsonUtils.OBJECT_MAPPER.readValue(String.valueOf(entry.getValue()),
+                pending = AiJsonUtils.OBJECT_MAPPER.readValue(String.valueOf(entry.getValue()),
                         PendingToolCall.class);
-                applyRequestMarker(pending, markers.get(entry.getKey()));
-                applyDecisionMarker(pending, decisions.get(entry.getKey()));
-                out.add(pending);
             } catch (Exception ex) {
-                throw new IllegalStateException("Failed to read pending entry: " + entry.getValue(), ex);
+                log.warn("skipping unreadable pending entry key={} (entry ignored)", entry.getKey(), ex);
+                continue;
             }
+            if (pending == null) {
+                log.warn("skipping null pending entry key={} (entry ignored)", entry.getKey());
+                continue;
+            }
+            if (StringUtils.isBlank(pending.getName()) || StringUtils.isBlank(pending.getToolCallId())) {
+                log.warn("skipping pending entry with missing non-blank name or toolCallId key={} (entry ignored)",
+                        entry.getKey());
+                continue;
+            }
+            applyRequestMarker(pending, markers.get(entry.getKey()));
+            applyDecisionMarker(pending, decisions.get(entry.getKey()));
+            out.add(pending);
         }
         return out;
     }

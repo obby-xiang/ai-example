@@ -1815,6 +1815,112 @@
           "reason": "逐 hunk 复核集成 c7ef0fbd 后的 8 个文件与交付摘要，确认保留 c94eeded 测试和 AGENTS 规则更新；IDEA Reformat 仅 worktree 4 个生产文件返回 ok 且 SHA-256 不变；集成后 worktree compile/checkstyle/pmd 通过；提交后干净 archive 按相关类批量运行 5 个测试类与质量门禁，既有反射 Error 与 H2 种子失败如实记录于仓外交付报告，不以全量或未执行结果冒充通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:84606e1b783ee66fd09c430967b88471e085c3bc4fa0f91d4b2a75fc9aaadf22",
+      "status": "reviewed",
+      "reason": "按 K3 独立终审 RUNTIME-K31-FINAL.md（APPROVED）提交 A2–A8/A10 runtime 空值修复：仅包含 6 个生产文件、6 个测试文件、本 v4 记录与简短交付摘要，未夹带 A1/A9 或条件摘要；已集成 origin/main 427acf2e，保留配置空值与税单元修复、提示词更新、AGENTS 测试范围和对应测试。逐 hunk 复核生产文件：SpToolCallingManager 在 newPendings 与 executeWithoutSnapshot 入口整批拦截缺/空白 name 或 toolCallId，失败文本为不含工具载体的普通 UserMessage 结构化失败信封，混合批不部分执行，合法批不变；AiTools.checkJobStatus 先拒绝 null jobId；RunStore.decodePendings 隔离反序列化失败、NULL 与缺字段条目；MessageJsonCodec.deserializeAll 仅跳过 null/空白字符串；AiContext.fromMap 严格校验文本/taskId/extra 类型；ExportStartForm.prepareLaunch 快照缺失时 strict 抛含 runId 的 ISE、非 strict 维持 NOT_DUE 且不触碰 preflight。IDEA Reformat 仅对 worktree 的 6 个生产文件路径调用并返回 ok，前后 SHA-256 一致，主仓同名文件与 git status 未被改写；该文件变更前后工作树与主仓哈希已核对。worktree 上定向验证与质量门禁均已通过，既有基线失败未计为本批通过；提交后干净 archive 的按相关类批量回归、compile/checkstyle/pmd、check-d6-sync 与真实 pre-commit 结果记录于仓外交付报告，不从定向结果外推全量。",
+      "reviewedAt": "2026-12-21T21:14:30+08:00",
+      "reviewer": "agent-369 / DeepSeek/deepseek-flash（提交执行者；K3.1 Pro 独立终审 RUNTIME-K31-FINAL.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "SpToolCallingManager.newPendings 与 executeWithoutSnapshot 入口先整批校验 AssistantMessage.ToolCall；任一调用为 null 或 id/name 空白则整批失败，不构造/写入 pending、不调用 kindOf、不进入确认门/执行器，混合批不部分执行；失败返回普通 UserMessage 中的 ToolResultEnvelope.failed(ILLEGAL_ARGUMENT, ...) 结构化文本，不含 AssistantMessage.ToolCall 或 ToolResponseMessage，不生成占位 ID/默认名称。",
+          "reason": "含 null/空白 id/name 的工具调用无法通过 Spring AI/OpenAI 请求边界或 MessageJsonCodec 持久化，必须在入口阻断新坏数据并保证混合批无部分执行。",
+          "impact": "仅影响包含无效工具调用身份字段的批；合法工具批的 pending 构建、kindOf、预检、执行、台账、结算和历史路径不变。"
+        },
+        {
+          "change": "AiTools.checkJobStatus 在调用 jobService.findById 前校验 jobId 非 null，null 时抛 CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT, \"jobId is required\")。",
+          "reason": "必填 jobId 缺失时不得进入 Spring Data 空 ID 查询路径，按既有 ILLEGAL_ARGUMENT 契约拒绝。",
+          "impact": "仅影响 null jobId 调用；正常 jobId 查询与返回格式不变。"
+        },
+        {
+          "change": "RunStore.decodePendings 对单条反序列化异常、JSON null、缺 name 或 blank toolCallId 的 entry 逐条 WARN 并跳过；合法 entry 保留原顺序及 request/decision marker 合并。",
+          "reason": "历史 pending 坏记录不得导致整批读取失败或向调用方注入 null 条目。",
+          "impact": "仅跳过历史坏 entry；合法 pending 的反序列化、顺序、marker/decision 合并和 pending 存储格式不变。"
+        },
+        {
+          "change": "MessageJsonCodec.deserializeAll 仅跳过 null 或空白字符串并 WARN；非法 JSON 与损坏 type 仍走既有明确失败。",
+          "reason": "避免历史空白消息元素拖垮整批，同时不吞并真实协议错误。",
+          "impact": "仅影响空白/Null 历史元素；合法消息保真、顺序及其他协议失败语义不变。"
+        },
+        {
+          "change": "AiContext.fromMap 对 page/taskType/step/taskStatus 仅接受 String/null；taskId 通过现有 JsonValues.longValueExact 仅接受十进制字符串或数学精确整数/null；extra 仅接受 Map/null；非法值抛含字段名的 IllegalArgumentException。",
+          "reason": "损坏快照上下文类型不得被强转或 Objects.toString 静默合法化，也不能默认成其他任务。",
+          "impact": "仅影响损坏/非法类型快照；正常 toMap/fromMap 往返与 AiContext.of 行为不变。"
+        },
+        {
+          "change": "ExportStartForm.prepareLaunch 先保存局部 RunSnapshot 并在缺失时严格抛含 runId 的 IllegalStateException；非严格返回 Optional.empty()（调用方保持 NOT_DUE），且不触碰 preflight。",
+          "reason": "消除快照缺失时 NPE 与重复读取，保持严格失败关闭和非严格挂起策略。",
+          "impact": "仅影响快照缺失路径；快照存在时的冲突检查、preflight 参数与确认卡流程不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 prepareLaunch：局部 RunSnapshot 在两条 prepareExport 分支复用；snapshot==null 时 strict 抛带 runId 的 IllegalStateException，非 strict WARN 后返回 Optional.empty()，不调用 preflight；其余 hasIssued/ledger/hasJobConflict/preflight/确认卡逻辑不变；IDEA Reformat 命中 worktree 该文件返回 ok 且 SHA-256 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 A2/A3/A4：executeToolCallsResolved 在 stamp/registry/budget 前调用 newPendings，整批扫描无效 call 后直接返回 invalidToolCallsResult；invalidToolCallsResult 仅复制 prompt instructions 并追加普通 UserMessage(ToolResultEnvelope.failed(ILLEGAL_ARGUMENT, ...).toModelJson)，无 AssistantMessage.ToolCall/ToolResponseMessage；executeWithoutSnapshot 入口同源整批拦截；合法批原 pending/kindOf/执行/结算路径不变；IDEA Reformat 命中 worktree 该文件返回 ok 且 SHA-256 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/MessageJsonCodec.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 deserializeAll 仅跳过 StringUtils.isBlank 的 raw 并记录参数化 WARN，合法消息继续按原顺序 deserialize；非法 JSON/非法 type 不吞并；IDEA Reformat 命中 worktree 该文件返回 ok 且 SHA-256 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 decodePendings 将 readValue 放入单条 try/catch，异常、null、blank name/toolCallId 均 WARN 并跳过，合法 entry 才 applyRequestMarker/applyDecisionMarker 并 add；未改存储格式/单条读口/顺序契约；IDEA Reformat 命中 worktree 该文件返回 ok 且 SHA-256 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiContext.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 fromMap 的 textValue/taskIdValue 校验：文本字段仅 String/null，taskId 复用 JsonValues.longValueExact，extra 仅 Map/null，错误均含字段名；正常 toMap/fromMap 与 of 行为未改；IDEA Reformat 命中 worktree 该文件返回 ok 且 SHA-256 未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 checkJobStatus 仅在 findById 前增加 jobId==null 的 CodedIllegalArgumentException(ILLEGAL_ARGUMENT, jobId is required)；正常查询与格式化输出不变；IDEA Reformat 命中 worktree 该文件返回 ok 且 SHA-256 未变。"
+        },
+        {
+          "path": "docs/delivery/null-runtime-fix-delivery-2026-12-21.md",
+          "status": "checked",
+          "reason": "新增简短 runtime 交付摘要，记录范围、6 生产/6 测试、功能逻辑变化、验证边界与 NOT_RUN；无本机绝对路径、用户名、密钥，未夹带 A1/A9 或条件摘要。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅复用既有 Apache Commons Lang/Strings、ObjectUtils、CollectionUtils、Spring AI 消息模型和项目 JsonValues/ToolResultEnvelope；未新增依赖、工具类或 mapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 null 判空、集合/Map 处理、JsonValues.longValueExact 类型边界与日志参数化；方法规模与复杂度未越界；无通配/静态 import；新增 private record PendingPlan 与字段匹配既有风格；IDEA Reformat 仅 worktree 6 生产文件返回 ok 且 SHA-256 不变。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增 WARN 均为固定消息参数化日志，最多记录 runId/callCount/key/index 等安全标识，不打印完整 pending JSON、Prompt 或敏感信息；RunStore 反序列化异常把 Throwable 作为末参记录；MessageJsonCodec 不吞非法 JSON/type，非法工具批返回安全结构化失败文本，不把异常 getMessage/堆栈返回前端。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "仅修改后端工具执行、运行存储与上下文解析、上下文校验与导出表单快照读取，以及测试；未改前端 ToC 文案、卡片交互、i18n 或页面行为。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "非法工具失败仅以普通 UserMessage 进入下一跳请求且无工具载体，未新增协议字段；RunStore pending 反序列化坏条目隔离未新增 key/字段/TTL，合法条目顺序与 marker 合并保持；MessageJsonCodec 空白跳过不改变合法协议保真；并发 gate/lease/claim 路径未改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改 UTF-8 字节解码、SSE 完整帧解析或字素截断；MessageJsonCodec 仅在完整解析边界跳过空白字符串，非法 JSON 仍明确失败；AiContext 使用既有 JSON 数值精确口径，无二次转码或协议截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核集成 427acf2e 后 6 生产 + 6 测试与交付摘要，确认未夹带 A1/A9；IDEA Reformat 仅对 worktree 6 生产文件返回 ok 且前后 SHA-256 一致、主仓未被改写；worktree 上 SpToolCallingManagerInvalidToolCallTest 6、ReasoningReplayRequestTest+MessageJsonCodecProtocolTest 29、其余相关批量 47 及 compile/checkstyle/pmd 均 BUILD SUCCESS；既有 ExportStartFormTest.launchPreflightSkipsBlankText 与 ScopeGuard 基线失败未计通过；check-d6-sync、真实 pre-commit 与提交后干净 archive 相关类批量回归结果记录于仓外交付报告。"
+        }
+      }
     }
   ]
 }

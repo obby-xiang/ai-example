@@ -442,6 +442,9 @@ public class AiTools {
     @ToolCategory(ToolMeta.Category.R)
     public String checkJobStatus(
             @ToolParam(description = "作业ID（必须来自已启动作业返回的作业编号或已有作业信息，不是任务ID）") Long jobId) {
+        if (jobId == null) {
+            throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT, "jobId is required");
+        }
         Job job = jobService.findById(jobId);
         return String.format("作业 #%d [%s] 状态:%s 进度:%d/%d 错误:%d",
                 job.getId(), job.getJobType(), job.getStatus(),

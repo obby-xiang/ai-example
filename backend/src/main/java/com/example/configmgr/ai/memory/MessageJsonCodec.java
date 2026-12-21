@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.memory;
 
 import com.example.configmgr.ai.config.ProtocolJson;
+import lombok.extern.slf4j.Slf4j;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -33,6 +34,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * 时间戳存于 metadata 的 {@value #FIELD_TIMESTAMP} 键（ISO-8601），不另存顶层副本；反序列化只读
  * metadata，因此序列化结果对同一消息是幂等的。
  */
+@Slf4j
 public final class MessageJsonCodec {
 
     /**
@@ -54,7 +56,12 @@ public final class MessageJsonCodec {
 
     public List<Message> deserializeAll(List<String> rawMessages) {
         List<Message> out = new ArrayList<>(rawMessages.size());
-        for (String raw : rawMessages) {
+        for (int index = 0; index < rawMessages.size(); index++) {
+            String raw = rawMessages.get(index);
+            if (StringUtils.isBlank(raw)) {
+                log.warn("skipping blank stored chat message entry index={}", index);
+                continue;
+            }
             out.add(deserialize(raw));
         }
         return out;
