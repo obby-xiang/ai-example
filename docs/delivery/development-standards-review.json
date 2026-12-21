@@ -736,6 +736,57 @@
           "reason": "逐 hunk 审查本批 3 文件（1 生产+2 测试）；组件新用例 RED（预计 calls[0][3] undefined）→ GREEN，两段配置共享回归用例与全链回归通过；实际命令 vue-tsc、定向 ESLint（ImportPrepareCard.vue）、npm run build 均 EXIT_CODE=0；逐文件 vitest 与干净归档回归日志保留命令/用例名/EXIT_CODE；真实模型/浏览器复测与全量前端套件 NOT_RUN，未写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e7038df758b652df54ae8bcb6d6e2901b14143c5874ee0af3c8be1c8348cb0ab",
+      "status": "reviewed",
+      "reason": "按用户明确指令仅还原 87fe4de4 引入的问题读帧/降级逻辑到父提交 8abb274a 的处理方式：正常空差量、缺帧/坏帧跳过及 gap 探测失败不再直接升级为 degraded 中断；未回退整个提交，未修改其它生产文件、测试、协议或后端业务逻辑。当前暂存区仅 RedisFrameStore.java 与本记录，已逐 hunk 核对；实际执行 mvn -o -q -s maven-settings.xml -DskipTests compile 通过。用户明确要求本批不做独立审查、后补测试与根治方案，故测试和真实多实例复测均为 NOT_RUN，未写成通过。",
+      "reviewedAt": "2026-12-21T11:08:07+08:00",
+      "reviewer": "K3.1 Pro 主控按用户明确指令直接还原；未执行独立 DeepSeek/K3 审查",
+      "specChanges": [
+        {
+          "change": "RedisFrameStore 的 streamFramesAbove/readRange/readNewestWindow/windowGapBelowHead/frameOf/readRawFrom/readRawAfterEntry 恢复 87fe4de4 前的处理方式：正常空差量返回非 degraded，缺 frame/JSON 损坏条目跳过，gap 探测失败不报截断，读取异常按无新差量处理；不再把这些情况直接置 degraded=true。",
+          "reason": "87fe4de4 将上述读取情况改为 degraded 后，重挂/续跑可能直接以错误终帧或重挂耗尽中断，用户要求先还原问题逻辑，后续再补测试与根治方案。",
+          "impact": "恢复修改前的帧读取与续跑收尾行为；未改变归档写入、容量治理、其它 AI 流程或 EXPORT 业务语义。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "仅还原读帧与降级相关代码，删除新增的 RangeRead/WindowGapProbe 及 Gap 专用异常，恢复缺帧跳过、异常按无差量处理与 false degraded；未回退 PayloadBuild/ScriptBody、容量治理或其它逻辑。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；删除不再使用的 ArrayUtils 导入，继续复用项目现有 Redis/JSON/Commons 能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "恢复原有方法签名与 record 形态，未新增方法或布尔接口；实际 mvn -DskipTests compile 通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "恢复既有 WARN 与异常上下文保留方式，真实读取异常仍可观测；本批未伪造成功测试结果，测试与多实例复测边界如实标为 NOT_RUN。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "恢复修改前续跑收尾行为，避免正常重挂被直接降级为中断提示；未新增用户提示、卡片或交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅调整 Redis Stream 读取与降级判定，未修改键、TTL、订阅、租约、锁或多实例拓扑；正常空差量不再误判 degraded。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "缺 frame 与损坏 JSON 按修改前方式跳过，不新增解码或字符串处理；SSE 帧结构未改。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐 hunk 核对当前暂存内容并生成有效 v4 指纹；实际 compile 通过。按用户要求未执行独立审查、测试或真实多实例复测，均为 NOT_RUN，后续根治与测试另补。"
+        }
+      }
     }
   ]
 }
