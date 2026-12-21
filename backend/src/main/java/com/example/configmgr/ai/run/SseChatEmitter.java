@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
@@ -644,6 +645,41 @@ public class SseChatEmitter {
     private final AtomicBoolean terminalFrameSeen = new AtomicBoolean(false);
 
     /**
+     * 统一终帧对账的有界失败计数：归档读不出 / 补帧暂不可确认时累计，预算耗尽后明确 degraded。
+     */
+    private static final int TERMINAL_RECONCILE_MAX_ATTEMPTS = 3;
+
+    private final AtomicInteger terminalReconcileUnconfirmedAttempts = new AtomicInteger();
+
+    /**
+     * 身份首次解析与同一钩子内的快照读取共用结果（仅当本次调用触发了身份解析时消费一次）。
+     */
+    private volatile RunSnapshot identityResolutionSnapshot;
+
+    /**
+     * 统一终帧对账结果（快照与归档均为三态，不作为新的全局交付事实）。
+     */
+    public enum TerminalReconcileResult {
+        NOT_TERMINAL,
+        NO_SNAPSHOT,
+        TERMINAL_ARCHIVED,
+        TERMINAL_BACKFILLED,
+        TERMINAL_PENDING,
+        TERMINAL_UNKNOWN,
+        UNKNOWN,
+        DEGRADED;
+
+        public boolean isTerminalSnapshot() {
+            return this == TERMINAL_ARCHIVED || this == TERMINAL_BACKFILLED
+                    || this == TERMINAL_PENDING || this == TERMINAL_UNKNOWN;
+        }
+    }
+
+    private enum TailProbe {
+        TERMINAL, NOT_TERMINAL, UNKNOWN
+    }
+
+    /**
      * 出帧互斥（S5c-3 / S5c-2）：取号 → 落归档 → 入队必须是一次不可分割的动作。
      *
      * <p>
@@ -1017,9 +1053,18 @@ public class SseChatEmitter {
     private boolean isAttachKeepaliveNeeded() {
         return this.attachKeepaliveScheduler != null
                 && !this.drivingHere.get()
-                && !this.terminating.get()
                 && !this.terminalFrameSeen.get()
+                && (!this.terminating.get() || hasTerminalExpectedSubscriber())
                 && CollectionUtils.isNotEmpty(this.subscribers);
+    }
+
+    private boolean hasTerminalExpectedSubscriber() {
+        for (Subscription sub : this.subscribers) {
+            if (!sub.closed && !sub.terminating && sub.terminalExpected) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1298,6 +1343,11 @@ public class SseChatEmitter {
         } finally {
             flushWakeSyncIfUnlocked();
         }
+        if (page.degraded()) {
+            Map<String, Object> extra = new LinkedHashMap<>();
+            extra.put("terminalUnconfirmed", true);
+            notifyCurrentSubscribersDegraded(extra, "periodic reconcile encountered corrupt or degraded archive record");
+        }
         if (this.terminalFrameSeen.get()) {
             stopAttachKeepalive();
         }
@@ -1343,6 +1393,19 @@ public class SseChatEmitter {
     }
 
     private void reconcileArchiveScoped() {
+        TerminalReconcileResult reconciled = reconcileTerminalFrame("periodic-reconcile");
+        if (reconciled == TerminalReconcileResult.TERMINAL_ARCHIVED) {
+            deliverWakeForCurrentSubscribers();
+            return;
+        }
+        if (reconciled == TerminalReconcileResult.TERMINAL_BACKFILLED
+                || reconciled == TerminalReconcileResult.DEGRADED) {
+            return;
+        }
+        if (reconciled == TerminalReconcileResult.TERMINAL_PENDING
+                || reconciled == TerminalReconcileResult.TERMINAL_UNKNOWN) {
+            markActiveSubscribersTerminalExpected();
+        }
         final long from;
         synchronized (this.emitLock) {
             if (!isAttachKeepaliveNeeded()) {
@@ -1636,7 +1699,7 @@ public class SseChatEmitter {
      * 后续重挂仍可继续）。前端看门狗只作为最后兜底，不再是唯一收敛手段。
      */
     private ReplayResult attachReplay(Subscription sub, ReplayStart start, long startCursor, Long lastSeq,
-                                      boolean tailTerminal) {
+                                      TailProbe tailProbe) {
         ReplayResult plan;
         try {
             synchronized (this.emitLock) {
@@ -1656,42 +1719,117 @@ public class SseChatEmitter {
                     log.debug("reattach replay first page enqueued runId={} lastSeq={} staged={} morePages={}", this.runId, lastSeq,
                             plan.staged(), sub.isReplayActive());
                 }
-                if (plan.degraded()) {
-                    warnOnce(this.replayDegradedWarned,
-                            "replay degraded runId={} terminal={} lastSeq={} staged={} (typed error then close, not normal empty replay)",
-                            "replay degraded runId={} terminal={} lastSeq={} staged={} (typed error then close, not normal empty replay) (already warned) further occurrences may be suppressed",
-                            this.runId, sub.terminalExpected, lastSeq, plan.staged());
-                    finishDegradedReplay(sub, plan);
-                } else {
-                    boolean archivedTerminal = plan.terminalFrame()
-                            || (!sub.isReplayActive() && plan.staged() == 0 && tailTerminal);
-                    // 归档没有终帧且本轮还没收尾 ⇒ 后面还有（或即将有）实时帧，订阅必须留着。
-                    boolean waitForLiveTerminalFrame = !archivedTerminal && !this.terminating.get();
-                    if (waitForLiveTerminalFrame) {
-                        if (plan.staged() > 0 || sub.isReplayActive()) {
-                            // 回放已按页读入 —— 即使第一页全部被过滤（staged=0），也要让 drain
-                            // 继续把剩余页面读完；"队空才收尾"的判据里已经带上 replayActive。
-                            kickDrain(sub);
-                        }
-                    } else {
-                        // 回放已含终帧（或本轮已 complete，不会再有新帧）：排空回放后收尾，不悬挂。
-                        // 只有"回放读到底且队列排空"才允许 complete —— drain 的 ready 判据含
-                        // {@code !isReplayActive()}，因此这里只置收尾意图 + 起 drain。
-                        sub.terminating = true;
-                        if (!sub.isReplayActive() && sub.queue.isEmpty() && this.emitting.get() == 0) {
-                            completeOne(sub);
-                        } else {
-                            // 在飞 emit 尚未落档/入队时不能据"空回放"关闭；kickDrain 排空后由
-                            // finishDrain / 最后一个 emit 的 finally 收尾。
-                            kickDrain(sub);
-                        }
-                    }
-                }
+                plan = handleReplayFirstPage(sub, plan, lastSeq, tailProbe);
             }
         } finally {
             flushWakeSyncIfUnlocked();
         }
         return plan;
+    }
+
+    private ReplayResult handleReplayFirstPage(Subscription sub, ReplayResult plan, Long lastSeq, TailProbe tailProbe) {
+        if (plan.degraded()) {
+            warnOnce(this.replayDegradedWarned,
+                    "replay degraded runId={} terminal={} lastSeq={} staged={} (typed error then close, not normal empty replay)",
+                    "replay degraded runId={} terminal={} lastSeq={} staged={} (typed error then close, not normal empty replay) (already warned) further occurrences may be suppressed",
+                    this.runId, sub.terminalExpected, lastSeq, plan.staged());
+            finishDegradedReplay(sub, plan);
+            return plan;
+        }
+        boolean archivedTerminal = plan.terminalFrame()
+                || (!sub.isReplayActive() && plan.staged() == 0
+                && (tailProbe == TailProbe.TERMINAL || sub.terminalArchiveConfirmed));
+        if (!archivedTerminal && tailProbe == TailProbe.UNKNOWN) {
+            if (this.attachKeepaliveScheduler == null) {
+                ReplayResult degraded = degradePlan(plan);
+                finishDegradedReplay(sub, degraded);
+                return degraded;
+            }
+            scheduleTailProbeRetry(sub);
+        }
+        // 归档没有终帧且本轮还没收尾 ⇒ 后面还有（或即将有）实时帧，订阅必须留着。
+        // 终态快照的旧 complete()/terminating 不得阻止新的终态补偿挂接。
+        boolean waitForLiveTerminalFrame = !archivedTerminal
+                && (!this.terminating.get() || sub.terminalExpected);
+        if (waitForLiveTerminalFrame) {
+            if (plan.staged() > 0 || sub.isReplayActive()) {
+                kickDrain(sub);
+            }
+            return plan;
+        }
+        completeReplaySubscriberNow(sub);
+        return plan;
+    }
+
+    private void completeReplaySubscriberNow(Subscription sub) {
+        // 回放已含终帧（或本轮已 complete，不会再有新帧）：排空回放后收尾，不悬挂。
+        sub.terminating = true;
+        if (!sub.isReplayActive() && sub.queue.isEmpty() && this.emitting.get() == 0) {
+            completeOne(sub);
+        } else {
+            kickDrain(sub);
+        }
+    }
+
+    private static ReplayResult degradePlan(ReplayResult plan) {
+        return plan.degraded() ? plan : new ReplayResult(plan.staged(), true, plan.terminalFrame(),
+                plan.truncated(), plan.trimmedFromSeq(), plan.trimmedToSeq());
+    }
+
+    private void scheduleTailProbeRetry(Subscription sub) {
+        if (sub.tailProbeRetry.compareAndSet(false, true)) {
+            scheduleTailProbeRetryTask(sub, this.driveGeneration.get());
+        }
+    }
+
+    private void scheduleTailProbeRetryTask(Subscription sub, long scheduledGeneration) {
+        ScheduledExecutorService scheduler = this.attachKeepaliveScheduler;
+        if (scheduler == null) {
+            sub.tailProbeRetry.set(false);
+            return;
+        }
+        try {
+            scheduler.schedule(AiTrace.wrap(() -> {
+                try {
+                    this.deliveryExecutor.execute(AiTrace.wrap(() -> runTailProbeRetry(sub, scheduledGeneration)));
+                } catch (RejectedExecutionException ex) {
+                    sub.tailProbeRetry.set(false);
+                    log.warn("tail probe retry not dispatched runId={}", this.runId, ex);
+                }
+            }), UNARCHIVED_TERMINAL_GRACE_SECONDS, TimeUnit.SECONDS);
+        } catch (RejectedExecutionException ex) {
+            sub.tailProbeRetry.set(false);
+            log.warn("tail probe retry not scheduled runId={}", this.runId, ex);
+        }
+    }
+
+    private void runTailProbeRetry(Subscription sub, long scheduledGeneration) {
+        sub.tailProbeRetry.set(false);
+        synchronized (this.emitLock) {
+            if (sub.closed || sub.terminating || this.driveGeneration.get() != scheduledGeneration) {
+                return;
+            }
+        }
+        TailProbe probe = probeTailFrame(sub.replayOrphanFloor);
+        if (probe == TailProbe.TERMINAL) {
+            synchronized (this.emitLock) {
+                if (!sub.closed && !sub.terminating) {
+                    sub.terminating = true;
+                    completeWhenDrained(sub);
+                }
+            }
+            return;
+        }
+        if (probe == TailProbe.NOT_TERMINAL) {
+            return;
+        }
+        if (sub.tailProbeRetryAttempts.incrementAndGet() <= UNARCHIVED_TERMINAL_GRACE_RETRIES) {
+            scheduleTailProbeRetryTask(sub, scheduledGeneration);
+            return;
+        }
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("terminalUnconfirmed", true);
+        notifyCurrentSubscribersDegraded(extra, "tail terminal probe unavailable budget exhausted");
     }
 
     public ReplayResult replayAndAttachWithStatus(SseEmitter emitter, Long lastSeq, boolean terminal) {
@@ -1700,19 +1838,32 @@ public class SseChatEmitter {
         sub.wakeFloor = Math.max(0L, ObjectUtils.getIfNull(lastSeq, 0L));
         sub.terminalExpected = terminal;
         long startCursor = Math.max(0L, ObjectUtils.getIfNull(lastSeq, 0L));
+        // /events 入口先执行统一快照与归档检查（不得被旧的 terminalFrameSeen/terminating 短路）。
+        TerminalReconcileResult reconcile = reconcileTerminalFrame("events-entry");
+        if (reconcile.isTerminalSnapshot()) {
+            sub.terminalExpected = true;
+        }
+        if (reconcile == TerminalReconcileResult.TERMINAL_PENDING
+                || reconcile == TerminalReconcileResult.TERMINAL_UNKNOWN) {
+            sub.terminalReconcilePending = true;
+        }
+        if (reconcile == TerminalReconcileResult.TERMINAL_ARCHIVED
+                || reconcile == TerminalReconcileResult.TERMINAL_BACKFILLED) {
+            sub.terminalArchiveConfirmed = true;
+        }
         // I-1 + 资源修复批：唤醒订阅<b>先于回放读</b>建立，且在<b>锁外</b>（订阅是 Redis 容器级 I/O）。
         // 分页 Redis 读也在<b>锁外</b>完成 —— 读之后才回锁挂订阅并入队；回放游标覆盖读取期间
         // 新归档的帧，唤醒订阅覆盖"读之后、入队之前"的实时帧。
         ReplayStart start;
-        boolean tailTerminal;
+        TailProbe tailProbe;
         ReplayResult plan;
         try {
             ensureWakeSubscribed();
             start = readReplayStart(sub, lastSeq);
             // 差量读为空时探一格归档尾部（一次单帧读；放在锁外）。lastSeq 恰好等于 done.seq 时，
             // 差量里看不到终帧，不能据此又挂上去等一个永远不会再发的 done。
-            tailTerminal = lastSeq != null && isTailFrameIsTerminal(lastSeq);
-            plan = attachReplay(sub, start, startCursor, lastSeq, tailTerminal);
+            tailProbe = probeTailFrame(lastSeq);
+            plan = attachReplay(sub, start, startCursor, lastSeq, tailProbe);
         } finally {
             flushWakeSyncIfUnlocked();
         }
@@ -1740,6 +1891,15 @@ public class SseChatEmitter {
         if (!sub.closed && !sub.terminating && !sub.isReplayActive()) {
             // M6：首屏与尾部复查都读完（空/短回放）且没有终帧时，离线重挂进入终帧宽限。
             scheduleUnarchivedTerminalGraceIfNeeded(sub);
+            if (!sub.closed && !sub.terminating && sub.terminalReconcilePending
+                    && this.attachKeepaliveScheduler == null && !this.terminalFrameSeen.get()) {
+                Map<String, Object> extra = new LinkedHashMap<>();
+                extra.put("unarchivedTerminal", true);
+                extra.put("terminalUnconfirmed", true);
+                extra.put("replayReattach", true);
+                closeCurrentSubscriptionsWithUnarchivedTerminal(extra,
+                        "terminal frame unconfirmed and no grace scheduler available");
+            }
         }
         return plan;
     }
@@ -1754,33 +1914,48 @@ public class SseChatEmitter {
      *
      * <p>探测失败（读抖动/原文读口抛异常）一律按"没探到"处理：宁可多挂一次，不误关活连接。
      */
-    private boolean isTailFrameIsTerminal(Long lastSeq) {
+    private TailProbe probeTailFrame(Long lastSeq) {
         if (lastSeq == null || lastSeq <= 0L) {
-            return false;
+            return TailProbe.NOT_TERMINAL;
         }
-        List<FrameStore.RawFrame> tail;
         TenantUser identity = deliveryIdentity();
         if (identity == null) {
-            return false;
+            return TailProbe.UNKNOWN;
         }
+        FrameStore.RawReadResult result;
         try {
             try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
                 // 真实 COUNT=1（XRANGE + COUNT），不做整窗读后裁剪。
-                tail = this.frames.readRawFrom(this.runId, lastSeq - 1L, 1);
+                result = readRawWithStatus(lastSeq - 1L, 1);
             }
         } catch (Exception ex) {
             log.warn("replay terminal probe failed runId={} lastSeq={}", this.runId, lastSeq, ex);
-            return false;
+            return TailProbe.UNKNOWN;
         }
+        if (result.degraded()) {
+            return TailProbe.UNKNOWN;
+        }
+        List<FrameStore.RawFrame> tail = result.frames();
         if (CollectionUtils.isEmpty(tail)) {
-            return false;
+            return TailProbe.NOT_TERMINAL;
         }
         Optional<ParsedFrame> parsed = parseRawFrame(tail.getFirst());
         if (parsed.isEmpty()) {
-            return false;
+            log.warn("replay terminal probe corrupt tail frame runId={} lastSeq={} (unknown, bounded retry)", this.runId, lastSeq);
+            return TailProbe.UNKNOWN;
         }
         String type = String.valueOf(parsed.get().fields().get("type"));
-        return "done".equals(type) || "error".equals(type);
+        return "done".equals(type) || "error".equals(type) ? TailProbe.TERMINAL : TailProbe.NOT_TERMINAL;
+    }
+
+    private FrameStore.RawReadResult readRawWithStatus(long afterSeq, int limit) {
+        FrameStore.RawReadResult result = this.frames.readRawFromWithStatus(this.runId, afterSeq, limit);
+        if (result == null) {
+            log.warn("raw archive read returned null status runId={} afterSeq={} (treating as degraded)",
+                    this.runId, afterSeq);
+            return new FrameStore.RawReadResult(List.of(), true);
+        }
+        return result;
     }
 
     /**
@@ -2130,24 +2305,23 @@ public class SseChatEmitter {
         if (meta == null) {
             meta = new FrameStore.ReadResult(List.of(), false, false, 0L, 0L);
         }
-        List<FrameStore.RawFrame> raw;
+        List<FrameStore.RawFrame> raw = List.of();
+        boolean rawDegraded = false;
         try {
-            raw = this.frames.readRawFrom(this.runId, afterSeq, REPLAY_PAGE_FRAMES);
+            FrameStore.RawReadResult rawResult = readRawWithStatus(afterSeq, REPLAY_PAGE_FRAMES);
+            raw = rawResult.frames();
+            rawDegraded = rawResult.degraded();
         } catch (RuntimeException ex) {
             warnOnce(this.replayReadFailureWarned,
                     "replay raw page read failed runId={} afterSeq={} (falling back to typed reader)",
                     "replay raw page read failed runId={} afterSeq={} (falling back to typed reader) (already warned) further occurrences may be suppressed",
                     this.runId, afterSeq, ex);
-            raw = List.of();
-        }
-        if (raw == null) {
-            raw = List.of();
         }
         if (CollectionUtils.isNotEmpty(raw)) {
-            return new ReplayStart(raw, null, meta.degraded(), meta);
+            return new ReplayStart(raw, null, rawDegraded || meta.degraded(), meta);
         }
-        if (meta.degraded()) {
-            // I-1：末号/元数据不可读时不得宣称"空回放"。
+        if (rawDegraded || meta.degraded()) {
+            // I-1：末号/元数据/原文读失败时不得宣称"空回放"。
             return new ReplayStart(List.of(), null, true, meta);
         }
         OptionalLong last = lastSeqIfKnownQuietly();
@@ -2168,9 +2342,12 @@ public class SseChatEmitter {
             return new ReplayResult(0, false, false, false, 0L, 0L);
         }
         boolean progressed;
+        boolean replayDegraded = start.degraded();
         if (CollectionUtils.isNotEmpty(start.raw())) {
-            progressed = isRawReplayPageStaged(sub, start.raw());
-            sub.replayMorePages = progressed;
+            ReplayProgress rawProgress = isRawReplayPageStaged(sub, start.raw());
+            progressed = rawProgress.progressed();
+            replayDegraded = replayDegraded || rawProgress.degraded();
+            sub.replayMorePages = progressed && !rawProgress.degraded();
         } else if (start.typedPage() != null) {
             progressed = isReplayPageStaged(sub, start.typedPage());
             // 类型化读口也"可能还有下一页"：多读一次由末号确认收敛，避免"读之后、挂订阅之前"归档的帧
@@ -2196,7 +2373,7 @@ public class SseChatEmitter {
         // M6 宽限不在这里排：首屏之后还要做锁外尾部复查，可能还有分页要读；宽限由
         // replayAndAttach 的收尾处（或 advanceReplay 读到底时）触发，避免刚排程就遇到 replayActive。
         FrameStore.ReadResult meta = start.meta();
-        return new ReplayResult(staged, start.degraded(), sub.replayTerminalSeen, meta.truncated(),
+        return new ReplayResult(staged, replayDegraded, sub.replayTerminalSeen, meta.truncated(),
                 meta.trimmedFromSeq(), meta.trimmedToSeq());
     }
 
@@ -2513,18 +2690,23 @@ public class SseChatEmitter {
                 trimFrom = meta.trimmedFromSeq();
                 trimTo = meta.trimmedToSeq();
             }
-            rawPage = this.frames.readRawFrom(this.runId, from, REPLAY_PAGE_FRAMES);
-            if (rawPage == null) {
-                rawPage = List.of();
-            }
+            FrameStore.RawReadResult rawResult = readRawWithStatus(from, REPLAY_PAGE_FRAMES);
+            rawPage = rawResult.frames();
+            boolean rawDegraded = rawResult.degraded();
             if (rawPage.isEmpty()) {
-                last = lastSeqIfKnownQuietly();
-                if (last != null && last.isPresent() && last.getAsLong() <= from) {
-                    tailConfirmed = true;
+                if (rawDegraded) {
+                    degraded = true;
                 } else {
-                    typed = this.frames.readFromWithStatus(this.runId, from, REPLAY_PAGE_FRAMES);
-                    degraded = typed == null || typed.degraded();
+                    last = lastSeqIfKnownQuietly();
+                    if (last != null && last.isPresent() && last.getAsLong() <= from) {
+                        tailConfirmed = true;
+                    } else {
+                        typed = this.frames.readFromWithStatus(this.runId, from, REPLAY_PAGE_FRAMES);
+                        degraded = typed == null || typed.degraded();
+                    }
                 }
+            } else if (rawDegraded) {
+                degraded = true;
             }
         } catch (RuntimeException ex) {
             // I-minor：续读异常不得逃出 drain（那会静默停在半途）；按读降级收流。
@@ -2546,8 +2728,10 @@ public class SseChatEmitter {
         int readCount = 0;
         boolean degraded = page.degraded();
         if (CollectionUtils.isNotEmpty(page.rawPage())) {
-            readCount = page.rawPage().size();
-            progressed = isRawReplayPageStaged(sub, page.rawPage());
+            ReplayProgress rawProgress = isRawReplayPageStaged(sub, page.rawPage());
+            progressed = rawProgress.progressed();
+            readCount = rawProgress.readCount();
+            degraded = degraded || rawProgress.degraded();
         } else if (typedPage != null) {
             readCount = typedPage.size();
             progressed = isReplayPageStaged(sub, typedPage);
@@ -2608,6 +2792,7 @@ public class SseChatEmitter {
                 if (sub.replayTerminalSeen) {
                     sub.terminating = true;
                 } else {
+                    sub.replayEndReconcileNeeded = true;
                     // M6：离线重挂读到尾却没有终帧 ⇒ 进入终帧宽限（复用 terminalUnarchived）。
                     scheduleUnarchivedTerminalGraceIfNeeded(sub);
                 }
@@ -2629,6 +2814,9 @@ public class SseChatEmitter {
                 sub.terminating = true;
             }
             if (!sub.replayMorePages) {
+                if (!sub.replayTerminalSeen) {
+                    sub.replayEndReconcileNeeded = true;
+                }
                 // M6：离线重挂（快照终态、归档无终帧）在此排空后走既有 terminalUnarchived 恢复链。
                 scheduleUnarchivedTerminalGraceIfNeeded(sub);
             }
@@ -2687,27 +2875,33 @@ public class SseChatEmitter {
 
     private ArchivePage scanRawArchivePage(long cursor, int pageLimit,
                                            java.util.function.Predicate<Map<String, Object>> match) {
-        List<FrameStore.RawFrame> raw;
+        FrameStore.RawReadResult rawResult;
         try {
-            raw = this.frames.readRawFrom(this.runId, cursor, pageLimit);
+            rawResult = readRawWithStatus(cursor, pageLimit);
         } catch (RuntimeException ex) {
             log.warn("archive probe raw read failed runId={} cursor={}", this.runId, cursor, ex);
             return new ArchivePage(ArchiveScan.UNKNOWN, cursor, 0);
         }
+        List<FrameStore.RawFrame> raw = rawResult.frames();
         if (CollectionUtils.isEmpty(raw)) {
-            return new ArchivePage(null, cursor, 0);
+            return rawResult.degraded()
+                    ? new ArchivePage(ArchiveScan.UNKNOWN, cursor, 0)
+                    : new ArchivePage(null, cursor, 0);
         }
         long next = cursor;
         for (FrameStore.RawFrame item : raw) {
+            Optional<ParsedFrame> parsed = parseRawFrame(item);
+            if (parsed.isEmpty()) {
+                return new ArchivePage(ArchiveScan.UNKNOWN, next, raw.size());
+            }
             if (item.seq() > next) {
                 next = item.seq();
             }
-            Optional<ParsedFrame> parsed = parseRawFrame(item);
-            if (parsed.isPresent() && match.test(parsed.get().fields())) {
+            if (match.test(parsed.get().fields())) {
                 return new ArchivePage(ArchiveScan.FOUND, next, raw.size());
             }
         }
-        if (next <= cursor) {
+        if (rawResult.degraded() || next <= cursor) {
             return new ArchivePage(ArchiveScan.UNKNOWN, next, raw.size());
         }
         return new ArchivePage(null, next, raw.size());
@@ -2864,7 +3058,10 @@ public class SseChatEmitter {
                                                    java.util.function.Predicate<Map<String, Object>> match) {
         for (FrameStore.RawEntryFrame item : entries) {
             Optional<ParsedFrame> parsed = parseRawFrame(new FrameStore.RawFrame(item.seq(), item.json()));
-            if (parsed.isPresent() && match.test(parsed.get().fields())) {
+            if (parsed.isEmpty()) {
+                return new ArchiveEntryScan(true, ArchiveScan.UNKNOWN, null, 0);
+            }
+            if (match.test(parsed.get().fields())) {
                 return new ArchiveEntryScan(true, ArchiveScan.FOUND, null, 0);
             }
         }
@@ -2892,17 +3089,15 @@ public class SseChatEmitter {
     /**
      * 把一页<b>归档原文</b>放进分页暂存（调用方持 {@link #emitLock}）。
      *
-     * <p>只解析一次（type/seq 用于终帧与孤儿判定），入队仍复用队列元素；游标按原文记录的
-     * {@code seq} 推进 —— 即使某条帧体坏损（解析失败被跳过），也不会让分页在同一位置自旋。
+     * <p>遇到坏 JSON 立即停止：不推进游标越过坏帧、不伪装完整，交由调用方以 degraded 收流。
      */
-    private boolean isRawReplayPageStaged(Subscription sub, List<FrameStore.RawFrame> page) {
+    private ReplayProgress isRawReplayPageStaged(Subscription sub, List<FrameStore.RawFrame> page) {
         long before = sub.replayCursor;
         long maxRead = before;
+        int processed = 0;
+        boolean failed = false;
         for (FrameStore.RawFrame raw : page) {
             long seq = raw.seq();
-            if (seq > maxRead) {
-                maxRead = seq;
-            }
             Map<String, Object> frame;
             try {
                 @SuppressWarnings("unchecked")
@@ -2910,17 +3105,19 @@ public class SseChatEmitter {
                 frame = parsed;
             } catch (Exception ex) {
                 logReplayFrameDropped("parse", null, seq, ex);
-                continue;
+                failed = true;
+                break;
+            }
+            processed++;
+            if (seq > maxRead) {
+                maxRead = seq;
             }
             String type = String.valueOf(frame.get("type"));
             if ("done".equals(type) || "error".equals(type)) {
                 sub.replayTerminalSeen = true;
                 this.terminalFrameSeen.set(true);
             }
-            if (RunStore.HEARTBEAT_TYPE.equals(type)) {
-                continue;
-            }
-            if (sub.replayOrphanFloor != null && seq <= sub.replayOrphanFloor) {
+            if (RunStore.HEARTBEAT_TYPE.equals(type) || (sub.replayOrphanFloor != null && seq <= sub.replayOrphanFloor)) {
                 continue;
             }
             boolean hadSeq = JsonValues.longValue(frame.get("seq")) != null;
@@ -2931,7 +3128,7 @@ public class SseChatEmitter {
         if (maxRead > before) {
             sub.replayCursor = maxRead;
         }
-        return maxRead > before;
+        return new ReplayProgress(maxRead > before, processed, failed);
     }
 
     /**
@@ -3737,8 +3934,6 @@ public class SseChatEmitter {
                     }
                     targets.add(sub);
                 }
-                // F1：合成终帧也是本连接的终点 ⇒ 本地保活此后不得再入队。
-                this.terminalFrameSeen.set(true);
             }
         } finally {
             flushWakeSyncIfUnlocked();
@@ -3747,10 +3942,6 @@ public class SseChatEmitter {
         // synchronized，持锁调用会把出帧线程一起拖住）。
         for (Subscription sub : targets) {
             completeWhenDrained(sub);
-        }
-        if (this.terminalFrameSeen.get()) {
-            // F1：合成终帧已投出 ⇒ 停本地保活。
-            stopAttachKeepalive();
         }
         log.info("resume degraded outcome delivered runId={} subscribers={} code={}", this.runId, targets.size(), code);
         return targets.size();
@@ -5445,26 +5636,31 @@ public class SseChatEmitter {
     private record ArchiveOutcome(byte[] payloadBytes, long liveSeq, boolean archivedOk,
                                   boolean terminalUnarchived, boolean touchHeartbeatActivity,
                                   boolean touchBusinessActivity,
-                                  long businessActivityStamp, boolean terminalSettled) {
+                                  long businessActivityStamp, boolean terminalSettled,
+                                  boolean terminalAlreadyArchived) {
     }
 
     private ArchiveOutcome archiveHeartbeat(Map<String, Object> frame) {
         frame.put("heartbeatSeq", this.heartbeatSeq.incrementAndGet());
         boolean touch = isHeartbeatActivityDue();
         try {
-            return new ArchiveOutcome(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame), 0L, true, false, touch, false, 0L, false);
+            return new ArchiveOutcome(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame), 0L, true, false, touch, false, 0L, false, false);
         } catch (Exception ex) {
             log.error("SSE frame serialization failed runId={} type={}", this.runId, frame.get("type"), ex);
-            return new ArchiveOutcome(null, 0L, false, false, false, false, 0L, false);
+            return new ArchiveOutcome(null, 0L, false, false, false, false, 0L, false, false);
         }
     }
 
     private ArchiveOutcome archiveBusinessFrame(Map<String, Object> frame, String frameType) {
+        return archiveBusinessFrame(frame, frameType, this.store.heldRunEpoch(this.runId));
+    }
+
+    private ArchiveOutcome archiveBusinessFrame(Map<String, Object> frame, String frameType, long expectedEpoch) {
         FrameStore.PayloadFactory payloadFactory = f ->
                 FrameSizeLimiter.apply(f, this.maxFrameBytes)
                         .map(FrameSizeLimiter.FramePayload::bytes).orElse(null);
         FrameStore.AppendResult archived = this.frames.appendAndAllocateSeq(this.runId, frame,
-                payloadFactory, this.store.heldRunEpoch(this.runId));
+                payloadFactory, expectedEpoch);
         if (archived.outcome() == FrameStore.AppendOutcome.TERMINAL_CONFLICT
                 || archived.outcome() == FrameStore.AppendOutcome.TERMINAL_AFTER) {
             this.terminalFrameSeen.set(true);
@@ -5473,7 +5669,7 @@ public class SseChatEmitter {
                         this.runId, frameType);
             }
             this.lastFanoutSeq.accumulateAndGet(archived.seq(), Math::max);
-            return new ArchiveOutcome(archived.payload(), archived.seq(), false, false, false, false, 0L, true);
+            return new ArchiveOutcome(archived.payload(), archived.seq(), false, false, false, false, 0L, true, true);
         }
         if (archived.seq() <= 0L || archived.payload() == null) {
             if (this.archiveFailureWarned.compareAndSet(false, true)) {
@@ -5484,18 +5680,22 @@ public class SseChatEmitter {
                 }
             }
             boolean terminal = "done".equals(frameType) || "error".equals(frameType);
-            return new ArchiveOutcome(null, 0L, false, terminal, false, false, 0L, false);
+            return new ArchiveOutcome(null, 0L, false, terminal, false, false, 0L, false, false);
         }
         long frameSeq = archived.seq();
         frame.put("seq", frameSeq);
-        recordTranscriptFrame(frame, frameSeq);
+        boolean terminalIdentity = "done".equals(frameType) || "error".equals(frameType);
+        if (!terminalIdentity || archived.outcome() != FrameStore.AppendOutcome.TERMINAL_IDEMPOTENT) {
+            recordTranscriptFrame(frame, frameSeq);
+        }
         long stamp = epochMs(frame.get("atMs"));
         boolean touch = isBusinessActivityDue(stamp);
         this.lastFanoutSeq.accumulateAndGet(frameSeq, Math::max);
-        if ("done".equals(frameType) || "error".equals(frameType)) {
+        if (terminalIdentity) {
             this.terminalFrameSeen.set(true);
         }
-        return new ArchiveOutcome(archived.payload(), frameSeq, true, false, false, touch, stamp, false);
+        return new ArchiveOutcome(archived.payload(), frameSeq, true, false, false, touch, stamp, false,
+                archived.outcome() == FrameStore.AppendOutcome.TERMINAL_IDEMPOTENT);
     }
 
     private ArchiveOutcome archiveFrame(Map<String, Object> frame, String frameType) {
@@ -5540,10 +5740,259 @@ public class SseChatEmitter {
         }
     }
 
+    /**
+     * 统一终帧对账：先读快照三态（非终态 / 终态 / 读不出），再读归档三态；终态缺帧时按所有权补帧。
+     *
+     * <p>入口包括 /events、分页结束、wake、周期对账、续跑准入失败、通知丢失与派发预算耗尽。
+     * 快照非终态保持既有续跑/挂起流程；读不出进入有界重试，预算耗尽给当前连接明确 degraded。
+     */
+    public TerminalReconcileResult reconcileTerminalFrame(String reason) {
+        boolean wasUnresolved = this.deliveryIdentity == null;
+        TenantUser identity = deliveryIdentity();
+        if (identity == null) {
+            return TerminalReconcileResult.UNKNOWN;
+        }
+        RunSnapshot snapshot = null;
+        if (wasUnresolved) {
+            snapshot = this.identityResolutionSnapshot;
+            this.identityResolutionSnapshot = null;
+        }
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+            return reconcileTerminalFrameScoped(identity, snapshot, reason);
+        }
+    }
+
+    private TerminalReconcileResult reconcileTerminalFrameScoped(TenantUser identity, RunSnapshot cachedSnapshot,
+                                                                 String reason) {
+        RunSnapshot snapshot = cachedSnapshot;
+        if (snapshot == null && this.store != null) {
+            try {
+                snapshot = this.store.get(this.runId, identity.tenantId(), identity.userId());
+            } catch (RuntimeException ex) {
+                log.warn("terminal frame reconcile snapshot read failed runId={} reason={} (unknown)", this.runId, reason, ex);
+                return recordTerminalReconcileUnconfirmed(TerminalReconcileResult.UNKNOWN, reason);
+            }
+        }
+        if (snapshot == null) {
+            return TerminalReconcileResult.NO_SNAPSHOT;
+        }
+        if (!RunSnapshot.isTerminal(snapshot.getStatus())) {
+            resetTerminalReconcileAttempts();
+            return TerminalReconcileResult.NOT_TERMINAL;
+        }
+        Boolean archived = isTerminalFrameArchived();
+        if (BooleanUtils.isTrue(archived)) {
+            markTerminalArchived(identity);
+            deliverArchivedTerminalIfWaiting();
+            return TerminalReconcileResult.TERMINAL_ARCHIVED;
+        }
+        if (archived == null) {
+            return recordTerminalReconcileUnconfirmed(TerminalReconcileResult.TERMINAL_UNKNOWN, reason);
+        }
+        TerminalReconcileResult result = tryBackfillTerminalFrame(snapshot, identity, reason);
+        if (result == TerminalReconcileResult.TERMINAL_BACKFILLED
+                || result == TerminalReconcileResult.TERMINAL_ARCHIVED) {
+            markTerminalArchived(identity);
+            return result;
+        }
+        return recordTerminalReconcileUnconfirmed(result, reason);
+    }
+
+    private TerminalReconcileResult recordTerminalReconcileUnconfirmed(TerminalReconcileResult result, String reason) {
+        int attempts = this.terminalReconcileUnconfirmedAttempts.incrementAndGet();
+        if (attempts < TERMINAL_RECONCILE_MAX_ATTEMPTS) {
+            return result;
+        }
+        log.warn("terminal frame reconcile unconfirmed runId={} attempts={} result={} reason={}",
+                this.runId, attempts, result, reason);
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("unarchivedTerminal", true);
+        extra.put("terminalUnconfirmed", true);
+        int delivered = notifyCurrentSubscribersDegraded(extra, "terminal frame reconcile unknown/pending budget exhausted");
+        return delivered > 0 ? TerminalReconcileResult.DEGRADED : result;
+    }
+
+    private void resetTerminalReconcileAttempts() {
+        this.terminalReconcileUnconfirmedAttempts.set(0);
+    }
+
+    private void markTerminalArchived(TenantUser identity) {
+        this.terminalFrameSeen.set(true);
+        resetTerminalReconcileAttempts();
+        cleanupTerminalRecoveryCandidate(identity);
+        stopAttachKeepalive();
+    }
+
+    private void cleanupTerminalRecoveryCandidate(TenantUser identity) {
+        if (this.store == null || identity == null) {
+            return;
+        }
+        try {
+            this.store.removeTerminalRecoveryCandidateBestEffort(this.runId, identity.tenantId(), identity.userId());
+        } catch (RuntimeException ex) {
+            log.warn("terminal recovery candidate cleanup failed runId={} (bounded reconcile will retry)", this.runId, ex);
+        }
+    }
+
+    private record BackfillOwnership(boolean isPermitted, long expectedEpoch, LeaseService.Lease createdLease,
+                                     TerminalReconcileResult failure) {
+    }
+
+    private BackfillOwnership resolveBackfillOwnership() {
+        if (this.store == null) {
+            return new BackfillOwnership(false, 0L, null, TerminalReconcileResult.UNKNOWN);
+        }
+        LeaseService leases = this.store.leaseService();
+        if (leases == null) {
+            return new BackfillOwnership(true, 0L, null, null);
+        }
+        LeaseService.LeaseAuthority authority = this.store.runLeaseAuthority(this.runId);
+        if (authority == LeaseService.LeaseAuthority.HELD) {
+            long held = this.store.heldRunEpoch(this.runId);
+            if (held <= 0L || !this.store.isWritePermitted(this.runId, "terminal frame backfill")) {
+                return new BackfillOwnership(false, 0L, null, TerminalReconcileResult.TERMINAL_PENDING);
+            }
+            return new BackfillOwnership(true, held, null, null);
+        }
+        if (authority != LeaseService.LeaseAuthority.NEVER_HELD
+                && authority != LeaseService.LeaseAuthority.LOST) {
+            return new BackfillOwnership(false, 0L, null, TerminalReconcileResult.TERMINAL_UNKNOWN);
+        }
+        LeaseService.AcquireResult acquired = this.store.acquireRunLease(this.runId);
+        if (acquired == null) {
+            return new BackfillOwnership(false, 0L, null, TerminalReconcileResult.UNKNOWN);
+        }
+        if (acquired.outcome() == LeaseService.AcquireOutcome.HELD_ELSEWHERE) {
+            return new BackfillOwnership(false, 0L, null, TerminalReconcileResult.TERMINAL_PENDING);
+        }
+        LeaseService.Lease lease = acquired.lease();
+        if (acquired.outcome() != LeaseService.AcquireOutcome.ACQUIRED || lease == null || lease.epoch() <= 0L) {
+            return new BackfillOwnership(false, 0L, null, TerminalReconcileResult.TERMINAL_UNKNOWN);
+        }
+        boolean permitted = this.store.runLeaseAuthority(this.runId) == LeaseService.LeaseAuthority.HELD
+                && this.store.heldRunEpoch(this.runId) > 0L
+                && this.store.isWritePermitted(this.runId, "terminal frame backfill");
+        if (!permitted) {
+            if (acquired.created()) {
+                leases.isReleased(lease);
+            }
+            return new BackfillOwnership(false, 0L, null, TerminalReconcileResult.TERMINAL_PENDING);
+        }
+        return new BackfillOwnership(true, lease.epoch(), acquired.created() ? lease : null, null);
+    }
+
+    private TerminalReconcileResult tryBackfillTerminalFrame(RunSnapshot snapshot, TenantUser identity, String reason) {
+        BackfillOwnership ownership;
+        try {
+            ownership = resolveBackfillOwnership();
+        } catch (RuntimeException ex) {
+            log.warn("terminal frame backfill ownership read failed runId={} reason={} (unknown)", this.runId, reason, ex);
+            return TerminalReconcileResult.TERMINAL_UNKNOWN;
+        }
+        if (!ownership.isPermitted()) {
+            return ownership.failure();
+        }
+        LeaseService leases = this.store.leaseService();
+        Map<String, Object> frame = terminalFrameFromSnapshot(snapshot);
+        String frameType = String.valueOf(frame.get("type"));
+        ArchiveOutcome outcome;
+        long wakeSeq = 0L;
+        try {
+            synchronized (this.emitLock) {
+                outcome = archiveBusinessFrame(frame, frameType, ownership.expectedEpoch());
+                if (outcome.archivedOk() || outcome.terminalSettled()) {
+                    wakeSeq = outcome.liveSeq();
+                    if (CollectionUtils.isNotEmpty(this.subscribers)) {
+                        fanOutToSubscribers(outcome.payloadBytes(), outcome.liveSeq(), frameType);
+                        completeSubscribersDeliveredThrough(outcome.liveSeq());
+                    }
+                }
+            }
+        } catch (RuntimeException ex) {
+            log.warn("terminal frame backfill append failed runId={} reason={} (unknown, bounded retry)", this.runId, reason, ex);
+            return TerminalReconcileResult.TERMINAL_UNKNOWN;
+        } finally {
+            if (ownership.createdLease() != null && leases != null) {
+                leases.isReleased(ownership.createdLease());
+            }
+        }
+        if (!outcome.archivedOk() && !outcome.terminalSettled()) {
+            log.warn("terminal frame backfill append not archived runId={} reason={} (pending bounded retry)", this.runId, reason);
+            return TerminalReconcileResult.TERMINAL_PENDING;
+        }
+        requestWakePublish(wakeSeq, true);
+        cleanupTerminalRecoveryCandidate(identity);
+        stopAttachKeepalive();
+        log.info("terminal frame reconciled runId={} type={} seq={} reason={} outcome={}", this.runId, frameType,
+                outcome.liveSeq(), reason, outcome.terminalAlreadyArchived() || outcome.terminalSettled() ? "archived-existing" : "backfilled");
+        return outcome.terminalAlreadyArchived() || outcome.terminalSettled()
+                ? TerminalReconcileResult.TERMINAL_ARCHIVED : TerminalReconcileResult.TERMINAL_BACKFILLED;
+    }
+
+    private Map<String, Object> terminalFrameFromSnapshot(RunSnapshot snapshot) {
+        String status = snapshot.getStatus();
+        if (RunSnapshot.CANCELLED.equals(status)) {
+            return doneFrameFromSnapshot(snapshot, true);
+        }
+        if (RunSnapshot.DONE.equals(status)) {
+            return doneFrameFromSnapshot(snapshot, false);
+        }
+        Map<String, Object> frame = frame("error");
+        frame.put("runId", this.runId);
+        String error = StringUtils.trimToEmpty(snapshot.getError());
+        if (Strings.CS.contains(error, "：")) {
+            frame.put("code", StringUtils.substringBefore(error, "："));
+            frame.put("message", StringUtils.substringAfter(error, "："));
+        } else if (StringUtils.isNotEmpty(error)) {
+            frame.put("code", error);
+            frame.put("message", "");
+        } else {
+            frame.put("code", ErrorCodes.AI_RESUME_FAILED);
+            frame.put("message", aiUnavailableMessage());
+        }
+        putSnapshotTerminalFacts(frame, snapshot);
+        return frame;
+    }
+
+    private Map<String, Object> doneFrameFromSnapshot(RunSnapshot snapshot, boolean cancelled) {
+        Map<String, Object> frame = frame("done");
+        frame.put("runId", this.runId);
+        frame.put("cancelled", cancelled);
+        putSnapshotTerminalFacts(frame, snapshot);
+        return frame;
+    }
+
+    private static void putSnapshotTerminalFacts(Map<String, Object> frame, RunSnapshot snapshot) {
+        if (StringUtils.isNotBlank(snapshot.getModelId())) {
+            frame.put("model", snapshot.getModelId());
+        }
+        if (MapUtils.isNotEmpty(snapshot.getContext())) {
+            frame.put("context", new LinkedHashMap<>(snapshot.getContext()));
+        }
+        if (snapshot.getAttempts() > 0) {
+            frame.put("attempts", snapshot.getAttempts());
+        }
+    }
+
+    private void handleWriteGateRefusedTerminal(String frameType) {
+        if (!isTerminalFrameType(frameType)) {
+            return;
+        }
+        TerminalReconcileResult reconcile = reconcileTerminalFrame("write-gate-refused:" + frameType);
+        if (reconcile == TerminalReconcileResult.TERMINAL_ARCHIVED
+                || reconcile == TerminalReconcileResult.TERMINAL_BACKFILLED) {
+            return;
+        }
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("unarchivedTerminal", true);
+        closeSubscribersAfterUnarchivedTerminal(extra, "terminal frame write gate refused (" + frameType + ")");
+    }
+
     private boolean isFrameArchivedInternal(Map<String, Object> frame) {
         frame.putIfAbsent("runId", this.runId);
         String frameType = String.valueOf(frame.get("type"));
         if (!RunStore.HEARTBEAT_TYPE.equals(frameType) && !canEmitBusinessFrame(frameType)) {
+            handleWriteGateRefusedTerminal(frameType);
             return false;
         }
         EmissionOutcome outcome;
@@ -5564,10 +6013,16 @@ public class SseChatEmitter {
         }
         scheduleActivityTouch(outcome.touchHeartbeatActivity(), outcome.touchBusinessActivity(),
                 outcome.businessActivityStamp());
-        if (outcome.terminalUnarchived()) {
-            closeSubscribersAfterUnarchivedTerminal();
-        }
         boolean terminal = "done".equals(frameType) || "error".equals(frameType);
+        if ((terminal && outcome.archivedOk()) || outcome.terminalSettled()) {
+            cleanupTerminalRecoveryCandidate(deliveryIdentity());
+        }
+        if (outcome.terminalUnarchived()) {
+            Map<String, Object> extra = new LinkedHashMap<>();
+            extra.put("unarchivedTerminal", true);
+            closeSubscribersAfterUnarchivedTerminal(extra, "terminal frame not archived after emit");
+            reconcileTerminalFrame("terminal-unarchived");
+        }
         if (terminal || outcome.terminalSettled()) {
             stopAttachKeepalive();
         }
@@ -5585,18 +6040,8 @@ public class SseChatEmitter {
      * <p>因此复用 N-2 / AR-05 的中性结局：给每个仍挂着的订阅者补一帧 typed error
      * （{@code AI_REDIS_UNAVAILABLE} + {@code retryable} + {@code degraded}），排空后收流 ——
      * 客户端拿到<b>明确失败</b>并断开，重挂/看门狗按既有路径收敛。
-     */
-    private void closeSubscribersAfterUnarchivedTerminal() {
-        Map<String, Object> extra = new LinkedHashMap<>();
-        extra.put("degraded", true);
-        extra.put("retryable", true);
-        extra.put("unarchivedTerminal", true);
-        closeSubscribersAfterUnarchivedTerminal(extra, "terminal frame not archived");
-    }
-
-    /**
-     * 同 {@link #closeSubscribersAfterUnarchivedTerminal()}，显式给出 additive 标记与日志原因
-     * （身份不可确认导致的终帧未归档走同一条恢复链，但要在帧/日志里留下可区分的原因）。
+     *
+     * <p>{@code extra} 为附加标记，{@code reason} 只写入 WARN 日志，不进入帧字段。
      */
     private void closeSubscribersAfterUnarchivedTerminal(Map<String, Object> extra, String reason) {
         Map<String, Object> markers = new LinkedHashMap<>();
@@ -5635,7 +6080,8 @@ public class SseChatEmitter {
         if (!sub.terminalExpected || this.drivingHere.get()) {
             return;
         }
-        if (this.terminalFrameSeen.get() || this.terminating.get() || sub.terminating) {
+        // 旧的 complete()/合成结局留下的 emitter 级 terminating 不得阻止后续重挂补偿。
+        if (this.terminalFrameSeen.get() || sub.terminating) {
             return;
         }
         if (this.attachKeepaliveScheduler == null) {
@@ -5684,7 +6130,7 @@ public class SseChatEmitter {
         synchronized (this.emitLock) {
             stillValid = !this.drivingHere.get()
                     && this.driveGeneration.get() == scheduledGeneration
-                    && !sub.closed && !sub.terminating && !this.terminating.get()
+                    && !sub.closed && !sub.terminating
                     && !this.terminalFrameSeen.get();
             synthesize = stillValid && !sub.replayActive && sub.queue.isEmpty()
                     && this.emitting.get() == 0;
@@ -5693,10 +6139,25 @@ public class SseChatEmitter {
         if (!stillValid) {
             return;
         }
-        if (!isSnapshotStillTerminal()) {
+        TerminalReconcileResult reconciled = reconcileTerminalFrame("offline-reattach-grace");
+        handleGraceReconcileResult(sub, reconciled, synthesize, busy, scheduledGeneration);
+    }
+
+    private void handleGraceReconcileResult(Subscription sub, TerminalReconcileResult reconciled, boolean synthesize,
+                                            boolean busy, long scheduledGeneration) {
+        if (reconciled == TerminalReconcileResult.TERMINAL_ARCHIVED
+                || reconciled == TerminalReconcileResult.TERMINAL_BACKFILLED) {
+            deliverWakeForCurrentSubscribers();
+            completeActiveSubscribersAfterTerminalReconcile();
+            return;
+        }
+        if (reconciled == TerminalReconcileResult.NOT_TERMINAL || reconciled == TerminalReconcileResult.NO_SNAPSHOT) {
             if (log.isDebugEnabled()) {
-                log.debug("offline reattach terminal grace abandoned runId={} (snapshot non-terminal/unreadable; may be redriven by another instance)", this.runId);
+                log.debug("offline reattach terminal grace abandoned runId={} (snapshot non-terminal; may be redriven by another instance)", this.runId);
             }
+            return;
+        }
+        if (reconciled == TerminalReconcileResult.DEGRADED || sub.terminating || sub.closed) {
             return;
         }
         if (synthesize) {
@@ -5720,21 +6181,90 @@ public class SseChatEmitter {
      * 跨实例重驱动会把快照改回 RUNNING —— 此时合成终帧会把一条活着的连接判死。
      * 读失败/快照缺失一律按"不可确认"处理（返回 {@code false} = 放弃合成）。
      */
-    private boolean isSnapshotStillTerminal() {
-        try {
-            TenantUser identity = deliveryIdentity();
-            if (identity == null) {
-                return false;
-            }
-            try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
-                RunSnapshot snapshot = this.store.get(this.runId, identity.tenantId(), identity.userId());
-                return snapshot != null && RunSnapshot.isTerminal(snapshot.getStatus());
-            }
-        } catch (RuntimeException ex) {
-            log.warn("offline reattach terminal grace snapshot read failed runId={} (synthesis abandoned)", this.runId,
-                    ex);
-            return false;
+    /**
+     * 统一终帧对账确认归档后，把归档差量（含终帧）补投给当前订阅。
+     */
+    private void deliverWakeForCurrentSubscribers() {
+        TenantUser identity = deliveryIdentity();
+        if (identity == null) {
+            return;
         }
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+            onWakeScoped(Long.MAX_VALUE, -1L, true);
+        }
+    }
+
+    private void deliverArchivedTerminalIfWaiting() {
+        if (CollectionUtils.isEmpty(this.subscribers)) {
+            return;
+        }
+        deliverWakeForCurrentSubscribers();
+        completeActiveSubscribersAfterTerminalReconcile();
+    }
+
+    private void completeActiveSubscribersAfterTerminalReconcile() {
+        for (Subscription sub : this.subscribers) {
+            if (sub.closed || sub.evicted.get() || sub.terminating) {
+                continue;
+            }
+            sub.terminating = true;
+            completeWhenDrained(sub);
+        }
+    }
+
+    /**
+     * 统一对账确认归档已有终帧后，把归档差量（含终帧）补投给当前订阅。
+     */
+    public void deliverArchivedTerminalToSubscribers() {
+        deliverWakeForCurrentSubscribers();
+    }
+
+    /**
+     * 当前连接收到明确可重试 degraded error 并收流（不置 emitter 级终帧/终止事实）。
+     */
+    private int notifyCurrentSubscribersDegraded(Map<String, Object> extra, String reason) {
+        List<Subscription> targets = new ArrayList<>();
+        String payload = null;
+        try {
+            synchronized (this.emitLock) {
+                if (this.subscribers.isEmpty()) {
+                    return 0;
+                }
+                Map<String, Object> frame = frame("error");
+                frame.put("runId", this.runId);
+                frame.put("code", ErrorCodes.AI_REDIS_UNAVAILABLE);
+                frame.put("message", aiUnavailableMessage());
+                frame.put("degraded", true);
+                frame.put("retryable", true);
+                if (MapUtils.isNotEmpty(extra)) {
+                    frame.putAll(extra);
+                }
+                try {
+                    payload = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(frame);
+                } catch (Exception ex) {
+                    log.error("degraded terminal outcome serialization failed runId={}", this.runId, ex);
+                    return 0;
+                }
+                for (Subscription sub : this.subscribers) {
+                    if (sub.closed || sub.evicted.get() || sub.terminating) {
+                        continue;
+                    }
+                    abortReplayLocked(sub);
+                    sub.terminating = true;
+                    sub.queue.add(new QueuedFrame(payload, false, true));
+                    sub.identityDegradedQueued.incrementAndGet();
+                    targets.add(sub);
+                }
+            }
+        } finally {
+            flushWakeSyncIfUnlocked();
+        }
+        for (Subscription sub : targets) {
+            completeWhenDrained(sub);
+        }
+        log.warn("{}: degraded error delivered to current subscribers runId={} subscribers={}", reason, this.runId,
+                targets.size());
+        return targets.size();
     }
 
     /**
@@ -5748,8 +6278,8 @@ public class SseChatEmitter {
         try {
             synchronized (this.emitLock) {
                 // 与 beginDrive 同锁：若此刻已开始（或重新开始）驱动，放弃合成终帧，交给真实 done。
-                if (this.drivingHere.get() || this.terminating.get() || this.terminalFrameSeen.get()
-                        || this.subscribers.isEmpty()) {
+                // emitter 级 terminating 可能来自旧的 complete()/合成结局，不得阻断新的终态补偿。
+                if (this.drivingHere.get() || this.terminalFrameSeen.get() || this.subscribers.isEmpty()) {
                     return;
                 }
                 Map<String, Object> frame = frame("error");
@@ -5768,7 +6298,7 @@ public class SseChatEmitter {
                     return;
                 }
                 for (Subscription sub : this.subscribers) {
-                    if (sub.closed || sub.evicted.get()) {
+                    if (sub.closed || sub.evicted.get() || sub.terminating) {
                         continue;
                     }
                     abortReplayLocked(sub);
@@ -5902,12 +6432,19 @@ public class SseChatEmitter {
             return List.of();
         }
         int limit = Math.max(1, Math.min(this.queueCapacity, FrameStore.WAKE_BATCH_LIMIT));
-        List<FrameStore.RawFrame> raw = this.frames.readRawFrom(this.runId, from, limit);
-        if (CollectionUtils.isNotEmpty(raw)) {
-            return raw;
+        FrameStore.RawReadResult rawResult = readRawWithStatus(from, limit);
+        if (rawResult.degraded()) {
+            return List.of();
         }
-        List<Map<String, Object>> fallback = this.frames.readFrom(this.runId, from, limit);
-        if (fallback.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(rawResult.frames())) {
+            return rawResult.frames();
+        }
+        FrameStore.ReadResult typed = readTypedWithStatus(from, limit);
+        if (typed.degraded()) {
+            return List.of();
+        }
+        List<Map<String, Object>> fallback = typed.frames();
+        if (CollectionUtils.isEmpty(fallback)) {
             return List.of();
         }
         List<FrameStore.RawFrame> converted = new ArrayList<>(fallback.size());
@@ -6069,7 +6606,12 @@ public class SseChatEmitter {
             return;
         }
         try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
-            onWakeScoped(upperBoundSeq);
+            TerminalReconcileResult reconcile = reconcileTerminalFrame("wake");
+            if (reconcile == TerminalReconcileResult.TERMINAL_PENDING
+                    || reconcile == TerminalReconcileResult.TERMINAL_UNKNOWN) {
+                markActiveSubscribersTerminalExpected();
+            }
+            onWakeScoped(upperBoundSeq, -1L, reconcile.isTerminalSnapshot());
         }
     }
 
@@ -6105,6 +6647,12 @@ public class SseChatEmitter {
             processedUpTo = from;
         }
         completeSubscribersDeliveredThrough(terminalSeq);
+        if (page.degraded()) {
+            Map<String, Object> extra = new LinkedHashMap<>();
+            extra.put("terminalUnconfirmed", true);
+            notifyCurrentSubscribersDegraded(extra, "wake padding encountered corrupt or degraded archive record");
+            return;
+        }
         processWakeContinuation(upperBoundSeq, page.readCount(), readFloor, processedUpTo);
     }
 
@@ -6146,9 +6694,14 @@ public class SseChatEmitter {
     }
 
     private void onWakeScoped(long upperBoundSeq, long fromOverride) {
+        onWakeScoped(upperBoundSeq, fromOverride, false);
+    }
+
+    private void onWakeScoped(long upperBoundSeq, long fromOverride, boolean allowStaleTerminating) {
         try {
             synchronized (this.emitLock) {
-                if (this.subscribers.isEmpty() || this.terminating.get()) {
+                if (this.subscribers.isEmpty()
+                        || (this.terminating.get() && !allowStaleTerminating)) {
                     return;
                 }
                 long from = fromOverride >= 0L ? fromOverride : minDeliveredSeq();
@@ -6170,6 +6723,16 @@ public class SseChatEmitter {
         if (this.terminalFrameSeen.get()) {
             // F1：终帧已经投出（回放/唤醒两条路径）⇒ 停本地保活。
             stopAttachKeepalive();
+        }
+    }
+
+    private void markActiveSubscribersTerminalExpected() {
+        for (Subscription sub : this.subscribers) {
+            if (sub.closed || sub.evicted.get() || sub.terminating) {
+                continue;
+            }
+            sub.terminalExpected = true;
+            scheduleUnarchivedTerminalGraceIfNeeded(sub);
         }
     }
 
@@ -6199,12 +6762,14 @@ public class SseChatEmitter {
      * 读一批唤醒补帧（真实 COUNT 分页）：优先 {@code readRawFrom}（原文直接交付，避免二次序列化）；
      * 实现未提供原文读口时回落到类型化读口。
      */
-    private WakePage loadRawWakeFrames(List<FrameStore.RawFrame> raw) {
+    private WakePage loadRawWakeFrames(List<FrameStore.RawFrame> raw, boolean preDegraded) {
         List<WakeFrame> out = new ArrayList<>(raw.size());
+        boolean degraded = preDegraded;
         for (FrameStore.RawFrame item : raw) {
             Optional<ParsedFrame> parsed = parseRawFrame(item);
             if (parsed.isEmpty()) {
-                continue;
+                degraded = true;
+                break;
             }
             String type = String.valueOf(parsed.get().fields().get("type"));
             if (RunStore.HEARTBEAT_TYPE.equals(type)) {
@@ -6212,40 +6777,51 @@ public class SseChatEmitter {
             }
             out.add(new WakeFrame(item.seq(), type, item.json()));
         }
-        // readCount 用<b>原始记录数</b>（过滤掉心跳/坏帧后仍要能判断"还有下一页"）。
-        return new WakePage(out, raw.size());
+        // readCount 用<b>原始记录数</b>（过滤掉心跳后仍要能判断"还有下一页"）。
+        return new WakePage(out, raw.size(), degraded);
     }
 
     private WakePage loadWakeFrames(long from) {
         int limit = wakeBatchLimit();
-        List<FrameStore.RawFrame> raw;
+        FrameStore.RawReadResult rawResult;
         try {
-            raw = this.frames.readRawFrom(this.runId, from, limit);
+            rawResult = readRawWithStatus(from, limit);
         } catch (RuntimeException ex) {
             warnOnce(this.wakeReadFailureWarned,
                     "wake padding raw read failed runId={} from={} (not padded this tick; next wake/reattach covers)",
                     "wake padding raw read failed runId={} from={} (not padded this tick; next wake/reattach covers) (already warned) further occurrences may be suppressed",
                     this.runId, from, ex);
-            raw = List.of();
+            return new WakePage(List.of(), 0, true);
         }
+        List<FrameStore.RawFrame> raw = rawResult.frames();
         if (CollectionUtils.isNotEmpty(raw)) {
-            return loadRawWakeFrames(raw);
+            return loadRawWakeFrames(raw, rawResult.degraded());
         }
-        List<Map<String, Object>> typed;
+        if (rawResult.degraded()) {
+            return new WakePage(List.of(), 0, true);
+        }
+        return loadTypedWakeFrames(from, limit);
+    }
+
+    private WakePage loadTypedWakeFrames(long from, int limit) {
+        FrameStore.ReadResult typedResult;
         try {
-            typed = this.frames.readFrom(this.runId, from, limit);
+            typedResult = readTypedWithStatus(from, limit);
         } catch (RuntimeException ex) {
             warnOnce(this.wakeReadFailureWarned,
                     "wake padding delta read failed runId={} from={} (not padded this tick)",
                     "wake padding delta read failed runId={} from={} (not padded this tick) (already warned) further occurrences may be suppressed",
                     this.runId, from, ex);
-            return new WakePage(List.of(), 0);
+            return new WakePage(List.of(), 0, true);
         }
+        List<Map<String, Object>> typed = ObjectUtils.getIfNull(typedResult.frames(), List::of);
         List<WakeFrame> out = new ArrayList<>(typed.size());
+        boolean degraded = typedResult.degraded();
         for (Map<String, Object> frame : typed) {
             Long seqValue = JsonValues.longValue(frame.get("seq"));
             if (seqValue == null) {
-                continue;
+                degraded = true;
+                break;
             }
             String type = String.valueOf(frame.get("type"));
             if (RunStore.HEARTBEAT_TYPE.equals(type)) {
@@ -6255,9 +6831,21 @@ public class SseChatEmitter {
                 out.add(new WakeFrame(seqValue, type, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(frame)));
             } catch (Exception ex) {
                 log.error("wake padding serialization failed runId={} seq={}", this.runId, seqValue, ex);
+                degraded = true;
+                break;
             }
         }
-        return new WakePage(out, typed.size());
+        return new WakePage(out, typed.size(), degraded);
+    }
+
+    private FrameStore.ReadResult readTypedWithStatus(long afterSeq, int limit) {
+        FrameStore.ReadResult result = this.frames.readFromWithStatus(this.runId, afterSeq, limit);
+        if (result == null) {
+            log.warn("typed archive read returned null status runId={} afterSeq={} (treating as degraded)",
+                    this.runId, afterSeq);
+            return new FrameStore.ReadResult(List.of(), true, false, 0L, 0L);
+        }
+        return result;
     }
 
     @SuppressWarnings("unchecked")
@@ -6314,7 +6902,7 @@ public class SseChatEmitter {
     /**
      * 一批唤醒补帧 + <b>原始读取条数</b>（判"还有下一页"不能用过滤后的条数）。
      */
-    private record WakePage(List<WakeFrame> frames, int readCount) {
+    private record WakePage(List<WakeFrame> frames, int readCount, boolean degraded) {
     }
 
     /**
@@ -6421,6 +7009,7 @@ public class SseChatEmitter {
                 TenantUser resolved = new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
                 this.deliveryLanguage = ReplyLanguage.of(snapshot.getLanguage()).tag();
                 this.deliveryIdentity = resolved;
+                this.identityResolutionSnapshot = snapshot;
                 clearIdentityBackoff();
                 return resolved;
             }
@@ -6659,6 +7248,32 @@ public class SseChatEmitter {
             if (!suspended) {
                 finishDrain(sub);
             }
+        }
+        if (!suspended) {
+            runReplayEndReconcileIfNeeded(sub);
+        }
+    }
+
+    private void runReplayEndReconcileIfNeeded(Subscription sub) {
+        boolean due;
+        synchronized (this.emitLock) {
+            due = sub.replayEndReconcileNeeded && !sub.closed && !sub.terminating && !sub.replayActive;
+            sub.replayEndReconcileNeeded = false;
+        }
+        if (!due) {
+            return;
+        }
+        TerminalReconcileResult result = reconcileTerminalFrame("pagination-end");
+        if (result == TerminalReconcileResult.TERMINAL_ARCHIVED) {
+            deliverWakeForCurrentSubscribers();
+            completeActiveSubscribersAfterTerminalReconcile();
+            return;
+        }
+        if (result.isTerminalSnapshot() && result != TerminalReconcileResult.TERMINAL_BACKFILLED) {
+            synchronized (this.emitLock) {
+                sub.terminalExpected = true;
+            }
+            scheduleUnarchivedTerminalGraceIfNeeded(sub);
         }
     }
 
@@ -7032,9 +7647,8 @@ public class SseChatEmitter {
      * </ol>
      */
     public void complete() {
+        // 轮次收尾只结束当前订阅，不伪造"真实终帧已归档/交付"的全局事实。
         this.terminating.set(true);
-        // F1：终态 ⇒ 本地保活立即停（终帧之后不得再有心跳；冷路径上也没有订阅者需要它了）。
-        this.terminalFrameSeen.set(true);
         stopAttachKeepalive();
         for (Subscription sub : this.subscribers) {
             completeWhenDrained(sub);
@@ -7310,6 +7924,28 @@ public class SseChatEmitter {
          * 由既有 {@code terminalUnarchived} 恢复链收流，而不是让连接一直 loading 到前端看门狗。
          */
         volatile boolean terminalExpected;
+
+        /**
+         * 本次 /events 入口的统一对账已确认真实终帧归档（供空差量直接收敛，不重复投递）。
+         */
+        volatile boolean terminalArchiveConfirmed;
+
+        /**
+         * /events 入口对账时终态快照的终帧暂不可确认（等待有界宽限/重试）。
+         */
+        volatile boolean terminalReconcilePending;
+
+        /**
+         * 分页回放已读到底且未看到终帧：由 drain 在锁外触发统一终态 + 末帧检查。
+         */
+        volatile boolean replayEndReconcileNeeded;
+
+        /**
+         * 尾部终帧探测未知（读不出/坏 JSON）时的有界重试状态。
+         */
+        final AtomicBoolean tailProbeRetry = new AtomicBoolean();
+
+        final AtomicInteger tailProbeRetryAttempts = new AtomicInteger();
 
         /**
          * 终帧宽限只排一次（一次重挂一条连接）；"忙"重排受 {@link #UNARCHIVED_TERMINAL_GRACE_RETRIES} 上限约束。

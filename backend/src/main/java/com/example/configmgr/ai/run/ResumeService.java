@@ -694,6 +694,40 @@ public class ResumeService {
     }
 
     /**
+     * 统一终帧对账入口（同身份作用域内）：复用写出器的快照 + 归档三态检查与补帧所有权。
+     */
+    private SseChatEmitter.TerminalReconcileResult reconcileTerminalFrameInScope(String runId, String reason) {
+        if (this.registry == null || StringUtils.isBlank(runId)) {
+            return SseChatEmitter.TerminalReconcileResult.UNKNOWN;
+        }
+        SseChatEmitter out = this.registry.find(runId);
+        if (out == null) {
+            out = this.registry.of(runId);
+        }
+        return out == null ? SseChatEmitter.TerminalReconcileResult.UNKNOWN
+                : out.reconcileTerminalFrame(reason);
+    }
+
+    /**
+     * 以记录身份执行统一终帧对账（供扫描/通知等无当前身份的入口调用）。
+     */
+    public SseChatEmitter.TerminalReconcileResult reconcileTerminalFrame(String runId, long tenantId, long userId,
+                                                                         String reason) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
+            return reconcileTerminalFrameInScope(runId, reason);
+        }
+    }
+
+    private SseChatEmitter.TerminalReconcileResult reconcileTerminalFrameBestEffort(String runId, String reason) {
+        try {
+            return reconcileTerminalFrameInScope(runId, reason);
+        } catch (RuntimeException ex) {
+            log.warn("terminal frame reconcile failed runId={} reason={} (bounded retry later)", runId, reason, ex);
+            return SseChatEmitter.TerminalReconcileResult.UNKNOWN;
+        }
+    }
+
+    /**
      * 单条轮次投影；存在性由外层 {@link Optional} 承载（快照缺失 = empty）。
      */
     private record RunListItem(Map<String, Object> fields) {
@@ -770,10 +804,12 @@ public class ResumeService {
         return Optional.of(new RunListItem(item));
     }
 
+    private static final long TERMINAL_RECOVERY_RETRY_DELAY_MS = 3_000L;
+
     private void reconcileRecoveryDue(String runId, long tenantId, long userId, long expectedDueAtMs,
                                       RunSnapshot snapshot, List<PendingToolCall> pendings, boolean pendingUnknown) {
         if (RunSnapshot.isTerminal(snapshot.getStatus())) {
-            this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
+            reconcileTerminalRecoveryCandidate(runId, tenantId, userId, expectedDueAtMs);
         } else {
             boolean noDefer = !pendingUnknown
                     && RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
@@ -787,6 +823,19 @@ public class ResumeService {
             }
             this.store.ensureIdentityRecoveryDueBestEffort(runId, tenantId, userId, expectedDueAtMs);
         }
+    }
+
+    private void reconcileTerminalRecoveryCandidate(String runId, long tenantId, long userId, long expectedDueAtMs) {
+        SseChatEmitter.TerminalReconcileResult result = reconcileTerminalFrameBestEffort(runId, "recovery-due");
+        if (result == SseChatEmitter.TerminalReconcileResult.TERMINAL_ARCHIVED
+                || result == SseChatEmitter.TerminalReconcileResult.TERMINAL_BACKFILLED) {
+            this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
+            return;
+        }
+        long retryDelay = Math.min(this.properties.getResume().getZombieAge().toMillis(),
+                TERMINAL_RECOVERY_RETRY_DELAY_MS);
+        this.store.isRecoveryCandidateDeferred(runId, tenantId, userId, expectedDueAtMs,
+                System.currentTimeMillis() + retryDelay);
     }
 
     /**
@@ -1404,6 +1453,12 @@ public class ResumeService {
         }
         state.sessionId = state.snapshot.getSessionId();
         if (isCrossIdentityTerminalRecovery(state.snapshot)) {
+            try {
+                reconcileTerminalFrame(state.runId, state.snapshot.getTenantId(), state.snapshot.getUserId(),
+                        "resume-cross-identity-terminal");
+            } catch (RuntimeException ex) {
+                log.warn("cross-identity terminal frame reconcile failed runId={} (bounded retry later)", state.runId, ex);
+            }
             state.body.put("runId", state.runId);
             state.body.put("sessionId", state.sessionId);
             state.body.put("statusBeforeResume", state.snapshot.getStatus());
@@ -1422,6 +1477,9 @@ public class ResumeService {
             state.pendings = this.store.pendings(state.runId);
         } catch (RuntimeException ex) {
             log.warn("resume entry: pending entries read failed runId={} (rejecting as unknown, no drive)", state.runId, ex);
+            if (state.snapshot != null && RunSnapshot.isTerminal(state.snapshot.getStatus())) {
+                reconcileTerminalFrameBestEffort(state.runId, "resume-pending-read-failed");
+            }
             state.body.put("runId", state.runId);
             state.body.put("resumed", false);
             state.body.put("reason", "STATE_UNKNOWN");
@@ -1438,7 +1496,7 @@ public class ResumeService {
     private ResumeResult checkResumeAdmission(ResumeState state, boolean forceTakeover) {
         ResumeResult result = cancelStateOutcome(state.runId, state.body);
         if (result != null) {
-            return result;
+            return reconcileAdmissionFailure(state, result);
         }
         result = terminalResumeResult(state);
         if (result != null) {
@@ -1446,29 +1504,37 @@ public class ResumeService {
         }
         result = liveDriverResumeResult(state);
         if (result != null) {
-            return result;
+            return reconcileAdmissionFailure(state, result);
         }
         result = runningResumeResult(state, forceTakeover);
         if (result != null) {
-            return result;
+            return reconcileAdmissionFailure(state, result);
         }
         result = userDecisionResumeResult(state);
         if (result != null) {
-            return result;
+            return reconcileAdmissionFailure(state, result);
         }
         result = providerResumeResult(state);
         if (result != null) {
-            return result;
+            return reconcileAdmissionFailure(state, result);
         }
         result = unresolvedResumeResult(state);
         if (result != null) {
-            return result;
+            return reconcileAdmissionFailure(state, result);
         }
         result = sessionGateResumeResult(state);
         if (result != null) {
-            return result;
+            return reconcileAdmissionFailure(state, result);
         }
-        return authorityResumeResult(state);
+        result = authorityResumeResult(state);
+        return result == null ? null : reconcileAdmissionFailure(state, result);
+    }
+
+    private ResumeResult reconcileAdmissionFailure(ResumeState state, ResumeResult result) {
+        if (state != null && state.snapshot != null && RunSnapshot.isTerminal(state.snapshot.getStatus())) {
+            reconcileTerminalFrameBestEffort(state.runId, "resume-admission-failure:" + result.outcome());
+        }
+        return result;
     }
 
     private boolean isCrossIdentityTerminalRecovery(RunSnapshot snapshot) {
@@ -1481,6 +1547,7 @@ public class ResumeService {
         if (!RunSnapshot.isTerminal(state.snapshot.getStatus())) {
             return null;
         }
+        reconcileTerminalFrameBestEffort(state.runId, "resume-terminal:" + state.snapshot.getStatus());
         boolean cancelled = RunSnapshot.CANCELLED.equals(state.snapshot.getStatus());
         boolean done = RunSnapshot.DONE.equals(state.snapshot.getStatus());
         state.body.put("resumed", false);

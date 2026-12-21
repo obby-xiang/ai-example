@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 
 /**
  * 恢复到期索引（{@code ai:recovery:due}）的<b>有界核对</b>：每拍最多 64 项、按偏移轮转，
- * 死成员（快照不存在）从到期索引与本人身份 run 索引一起摘除；终态成员只摘到期索引。
+ * 死成员（快照不存在）从到期索引与本人身份 run 索引一起摘除；终态成员在终帧归档确认前保留。
  *
  * <p>证红：去掉 score 条件 CAS ⇒ 并发更新会被旧读者误删；去掉"按成员身份读快照"⇒ 系统线程
  * 读不到任何带身份的轮次、全部误删；去掉批大小/偏移 ⇒ 一次全量扫描（无界）。
@@ -68,14 +68,14 @@ class RunStoreRunIndexPruneTest {
 	}
 
 	@Test
-	void terminalRunLeavesTheDueIndexButKeepsItsHistoryIndexMember() throws Exception {
+	void terminalRunKeepsTheDueIndexUntilTerminalFrameArchiveIsConfirmed() throws Exception {
 		seedDue(TENANT_A, USER_A, LIVE, 500L);
 		seedRunList(TENANT_A, USER_A, LIVE);
 		seedSnapshot(TENANT_A, USER_A, LIVE, RunSnapshot.DONE);
 
-		assertThat(this.store.pruneRunIndex()).as("终态轮不再需要恢复对账").isEqualTo(1);
+		assertThat(this.store.pruneRunIndex()).as("终帧归档确认前终态候选必须保留给统一对账").isZero();
 
-		assertThat(dueMembers()).isEmpty();
+		assertThat(dueMembers()).containsExactly(member(TENANT_A, USER_A, LIVE));
 		assertThat(runList(TENANT_A, USER_A)).as("run 列表索引是历史发现面，终态不摘").containsExactly(LIVE);
 	}
 
@@ -118,9 +118,9 @@ class RunStoreRunIndexPruneTest {
 
 		int removed = this.store.pruneRunIndex();
 
-		assertThat(removed).as("批内损坏快照只跳过自身，其余死/终态成员仍被清理").isEqualTo(2);
-		assertThat(dueMembers()).as("损坏成员保留待后续重试；死成员与终态成员被摘除")
-			.containsExactly(member(TENANT_A, USER_A, corrupt));
+		assertThat(removed).as("批内损坏快照只跳过自身，死成员仍被清理，终态候选保留").isEqualTo(1);
+		assertThat(dueMembers()).as("损坏成员与终态成员均保留待后续统一对账")
+			.containsExactlyInAnyOrder(member(TENANT_A, USER_A, corrupt), member(TENANT_A, USER_A, "run-done"));
 		assertThat(output.getAll()).as("损坏成员必须留下可观测 WARN").contains("run-corrupt");
 	}
 

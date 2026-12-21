@@ -171,6 +171,13 @@ class SessionBusyFrameIsolationConformanceTest {
 		}
 
 		@Override
+		public com.example.configmgr.ai.run.FrameStore.RawReadResult readRawFromWithStatus(String runId,
+				long afterSeq, int limit) {
+			return new com.example.configmgr.ai.run.FrameStore.RawReadResult(readRawFrom(runId, afterSeq, limit),
+					false);
+		}
+
+		@Override
 		public com.example.configmgr.ai.run.FrameStore.RawEntryPage readRawAfterEntry(String runId, String afterEntryId,
 				int limit) {
 			return null;

@@ -610,6 +610,11 @@ class SseChatEmitterDeliveryInvariantTest {
 		}
 
 		@Override
+		public RawReadResult readRawFromWithStatus(String runId, long afterSeq, int limit) {
+			return this.delegate.readRawFromWithStatus(runId, afterSeq, limit);
+		}
+
+		@Override
 		public List<Map<String, Object>> readFrom(String runId, long afterSeq, int limit) {
 			return this.delegate.readFrom(runId, afterSeq, limit);
 		}
@@ -679,6 +684,11 @@ class SseChatEmitterDeliveryInvariantTest {
 				return AppendResult.skipped();
 			}
 			return this.delegate.appendAndAllocateSeq(runId, frame, payloadFactory, expectedEpoch);
+		}
+
+		@Override
+		public RawReadResult readRawFromWithStatus(String runId, long afterSeq, int limit) {
+			return this.delegate.readRawFromWithStatus(runId, afterSeq, limit);
 		}
 
 		@Override

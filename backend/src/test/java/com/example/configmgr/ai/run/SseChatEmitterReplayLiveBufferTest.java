@@ -612,6 +612,11 @@ class SseChatEmitterReplayLiveBufferTest {
 		}
 
 		@Override
+		public RawReadResult readRawFromWithStatus(String runId, long afterSeq, int limit) {
+			return new RawReadResult(readRawFrom(runId, afterSeq, limit), false);
+		}
+
+		@Override
 		public RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
 			return this.delegate.readRawAfterEntry(runId, afterEntryId, limit);
 		}

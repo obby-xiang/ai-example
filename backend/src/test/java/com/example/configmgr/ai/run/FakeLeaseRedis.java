@@ -471,7 +471,7 @@ public final class FakeLeaseRedis {
 			Map<String, Double> members = this.zsetsByKey.get(invocation.getArgument(0));
 			return members == null ? 0L : (long) members.size();
 		});
-		when(this.zsetOps.score(anyString(), any())).thenAnswer(invocation -> {
+		when(this.zsetOps.score(anyString(), (Object) any())).thenAnswer(invocation -> {
 			checkAlive();
 			Map<String, Double> members = this.zsetsByKey.get(invocation.getArgument(0));
 			return members == null ? null : members.get(String.valueOf((Object) invocation.getArgument(1)));

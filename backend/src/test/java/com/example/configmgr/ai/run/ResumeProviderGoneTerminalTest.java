@@ -393,6 +393,28 @@ class ResumeProviderGoneTerminalTest {
 	}
 
 	@Test
+	void terminalSnapshotPendingReadFailureStillReconcilesTerminalFrame() {
+		seedSuspendedSnapshot();
+		RunSnapshot done = this.store.get(RUN_ID);
+		done.setStatus(RunSnapshot.FAILED);
+		done.setError("ORIGINAL_CODE：原始失败原因");
+		this.store.save(done);
+		this.store.failPendings = true;
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.STATE_UNKNOWN);
+		assertThat(result.body()).containsEntry("reason", "STATE_UNKNOWN")
+			.containsEntry("code", ErrorCodes.AI_REDIS_UNAVAILABLE);
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+		assertThat(this.store.get(RUN_ID).getError()).isEqualTo("ORIGINAL_CODE：原始失败原因");
+		assertThat(frames()).singleElement().satisfies(frame -> assertThat(frame)
+			.containsEntry("type", "error")
+			.containsEntry("code", "ORIGINAL_CODE")
+			.containsEntry("message", "原始失败原因"));
+	}
+
+	@Test
 	void alreadyTerminalRunIsNotRewrittenOnASecondAttempt() {
 		seedSuspendedSnapshot();
 		RunSnapshot done = this.store.get(RUN_ID);
@@ -404,7 +426,11 @@ class ResumeProviderGoneTerminalTest {
 
 		RunSnapshot after = this.store.get(RUN_ID);
 		assertThat(after.getError()).as("已是终态 ⇒ 不覆盖既有 error").isEqualTo("PROVIDER_GONE：先前的失败");
-		assertThat(frames()).as("已是终态 ⇒ 不重复出帧").isEmpty();
+		assertThat(frames()).as("终态快照缺终帧 ⇒ 按持久事实补出原 code/message 终帧")
+			.singleElement().satisfies(frame -> assertThat(frame)
+				.containsEntry("type", "error")
+				.containsEntry("code", "PROVIDER_GONE")
+				.containsEntry("message", "先前的失败"));
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────
@@ -443,6 +469,8 @@ class ResumeProviderGoneTerminalTest {
 
 		private volatile LeaseService.LeaseAuthority forced;
 
+		private volatile boolean failPendings;
+
 		void refuseWrites(LeaseService.LeaseAuthority authority) {
 			this.forced = authority;
 		}
@@ -451,6 +479,14 @@ class ResumeProviderGoneTerminalTest {
 		public LeaseService.LeaseAuthority runLeaseAuthority(String runId) {
 			LeaseService.LeaseAuthority forcedAuthority = this.forced;
 			return forcedAuthority == null ? super.runLeaseAuthority(runId) : forcedAuthority;
+		}
+
+		@Override
+		public List<PendingToolCall> pendings(String runId) {
+			if (this.failPendings) {
+				throw new IllegalStateException("pending read failed (test)");
+			}
+			return super.pendings(runId);
 		}
 
 	}

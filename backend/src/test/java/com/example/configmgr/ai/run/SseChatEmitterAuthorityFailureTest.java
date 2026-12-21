@@ -77,18 +77,18 @@ class SseChatEmitterAuthorityFailureTest {
 		assertThat(this.journal).as("不可知 ⇒ 不得取号/落档/发布").isEmpty();
 		assertThat(this.frames.readFrom(RUN_ID, 0L, 0)).as("不得写事件日志").isEmpty();
 		assertThat(this.bus.published).as("不得 publish 唤醒").isEmpty();
-		assertThat(wire.payloads()).as("不得向订阅者扇出业务帧（含终帧）").isEmpty();
+		List<Map<String, Object>> received = FrameWire.normalize(wire.frames());
+		assertThat(received).singleElement().satisfies(frame -> assertThat(frame)
+			.containsEntry("type", "error").containsEntry("code", "AI_REDIS_UNAVAILABLE")
+			.containsEntry("degraded", true).containsEntry("retryable", true)
+			.containsEntry("unarchivedTerminal", true));
 		verify(store, times(2)).runLeaseAuthority(RUN_ID);
 
-		// 心跳豁免：不写业务状态，仍须投递（重挂/判活依赖它）
+		// 合成终帧已收流：之后的心跳不得再写入已关闭连接，也不得写活动戳。
+		int settled = wire.size();
 		out.heartbeat(Map.of("phase", "suspended"));
-
-		List<Map<String, Object>> received = FrameWire.normalize(wire.frames());
-		assertThat(received).hasSize(1);
-		assertThat(received.get(0)).containsEntry("type", "heartbeat").doesNotContainKey("seq");
-		assertThat(this.journal).as("心跳不取号/不落档/不发布").isEmpty();
-		assertThat(this.bus.published).isEmpty();
-		verify(store).touchActivity(RUN_ID);
+		assertThat(wire.size()).isEqualTo(settled);
+		verify(store, org.mockito.Mockito.never()).touchActivity(RUN_ID);
 	}
 
 	private SseChatEmitter emitter(RunStore store) {

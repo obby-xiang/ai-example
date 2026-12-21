@@ -1076,6 +1076,107 @@
           "reason": "已逐 hunk 核对当前暂存区非测试变更并生成有效 v4 指纹；实际执行 test-compile BUILD SUCCESS、checkstyle 0 violations、ListTasksResultViewProviderTest 6/0、ListTasksHistoryProjectionTest 8/0、SpToolCallingManagerJobExecutionScopeTest 2/0、SpToolCallingManagerHostStartCallbackTest 25/0、ToolPreflightDirectorySnapshotTest 5/0；TaskServiceFindByIdTest 随回退删除未运行；pmd:check 5 项均为既有 RedisFrameStore 违规未在本回退修；全量测试、服务启动、真实模型/浏览器/E2E、多实例与 Redis 动态验证均为 NOT_RUN，未写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7367f43207517d5c5e26dbc46ada1daaed554c220614490766dbc4a16c5397a6",
+      "status": "reviewed",
+      "reason": "按 K31-REREVIEW-2 APPROVED 范围提交终帧根治：8 个生产 Java 文件、19 个既有测试/替身与 2 个新增测试、1 个交付文档及本 v4 记录；已从 origin/main 9fcc6c49 集成 Task B 回退后的最新基线并逐 hunk 审查，ConfirmGate 合并处保留宿主 SchemaSnapshotContext 预检链与回退后的 list_tasks 原查库链，未重新引入 Task B resultData 快照 API，未夹带回退或前端任务改动。IDEA Reformat Code 仅对 8 个生产 Java 执行并实际命中本 worktree（ResumeService.java 续行缩进 1 处，其余返回 ok）；格式化后实际执行 compile BUILD SUCCESS（409 源文件）、逐类定向测试通过、test-compile/checkstyle:check/pmd:check 复验；真实服务启动/模型/多 JVM/Cluster/全量为 NOT_RUN，未写成通过。",
+      "reviewedAt": "2026-12-21T16:10:00+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交与回归执行者；独立 DeepSeek 审查及 K3.1 Pro K31-REREVIEW-2 APPROVED）",
+      "specChanges": [
+        {
+          "change": "新增统一终帧对账：终态快照缺终帧时按 HELD 或重新 acquireFenced（含 LOST/NEVER_HELD）所有权补帧；UNKNOWN/PENDING 连续未确认第 3 次向在线连接发送既有标记 error 并收流，原因只进参数化 WARN。",
+          "reason": "修复终态缺帧永久悬挂、LOST 无法自愈和补帧前计数被清零的问题，符合批准方案与 K31-FINAL 返修要求。",
+          "impact": "终态轮次及写门拒绝、归档失败、恢复扫描、通知丢失、派发预算耗尽新增统一恢复出口；非终态续跑、模型驱动与终帧核心字段保持不变。"
+        },
+        {
+          "change": "FrameStore.readRawFromWithStatus 改为抽象必须实现；SseChatEmitter 在 status 返回 null 时一律按 degraded/UNKNOWN，不回退旧读口；删除无参 closeSubscribersAfterUnarchivedTerminal 死委托与重复 Javadoc。",
+          "reason": "三态读口需显式表达未知，避免测试兼容分支把读不出伪装成正常空读，并清理本批遗留死代码与旧日志语义。",
+          "impact": "所有 FrameStore 生产/测试实现必须实现状态读口；读失败或坏帧进入 degraded 收流或 UNKNOWN，不再以正常空差量继续；保留仍有生产消费者的 readRawFrom。"
+        },
+        {
+          "change": "ResumeNotifyListener 改为 ObjectProvider<ResumeService> 回调懒解析，删除直接 ResumeService 字段与 @Autowired setter。",
+          "reason": "切断 ResumeNotifyListener -> ResumeService -> ResilientChatService -> RunStore -> LeaseService -> ResumeNotifyListener 生产 Bean 循环依赖。",
+          "impact": "仅改变通知监听者的依赖获取时机；通知、验证、退订与对账触发行为保持不变，真实 Spring 上下文装配刷新通过。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "仅 deliverUnresolvedEnding 相关 hunk：新增 findOrCreateUnresolvedEmitter（有请求身份时 registry.of 兜底）与 isDispatchTerminalReconciled（先统一对账，ARCHIVED 补投、BACKFILLED 直接返回，无订阅者时兼容原逻辑），随后保留既有 isTerminalFrameArchived/completeSubscriptions 收口；合入 origin/main 9fcc6c49 时已逐 hunk 保留宿主 prepareExportConfirmation/validateExportSubmission/refreshExportDraft 的 SchemaSnapshotContext 共享快照链，未改预检、确认提交或回退后的 list_tasks 原查库链。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameStore.java",
+          "status": "checked",
+          "reason": "新增 RawReadResult 与抽象 readRawFromWithStatus(runId,afterSeq,limit)，删除默认回退旧 readRawFrom 的兼容分支；保留既有 RawFrame、RawEntryPage 与正文读口，所有实现显式补齐状态读口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "readRawFrom 委托 readRawFromWithStatus；新增逐条缺失 frame/坏 JSON 的 degraded 标记与 physical page 降级，streamFramesAbove/readRange/readNewestWindow/windowGapProbe 传播 degraded 与截断边界并保留 A3/A4/WARN；读失败日志改为 degraded read 与 caller bounded retry 语义，未改归档写入、容量与 fence。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyListener.java",
+          "status": "checked",
+          "reason": "删除直接 @Autowired ResumeService 字段与 setter，改为 @Autowired(required=false) ObjectProvider<ResumeService> resumeServiceProvider，回调时 resolveResumeService() 懒获取并对解析异常记 WARN 跳过；保留 setResumeServiceForTest 测试缝，未改通知、验证、退订主流程。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "新增公共 reconcileTerminalFrame(runId,tenantId,userId,reason)、reconcileTerminalFrameInScope/BestEffort 及准入、跨身份、终端 pending 读取失败对账接线；仅在既有失败/终态恢复路径调用，不改变非终态续跑与响应语义；IDEA Reformat 仅修正公共方法续行缩进一处。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "终态写入保留/提前登记 recovery due 候选，pruneRecoveryMember 仅清 snapshot==null 死成员；removeTerminalRecoveryCandidateBestEffort 对全局与身份双索引分别读取 ZSCORE 后调用既有 RECOVERY_REMOVE_SCRIPT 做 score CAS 删除并 WARN 记录失败；未新增脚本、TTL 或永久队列。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "统一 reconcileTerminalFrame 与三态快照/归档检查、write-gate-refused、归档失败、分页结束、wake、周期对账与离线宽限入口接线；补帧所有权为 HELD 或 NEVER_HELD/LOST acquireFenced 成功复核；单一连续未确认计数第 3 次 degraded；删除 reconcileReason/writeGateRefused/archiveFailed/wakeDegraded/reconcileDegraded/tailProbeUnknown 六个新增 wire 键仅留 WARN；status null 按 degraded 且删除无参死委托与重复注释；既有终帧/心跳/扇出协议保持不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "启动与运行期扫描发现 TERMINAL 条目时接入统一终帧对账并保留原发现、去重与预算逻辑，非终态扫描路径不变。"
+        },
+        {
+          "path": "docs/delivery/ai-terminal-frame-recovery-delivery-2026-12-21.md",
+          "status": "checked",
+          "reason": "新增本批交付摘要，范围、功能变化、K31-REREVIEW-2 结论、验证证据与 NOT_RUN 边界和实现及日志一致，不含本机绝对路径或敏感信息。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；复用既有 Spring ObjectProvider、Apache Commons CollectionUtils/StringUtils/MapUtils/ObjectUtils、JDK List.copyOf/Collections.unmodifiableMap 与既有记录类型；未引入新 JSON mapper、平行工具类或除既有 RECOVERY_REMOVE_SCRIPT 以外的新 Redis 脚本。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增/修改生产 Java 保持原缩进与格式、显式花括号、方法规模与圈复杂度约束，集合判空复用 CollectionUtils/MapUtils/ObjectUtils，状态读口返回不可变 record/列表；Boolean 三态沿用 BooleanUtils，方法命名按 is/find/remove 约定，未引入 Lombok 自动 equals/hashCode 或行为兼容分支；Checkstyle 0 violations。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增 catch 均按 WARN 与参数化上下文记录并保留 Throwable（ResumeNotifyListener 解析/对账、SseChatEmitter 对账/append/归档探测、RunStore 候选清理、RedisFrameStore 读取降级），未打印 Prompt、上游响应或敏感信息；未用日志采样掩盖持续失败，业务原因只进 WARN 不进入 wire。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "对外仍以既有 error{type,code,message,retryable,degraded} 与既有 unarchivedTerminal/terminalUnconfirmed/replayReattach 收口，撤回新增技术诊断键；未新增文案、卡片或前端协议，用户可见失败文案继续复用既有 i18n 白名单。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "终帧对账只复用既有 lease/fence/终局 Lua 与 recovery due 索引 CAS 脚本；补帧在 acquireFenced 复核后携带 expectedEpoch，LOST 不 plain-write；status 读口区分正常空读与降级，未改键名、TTL、Cluster 同槽规则或跨实例协调；生产未新增锁，测试替身同步与 stale-fence 覆盖位于测试代码。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未新增字节到文本二次转码或字符串截断逻辑；原始帧 JSON 仍按既有 UTF-8 与 Jackson 路径解析，缺字段/坏 JSON 标记 degraded 而不把半截内容伪造为正常帧；SSE 完整帧协议、JSON 序列化基线与前端渲染未改。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存区为 8 生产 Java、19 既有测试/替身、2 新增测试、1 交付文档与本记录，已逐文件逐 hunk 审查并核对 ConfirmGate 合并保留宿主 SchemaSnapshotContext、且宿主已回退 Task B resultData 快照 API，未夹带回退；IDEA Reformat 通过指向 worktree 的目录联接实际命中 8 个生产 Java（ResumeService 一处续行缩进变化，其余 ok）；实际 compile BUILD SUCCESS（409 源文件）、逐类定向测试通过，test-compile/checkstyle:check/pmd:check 提交前及干净 archive 复验；真实服务启动/模型/多 JVM/Cluster/受控滚动/全量套件为 NOT_RUN，未写成通过。"
+        }
+      }
     }
   ]
 }

@@ -2076,8 +2076,9 @@ public class RunStore {
     }
 
     /**
-     * 快照写后的索引物化：身份列表随真实快照写登记；恢复索引只登记非终态 due 候选。
-     * 每个 ZSET 都在单键 Lua 内同时 ZADD + PEXPIRE；终态只摘出恢复索引，不为其续期。
+     * 快照写后的索引物化：身份列表随真实快照写登记；恢复索引登记非终态与终态 due 候选
+     * （终态候选保留到终帧归档被统一对账确认后，由清理口按现有索引规则摘除）。
+     * 每个 ZSET 都在单键 Lua 内同时 ZADD + PEXPIRE。
      */
     private void addRunIndexBestEffort(RunSnapshot snapshot, String runId) {
         long tenantId = snapshot.getTenantId();
@@ -2090,8 +2091,11 @@ public class RunStore {
             this.redis.execute(ZSET_INDEX_REGISTER_SCRIPT, List.of(listKey),
                     String.valueOf(Math.max(0L, snapshot.getUpdatedAtMs())), runId, ttlMs);
             if (RunSnapshot.isTerminal(snapshot.getStatus())) {
-                this.redis.opsForZSet().remove(RECOVERY_DUE_INDEX, member);
-                this.redis.opsForZSet().remove(identityDueKey, runId);
+                // 终态恢复候选保留到终帧归档确认：快照终态与终帧是两次写，进程在两次写之间死亡时
+                // 必须仍能被发现面发现并由当前写权限所有者补帧；补帧确认后由清理口按 score CAS 摘除。
+                String dueAt = String.valueOf(System.currentTimeMillis());
+                this.redis.execute(RECOVERY_DUE_ADVANCE_SCRIPT, List.of(RECOVERY_DUE_INDEX), dueAt, member, ttlMs);
+                this.redis.execute(RECOVERY_DUE_ADVANCE_SCRIPT, List.of(identityDueKey), dueAt, runId, ttlMs);
             } else if (ResumeRecoveryPolicy.isSuspendedWithExternalItem(snapshot)) {
                 String dueAt = String.valueOf(System.currentTimeMillis());
                 this.redis.execute(RECOVERY_DUE_ADVANCE_SCRIPT, List.of(RECOVERY_DUE_INDEX), dueAt, member, ttlMs);
@@ -2239,6 +2243,33 @@ public class RunStore {
         }
     }
 
+
+    /**
+     * 终帧归档确认后的终态恢复候选清理（best-effort，按当前 score 做 CAS 删除）。
+     *
+     * <p>未确认归档前不得调用；score 已变化说明有更新写者，让新候选继续存在。
+     */
+    public void removeTerminalRecoveryCandidateBestEffort(String runId, long tenantId, long userId) {
+        if (this.redis == null || StringUtils.isBlank(runId)) {
+            return;
+        }
+        try {
+            String member = RunKeyScope.indexMember(tenantId, userId, runId);
+            Double globalScore = this.redis.opsForZSet().score(RECOVERY_DUE_INDEX, member);
+            if (globalScore != null) {
+                this.redis.execute(RECOVERY_REMOVE_SCRIPT, List.of(RECOVERY_DUE_INDEX),
+                        String.valueOf(globalScore.longValue()), member);
+            }
+            String identityKey = identityRecoveryDueKey(tenantId, userId);
+            Double identityScore = this.redis.opsForZSet().score(identityKey, runId);
+            if (identityScore != null) {
+                this.redis.execute(RECOVERY_REMOVE_SCRIPT, List.of(identityKey),
+                        String.valueOf(identityScore.longValue()), runId);
+            }
+        } catch (Exception ex) {
+            log.warn("terminal recovery candidate cleanup failed runId={} (later bounded reconcile retries)", runId, ex);
+        }
+    }
 
     /**
      * 该状态是否走取消优先守卫：<b>一切非取消状态</b>（RUNNING / SUSPENDED / DONE / FAILED，
@@ -4221,14 +4252,13 @@ public class RunStore {
                 return result != null && result > 0L ? 1 : 0;
             }
             RunSnapshot snapshot = get(ref.runId(), ref.tenantId(), ref.userId());
-            if (snapshot == null || RunSnapshot.isTerminal(snapshot.getStatus())) {
+            if (snapshot == null) {
                 if (isRecoveryCandidateRemoved(ref.runId(), ref.tenantId(), ref.userId(), expectedScore)) {
-                    if (snapshot == null) {
-                        removeDeadRunListMember(ref.tenantId(), ref.userId(), ref.runId());
-                    }
+                    removeDeadRunListMember(ref.tenantId(), ref.userId(), ref.runId());
                     return 1;
                 }
             }
+            // 终态候选在终帧归档确认前必须保留；由统一终帧对账确认归档后按 score CAS 清理。
             return 0;
         } catch (RuntimeException ex) {
             log.warn("recovery due index member prune failed member={} score={} (skipping this member; continuing bounded reconcile)",

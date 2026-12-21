@@ -373,6 +373,12 @@ class SseChatEmitterWakeRecoveryTest {
 		}
 
 		@Override
+		public RawReadResult readRawFromWithStatus(String runId, long afterSeq, int limit) {
+			RequestContextUtils.require();
+			return this.delegate.readRawFromWithStatus(runId, afterSeq, limit);
+		}
+
+		@Override
 		public RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
 			return this.delegate.readRawAfterEntry(runId, afterEntryId, limit);
 		}

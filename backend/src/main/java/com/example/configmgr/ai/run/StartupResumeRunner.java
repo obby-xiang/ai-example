@@ -864,9 +864,7 @@ public class StartupResumeRunner {
         }
         Discovery discovery = discoveryOf(run);
         if (discovery != Discovery.TAKEABLE) {
-            result.skipped().add(mode == Mode.STARTUP
-                    ? scanDiscoverySkipItem(runId, status, tenantId, userId, run, scanSkipReason(discovery))
-                    : sweepSkipItem(runId, status, sweepSkipReason(discovery)));
+            handleSkippedDiscovery(run, runId, status, tenantId, userId, mode, discovery, result);
             return;
         }
         if (mode == Mode.RUNTIME) {
@@ -874,6 +872,20 @@ public class StartupResumeRunner {
         } else {
             processStartupResume(run, runId, status, tenantId, userId, budget, result, policy);
         }
+    }
+
+    private void handleSkippedDiscovery(Map<String, Object> run, String runId, String status, long tenantId,
+                                        long userId, Mode mode, Discovery discovery, PipelineResult result) {
+        if (discovery == Discovery.TERMINAL) {
+            try {
+                this.resumeService.reconcileTerminalFrame(runId, tenantId, userId, "startup-runtime-scan");
+            } catch (RuntimeException ex) {
+                log.warn("terminal frame reconcile during scan failed runId={} (bounded retry later)", runId, ex);
+            }
+        }
+        result.skipped().add(mode == Mode.STARTUP
+                ? scanDiscoverySkipItem(runId, status, tenantId, userId, run, scanSkipReason(discovery))
+                : sweepSkipItem(runId, status, sweepSkipReason(discovery)));
     }
 
     private boolean isRuntimeCancellationProcessed(Map<String, Object> run, String runId, String status, long tenantId,

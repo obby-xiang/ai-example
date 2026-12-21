@@ -156,9 +156,10 @@ class SseChatEmitterRecordLanguageTest {
 		FrameStore frames = mock(FrameStore.class);
 		when(frames.replayMeta(eq(RUN_ID), anyLong()))
 			.thenReturn(new FrameStore.ReadResult(List.of(), false, false, 0L, 0L));
-		when(frames.readRawFrom(eq(RUN_ID), eq(0L), anyInt())).thenReturn(List.of(new FrameStore.RawFrame(1L,
-			"{\"type\":\"delta\",\"seq\":\"1\",\"text\":\"第一帧\"}")));
-		when(frames.readRawFrom(eq(RUN_ID), eq(1L), anyInt()))
+		when(frames.readRawFromWithStatus(eq(RUN_ID), eq(0L), anyInt())).thenReturn(new FrameStore.RawReadResult(
+			List.of(new FrameStore.RawFrame(1L,
+				"{\"type\":\"delta\",\"seq\":\"1\",\"text\":\"第一帧\"}")), false));
+		when(frames.readRawFromWithStatus(eq(RUN_ID), eq(1L), anyInt()))
 			.thenThrow(new IllegalStateException("continuation read failed"));
 		when(frames.lastSeqIfKnown(eq(RUN_ID))).thenReturn(OptionalLong.of(1L));
 
@@ -240,18 +241,13 @@ class SseChatEmitterRecordLanguageTest {
 				out.replayAndAttachWithStatus(wire.emitter(), null, true);
 				assertThat(RequestContextUtils.currentLocale()).as("重挂请求上下文保持 ZH").isEqualTo(RequestContext.ZH);
 			}
-			await(() -> wire.size() > 0 && out.subscriberCount() == 0, 8_000L, "终帧宽限应合成 error 并收流");
+			await(() -> wire.size() > 0 && out.subscriberCount() == 0, 8_000L, "终态快照缺帧应由统一对账补帧并收流");
 			assertThat(deliveryFailure.get()).isNull();
 			assertThat(deliveryTasks.get()).isGreaterThan(0);
 			assertThat(wire.frames()).singleElement().satisfies(frame -> assertThat(frame)
-				.containsEntry("type", "error")
-				.containsEntry("code", ErrorCodes.AI_REDIS_UNAVAILABLE)
-				.containsEntry("message", EN_MESSAGE)
-				.containsEntry("degraded", true)
-				.containsEntry("retryable", true)
-				.containsEntry("unarchivedTerminal", true)
-				.containsEntry("terminalUnconfirmed", true)
-				.containsEntry("replayReattach", true));
+				.containsEntry("type", "done")
+				.containsEntry("cancelled", false)
+				.containsEntry("model", "test-model"));
 			verify(wire.emitter()).complete();
 		}
 		finally {
@@ -442,6 +438,11 @@ class SseChatEmitterRecordLanguageTest {
 				return AppendResult.skipped();
 			}
 			return this.delegate.appendAndAllocateSeq(runId, frame, payloadFactory, expectedEpoch);
+		}
+
+		@Override
+		public RawReadResult readRawFromWithStatus(String runId, long afterSeq, int limit) {
+			return this.delegate.readRawFromWithStatus(runId, afterSeq, limit);
 		}
 
 		@Override

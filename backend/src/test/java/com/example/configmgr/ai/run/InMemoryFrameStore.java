@@ -22,6 +22,8 @@ final class InMemoryFrameStore implements FrameStore {
 
 	private final Map<String, TreeMap<Long, Map<String, Object>>> logs = new ConcurrentHashMap<>();
 
+	private final Object logLock = new Object();
+
 	private final Map<String, AtomicLong> seqs = new ConcurrentHashMap<>();
 
 	/** 共享操作流水（跨替身：{@code next:} / {@code append:} / {@code publish:} / {@code send:}）。 */
@@ -55,7 +57,9 @@ final class InMemoryFrameStore implements FrameStore {
 		if (seq <= 0) {
 			return;
 		}
-		log(runId).put(seq, new LinkedHashMap<>(frame));
+		synchronized (this.logLock) {
+			log(runId).put(seq, new LinkedHashMap<>(frame));
+		}
 	}
 
 	@Override
@@ -101,18 +105,23 @@ final class InMemoryFrameStore implements FrameStore {
 	@Override
 	public List<Map<String, Object>> readFrom(String runId, long afterSeq, int limit) {
 		List<Map<String, Object>> out = new ArrayList<>();
-		for (Map.Entry<Long, Map<String, Object>> entry : log(runId).entrySet()) {
-			if (entry.getKey() <= afterSeq) {
-				continue;
+		Runnable hook;
+		synchronized (this.logLock) {
+			for (Map.Entry<Long, Map<String, Object>> entry : log(runId).entrySet()) {
+				if (entry.getKey() <= afterSeq) {
+					continue;
+				}
+				out.add(new LinkedHashMap<>(entry.getValue()));
+				if (limit > 0 && out.size() >= limit) {
+					break;
+				}
 			}
-			out.add(new LinkedHashMap<>(entry.getValue()));
-			if (limit > 0 && out.size() >= limit) {
-				break;
+			hook = this.afterReadHook;
+			if (hook != null) {
+				this.afterReadHook = null;
 			}
 		}
-		Runnable hook = this.afterReadHook;
 		if (hook != null) {
-			this.afterReadHook = null;
 			hook.run();
 		}
 		return out;
@@ -138,24 +147,35 @@ final class InMemoryFrameStore implements FrameStore {
 		return out;
 	}
 
+	@Override
+	public RawReadResult readRawFromWithStatus(String runId, long afterSeq, int limit) {
+		return new RawReadResult(readRawFrom(runId, afterSeq, limit), false);
+	}
+
 	/** 登记"下一次回读之后触发一次"的钩子（用于把 I-1 的交接窗口确定化）。 */
 	void onNextRead(Runnable hook) {
-		this.afterReadHook = hook;
+		synchronized (this.logLock) {
+			this.afterReadHook = hook;
+		}
 	}
 
 	@Override
 	public long lastSeq(String runId) {
-		TreeMap<Long, Map<String, Object>> log = log(runId);
-		return log.isEmpty() ? 0L : log.lastKey();
+		synchronized (this.logLock) {
+			TreeMap<Long, Map<String, Object>> log = log(runId);
+			return log.isEmpty() ? 0L : log.lastKey();
+		}
 	}
 
 	/** 直接铺一段日志（"另一个实例已经写过的帧"）。 */
 	@SafeVarargs
 	final void seed(String runId, Map<String, Object>... frames) {
-		for (Map<String, Object> frame : frames) {
-			long seq = seqOf(frame);
-			log(runId).put(seq, new LinkedHashMap<>(frame));
-			this.seqs.computeIfAbsent(runId, k -> new AtomicLong()).updateAndGet(prev -> Math.max(prev, seq));
+		synchronized (this.logLock) {
+			for (Map<String, Object> frame : frames) {
+				long seq = seqOf(frame);
+				log(runId).put(seq, new LinkedHashMap<>(frame));
+				this.seqs.computeIfAbsent(runId, k -> new AtomicLong()).updateAndGet(prev -> Math.max(prev, seq));
+			}
 		}
 	}
 

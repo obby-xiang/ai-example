@@ -12,6 +12,7 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.DependsOn;
@@ -46,6 +47,11 @@ public class ResumeNotifyListener {
     @Autowired(required = false)
     private AiProperties properties;
 
+    @Autowired(required = false)
+    private ObjectProvider<ResumeService> resumeServiceProvider;
+
+    private volatile ResumeService resumeServiceForTest;
+
     private RecoveryWorkQueue recoveryWorkQueue;
 
     private final Map<RegistrationKey, Registration> registrations = new LinkedHashMap<>();
@@ -72,6 +78,43 @@ public class ResumeNotifyListener {
         this.recoveryWorkQueue = queue;
         if (queue != null) {
             queue.registerHandler(RecoveryChainType.NOTIFY_VERIFY, this::handleNotifyWork);
+        }
+    }
+
+    void setResumeServiceForTest(ResumeService resumeService) {
+        this.resumeServiceForTest = resumeService;
+    }
+
+    private ResumeService resolveResumeService() {
+        ResumeService override = this.resumeServiceForTest;
+        if (override != null) {
+            return override;
+        }
+        ObjectProvider<ResumeService> provider = this.resumeServiceProvider;
+        if (provider == null) {
+            return null;
+        }
+        try {
+            return provider.getIfAvailable();
+        } catch (RuntimeException ex) {
+            log.warn("resume notify ResumeService resolution failed", ex);
+            return null;
+        }
+    }
+
+    private void reconcileTerminalFrameSafely(RegistrationKey key, String reason) {
+        if (key == null) {
+            return;
+        }
+        ResumeService service = resolveResumeService();
+        if (service == null) {
+            return;
+        }
+        try {
+            service.reconcileTerminalFrame(key.runId(), key.tenantId(), key.userId(), reason);
+        } catch (RuntimeException ex) {
+            log.warn("resume notify terminal frame reconcile failed runId={} owner={} epoch={}",
+                    key.runId(), key.owner(), key.epoch(), ex);
         }
     }
 
@@ -295,6 +338,7 @@ public class ResumeNotifyListener {
             }
             log.warn("resume notify work offer rejected runId={} owner={} epoch={} status={} (triggerResumePending={})",
                     key.runId(), key.owner(), key.epoch(), offered.status(), replayPending);
+            reconcileTerminalFrameSafely(key, "notification-lost");
             return;
         }
         isMarkedEstablished(key, current);
@@ -385,6 +429,7 @@ public class ResumeNotifyListener {
     private void handleHeld(RecoveryWorkContext context, RegistrationKey key, TenantUser identity,
                             RecoveryChain.NotifyVerifyState state) {
         ensureRegistration(key);
+        reconcileTerminalFrameSafely(key, "verification-without-notification");
         if (state.triggerResume() && isResumeReadySafely(key, identity)) {
             this.trigger.triggerResume(key.runId(), false, true);
         }

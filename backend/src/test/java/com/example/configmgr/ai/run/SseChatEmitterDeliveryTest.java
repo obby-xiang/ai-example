@@ -439,6 +439,11 @@ class SseChatEmitterDeliveryTest {
 			return this.delegate.appendAndAllocateSeq(runId, frame, payloadFactory, expectedEpoch);
 		}
 
+		@Override
+		public RawReadResult readRawFromWithStatus(String runId, long afterSeq, int limit) {
+			return this.delegate.readRawFromWithStatus(runId, afterSeq, limit);
+		}
+
 	}
 
 	// ── S1-1：轮终态收尾必须先排空队列（慢订阅者的尾帧不丢） ──────────────────

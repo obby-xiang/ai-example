@@ -3754,12 +3754,41 @@ public class ConfirmGate {
         }
     }
 
-    private void deliverUnresolvedEnding(String runId, int attempts, String lastOutcome, String lastStatus) {
+    private SseChatEmitter findOrCreateUnresolvedEmitter(String runId) {
         SseChatEmitter out = this.registry.find(runId);
-        if (out == null || out.subscriberCount() == 0) {
+        if (out == null && RequestContextUtils.currentOrNull() != null) {
+            try {
+                out = this.registry.of(runId);
+            } catch (RuntimeException ex) {
+                log.warn("dispatch budget exhausted: terminal frame reconcile lookup failed runId={}", runId, ex);
+            }
+        }
+        return out;
+    }
+
+    private boolean isDispatchTerminalReconciled(SseChatEmitter out) {
+        SseChatEmitter.TerminalReconcileResult reconcile = out.reconcileTerminalFrame("dispatch-budget-exhausted");
+        if (reconcile == SseChatEmitter.TerminalReconcileResult.TERMINAL_ARCHIVED) {
+            if (out.subscriberCount() > 0) {
+                out.deliverArchivedTerminalToSubscribers();
+            }
+            return true;
+        }
+        if (reconcile == SseChatEmitter.TerminalReconcileResult.TERMINAL_BACKFILLED) {
+            return true;
+        }
+        return out.subscriberCount() == 0;
+    }
+
+    private void deliverUnresolvedEnding(String runId, int attempts, String lastOutcome, String lastStatus) {
+        SseChatEmitter out = findOrCreateUnresolvedEmitter(runId);
+        if (out == null) {
             return;
         }
         try {
+            if (isDispatchTerminalReconciled(out)) {
+                return;
+            }
             if (BooleanUtils.isTrue(out.isTerminalFrameArchived())) {
                 // 归档里已有终帧（另一条路径已收尾）：交给它，不补第二帧
                 out.completeSubscriptions();

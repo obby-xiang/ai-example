@@ -25,6 +25,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -184,6 +185,8 @@ class SseChatEmitterFrameStoreTest {
 	void degradedReplayDoesNotDuplicateAnAlreadyReadDone() {
 		InMemoryRunStore store = new InMemoryRunStore();
 		FrameStore frames = mock(FrameStore.class);
+		when(frames.readRawFromWithStatus(eq(RUN_ID), eq(0L), anyInt()))
+			.thenReturn(new FrameStore.RawReadResult(List.of(), false));
 		when(frames.readFromWithStatus(eq(RUN_ID), eq(0L), anyInt())).thenReturn(new FrameStore.ReadResult(
 				List.of(Map.of("type", "done", "seq", 1L)), true, false, 0L, 0L));
 		SseChatEmitter out = emitter(store, frames);
@@ -203,6 +206,8 @@ class SseChatEmitterFrameStoreTest {
 	void degradedReplayDoesNotDuplicateAnAlreadyReadError() {
 		InMemoryRunStore store = new InMemoryRunStore();
 		FrameStore frames = mock(FrameStore.class);
+		when(frames.readRawFromWithStatus(eq(RUN_ID), eq(0L), anyInt()))
+			.thenReturn(new FrameStore.RawReadResult(List.of(), false));
 		when(frames.readFromWithStatus(eq(RUN_ID), eq(0L), anyInt())).thenReturn(new FrameStore.ReadResult(
 				List.of(Map.of("type", "error", "code", "UPSTREAM_STREAM_ERROR", "seq", 1L)), true, false, 0L, 0L));
 		SseChatEmitter out = emitter(store, frames);
@@ -286,10 +291,10 @@ class SseChatEmitterFrameStoreTest {
 		when(frames.appendAndAllocateSeq(eq(RUN_ID), org.mockito.ArgumentMatchers.any(),
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
 			.thenReturn(new FrameStore.AppendResult(3L, winner, FrameStore.AppendOutcome.TERMINAL_AFTER));
-		when(frames.readRawFrom(eq(RUN_ID), eq(0L), anyInt())).thenReturn(List.of(
+		when(frames.readRawFromWithStatus(eq(RUN_ID), eq(0L), anyInt())).thenReturn(new FrameStore.RawReadResult(List.of(
 				new FrameStore.RawFrame(1L, "{\"type\":\"delta\",\"seq\":1}"),
 				new FrameStore.RawFrame(2L, "{\"type\":\"delta\",\"seq\":2}"),
-				new FrameStore.RawFrame(3L, new String(winner))));
+				new FrameStore.RawFrame(3L, new String(winner))), false));
 		SseChatEmitter out = emitter(store, frames);
 		FrameWire wire = FrameWire.attachTo(out);
 
@@ -309,8 +314,8 @@ class SseChatEmitterFrameStoreTest {
 		when(frames.appendAndAllocateSeq(eq(RUN_ID), org.mockito.ArgumentMatchers.any(),
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
 			.thenReturn(new FrameStore.AppendResult(3L, winner, FrameStore.AppendOutcome.TERMINAL_AFTER));
-		when(frames.readRawFrom(eq(RUN_ID), eq(0L), anyInt()))
-			.thenReturn(List.of(new FrameStore.RawFrame(1L, "{\"type\":\"delta\",\"seq\":1}")));
+		when(frames.readRawFromWithStatus(eq(RUN_ID), eq(0L), anyInt())).thenReturn(new FrameStore.RawReadResult(
+				List.of(new FrameStore.RawFrame(1L, "{\"type\":\"delta\",\"seq\":1}")), false));
 		SseChatEmitter out = emitter(store, frames);
 		FrameWire wire = FrameWire.attachTo(out);
 
@@ -330,8 +335,10 @@ class SseChatEmitterFrameStoreTest {
 		when(frames.appendAndAllocateSeq(eq(RUN_ID), org.mockito.ArgumentMatchers.any(),
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
 			.thenReturn(new FrameStore.AppendResult(3L, winner, FrameStore.AppendOutcome.TERMINAL_AFTER));
-		when(frames.readRawFrom(eq(RUN_ID), eq(0L), anyInt())).thenReturn(List.of());
-		when(frames.readFrom(eq(RUN_ID), eq(0L), anyInt())).thenReturn(List.of());
+		when(frames.readRawFromWithStatus(eq(RUN_ID), eq(0L), anyInt()))
+			.thenReturn(new FrameStore.RawReadResult(List.of(), false));
+		when(frames.readFromWithStatus(eq(RUN_ID), eq(0L), anyInt()))
+			.thenReturn(new FrameStore.ReadResult(List.of(), false, false, 0L, 0L));
 		SseChatEmitter out = emitter(store, frames);
 		FrameWire wire = FrameWire.attachTo(out);
 
@@ -351,16 +358,17 @@ class SseChatEmitterFrameStoreTest {
 		when(frames.appendAndAllocateSeq(eq(RUN_ID), org.mockito.ArgumentMatchers.any(),
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
 			.thenReturn(new FrameStore.AppendResult(3L, winner, FrameStore.AppendOutcome.TERMINAL_AFTER));
-		when(frames.readRawFrom(eq(RUN_ID), eq(0L), anyInt()))
-			.thenReturn(List.of(new FrameStore.RawFrame(1L, "{\"type\":\"delta\",\"seq\":1}")));
+		when(frames.readRawFromWithStatus(eq(RUN_ID), eq(0L), anyInt())).thenReturn(new FrameStore.RawReadResult(
+				List.of(new FrameStore.RawFrame(1L, "{\"type\":\"delta\",\"seq\":1}")), false));
 		SseChatEmitter out = emitter(store, frames);
 		FrameWire wire = FrameWire.attachTo(out);
 		out.delta("late");
 		verify(wire.emitter(), org.mockito.Mockito.never()).complete();
-		when(frames.readRawFrom(eq(RUN_ID), org.mockito.ArgumentMatchers.anyLong(), anyInt())).thenReturn(List.of(
-				new FrameStore.RawFrame(1L, "{\"type\":\"delta\",\"seq\":1}"),
-				new FrameStore.RawFrame(2L, "{\"type\":\"delta\",\"seq\":2}"),
-				new FrameStore.RawFrame(3L, new String(winner))));
+		when(frames.readRawFromWithStatus(eq(RUN_ID), anyLong(), anyInt())).thenReturn(new FrameStore.RawReadResult(
+				List.of(
+						new FrameStore.RawFrame(1L, "{\"type\":\"delta\",\"seq\":1}"),
+						new FrameStore.RawFrame(2L, "{\"type\":\"delta\",\"seq\":2}"),
+						new FrameStore.RawFrame(3L, new String(winner))), false));
 
 		out.onWake(RUN_ID, 3L);
 

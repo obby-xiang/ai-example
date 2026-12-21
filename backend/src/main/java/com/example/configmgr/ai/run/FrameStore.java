@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.run;
 
+import org.apache.commons.collections4.CollectionUtils;
+
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -204,6 +206,24 @@ public interface FrameStore {
      * （不承诺与归档逐字节相同）。读失败同样返回空列表（调用方按"补不到"处理，不阻塞投递链）。
      */
     List<RawFrame> readRawFrom(String runId, long afterSeq, int limit);
+
+    /**
+     * 与 {@link #readRawFrom} 相同，但带上本次读取是否降级的明确状态。
+     *
+     * <p>缺 {@code frame} 字段、读失败等情形不得伪装成"确认没有帧"；调用方据此进入有界重试或
+     * 明确 degraded 收流。
+     */
+    record RawReadResult(List<RawFrame> frames, boolean degraded) {
+
+        public RawReadResult {
+            frames = List.copyOf(CollectionUtils.emptyIfNull(frames));
+        }
+    }
+
+    /**
+     * 带降级状态的归档原文读取；实现必须显式表达读取是否降级。
+     */
+    RawReadResult readRawFromWithStatus(String runId, long afterSeq, int limit);
 
     /**
      * 带真实 Stream entry ID 的归档原文。

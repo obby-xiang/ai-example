@@ -726,6 +726,19 @@ class SseChatEmitterReasoningFramesTest {
 		}
 
 		@Override
+		public RawReadResult readRawFromWithStatus(String runId, long afterSeq, int limit) {
+			java.util.function.Supplier<FrameStore.ReadResult> response = this.statusResponse;
+			if (response == null) {
+				return this.delegate.readRawFromWithStatus(runId, afterSeq, limit);
+			}
+			FrameStore.ReadResult result = response.get();
+			if (result == null) {
+				return new RawReadResult(List.of(), true);
+			}
+			return new RawReadResult(rawFramesOf(result.frames()), result.degraded());
+		}
+
+		@Override
 		public FrameStore.RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
 			return this.delegate.readRawAfterEntry(runId, afterEntryId, limit);
 		}
