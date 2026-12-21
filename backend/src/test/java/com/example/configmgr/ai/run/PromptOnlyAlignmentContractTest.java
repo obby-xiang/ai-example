@@ -195,6 +195,8 @@ class PromptOnlyAlignmentContractTest {
                 .startsWith("用户要求导出、筛选、准备导出配置或创建导入任务（包括“导出X配置”“导出0021X配置”这类动作句）时：")
                 .contains(CREATE_TASK_PARAM_BLOCK_1)
                 .contains(CREATE_TASK_PARAM_BLOCK_2)
+                .contains("公共计税单元编码按用户明确给出的非空字符串原值处理，可包含数字、英文字母、下划线等字符，不限定为四位数字字符串；示例编码仅用于说明，不构成通用格式规则，有效性由现有计税单元目录精确匹配决定。")
+                .doesNotContain("公共计税单元编码是四位数字字符串（含前导零）")
                 .contains("默认新建：")
                 .contains("续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。")
                 .contains("标题不追问，缺省按任务类型生成。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。")

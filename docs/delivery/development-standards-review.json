@@ -1632,6 +1632,62 @@
           "reason": "逐文件逐 hunk 复核 4 个生产文件、3 个测试文件与交付摘要；施工阶段真实 RED 7/3（02 日志），逐类 GREEN：PromptOnly 4/0、KbPrompt 3/0、KbDisclosure 9/0、ToolDefinitionConvergence 1/0；04 日志确认除 create_task 外 12 工具 description/schema hash 不变，create_task 真实 hash 已同步；compile/checkstyle（0 violations）/pmd 均 BUILD SUCCESS；IDEA Reformat 按 worktree 路径仅调用 4 个生产文件返回 ok 且前后 SHA-256 未变；check-d6-sync 与真实 pre-commit 结果见交付报告。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7b0d639b7379b7751f8bc69ff5bd01e5aa0d4490bd5cd4e28c64a77b4c3ca3f7",
+      "status": "reviewed",
+      "reason": "按独立终审 COMMUNITY-CODE-K31-FINAL.md（APPROVED）与 COMMUNITY-CODE-REVIEW.md（APPROVED）提交本批提示词修正。逐文件逐 hunk 复核 4 个代码/测试文件：AiTools.java 仅将 create_task @Tool 描述中旧句“公共计税单元编码是四位数字字符串（含前导零）”替换为 K31 §3.1 定稿两句，无具体编码示例、允许数字/英文字母/下划线且不限四位、有效性由目录精确匹配决定；方法签名、@ToolParam、schema、解析逻辑均未改。CreateTaskReferenceResolverTest 新增英文/数字/下划线编码经 mock 目录精确匹配用例（alias 非空，不覆盖既有空别名 NPE）；PromptOnlyAlignmentContractTest 锁定新句并排除旧句；ToolDefinitionConvergenceTest 仅更新 create_task 真实 description hash 32a66a9e1ff1dfe4f2a13c221a62e4f66bc07c728cdec24065159d304fb9aaf5，schema hash cb3d94eda4a2b4a3f395b9054c870ce72a44c9310d9b3e8d26818b6de03b7747 不变。施工阶段逐类日志：PromptOnly 4/0、CreateTaskReferenceResolver 新增单点通过（整类 46/0F/1E 为基线既有反射 NoSuchMethodException）、HtaxReferenceResolution 12/0、ToolDefinitionConvergence 1/0；compile、checkstyle（0 violations）、pmd BUILD SUCCESS。IDEA Reformat 仅对 worktree 的 AiTools.java 返回 ok，前后 SHA-256 未变、主仓未改；最终暂存仅本批 4 文件、交付摘要与 v4 记录，未夹带空值或条件摘要修改。提交后干净 archive 逐类回归与门禁结果记录于仓外交付报告；未将全量写成通过。",
+      "reviewedAt": "2026-12-21T20:34:00+08:00",
+      "reviewer": "agent-336 / DeepSeek/deepseek-flash（提交执行者；K3.1 Pro 独立终审 COMMUNITY-CODE-K31-FINAL.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "AiTools.java 的 create_task @Tool 描述中公共计税单元编码格式句：由“公共计税单元编码是四位数字字符串（含前导零）；”替换为“公共计税单元编码按用户明确给出的非空字符串原值处理，可包含数字、英文字母、下划线等字符，不限定为四位数字字符串；示例编码仅用于说明，不构成通用格式规则，有效性由现有计税单元目录精确匹配决定。”",
+          "reason": "落实 COMMUNITY-CODE-FORMAT-K31.md §3.1 定稿，纠正提示词对公共计税单元编码格式的错误限制。",
+          "impact": "仅改变模型可见的 create_task 工具描述文字；工具 schema、参数结构、解析器目录精确匹配逻辑、条件归属与创建流程不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅替换 create_task @Tool 文本块内一行旧句为两行 K31 §3.1 定稿新句；无具体编码示例，line-continuation 拼接后与定稿逐字一致；方法签名、@ToolParam、scope/risk/channel/category、业务逻辑与语法均未改；PromptOnlyAlignmentContractTest 与 ToolDefinitionConvergenceTest 通过，create_task 真实 description/schema hash 已核对。"
+        },
+        {
+          "path": "docs/delivery/community-code-prompt-delivery-2026-12-21.md",
+          "status": "checked",
+          "reason": "新增简短交付摘要，说明范围、功能逻辑变化、验证摘要、IDEA Reformat 结果与 NOT_RUN 边界；无本机绝对路径、用户名或密钥。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖，未修改公共工具库、前端工具链或后端通用组件；本次仅调整 Java 注解描述文本。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 AiTools.java 仅替换 @Tool(description) 文本块中的提示文字，方法签名、参数、集合返回、判空、Boolean、JSON 序列化与 API 结构均未变；compile、checkstyle:check（0 violations）与 pmd:check（PMD 7.29.0）BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志模板、异常类型/出口、重试、超时或限流代码；变化仅为模型可见静态工具描述文字。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改前端 ToC、选择卡、确认卡、i18n 资源、页面交互或用户可见错误提示；仅模型可见工具描述文字变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API 字段、SSE 帧、Redis 键/TTL、锁、任务状态机、确认门或并发路径；仅静态工具描述文本变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 解码、JSON/SSE 解析、代理对/字素截断或分页游标；文本块保留既有中文标点与字符编码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 复核 4 个代码/测试文件与交付摘要；施工阶段日志确认 PromptOnlyAlignmentContractTest 4/0、CreateTaskReferenceResolverTest 新增单点通过（整类 1 个基线既有反射 Error 如实保留边界）、HtaxReferenceResolutionTest 12/0、ToolDefinitionConvergenceTest 1/0；compile/checkstyle/pmd BUILD SUCCESS；IDEA Reformat 仅对 worktree 的 AiTools.java 返回 ok 且前后 SHA-256 未变；check-d6-sync --standards 与真实 pre-commit 结果及提交后干净 archive 逐类回归记录见仓外交付报告，未将全量写成通过。"
+        }
+      }
     }
   ]
 }

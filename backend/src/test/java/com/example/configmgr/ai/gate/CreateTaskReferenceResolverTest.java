@@ -16,6 +16,7 @@ import com.example.configmgr.export.filter.ExportFilterDefinition;
 import com.example.configmgr.export.filter.ExportFilterOptionService;
 import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.TaxUnitCatalog;
+import com.example.configmgr.export.filter.TaxUnitOption;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -126,6 +127,32 @@ class CreateTaskReferenceResolverTest {
         assertThat(field.path("fieldCode").asText()).isEqualTo("taxCalcCommunityCode");
         assertThat(field.path("operator").asText()).isEqualTo("IN");
         assertThat(field.path("value")).containsExactly(json("0021"));
+    }
+
+    @Test
+    void resolvesTaxUnitCodesWithLettersAndUnderscores() throws Exception {
+        TaxUnitCatalog taxUnitCatalog = mock(TaxUnitCatalog.class);
+        when(taxUnitCatalog.enabledUnits()).thenReturn(List.of(
+                new TaxUnitOption("CN_TAX_UNIT", "中国计税单元", "中国", "CN", "Y", "2026-01-01", null),
+                new TaxUnitOption("UITEST_UNIT_0629_001", "界面测试单元", "界面测试", "CN", "Y", "2026-01-01", null)));
+        CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(
+                () -> List.of(new SlotDefinition("MERP_HTAX_SS_140", "税则配置",
+                        List.of(new SlotField("taxCalcCommunityCode", "计税单元", false, List.of())))),
+                null, null, taxUnitCatalog);
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve("""
+                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_140"],"conditions":{"fields":[
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["CN_TAX_UNIT","UITEST_UNIT_0629_001"]}
+                ]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        JsonNode canonical = read(resolution.canonicalArguments());
+        assertThat(canonical.path("defCodes")).containsExactly(json("MERP_HTAX_SS_140"));
+        JsonNode field = canonical.path("conditions").path("fields").get(0);
+        assertThat(field.path("fieldCode").asText()).isEqualTo("taxCalcCommunityCode");
+        assertThat(field.path("operator").asText()).isEqualTo("IN");
+        assertThat(field.path("value")).containsExactly(json("CN_TAX_UNIT"), json("UITEST_UNIT_0629_001"));
     }
 
     @Test
