@@ -12,7 +12,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 生产侧目录：{@code DefinitionService#findAll()} → {@link SlotDefinition} 快照。
@@ -44,6 +47,53 @@ public class DefinitionSlotCatalog implements DefinitionCatalog {
             out.add(toSlot(definition));
         }
         return out.isEmpty() ? List.of() : out;
+    }
+
+    /**
+     * 操作内只读快照：一次 {@link #list()} 读取后按编码查找，不跨操作复用。
+     */
+    public Snapshot snapshot() {
+        return Snapshot.of(list());
+    }
+
+    /**
+     * 不可变目录快照；仅承载单次操作内读取结果，不提供缓存或刷新语义。
+     */
+    public static final class Snapshot {
+
+        private final Map<String, SlotDefinition> byCode;
+
+        private Snapshot(Map<String, SlotDefinition> byCode) {
+            this.byCode = byCode;
+        }
+
+        public static Snapshot of(List<SlotDefinition> definitions) {
+            Map<String, SlotDefinition> byCode = new LinkedHashMap<>();
+            for (SlotDefinition definition : CollectionUtils.emptyIfNull(definitions)) {
+                if (definition != null && !byCode.containsKey(definition.code())) {
+                    byCode.put(definition.code(), definition);
+                }
+            }
+            return new Snapshot(Collections.unmodifiableMap(byCode));
+        }
+
+        public SlotDefinition definitionFor(String defCode) {
+            return defCode == null ? null : byCode.get(defCode);
+        }
+
+        public boolean contains(String defCode) {
+            return definitionFor(defCode) != null;
+        }
+
+        public String displayNameFor(String defCode) {
+            SlotDefinition definition = definitionFor(defCode);
+            return definition == null ? defCode : StringUtils.defaultIfBlank(definition.name(), defCode);
+        }
+
+        public String levelFor(String defCode) {
+            SlotDefinition definition = definitionFor(defCode);
+            return definition == null ? null : definition.level();
+        }
     }
 
     private SlotDefinition toSlot(ConfigDefinition definition) {

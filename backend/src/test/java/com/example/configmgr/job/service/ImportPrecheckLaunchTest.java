@@ -27,9 +27,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -74,20 +76,38 @@ class ImportPrecheckLaunchTest {
     }
 
     @Test
-    void createsPrecheckJobAndWritesStepInOneLaunch() {
+    void createsPrecheckJobAndWritesStepInOneLaunch() throws Exception {
         Task task = uploadReadyTask(Task.TaskType.IMPORT, "UPLOAD");
         List<TaskFile> uploads = List.of(uploadFile("A"), uploadFile("B"));
         when(this.taskService.lockForUpdate(TASK_ID)).thenReturn(task);
         when(this.taskService.findByIdRaw(TASK_ID)).thenReturn(Optional.of(task));
         when(this.taskFileRepository.findByTaskIdAndFileType(TASK_ID, "UPLOAD")).thenReturn(uploads);
+        String approvedHash = approvedHash(uploads);
+        clearInvocations(this.fileStorage);
 
-        Job job = this.jobService.createAndStartPrecheck(TASK_ID, approvedHash(uploads), null);
+        Job job = this.jobService.createAndStartPrecheck(TASK_ID, approvedHash, null);
 
         assertThat(job.getJobType()).isEqualTo(Job.JobType.PRECHECK);
         assertThat(job.getStatus()).isEqualTo(Job.JobStatus.PENDING);
         var order = inOrder(this.jobRepository, this.taskService);
         order.verify(this.jobRepository).save(any(Job.class));
         order.verify(this.taskService).writeImportPrecheckStepAfterJobLaunch(TASK_ID);
+        verify(this.fileStorage, times(1)).digest("A.xlsx");
+        verify(this.fileStorage, times(1)).digest("B.xlsx");
+    }
+
+    @Test
+    void createsPrecheckJobReusesLockedTaskWithoutSecondLockOrTaskReload() {
+        Task task = uploadReadyTask(Task.TaskType.IMPORT, "UPLOAD");
+        List<TaskFile> uploads = List.of(uploadFile("A"), uploadFile("B"));
+        when(this.taskService.lockForUpdate(TASK_ID)).thenReturn(task);
+        when(this.taskService.findByIdRaw(TASK_ID)).thenReturn(Optional.of(task));
+        when(this.taskFileRepository.findByTaskIdAndFileType(TASK_ID, "UPLOAD")).thenReturn(uploads);
+
+        this.jobService.createAndStartPrecheck(TASK_ID, approvedHash(uploads), null);
+
+        verify(this.taskService, times(1)).lockForUpdate(TASK_ID);
+        verify(this.taskService, never()).findByIdRaw(TASK_ID);
     }
 
     @Test

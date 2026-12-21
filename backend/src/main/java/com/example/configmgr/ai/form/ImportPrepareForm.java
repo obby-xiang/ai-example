@@ -80,7 +80,7 @@ public class ImportPrepareForm extends HostForm {
      * 非严格入口：UPLOAD 步骤且选择已持久化时，挂起宿主 {@code start_precheck} 确认卡。
      */
     public ParkResult parkIfDueAtUpload(String runId, AiContext context, List<Message> history) {
-        return parkIfDue(runId, context, history, false, false);
+        return parkIfDue(runId, context, history, false, false, null);
     }
 
     /**
@@ -126,7 +126,7 @@ public class ImportPrepareForm extends HostForm {
         }
         AiContext uploadContext = AiContext.of(context.getPage(), selected.getType().name(),
                 selected.getCurrentStep(), selected.getId(), selected.getStatus().name(), context.getExtra());
-        ParkResult result = parkIfDue(runId, uploadContext, history, true, true);
+        ParkResult result = parkIfDue(runId, uploadContext, history, true, true, selected);
         if (result != ParkResult.PARKED) {
             throw new IllegalStateException("Import precheck confirmation was not parked after definition save runId="
                     + runId + " taskId=" + taskId + " result=" + result);
@@ -135,13 +135,14 @@ public class ImportPrepareForm extends HostForm {
     }
 
     private ParkResult parkIfDue(String runId, AiContext context, List<Message> history,
-                                 boolean selectionCompleted, boolean strict) {
+                                 boolean selectionCompleted, boolean strict, Task preloadedTask) {
         if (runId == null || context == null || history == null || !isParkEnabled()) {
             return ParkResult.NOT_DUE;
         }
         try {
             Long taskId = context.getTaskId();
-            if (!isUploadContextReady(runId, taskId, context, selectionCompleted, strict)) {
+            Task readyTask = readyUploadTask(runId, taskId, context, selectionCompleted, strict, preloadedTask);
+            if (readyTask == null) {
                 return ParkResult.NOT_DUE;
             }
             String toolCallId = toolCallId(runId, taskId);
@@ -149,7 +150,7 @@ public class ImportPrepareForm extends HostForm {
             if (hasIssued(runId, toolCallId)
                     || MapUtils.isNotEmpty(ObjectUtils.getIfNull(this.store.ledgerFor(runId, toolCallId),
                     Map.<String, Object>of()))
-                    || hasJobConflict(taskId)) {
+                    || hasJobConflict(taskId, readyTask)) {
                 return ParkResult.NOT_DUE;
             }
             if (strict && hasConflictingPrecheck(pendings, taskId, toolCallId)) {
@@ -179,22 +180,22 @@ public class ImportPrepareForm extends HostForm {
         }
     }
 
-    private boolean isUploadContextReady(String runId, Long taskId, AiContext context,
-                                         boolean selectionCompleted, boolean strict) {
+    private Task readyUploadTask(String runId, Long taskId, AiContext context,
+                                 boolean selectionCompleted, boolean strict, Task preloadedTask) {
         if (taskId == null || this.taskService == null || this.preflight == null) {
             if (strict) {
                 throw new IllegalStateException("Import precheck dependencies are unavailable runId=" + runId);
             }
-            return false;
+            return null;
         }
         if (!IMPORT_PAGE.equals(context.getPage()) || !TaskSteps.UPLOAD.equals(context.getStep())) {
-            return false;
+            return null;
         }
         if (Boolean.TRUE.equals(ObjectUtils.getIfNull(context.getExtra(), Map.<String, Object>of())
                 .get(RunContextRefresher.EXTRA_CREATE_TASK_SELECTION_UPDATE))) {
-            return false;
+            return null;
         }
-        Task task = this.taskService.findById(taskId);
+        Task task = preloadedTask == null ? this.taskService.findById(taskId) : preloadedTask;
         boolean ready = task != null && task.getType() == Task.TaskType.IMPORT
                 && task.getStatus() == Task.TaskStatus.ACTIVE
                 && TaskSteps.UPLOAD.equals(task.getCurrentStep())
@@ -204,7 +205,7 @@ public class ImportPrepareForm extends HostForm {
             throw new IllegalStateException("Task is not ready for precheck confirmation runId=" + runId
                     + " taskId=" + taskId);
         }
-        return ready;
+        return ready ? task : null;
     }
 
     private static boolean isSameCodes(Task task, List<String> submitted) {
@@ -292,11 +293,11 @@ public class ImportPrepareForm extends HostForm {
         return false;
     }
 
-    private boolean hasJobConflict(Long taskId) {
+    private boolean hasJobConflict(Long taskId, Task task) {
         if (this.jobService == null) {
             return true;
         }
-        return this.jobService.finalizedConflict(taskId, Job.JobType.PRECHECK) != null
+        return this.jobService.finalizedConflict(task, Job.JobType.PRECHECK) != null
                 || this.jobService.inFlightConflict(taskId, Job.JobType.PRECHECK) != null
                 || this.jobService.runnerConflict(taskId) != null;
     }

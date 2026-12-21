@@ -79,20 +79,23 @@ public class ExportStartForm extends HostForm {
      * 非严格入口：不满足挂起条件时静默返回 {@link ParkResult#NOT_DUE}。
      */
     public ParkResult parkIfDueAtExportResult(String runId, AiContext context, List<Message> history) {
-        return parkIfDueAtExportResult(runId, context, history, false, false);
+        return parkIfDueAtExportResult(runId, context, history, false, false, null);
     }
 
     /**
      * 严格路径在配置选择已保存后使用：任何不满足条件都抛出，避免续跑在没有启动卡时继续。
      */
     private ParkResult parkIfDueAtExportResult(String runId, AiContext context, List<Message> history,
-                                               boolean definitionSelectionCompleted, boolean strict) {
+                                               boolean definitionSelectionCompleted, boolean strict,
+                                               Task preloadedTask) {
         if (runId == null || context == null || history == null || !isParkEnabled()) {
             return ParkResult.NOT_DUE;
         }
         try {
             Long taskId = context.getTaskId();
-            if (!isLaunchContextReady(runId, taskId, context, definitionSelectionCompleted, strict)) {
+            Task readyTask = readyLaunchTask(runId, taskId, context, definitionSelectionCompleted, strict,
+                    preloadedTask);
+            if (readyTask == null) {
                 return ParkResult.NOT_DUE;
             }
             List<PendingToolCall> pendings = this.store.pendings(runId);
@@ -104,7 +107,8 @@ public class ExportStartForm extends HostForm {
             if (existing.isPresent()) {
                 return existing.get();
             }
-            return prepareLaunch(runId, taskId, toolCallId, context, definitionSelectionCompleted, strict)
+            return prepareLaunch(runId, taskId, toolCallId, context, definitionSelectionCompleted, strict,
+                    readyTask)
                     .map(pending -> park(runId, history, pending))
                     .orElse(ParkResult.NOT_DUE);
         } catch (RunContextRefresher.ExportFilterDraftWriteException ex) {
@@ -118,13 +122,13 @@ public class ExportStartForm extends HostForm {
         }
     }
 
-    private boolean isLaunchContextReady(String runId, Long taskId, AiContext context,
-                                         boolean definitionSelectionCompleted, boolean strict) {
+    private Task readyLaunchTask(String runId, Long taskId, AiContext context,
+                                 boolean definitionSelectionCompleted, boolean strict, Task preloadedTask) {
         if (taskId == null || this.taskService == null || this.preflight == null) {
             if (strict) {
                 throw new IllegalStateException("Export launch dependencies are unavailable runId=" + runId);
             }
-            return false;
+            return null;
         }
         if (RunContextRefresher.hasExportFilterDraftWriteFailure(context)) {
             log.warn("export filter draft write failed; no empty launch confirmation parked runId={} taskId={}", runId, taskId);
@@ -132,17 +136,17 @@ public class ExportStartForm extends HostForm {
                 throw new IllegalStateException("Export filter draft write failed runId=" + runId
                         + " taskId=" + taskId);
             }
-            return false;
+            return null;
         }
-        Task task = this.taskService.findById(taskId);
+        Task task = preloadedTask == null ? this.taskService.findById(taskId) : preloadedTask;
         if (!isExportReady(task, definitionSelectionCompleted)) {
             if (strict) {
                 throw new IllegalStateException("Task is not ready for export launch confirmation runId=" + runId
                         + " taskId=" + taskId);
             }
-            return false;
+            return null;
         }
-        return true;
+        return task;
     }
 
     private Optional<ParkResult> existingLaunchResult(String runId, long taskId, List<PendingToolCall> pendings,
@@ -163,19 +167,25 @@ public class ExportStartForm extends HostForm {
     }
 
     private Optional<PendingToolCall> prepareLaunch(String runId, long taskId, String toolCallId, AiContext context,
-                                                    boolean definitionSelectionCompleted, boolean strict) {
+                                                    boolean definitionSelectionCompleted, boolean strict,
+                                                    Task readyTask) {
         if (hasIssued(runId, toolCallId)
                 || MapUtils.isNotEmpty(ObjectUtils.getIfNull(this.store.ledgerFor(runId, toolCallId), Map.<String, Object>of()))
-                || hasJobConflict(taskId)) {
+                || hasJobConflict(readyTask)) {
             return Optional.empty();
         }
-        String arguments = this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
-                exportArguments(taskId), context);
+        ToolPreflightService.SchemaSnapshotContext schemaContext = this.preflight.newSchemaSnapshotContext();
+        String arguments = schemaContext == null
+                ? this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
+                exportArguments(taskId), context)
+                : this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
+                exportArguments(taskId), context, schemaContext);
         ToolPreflightService.ExportStepPolicy policy = definitionSelectionCompleted
                 ? ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION
                 : ToolPreflightService.ExportStepPolicy.EXPORT_ONLY;
-        ToolPreflightService.PreflightReport report = this.preflight.inspect(AiToolNames.START_EXPORT, arguments,
-                context, policy);
+        ToolPreflightService.PreflightReport report = schemaContext == null
+                ? this.preflight.inspect(AiToolNames.START_EXPORT, arguments, context, policy)
+                : this.preflight.inspect(AiToolNames.START_EXPORT, arguments, context, policy, schemaContext);
         if (!report.pass()) {
             log.info("host start_export preflight failed; no confirmation parked runId={} taskId={} codes={}", runId, taskId,
                     report.failures().stream().map(ToolPreflightService.PreflightReport.Check::code).toList());
@@ -270,7 +280,7 @@ public class ExportStartForm extends HostForm {
         // 作业尚未创建：任务保持 SELECT_DEFS，由 JobService 在真实启动后再写 EXPORT。
         AiContext selectContext = AiContext.of(context.getPage(), selected.getType().name(),
                 selected.getCurrentStep(), selected.getId(), selected.getStatus().name(), context.getExtra());
-        ParkResult result = parkIfDueAtExportResult(runId, selectContext, history, true, true);
+        ParkResult result = parkIfDueAtExportResult(runId, selectContext, history, true, true, selected);
         if (result != ParkResult.PARKED) {
             throw new IllegalStateException("Export launch confirmation was not parked after definition save runId="
                     + runId + " taskId=" + taskId + " result=" + result);
@@ -416,9 +426,9 @@ public class ExportStartForm extends HostForm {
         return false;
     }
 
-    private boolean hasJobConflict(Long taskId) {
-        return this.jobService == null || this.jobService.finalizedConflict(taskId, Job.JobType.EXPORT) != null
-                || this.jobService.inFlightConflict(taskId, Job.JobType.EXPORT) != null;
+    private boolean hasJobConflict(Task task) {
+        return this.jobService == null || this.jobService.finalizedConflict(task, Job.JobType.EXPORT) != null
+                || this.jobService.inFlightConflict(task.getId(), Job.JobType.EXPORT) != null;
     }
 
     private static PendingToolCall confirm(String toolCallId, String arguments,

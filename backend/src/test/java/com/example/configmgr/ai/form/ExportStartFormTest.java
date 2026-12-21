@@ -42,6 +42,7 @@ import org.springframework.ai.chat.messages.UserMessage;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -181,6 +182,44 @@ class ExportStartFormTest {
         JsonNode arguments = read(parkedPending().getArguments());
         assertThat(arguments.path("currentValues")).singleElement().satisfies(item ->
                 assertThat(item.path("conditions").isEmpty()).isTrue());
+    }
+
+    @Test
+    void hostParkingBuildsAndValidatesExportSchemaWithSingleCatalogRead() {
+        Task task = exportTask();
+        JobService jobService = mock(JobService.class);
+        when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
+        when(jobService.finalizedConflict(any(Task.class), any())).thenReturn(null);
+        when(jobService.inFlightConflict(eq(TASK_ID), any())).thenReturn(null);
+        when(jobService.latestPrecheck(TASK_ID)).thenReturn(java.util.Optional.empty());
+        TaskFileRepository taskFileRepository = mock(TaskFileRepository.class);
+        when(taskFileRepository.findByTaskId(TASK_ID)).thenReturn(List.of());
+        AtomicInteger reads = new AtomicInteger();
+        DefinitionCatalog catalog = () -> {
+            reads.incrementAndGet();
+            return List.of(new SlotDefinition("CURRENCY", "货币字典", "GLOBAL", List.of()));
+        };
+        ExportFilterSchemaService schemaService = new ExportFilterSchemaService(catalog);
+        ExportFilterOptionService optionService = mock(ExportFilterOptionService.class);
+        ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService, taskFileRepository,
+                mock(DefinitionService.class));
+        preflight.setExportFilterSchemaService(schemaService);
+        preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(schemaService, optionService));
+        preflight.setExportFilterOptionService(optionService);
+        ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+        preflight.setExportFilterDraftStore(draftStore);
+        when(draftStore.read("session-export", RUN_ID)).thenReturn(new ExportFilterDraftStore.Draft(List.of(), 0L));
+        when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
+                new ExportFilterDraftStore.Draft(invocation.getArgument(2), 1L));
+        ExportStartForm form = hostForm(task, jobService, preflight);
+        stubHostContinuation();
+
+        ExportStartForm.ParkResult result = form.parkIfDueAtExportResult(RUN_ID,
+                AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE", Map.of()),
+                List.of(new UserMessage("start")));
+
+        assertThat(result).isEqualTo(ExportStartForm.ParkResult.PARKED);
+        assertThat(reads).hasValue(1);
     }
 
     @Test
@@ -446,6 +485,7 @@ class ExportStartFormTest {
 
         assertThat(result).isEqualTo(ExportStartForm.ParkResult.PARKED);
         verify(taskService).selectDefs(TASK_ID, List.of("CURRENCY"));
+        verify(taskService, times(1)).findById(TASK_ID);
         verify(taskService, never()).goToStep(any(), any());
         assertThat(parkedPending().getToolCallId()).isEqualTo(ExportStartForm.toolCallId(RUN_ID, TASK_ID));
     }

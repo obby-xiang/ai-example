@@ -35,6 +35,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -129,6 +130,7 @@ class ImportPrepareFormTest {
 
         assertThat(result).isEqualTo(ImportPrepareForm.ParkResult.PARKED);
         verify(this.taskService).selectDefs(TASK_ID, List.of("A", "B"));
+        verify(this.taskService, times(1)).findById(TASK_ID);
         ArgumentCaptor<RunSnapshot> saved = ArgumentCaptor.forClass(RunSnapshot.class);
         verify(this.store).save(saved.capture());
         AiContext savedContext = AiContext.fromMap(saved.getValue().getContext());

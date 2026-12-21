@@ -3,11 +3,14 @@ package com.example.configmgr.export.filter;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.form.FormOptionSourceRegistry;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
+import com.example.configmgr.ai.slot.SlotDefinition;
+import com.example.configmgr.ai.slot.SlotDefinition.SlotField;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -171,6 +174,94 @@ class TaxUnitConditionValidatorTest {
         verify(schemaService, times(1)).levelFor("GLOBAL_A");
         verify(schemaService, times(1)).levelFor("TAX_A");
         verify(schemaService, times(1)).levelFor("UNKNOWN_A");
+    }
+
+    @Test
+    void buildDraftItemsReadsCatalogOnceForAllSelectedDefinitions() throws Exception {
+        AtomicInteger reads = new AtomicInteger();
+        ExportFilterSchemaService schemaService = new ExportFilterSchemaService(twoDefinitionCatalog(reads));
+        ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
+        JsonNode conditions = AiJsonUtils.OBJECT_MAPPER.readTree("""
+                {"fields":[{"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021"]}]}
+                """);
+
+        List<ExportJobInput.Item> items = validator.buildDraftItems(List.of("TAX_A", "TAX_B"), conditions);
+
+        assertThat(items).containsExactly(
+                new ExportJobInput.Item("TAX_A", Map.of("taxCalcCommunityCode", List.of("0021"))),
+                new ExportJobInput.Item("TAX_B", Map.of("taxCalcCommunityCode", List.of("0021"))));
+        assertThat(reads).hasValue(1);
+    }
+
+    @Test
+    void sanitizeDraftItemsReadsCatalogOnceForAllDefinitions() {
+        AtomicInteger reads = new AtomicInteger();
+        ExportFilterSchemaService schemaService = new ExportFilterSchemaService(twoDefinitionCatalog(reads));
+        ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
+        List<ExportJobInput.Item> items = List.of(
+                new ExportJobInput.Item("TAX_A", Map.of("taxCalcCommunityCode", List.of("0021"))),
+                new ExportJobInput.Item("TAX_B", Map.of("taxCalcCommunityCode", List.of("0022"))));
+
+        List<ExportJobInput.Item> sanitized = validator.sanitizeDraftItems(items);
+
+        assertThat(sanitized).containsExactly(
+                new ExportJobInput.Item("TAX_A", Map.of("taxCalcCommunityCode", List.of("0021"))),
+                new ExportJobInput.Item("TAX_B", Map.of("taxCalcCommunityCode", List.of("0022"))));
+        assertThat(reads).hasValue(1);
+    }
+
+    @Test
+    void fixedSchemaFieldsReadsCatalogOnceForAllDefinitions() {
+        AtomicInteger reads = new AtomicInteger();
+        ExportFilterSchemaService schemaService = new ExportFilterSchemaService(twoDefinitionCatalog(reads));
+        ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
+
+        Map<String, java.util.Set<String>> fields = validator.fixedSchemaFields(List.of("TAX_A", "TAX_B"));
+
+        assertThat(fields).containsOnlyKeys("TAX_A", "TAX_B");
+        assertThat(fields.get("TAX_A")).contains("taxCalcCommunityCode");
+        assertThat(reads).hasValue(1);
+    }
+
+    @Test
+    void normalizeLaunchItemReadsCatalogOnceForSchemaAndExecutionQueryKey() {
+        AtomicInteger reads = new AtomicInteger();
+        ExportFilterSchemaService schemaService = new ExportFilterSchemaService(twoDefinitionCatalog(reads));
+        ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
+        ExportJobInput.Item input = new ExportJobInput.Item("TAX_A",
+                Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0001", "0002")));
+
+        ExportJobInput.Item normalized = validator.normalizeLaunchItem(input);
+
+        assertThat(normalized.conditions()).containsOnlyKeys("fields");
+        assertThat(reads).hasValue(1);
+    }
+
+    @Test
+    void normalizeLaunchItemsReadsCatalogOnceForAllItems() {
+        AtomicInteger reads = new AtomicInteger();
+        ExportFilterSchemaService schemaService = new ExportFilterSchemaService(twoDefinitionCatalog(reads));
+        ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
+        List<ExportJobInput.Item> items = List.of(
+                new ExportJobInput.Item("TAX_A", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0001"))),
+                new ExportJobInput.Item("TAX_B", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0002"))));
+
+        List<ExportJobInput.Item> normalized = validator.normalizeLaunchItems(items);
+
+        assertThat(normalized).hasSize(2);
+        assertThat(reads).hasValue(1);
+    }
+
+    private static DefinitionCatalog twoDefinitionCatalog(AtomicInteger reads) {
+        List<SlotDefinition> definitions = List.of(
+                new SlotDefinition("TAX_A", "税费A", "TAX_UNIT", List.of(
+                        new SlotField("taxUnitCode", "计税单元", true, List.of()))),
+                new SlotDefinition("TAX_B", "税费B", "TAX_UNIT", List.of(
+                        new SlotField("taxUnitCode", "计税单元", true, List.of()))));
+        return () -> {
+            reads.incrementAndGet();
+            return definitions;
+        };
     }
 
     private static void stubLevels(ExportFilterSchemaService schemaService) {

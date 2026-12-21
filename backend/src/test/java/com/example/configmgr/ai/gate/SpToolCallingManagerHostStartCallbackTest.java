@@ -47,6 +47,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -156,6 +157,33 @@ class SpToolCallingManagerHostStartCallbackTest {
 		assertThat(settled.getCreatedJobId()).as("真实 Job.id 必须写入结算条目与结构化事实").isEqualTo(JOB_ID);
 		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
 		assertThat(this.store.idemFor(RUN_ID, pending.getToolCallId())).as("执行成功必须落台账").isNotNull();
+	}
+
+	@Test
+	void approvedExportExecutionRechecksStoredReportWithoutOverwritingItFirst() {
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+		pending.setPreflight(Map.of("reportHash", "approved-hash"));
+		this.store.putPending(RUN_ID, pending);
+		ToolPreflightService.PreflightReport changed = new ToolPreflightService.PreflightReport(true, Map.of(),
+				List.of(), "changed", null, "", null, "changed-hash");
+		when(this.preflight.inspect(eq(AiToolNames.START_EXPORT), anyString(), any(AiContext.class), any()))
+				.thenReturn(changed);
+		doAnswer(invocation -> {
+			PendingToolCall target = invocation.getArgument(0);
+			ExportFilterDraftStore.Draft draft = invocation.getArgument(2);
+			target.setArguments(ToolPreflightService.confirmedExportArguments(target.getArguments(), draft));
+			ToolPreflightService.PreflightReport report = this.preflight.inspect(target.getName(),
+					target.getArguments(), invocation.getArgument(1), invocation.getArgument(3));
+			target.setPreflight(report.asMap());
+			return null;
+		}).when(this.preflight).refreshConfirmedExport(any(PendingToolCall.class), any(), any(), any());
+
+		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("PRECHECK_STALE");
+		verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
+		assertThat(settled(pending).effectiveCode()).isEqualTo("PRECHECK_STALE");
+		verify(this.preflight, times(1)).inspect(eq(AiToolNames.START_EXPORT), anyString(), any(), any());
 	}
 
 	@Test
@@ -298,9 +326,10 @@ class SpToolCallingManagerHostStartCallbackTest {
 		when(holder.getAndSet(any())).thenAnswer(invocation -> takes.getAndIncrement() == 0 ? 700L : null);
 		Class<?> scopeType = Class.forName("com.example.configmgr.ai.gate.SpToolCallingManager$JobExecutionScope");
 		java.lang.reflect.Constructor<?> scopeConstructor = scopeType
-				.getDeclaredConstructor(Prompt.class, java.util.concurrent.atomic.AtomicReference.class);
+				.getDeclaredConstructor(Prompt.class, java.util.concurrent.atomic.AtomicReference.class,
+						java.util.concurrent.atomic.AtomicReference.class);
 		scopeConstructor.setAccessible(true);
-		Object scope = scopeConstructor.newInstance(prompt(), holder);
+		Object scope = scopeConstructor.newInstance(prompt(), holder, null);
 		Class<?> executionType = Class.forName("com.example.configmgr.ai.gate.SpToolCallingManager$ToolExecution");
 		java.lang.reflect.Constructor<?> executionConstructor = executionType
 				.getDeclaredConstructor(String.class, boolean.class, boolean.class, boolean.class);

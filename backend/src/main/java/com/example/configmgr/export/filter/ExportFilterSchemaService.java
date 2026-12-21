@@ -1,11 +1,11 @@
 package com.example.configmgr.export.filter;
 
 import com.example.configmgr.ai.slot.DefinitionCatalog;
+import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.SlotDefinition.SlotField;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.Strings;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
 
@@ -66,9 +66,19 @@ public class ExportFilterSchemaService {
         return List.of(COMMON_TAX_UNIT);
     }
 
+    public DefinitionSlotCatalog.Snapshot snapshot() {
+        return DefinitionSlotCatalog.Snapshot.of(this.catalog.list());
+    }
+
     public String executionQueryKey(@NonNull String defCode, @NonNull String fieldCode) {
+        return executionQueryKey(snapshot(), defCode, fieldCode);
+    }
+
+    public String executionQueryKey(@NonNull DefinitionSlotCatalog.Snapshot snapshot,
+                                    @NonNull String defCode, @NonNull String fieldCode) {
+        Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(defCode, "defCode");
-        SlotDefinition definition = definitionFor(this.catalog.list(), defCode);
+        SlotDefinition definition = snapshot.definitionFor(defCode);
         List<String> rowFields = definition == null ? List.of()
                 : CollectionUtils.emptyIfNull(definition.fields()).stream()
                 .filter(Objects::nonNull).map(SlotField::code).toList();
@@ -76,8 +86,14 @@ public class ExportFilterSchemaService {
     }
 
     public List<ExportFilterDefinition> schemaFor(@NonNull String defCode) {
+        return schemaFor(snapshot(), defCode);
+    }
+
+    public List<ExportFilterDefinition> schemaFor(@NonNull DefinitionSlotCatalog.Snapshot snapshot,
+                                                   @NonNull String defCode) {
+        Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(defCode, "defCode");
-        SlotDefinition definition = definitionFor(this.catalog.list(), defCode);
+        SlotDefinition definition = snapshot.definitionFor(defCode);
         if (definition == null) {
             return List.of();
         }
@@ -106,29 +122,26 @@ public class ExportFilterSchemaService {
     }
 
     public String displayNameFor(@NonNull String defCode) {
+        return displayNameFor(snapshot(), defCode);
+    }
+
+    public String displayNameFor(@NonNull DefinitionSlotCatalog.Snapshot snapshot, @NonNull String defCode) {
+        Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(defCode, "defCode");
-        SlotDefinition definition = definitionFor(this.catalog.list(), defCode);
-        return definition == null ? defCode : StringUtils.defaultIfBlank(definition.name(), defCode);
+        return snapshot.displayNameFor(defCode);
     }
 
     public String levelFor(@NonNull String defCode) {
+        return levelFor(snapshot(), defCode);
+    }
+
+    public String levelFor(@NonNull DefinitionSlotCatalog.Snapshot snapshot, @NonNull String defCode) {
+        Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(defCode, "defCode");
-        SlotDefinition definition = definitionFor(this.catalog.list(), defCode);
-        return definition == null ? null : definition.level();
+        return snapshot.levelFor(defCode);
     }
 
     public List<String> defaultDefCodes() {
         return DEFAULT_EXPORT_DEF_CODES;
-    }
-
-    private SlotDefinition definitionFor(List<SlotDefinition> definitions, String defCode) {
-        if (CollectionUtils.isNotEmpty(definitions)) {
-            for (SlotDefinition definition : definitions) {
-                if (definition != null && Strings.CS.equals(defCode, definition.code())) {
-                    return definition;
-                }
-            }
-        }
-        return null;
     }
 }

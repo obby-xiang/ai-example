@@ -1,6 +1,7 @@
 package com.example.configmgr.export.filter;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -38,9 +39,10 @@ public class ExportFilterConditionValidator {
      * 创建阶段一次性读取各配置的固定导出筛选字段：只用于"匹配/丢弃"，不产生校验结论。
      */
     public Map<String, Set<String>> fixedSchemaFields(List<String> defCodes) {
+        DefinitionSlotCatalog.Snapshot snapshot = snapshotOrNull();
         Map<String, Set<String>> schemas = new LinkedHashMap<>();
         for (String defCode : distinctCodes(defCodes)) {
-            schemas.put(defCode, Set.copyOf(declaredFieldsOrEmpty(defCode).keySet()));
+            schemas.put(defCode, Set.copyOf(declaredFieldsOrEmpty(snapshot, defCode).keySet()));
         }
         return Map.copyOf(schemas);
     }
@@ -54,13 +56,22 @@ public class ExportFilterConditionValidator {
         if (CollectionUtils.isEmpty(selected)) {
             return List.of();
         }
+        return buildDraftItems(snapshotOrNull(), selected, conditions);
+    }
+
+    public List<ExportJobInput.Item> buildDraftItems(DefinitionSlotCatalog.Snapshot snapshot,
+                                                     List<String> defCodes, JsonNode conditions) {
+        List<String> selected = distinctCodes(defCodes);
+        if (CollectionUtils.isEmpty(selected)) {
+            return List.of();
+        }
         Map<String, Map<String, Object>> values = new LinkedHashMap<>();
         for (String defCode : selected) {
             values.put(defCode, new LinkedHashMap<>());
         }
         JsonNode fields = conditions == null || !conditions.isObject() ? null : conditions.get("fields");
-        Map<String, Map<String, ExportFilterDefinition>> schemas = schemasFor(selected);
-        Map<String, String> levels = levelsFor(selected);
+        Map<String, Map<String, ExportFilterDefinition>> schemas = schemasFor(snapshot, selected);
+        Map<String, String> levels = levelsFor(snapshot, selected);
         if (fields instanceof ArrayNode array) {
             for (JsonNode entry : array) {
                 addDraftEntry(selected, schemas, values, entry, levels);
@@ -80,6 +91,14 @@ public class ExportFilterConditionValidator {
         if (CollectionUtils.isEmpty(items)) {
             return List.of();
         }
+        return sanitizeDraftItems(snapshotOrNull(), items);
+    }
+
+    public List<ExportJobInput.Item> sanitizeDraftItems(DefinitionSlotCatalog.Snapshot snapshot,
+                                                        List<ExportJobInput.Item> items) {
+        if (CollectionUtils.isEmpty(items)) {
+            return List.of();
+        }
         List<ExportJobInput.Item> safe = new ArrayList<>(CollectionUtils.size(items));
         Map<String, Map<String, ExportFilterDefinition>> schemas = new LinkedHashMap<>();
         List<String> defCodes = items.stream()
@@ -88,13 +107,13 @@ public class ExportFilterConditionValidator {
                 .filter(StringUtils::isNotBlank)
                 .distinct()
                 .toList();
-        Map<String, String> levels = levelsFor(defCodes);
+        Map<String, String> levels = levelsFor(snapshot, defCodes);
         for (ExportJobInput.Item item : items) {
             if (item == null || StringUtils.isBlank(item.defCode())) {
                 continue;
             }
             Map<String, ExportFilterDefinition> declared = schemas.computeIfAbsent(item.defCode(),
-                    this::declaredFieldsOrEmpty);
+                    defCode -> declaredFieldsOrEmpty(snapshot, defCode));
             safe.add(new ExportJobInput.Item(item.defCode(),
                     sanitizeConditions(isTaxUnitLevel(levels, item.defCode()), declared, item.conditions())));
         }
@@ -165,20 +184,20 @@ public class ExportFilterConditionValidator {
         return List.of();
     }
 
-    private Map<String, String> levelsFor(List<String> defCodes) {
+    private Map<String, String> levelsFor(DefinitionSlotCatalog.Snapshot snapshot, List<String> defCodes) {
         Map<String, String> levels = new LinkedHashMap<>();
         for (String defCode : defCodes) {
             if (defCode == null || levels.containsKey(defCode)) {
                 continue;
             }
-            levels.put(defCode, safeLevelFor(defCode));
+            levels.put(defCode, safeLevelFor(snapshot, defCode));
         }
         return levels;
     }
 
-    private String safeLevelFor(String defCode) {
+    private String safeLevelFor(DefinitionSlotCatalog.Snapshot snapshot, String defCode) {
         try {
-            return this.schemaService.levelFor(defCode);
+            return levelFor(snapshot, defCode);
         } catch (RuntimeException ex) {
             log.warn("could not read export filter definition level; treating as unknown defCode={}",
                     defCode, ex);
@@ -186,24 +205,45 @@ public class ExportFilterConditionValidator {
         }
     }
 
+    private String levelFor(DefinitionSlotCatalog.Snapshot snapshot, String defCode) {
+        return snapshot == null ? this.schemaService.levelFor(defCode)
+                : this.schemaService.levelFor(snapshot, defCode);
+    }
+
     private static boolean isTaxUnitLevel(Map<String, String> levels, String defCode) {
         return Strings.CS.equals("TAX_UNIT", levels.get(defCode));
     }
 
-    private Map<String, Map<String, ExportFilterDefinition>> schemasFor(List<String> defCodes) {
+    private Map<String, Map<String, ExportFilterDefinition>> schemasFor(DefinitionSlotCatalog.Snapshot snapshot,
+                                                                        List<String> defCodes) {
         Map<String, Map<String, ExportFilterDefinition>> schemas = new LinkedHashMap<>();
         for (String defCode : distinctCodes(defCodes)) {
-            schemas.put(defCode, declaredFieldsOrEmpty(defCode));
+            schemas.put(defCode, declaredFieldsOrEmpty(snapshot, defCode));
         }
         return schemas;
     }
 
-    private Map<String, ExportFilterDefinition> declaredFieldsOrEmpty(String defCode) {
+    private Map<String, ExportFilterDefinition> declaredFieldsOrEmpty(DefinitionSlotCatalog.Snapshot snapshot,
+                                                                      String defCode) {
         try {
-            return declaredFields(this.schemaService.schemaFor(defCode));
+            return declaredFields(schemaFor(snapshot, defCode));
         } catch (RuntimeException ex) {
             log.warn("could not read export filter schema; dropping create-stage prefill defCode={}", defCode, ex);
             return Map.of();
+        }
+    }
+
+    private List<ExportFilterDefinition> schemaFor(DefinitionSlotCatalog.Snapshot snapshot, String defCode) {
+        return snapshot == null ? this.schemaService.schemaFor(defCode)
+                : this.schemaService.schemaFor(snapshot, defCode);
+    }
+
+    private DefinitionSlotCatalog.Snapshot snapshotOrNull() {
+        try {
+            return this.schemaService.snapshot();
+        } catch (RuntimeException ex) {
+            log.warn("could not read export filter catalog snapshot; falling back to direct lookups", ex);
+            return null;
         }
     }
 
@@ -225,16 +265,41 @@ public class ExportFilterConditionValidator {
     }
 
     public ExportJobInput.Item normalizeLaunchItem(@NonNull ExportJobInput.Item item) {
-        List<ExportFilterDefinition> schema = this.schemaService.schemaFor(item.defCode());
+        return normalizeLaunchItem(snapshotOrNull(), item);
+    }
+
+    public List<ExportJobInput.Item> normalizeLaunchItems(List<ExportJobInput.Item> items) {
+        if (CollectionUtils.isEmpty(items)) {
+            return List.of();
+        }
+        return normalizeLaunchItems(snapshotOrNull(), items);
+    }
+
+    public List<ExportJobInput.Item> normalizeLaunchItems(DefinitionSlotCatalog.Snapshot snapshot,
+                                                          List<ExportJobInput.Item> items) {
+        if (CollectionUtils.isEmpty(items)) {
+            return List.of();
+        }
+        List<ExportJobInput.Item> normalized = new ArrayList<>(items.size());
+        for (ExportJobInput.Item item : items) {
+            normalized.add(normalizeLaunchItem(snapshot, item));
+        }
+        return List.copyOf(normalized);
+    }
+
+    private ExportJobInput.Item normalizeLaunchItem(DefinitionSlotCatalog.Snapshot snapshot,
+                                                    @NonNull ExportJobInput.Item item) {
+        List<ExportFilterDefinition> schema = schemaFor(snapshot, item.defCode());
         List<Map<String, Object>> fields = new ArrayList<>();
-        for (NormalizedField field : normalizeValues(item.defCode(), schema, item.conditions())) {
+        for (NormalizedField field : normalizeValues(snapshot, item.defCode(), schema, item.conditions())) {
             fields.add(Map.of("fieldCode", field.key(), "operator", field.operator(), "value", field.value()));
         }
         Map<String, Object> conditions = CollectionUtils.isEmpty(fields) ? Map.of() : Map.of("fields", fields);
         return new ExportJobInput.Item(item.defCode(), conditions);
     }
 
-    private List<NormalizedField> normalizeValues(String defCode, List<ExportFilterDefinition> schema,
+    private List<NormalizedField> normalizeValues(DefinitionSlotCatalog.Snapshot snapshot, String defCode,
+                                                  List<ExportFilterDefinition> schema,
                                                   Map<String, Object> values) {
         Set<String> knownFields = new HashSet<>();
         for (ExportFilterDefinition definition : schema) {
@@ -249,7 +314,7 @@ public class ExportFilterConditionValidator {
         for (ExportFilterDefinition definition : schema) {
             if (values.containsKey(definition.key())
                     && Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, definition.key())
-                    && this.schemaService.executionQueryKey(defCode, definition.key()) == null) {
+                    && executionQueryKey(snapshot, defCode, definition.key()) == null) {
                 continue;
             }
             NormalizedField field = values.containsKey(definition.key())
@@ -262,6 +327,11 @@ public class ExportFilterConditionValidator {
             }
         }
         return normalized;
+    }
+
+    private String executionQueryKey(DefinitionSlotCatalog.Snapshot snapshot, String defCode, String fieldCode) {
+        return snapshot == null ? this.schemaService.executionQueryKey(defCode, fieldCode)
+                : this.schemaService.executionQueryKey(snapshot, defCode, fieldCode);
     }
 
     private NormalizedField normalizeValue(ExportFilterDefinition definition, Object value) {

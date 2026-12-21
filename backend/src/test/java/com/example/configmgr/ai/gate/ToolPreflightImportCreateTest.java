@@ -1,8 +1,9 @@
 package com.example.configmgr.ai.gate;
 
-import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
@@ -15,17 +16,24 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ToolPreflightImportCreateTest {
 
     private static final long TASK_ID = 42L;
+
+    private static final int MAX_CREATE_DEF_CODES = 200;
 
     private final JobService jobService = mock(JobService.class);
 
@@ -41,8 +49,7 @@ class ToolPreflightImportCreateTest {
         when(this.jobService.finalizedConflict(anyLong(), any())).thenReturn(null);
         when(this.jobService.inFlightConflict(anyLong(), any())).thenReturn(null);
         when(this.jobService.latestPrecheck(anyLong())).thenReturn(Optional.empty());
-        when(this.definitionService.findByCode("A")).thenReturn(new ConfigDefinition());
-        when(this.definitionService.findByCode("B")).thenReturn(new ConfigDefinition());
+        when(this.definitionService.findAll()).thenReturn(List.of(definition("A"), definition("B")));
     }
 
     @Test
@@ -119,8 +126,6 @@ class ToolPreflightImportCreateTest {
 
     @Test
     void importCreateRejectsUnknownDefCodeAndMissingDefCodes() {
-        when(this.definitionService.findByCode("UNKNOWN")).thenThrow(
-                new ResourceNotFoundException("RESOURCE_NOT_FOUND", "not found"));
         ToolPreflightService.PreflightReport unknown = this.preflight.inspect("create_task",
                 "{\"taskType\":\"IMPORT\",\"defCodes\":[\"UNKNOWN\"]}", AiContext.empty());
         assertThat(unknown.pass()).isFalse();
@@ -128,6 +133,76 @@ class ToolPreflightImportCreateTest {
         ToolPreflightService.PreflightReport missing = this.preflight.inspect("create_task",
                 "{\"taskType\":\"IMPORT\"}", AiContext.empty());
         assertThat(missing.pass()).isFalse();
+    }
+
+    @Test
+    void createPreflightValidatesDefCodesInSingleBatchWithoutPerCodeLookup() {
+        when(this.definitionService.findAll()).thenReturn(List.of(definition("A"), definition("B")));
+
+        ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"defCodes\":[\"A\",\"B\"]}", AiContext.empty());
+
+        assertThat(report.pass()).isTrue();
+        verify(this.definitionService, times(1)).findAll();
+        verify(this.definitionService, never()).findByCode(anyString());
+    }
+
+    @Test
+    void createPreflightRejectsDefCodesOverBatchLimitBeforeLookup() {
+        String codes = IntStream.rangeClosed(1, MAX_CREATE_DEF_CODES + 1)
+                .mapToObj(index -> "\"C" + index + "\"")
+                .collect(Collectors.joining(","));
+
+        ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"defCodes\":[" + codes + "]}", AiContext.empty());
+
+        assertThat(report.pass()).isFalse();
+        assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+                .contains("CREATE_DEF_CODES");
+        verify(this.definitionService, never()).findAll();
+        verify(this.definitionService, never()).findByCode(anyString());
+    }
+
+    @Test
+    void createPreflightSharesSingleDefinitionCatalogSnapshotWithSummary() {
+        DefinitionService definitions = mock(DefinitionService.class);
+        ConfigDefinition a = definition("A");
+        a.setName("配置A");
+        ConfigDefinition b = definition("B");
+        b.setName("配置B");
+        when(definitions.findAll()).thenReturn(List.of(a, b));
+        DefinitionSlotCatalog catalog = new DefinitionSlotCatalog(definitions);
+        ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(this.jobService,
+                mock(TaskFileRepository.class), definitions);
+        preflight.setExportFilterSchemaService(new ExportFilterSchemaService(catalog));
+
+        ToolPreflightService.PreflightReport report = preflight.inspect("create_task",
+                "{\"taskType\":\"EXPORT\",\"defCodes\":[\"A\",\"B\"],\"conditions\":{}}", AiContext.empty());
+
+        assertThat(report.pass()).isTrue();
+        assertThat(report.configSummary()).isEqualTo("A（配置A）、B（配置B）");
+        verify(definitions, times(1)).findAll();
+        verify(definitions, never()).findByCode(anyString());
+    }
+
+    @Test
+    void createPreflightOverBatchLimitDoesNotReadCatalogWhenSchemaAssembled() {
+        DefinitionService definitions = mock(DefinitionService.class);
+        when(definitions.findAll()).thenReturn(List.of(definition("C1")));
+        DefinitionSlotCatalog catalog = new DefinitionSlotCatalog(definitions);
+        ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(this.jobService,
+                mock(TaskFileRepository.class), definitions);
+        preflight.setExportFilterSchemaService(new ExportFilterSchemaService(catalog));
+        String codes = IntStream.rangeClosed(1, MAX_CREATE_DEF_CODES + 1)
+                .mapToObj(index -> "\"C" + index + "\"")
+                .collect(Collectors.joining(","));
+
+        ToolPreflightService.PreflightReport report = preflight.inspect("create_task",
+                "{\"taskType\":\"EXPORT\",\"defCodes\":[" + codes + "],\"conditions\":{}}", AiContext.empty());
+
+        assertThat(report.pass()).isFalse();
+        verify(definitions, never()).findAll();
+        verify(definitions, never()).findByCode(anyString());
     }
 
     @Test
@@ -148,6 +223,12 @@ class ToolPreflightImportCreateTest {
                 "{\"taskType\":{\"v\":\"IMPORT\"},\"defCodes\":[\"A\"]}", AiContext.empty()).pass()).isFalse();
         assertThat(this.preflight.inspect("create_task",
                 "{\"taskType\":\"OTHER\",\"defCodes\":[\"A\"]}", AiContext.empty()).pass()).isFalse();
+    }
+
+    private static ConfigDefinition definition(String code) {
+        ConfigDefinition definition = new ConfigDefinition();
+        definition.setCode(code);
+        return definition;
     }
 
     private static Task task(Task.TaskType type, Task.TaskStatus status) {

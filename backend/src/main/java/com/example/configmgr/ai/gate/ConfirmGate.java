@@ -2102,11 +2102,13 @@ public class ConfirmGate {
 
     private Submission prepareExportConfirmation(String runId, PendingToolCall pending, ExportJobInput input) {
         try {
-            ExportSubmission prepared = writeExportSubmission(runId, pending, input);
+            ToolPreflightService.SchemaSnapshotContext schemaContext = this.preflight == null ? null
+                    : this.preflight.newSchemaSnapshotContext();
+            ExportSubmission prepared = writeExportSubmission(runId, pending, input, schemaContext);
             ExportFilterDraftStore.Draft confirmed = this.exportFilterDraftStore.confirm(prepared.sessionId(), runId,
                     pending.getToolCallId());
             assertConfirmedDraft(prepared.taskId(), prepared.written(), confirmed);
-            refreshExportDraft(runId, pending, confirmed);
+            refreshExportDraft(runId, pending, confirmed, schemaContext);
             return null;
         } catch (RuntimeException ex) {
             RunSnapshot snapshot = null;
@@ -2175,14 +2177,15 @@ public class ConfirmGate {
                 runId, pending.getToolCallId(), launch.reportHash());
     }
 
-    private ExportSubmission writeExportSubmission(String runId, PendingToolCall pending, ExportJobInput input) {
+    private ExportSubmission writeExportSubmission(String runId, PendingToolCall pending, ExportJobInput input,
+                                                   ToolPreflightService.SchemaSnapshotContext schemaContext) {
         Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
         String sessionId = snapshotSessionId(runId);
         ExportFilterDraftStore.Draft current = this.exportFilterDraftStore == null ? null
                 : this.exportFilterDraftStore.read(sessionId, runId);
         ExportJobInput pendingInput = ToolPreflightService.readExportInput(pending.getArguments());
         assertExportSubmission(taskId, current, input, pendingInput);
-        validateExportSubmission(runId, pending, input);
+        validateExportSubmission(runId, pending, input, schemaContext);
         ExportFilterDraftStore.Draft written = this.exportFilterDraftStore.write(sessionId, runId, input.items());
         if (written == null || written.revision() != current.revision() + 1L
                 || !hasSameDefinitions(current.items(), written.items())) {
@@ -2191,7 +2194,8 @@ public class ConfirmGate {
         return new ExportSubmission(taskId, sessionId, written);
     }
 
-    private void validateExportSubmission(String runId, PendingToolCall pending, ExportJobInput input) {
+    private void validateExportSubmission(String runId, PendingToolCall pending, ExportJobInput input,
+                                          ToolPreflightService.SchemaSnapshotContext schemaContext) {
         if (this.preflight == null) {
             return;
         }
@@ -2199,21 +2203,29 @@ public class ConfirmGate {
                 new ExportFilterDraftStore.Draft(input.items(), input.revision()));
         RunSnapshot snapshot = this.store.get(runId);
         AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
-        ToolPreflightService.PreflightReport report = this.preflight.inspect(pending.getName(), candidate, context,
-                exportStepPolicy(runId, pending));
+        ToolPreflightService.ExportStepPolicy policy = exportStepPolicy(runId, pending);
+        ToolPreflightService.PreflightReport report = schemaContext == null
+                ? this.preflight.inspect(pending.getName(), candidate, context, policy)
+                : this.preflight.inspect(pending.getName(), candidate, context, policy, schemaContext);
         if (report == null || !report.pass()) {
             throw new IllegalArgumentException("Export filter submission values are invalid");
         }
     }
 
-    private void refreshExportDraft(String runId, PendingToolCall pending, ExportFilterDraftStore.Draft written) {
+    private void refreshExportDraft(String runId, PendingToolCall pending, ExportFilterDraftStore.Draft written,
+                                    ToolPreflightService.SchemaSnapshotContext schemaContext) {
         if (this.preflight == null) {
             pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), written));
             return;
         }
         RunSnapshot snapshot = this.store.get(runId);
         AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
-        this.preflight.refreshConfirmedExport(pending, context, written, exportStepPolicy(runId, pending));
+        ToolPreflightService.ExportStepPolicy policy = exportStepPolicy(runId, pending);
+        if (schemaContext == null) {
+            this.preflight.refreshConfirmedExport(pending, context, written, policy);
+        } else {
+            this.preflight.refreshConfirmedExport(pending, context, written, policy, schemaContext);
+        }
     }
 
     /**

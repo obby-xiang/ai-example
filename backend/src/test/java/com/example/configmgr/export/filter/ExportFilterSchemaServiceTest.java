@@ -12,6 +12,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -85,6 +87,50 @@ class ExportFilterSchemaServiceTest {
         assertThat(ExportFilterQueryMapper.queryKey(null, "code")).isEqualTo("code");
         assertThatThrownBy(() -> ExportFilterQueryMapper.forDefinition(null, source))
                 .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void snapshotSharesOneCatalogReadAcrossSchemaDisplayLevelAndQueryKey() {
+        AtomicInteger reads = new AtomicInteger();
+        AtomicReference<List<SlotDefinition>> current = new AtomicReference<>(List.of(
+                new SlotDefinition("A", "旧名称", "GLOBAL", List.of(
+                        new SlotField("taxUnitCode", "计税单元", true, List.of())))));
+        DefinitionCatalog catalog = () -> {
+            reads.incrementAndGet();
+            return current.get();
+        };
+        ExportFilterSchemaService service = new ExportFilterSchemaService(catalog);
+
+        var snapshot = service.snapshot();
+
+        assertThat(reads).hasValue(1);
+        assertThat(service.schemaFor(snapshot, "A")).singleElement()
+                .extracting(ExportFilterDefinition::key)
+                .isEqualTo(TaxUnitCatalog.COMMON_FIELD_CODE);
+        assertThat(service.displayNameFor(snapshot, "A")).isEqualTo("旧名称");
+        assertThat(service.levelFor(snapshot, "A")).isEqualTo("GLOBAL");
+        assertThat(service.executionQueryKey(snapshot, "A", TaxUnitCatalog.COMMON_FIELD_CODE))
+                .isEqualTo("taxUnitCode");
+        assertThat(reads).hasValue(1);
+    }
+
+    @Test
+    void newSnapshotReadsCurrentCatalogInsteadOfReusingPreviousSnapshot() {
+        AtomicInteger reads = new AtomicInteger();
+        AtomicReference<String> name = new AtomicReference<>("旧名称");
+        DefinitionCatalog catalog = () -> {
+            reads.incrementAndGet();
+            return List.of(new SlotDefinition("A", name.get(), "GLOBAL", List.of()));
+        };
+        ExportFilterSchemaService service = new ExportFilterSchemaService(catalog);
+
+        var first = service.snapshot();
+        name.set("新名称");
+        var second = service.snapshot();
+
+        assertThat(service.displayNameFor(first, "A")).isEqualTo("旧名称");
+        assertThat(service.displayNameFor(second, "A")).isEqualTo("新名称");
+        assertThat(reads).hasValue(2);
     }
 
     @Test

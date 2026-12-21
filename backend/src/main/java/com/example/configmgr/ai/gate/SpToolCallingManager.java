@@ -1072,15 +1072,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         this.beacon.markPassiveActivity(state.runId);
         ToolPreflightService.PreflightReport report;
         try {
-            if (AiToolNames.START_EXPORT.equals(pending.getName())
-                    && RunContextRefresher.hasExportFilterDraftWriteFailure(state.context)) {
-                throw new IllegalStateException("Export filter draft write failed; launch remains blocked");
-            }
-            if (AiToolNames.START_EXPORT.equals(pending.getName())) {
-                pending.setArguments(this.preflight.prepareExport(state.snapshot.getSessionId(), state.runId,
-                        pending.getArguments(), state.context));
-            }
-            report = this.preflight.inspect(pending.getName(), pending.getArguments(), state.context);
+            report = runPreflight(state, pending);
         } catch (RunContextRefresher.ExportFilterDraftWriteException ex) {
             state.snapshot.setContext(ex.context().toMap());
             this.store.save(state.snapshot);
@@ -1101,6 +1093,26 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         pending.setPreflight(report.asMap());
         return false;
+    }
+
+    private ToolPreflightService.PreflightReport runPreflight(ToolBatchState state, PendingToolCall pending) {
+        boolean export = AiToolNames.START_EXPORT.equals(pending.getName());
+        if (export && RunContextRefresher.hasExportFilterDraftWriteFailure(state.context)) {
+            throw new IllegalStateException("Export filter draft write failed; launch remains blocked");
+        }
+        ToolPreflightService.SchemaSnapshotContext schemaContext = export
+                ? this.preflight.newSchemaSnapshotContext() : null;
+        if (export) {
+            pending.setArguments(schemaContext == null
+                    ? this.preflight.prepareExport(state.snapshot.getSessionId(), state.runId,
+                    pending.getArguments(), state.context)
+                    : this.preflight.prepareExport(state.snapshot.getSessionId(), state.runId,
+                    pending.getArguments(), state.context, schemaContext));
+        }
+        return schemaContext == null
+                ? this.preflight.inspect(pending.getName(), pending.getArguments(), state.context)
+                : this.preflight.inspect(pending.getName(), pending.getArguments(), state.context,
+                ToolPreflightService.ExportStepPolicy.EXPORT_ONLY, schemaContext);
     }
 
     private boolean isCreateTaskBlocked(ToolBatchState state, PendingToolCall pending) {
@@ -3100,7 +3112,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (hostGate != null) {
             return hostGate;
         }
-        String unreadableExport = applyConfirmedExportInput(runId, pending, context);
+        String unreadableExport = applyConfirmedExportInput(runId, pending);
         if (unreadableExport != null) {
             return unreadableExport;
         }
@@ -3189,7 +3201,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 && ImportPrepareForm.isHostPrecheckApproved(this.store, runId, pending);
     }
 
-    private String applyConfirmedExportInput(String runId, PendingToolCall pending, AiContext context) {
+    private String applyConfirmedExportInput(String runId, PendingToolCall pending) {
         if (!AiToolNames.START_EXPORT.equals(pending.getName())
                 || !PendingToolCall.APPROVED.equals(pending.getStatus())) {
             return null;
@@ -3208,8 +3220,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (this.preflight == null) {
                 pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), confirmed));
             } else {
-                this.preflight.refreshConfirmedExport(pending, context, confirmed,
-                        exportStepPolicy(runId, pending));
+                this.preflight.refreshConfirmedExportArguments(pending, confirmed);
             }
             return null;
         } catch (RuntimeException ex) {

@@ -307,6 +307,7 @@ class CreateEntryHitlProtectionTest {
         regimeCode.setLabel("税制编码");
         regime.setFields(List.of(regimeCode));
         when(this.definitionService.findByCode(DEF_040)).thenReturn(regime);
+        when(this.definitionService.findAll()).thenReturn(List.of(currency, regime));
         ConfigDataRow cny = new ConfigDataRow();
         cny.setRowKey("CNY");
         when(this.dataRows.findRow("CURRENCY", "GLOBAL", null, "CNY")).thenReturn(Optional.of(cny));

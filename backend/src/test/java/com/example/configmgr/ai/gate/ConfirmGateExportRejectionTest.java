@@ -9,11 +9,20 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.slot.DefinitionCatalog;
+import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
+import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportFilterOptionService;
+import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.job.service.JobService;
+import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.repo.TaskFileRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
@@ -21,12 +30,14 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -131,6 +142,55 @@ class ConfirmGateExportRejectionTest {
         assertThat(this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准", same).outcome())
                 .as("同长同 defCode ⇒ 正常进入批准路径")
                 .isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+    }
+
+    @Test
+    void approvalValidatesAndRefreshesWithSingleDirectoryRead() throws Exception {
+        this.current = new ExportFilterDraftStore.Draft(List.of(
+                new ExportJobInput.Item("CURRENCY", Map.of())), 4L);
+        when(this.draftStore.read(SESSION_ID, RUN_ID)).thenReturn(this.current);
+        PendingToolCall pending = this.store.pending(RUN_ID, TOOL_CALL_ID);
+        pending.setArguments(arguments(this.current.items(), this.current.revision()));
+        this.store.putPending(RUN_ID, pending);
+        AtomicInteger reads = new AtomicInteger();
+        DefinitionCatalog catalog = () -> {
+            reads.incrementAndGet();
+            return List.of(new SlotDefinition("CURRENCY", "货币字典", "GLOBAL", List.of()));
+        };
+        ExportFilterSchemaService schemaService = new ExportFilterSchemaService(catalog);
+        ExportFilterOptionService optionService = mock(ExportFilterOptionService.class);
+        JobService jobService = mock(JobService.class);
+        Task task = new Task();
+        task.setId(TASK_ID);
+        task.setType(Task.TaskType.EXPORT);
+        task.setTitle("Export");
+        task.setCurrentStep("EXPORT");
+        task.setStatus(Task.TaskStatus.ACTIVE);
+        var item = new com.example.configmgr.task.entity.TaskItem();
+        item.setDefCode("CURRENCY");
+        task.setItems(List.of(item));
+        when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
+        when(jobService.finalizedConflict(any(Task.class), any())).thenReturn(null);
+        when(jobService.inFlightConflict(eq(TASK_ID), any())).thenReturn(null);
+        when(jobService.latestPrecheck(TASK_ID)).thenReturn(java.util.Optional.empty());
+        TaskFileRepository taskFileRepository = mock(TaskFileRepository.class);
+        when(taskFileRepository.findByTaskId(TASK_ID)).thenReturn(List.of());
+        ToolPreflightService real = new ToolPreflightService(jobService, taskFileRepository,
+                mock(DefinitionService.class));
+        real.setExportFilterSchemaService(schemaService);
+        real.setExportFilterConditionValidator(new ExportFilterConditionValidator(schemaService, optionService));
+        real.setExportFilterOptionService(optionService);
+        real.setExportFilterDraftStore(this.draftStore);
+        this.gate.setPreflight(real);
+        when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID))
+                .thenReturn(new ExportFilterDraftStore.Draft(this.current.items(), 5L));
+        ExportJobInput input = new ExportJobInput(TASK_ID, this.current.items(), this.current.revision(),
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+
+        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准", input);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        assertThat(reads).hasValue(1);
     }
 
     @Test

@@ -876,6 +876,113 @@
         "verification-review": {
           "status": "checked",
           "reason": "对当前暂存区 8 生产文件与 1 交付文档逐文件逐 hunk 复核；I-1/M-1 先 RED（logs/30、31）后 GREEN（provider 8/0、targeted 7/0、job scope 4/0、integration 7/0、history 8/0 等）；实际运行 mvn -o -s maven-settings.xml test-compile checkstyle:check pmd:check 成功且 0 Checkstyle violations；IDEA Reformat Code 经 IDE MCP 覆盖 8 后端生产文件返回 ok 且 diff 无变化；基线失败与全量/真实服务 NOT_RUN 已如实记录，未伪造通过。"
+
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:257db447a20ddb207a67a3953d7b7fe6d05f1dba62bba9af9382942a087b4d45",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查合入 origin/main 后的 Task A 宿主导入导出预检与目录快照批次：9 个后端生产文件实现操作内目录快照及 SchemaSnapshotContext 共享、create_task 200 项上限短路与单次目录回退、start_precheck 三层漂移校验保留、start_export 执行前不覆盖批准 hash 并在同阶段共享 schema、任务行锁/冲突读取复用，并新增 1 份 Task A 交付摘要；15 个测试文件按 v4 排除；与 Task B 同文件冲突仅 SpToolCallingManager.java 与审查记录，已逐项保留 Task B 的 list_tasks ToolContext 快照复用/resultData 透传以及本批 SchemaSnapshotContext 与导出复核，未丢弃任何一批语义；逐 hunk 确认未夹带终帧/87fe/前端任务，未修改 AI 会话数据库边界、Redis 键/TTL、消息/终帧协议，无跨请求缓存。独立 DeepSeek 审查 I-1..I-4 已闭环，K31-FINAL M-1/M-2 已修正，K31-REREVIEW APPROVED。",
+      "reviewedAt": "2026-12-21T13:22:00+08:00",
+      "reviewer": "agent-369 / DeepSeek/deepseek-flash（施工与提交执行；独立 DeepSeek 审查 DEEPSEEK-REVIEW、独立 K3.1 Pro 终审 K31-FINAL 与 K31-REREVIEW APPROVED）",
+      "specChanges": [
+        {
+          "change": "配置目录读取改为单次操作内只读 Snapshot：Template/Validator/Preflight 共享快照；create_task 非空 defCodes 先做 200 项批次上限检查，超限失败短路且不做目录读取，未超限优先使用操作快照批量校验，快照不可用时回退一次 findAll；不再逐 code findByCode。",
+          "reason": "消除同一预检/摘要/草案清洗中对定义目录的重复全量读取与 N+1 findByCode，并落实 PLAN Task A 的操作内快照与批次限制要求。",
+          "impact": "仅改变 AI 预检与导出表单读取次数与超过 200 项 defCodes 的失败短路行为；正常配置/筛选/摘要/报告哈希/模板文案不变，无跨请求缓存。"
+        },
+        {
+          "change": "start_export 挂卡与批准阶段通过局部 SchemaSnapshotContext 共享一次 schema；执行阶段只回写已确认草稿参数，不再用执行前刷新覆盖批准报告 hash，verifyApprovedReport 单独与批准 hash 比较并按 PRECHECK_STALE 阻断漂移。",
+          "reason": "同一阶段重复构造 schema，且执行前覆盖批准报告 hash 会使批准后漂移无法按原批准报告比较；必须保留批准/执行前复核。",
+          "impact": "导出确认/执行路径的检查顺序、字段/算子/值、文案和作业启动结果不变；批准后事实变化继续失败关闭，无新增持久状态。"
+        },
+        {
+          "change": "start_precheck 与 JobService 复用已锁定/已加载任务；JobService.createAndStartPrecheck 在已 lockForUpdate 任务上进入统一启动路径，不再二次取锁/裸查任务；表单提交选择后复用已保存任务与冲突校验。",
+          "reason": "减少同阶段任务行长锁重复获取与任务重复读取，保持三层 SHA-256 漂移检测和原守卫顺序。",
+          "impact": "仅减少重复任务/冲突读取；批准 hash、执行前预检、行锁内 verifyApprovedLaunchFacts 及 PRECHECK_STALE 语义保持。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java",
+          "status": "checked",
+          "reason": "parkAfterSubmittedSelection 将 selected Task 传入同次 park 尝试；readyLaunchTask 复用该任务，hasJobConflict 使用 finalizedConflict(Task, EXPORT)；prepareLaunch 创建操作内 SchemaSnapshotContext 并同时传给 prepareExport 与 inspect，保留步骤、冲突、确认卡和失败分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ImportPrepareForm.java",
+          "status": "checked",
+          "reason": "parkAfterSubmittedSelection 传递 selected Task 到 readyUploadTask 与 hasJobConflict，避免同次 park 重复 findById；上传、选择初始化、未决条目与严格/非严格失败结果保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "prepareExportConfirmation 创建一次 SchemaSnapshotContext 传入 writeExportSubmission/validateExportSubmission 的 inspect 与 refreshExportDraft/refreshConfirmedExport，保留提交校验、写入确认、刷新报告两段完整检查；verifyImportPrecheckConfirmation 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "合入 origin/main 时已逐 hunk 检查自动合并结果：完整保留 Task B 的 resultData 持有器、emitClaimedResult/resultViewOf 透传与 list_tasks 快照复用；同时保留本批 runPreflight 的 start_export SchemaSnapshotContext 共享、applyConfirmedExportInput 仅调用 refreshConfirmedExportArguments 回写草稿参数、verifyApprovedReport 独立比较批准 hash。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "新增 SchemaSnapshotContext 与 prepareExport/inspect/refreshConfirmedExport 上下文重载；prepareExport 共享 merge/sanitize/exportSchema 快照；inspectCreate 先做 200 项上限检查、校验与摘要共享快照并跳过超限摘要，快照失败回退一次 findAll；start_precheck 摘要共享快照并按已加载 Task 调用 finalizedConflict；新增 refreshConfirmedExportArguments；Javadoc 与实现一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/DefinitionSlotCatalog.java",
+          "status": "checked",
+          "reason": "新增 Snapshot 不可变映射、snapshot() 与 contains(String)，按编码首次匹配并保留原跳过 null、缺省名称/层级语义；每次 snapshot 重新调用 list()，不含静态/字段缓存。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java",
+          "status": "checked",
+          "reason": "新增 Snapshot 重载与 normalizeLaunchItems(Snapshot, items)，fixedSchemaFields/buildDraftItems/sanitizeDraftItems/normalizeLaunchItem 单操作共享快照；原有 WARN+Throwable 降级、字段匹配、多选归一等逻辑保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaService.java",
+          "status": "checked",
+          "reason": "新增 snapshot() 与 schemaFor/displayNameFor/levelFor/executionQueryKey 的 Snapshot 重载；常用筛选表与原有单参数入口内部创建单次快照，返回结果和异常语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "新增 finalizedConflict(Task, JobType) 复用已加载任务；createAndStartPrecheck 在已 lockForUpdate 的任务上调用 createAndStartLocked，保留 assertImportUploadReady、verifyApprovedLaunchFacts、终态/在途/runner/复核/预检守卫及回调步骤。"
+        },
+        {
+          "path": "docs/delivery/ai-read-reduction-task-a-delivery-2026-12-21.md",
+          "status": "checked",
+          "reason": "新增 Task A 交付摘要：范围、功能变化、审查结论、验证证据和 NOT_RUN 边界，与实现及审查文件一致；不含本机绝对路径或敏感信息。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；复用既有 Apache Commons CollectionUtils/StringUtils/MapUtils/ObjectUtils、JDK Objects/List.copyOf/Collections.unmodifiableMap 与既有 Spring/Lombok 注解；未引入平行工具类或第二套 JSON mapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增/修改生产 Java 方法满足 50 行与圈复杂度 20，显式花括号、空值/集合判空复用公共工具、布尔方法 contains/is 命名、Javadoc 多行同步当前行为；Checkstyle 0 violations、PMD BUILD SUCCESS；未新增 Boolean 三态、Lombok 自动 equals/hashCode 或行为兼容分支。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "快照读取失败在 ToolPreflightService snapshotOrNull 与 ExportFilterConditionValidator snapshotOrNull 均记录 WARN 并保留 Throwable 与上下文；导出条件检查异常仍记 WARN 后置 CONDITIONS_DECIDED=false；新增失败细节仅返回稳定业务检查码/双语文案，不泄露内部或敏感信息，未吞异常。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "create_task 超限与缺失仍通过既有 CREATE_DEF_CODES 检查及双语 detail 返回，超限摘要使用既有 notDetermined 文案；不新增技术话术、卡片协议或前端交互，导出筛选卡/启动卡语义不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "SchemaSnapshotContext 与 Snapshot 均为单次方法局部对象，不进入服务字段、Redis、ThreadLocal 或跨请求缓存；未新增/修改 Redis 键、锁、TTL、消息/终帧协议或 AI 数据库边界；start_export 保留批准/执行前复核和 PRECHECK_STALE 失败关闭，start_precheck 保留批准/执行前/行锁三层比较与任务锁顺序。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅调整目录快照读取、预检校验与任务复用，不修改 UTF-8 字节流/SSE 完整帧解析、代理对/字素截断或分页游标处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "合入 origin/main 后暂存区为 9 生产 Java+15 测试（按 v4 排除）+1 交付文档，逐文件逐 hunk 已核对；SpToolCallingManager 自动合并冲突已按双方最终语义验证，Task B list_tasks ToolContext 快照复用与 Task A SchemaSnapshotContext/导出复核均保留；IDEA Reformat Code 仅对 9 个生产 Java 由 worktree 绝对路径执行并返回 ok、格式化前后 diff 一致且主仓文件哈希未变；实际 compile BUILD SUCCESS（409 源文件）、checkstyle:check 0 violations、pmd:check BUILD SUCCESS；组合读取计数与导出复核测试有 RED→GREEN 日志，基线既有整类失败已用干净 HEAD archive 逐类对照；全量测试、服务启动、真实模型/浏览器 E2E 与终帧/87fe 回归为 NOT_RUN，未写成通过。"
         }
       }
     }

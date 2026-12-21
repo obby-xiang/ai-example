@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -50,6 +51,25 @@ class DefinitionSelectionFormDefaultTest {
         assertThat(specified.path("defaultValue")).hasSize(1);
         assertThat(specified.path("defaultValue").get(0).asText()).isEqualTo("DEF_4");
         assertThat(specified.path("type").asText()).isEqualTo("multi_select");
+    }
+
+    @Test
+    void buildingOneSelectionCardReadsCatalogOnce() throws Exception {
+        AtomicInteger reads = new AtomicInteger();
+        DefinitionCatalog catalog = () -> {
+            reads.incrementAndGet();
+            return List.of(
+                    new SlotDefinition("DEF_1", "配置 1", List.of()),
+                    new SlotDefinition("DEF_2", "配置 2", List.of()));
+        };
+        RunStore store = mock(RunStore.class);
+        when(store.pendingsLenient(anyString())).thenReturn(List.of());
+        DefinitionSelectionForm form = new DefinitionSelectionForm(store, mock(RunRegistry.class), mock(ConfirmGate.class),
+                new MessageJsonCodec(), new AiProperties(), catalog);
+
+        selectedField(form, List.of("DEF_1"));
+
+        assertThat(reads).hasValue(1);
     }
 
     @Test

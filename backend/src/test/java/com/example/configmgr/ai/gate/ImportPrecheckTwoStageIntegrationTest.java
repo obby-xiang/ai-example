@@ -15,6 +15,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.file.FileStorageService;
@@ -42,6 +43,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -51,6 +53,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,8 +70,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -100,7 +106,7 @@ class ImportPrecheckTwoStageIntegrationTest {
     private TaskFileRepository taskFileRepository;
     @Autowired
     private JobRepository jobRepository;
-    @Autowired
+    @MockitoSpyBean
     private FileStorageService fileStorage;
     @Autowired
     private ToolPreflightService preflight;
@@ -293,6 +299,125 @@ class ImportPrecheckTwoStageIntegrationTest {
     }
 
     @Test
+    void approvalBaselineAndExecutionStagesEachDigestCurrentFilesOnce() throws Exception {
+        Task task = importTask("A", "B");
+        AiContext context = importContext(task.getId());
+        seedRun(context);
+        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
+                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
+        upload(task.getId(), "A", "A-data-v1");
+        upload(task.getId(), "B", "B-data-v1");
+        List<TaskFile> uploaded = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD");
+        List<String> keys = uploaded.stream().map(TaskFile::getStoragePath).toList();
+        this.autoExecuteOnResume = false;
+        clearInvocations(this.fileStorage);
+
+        assertThat(this.gateSubmitApproved()).isTrue();
+
+        for (String key : keys) {
+            verify(this.fileStorage, times(1)).digest(key);
+        }
+        String approvedHash = String.valueOf(this.store.pending(this.runId, pendingToolCallId())
+                .getPreflight().get("reportHash"));
+        clearInvocations(this.fileStorage);
+        List<List<Long>> digestCountsInsideLock = new ArrayList<>();
+        doAnswer(invocation -> {
+            digestCountsInsideLock.add(keys.stream().map(this::digestCalls).toList());
+            return invocation.callRealMethod();
+        }).when(this.jobService).createAndStartPrecheck(eq(task.getId()), eq(approvedHash), any());
+
+        String text = this.manager.resolvePending(this.runId, prompt(),
+                this.store.pending(this.runId, pendingToolCallId()));
+
+        assertThat(text).contains("预检作业已启动");
+        assertThat(digestCountsInsideLock).containsExactly(List.of(1L, 1L));
+        for (String key : keys) {
+            verify(this.fileStorage, times(2)).digest(key);
+        }
+    }
+
+    @Test
+    void sameStorageKeyContentReplacementAfterApprovalFailsClosedBeforeAndInsideLock() throws Exception {
+        Task task = importTask("A");
+        AiContext context = importContext(task.getId());
+        seedRun(context);
+        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
+                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
+        upload(task.getId(), "A", "A-v1");
+        this.autoExecuteOnResume = false;
+        assertThat(this.gateSubmitApproved()).isTrue();
+        TaskFile file = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD").getFirst();
+        Files.write(this.fileStorage.resolve(file.getStoragePath()), "A-v2".getBytes(StandardCharsets.UTF_8));
+
+        String text = this.manager.resolvePending(this.runId, prompt(),
+                this.store.pending(this.runId, pendingToolCallId()));
+
+        assertThat(text).contains("PRECHECK_STALE");
+        assertThat(this.store.pending(this.runId, pendingToolCallId()).effectiveCode())
+                .isEqualTo("PRECHECK_STALE");
+        assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
+    }
+
+    @Test
+    void sameStorageKeyContentReplacementDuringLockFailsClosed() throws Exception {
+        Task task = importTask("A");
+        AiContext context = importContext(task.getId());
+        seedRun(context);
+        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
+                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
+        upload(task.getId(), "A", "A-v1");
+        this.autoExecuteOnResume = false;
+        assertThat(this.gateSubmitApproved()).isTrue();
+        doAnswer(invocation -> {
+            TaskFile file = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD").getFirst();
+            Files.write(this.fileStorage.resolve(file.getStoragePath()),
+                    "A-v2".getBytes(StandardCharsets.UTF_8));
+            return invocation.callRealMethod();
+        }).when(this.jobService).createAndStartPrecheck(eq(task.getId()), anyString(), any());
+
+        String text = this.manager.resolvePending(this.runId, prompt(),
+                this.store.pending(this.runId, pendingToolCallId()));
+
+        assertThat(text).contains("PRECHECK_STALE");
+        assertThat(this.store.pending(this.runId, pendingToolCallId()).effectiveCode())
+                .isEqualTo("PRECHECK_STALE");
+        assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
+    }
+
+    @Test
+    void freshPreflightInstanceRecomputesPersistedApprovedHashAndFailsClosed() throws Exception {
+        Task task = importTask("A");
+        AiContext context = importContext(task.getId());
+        seedRun(context);
+        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
+                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
+        upload(task.getId(), "A", "A-v1");
+        this.autoExecuteOnResume = false;
+        assertThat(this.gateSubmitApproved()).isTrue();
+        String approvedHash = String.valueOf(this.store.pending(this.runId, pendingToolCallId())
+                .getPreflight().get("reportHash"));
+        TaskFile file = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD").getFirst();
+        Files.write(this.fileStorage.resolve(file.getStoragePath()), "A-v2".getBytes(StandardCharsets.UTF_8));
+        ToolPreflightService freshPreflight = new ToolPreflightService(this.jobService, this.taskFileRepository,
+                this.definitionService);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<FileStorageService> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(this.fileStorage);
+        freshPreflight.setFileStorageProvider(provider);
+        ToolPreflightService.PreflightReport freshLaunch = freshPreflight.inspectStartPrecheckLaunch(
+                "{\"taskId\":" + task.getId() + "}", context);
+        assertThat(freshLaunch.reportHash()).isNotEqualTo(approvedHash);
+        assertThatThrownBy(() -> this.jobService.createAndStartPrecheck(task.getId(), approvedHash, null))
+                .isInstanceOf(ConflictException.class)
+                .satisfies(ex -> assertThat(((ConflictException) ex).getCode()).isEqualTo("PRECHECK_STALE"));
+        ReflectionTestUtils.setField(this.manager, "preflight", freshPreflight);
+        String text = this.manager.resolvePending(this.runId, prompt(),
+                this.store.pending(this.runId, pendingToolCallId()));
+        assertThat(text).contains("PRECHECK_STALE");
+        assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
+    }
+
+    @Test
     void uploadDriftAfterManagerVerificationFailsInsideJobServiceLock() throws Exception {
         Task task = importTask("A");
         AiContext context = importContext(task.getId());
@@ -414,6 +539,13 @@ class ImportPrecheckTwoStageIntegrationTest {
     private String pendingToolCallId() {
         Long taskId = AiContext.fromMap(this.store.get(this.runId).getContext()).getTaskId();
         return ImportPrepareForm.toolCallId(this.runId, taskId);
+    }
+
+    private long digestCalls(String key) {
+        return mockingDetails(this.fileStorage).getInvocations().stream()
+                .filter(invocation -> "digest".equals(invocation.getMethod().getName())
+                        && key.equals(invocation.getArgument(0)))
+                .count();
     }
 
     private String currentLaunchFactsHash(long taskId) {

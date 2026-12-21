@@ -83,8 +83,8 @@ public class JobService {
      */
     private static final Set<Job.JobStatus> FINAL_JOB_STATUSES = Set.of(Job.JobStatus.COMPLETED);
 
-    private void assertTaskNotFinalized(Long taskId, Job.JobType jobType) {
-        ConflictException conflict = finalizedConflict(taskId, jobType);
+    private void assertTaskNotFinalized(Task lockedTask, Job.JobType jobType) {
+        ConflictException conflict = finalizedConflict(lockedTask, jobType);
         if (conflict != null) {
             throw conflict;
         }
@@ -97,7 +97,14 @@ public class JobService {
      * @throws ResourceNotFoundException 任务不存在（与执行路径同一口径，不吞成"通过"）
      */
     public ConflictException finalizedConflict(Long taskId, Job.JobType jobType) {
-        Task task = task(taskId);
+        return finalizedConflict(task(taskId), jobType);
+    }
+
+    /**
+     * 使用已读取任务判定终态，避免同一预检/启动操作重复加载任务行。
+     */
+    public ConflictException finalizedConflict(Task task, Job.JobType jobType) {
+        Long taskId = task.getId();
         if (task.getStatus() == Task.TaskStatus.CANCELLED) {
             return new ConflictException(ErrorCodes.TASK_FINALIZED,
                     "Task #" + taskId + " is CANCELLED; new jobs are forbidden (TASK_FINALIZED). "
@@ -205,7 +212,7 @@ public class JobService {
         Task lockedTask = taskService.lockForUpdate(taskId);
         assertImportUploadReady(lockedTask);
         verifyApprovedLaunchFacts(lockedTask, approvedLaunchFactsHash);
-        Job job = createAndStart(taskId, Job.JobType.PRECHECK, jobId -> {
+        Job job = createAndStartLocked(taskId, lockedTask, Job.JobType.PRECHECK, jobId -> {
             if (createdJobIdCallback != null) {
                 createdJobIdCallback.accept(jobId);
             }
@@ -251,7 +258,11 @@ public class JobService {
         // 与 TaskService.delete 共用任务行锁，锁顺序固定 task → job。
         // 删除先提交时这里拿不到任务行 → 404；建作业先提交时删除看到 PENDING → 409。
         Task lockedTask = taskService.lockForUpdate(taskId);
-        assertTaskNotFinalized(taskId, jobType);
+        return createAndStartLocked(taskId, lockedTask, jobType, beforeStart);
+    }
+
+    private Job createAndStartLocked(Long taskId, Task lockedTask, Job.JobType jobType, LongConsumer beforeStart) {
+        assertTaskNotFinalized(lockedTask, jobType);
         assertNoJobInFlight(taskId, jobType);
         // 同任务在途（非终态）作业的 runner 未退出时仍是写者；新建任何类型作业前都查共享 runner 存活。
         assertNoRunnerInFlight(taskId);

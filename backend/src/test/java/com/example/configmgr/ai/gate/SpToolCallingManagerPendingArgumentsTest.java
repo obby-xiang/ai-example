@@ -15,7 +15,6 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
-import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
@@ -87,12 +86,7 @@ class SpToolCallingManagerPendingArgumentsTest {
                 this.codec, mock(ToolActivityBeacon.class), mock(CancellationRegistry.class),
                 new ToolResultLimiter(new AiProperties()), List.of(), this.preflightProbe);
         DefinitionService definitionService = mock(DefinitionService.class);
-        when(definitionService.findByCode(anyString())).thenAnswer(invocation -> {
-            if ("CURRENCY".equals(invocation.getArgument(0))) {
-                return currencyDefinition();
-            }
-            throw new ResourceNotFoundException("unknown definition");
-        });
+        when(definitionService.findAll()).thenReturn(List.of(currencyDefinition()));
         this.preflight = ToolPreflightServiceTestFactory.create(mock(JobService.class), mock(TaskFileRepository.class),
                 definitionService);
     }

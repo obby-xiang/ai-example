@@ -3,7 +3,6 @@ package com.example.configmgr.ai.gate;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.ConflictException;
-import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.export.filter.ExportFilterConditionValidator;
@@ -192,8 +191,9 @@ class ToolPreflightServiceTest {
 	void finalizedTaskSaysPlainlyAnotherJobCannotStart() {
 		// MINOR-3：终态结论不再借用 ConflictException 原文藏在"类型匹配"里，
 		// 检查名/顺序不变，detail 直说"任务已 COMPLETED，不可再发起 EXPORT 作业"。
-		stubTask(task(Task.TaskType.EXPORT, Task.TaskStatus.COMPLETED));
-		when(this.jobService.finalizedConflict(5L, Job.JobType.EXPORT)).thenReturn(new ConflictException(
+		Task completed = task(Task.TaskType.EXPORT, Task.TaskStatus.COMPLETED);
+		stubTask(completed);
+		when(this.jobService.finalizedConflict(completed, Job.JobType.EXPORT)).thenReturn(new ConflictException(
 				"TASK_FINALIZED", "任务 #5 已 COMPLETED（EXPORT 作业成功），禁止新建作业（TASK_FINALIZED）"));
 
 		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
@@ -285,9 +285,7 @@ class ToolPreflightServiceTest {
 	@Test
 	void createTaskPreflightValidatesDefCodesButOnlyDisplaysMalformedConditions() {
 		DefinitionService definitions = mock(DefinitionService.class);
-		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
-		when(definitions.findByCode("NOT_REAL"))
-				.thenThrow(ResourceNotFoundException.of("Configuration definition", "NOT_REAL"));
+		when(definitions.findAll()).thenReturn(List.of(configDefinition("CURRENCY")));
 		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 
 		ToolPreflightService.PreflightReport unknownDef = validated.inspect("create_task",
@@ -405,8 +403,7 @@ class ToolPreflightServiceTest {
 	@Test
 	void createTaskConditionSummaryUsesDisplaySchemaWithoutBlockingCreate() {
 		DefinitionService definitions = mock(DefinitionService.class);
-		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
-		when(definitions.findByCode("REGION")).thenReturn(new ConfigDefinition());
+		when(definitions.findAll()).thenReturn(List.of(configDefinition("CURRENCY"), configDefinition("REGION")));
 		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 		com.example.configmgr.export.filter.ExportFilterSchemaService schemas =
 				mock(com.example.configmgr.export.filter.ExportFilterSchemaService.class);
@@ -462,8 +459,7 @@ class ToolPreflightServiceTest {
 	@Test
 	void continuationWithNewDefCodesAndConditionsIsMergedNotRejected() {
 		DefinitionService definitions = mock(DefinitionService.class);
-		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
-		when(definitions.findByCode("ROLE")).thenReturn(new ConfigDefinition());
+		when(definitions.findAll()).thenReturn(List.of(configDefinition("CURRENCY"), configDefinition("ROLE")));
 		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
 		validated.setExportFilterSchemaService(schemas);
@@ -623,8 +619,7 @@ class ToolPreflightServiceTest {
 	@Test
 	void continuationAddDefCodesUsesTheExactFinalSet() {
 		DefinitionService definitions = mock(DefinitionService.class);
-		when(definitions.findByCode("ORDER")).thenReturn(new ConfigDefinition());
-		when(definitions.findByCode("ROLE")).thenReturn(new ConfigDefinition());
+		when(definitions.findAll()).thenReturn(List.of(configDefinition("ORDER"), configDefinition("ROLE")));
 		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
 		task.setItems(List.of(item("ORDER", 0)));
@@ -642,7 +637,7 @@ class ToolPreflightServiceTest {
 	@Test
 	void continuationReplaceDefCodesUsesTheExactFinalSet() {
 		DefinitionService definitions = mock(DefinitionService.class);
-		when(definitions.findByCode("ROLE")).thenReturn(new ConfigDefinition());
+		when(definitions.findAll()).thenReturn(List.of(configDefinition("ROLE")));
 		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
 		task.setItems(List.of(item("ORDER", 0)));
@@ -674,7 +669,7 @@ class ToolPreflightServiceTest {
 	@Test
 	void continuationRemoveDefCodesUsesTheExactFinalSet() {
 		DefinitionService definitions = mock(DefinitionService.class);
-		when(definitions.findByCode("ORDER")).thenReturn(new ConfigDefinition());
+		when(definitions.findAll()).thenReturn(List.of(configDefinition("ORDER")));
 		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
 		task.setItems(List.of(item("ORDER", 0), item("ROLE", 1)));
@@ -757,8 +752,7 @@ class ToolPreflightServiceTest {
 	@Test
 	void createTaskConditionSummaryIgnoresScopeKeysWithoutBlockingCreate() {
 		DefinitionService definitions = mock(DefinitionService.class);
-		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
-		when(definitions.findByCode("REGION")).thenReturn(new ConfigDefinition());
+		when(definitions.findAll()).thenReturn(List.of(configDefinition("CURRENCY"), configDefinition("REGION")));
 		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 
 		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
@@ -1304,8 +1298,8 @@ class ToolPreflightServiceTest {
 
 	private ToolPreflightService createSummaryService() {
 		DefinitionService definitions = mock(DefinitionService.class);
-		when(definitions.findByCode("MERP_HTAX_SS_140")).thenReturn(new ConfigDefinition());
-		when(definitions.findByCode("MERP_HTAX_SS_030")).thenReturn(new ConfigDefinition());
+		when(definitions.findAll()).thenReturn(List.of(configDefinition("MERP_HTAX_SS_140"),
+				configDefinition("MERP_HTAX_SS_030")));
 		TestService service = new TestService(this.jobService, this.taskFileRepository, definitions);
 		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
 		this.summarySchemas = schemas;
@@ -1323,7 +1317,7 @@ class ToolPreflightServiceTest {
 
 	private ToolPreflightService createConditionValidationService() {
 		DefinitionService definitions = mock(DefinitionService.class);
-		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
+		when(definitions.findAll()).thenReturn(List.of(configDefinition("CURRENCY")));
 		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 		com.example.configmgr.export.filter.ExportFilterSchemaService schemas =
 				mock(com.example.configmgr.export.filter.ExportFilterSchemaService.class);
@@ -1337,7 +1331,8 @@ class ToolPreflightServiceTest {
 
 	private void stubTask(Task task) {
 		when(this.jobService.findTask(task.getId())).thenReturn(Optional.of(task));
-		when(this.jobService.finalizedConflict(eq(task.getId()), any())).thenReturn(null);
+		when(this.jobService.finalizedConflict(task, Job.JobType.EXPORT)).thenReturn(null);
+		when(this.jobService.finalizedConflict(task, Job.JobType.PRECHECK)).thenReturn(null);
 		when(this.jobService.inFlightConflict(eq(task.getId()), any())).thenReturn(null);
 		when(this.jobService.precheckConflict(eq(task.getId()), any())).thenReturn(null);
 		when(this.jobService.latestPrecheck(task.getId())).thenReturn(Optional.of(precheck()));
@@ -1362,6 +1357,12 @@ class ToolPreflightServiceTest {
 		job.setErrorCount(0);
 		job.setResultJson("{\"ORDER\":{\"UPLOAD\":{\"sha256\":\"abc\",\"size\":3}}}");
 		return job;
+	}
+
+	private static ConfigDefinition configDefinition(String code) {
+		ConfigDefinition definition = new ConfigDefinition();
+		definition.setCode(code);
+		return definition;
 	}
 
 	private static Task task(Task.TaskType type, Task.TaskStatus status) {
