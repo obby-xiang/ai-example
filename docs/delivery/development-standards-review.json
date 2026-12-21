@@ -2098,6 +2098,61 @@
           "reason": "已对当前暂存区 7 个 covered 文件（6 生产+交付摘要）逐文件逐 hunk 审视，16 测试文件按 v4 排除；K31-FINAL 阻断已修复并获 K31-REREVIEW APPROVED；IDEA Reformat Code 仅对 worktree 6 生产文件执行且逐 hunk 复核，主仓 tracked 文件保持干净；worktree 批量测试日志 55 及 compile/checkstyle/pmd 日志 56-58 真实记录：PromptOnly 4/0、ToolDefinitionConvergence 1/0、ToolResultEnvelope 15/0、HostStartCallback 25/0、ToolPreflightImportCreate 16/0，CreateTaskReferenceResolver 52 tests 1 既有反射错误、CreateEntryHitlProtection 31 tests 9 既有基线失败；check-d6-sync --standards 指纹与本记录匹配，真实 pre-commit 与干净 archive 提交后回归记录于仓外 DELIVERY.md，未把未运行全量/服务/E2E 写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:af78009fec210cc07abca407a9480df18056c3f12eaf816148faf0b0c98af8fe",
+      "status": "reviewed",
+      "reason": "本批为文档与 V3 demo 交付：逐文件核对 docs/delivery/open-issues-2026-12-21.md 与 K3 定稿 OPEN-ISSUES-K31.md 逐字节一致（cmp exit 0，11064 bytes，保留全部用户原话、7 项未闭环/已放弃边界），docs/demo/import-prepare-card-v3/index.html 与 DEMO-README.md 为 mock 演示夹具与说明；检查新增内容无密钥值与本机绝对路径，未修改生产代码、测试、依赖或协议；origin/main 与基线 a8511897 一致，无需集成；check-docs 基线 5 条既有命名禁则失败与本批无关并如实记录，check-d6-sync --standards 指纹与本记录匹配。",
+      "reviewedAt": "2026-12-21T23:18:31+08:00",
+      "reviewer": "agent-336 / DeepSeek/deepseek-flash（交付执行者；文档定稿由主控/用户提供，未改写用户原话）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/delivery/open-issues-2026-12-21.md",
+          "status": "checked",
+          "reason": "新增未闭环问题与验证边界文档，与 OPEN-ISSUES-K31.md 定稿逐字节一致（cmp exit 0，11064 bytes）；保留 V3 demo 待验收、真实模型/NOT_RUN、safeLevelFor 未裁定、stagingRowCount 边界、list_tasks 缺口、基线失败与 Task C 已放弃边界及全部用户原话。"
+        },
+        {
+          "path": "docs/demo/import-prepare-card-v3/DEMO-README.md",
+          "status": "checked",
+          "reason": "新增 V3 上传卡 demo 说明文档，记录 32 个正式场景、2 个额外失败夹具、mock 计数、表格/删除/错误优先级与不连接真实后端的边界；无本机绝对路径或密钥值，按 docs 下 Markdown 文档白名单审查。"
+        },
+        {
+          "path": "docs/demo/import-prepare-card-v3/index.html",
+          "status": "checked",
+          "reason": "新增 V3 单文件交互 demo（mock 场景控制、错误优先级、中英文、计数与两段上传模拟），作为非生产演示夹具提交；检查无密钥与本机绝对路径，未修改生产代码、协议或接口。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本次仅新增文档与独立 HTML demo，未修改 backend/pom.xml、frontend/package.json 或任何生产依赖与工具库；demo 仅使用页面内原生脚本与既有 CDN 资源，不引入项目依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本次仅新增文档与静态 HTML/JavaScript demo，无 Java 生产代码、API 签名或后端格式化/编译变更；文档无需测试与 IDEA Reformat Code。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改生产日志、异常处理、服务启动或错误出口；文档和 mock demo 不接入真实后端，open-issues 明确保留真实模型与部署验证 NOT_RUN。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "open-issues 文档登记 V3 上传卡 demo 待用户验收与正式卡未改，保留用户原话和全部未闭环/已放弃边界；DEMO-README 与 index.html 说明 32 正式场景、2 失败夹具、唯一错误区等演示交互，不宣称生产契约，未修改生产前端卡。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API/SSE、Redis、状态机、并发、存储或生产协议；open-issues 文档继续记录真实模型、多 JVM、Redis Cluster 和滚动验证 NOT_RUN，demo 的 mock 请求计数不进入正式协议。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 解码、SSE 帧解析、代理对/字素簇或截断边界；新增文档与 HTML 为 UTF-8 文本，无生产解析代码变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "核对 open-issues 与 K3 定稿逐字节一致，检查新增文件无密钥与本机绝对路径；node scripts/ci/check-docs.mjs 记录基线 5 条既有命名禁则失败且未归因本批，check-d6-sync --standards 将按本记录与最终暂存指纹校验；文档无需测试，后端/前端全量、服务、真实模型/E2E 为 NOT_RUN，真实 pre-commit 结果记录于仓外 DELIVERY.md。"
+        }
+      }
     }
   ]
 }
