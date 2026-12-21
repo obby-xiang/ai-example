@@ -87,7 +87,7 @@ class PromptOnlyAlignmentContractTest {
             "NEW 必传：配置定义编码的结构化数组；具体名称、简称或别名经 list_config_defs 校准，唯一匹配后使用权威编码，不能唯一匹配时传 defCodes=[] 交选择卡；仅指定层级时不适用唯一匹配要求，按目录层级集合规则填写全部目标定义；准确编码仅按用户或可信上下文的明确事实复用；完全未指定配置且未指定层级时同样传 []。一个配置一个元素，不合并多个配置。续接未明确修改配置时可省略/null/[]，均表示无修改；明确修改传最终完整集合；明确清空传 clearDefinitions=true。仅作宿主槽位候选，不在创建时隐式落库";
 
     private static final String CREATE_TASK_CONDITIONS_DESCRIPTION =
-            "NEW EXPORT 必传条件对象，无筛选传 {}；IMPORT 不使用 conditions。续接未明确修改条件时整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有明确清空全部条件才传 {}；非清空修改传最终完整条件，只对明确点名的 defCode 整体替换其条件，未点名配置保留。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡";
+            "NEW EXPORT 必传条件对象，无筛选传 {}；IMPORT 不使用 conditions。续接未明确修改条件时整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有明确清空全部条件才传 {}；非清空修改传最终完整条件，只对明确点名的 defCode 整体替换其条件，未点名配置保留。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡。返回实际有效条件，部分不合法可能不采用；以创建结果摘要为准。";
 
     @Test
     void systemPromptUsesFinalActionTaskExportImportHierarchyAndKbBoundaries() {
@@ -200,6 +200,7 @@ class PromptOnlyAlignmentContractTest {
                 .contains("默认新建：")
                 .contains("续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。")
                 .contains("标题不追问，缺省按任务类型生成。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。")
+                .contains("返回实际有效条件，部分不合法可能不采用；以创建结果摘要为准。")
                 .doesNotContain("标题不追问，缺省按导出任务生成。")
                 .doesNotContain("准确配置编码直接调用 create_task")
                 .doesNotContain("固定创建 EXPORT 任务；NEW（未传 continuationOfTaskId）必须显式传 defCodes")

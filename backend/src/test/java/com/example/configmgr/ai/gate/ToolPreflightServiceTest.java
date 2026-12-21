@@ -364,7 +364,7 @@ class ToolPreflightServiceTest {
 				AiContext.empty());
 
 		assertThat(report.pass()).isTrue();
-		assertThat(report.conditionSummary()).isEqualTo("编码 包含 CNY");
+		assertThat(report.conditionSummary()).isEqualTo("识别到有效的筛选条件：编码 包含 CNY");
 		assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
 				.containsExactly("CREATE_TYPE", "CREATE_DEF_CODES");
 		org.mockito.Mockito.verifyNoInteractions(this.jobService);
@@ -417,7 +417,7 @@ class ToolPreflightServiceTest {
 				AiContext.empty());
 
 		assertThat(report.pass()).isTrue();
-		assertThat(report.conditionSummary()).isEqualTo("编码：CNY");
+		assertThat(report.conditionSummary()).isEqualTo("识别到有效的筛选条件：编码：CNY");
 	}
 
 	@Test
@@ -451,9 +451,9 @@ class ToolPreflightServiceTest {
 		assertThat(rejected.pass()).isTrue();
 		assertThat(explicitEmpty.pass()).isTrue();
 		assertThat(single.pass()).isTrue();
-		assertThat(rejected.conditionSummary()).isEqualTo("编码：CNY");
-		assertThat(accepted.conditionSummary()).isEqualTo("编码：CNY");
-		assertThat(single.conditionSummary()).isEqualTo("编码：CNY");
+		assertThat(rejected.conditionSummary()).isEqualTo("识别到有效的筛选条件：编码：CNY");
+		assertThat(accepted.conditionSummary()).isEqualTo("识别到有效的筛选条件：编码：CNY");
+		assertThat(single.conditionSummary()).isEqualTo("识别到有效的筛选条件：编码：CNY");
 		assertThat(explicitEmpty.conditionSummary()).isEqualTo("暂未确定");
 		for (ToolPreflightService.PreflightReport report : List.of(accepted, rejected, explicitEmpty, single)) {
 			assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
@@ -856,7 +856,7 @@ class ToolPreflightServiceTest {
 				AiContext.empty());
 
 		assertThat(report.asMap().get("configSummary")).isEqualTo("MERP_HTAX_SS_140（税则配置）");
-		assertThat(report.conditionSummary()).isEqualTo("计税单元A：0021");
+		assertThat(report.conditionSummary()).isEqualTo("识别到有效的筛选条件：计税单元A：0021");
 	}
 
 	@Test
@@ -869,7 +869,7 @@ class ToolPreflightServiceTest {
 						+ "\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
 				AiContext.empty());
 
-		assertThat(report.conditionSummary()).isEqualTo("计税单元B：0021");
+		assertThat(report.conditionSummary()).isEqualTo("识别到有效的筛选条件：计税单元B：0021");
 	}
 
 	@Test
@@ -882,7 +882,7 @@ class ToolPreflightServiceTest {
 				AiContext.empty());
 
 		assertThat(report.asMap().get("configSummary")).isEqualTo("暂未确定");
-		assertThat(report.conditionSummary()).isEqualTo("计税单元：0021");
+		assertThat(report.conditionSummary()).isEqualTo("识别到有效的筛选条件：计税单元：0021");
 	}
 
 	@Test
@@ -893,7 +893,7 @@ class ToolPreflightServiceTest {
 						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"],"
 						+ "\"defCode\":null}]}}",
 				AiContext.empty());
-		assertThat(report.conditionSummary()).isEqualTo("计税单元A：0021");
+		assertThat(report.conditionSummary()).isEqualTo("识别到有效的筛选条件：计税单元A：0021");
 
 		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
 		when(schemas.schemaFor("A")).thenReturn(List.of(new ExportFilterDefinition(
@@ -933,7 +933,7 @@ class ToolPreflightServiceTest {
 				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
 						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
 				AiContext.empty());
-		assertThat(configured.conditionSummary()).as("配置专属标签优先于公共筛选标签").isEqualTo("计税单元A：0021");
+		assertThat(configured.conditionSummary()).as("配置专属标签优先于公共筛选标签").isEqualTo("识别到有效的筛选条件：计税单元A：0021");
 
 		ToolPreflightService.PreflightReport namedUnselected = service.inspect("create_task",
 				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
@@ -941,6 +941,71 @@ class ToolPreflightServiceTest {
 						+ "\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
 				AiContext.empty());
 		assertThat(namedUnselected.conditionSummary()).as("指名但未选的配置项保持 fail-closed").isEqualTo("暂未确定");
+	}
+
+	@Test
+	void createTaskConditionSummaryVariantsUseDroppedFlagAndKeepReportHashStable() {
+		ToolPreflightService service = createSummaryService();
+		String valid = "{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+				+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}";
+
+		ToolPreflightService.PreflightReport validReport = service.inspect("create_task", valid, AiContext.empty(),
+				ToolPreflightService.ExportStepPolicy.EXPORT_ONLY, service.newSchemaSnapshotContext(), false);
+		ToolPreflightService.PreflightReport partialReport = service.inspect("create_task", valid, AiContext.empty(),
+				ToolPreflightService.ExportStepPolicy.EXPORT_ONLY, service.newSchemaSnapshotContext(), true);
+		assertThat(validReport.conditionSummary()).isEqualTo("识别到有效的筛选条件：计税单元A：0021");
+		assertThat(partialReport.conditionSummary())
+				.isEqualTo("识别到有效的筛选条件：计税单元A：0021；部分条件不合法，未予采用");
+		assertThat(partialReport.reportHash()).isEqualTo(validReport.reportHash());
+
+		String emptyFields = "{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],"
+				+ "\"conditions\":{\"fields\":[]}}";
+		ToolPreflightService.PreflightReport emptyNoDrop = service.inspect("create_task", emptyFields,
+				AiContext.empty(), ToolPreflightService.ExportStepPolicy.EXPORT_ONLY,
+				service.newSchemaSnapshotContext(), false);
+		ToolPreflightService.PreflightReport allInvalid = service.inspect("create_task", emptyFields,
+				AiContext.empty(), ToolPreflightService.ExportStepPolicy.EXPORT_ONLY,
+				service.newSchemaSnapshotContext(), true);
+		assertThat(emptyNoDrop.conditionSummary()).isEqualTo("暂未确定");
+		assertThat(allInvalid.conditionSummary()).isEqualTo("未识别到有效的筛选条件");
+
+		String importArgs = "{\"taskType\":\"IMPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],"
+				+ "\"conditions\":{\"fields\":[]}}";
+		ToolPreflightService.PreflightReport importReport = service.inspect("create_task", importArgs,
+				AiContext.empty(), ToolPreflightService.ExportStepPolicy.EXPORT_ONLY,
+				service.newSchemaSnapshotContext(), true);
+		assertThat(importReport.conditionSummary()).isNull();
+	}
+
+	@Test
+	void createTaskConditionSummaryVariantsUseEnglishCopy() {
+		ToolPreflightService service = createSummaryService();
+		String valid = "{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+				+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}";
+		String emptyFields = "{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],"
+				+ "\"conditions\":{\"fields\":[]}}";
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.EN)) {
+			ToolPreflightService.PreflightReport validReport = service.inspect("create_task", valid,
+					AiContext.empty(), ToolPreflightService.ExportStepPolicy.EXPORT_ONLY,
+					service.newSchemaSnapshotContext(), false);
+			ToolPreflightService.PreflightReport partialReport = service.inspect("create_task", valid,
+					AiContext.empty(), ToolPreflightService.ExportStepPolicy.EXPORT_ONLY,
+					service.newSchemaSnapshotContext(), true);
+			ToolPreflightService.PreflightReport emptyNoDrop = service.inspect("create_task", emptyFields,
+					AiContext.empty(), ToolPreflightService.ExportStepPolicy.EXPORT_ONLY,
+					service.newSchemaSnapshotContext(), false);
+			ToolPreflightService.PreflightReport allInvalid = service.inspect("create_task", emptyFields,
+					AiContext.empty(), ToolPreflightService.ExportStepPolicy.EXPORT_ONLY,
+					service.newSchemaSnapshotContext(), true);
+
+			assertThat(validReport.conditionSummary()).isEqualTo("Valid filters recognized: 计税单元A: 0021");
+			assertThat(partialReport.conditionSummary())
+					.isEqualTo("Valid filters recognized: 计税单元A: 0021; some conditions were invalid and were not applied");
+			assertThat(emptyNoDrop.conditionSummary()).isEqualTo("Not determined");
+			assertThat(allInvalid.conditionSummary()).isEqualTo("No valid filters recognized");
+		}
 	}
 
 	@Test
@@ -1036,7 +1101,7 @@ class ToolPreflightServiceTest {
 				AiContext.empty());
 
 		assertThat(report.asMap().get("configSummary")).isEqualTo("MERP_HTAX_SS_140（税则配置）");
-		assertThat(report.conditionSummary()).isEqualTo("计税单元A：0021");
+		assertThat(report.conditionSummary()).isEqualTo("识别到有效的筛选条件：计税单元A：0021");
 	}
 
 	@Test
@@ -1058,7 +1123,7 @@ class ToolPreflightServiceTest {
 				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
 						+ "{\"operator\":\"IN\",\"value\":[\"0021\"]}]}}", AiContext.empty());
 
-		assertThat(report.conditionSummary()).isEqualTo("计税单元A：0021");
+		assertThat(report.conditionSummary()).isEqualTo("识别到有效的筛选条件：计税单元A：0021");
 	}
 
 	@Test

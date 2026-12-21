@@ -51,6 +51,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
@@ -157,7 +158,7 @@ class ToolPreflightGateTest {
 
 	@Test
 	void preflightFailureNeverEntersConfirmGateAndEmitsNoCard() {
-		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class))).thenReturn(failingReport());
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class), any(), any(), anyBoolean())).thenReturn(failingReport());
 		FrameWire wire = attach();
 
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
@@ -200,7 +201,7 @@ class ToolPreflightGateTest {
 
 	@Test
 	void preflightPassCarriesReportAndBindsHashOnApproval() throws Exception {
-		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class))).thenReturn(passingReport());
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class), any(), any(), anyBoolean())).thenReturn(passingReport());
 		FrameWire wire = attach();
 		Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
 			wire.awaitType("confirm_request", 5000L);
@@ -246,7 +247,7 @@ class ToolPreflightGateTest {
 
 	@Test
 	void preflightFailureDoesNotHaltBatch() {
-		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class))).thenReturn(failingReport());
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class), any(), any(), anyBoolean())).thenReturn(failingReport());
 		FrameWire wire = attach();
 
 		ToolExecutionResult result = this.manager.executeToolCalls(promptWithTools(),
@@ -294,7 +295,7 @@ class ToolPreflightGateTest {
 
 	@Test
 	void preflightMarksPassiveActivityBeforeAndAfterWithoutStartingTool() {
-		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class))).thenReturn(failingReport());
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class), any(), any(), anyBoolean())).thenReturn(failingReport());
 		attach();
 
 		this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
@@ -303,7 +304,7 @@ class ToolPreflightGateTest {
 
 		InOrder order = inOrder(this.beacon, this.preflight);
 		order.verify(this.beacon).markPassiveActivity(RUN_ID);
-		order.verify(this.preflight).inspect(eq("create_task"), anyString(), any(AiContext.class));
+		order.verify(this.preflight).inspect(eq("create_task"), anyString(), any(AiContext.class), any(), any(), anyBoolean());
 		order.verify(this.beacon).markPassiveActivity(RUN_ID);
 		// 被动锚点不得冒充"工具已开始"（否则会污染重试副作用判定）
 		verify(this.beacon, never()).enter(anyString(), anyString(), anyString());
@@ -313,7 +314,7 @@ class ToolPreflightGateTest {
 
 	@Test
 	void preflightInfrastructureFailureFailsSafeWithoutEnteringGate() {
-		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class)))
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class), any(), any(), anyBoolean()))
 			.thenThrow(new IllegalStateException("预检仓储暂时不可用"));
 		FrameWire wire = attach();
 
@@ -353,7 +354,7 @@ class ToolPreflightGateTest {
 		when(this.toolRegistry.riskOf("create_task")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		when(this.toolRegistry.categoryOf("create_task")).thenReturn(ToolMeta.Category.W);
 		when(this.toolRegistry.channelOf("create_task")).thenReturn(ToolMeta.Channel.BACKEND);
-		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class)))
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class), any(), any(), anyBoolean()))
 			.thenReturn(createPassingReport());
 		FrameWire wire = attach();
 		FakeCreateTaskTool createTool = new FakeCreateTaskTool();

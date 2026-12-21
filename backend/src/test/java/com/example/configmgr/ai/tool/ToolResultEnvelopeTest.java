@@ -183,6 +183,48 @@ class ToolResultEnvelopeTest {
 	}
 
 	@Test
+	void withConditionSummaryAddsOnlyTargetKeyAndPreservesAllFields() throws Exception {
+		Map<String, Object> target = new LinkedHashMap<>();
+		target.put("taskId", "7");
+		ToolResultEnvelope original = new ToolResultEnvelope(true, null, ToolOutcome.OK.wire(), false, target,
+				"已创建导出任务 #7", true, "tail", 12, 5, "截断提示", ToolResultEnvelope.TargetStatus.PRESENT);
+		String summary = "识别到有效的筛选条件：计税单元：0021；部分条件不合法，未予采用";
+
+		ToolResultEnvelope enriched = original.withConditionSummary(summary);
+
+		assertThat(enriched.ok()).isEqualTo(original.ok());
+		assertThat(enriched.code()).isEqualTo(original.code());
+		assertThat(enriched.outcome()).isEqualTo(original.outcome());
+		assertThat(enriched.retryable()).isEqualTo(original.retryable());
+		assertThat(enriched.message()).isEqualTo(original.message());
+		assertThat(enriched.truncated()).isEqualTo(original.truncated());
+		assertThat(enriched.strategy()).isEqualTo(original.strategy());
+		assertThat(enriched.originalChars()).isEqualTo(original.originalChars());
+		assertThat(enriched.returnedChars()).isEqualTo(original.returnedChars());
+		assertThat(enriched.notice()).isEqualTo(original.notice());
+		assertThat(enriched.targetStatus()).isEqualTo(original.targetStatus());
+		assertThat(enriched.target()).containsExactly(Map.entry("taskId", "7"),
+				Map.entry("conditionSummary", summary));
+		assertThat(original.target()).containsExactly(Map.entry("taskId", "7"));
+		assertThatThrownBy(() -> enriched.target().put("other", 1))
+				.isInstanceOf(UnsupportedOperationException.class);
+		ToolResultEnvelope parsed = ToolResultEnvelope.fromJson(enriched.toJson());
+		assertThat(parsed).isEqualTo(enriched);
+	}
+
+	@Test
+	void withConditionSummaryLeavesBlankSummaryOutAndKeepsEnvelopeUnchanged() {
+		ToolResultEnvelope original = ToolResultEnvelope.of(ToolOutcome.OK, null, "已创建", "{\"taskId\":7}", 7L, null);
+
+		for (String blank : new String[] { null, "", "   " }) {
+			ToolResultEnvelope result = original.withConditionSummary(blank);
+			assertThat(result).isEqualTo(original);
+			assertThat(result.target()).doesNotContainKey("conditionSummary");
+		}
+		assertThat(original.target()).containsOnly(Map.entry("taskId", "7"));
+	}
+
+	@Test
 	void createdJobIdMakesTargetPresentForBlankArguments() {
 		ToolResultEnvelope withJob = ToolResultEnvelope.of(ToolOutcome.OK, null, "作业 #42", "", 42L);
 		ToolResultEnvelope withoutJob = ToolResultEnvelope.of(ToolOutcome.OK, null, "作业 #42", "");

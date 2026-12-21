@@ -865,6 +865,91 @@ class CreateTaskReferenceResolverTest {
         assertThat(resolution.failureCode()).isNull();
     }
 
+    @Test
+    void hasDroppedConditionsTracksDiscardedConditionsAcrossResolverPaths() {
+        CreateTaskReferenceResolver currencyResolver = resolver(() -> List.of(currency("CNY", "USD")));
+
+        CreateTaskReferenceResolver.Resolution valid = currencyResolver.resolve("""
+                {"type":"EXPORT","defCodes":["CURRENCY"],"conditions":{"fields":[{"fieldCode":"code","operator":"EQ","value":"CNY"}]}}
+                """);
+        assertThat(valid.status()).isEqualTo(Status.RESOLVED);
+        assertThat(valid.discardedConditions()).isEmpty();
+        assertThat(valid.hasDroppedConditions()).isFalse();
+
+        CreateTaskReferenceResolver.Resolution invalidStructure = currencyResolver.resolve("""
+                {"type":"EXPORT","defCodes":["CURRENCY"],"conditions":[]}
+                """);
+        assertThat(invalidStructure.status()).isEqualTo(Status.RESOLVED);
+        assertThat(invalidStructure.discardedConditions())
+                .extracting(discarded -> discarded.reason())
+                .containsExactly("INVALID_STRUCTURE");
+        assertThat(invalidStructure.hasDroppedConditions()).isTrue();
+
+        CreateTaskReferenceResolver.Resolution nullFields = currencyResolver.resolve("""
+                {"type":"EXPORT","defCodes":["CURRENCY"],"conditions":{"fields":null}}
+                """);
+        assertThat(nullFields.discardedConditions()).isEmpty();
+        assertThat(nullFields.hasDroppedConditions()).isFalse();
+
+        CreateTaskReferenceResolver.Resolution emptyFields = currencyResolver.resolve("""
+                {"type":"EXPORT","defCodes":["CURRENCY"],"conditions":{"fields":[]}}
+                """);
+        assertThat(emptyFields.discardedConditions()).isEmpty();
+        assertThat(emptyFields.hasDroppedConditions()).isFalse();
+
+        SlotDefinition currency = new SlotDefinition("CURRENCY", "货币字典", List.of(
+                new SlotField("code", "货币代码", true, List.of()),
+                new SlotField("note", "备注", false, List.of())));
+        CreateTaskReferenceResolver.Resolution outsideFixedSchema =
+                fixedSchemaResolver(currency, List.of("code")).resolve("""
+                        {"type":"EXPORT","defCodes":["CURRENCY"],"conditions":{"fields":[
+                        {"fieldCode":"code","operator":"EQ","value":"CNY"},
+                        {"fieldCode":"note","operator":"EQ","value":"x"}]}}
+                        """);
+        assertThat(outsideFixedSchema.status()).isEqualTo(Status.RESOLVED);
+        assertThat(outsideFixedSchema.discardedConditions())
+                .anySatisfy(discarded -> {
+                    assertThat(discarded.kind()).isEqualTo("EXPORT_FILTER");
+                    assertThat(discarded.reason()).isEqualTo("NOT_IN_FIXED_SCHEMA");
+                });
+        assertThat(outsideFixedSchema.hasDroppedConditions()).isTrue();
+    }
+
+    @Test
+    void hasDroppedConditionsIgnoresNormalizationAndInferenceOnlyAudits() {
+        CreateTaskReferenceResolver taxResolver = new CreateTaskReferenceResolver(
+                () -> List.of(new SlotDefinition("MERP_HTAX_SS_140", "税则配置",
+                        List.of(new SlotField("taxCalcCommunityCode", "计税单元", false, List.of())))));
+
+        CreateTaskReferenceResolver.Resolution normalized = taxResolver.resolve("""
+                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_140"],"conditions":{"fields":[{"operator":"EQ","value":"0021"}]}}
+                """);
+        assertThat(normalized.status()).isEqualTo(Status.RESOLVED);
+        assertThat(normalized.discardedConditions()).isEmpty();
+        assertThat(normalized.hasDroppedConditions()).isFalse();
+        JsonNode field = read(normalized.canonicalArguments()).path("conditions").path("fields").get(0);
+        assertThat(field.path("fieldCode").asText()).isEqualTo(TaxUnitCatalog.COMMON_FIELD_CODE);
+        assertThat(field.path("operator").asText()).isEqualTo("IN");
+        assertThat(field.path("value")).containsExactly(json("0021"));
+
+        CreateTaskReferenceResolver.Resolution deduped = taxResolver.resolve("""
+                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_140"],"conditions":{"fields":[{"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021","0021"]}]}}
+                """);
+        assertThat(deduped.status()).isEqualTo(Status.RESOLVED);
+        assertThat(read(deduped.canonicalArguments()).path("conditions").path("fields").get(0).path("value"))
+                .containsExactly(json("0021"));
+        assertThat(deduped.discardedConditions()).isEmpty();
+        assertThat(deduped.hasDroppedConditions()).isFalse();
+
+        CreateTaskReferenceResolver.Resolution inferred = taxResolver.resolve("""
+                {"type":"EXPORT","defCodes":["0021"],"conditions":{}}
+                """);
+        assertThat(inferred.status()).isEqualTo(Status.RESOLVED);
+        assertThat(inferred.resolutionAudits()).isNotEmpty();
+        assertThat(inferred.discardedConditions()).isEmpty();
+        assertThat(inferred.hasDroppedConditions()).isFalse();
+    }
+
     private CreateTaskReferenceResolver fixedSchemaResolver(SlotDefinition definition, List<String> fixedKeys) {
         ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
         when(schemas.schemaFor(definition.code())).thenReturn(fixedKeys.stream()

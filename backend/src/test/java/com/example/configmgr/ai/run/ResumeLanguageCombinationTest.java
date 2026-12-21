@@ -208,7 +208,7 @@ class ResumeLanguageCombinationTest {
         when(this.chatMemory.get(anyString())).thenReturn(List.of());
         when(this.preflight.prepareExport(anyString(), anyString(), anyString(), any(AiContext.class)))
                 .thenAnswer(invocation -> invocation.getArgument(2));
-        when(this.preflight.inspect(eq(CONFIRM_TOOL), anyString(), any(AiContext.class))).thenAnswer(invocation -> {
+        when(this.preflight.inspect(eq(CONFIRM_TOOL), anyString(), any(AiContext.class), any(), any(), anyBoolean())).thenAnswer(invocation -> {
             this.preflightLanguage.set(RequestContextUtils.currentLocale());
             this.preflightIdentity.set(RequestContextUtils.currentOrNull());
             this.preflightThread.set(Thread.currentThread().getName());

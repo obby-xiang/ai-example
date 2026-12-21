@@ -2002,6 +2002,102 @@
           "reason": "逐文件逐 hunk 复核本批 4 个文档并确认三份迁移/新建文档与 K31 定稿 diff 为 0；文档无需产品测试；运行 node scripts/ci/check-docs.mjs，导航路径/引用检查通过，命名纪律 5 条失败均为未改动的 docs/delivery/development-standards-review-archive/2026-12-15.json 与 docs/research/ai-multitenancy-audit-2026-11-06/* 基线失败；check-d6-sync --standards（fingerprint 425d325b...）与真实 pre-commit 校验通过后提交推送 main，未将基线失败写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:5a3a455e203b912cd2a6168b2eb34acb6f6f56e6fe4e7cd5ca37f6618e60b1d4",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 审查本批 6 个后端生产 Java 文件与 1 个交付摘要（16 个测试文件按 v4 排除）：创建条件丢弃事实仅由 Resolution.discardedConditions 派生并经 pending audit、runPreflight、verifyApprovedReport 传入 6 参 ToolPreflightService.inspect；createConditionSummary 按 K3 中英文文案区分全部有效、部分有效、全部无效与无丢弃不可生成，使用 StringUtils.join 且 IMPORT/reportHash 不变；ToolResultEnvelope.withConditionSummary 与 SpToolCallingManager.modelData、ResumeService 续跑/provider-gone 历史重建使 AI 后续请求与创建卡使用同一 conditionSummary 且空白不写键；AiTools 两处工具描述同步。已集成 origin/main 2916881f 并保留 AGENTS 拆分、空值修复与工具调用校验。K31-REREVIEW APPROVED（Critical/Important/Minor 0）。IDEA Reformat Code 仅对 worktree 6 个生产文件执行并逐 hunk 复核；实际命令 mvn -o -B -s maven-settings.xml 批量相关测试、compile/checkstyle/pmd 与真实 pre-commit 证据见仓外日志与 DELIVERY.md，基线失败如实记录。",
+      "reviewedAt": "2026-12-21T22:14:00+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（提交与归档回归执行者；独立 DeepSeek 审查与独立 K3.1 Pro 终审 K31-REREVIEW APPROVED，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "CreateTaskReferenceResolver.Resolution 新增 hasDroppedConditions()，仅由 discardedConditions 非空派生；SpToolCallingManager.conditionPrefillAudit 追加 hasDroppedConditions 并在 runPreflight、verifyApprovedReport 通过 6 参 inspect 传递。",
+          "reason": "按 K3 方案复用已有丢弃事实驱动创建条件摘要，避免新增存储或重新判定丢弃，同时保持原 audit 字段与报告哈希材料不变。",
+          "impact": "仅 create_task 条件摘要派生与预检内部传参；canonical arguments、丢弃清洗、IMPORT 分支、创建/续接/草案写入、reportHash 与历史原始 assistant tool call 参数不变。"
+        },
+        {
+          "change": "ToolPreflightService.createConditionSummary 对全部有效加“识别到有效的筛选条件：”/“Valid filters recognized: ”前缀，部分有效追加“部分条件不合法，未予采用”/“some conditions were invalid and were not applied”，全部无效返回“未识别到有效的筛选条件”/“No valid filters recognized”，无丢弃不可生成保持“暂未确定”/“Not determined”；拼接使用 StringUtils.join。",
+          "reason": "落实 K3 统一创建条件摘要文案及终审字符串公共方法要求，保持中英文空格、标点、分支顺序与 null 行为一致。",
+          "impact": "仅 create_task 确认卡/预检 conditionSummary 展示文案；IMPORT 仍返回 null，reportHash 不纳入摘要，筛选/创建限制与校验时序不变。"
+        },
+        {
+          "change": "ToolResultEnvelope 新增最小不可变 withConditionSummary(String) 仅向 target 增加 conditionSummary（空白返回原信封）；SpToolCallingManager.modelData 与 ResumeService 续跑/provider-gone 历史重建从 pending.preflight 读取同一 conditionSummary 写入模型信封 target。",
+          "reason": "修复 AI 后续请求看不到实际有效条件/创建摘要的问题，使模型可见摘要与创建卡同源且不拼接第二套协议。",
+          "impact": "仅模型工具结果 target 增加可选 conditionSummary 键；既有信封字段、target 不可变性、空白/IMPORT 无新增键、创建逻辑与历史原始 assistant tool call 参数不变。"
+        },
+        {
+          "change": "AiTools create_task @Tool 与 conditions @ToolParam 描述追加“返回实际有效条件，部分不合法可能不采用；以创建结果摘要为准。”。",
+          "reason": "按 K3 方案让工具描述与模型实际可见的创建结果摘要一致。",
+          "impact": "仅两处工具描述文字变化；schema 字段集合、方法签名与创建行为不变，ToolDefinitionConvergenceTest 哈希同步更新。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "Resolution 仅新增 hasDroppedConditions() 调用 CollectionUtils.isNotEmpty(discardedConditions)，不读取 resolutionAudits、不新增字段或改构造器；已集成 main 的 Strings.CS.contains 模糊匹配修复保持不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "conditionPrefillAudit 仅在原有 map 创建后追加 hasDroppedConditions；新增 withConditionSummary(ToolResultEnvelope, PendingToolCall) 从 pending.preflight 读取 String 摘要并调用信封方法；两处 modelData 与 runPreflight/verifyApprovedReport 接入；保留 main 的无效工具调用批拒绝与 null 安全修复。IDEA Reformat 仅调整既有 RunContextScope 续行缩进，无行为变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "新增 6 参 inspect 重载并保留旧重载 false 委托，inspectSpecial/inspectCreate/createConditionSummary 透传 hasDroppedConditions；摘要分支与 K3 中英文文案逐字一致，拆分 recognizedFilterSummary 降低 PMD 复杂度，两处拼接已改为 StringUtils.join；IMPORT reportHash 与目录/DB 异常处理不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "批准/续跑重建模型 ToolResponse 与 provider-gone 失败历史重建复用 SpToolCallingManager.withConditionSummary；source 优先取 store.pending，保留 createdTaskId/jobId 与 acceptedJobStatus，原历史 assistant tool call 与重建顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "新增不可变 withConditionSummary(String)：StringUtils.isBlank 时返回 this，否则复制 target 写入 conditionSummary 并保留 ok/code/outcome/retryable/message/truncated/strategy/originalChars/returnedChars/notice/targetStatus 全部字段；target 仍不可变，toModelJson 既有裁剪与中和逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "仅在 create_task @Tool 与 conditions @ToolParam 描述追加 K3 指定句并修正 conditions 末尾句号；保留 main 的公共计税单元编码提示词、check_job_status jobId 空值校验与 createTask 方法体不变。IDEA Reformat 仅使文本块两处空行带缩进空白，Java 文本块渲染正文与 schema/方法签名不变。"
+        },
+        {
+          "path": "docs/delivery/condition-summary-consistency-delivery-2026-12-21.md",
+          "status": "checked",
+          "reason": "新增简短交付摘要，仅记录 6 生产+16 测试范围、已集成 origin/main 提交、功能变化摘要、IDEA 格式化与测试/基线失败/NOT_RUN 边界，无与代码冲突的协议或行为描述。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；hasDroppedConditions 使用既有 CollectionUtils.isNotEmpty，摘要拼接使用既有 Apache Commons StringUtils.join 替换两处 +，条件摘要前缀/后缀 helper 复用 StringUtils，模型信封保留 target 复制逻辑；未引入平行工具库或手写同义判空。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "Resolution、PreflightReport、ToolResultEnvelope 保持 record/不可变 Map；withConditionSummary 用 StringUtils.isBlank 处理 null/空白并保留 targetStatus；Boolean 三态采用 BooleanUtils.isTrue(MapUtils.getBoolean)；新增方法短小且 PMD/Checkstyle 通过；无新 ObjectMapper 或废弃 API；IDEA Reformat 已覆盖 6 个生产文件。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "本批新增生产代码未新增 catch 或异常出口；既有 audit 日志与 preflight 异常处理保持原样，withConditionSummary 不吞异常、不改变 PRECHECK_STALE/PRECHECK_UNAVAILABLE 失败关闭；保留 main 的失败关闭与 null 安全修复，未输出原始 Prompt 或敏感字段。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "仅调整 create_task 确认卡所用 conditionSummary 文案与工具描述，保持既有固定筛选/选择卡协议和前端无需修改；文案符合 K3 中英文定稿，不显示原始丢弃字段、数量或原因；未新增技术话术、卡片或交互状态。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "模型结果仅在既有 ToolResultEnvelope.target 增加 conditionSummary，不新增存储、Redis 键/TTL、状态机或第二套协议；ResumeService 续跑路径复用同一摘要读取；reportHash、确认门、租约与历史原始 tool call 参数未改；保留 main 的无效工具调用批拒绝逻辑。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "本批未修改 UTF-8 解码、SSE 帧解析或截断边界；中英文摘要与工具描述保持完整字符串和既有空格/标点，ToolResultEnvelope 既有裁剪/闭合标签中和逻辑不变；IDEA 格式化仅调整文本块内空行缩进，不改变 Java 渲染内容。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已对当前暂存区 7 个 covered 文件（6 生产+交付摘要）逐文件逐 hunk 审视，16 测试文件按 v4 排除；K31-FINAL 阻断已修复并获 K31-REREVIEW APPROVED；IDEA Reformat Code 仅对 worktree 6 生产文件执行且逐 hunk 复核，主仓 tracked 文件保持干净；worktree 批量测试日志 55 及 compile/checkstyle/pmd 日志 56-58 真实记录：PromptOnly 4/0、ToolDefinitionConvergence 1/0、ToolResultEnvelope 15/0、HostStartCallback 25/0、ToolPreflightImportCreate 16/0，CreateTaskReferenceResolver 52 tests 1 既有反射错误、CreateEntryHitlProtection 31 tests 9 既有基线失败；check-d6-sync --standards 指纹与本记录匹配，真实 pre-commit 与干净 archive 提交后回归记录于仓外 DELIVERY.md，未把未运行全量/服务/E2E 写成通过。"
+        }
+      }
     }
   ]
 }

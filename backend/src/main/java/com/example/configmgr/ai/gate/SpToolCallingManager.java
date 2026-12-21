@@ -1033,7 +1033,17 @@ public class SpToolCallingManager implements ToolCallingManager {
                     runId, pending.getToolCallId(), item.fieldIndex(), item.kind(), item.reason());
         }
         audit.put("discarded", discarded);
+        audit.put("hasDroppedConditions", resolution.hasDroppedConditions());
         return audit;
+    }
+
+    private static boolean hasDroppedConditions(PendingToolCall pending) {
+        return BooleanUtils.isTrue(MapUtils.getBoolean(pending.getConditionPrefillAudit(), "hasDroppedConditions"));
+    }
+
+    public static ToolResultEnvelope withConditionSummary(ToolResultEnvelope envelope, PendingToolCall pending) {
+        Object summary = pending.getPreflight().get("conditionSummary");
+        return summary instanceof String text ? envelope.withConditionSummary(text) : envelope;
     }
 
     private static boolean isCreateTaskReferenceBlocked(PendingToolCall pending) {
@@ -1113,10 +1123,8 @@ public class SpToolCallingManager implements ToolCallingManager {
                     : this.preflight.prepareExport(state.snapshot.getSessionId(), state.runId,
                     pending.getArguments(), state.context, schemaContext));
         }
-        return schemaContext == null
-                ? this.preflight.inspect(pending.getName(), pending.getArguments(), state.context)
-                : this.preflight.inspect(pending.getName(), pending.getArguments(), state.context,
-                ToolPreflightService.ExportStepPolicy.EXPORT_ONLY, schemaContext);
+        return this.preflight.inspect(pending.getName(), pending.getArguments(), state.context,
+                ToolPreflightService.ExportStepPolicy.EXPORT_ONLY, schemaContext, hasDroppedConditions(pending));
     }
 
     private boolean isCreateTaskBlocked(ToolBatchState state, PendingToolCall pending) {
@@ -4004,7 +4012,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             // MDC 锚点随任务进池，工具和专注解析共用同一条可追踪调用链。
             return this.toolTimeoutExecutor.submit(AiTrace.wrapCallable(() -> {
                 try (RunContextScope.Scope ignored =
-                        RunContextScope.open(snapshot.identity(), snapshot.language())) {
+                             RunContextScope.open(snapshot.identity(), snapshot.language())) {
                     return call.call();
                 }
             }));
@@ -4335,11 +4343,11 @@ public class SpToolCallingManager implements ToolCallingManager {
      * @param budget 本批剩余窗口（{@code unlimited()} = 不按窗口收缩）
      */
     private String modelData(PendingToolCall pending, String text, ModelWriteBudget budget) {
-        String modelJson = ToolResultEnvelope
+        String modelJson = withConditionSummary(ToolResultEnvelope
                 .of(pending.effectiveOutcome(), pending.effectiveCode(), text, pending.getArguments(),
                         pending.getCreatedTaskId(), pending.getCreatedJobId(),
                         ToolResultEnvelope.acceptedJobStatus(pending.getName(), pending.effectiveOutcome(),
-                                pending.getCreatedJobId()))
+                                pending.getCreatedJobId())), pending)
                 .toModelJson(this.limiter, pending.getName(), budget.nextCapChars());
         budget.consume(modelJson);
         return modelJson;
@@ -4425,10 +4433,10 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private String modelData(PendingToolCall pending, String text) {
-        return ToolResultEnvelope.of(pending.effectiveOutcome(), pending.effectiveCode(), text,
-                        pending.getArguments(), pending.getCreatedTaskId(), pending.getCreatedJobId(),
-                        ToolResultEnvelope.acceptedJobStatus(pending.getName(), pending.effectiveOutcome(),
-                                pending.getCreatedJobId()))
+        return withConditionSummary(ToolResultEnvelope.of(pending.effectiveOutcome(), pending.effectiveCode(), text,
+                pending.getArguments(), pending.getCreatedTaskId(), pending.getCreatedJobId(),
+                ToolResultEnvelope.acceptedJobStatus(pending.getName(), pending.effectiveOutcome(),
+                        pending.getCreatedJobId())), pending)
                 .toModelJson(this.limiter, pending.getName());
     }
 
@@ -5414,7 +5422,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         ToolPreflightService.PreflightReport fresh;
         try {
             fresh = this.preflight.inspect(pending.getName(), pending.getArguments(), context,
-                    exportStepPolicy(runId, pending));
+                    exportStepPolicy(runId, pending), this.preflight.newSchemaSnapshotContext(),
+                    hasDroppedConditions(pending));
         } catch (RuntimeException ex) {
             log.error("failed to recheck preflight report before execution (not executed; reconfirmation required) runId={} tool={} toolCallId={}", runId,
                     pending.getName(), pending.getToolCallId(), ex);

@@ -376,6 +376,19 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
     }
 
     /**
+     * 在 target 中补充创建条件摘要；空白摘要不写键，其余字段保持不变。
+     */
+    public ToolResultEnvelope withConditionSummary(String conditionSummary) {
+        if (StringUtils.isBlank(conditionSummary)) {
+            return this;
+        }
+        Map<String, Object> copy = new LinkedHashMap<>(MapUtils.emptyIfNull(this.target));
+        copy.put("conditionSummary", conditionSummary);
+        return new ToolResultEnvelope(this.ok, this.code, this.outcome, this.retryable, copy, this.message,
+                this.truncated, this.strategy, this.originalChars, this.returnedChars, this.notice, this.targetStatus);
+    }
+
+    /**
      * 这份信封的 message 被再收缩后的形态（模型侧重建用；原文与字段口径不变）。
      */
     public ToolResultEnvelope withTruncation(ToolResultLimiter.Truncation truncation) {

@@ -42,6 +42,7 @@ import java.util.function.LongConsumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -105,7 +106,7 @@ class SpToolCallingManagerImportPrecheckTest {
         when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
         ToolPreflightService.PreflightReport report = report("h1");
-        when(this.preflight.inspect(eq(AiToolNames.START_PRECHECK), anyString(), any(AiContext.class), any()))
+        when(this.preflight.inspect(eq(AiToolNames.START_PRECHECK), anyString(), any(AiContext.class), any(), any(), anyBoolean()))
                 .thenReturn(report);
         when(this.jobService.createAndStartPrecheck(eq(TASK_ID), anyString(), any(LongConsumer.class)))
                 .thenAnswer(invocation -> {

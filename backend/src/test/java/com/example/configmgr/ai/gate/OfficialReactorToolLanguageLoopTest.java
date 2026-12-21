@@ -66,6 +66,7 @@ import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -164,7 +165,7 @@ class OfficialReactorToolLanguageLoopTest {
         });
         when(this.preflight.prepareExport(anyString(), anyString(), anyString(), any(AiContext.class)))
                 .thenAnswer(invocation -> invocation.getArgument(2));
-        when(this.preflight.inspect(eq(CONFIRM_TOOL), anyString(), any(AiContext.class))).thenAnswer(invocation -> {
+        when(this.preflight.inspect(eq(CONFIRM_TOOL), anyString(), any(AiContext.class), any(), any(), anyBoolean())).thenAnswer(invocation -> {
             this.preflightSeen.set(observe());
             return failingReport();
         });

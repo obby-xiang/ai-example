@@ -45,6 +45,7 @@ import java.util.function.LongConsumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -166,14 +167,14 @@ class SpToolCallingManagerHostStartCallbackTest {
 		this.store.putPending(RUN_ID, pending);
 		ToolPreflightService.PreflightReport changed = new ToolPreflightService.PreflightReport(true, Map.of(),
 				List.of(), "changed", null, "", null, "changed-hash");
-		when(this.preflight.inspect(eq(AiToolNames.START_EXPORT), anyString(), any(AiContext.class), any()))
+		when(this.preflight.inspect(eq(AiToolNames.START_EXPORT), anyString(), any(AiContext.class), any(), any(), anyBoolean()))
 				.thenReturn(changed);
 		doAnswer(invocation -> {
 			PendingToolCall target = invocation.getArgument(0);
 			ExportFilterDraftStore.Draft draft = invocation.getArgument(2);
 			target.setArguments(ToolPreflightService.confirmedExportArguments(target.getArguments(), draft));
 			ToolPreflightService.PreflightReport report = this.preflight.inspect(target.getName(),
-					target.getArguments(), invocation.getArgument(1), invocation.getArgument(3));
+					target.getArguments(), invocation.getArgument(1), invocation.getArgument(3), null, false);
 			target.setPreflight(report.asMap());
 			return null;
 		}).when(this.preflight).refreshConfirmedExport(any(PendingToolCall.class), any(), any(), any());
@@ -183,7 +184,7 @@ class SpToolCallingManagerHostStartCallbackTest {
 		assertThat(text).contains("PRECHECK_STALE");
 		verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
 		assertThat(settled(pending).effectiveCode()).isEqualTo("PRECHECK_STALE");
-		verify(this.preflight, times(1)).inspect(eq(AiToolNames.START_EXPORT), anyString(), any(), any());
+		verify(this.preflight, times(1)).inspect(eq(AiToolNames.START_EXPORT), anyString(), any(), any(), any(), anyBoolean());
 	}
 
 	@Test

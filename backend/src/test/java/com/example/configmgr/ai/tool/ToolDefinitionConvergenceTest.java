@@ -41,7 +41,7 @@ class ToolDefinitionConvergenceTest {
 
     private static final String EXPECTED_BASELINE = """
             check_job_status|desc=e4038249fc0da2a12e57c2148b4684590fa952f40dcfff011d9c289d837c8470|schema=99cec103f997610b0eee820401c3a02427db39694649e9cbdccf05248a4d882a|scope=[page:tasks, task:*]|risk=READ|channel=BACKEND|category=R
-            create_task|desc=32a66a9e1ff1dfe4f2a13c221a62e4f66bc07c728cdec24065159d304fb9aaf5|schema=cb3d94eda4a2b4a3f395b9054c870ce72a44c9310d9b3e8d26818b6de03b7747|scope=[*]|risk=DANGER|channel=BACKEND|category=W
+            create_task|desc=95b2ee4d192c900b3ec990e2004d2e9226b6a4a94308a7547689c02fcbf07f19|schema=47219ce8f667f4317c9df93183a70792d3b6808e55e85c1476f02c175aa9d17e|scope=[*]|risk=DANGER|channel=BACKEND|category=W
             download_export_files|desc=3cb7a2227668e26825663ebec1bbbfbcd5f52753ce632ab4d46ef23adf57b518|schema=2278e4727bd7483fe114024df35e7cba85116e53a6136976cc4e08005431c0a6|scope=[task:EXPORT/EXPORT]|risk=READ|channel=FRONTEND|category=F
             generative_form|desc=7eebbb2888a43393e5bcff6e8c1e44e3f4e3bd9ae662e670db08850e166aef52|schema=d8b847ce16fa3ed08ee9bc36b71c7b4230894db276f9ecc5e41242cf5f137aa8|scope=[*]|risk=READ|channel=FRONTEND|category=H
             get_config_def|desc=efcb4d4c0c864c229bfdd87bb095e7ed0822aa5d019faa1f13af23ba18342882|schema=9bd41ee9211d3887d9bc9f1b9bae1d96af5daa1fd907cc4a0bdb980260f7afbb|scope=[*]|risk=READ|channel=BACKEND|category=R

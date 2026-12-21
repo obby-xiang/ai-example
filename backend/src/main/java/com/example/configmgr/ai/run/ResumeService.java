@@ -1860,10 +1860,11 @@ public class ResumeService {
         PendingToolCall settled = this.store.pending(state.runId, effective.getToolCallId());
         PendingToolCall source = ObjectUtils.getIfNull(settled, effective);
         ToolResponseMessage.ToolResponse response = new ToolResponseMessage.ToolResponse(effective.getToolCallId(),
-                effective.getName(), ToolResultEnvelope.of(source.effectiveOutcome(), source.effectiveCode(), text,
+                effective.getName(), SpToolCallingManager.withConditionSummary(ToolResultEnvelope.of(
+                source.effectiveOutcome(), source.effectiveCode(), text,
                 effective.getArguments(), source.getCreatedTaskId(), source.getCreatedJobId(),
                 ToolResultEnvelope.acceptedJobStatus(effective.getName(), source.effectiveOutcome(),
-                        source.getCreatedJobId())).toModelJson(this.limiter, effective.getName()));
+                        source.getCreatedJobId())), source).toModelJson(this.limiter, effective.getName()));
         return new RebuildItem(null, response, settlementLabel(source), source);
     }
 
@@ -3252,11 +3253,11 @@ public class ResumeService {
                 PendingToolCall persisted = this.store.pending(target.getRunId(), item.getToolCallId());
                 PendingToolCall source = ObjectUtils.getIfNull(persisted, item);
                 responses.add(new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
-                        ToolResultEnvelope.of(source.effectiveOutcome(), source.effectiveCode(),
-                                        source.getResultText(), item.getArguments(), source.getCreatedTaskId(),
-                                        source.getCreatedJobId(),
+                        SpToolCallingManager.withConditionSummary(ToolResultEnvelope.of(source.effectiveOutcome(),
+                                        source.effectiveCode(), source.getResultText(), item.getArguments(),
+                                        source.getCreatedTaskId(), source.getCreatedJobId(),
                                         ToolResultEnvelope.acceptedJobStatus(item.getName(), source.effectiveOutcome(),
-                                                source.getCreatedJobId()))
+                                                source.getCreatedJobId())), source)
                                 .toModelJson(this.limiter, item.getName())));
             }
             history.add(ToolResponseMessage.builder().responses(responses).build());

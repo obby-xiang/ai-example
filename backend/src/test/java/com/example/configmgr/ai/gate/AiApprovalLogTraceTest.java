@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -125,7 +126,7 @@ class AiApprovalLogTraceTest {
 			.thenAnswer(invocation -> new ExportFilterDraftStore.Draft(invocation.getArgument(2), REVISION + 1L));
 		when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID))
 			.thenReturn(new ExportFilterDraftStore.Draft(EXPORT_ITEMS, REVISION + 1L));
-		when(this.preflight.inspect(anyString(), anyString(), any(), any())).thenReturn(
+		when(this.preflight.inspect(anyString(), anyString(), any(), any(), any(), anyBoolean())).thenReturn(
 			new ToolPreflightService.PreflightReport(true, Map.of(), List.of(), "valid", null, "", null, "valid"));
 		doAnswer(invocation -> {
 			PendingToolCall target = invocation.getArgument(0);

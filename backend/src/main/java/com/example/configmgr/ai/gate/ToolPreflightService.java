@@ -555,7 +555,13 @@ public class ToolPreflightService {
 
     public PreflightReport inspect(String toolName, String argumentsJson, AiContext context,
                                    ExportStepPolicy exportStepPolicy, SchemaSnapshotContext schemaContext) {
-        PreflightReport special = inspectSpecial(toolName, argumentsJson, context);
+        return inspect(toolName, argumentsJson, context, exportStepPolicy, schemaContext, false);
+    }
+
+    public PreflightReport inspect(String toolName, String argumentsJson, AiContext context,
+                                   ExportStepPolicy exportStepPolicy, SchemaSnapshotContext schemaContext,
+                                   boolean hasDroppedConditions) {
+        PreflightReport special = inspectSpecial(toolName, argumentsJson, context, hasDroppedConditions);
         if (special != null) {
             return special;
         }
@@ -619,9 +625,10 @@ public class ToolPreflightService {
                 reportHash);
     }
 
-    private PreflightReport inspectSpecial(String toolName, String argumentsJson, AiContext context) {
+    private PreflightReport inspectSpecial(String toolName, String argumentsJson, AiContext context,
+                                           boolean hasDroppedConditions) {
         if (TOOL_CREATE_TASK.equals(toolName)) {
-            return inspectCreate(argumentsJson, context);
+            return inspectCreate(argumentsJson, context, hasDroppedConditions);
         }
         if (AiToolNames.START_PRECHECK.equals(toolName)) {
             return inspectStartPrecheckLaunch(argumentsJson, context);
@@ -657,7 +664,7 @@ public class ToolPreflightService {
      * <p>{@code openWizard} 以省略 = true 归一化后写入 target 与 reportHash，批准与执行看到的是同一份
      * 自动打开意图；非布尔值按 false 处理，不把未知值当成允许自动打开。
      */
-    private PreflightReport inspectCreate(String argumentsJson, AiContext context) {
+    private PreflightReport inspectCreate(String argumentsJson, AiContext context, boolean hasDroppedConditions) {
         CreateInputs create = createInputs(argumentsJson, context);
         List<PreflightReport.Check> checks = createTargetChecks(create);
         DefCodes requested = defCodesOf(argumentsJson);
@@ -674,7 +681,7 @@ public class ToolPreflightService {
         String configSummary = createConfigSummary(requested, create.continuationTask(), clear, create.english(),
                 schema, create.type());
         String conditionSummary = createConditionSummary(requestedConditions, create.type(), summaryDefCodes,
-                create.english(), schema);
+                create.english(), schema, hasDroppedConditions);
         boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
         String reportHash = reportHash(TOOL_CREATE_TASK, create.target(), checks, impact.fact(),
                 impact.conditionFact(), null);
@@ -1255,17 +1262,28 @@ public class ToolPreflightService {
     /**
      * 创建摘要的条件行：只读 {@code {fields:[{fieldCode,operator,value,defCode?}]}} 的展示解析。
      * 不做 normalize、不新增通过/拒绝结论；IMPORT 没有导出筛选条件时不产生该行，返回 {@code null}；
-     * EXPORT 缺失、空、未知字段/算子或畸形值统一“暂未确定”。
+     * 可生成摘要时加“识别到有效的筛选条件：”前缀，存在丢弃条件时加部分无效后缀，
+     * 有丢弃且摘要不可生成时返回“未识别到有效的筛选条件”，无丢弃且不可生成时保持“暂未确定”。
      */
     private String createConditionSummary(ConditionsRequest requested, String type,
-                                          List<String> defCodes, boolean english, SchemaSnapshotContext schema) {
+                                          List<String> defCodes, boolean english, SchemaSnapshotContext schema,
+                                          boolean hasDroppedConditions) {
         if (Strings.CI.equals("IMPORT", type)) {
             return null;
         }
         if (!Strings.CI.equals("EXPORT", type) || !requested.present()) {
             return notDetermined(english);
         }
-        JsonNode node = requested.node();
+        String summary = recognizedFilterSummary(requested.node(), defCodes, english, schema);
+        if (Strings.CS.equals(summary, notDetermined(english))) {
+            return hasDroppedConditions ? noRecognizedFiltersText(english) : summary;
+        }
+        String text = StringUtils.join(validFiltersPrefix(english), summary);
+        return hasDroppedConditions ? StringUtils.join(text, invalidConditionsSuffix(english)) : text;
+    }
+
+    private String recognizedFilterSummary(JsonNode node, List<String> defCodes, boolean english,
+                                           SchemaSnapshotContext schema) {
         JsonNode fields = node == null ? null : node.get("fields");
         if (fields == null || !fields.isArray() || fields.isEmpty()) {
             return notDetermined(english);
@@ -1279,6 +1297,19 @@ public class ToolPreflightService {
             clauses.add(clause);
         }
         return StringUtils.join(clauses, english ? "; " : "；");
+    }
+
+    private static String validFiltersPrefix(boolean english) {
+        return english ? "Valid filters recognized: " : "识别到有效的筛选条件：";
+    }
+
+    private static String noRecognizedFiltersText(boolean english) {
+        return english ? "No valid filters recognized" : "未识别到有效的筛选条件";
+    }
+
+    private static String invalidConditionsSuffix(boolean english) {
+        return english ? "; some conditions were invalid and were not applied"
+                : "；部分条件不合法，未予采用";
     }
 
     private String conditionSummaryClause(JsonNode entry, List<String> defCodes, boolean english,

@@ -45,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -135,7 +136,7 @@ class SpToolCallingManagerRecoveryTest {
 		when(this.toolRegistry.riskOf("read_tasks_probe")).thenReturn(ToolMeta.RiskLevel.READ);
 		when(this.toolRegistry.categoryOf("create_task")).thenReturn(ToolMeta.Category.W);
 		when(this.toolRegistry.categoryOf("read_tasks_probe")).thenReturn(ToolMeta.Category.R);
-		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class))).thenReturn(passingReport());
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class), any(), any(), anyBoolean())).thenReturn(passingReport());
 	}
 
 	@AfterEach

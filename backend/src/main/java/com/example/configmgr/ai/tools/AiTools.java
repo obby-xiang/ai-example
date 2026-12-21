@@ -158,7 +158,7 @@ public class AiTools {
             列出配置定义目录，用于配置定义问答、创建前名称/简称/别名校准，以及用户指定层级时的定义选择；\
             不以 KB 或 get_config_def 代替。完全未指定配置且未指定层级时不用于摸底，\
             裸数据编码与泛称配置不构成调用理由。
-
+            
             具体名称、简称或别名等配置引用校准唯一匹配时，才把目录返回的权威编码用于 create_task；\
             不能唯一匹配时传 defCodes=[] 交选择卡。仅指定层级时不适用唯一匹配要求，\
             选择目录中该层级的全部定义编码；多个层级取并集并去重；同时存在具体定义引用时取交集。\
@@ -518,7 +518,7 @@ public class AiTools {
             具体名称、简称或别名校准不能唯一匹配时传 defCodes=[] 交选择卡；\
             仅指定层级时不适用唯一匹配要求，按 list_config_defs 的层级集合规则填写全部目标定义。\
             完全未指定配置且未指定层级时传 defCodes=[]。本工具没有 levels/level。
-
+            
             NEW EXPORT 的公共计税单元数据编码放 conditions.fields.taxCalcCommunityCode，\
             operator=IN、value=字符串数组，不作为 defCodes。\
             IMPORT 不使用 conditions/clearDefinitions；defCodes 仅传已知配置编码或 []，\
@@ -552,7 +552,8 @@ public class AiTools {
             不得放入配置专属编码字段。 \
             字段必须属于目标配置项的固定导出筛选 schema；\
             EXACT_TEXT 与 SINGLE_SELECT 按等值、 FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理；\
-            创建条件只接受 fields，不使用独立范围键。 \
+            创建条件只接受 fields，不使用独立范围键。\
+            返回实际有效条件，部分不合法可能不采用；以创建结果摘要为准。 \
             defCodes 只作配置选择卡预选，conditions 只写入当前会话与 run 的导出筛选草案；\
             创建确认只创建任务，不写配置项勾选或任务条目条件。 \
             标题不追问，缺省按任务类型生成。确认卡批准后才会创建；同一轮最多一次；创建不等于执行。 \
@@ -593,7 +594,8 @@ public class AiTools {
                     多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，\
                     IN 传数组，EQ 单值会归一为 IN。\
                     字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；\
-                    未识别的配置引用交给创建后的选择卡\
+                    未识别的配置引用交给创建后的选择卡。\
+                    返回实际有效条件，部分不合法可能不采用；以创建结果摘要为准。\
                     """, required = false) CreateTaskFieldQueryCondition conditions,
             @ToolParam(description = "仅续接时明确清空全部配置才传 true；默认 false。false/省略且 defCodes 缺失/null/[] 表示不修改；true 时 defCodes 必须缺失/null/[]，非空冲突。NEW 不得传 true", required = false) Boolean clearDefinitions,
             @ToolParam(description = "续接当前导出任务时才传当前任务号；不传=新建。只有当前上下文绑定的同类型未完成 EXPORT 任务可续接；标题不作为续接身份", required = false) Long continuationOfTaskId,

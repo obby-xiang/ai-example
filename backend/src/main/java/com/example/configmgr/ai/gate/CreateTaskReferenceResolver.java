@@ -805,6 +805,10 @@ public class CreateTaskReferenceResolver {
             discardedConditions = List.copyOf(CollectionUtils.emptyIfNull(discardedConditions));
             resolutionAudits = List.copyOf(CollectionUtils.emptyIfNull(resolutionAudits));
         }
+
+        public boolean hasDroppedConditions() {
+            return CollectionUtils.isNotEmpty(this.discardedConditions);
+        }
     }
 
     public record ResolutionAudit(int fieldIndex, String kind, String reason, String originalReference,
