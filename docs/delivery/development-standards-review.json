@@ -1921,6 +1921,87 @@
           "reason": "逐 hunk 复核集成 427acf2e 后 6 生产 + 6 测试与交付摘要，确认未夹带 A1/A9；IDEA Reformat 仅对 worktree 6 生产文件返回 ok 且前后 SHA-256 一致、主仓未被改写；worktree 上 SpToolCallingManagerInvalidToolCallTest 6、ReasoningReplayRequestTest+MessageJsonCodecProtocolTest 29、其余相关批量 47 及 compile/checkstyle/pmd 均 BUILD SUCCESS；既有 ExportStartFormTest.launchPreflightSkipsBlankText 与 ScopeGuard 基线失败未计通过；check-d6-sync、真实 pre-commit 与提交后干净 archive 相关类批量回归结果记录于仓外交付报告。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:425d325bb7958e2c55e001149f2cc26e9b6c5afb801af8468e17fd9289721faf",
+      "status": "reviewed",
+      "reason": "按 K31-PLAN.md、REVISION-1.md 与 K31-REREVIEW.md（APPROVED）全文实施 AGENTS.md 精简拆分：AGENTS.md 由 162 行精简为 79 行，仅保留硬约束、高频施工规则、工具编辑及验证提交协同导航，三个相对链接均指向存在文档；新增 docs/delivery/agent-collaboration.md 完整承接模型分工、独立审查权威顺序、K3.1 Pro 短实例、DeepSeek 占位池复用、身份自证、功能逻辑变化清单、worktree/后台任务/主仓卫生、相关测试批量与证据隔离及交付规则；新增 docs/delivery/local-real-model.md 完整迁移历史真实模型启动内容；development-standards.md 仅按定稿补充 §3.4/§3.5/§4.2/§5.4/§8 第 10 条并替换 §2.3.5 测试分句。三份迁移/新建文档与 K31 定稿块 diff 完全一致；未改 docs/README 或研究索引，避免范围扩张。文档变更无需运行产品测试；check-docs 中与本批相关的路径/引用检查通过，仓库命名纪律 5 条失败均为未改动 archive/research 基线失败并已记录；check-d6-sync --standards 与真实 pre-commit 将通过后提交并推送 main。",
+      "reviewedAt": "2026-12-21T21:48:11+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash（文档施工提交执行者；K3.1 Pro 连续短复审 K31-REREVIEW.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "AGENTS.md 精简为 79 行，改为三份项目文档导航加硬约束、常用施工规则、工具与编辑、验证提交与协同；模型协同与真实启动内容迁出至独立文档。",
+          "reason": "按 K31-PLAN.md 与 REVISION-1.md 定稿精简根文件，保留原规则映射并明确 K3.1 Pro 短实例、DeepSeek 复用、按改动范围批量测试及主仓卫生等硬约束。",
+          "impact": "仅调整项目规则文档组织与导航；开发规范、协同规则和历史真实模型启动规则内容仍生效，不改变产品代码、构建或运行行为。"
+        },
+        {
+          "change": "新增 docs/delivery/agent-collaboration.md，集中规定模型分工与定稿、独立审查七步权威顺序、K3.1 Pro 短上下文与 DeepSeek 占位池复用、子智能体身份自证与绝对路径、功能逻辑变化清单、worktree/主仓卫生、相关测试批量与证据隔离、提交推送与交付。",
+          "reason": "承接原 AGENTS.md 协同、worktree、测试证据与交付条款，并落实用户要求的 K3 短实例、DeepSeek 复用、按范围批量测试与禁止主仓长期脏工作区/index-only。",
+          "impact": "仅新增项目协同与交付规则文档；不新增产品功能、协议、存储或测试范围。"
+        },
+        {
+          "change": "新增 docs/delivery/local-real-model.md，完整保留历史真实模型启动的环境变量名、密钥禁读、构建前置、固定数据库/8081/5202、历史命令及启动后日志与健康检查要求。",
+          "reason": "将原 AGENTS.md 本地真实模型启动全文独立成文，避免根文件膨胀并保持历史启动方式逐字不变。",
+          "impact": "仅文档迁移；真实模型启动数据库、端口、脚本和验收口径未改变。"
+        },
+        {
+          "change": "docs/delivery/development-standards.md 补充 §3.4 JSON 字面量 null 与空 Map 不得混同、§3.5 外部输入必填字段校验与可空容器调用顺序、§4.2 当前调用失败关闭与后台独立记录逐条隔离（依赖记录按依赖失败关闭）、§5.4 提示词不得按编码形态或示例限值、§8 第 10 条长模型文本全文精确断言，并将 §2.3.5 测试分句统一为按改动范围批量运行、全量仅在确有必要时执行。",
+          "reason": "落实 K31-PLAN.md §4 定稿的最小补充与统一测试口径，使规范与当前确认的空值、提示词与证据边界一致。",
+          "impact": "仅补充/替换开发规范文档条款；未修改任何生产代码、测试代码、依赖、schema 或启动实现。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "与 K31-PLAN.md §1 定稿逐字 diff 一致，共 79 行；三个相对链接 docs/delivery/development-standards.md、agent-collaboration.md、local-real-model.md 均存在；保留无旧兼容整域重写、AI 对话数据库边界、JSON mapper 分界、K3.1 Pro 短实例、DeepSeek 复用、按改动范围批量测试、禁止无差别全量及主仓卫生等硬约束。"
+        },
+        {
+          "path": "docs/delivery/agent-collaboration.md",
+          "status": "checked",
+          "reason": "与 K31-PLAN.md §2 定稿逐字 diff 一致，共 77 行；包含模型分工、独立审查七步顺序、K3.1 Pro 新短上下文与连续短返修复用例外、DeepSeek 占位池复用、Node 身份自证、绝对路径、功能逻辑变化清单、worktree 清理与主仓脏/index-only 停止报告边界、相关测试批量与 workstream 证据隔离、中文提交与 main 规则。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅新增 §3.4 JSON null 语义条、§3.5 外部必填与可空调用条、§4.2 当前失败关闭与后台逐条隔离条、§5.4 提示词形态限制条、§8 第 10 条全文断言，以及 §2.3.5 测试分句替换为按范围批量；与 K31-PLAN.md §4.1-4.6 定稿文本一致，其它规范条款未改。"
+        },
+        {
+          "path": "docs/delivery/local-real-model.md",
+          "status": "checked",
+          "reason": "与 K31-PLAN.md §3 定稿逐字 diff 一致，共 61 行；完整保留环境变量名、model.env 禁读、构建前置无 clean、固定 htax H2 数据库、后端 8081、前端 5202、历史启动命令及启动后日志和健康检查要求。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅调整根 AGENTS.md 导航与协同/启动/开发规范文档；开发规范新增条未新增或升级依赖，也未改变 Apache Commons、Guava、Spring、Tailwind 或 lodash 复用顺序。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "文档变更不改动 Java 代码；AGENTS.md 精简保留 record/Lombok、Spring Null 注解、getFirst/getLast、50 行与复杂度 20 等高频规则，development-standards.md 新增 §3.4/§3.5 明确 JSON null 与外部必填/可空容器调用顺序，完整细节继续由规范承载。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "AGENTS.md 与 development-standards.md §4.2 新增当前调用失败关闭、后台独立记录逐条校验隔离与依赖记录按依赖失败关闭规则；未修改任何 catch、日志或异常实现代码，既有 WARN/Throwable/脱敏规则保持。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批文档未修改 ToC 文案、卡片交互、i18n 或前端代码；AGENTS.md 仅保留既有 ToC 与固定导出 schema 硬约束。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批未修改 API/SSE 协议、Redis 键/TTL、并发锁或状态机实现；新增协同规则仅约束文档化的流程与主仓卫生，不改变运行协议。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批文档未修改 UTF-8 解码、流式解析或字素截断实现；AGENTS.md 与规范仅保留既有 Unicode/grapheme 规则并新增长文本最终渲染全文断言要求。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 复核本批 4 个文档并确认三份迁移/新建文档与 K31 定稿 diff 为 0；文档无需产品测试；运行 node scripts/ci/check-docs.mjs，导航路径/引用检查通过，命名纪律 5 条失败均为未改动的 docs/delivery/development-standards-review-archive/2026-12-15.json 与 docs/research/ai-multitenancy-audit-2026-11-06/* 基线失败；check-d6-sync --standards（fingerprint 425d325b...）与真实 pre-commit 校验通过后提交推送 main，未将基线失败写成通过。"
+        }
+      }
     }
   ]
 }
