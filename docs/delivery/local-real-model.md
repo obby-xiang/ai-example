@@ -5,8 +5,9 @@
 ## 环境与密钥注入
 
 - 真实模型环境由 `scripts/local/start-backend.sh` 内部 `source scripts/local/model.env` 注入。`scripts/local/` 已在 `.gitignore`；`model.env` 由本机维护，**禁止直接读取、打印、复制或提交其内容**，启动脚本正常加载不属于直接读取。
-- 必要环境变量名（只记录名称，不记录值）：`AI_API_KEY`（兼容 `DEEPSEEK_API_KEY`）、`AI_BASE_URL`、`AI_MODEL`；若 htax 库中 provider 的 `keyRef=DB`，另需 `AI_SECRET_KEK`。
-- htax 库已有 provider（strict seed 跳过）时，运行时 provider/model 以 DB 为准；日志必须确认实际加载的是 `deepseek` / `deepseek-flash`。
+- AI provider 固定使用 `ENV` 模式，禁止从数据库读取 provider 密钥配置，`keyRef` 必须为 `ENV`，禁止 `keyRef=DB`。若本地 htax 库中的 provider 被保存为 `DB`，启动前必须先恢复为 `ENV`，再使用已有 `AI_API_KEY`；不得通过补充其他密钥配置维持 DB 模式。
+- 必要环境变量名（只记录名称，不记录值）：`AI_API_KEY`（兼容 `DEEPSEEK_API_KEY`）、`AI_BASE_URL`、`AI_MODEL`。
+- htax 库已有 provider（strict seed 跳过）时，provider/model 名称以库中业务配置为准，密钥只从 `ENV` 读取；日志必须确认实际加载的是 `deepseek` / `deepseek-flash`，健康检查中的 `keyRef` 必须为 `ENV`。
 - Redis 固定使用 `127.0.0.1:6379`，健康检查 `redis.available` 必须为 `true`。
 
 ## 构建前置
@@ -55,7 +56,7 @@ curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5202/
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5202/api/ai/tools
 ```
 
-期望 `available:true`、`code:AI_AVAILABLE`、`model:deepseek-flash`、`redis.available:true`，前端及代理均为 200。
+期望 `available:true`、`code:AI_AVAILABLE`、`model:deepseek-flash`、`redis.available:true`、provider `keyRef=ENV`，前端及代理均为 200。
 3. 前端日志必须出现 `VITE ... ready` 和 `Local: http://localhost:5202/`。新启动应使用新的仓外日志名，避免覆盖需要保留的历史证据。
 
 以上只是启动规范；任何一次启动、健康和真实模型调用是否通过，必须以当次日志和接口结果为证据。

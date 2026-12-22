@@ -297,6 +297,67 @@
           "reason": "对最终暂存 16 个 covered 文件逐文件核对：源文档与入库副本 diff 仅含 9 处路径脱敏，新增 README 与索引符合 K3 定稿文案，归档文件保留 22 条原记录与 fingerprint；实际运行 check-docs 并记录既有失败，运行 check-d6-sync --standards 与真实 pre-commit；文档无需单元/E2E 测试，未运行全量测试或服务，真实 commit/push 证据记录于仓外 DELIVERY.md。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ac7d7afa8fd8888a41fcab8756c03467c56bfce151554cb3dd9febbfbfff0015",
+      "status": "reviewed",
+      "reason": "本批仅修改两份非测试文档（零代码、零测试、零服务起停）：逐 hunk 核对 AGENTS.md 本地真实模型回归规则新增 AI provider 固定 ENV 模式且禁止从数据库读取 provider 密钥配置；docs/delivery/local-real-model.md 删除 AI_SECRET_KEK 要求、明确 provider 固定 ENV、keyRef 必须为 ENV、禁止 keyRef=DB，DB provider 启动前必须恢复 ENV 并使用已有 AI_API_KEY，健康检查期望补充 provider keyRef=ENV；核对两份文档不再要求 AI_SECRET_KEK，全文无生产代码/AI_SECRET_KEK 引用；文档无需测试，check-d6-sync --standards 与真实 pre-commit 通过，真实 commit/push 记录于仓外交付报告。",
+      "reviewedAt": "2026-12-22T10:14:00+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "AGENTS.md 本地真实模型回归条款新增：AI provider 固定使用 ENV 模式，禁止从数据库读取 provider 密钥配置。",
+          "reason": "用户明确真实模型启动必须 ENV 模式、不走 DB provider，避免依赖数据库托管密钥配置。",
+          "impact": "仅本地真实模型回归文档约束；不修改生产代码、应用配置、数据库种子或其他文档。"
+        },
+        {
+          "change": "docs/delivery/local-real-model.md 移除 AI_SECRET_KEK 要求；规定 keyRef 必须为 ENV、禁止 keyRef=DB，若本地 htax 库 provider 被保存为 DB 必须先恢复 ENV 再使用已有 AI_API_KEY；健康检查期望增加 provider keyRef=ENV。",
+          "reason": "落实用户 ENV-only provider 启动规则，不通过补充其他密钥配置维持 DB 模式。",
+          "impact": "仅本地真实模型启动与健康检查验收文档变化；不改变应用代码与历史证据文档。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "仅修改“验证、提交与协同”最后一条本地真实模型回归规则：追加 AI provider 固定使用 ENV 模式、禁止从数据库读取 provider 密钥配置；其余规则与格式未改。"
+        },
+        {
+          "path": "docs/delivery/local-real-model.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对：环境与密钥注入节删除 AI_SECRET_KEK，新增 ENV-only、keyRef 必须 ENV、禁止 keyRef=DB 及 DB provider 启动前恢复 ENV 的要求；htax 库已有 provider 的说明改为名称按库配置、密钥只从 ENV 读取、健康检查 keyRef=ENV；健康检查期望追加 provider keyRef=ENV；其余启动步骤与文案未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改两份 Markdown 规则/启动文档，未修改 backend/pom.xml、frontend/package.json、锁文件或任何依赖与工具库。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无 Java/TypeScript/Vue 生产代码、方法签名、集合/JSON 序列化或格式化变化；纯文档无需 IDEA Reformat Code 或编译。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改生产日志、异常处理或错误出口；文档修改仅约束本地真实模型回归的 provider 模式与健康检查期望。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改 ToC 文案、交互、卡片、渲染、i18n 或任何用户可见产品行为；变更仅限本地回归启动/验收文档。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API/SSE、Redis、状态机、并发或持久化实现；仅修改本地真实模型启动文档中的 provider 密钥来源与 keyRef 验收要求。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 解码、SSE 帧解析、代理对/字素簇或截断边界；两份文档均为 UTF-8 文本，未改中文标点与代码标识。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "对当前暂存 2 个 covered 文档逐文件逐 hunk 核对：AGENTS.md 仅追加 ENV-only/禁止 DB provider 密钥配置；docs/delivery/local-real-model.md 移除 AI_SECRET_KEK 并加入 keyRef=ENV、禁止 keyRef=DB 与健康检查 keyRef=ENV 期望；核对两份文档不含 AI_SECRET_KEK 要求；check-d6-sync --standards 指纹匹配，真实 pre-commit 通过；文档无需测试，未运行单元/E2E/构建/服务，真实 commit/push 记录于仓外 ENV-STARTUP-RULE-DELIVERY.md。"
+        }
+      }
     }
   ]
 }
