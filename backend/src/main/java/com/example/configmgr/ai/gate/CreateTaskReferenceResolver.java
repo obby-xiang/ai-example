@@ -114,7 +114,39 @@ public class CreateTaskReferenceResolver {
             discarded.addAll(discardInvalidFields(root, invalid));
         }
         discarded.addAll(discardOutsideFixedSchema(root));
+        deduplicateCanonicalFields(root);
         return new ConditionPrefill(discarded.isEmpty() && audits.isEmpty() ? null : original, discarded, audits);
+    }
+
+    /**
+     * 解析和审计完成后，仅对 canonical fields 中 defCode/fieldCode/operator/value 完全等价的 entry
+     * 保序去重，保留首次出现；不同条件语义的 entry 全部保留。
+     */
+    private void deduplicateCanonicalFields(ObjectNode root) {
+        JsonNode conditions = root.get("conditions");
+        JsonNode fields = conditions == null ? null : conditions.get("fields");
+        if (!(fields instanceof ArrayNode array) || array.size() < 2) {
+            return;
+        }
+        ArrayNode retained = AiJsonUtils.OBJECT_MAPPER.getNodeFactory().arrayNode();
+        Set<ConditionIdentity> seen = new LinkedHashSet<>();
+        for (JsonNode entry : array) {
+            if (seen.add(ConditionIdentity.of(entry))) {
+                retained.add(entry);
+            }
+        }
+        if (retained.size() != array.size()) {
+            ((ObjectNode) conditions).set("fields", retained);
+        }
+    }
+
+    private record ConditionIdentity(String defCode, String fieldCode, String operator, JsonNode value) {
+        private static ConditionIdentity of(JsonNode entry) {
+            String defCode = entry.hasNonNull("defCode") ? entry.get("defCode").asText() : null;
+            String fieldCode = entry.hasNonNull("fieldCode") ? entry.get("fieldCode").asText() : null;
+            return new ConditionIdentity(defCode, fieldCode, entry.path("operator").asText(null),
+                    entry.get("value"));
+        }
     }
 
     /**

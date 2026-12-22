@@ -860,6 +860,57 @@
           "reason": "最终暂存 3 个批准源码/测试文件（另本 ledger 记录；AiTools.java 为 v4 覆盖文件，2 个测试文件按 v4 排除）并逐 hunk 核对；FINAL-CONTRACTS.log 显示五类契约 27 tests/0F/0E BUILD SUCCESS，RED/GREEN 日志真实，FINAL-COMPILE.log BUILD SUCCESS、FINAL-CHECKSTYLE.log 0 violations、FINAL-PMD.log BUILD SUCCESS；baseline/current inputSchema 去除 description 后 NORMALIZED_EQUAL=true；真实模型、全量测试、服务与 IDEA Inspect Code 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:1f34a9ddc832c36e1a968d8da5eb7bb6dd26ffd023b1691efa7e54ff2701b43c",
+      "status": "reviewed",
+      "reason": "提交前在 condition-summary-dedup worktree（基线 e84dd590，main 与 origin/main 均为该基线）对最终暂存区逐文件逐 hunk 审查 3 个批准文件：CreateTaskReferenceResolver.java（32 行生产新增：resolveOptionalConditions 在 invalid/outside-schema 审计后调用 deduplicateCanonicalFields，按 defCode/fieldCode/operator/value 四字段保序去重并保留首次出现）及两个测试文件（按 v4 排除）；另仅追加本 ledger 记录，无其他 workstream 文件。IDEA Reformat Code 仅对生产文件 CreateTaskReferenceResolver.java 执行返回 ok，文件 SHA-256 前后均为 ff81a4c60f561a4a20874c89e1b99d98f55b596db4af3cc5532b35056b8ff309，diff 无变化。提交前实测：DEDUP-COMMIT-COMPILE.log:26,39 clean compile 409 源文件 BUILD SUCCESS；DEDUP-COMMIT-CHECKSTYLE.log:11 0 violations；DEDUP-COMMIT-PMD.log:22 BUILD SUCCESS；DEDUP-COMMIT-GREEN-TARGETED.log:554,561 定向 8 tests/0F/0E BUILD SUCCESS；DEDUP-COMMIT-RELATED-BATCH.log:5758,5761 相关类批量 227 tests/14F/2E 为既有基线失败（ToolPreflightServiceTest 5F+1E、CreateEntryHitlProtectionTest 9F、CreateTaskReferenceResolverTest 旧反射签名 1E，新增 8 用例均不在失败清单）。未运行全量测试、真实服务/模型/E2E，未执行 IDEA Inspect Code。",
+      "reviewedAt": "2026-12-22T16:05:30+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "canonical 条件去重：CreateTaskReferenceResolver.resolveOptionalConditions 在 discardInvalidFields 与 discardOutsideFixedSchema 之后新增 deduplicateCanonicalFields，对 canonical fields 中 defCode/fieldCode/operator/value 完全等价的 entry 保序去重并保留首次出现；ToolPreflightService 摘要实现未改。",
+          "reason": "用户明确要求修复 canonical 重复条件数据本身，使 create_task canonical/pending/reportHash 与条件摘要不再因重复等价 entry 重复展示，且已取得 DeepSeek 独立审查与 K3.1 Pro 终审 APPROVED。",
+          "impact": "仅影响 EXPORT create_task 的 canonical conditions.fields 去重及由此产生的 pending arguments/reportHash/单份摘要；不同 defCode/fieldCode/operator/value、原始审计与 fieldIndex、全无效与 IMPORT 路径保持不变，不改前端、schema、提示词或摘要文本实现。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存生产文件：仅在 resolveOptionalConditions（:117）审计/丢弃完成后调用 deduplicateCanonicalFields（:125-141）并新增 ConditionIdentity record（:143-150），用 LinkedHashSet 与 Jackson JsonNode 结构相等做四字段完全等价保序去重；无重复时不重写 fields，既有 resolve/审计/丢弃/引用解析逻辑未改；IDEA Reformat ok 且 SHA-256 前后一致。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对生产文件：仅复用 JDK LinkedHashSet/Set 与既有 Jackson JsonNode 结构相等，数组节点来自既有 AiJsonUtils.OBJECT_MAPPER.getNodeFactory()；未新增依赖、pom/lock 变更、ObjectMapper 新实例或手写工具类。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 CreateTaskReferenceResolver.java:117-150：deduplicateCanonicalFields 约 17 行、复杂度低，显式大括号、无新增 import/static/wildcard，ConditionIdentity 为私有 record 且 defCode 用 hasNonNull 归一 null；IDEA Reformat 仅对该生产文件执行返回 ok、SHA-256 前后一致，Checkstyle 0 violations、PMD BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对生产 diff：新增去重方法无 catch、日志、异常出口或业务码变化，既有 resolve 的 WARN+cause 记录路径未改，无密钥、个人信息或原始响应体输出。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "核对最终暂存 diff：未修改前端、i18n、卡片、按钮或交互文案；摘要仍由 ToolPreflightService 既有逐 entry 渲染逻辑生成，仅因 canonical 单份 entry 自然消除重复。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "核对最终暂存 diff：未改 API/SSE 字段、Redis 键/脚本/TTL、锁、并发、状态机、续跑控制流或数据库访问；仅调整 create_task resolver 在既有 pending 写回前的 EXPORT canonical conditions.fields，IMPORT 提前返回路径未改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "核对最终暂存 diff：未涉及 UTF-8 解码、SSE 分帧、代理对/字素簇截断、分页或二次转码；去重用 Jackson JsonNode 结构相等，未按序列化文本或正则去重，git diff --cached --check RC=0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 3 个批准文件（1 生产 + 2 测试按 v4 排除，另本 ledger）逐文件逐 hunk 审查；DEDUP-COMMIT-COMPILE.log:26,39 实际 clean compile 409 源文件 BUILD SUCCESS，DEDUP-COMMIT-CHECKSTYLE.log:11 0 violations，DEDUP-COMMIT-PMD.log:22 BUILD SUCCESS；DEDUP-COMMIT-GREEN-TARGETED.log:554,561 8 tests/0F/0E BUILD SUCCESS；DEDUP-COMMIT-RELATED-BATCH.log:5758,5761 227 tests/14F/2E 失败均为既有基线（14F=ToolPreflightServiceTest 5+CreateEntryHitlProtectionTest 9，2E=CreateTaskReferenceResolverTest 旧反射签名 1+ToolPreflightServiceTest 1）；全量测试、服务、真实模型、E2E 与 IDEA Inspect Code 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

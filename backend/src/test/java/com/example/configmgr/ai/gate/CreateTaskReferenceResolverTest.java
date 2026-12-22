@@ -1042,6 +1042,128 @@ class CreateTaskReferenceResolverTest {
         assertThat(inferred.hasDroppedConditions()).isFalse();
     }
 
+    @Test
+    void deduplicatesFullyEquivalentCanonicalEntriesKeepingFirstOccurrence() {
+        CreateTaskReferenceResolver.Resolution resolution = taxUnitResolver(new TaxUnitCatalog()).resolve("""
+                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_140"],"conditions":{"fields":[
+                  {"operator":"IN","value":["0021","0021","0031"]},
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021","0031"]}
+                ]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        JsonNode fields = read(resolution.canonicalArguments()).path("conditions").path("fields");
+        assertThat(fields).hasSize(1);
+        assertThat(fields.get(0).path("fieldCode").asText()).isEqualTo(TaxUnitCatalog.COMMON_FIELD_CODE);
+        assertThat(fields.get(0).path("operator").asText()).isEqualTo("IN");
+        assertThat(fields.get(0).path("value")).containsExactly(json("0021"), json("0031"));
+        assertThat(resolution.discardedConditions()).isEmpty();
+        assertThat(resolution.hasDroppedConditions()).isFalse();
+        assertThat(resolution.originalConditions()).isNull();
+    }
+
+    @Test
+    void deduplicatesOnlyEquivalentCanonicalEntriesAndKeepsDistinctEntriesInOrder() {
+        SlotDefinition first = new SlotDefinition("A", "配置A", List.of(
+                new SlotField("taxCalcCommunityCode", "计税单元A", false, List.of()),
+                new SlotField("code", "编码", false, List.of())));
+        SlotDefinition second = new SlotDefinition("B", "配置B", List.of(
+                new SlotField("taxCalcCommunityCode", "计税单元B", false, List.of()),
+                new SlotField("code", "编码", false, List.of())));
+        CreateTaskReferenceResolver resolver = new CreateTaskReferenceResolver(() -> List.of(first, second),
+                null, null, new TaxUnitCatalog());
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve("""
+                {"type":"EXPORT","defCodes":["A","B"],"conditions":{"fields":[
+                  {"fieldCode":"taxCalcCommunityCode","operator":"EQ","value":"0021"},
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0031"]},
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021"]},
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021","0031"]},
+                  {"defCode":"A","fieldCode":"code","operator":"EQ","value":"CNY"},
+                  {"defCode":"A","fieldCode":"code","operator":"CONTAINS","value":"CNY"},
+                  {"defCode":"A","fieldCode":"code","operator":"EQ","value":"CNY"},
+                  {"defCode":"B","fieldCode":"code","operator":"EQ","value":"CNY"}
+                ]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        JsonNode fields = read(resolution.canonicalArguments()).path("conditions").path("fields");
+        assertThat(fields).hasSize(6);
+        assertThat(fields.get(0).path("value")).containsExactly(json("0021"));
+        assertThat(fields.get(1).path("value")).containsExactly(json("0031"));
+        assertThat(fields.get(2).path("value")).containsExactly(json("0021"), json("0031"));
+        assertThat(fields.get(3).path("defCode").asText()).isEqualTo("A");
+        assertThat(fields.get(3).path("fieldCode").asText()).isEqualTo("code");
+        assertThat(fields.get(3).path("operator").asText()).isEqualTo("EQ");
+        assertThat(fields.get(3).path("value").asText()).isEqualTo("CNY");
+        assertThat(fields.get(4).path("defCode").asText()).isEqualTo("A");
+        assertThat(fields.get(4).path("operator").asText()).isEqualTo("CONTAINS");
+        assertThat(fields.get(4).path("value").asText()).isEqualTo("CNY");
+        assertThat(fields.get(5).path("defCode").asText()).isEqualTo("B");
+        assertThat(fields.get(5).path("fieldCode").asText()).isEqualTo("code");
+        assertThat(fields.get(5).path("operator").asText()).isEqualTo("EQ");
+        assertThat(fields.get(5).path("value").asText()).isEqualTo("CNY");
+        assertThat(resolution.discardedConditions()).isEmpty();
+        assertThat(resolution.hasDroppedConditions()).isFalse();
+        assertThat(resolution.originalConditions()).isNull();
+    }
+
+    @Test
+    void deduplicationPreservesOriginalAuditAndDiscardedFieldIndexes() {
+        CreateTaskReferenceResolver.Resolution resolution = taxUnitResolver(new TaxUnitCatalog()).resolve("""
+                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_140"],"conditions":{"fields":[
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021","8848"]},
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021","8848"]}
+                ]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        JsonNode fields = read(resolution.canonicalArguments()).path("conditions").path("fields");
+        assertThat(fields).hasSize(1);
+        assertThat(fields.get(0).path("value")).containsExactly(json("0021"));
+        assertThat(resolution.originalConditions()).contains("8848");
+        assertThat(resolution.originalConditions().split("8848", -1)).hasSize(3);
+        assertThat(resolution.discardedConditions()).hasSize(2);
+        assertThat(resolution.discardedConditions())
+                .extracting(CreateTaskReferenceResolver.DiscardedCondition::fieldIndex)
+                .containsExactly(0, 1);
+        assertThat(resolution.discardedConditions())
+                .extracting(CreateTaskReferenceResolver.DiscardedCondition::kind)
+                .containsOnly("TAX_UNIT_VALUE");
+        assertThat(resolution.discardedConditions())
+                .extracting(CreateTaskReferenceResolver.DiscardedCondition::reason)
+                .containsOnly("NOT_FOUND");
+        assertThat(resolution.hasDroppedConditions()).isTrue();
+    }
+
+    @Test
+    void allInvalidDuplicateEntriesStillClearConditionsAndKeepEveryAuditEntry() {
+        CreateTaskReferenceResolver.Resolution resolution = taxUnitResolver(new TaxUnitCatalog()).resolve("""
+                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_140"],"conditions":{"fields":[
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["8848","9999"]},
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["8848","9999"]}
+                ]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        JsonNode conditions = read(resolution.canonicalArguments()).path("conditions");
+        assertThat(conditions.isObject()).isTrue();
+        assertThat(conditions.isEmpty()).isTrue();
+        assertThat(resolution.originalConditions()).contains("8848", "9999");
+        assertThat(resolution.originalConditions().split("8848", -1)).hasSize(3);
+        assertThat(resolution.discardedConditions()).hasSize(2);
+        assertThat(resolution.discardedConditions())
+                .extracting(CreateTaskReferenceResolver.DiscardedCondition::fieldIndex)
+                .containsExactly(0, 1);
+        assertThat(resolution.discardedConditions())
+                .extracting(CreateTaskReferenceResolver.DiscardedCondition::kind)
+                .containsOnly("TAX_UNIT_VALUE");
+        assertThat(resolution.discardedConditions())
+                .extracting(CreateTaskReferenceResolver.DiscardedCondition::reason)
+                .containsOnly("NOT_FOUND");
+        assertThat(resolution.hasDroppedConditions()).isTrue();
+    }
+
     private CreateTaskReferenceResolver fixedSchemaResolver(SlotDefinition definition, List<String> fixedKeys) {
         ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
         when(schemas.schemaFor(definition.code())).thenReturn(fixedKeys.stream()

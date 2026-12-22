@@ -55,7 +55,10 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.micrometer.observation.ObservationRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -881,6 +884,189 @@ class CreateEntryHitlProtectionTest {
                 .containsEntry("taskId", "42")
                 .containsEntry("conditionSummary", "未识别到有效的筛选条件");
         assertThat(modelEnvelope.toJson()).doesNotContain("taxType", "BAD", "NOPE");
+    }
+
+    @Test
+    void duplicateEquivalentCanonicalEntriesAreDeduplicatedWithPartialSummarySuffixOnce() throws Exception {
+        useRealChatClient();
+        String entry = "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\","
+                + "\"value\":[\"0021\",\"0031\",\"8848\",\"0041\"]}";
+        String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"MERP_HTAX_SS_040\"],"
+                + "\"conditions\":{\"fields\":[" + entry + "," + entry + "]}}";
+        ArgumentCaptor<ChatCompletionRequest> requests = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        when(this.api.chatCompletionStream(requests.capture(), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
+                        Flux.just(textChunk("已创建任务")));
+
+        chat();
+
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        JsonNode canonical = this.mapper.readTree(pending.getArguments());
+        JsonNode fields = canonical.path("conditions").path("fields");
+        assertThat(fields).hasSize(1);
+        assertThat(fields.get(0).path("fieldCode").asText()).isEqualTo("taxCalcCommunityCode");
+        assertThat(fields.get(0).path("operator").asText()).isEqualTo("IN");
+        assertThat(fields.get(0).path("value").toString()).isEqualTo("[\"0021\",\"0031\",\"0041\"]");
+        assertThat(pending.getArguments()).doesNotContain("8848");
+        assertThat(pending.getConditionPrefillAudit()).containsEntry("hasDroppedConditions", true);
+        assertThat(pending.getConditionPrefillAudit().get("originalConditions")).asString()
+                .contains("\"value\":[\"0021\",\"0031\",\"8848\",\"0041\"]");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> discarded = (List<Map<String, Object>>) pending.getConditionPrefillAudit()
+                .get("discarded");
+        assertThat(discarded).hasSize(2);
+        assertThat(discarded).extracting(item -> item.get("fieldIndex")).containsExactly(0, 1);
+        assertThat(discarded).extracting(item -> item.get("kind")).containsOnly("TAX_UNIT_VALUE");
+        assertThat(discarded).extracting(item -> item.get("reason")).containsOnly("NOT_FOUND");
+        assertThat(discarded).extracting(item -> String.valueOf(item.get("originalCondition")))
+                .allMatch(value -> value.contains("8848"));
+        String conditionSummary = "计税单元：0021、0031、0041；部分条件不合法，未予采纳";
+        assertThat(pending.getPreflight().get("conditionSummary")).isEqualTo(conditionSummary);
+        assertThat(conditionSummary).containsOnlyOnce("计税单元").containsOnlyOnce("部分条件不合法");
+        ToolPreflightService.PreflightReport canonicalReplay = this.preflight.inspect(AiToolNames.CREATE_TASK,
+                pending.getArguments(), AiContext.empty(), ToolPreflightService.ExportStepPolicy.EXPORT_ONLY,
+                this.preflight.newSchemaSnapshotContext(), true);
+        assertThat(canonicalReplay.conditionSummary()).isEqualTo(conditionSummary);
+        assertThat(pending.getPreflight().get("reportHash")).isEqualTo(canonicalReplay.reportHash());
+        ObjectNode duplicateArguments = (ObjectNode) canonical.deepCopy();
+        ArrayNode duplicateFields = (ArrayNode) duplicateArguments.path("conditions").path("fields");
+        duplicateFields.add(duplicateFields.get(0).deepCopy());
+        ToolPreflightService.PreflightReport duplicateReplay = this.preflight.inspect(AiToolNames.CREATE_TASK,
+                duplicateArguments.toString(), AiContext.empty(),
+                ToolPreflightService.ExportStepPolicy.EXPORT_ONLY, this.preflight.newSchemaSnapshotContext(), true);
+        assertThat(duplicateReplay.conditionSummary())
+                .isEqualTo("计税单元：0021、0031、0041；计税单元：0021、0031、0041；部分条件不合法，未予采纳");
+        assertThat(duplicateReplay.reportHash()).isNotEqualTo(canonicalReplay.reportHash());
+        assertThat(this.store.archivedTypes(RUN_ID)).contains("confirm_request");
+
+        stubCreatedTask();
+        ConfirmGate.Submission submission = submitDecision(RUN_ID, CALL_ID, true);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        org.mockito.Mockito.verify(this.taskService).createIdempotent(Task.TaskType.EXPORT, "raw title", RUN_ID);
+        ToolResultEnvelope modelEnvelope = modelToolEnvelope(requests, 1, CALL_ID);
+        assertThat(modelEnvelope.target())
+                .containsEntry("taskId", "42")
+                .containsEntry("conditionSummary", conditionSummary);
+        assertThat(modelEnvelope.toJson()).doesNotContain("8848");
+    }
+
+    @Test
+    void fullyValidDuplicateEntriesAreDeduplicatedWithoutDroppedSuffix() throws Exception {
+        useRealChatClient();
+        String entry = "{\"fieldCode\":\"taxType\",\"operator\":\"IN\",\"value\":[\"VAT\"]}";
+        String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"MERP_HTAX_SS_040\"],"
+                + "\"conditions\":{\"fields\":[" + entry + "," + entry + "]}}";
+        ArgumentCaptor<ChatCompletionRequest> requests = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        when(this.api.chatCompletionStream(requests.capture(), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
+                        Flux.just(textChunk("已创建任务")));
+
+        chat();
+
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        JsonNode fields = this.mapper.readTree(pending.getArguments()).path("conditions").path("fields");
+        assertThat(fields).hasSize(1);
+        assertThat(fields.get(0).path("fieldCode").asText()).isEqualTo("taxType");
+        assertThat(fields.get(0).path("value").toString()).isEqualTo("[\"VAT\"]");
+        assertThat(pending.getConditionPrefillAudit()).isEmpty();
+        String conditionSummary = "税种类型：VAT";
+        assertThat(pending.getPreflight().get("conditionSummary")).isEqualTo(conditionSummary);
+        ToolPreflightService.PreflightReport canonicalReplay = this.preflight.inspect(AiToolNames.CREATE_TASK,
+                pending.getArguments(), AiContext.empty(), ToolPreflightService.ExportStepPolicy.EXPORT_ONLY,
+                this.preflight.newSchemaSnapshotContext(), false);
+        assertThat(canonicalReplay.conditionSummary()).isEqualTo(conditionSummary);
+        assertThat(pending.getPreflight().get("reportHash")).isEqualTo(canonicalReplay.reportHash());
+
+        stubCreatedTask();
+        ConfirmGate.Submission submission = submitDecision(RUN_ID, CALL_ID, true);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        org.mockito.Mockito.verify(this.taskService).createIdempotent(Task.TaskType.EXPORT, "raw title", RUN_ID);
+        ToolResultEnvelope modelEnvelope = modelToolEnvelope(requests, 1, CALL_ID);
+        assertThat(modelEnvelope.target())
+                .containsEntry("taskId", "42")
+                .containsEntry("conditionSummary", conditionSummary);
+    }
+
+    @Test
+    void allInvalidDuplicateEntriesStillClearConditionsAndKeepDiscardedAudit() throws Exception {
+        useRealChatClient();
+        String entry = "{\"fieldCode\":\"taxType\",\"operator\":\"IN\",\"value\":[\"BAD\"]}";
+        String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"MERP_HTAX_SS_040\"],"
+                + "\"conditions\":{\"fields\":[" + entry + "," + entry + "]}}";
+        ArgumentCaptor<ChatCompletionRequest> requests = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        when(this.api.chatCompletionStream(requests.capture(), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
+                        Flux.just(textChunk("已创建任务")));
+
+        chat();
+
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(pending.getArguments()).contains("\"conditions\":{}").doesNotContain("taxType", "BAD");
+        assertThat(pending.getConditionPrefillAudit()).containsEntry("hasDroppedConditions", true);
+        assertThat(pending.getConditionPrefillAudit().get("originalConditions")).asString().contains("BAD");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> discarded = (List<Map<String, Object>>) pending.getConditionPrefillAudit()
+                .get("discarded");
+        assertThat(discarded).hasSize(2);
+        assertThat(discarded).extracting(item -> item.get("fieldIndex")).containsExactly(0, 1);
+        assertThat(discarded).extracting(item -> item.get("kind")).containsOnly("ENUM_VALUE");
+        assertThat(discarded).extracting(item -> item.get("reason")).containsOnly("NOT_FOUND");
+        assertThat(pending.getPreflight().get("conditionSummary")).isEqualTo("未识别到有效的筛选条件");
+        assertThat(this.store.archivedTypes(RUN_ID)).contains("confirm_request");
+
+        stubCreatedTask();
+        ConfirmGate.Submission submission = submitDecision(RUN_ID, CALL_ID, true);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        org.mockito.Mockito.verify(this.taskService).createIdempotent(Task.TaskType.EXPORT, "raw title", RUN_ID);
+        ToolResultEnvelope modelEnvelope = modelToolEnvelope(requests, 1, CALL_ID);
+        assertThat(modelEnvelope.target())
+                .containsEntry("taskId", "42")
+                .containsEntry("conditionSummary", "未识别到有效的筛选条件");
+    }
+
+    @Test
+    void importCreateTaskLeavesDuplicateConditionsUnchangedAndHasNoSummary() throws Exception {
+        useRealChatClient();
+        String entry = "{\"fieldCode\":\"taxType\",\"operator\":\"IN\",\"value\":[\"BAD\"]}";
+        String arguments = "{\"taskType\":\"IMPORT\",\"title\":\"raw title\",\"defCodes\":[\"MERP_HTAX_SS_040\"],"
+                + "\"conditions\":{\"fields\":[" + entry + "," + entry + "]}}";
+        ArgumentCaptor<ChatCompletionRequest> requests = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        when(this.api.chatCompletionStream(requests.capture(), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
+                        Flux.just(textChunk("已创建任务")));
+
+        chat();
+
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        JsonNode fields = this.mapper.readTree(pending.getArguments()).path("conditions").path("fields");
+        assertThat(fields).hasSize(2);
+        assertThat(pending.getConditionPrefillAudit()).isEmpty();
+        assertThat(pending.getPreflight().get("conditionSummary")).isNull();
+        Task created = new Task();
+        created.setId(43L);
+        created.setType(Task.TaskType.IMPORT);
+        created.setTitle("raw title");
+        created.setCurrentStep("UPLOAD");
+        created.setStatus(Task.TaskStatus.ACTIVE);
+        created.setItems(List.of());
+        when(this.taskService.createIdempotent(Task.TaskType.IMPORT, "raw title", RUN_ID))
+                .thenReturn(new TaskService.CreateOutcome(created, false));
+        when(this.taskService.findById(43L)).thenReturn(created);
+        when(this.taskService.findByIdRaw(43L)).thenReturn(Optional.of(created));
+
+        ConfirmGate.Submission submission = submitDecision(RUN_ID, CALL_ID, true);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        org.mockito.Mockito.verify(this.taskService).createIdempotent(Task.TaskType.IMPORT, "raw title", RUN_ID);
+        ToolResultEnvelope modelEnvelope = modelToolEnvelope(requests, 1, CALL_ID);
+        assertThat(modelEnvelope.target()).doesNotContainKey("conditionSummary");
     }
 
     @Test
