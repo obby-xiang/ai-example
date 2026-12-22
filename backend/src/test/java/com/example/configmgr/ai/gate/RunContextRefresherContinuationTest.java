@@ -7,6 +7,8 @@ import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
+import ch.qos.logback.classic.Level;
+import com.example.configmgr.common.TestLogCapture;
 import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.ExportFilterControl;
 import com.example.configmgr.export.filter.ExportFilterDefinition;
@@ -14,6 +16,7 @@ import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportFilterOptionService;
 import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
@@ -48,8 +51,10 @@ class RunContextRefresherContinuationTest {
 
     private final ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
 
+    private final ExportFilterOptionService optionService = mock(ExportFilterOptionService.class);
+
     private final ExportFilterConditionValidator validator =
-            new ExportFilterConditionValidator(this.schemas, mock(ExportFilterOptionService.class));
+            new ExportFilterConditionValidator(this.schemas, this.optionService);
 
     private final RunContextRefresher refresher = new RunContextRefresher(this.taskService);
 
@@ -57,6 +62,7 @@ class RunContextRefresherContinuationTest {
     void setUp() {
         when(this.runStore.snapshotOwner(RUN_ID))
                 .thenReturn(new RunStore.SnapshotOwner(RunStore.SnapshotOwner.State.ATTRIBUTED, "session-1"));
+        when(this.optionService.taxUnits()).thenReturn(new TaxUnitCatalog().enabledUnits());
         this.refresher.setExportFilterDependencies(this.runStore, this.draftStore, this.validator);
         when(this.schemas.schemaFor("ORDER")).thenReturn(List.of(
                 new ExportFilterDefinition("code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
@@ -64,6 +70,8 @@ class RunContextRefresherContinuationTest {
         when(this.schemas.schemaFor("ROLE")).thenReturn(List.of(
                 new ExportFilterDefinition("roleCode", "角色", ExportFilterControl.EXACT_TEXT, null, false),
                 new ExportFilterDefinition("status", "状态", ExportFilterControl.EXACT_TEXT, null, false)));
+        when(this.schemas.levelFor("ORDER")).thenReturn("GLOBAL");
+        when(this.schemas.levelFor("ROLE")).thenReturn("GLOBAL");
     }
 
     @Test
@@ -79,6 +87,58 @@ class RunContextRefresherContinuationTest {
         assertThat(written).extracting(ExportJobInput.Item::defCode).containsExactly("ORDER", "ROLE");
         assertThat(written.get(0).conditions()).isEqualTo(Map.of("code", "CNY"));
         assertThat(written.get(1).conditions()).isEqualTo(Map.of("roleCode", "NEW"));
+    }
+
+    @Test
+    void backgroundRefreshSkipsOnlyConfigWhoseLevelCannotBeReadAndKeepsOthers() {
+        stubTask("ORDER", "ROLE");
+        stubDraft(item("ROLE", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0021"))));
+        ExportFilterDefinition common = new ExportFilterDefinition(TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元",
+                ExportFilterControl.MULTI_SELECT, null, false);
+        when(this.schemas.schemaFor("ORDER")).thenReturn(List.of(common));
+        when(this.schemas.schemaFor("ROLE")).thenReturn(List.of(common));
+        when(this.schemas.levelFor("ORDER")).thenReturn("TAX_UNIT");
+        when(this.schemas.levelFor("ROLE")).thenThrow(new IllegalStateException("catalog down"));
+
+        List<ExportJobInput.Item> written;
+        try (TestLogCapture capture = TestLogCapture.attachTo(ExportFilterConditionValidator.class)) {
+            written = write("[\"ORDER\",\"ROLE\"]",
+                    "{\"fields\":["
+                            + "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]},"
+                            + "{\"defCode\":\"ROLE\",\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\","
+                            + "\"value\":[\"0031\"]}]}");
+            assertThat(capture.messages(Level.WARN))
+                    .anyMatch(message -> message.contains("skipping defCode=ROLE"));
+        }
+        assertThat(written).containsExactly(
+                item("ORDER", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0021"))),
+                item("ROLE", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0021"))));
+    }
+
+    @Test
+    void backgroundRefreshSkipsOnlyConfigWhoseLevelIsNullAndKeepsOthers() {
+        stubTask("ORDER", "ROLE");
+        stubDraft(item("ROLE", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0021"))));
+        ExportFilterDefinition common = new ExportFilterDefinition(TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元",
+                ExportFilterControl.MULTI_SELECT, null, false);
+        when(this.schemas.schemaFor("ORDER")).thenReturn(List.of(common));
+        when(this.schemas.schemaFor("ROLE")).thenReturn(List.of(common));
+        when(this.schemas.levelFor("ORDER")).thenReturn("TAX_UNIT");
+        when(this.schemas.levelFor("ROLE")).thenReturn(null);
+
+        List<ExportJobInput.Item> written;
+        try (TestLogCapture capture = TestLogCapture.attachTo(ExportFilterConditionValidator.class)) {
+            written = write("[\"ORDER\",\"ROLE\"]",
+                    "{\"fields\":["
+                            + "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]},"
+                            + "{\"defCode\":\"ROLE\",\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\","
+                            + "\"value\":[\"0031\"]}]}");
+            assertThat(capture.messages(Level.WARN))
+                    .anyMatch(message -> message.contains("skipping defCode=ROLE"));
+        }
+        assertThat(written).containsExactly(
+                item("ORDER", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0021"))),
+                item("ROLE", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0021"))));
     }
 
     @Test

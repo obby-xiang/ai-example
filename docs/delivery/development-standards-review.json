@@ -1391,6 +1391,56 @@
           "reason": "逐 hunk 审查最终暂存区 6 文件（2 生产纳入指纹 + 4 测试按 v4 排除），生产 diff 与已批准 IMPLEMENTATION.diff/PRODUCTION.diff 逐字节一致；rebase 到 1a6c0a99 后仅保留上游条件摘要提交及其 ledger 记录，未夹带上游业务 hunk；实测 SystemPromptNewTaskCreationTest 3/3（COMMIT-SystemPromptNewTaskCreationTest.log）、8 类定向 45/45（COMMIT-targeted-45.log）、clean compile 409 源文件/Checkstyle 0/PMD 7.29.0（COMMIT-clean-compile-checkstyle-pmd.log）、description 归一化 schema SHA ec2ca010… 相等（COMMIT-SCHEMA-NORMALIZED-EVIDENCE.log）、IDEA Reformat 生产 2 文件 ok 无 diff（COMMIT-format.log）、git diff --cached --check RC=0；既有失败与 NOT_RUN 边界（真实模型 A/B、全量后端/前端/E2E、真实 Redis）如实保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:4229cfeca7a411b2f04a7dc4628e47f769b7ab2679bf6971a1d392a6b6e8bfd8",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查最终暂存区 2 个纳管生产文件（5 个相关测试文件按 v4 排除）：ExportFilterConditionValidator.java 移除 safeLevelFor 静默降级，新增 requiredLevelFor 严格路径（levelFor 抛 RuntimeException 或返回 null/空白时记录含 defCode 的 WARN 并抛 IllegalStateException，主动 buildDraftItems/sanitizeDraftItems 在写草案前失败）与后台 buildDraftItemsForBatch/levelsForBatch/LevelLookup（异常或空白逐 defCode WARN 含 skipping defCode 并加入 skippedDefCodes，不写入 levels）；RunContextRefresher.java applyValidatedExportConditions 改调 buildDraftItemsForBatch，对 built 缺失 defCode continue 保留旧草案条件，其他正常配置继续，Javadoc 同步。提交后远端 main 前进到 a85fb149（优化提示词行动原则与创建任务参数描述），本提交已 rebase 到 origin/main a85fb149，冲突仅在 ledger，已保留上游记录后追加本批记录；同步保留 canonical/首帧/启动摘要/list_tasks/空配置导入 dd509332/notDetermined 1a6c0a99/提示词 a85fb149 等上游修复，未带入其他 workstream。DeepSeek 复审 agent-uj3ayw7r APPROVED、K3 终审 K31-REVIEW.md APPROVED；IDEA Reformat 仅 2 个生产文件返回 ok 且与备份逐字节一致；基于 1a6c0a99 复跑 commit-logs/commit-tests-targeted-8.log:539,546 为 8/0/0、commit-tests-related-batch.log:4730,4733 为 187 tests/6F/1E（既有失败与基线同名同数，新增用例全部通过）、commit-tests-sync-preserved-36.log:233,240 为 36/0/0、commit-clean-test-compile.log:26,44,66 为 409 主源+952 测试源、commit-checkstyle.log:11,13 为 0 violations、commit-pmd.log:12,22 为 PMD 7.29.0；rebase 到 a85fb149 后复跑 commit-rebased-tests-targeted-8.log:539,546 为 8/0/0、commit-rebased-tests-related-batch.log:4730,4733 为 187 tests/6F/1E、commit-rebased-clean-test-compile.log:26,44,66 为 409+952 源文件 BUILD SUCCESS、commit-rebased-checkstyle.log:11,13 为 0 violations、commit-rebased-pmd.log:12,22 为 PMD 7.29.0 BUILD SUCCESS；最终暂存 diff SHA-256 180648bda0f4531a9fe12d0afd03944b4766e834a45f73c2b111462f78631c49 与已批准 IMPLEMENTATION.diff 一致；git diff --cached --check RC=0。全量后端、前端/E2E、服务启动、真实模型/Redis/多实例与 IDEA Inspect Code 为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T20:18:18+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（施工提交执行者；DeepSeek 复审 agent-uj3ayw7r 与 K3 终审 K31-REVIEW.md 已 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 RunContextRefresher.java：persistExportFilterDraft Javadoc 补充后台单配置隔离；applyValidatedExportConditions 改调 buildDraftItemsForBatch，对 built.get(defCode)==null 的失败或跳过项 continue 保留已有草案条件，其他正常 defCode 按原 named/non-named 规则更新，未改状态机/API/SSE/Redis/导出其他逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 ExportFilterConditionValidator.java：删除 safeLevelFor 静默返回 null 降级；新增 buildDraftItemsForBatch 重载与内部 isolateLevelFailures；严格 levelsFor/requiredLevelFor 对 levelFor 异常与 StringUtils.isBlank 判定的 null/空串/纯空白记录含 defCode 的 WARN 并抛 IllegalStateException（异常路径保留 Throwable），buildDraftItems/sanitizeDraftItems 写草案前失败；后台 levelsForBatch 对异常/空白逐 defCode WARN 含 skipping defCode 并加入 skippedDefCodes、不写入 levels，LevelLookup record 承载正常 levels 与 skippedDefCodes；正常 GLOBAL/COUNTRY/TAX_UNIT 的 draftTargets/sanitizeConditions 规则与既有格式不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对两个生产文件：空白判定复用既有 Apache Commons StringUtils.isBlank，层级比较复用 Strings.CS.equals，集合判空/去重继续使用 CollectionUtils/HashSet/LinkedHashMap/Objects，LevelLookup 使用 Java record；未新增依赖、工具类、常量或第二套层级解析逻辑。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对：LevelLookup 为私有不可变 record，返回列表保持 List.copyOf/List.of 非 null；新增 requiredLevelFor、levelsForBatch、buildDraftItems 内部方法与 applyValidatedExportConditions 均短于 50 行且分支显式大括号，无 Boolean 三态、JSON 或流式 API 变化；IDEA Reformat 仅 ExportFilterConditionValidator.java 与 RunContextRefresher.java 返回 ok 且与备份逐字节一致，Checkstyle 0 violations、PMD 7.29.0 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对：requiredLevelFor 捕获 RuntimeException 时 WARN 保留 Throwable 后抛含 defCode 的 IllegalStateException，null/空白时 WARN 含 defCode 并明确失败；levelsForBatch 对异常保留 Throwable、对空白记录 skipping defCode 并按单项隔离；日志均为固定英文 SLF4J 参数化消息，仅含 defCode，不输出敏感对象或原始值；无吞异常或降级重试。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无前端、卡片、文案或 i18n 改动；本批仅调整后端导出筛选层级不可确认时的失败/隔离策略，后台保留旧草案条件，不改变用户可见文案与交互入口。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未改 API/JSON 契约、状态机、Redis 键/TTL、锁、幂等、数据库或并发协调；主动路径在任何 draftStore.write 前失败，后台路径仍走既有 writeExportFilterDraft 边界且只基于当前草案保留缺失项条件，不新增共享可变状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、SSE 分帧、截断、代理对/字素簇或二次转码；新增内容仅为 defCode 日志/异常文本与既有层级字符串判断，git diff --cached --check RC=0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 7 文件（2 生产纳入指纹 + 5 相关测试按 v4 排除）逐文件逐 hunk 审查并与已批准 IMPLEMENTATION.diff SHA-256 一致；同步 origin/main a85fb149 后仅带入上游提示词/AiTools 与 ledger 文件且与 7 个批准文件无重叠；commit-tests-targeted-8.log:539,546 为 8/0/0、commit-tests-related-batch.log:4730,4733 为 187 tests/6F/1E（既有基线失败逐项列于报告，新增用例均通过）、commit-tests-sync-preserved-36.log:233,240 为 36/0/0、commit-clean-test-compile.log:26,44,66 为 409+952 源文件 BUILD SUCCESS、commit-checkstyle.log:11,13 为 0 violations、commit-pmd.log:12,22 为 PMD 7.29.0 BUILD SUCCESS；rebase 到 a85fb149 后复跑 commit-rebased-tests-targeted-8.log:539,546 为 8/0/0、commit-rebased-tests-related-batch.log:4730,4733 为 187 tests/6F/1E、commit-rebased-clean-test-compile.log:26,44,66 为 409+952 源文件 BUILD SUCCESS、commit-rebased-checkstyle.log:11,13 为 0 violations、commit-rebased-pmd.log:12,22 为 PMD 7.29.0 BUILD SUCCESS；check-d6-sync --standards 与真实 pre-commit 结果见 commit-logs；全量后端、前端/E2E、服务、真实模型/Redis/多实例与 IDEA Inspect Code 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

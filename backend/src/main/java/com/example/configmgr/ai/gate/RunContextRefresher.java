@@ -346,6 +346,9 @@ public class RunContextRefresher {
      * 创建阶段的条件只用于预填：按固定 schema 宽松重建草案，解析失败按无条件处理，
      * 不因条件形状或取值不可用阻断创建后的筛选卡。
      *
+     * <p>后台批后续跑按单个配置隔离层级读取失败：该配置记录 WARN 并跳过本次条件更新，
+     * 保留其已有草案条件，其他正常配置继续；不按非 TAX_UNIT 静默清理公共条件。
+     *
      * <p>续接先读任务最新条目与当前 run 草案，再把本次条件合并进去；只覆盖本次明确给出的
      * 配置项条件，其他已有条目的条件保留，不用旧 run 快照。
      */
@@ -409,14 +412,19 @@ public class RunContextRefresher {
                                                 Map<String, Map<String, Object>> conditionsByCode) {
         Set<String> named = namedDefCodes(conditions);
         Map<String, Map<String, Object>> built = new LinkedHashMap<>();
-        for (ExportJobInput.Item item : this.exportFilterConditionValidator.buildDraftItems(defCodes, conditions)) {
+        for (ExportJobInput.Item item : this.exportFilterConditionValidator
+                .buildDraftItemsForBatch(defCodes, conditions)) {
             if (item != null) {
                 built.put(item.defCode(), item.conditions());
             }
         }
         for (String defCode : defCodes) {
+            Map<String, Object> target = built.get(defCode);
+            if (target == null) {
+                // 后台单项层级不可确认：跳过该配置本次更新，保留已有草案条件（不按非 TAX_UNIT 清理）
+                continue;
+            }
             Map<String, Object> existing = conditionsByCode.getOrDefault(defCode, Map.of());
-            Map<String, Object> target = built.getOrDefault(defCode, Map.of());
             if (named.contains(defCode)) {
                 conditionsByCode.put(defCode, target);
             } else {

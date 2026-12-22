@@ -1360,6 +1360,51 @@ class ToolPreflightServiceTest {
 		verify(draftStore, never()).write(anyString(), anyString(), anyList());
 	}
 
+	@Test
+	void prepareExportFailsClosedWhenLevelLookupFailsAndPreservesExistingDraft() {
+		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
+		when(schemas.schemaFor("CURRENCY")).thenReturn(List.of(new ExportFilterDefinition(
+				TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
+		when(schemas.levelFor("CURRENCY")).thenThrow(new IllegalStateException("catalog down"));
+		ToolPreflightService preflight = prepareExportService(schemas);
+		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+		preflight.setExportFilterDraftStore(draftStore);
+		when(draftStore.read("session-export", "run-export")).thenReturn(new ExportFilterDraftStore.Draft(List.of(
+				new ExportJobInput.Item("CURRENCY", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0021")))), 2L));
+
+		assertThatThrownBy(() -> preflight.prepareExport("session-export", "run-export",
+				"{\"taskId\":\"42\"}", AiContext.empty()))
+				.isInstanceOf(RunContextRefresher.ExportFilterDraftWriteException.class)
+				.satisfies(ex -> assertThat(ex.getCause())
+						.isInstanceOf(IllegalStateException.class)
+						.hasMessageContaining("CURRENCY"));
+		verify(draftStore, never()).write(anyString(), anyString(), anyList());
+	}
+
+	@Test
+	void prepareExportFailsClosedWhenCreateConditionRebuildCannotReadLevel() throws Exception {
+		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
+		when(schemas.schemaFor("CURRENCY")).thenReturn(List.of(new ExportFilterDefinition(
+				TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
+		when(schemas.levelFor("CURRENCY")).thenThrow(new IllegalStateException("catalog down"));
+		ToolPreflightService preflight = prepareExportService(schemas);
+		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+		preflight.setExportFilterDraftStore(draftStore);
+		when(draftStore.read("session-export", "run-export"))
+				.thenReturn(new ExportFilterDraftStore.Draft(List.of(), 2L));
+		AiContext context = AiContext.of("export", "EXPORT", "EXPORT", 42L, "ACTIVE", Map.of(
+				RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS,
+				"{\"fields\":[{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}"));
+
+		assertThatThrownBy(() -> preflight.prepareExport("session-export", "run-export",
+				"{\"taskId\":\"42\"}", context))
+				.isInstanceOf(RunContextRefresher.ExportFilterDraftWriteException.class)
+				.satisfies(ex -> assertThat(ex.getCause())
+						.isInstanceOf(IllegalStateException.class)
+						.hasMessageContaining("CURRENCY"));
+		verify(draftStore, never()).write(anyString(), anyString(), anyList());
+	}
+
 	// ── helpers ────────────────────────────────────────────────────────────
 
 	private ToolPreflightService prepareExportService(ExportFilterSchemaService schemas) {

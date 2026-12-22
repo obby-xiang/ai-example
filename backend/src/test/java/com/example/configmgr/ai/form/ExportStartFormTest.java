@@ -90,6 +90,7 @@ class ExportStartFormTest {
                 "resultText", "已创建导出任务 #42（当前步骤：SELECT_DEFS）",
                 PendingToolCall.CREATED_TASK_ID, TASK_ID)));
         when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of());
+        when(this.filterSchemaService.levelFor("CURRENCY")).thenReturn("GLOBAL");
         DefinitionCatalog catalog = () -> List.of(
                 new SlotDefinition("CURRENCY", "货币字典", List.of()),
                 new SlotDefinition("DOC_TYPE", "单据类型", List.of()));
@@ -259,6 +260,7 @@ class ExportStartFormTest {
         when(schemaService.schemaFor("CURRENCY")).thenReturn(List.of(
                 new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false),
                 new ExportFilterDefinition("name", "货币名称", ExportFilterControl.FUZZY_TEXT, null, false)));
+        when(schemaService.levelFor("CURRENCY")).thenReturn("GLOBAL");
         when(draftStore.read("session-export", RUN_ID)).thenReturn(new ExportFilterDraftStore.Draft(List.of(
                 new ExportJobInput.Item("CURRENCY", Map.of("code", "CNY"))), 6L));
         when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
@@ -912,6 +914,8 @@ class ExportStartFormTest {
         preflight.setExportFilterDraftStore(draftStore);
         when(schemaService.schemaFor("CURRENCY")).thenReturn(List.of(
                 new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
+        when(schemaService.levelFor("CURRENCY")).thenReturn("GLOBAL");
+        when(schemaService.levelFor("FX_RATE")).thenReturn("GLOBAL");
         when(draftStore.read("session-export", RUN_ID)).thenReturn(current);
         when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
                 new ExportFilterDraftStore.Draft(invocation.getArgument(2, java.util.List.class), 7L));

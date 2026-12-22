@@ -50,7 +50,8 @@ public class ExportFilterConditionValidator {
 
     /**
      * 创建阶段/出卡阶段的宽松重建：按固定 schema 保留可用字段，丢弃不匹配、不可解析或选项非法的条目；
-     * 不做 required 校验，也不抛出 —— 创建成功与筛选卡都不得因预填不可用而被阻断。
+     * 不做 required 校验。定义层级无法读取（异常或空值）时 fail-closed 抛出，不把未知层级当作非 TAX_UNIT
+     * 静默删除公共条件。
      */
     public List<ExportJobInput.Item> buildDraftItems(List<String> defCodes, JsonNode conditions) {
         List<String> selected = distinctCodes(defCodes);
@@ -66,27 +67,60 @@ public class ExportFilterConditionValidator {
         if (CollectionUtils.isEmpty(selected)) {
             return List.of();
         }
+        return buildDraftItems(snapshot, selected, conditions, false);
+    }
+
+    /**
+     * 后台批后续跑路径的草案重建：单个配置层级无法读取（异常或空值）记录 WARN 并跳过该配置，
+     * 不影响其他正常配置，不按非 TAX_UNIT 继续。
+     */
+    public List<ExportJobInput.Item> buildDraftItemsForBatch(List<String> defCodes, JsonNode conditions) {
+        List<String> selected = distinctCodes(defCodes);
+        if (CollectionUtils.isEmpty(selected)) {
+            return List.of();
+        }
+        return buildDraftItemsForBatch(snapshotOrNull(), selected, conditions);
+    }
+
+    public List<ExportJobInput.Item> buildDraftItemsForBatch(DefinitionSlotCatalog.Snapshot snapshot,
+                                                             List<String> defCodes, JsonNode conditions) {
+        List<String> selected = distinctCodes(defCodes);
+        if (CollectionUtils.isEmpty(selected)) {
+            return List.of();
+        }
+        return buildDraftItems(snapshot, selected, conditions, true);
+    }
+
+    private List<ExportJobInput.Item> buildDraftItems(DefinitionSlotCatalog.Snapshot snapshot,
+                                                      List<String> selected, JsonNode conditions,
+                                                      boolean isolateLevelFailures) {
         Map<String, Map<String, Object>> values = new LinkedHashMap<>();
         for (String defCode : selected) {
             values.put(defCode, new LinkedHashMap<>());
         }
         JsonNode fields = conditions == null || !conditions.isObject() ? null : conditions.get("fields");
         Map<String, Map<String, ExportFilterDefinition>> schemas = schemasFor(snapshot, selected);
-        Map<String, String> levels = levelsFor(snapshot, selected);
+        LevelLookup levelLookup = isolateLevelFailures
+                ? levelsForBatch(snapshot, selected)
+                : new LevelLookup(levelsFor(snapshot, selected), Set.of());
         if (fields instanceof ArrayNode array) {
             for (JsonNode entry : array) {
-                addDraftEntry(selected, schemas, values, entry, levels);
+                addDraftEntry(selected, schemas, values, entry, levelLookup.levels());
             }
         }
         List<ExportJobInput.Item> items = new ArrayList<>(CollectionUtils.size(selected));
         for (String defCode : selected) {
+            if (levelLookup.skippedDefCodes().contains(defCode)) {
+                continue;
+            }
             items.add(new ExportJobInput.Item(defCode, values.get(defCode)));
         }
         return List.copyOf(items);
     }
 
     /**
-     * 已有草案按固定 schema 去噪：只保留仍可用的字段值，丢弃不可用项，绝不抛出。
+     * 已有草案按固定 schema 去噪：只保留仍可用的字段值，丢弃不可用项；定义层级无法读取（异常或空值）时
+     * fail-closed 抛出，不把未知层级当作非 TAX_UNIT 静默删除公共条件。
      */
     public List<ExportJobInput.Item> sanitizeDraftItems(List<ExportJobInput.Item> items) {
         if (CollectionUtils.isEmpty(items)) {
@@ -191,19 +225,53 @@ public class ExportFilterConditionValidator {
             if (defCode == null || levels.containsKey(defCode)) {
                 continue;
             }
-            levels.put(defCode, safeLevelFor(snapshot, defCode));
+            levels.put(defCode, requiredLevelFor(snapshot, defCode));
         }
         return levels;
     }
 
-    private String safeLevelFor(DefinitionSlotCatalog.Snapshot snapshot, String defCode) {
+    private String requiredLevelFor(DefinitionSlotCatalog.Snapshot snapshot, String defCode) {
+        String level;
         try {
-            return levelFor(snapshot, defCode);
+            level = levelFor(snapshot, defCode);
         } catch (RuntimeException ex) {
-            log.warn("could not read export filter definition level; treating as unknown defCode={}",
+            log.warn("could not read export filter definition level; failing export filter draft defCode={}",
                     defCode, ex);
-            return null;
+            throw new IllegalStateException("Could not determine export filter definition level for " + defCode, ex);
         }
+        if (StringUtils.isBlank(level)) {
+            log.warn("could not read export filter definition level; failing export filter draft defCode={}", defCode);
+            throw new IllegalStateException("Could not determine export filter definition level for " + defCode);
+        }
+        return level;
+    }
+
+    private LevelLookup levelsForBatch(DefinitionSlotCatalog.Snapshot snapshot, List<String> defCodes) {
+        Map<String, String> levels = new LinkedHashMap<>();
+        Set<String> skippedDefCodes = new HashSet<>();
+        for (String defCode : defCodes) {
+            if (defCode == null || levels.containsKey(defCode) || skippedDefCodes.contains(defCode)) {
+                continue;
+            }
+            try {
+                String level = levelFor(snapshot, defCode);
+                if (StringUtils.isBlank(level)) {
+                    log.warn("could not read export filter definition level in background batch; skipping defCode={}",
+                            defCode);
+                    skippedDefCodes.add(defCode);
+                    continue;
+                }
+                levels.put(defCode, level);
+            } catch (RuntimeException ex) {
+                log.warn("could not read export filter definition level in background batch; skipping defCode={}",
+                        defCode, ex);
+                skippedDefCodes.add(defCode);
+            }
+        }
+        return new LevelLookup(levels, skippedDefCodes);
+    }
+
+    private record LevelLookup(Map<String, String> levels, Set<String> skippedDefCodes) {
     }
 
     private String levelFor(DefinitionSlotCatalog.Snapshot snapshot, String defCode) {

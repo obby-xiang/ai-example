@@ -69,6 +69,9 @@ class CreateTaskExportFilterDraftTest {
                 new ExportFilterConditionValidator(this.schemaService, this.optionService));
         when(this.optionService.options(anyString())).thenReturn(List.of(
                 Map.of("value", "INVOICE"), Map.of("value", "VAT"), Map.of("value", "APAC")));
+        when(this.schemaService.levelFor("FILTERS")).thenReturn("GLOBAL");
+        when(this.schemaService.levelFor("HTAX_A")).thenReturn("TAX_UNIT");
+        when(this.schemaService.levelFor("HTAX_B")).thenReturn("TAX_UNIT");
         this.context.registerBean(RunContextRefresher.class);
         this.context.refresh();
         this.refresher = this.context.getBean(RunContextRefresher.class);
