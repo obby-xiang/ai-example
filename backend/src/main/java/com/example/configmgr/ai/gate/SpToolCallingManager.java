@@ -3595,7 +3595,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
         }
         if (StringUtils.isBlank(filters)) {
-            filters = "暂未确定";
+            filters = "筛选条件以本次启动确认卡为准";
         }
         StringBuilder text = new StringBuilder();
         if (confirmed) {
@@ -3605,7 +3605,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (StringUtils.isNotBlank(codes)) {
             text.append("；配置项：").append(codes);
         }
-        text.append("；筛选：").append(filters).append("；进度由页面展示。本轮收尾，不自动查询进度或下载。");
+        text.append("；筛选：").append(filters).append("；配置项取最终任务条目，筛选取最终确认条目的结构化汇总；进度由页面展示。本轮收尾，不自动查询进度或下载，不就预检和启动确认已处理的筛选条件追问或再次请求确认，也不追问或建议补回未采用值。");
         return text.toString();
     }
 

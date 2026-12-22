@@ -1013,6 +1013,67 @@
           "reason": "按最终暂存区逐文件逐 hunk 核对 2 个文件（1 个纳管生产文件、1 个测试按 v4 排除），git diff --cached --check RC=0；COMMIT-GREEN-TARGETED.log 17 tests/0F/0E BUILD SUCCESS，COMMIT-RELATED-BATCH.log 234 tests/14F/2E 且失败/错误逐项为既有基线（CreateTaskReferenceResolverTest createTaskRequiresDefCodesArrayInToolContract 1E、ToolPreflightServiceTest 5F/1E、CreateEntryHitlProtectionTest 9F），COMMIT-COMPILE.log:26,39 实际 clean compile 409 源文件 BUILD SUCCESS，COMMIT-CHECKSTYLE.log:11,13 0 violations，COMMIT-PMD.log:22 BUILD SUCCESS；IDEA Reformat 仅生产文件无差异；全量测试、服务、真实模型/浏览器/Redis/数据库/E2E 与 IDEA Inspect Code 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:dc244c3a4277487de801781653781cd554cb2817efb67fc42e9e2784bbf2d219",
+      "status": "reviewed",
+      "reason": "提交前在 prompt-stability-fix worktree 将上游 main 由 fa470632 安全同步到 525dc687（stash→fast-forward→stash pop，无冲突，保留 51ce0828 canonical、fa470632 首帧与 525dc687 启动回执汇总修复）后，对最终暂存区逐文件逐 hunk 审查 7 个批准文件：3 个纳管生产文件（AiTools.java:497-498、KbPromptSection.java:15、SpToolCallingManager.java:3598,3608 仅按 FINAL-COPY §3 替换文案）及 4 个测试文件（按 v4 排除：PromptOnlyAlignmentContractTest、KbPromptAlignmentContractTest、SpToolCallingManagerLaunchFactsTest、ToolDefinitionConvergenceTest 单点 schema 哈希）；另仅追加本 ledger 记录。功能逻辑变化清单 IMPLEMENTATION.md §3 与最终 diff 一致，无其他 workstream 文件。IDEA Reformat Code 仅对 3 个生产文件执行返回 ok，三文件 SHA-256 前后不变（AiTools 5ccc8886…、KbPromptSection 39ac9149…、SpToolCallingManager 36da5cc0…），diff 无净变化。复跑证据：COMMIT-GREEN-CONTRACTS.log:259,261,298,301,303,305,307,325,329,336,341 为 53 tests/0F/0E BUILD SUCCESS rc=0（原定稿 46 项范围 + 525dc687 为 ToolPreflightServiceAppliedSummaryTest 新增 7 项，全部通过）；COMMIT-COMPILE.log:26,39 clean compile 409 源文件 BUILD SUCCESS；COMMIT-CHECKSTYLE.log:11,13 0 violations；COMMIT-PMD.log:12,22 BUILD SUCCESS；schema-structure-evidence.txt 复核 RAW_DIFF_COUNT=1 仅 $.properties.defCodes.description，NORMALIZED_EQUAL=true，归一化 SHA 双侧 88e0bed4…。全量测试、真实模型/浏览器/E2E、服务/Redis/数据库与 IDEA Inspect Code 为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T17:04:30+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "按 FINAL-COPY §3/§6.1 定稿更新模型可见文案：create_task.defCodes 描述的创建/续接操作前不查 KB、不调用 get_config_def，明确名称/简称/别名或层级最多一次 list_config_defs 与完全未指定配置且未指定层级的空数组边界；KbPromptSection 启用态 RULES 首段补充操作请求与配置/任务参数总括排除；SpToolCallingManager.launchStartedText 空摘要回退与成功尾句明确最终任务条目/最终确认条目事实源及不追问未采用值。同步四个直接契约测试并按真实注册输出单点更新 create_task inputSchema SHA。",
+          "reason": "用户明确批准并由 FINAL-COPY、K31-REVIEW §7 及 K31-FINAL-REVIEW APPROVED 的提示词压缩稳定性最小修复定稿；DeepSeek 施工者只按定稿原样替换文案，不创作/润色。",
+          "impact": "仅模型可见文案及对应契约测试/单点 inputSchema 哈希变化；工具方法签名、参数类型/required、record 组件、schema 结构、工具注册/披露、启动摘要提取与分支逻辑、API/SSE/Redis/数据库/前端/其他 workstream 均不变，未新增具体业务编码示例。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存 AiTools.java:497-498：仅替换 create_task.defCodes @ToolParam.description 第 1/2 段为 FINAL-COPY §3.1 定稿文本，第 3/4 段与末行续接符未变；方法签名/参数/record/工具描述与 Java 逻辑未改；IDEA Reformat 仅生产文件执行返回 ok，SHA-256 前后均为 5ccc8886…。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbPromptSection.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存 KbPromptSection.java:15：仅将启用态 RULES 第一段替换为 FINAL-COPY §3.2 定稿文本，后三段与 UNAVAILABLE_RULES/render() 分支未改；IDEA Reformat 返回 ok，SHA-256 前后均为 39ac9149…。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存 SpToolCallingManager.java:3598,3608：仅替换 launchStartedText 空摘要回退字符串与成功尾句为 FINAL-COPY §3.3 定稿文本；回执提取逻辑、拒绝/超时/未知/空 items 分支与其他生产逻辑未改；IDEA Reformat 返回 ok，SHA-256 前后均为 36da5cc0…。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对生产 diff：仅替换既有字符串字面量，未新增依赖、import、工具方法、集合/字符串处理实现或 ObjectMapper 使用；4 个测试文件仅同步全文镜像、语义断言、空摘要桩、尾句断言与单点 schema 哈希。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 个生产文件：方法签名/record 组件/参数 required/Javadoc 与文本块缩进和续接符保持，无新增 Java 方法或超限方法；IDEA Reformat Code 仅对 3 个生产文件执行返回 ok 且三文件 SHA-256 前后一致；Checkstyle 0 violations、PMD BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "核对最终暂存 diff：未新增或修改 catch、日志、异常类型、业务码或敏感输出；SpToolCallingManager.launchStartedText 既有 WARN+Throwable 路径和回退逻辑保持不变，测试超时/未知负例与 manifest 负例 WARN 均为既有测试构造。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "仅调整模型可见规则/回执文案（AiTools defCodes 描述、KbPromptSection.RULES、launchStartedText）；未修改前端、卡片、i18n、按钮或确认交互状态机，文案按 FINAL-COPY 通用业务语义而非具体示例/测试话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "核对最终暂存 diff：未修改 API/SSE 帧、Redis 键/脚本/TTL、锁、幂等、状态机、并发、续跑或数据库访问；上游 525dc687 的启动摘要结构化汇总与既有 canonical/首帧修复均保留，本批仅 4 个生产 hunk 文案替换。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未涉及 UTF-8 解码、SSE 分帧、代理对/字素簇截断、分页或二次转码；段落边界通过 PromptOnlyAlignmentContractTest 与 KbPromptAlignmentContractTest 全文 equals 契约锁定，schema 归一化证据确认结构不变，git diff --cached --check RC=0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 7 文件（3 生产 + 4 测试按 v4 排除，另本 ledger）逐文件逐 hunk 审查；COMMIT-GREEN-CONTRACTS.log 53 tests/0F/0E BUILD SUCCESS，COMMIT-COMPILE.log 409 源文件 BUILD SUCCESS，COMMIT-CHECKSTYLE.log 0 violations，COMMIT-PMD.log BUILD SUCCESS；schema-structure-evidence.txt 复核 NORMALIZED_EQUAL=true 且原始差异仅 defCodes.description；全量测试、服务、真实模型/浏览器/Redis/数据库/E2E 与 IDEA Inspect Code 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

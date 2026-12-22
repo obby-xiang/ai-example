@@ -41,7 +41,7 @@ class ToolDefinitionConvergenceTest {
 
     private static final String EXPECTED_BASELINE = """
             check_job_status|desc=e205dfe08fa95c6910c31abd80448791fd292d6a289d7d2a6d10e7feb39e8373|schema=10e43a4ceac450daad0cd36316bad276785844b8d4088a1fd16f26cfaa9028b8|scope=[page:tasks, task:*]|risk=READ|channel=BACKEND|category=R
-            create_task|desc=c3994043c88b3c10c71f8c3c5cc719b05fc3e1e4b5cb4d90372e7a0d68a7431f|schema=71b335ca4c4a1ba81d69d2eac8f462cf35de3b31dadc6e6883ac2992df5b7a5c|scope=[*]|risk=DANGER|channel=BACKEND|category=W
+            create_task|desc=c3994043c88b3c10c71f8c3c5cc719b05fc3e1e4b5cb4d90372e7a0d68a7431f|schema=39ff05ce326ec513379c3c64ea1bb90a6d41852ba884d15e5421688289fbe63c|scope=[*]|risk=DANGER|channel=BACKEND|category=W
             download_export_files|desc=709bbcb9a2dff154783e5854c9124ab609b0cdf2663d00185b58adf197286169|schema=f2fe1b15731d20f9aafdadc38494ec407c5083f35dbc87d16d72788d6174b3bc|scope=[task:EXPORT/EXPORT]|risk=READ|channel=FRONTEND|category=F
             generative_form|desc=05581b857098548e556e75a60de384cc8ef664af5665e4330ab5df814a0d2a73|schema=9a258b5afe01e472ca1b239d08c11db1ac3c3499ed4ee2b546615d564605a385|scope=[*]|risk=READ|channel=FRONTEND|category=H
             get_config_def|desc=41577888584210c50c84641f21b30135b501b524e18025ad4b33510a2fbbc69c|schema=533b2ca143c6aa16411762199519e01790766597b16a6dcab17f9a9bce57e3dd|scope=[*]|risk=READ|channel=BACKEND|category=R

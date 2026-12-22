@@ -47,8 +47,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 宿主 start_export 成功结果必须携带确认事实、作业号、配置编码与已应用的字段/算子/值；
- * 空筛遵循 §3.10 四态输出“暂未确定”；拒绝的宿主卡不得出现“经用户确认后/已启动”。
+ * 宿主 start_export 成功结果必须携带确认事实、作业号、最终任务条目与最终确认条目的结构化筛选汇总；
+ * 空摘要回退指向本次启动确认卡；拒绝的宿主卡不得出现“经用户确认后/已启动”。
  */
 class SpToolCallingManagerLaunchFactsTest {
 
@@ -135,15 +135,15 @@ class SpToolCallingManagerLaunchFactsTest {
     }
 
     @Test
-    void hostApprovedLaunchResultStatesNotDeterminedForEmptyConditions() {
+    void hostApprovedLaunchResultUsesConfirmationCardForBlankConditions() {
         stubConfirmedDraft(new ExportJobInput.Item("MERP_HTAX_SS_140", Map.of()));
-        when(this.preflight.exportAppliedConditionSummary(any())).thenReturn("暂未确定");
+        when(this.preflight.exportAppliedConditionSummary(any())).thenReturn("");
         PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
 
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
-        assertThat(text).contains("暂未确定");
-        assertThat(text).doesNotContain("不筛选（全部数据）", "已设置筛选条件");
+        assertThat(text).contains("；筛选：筛选条件以本次启动确认卡为准；配置项取最终任务条目，筛选取最终确认条目的结构化汇总；进度由页面展示。本轮收尾，不自动查询进度或下载，不就预检和启动确认已处理的筛选条件追问或再次请求确认，也不追问或建议补回未采用值。");
+        assertThat(text).doesNotContain("暂未确定", "不筛选（全部数据）", "已设置筛选条件");
     }
 
     @Test
