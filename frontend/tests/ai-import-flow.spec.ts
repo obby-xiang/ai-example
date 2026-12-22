@@ -480,7 +480,7 @@ async function runFullImportFlow(knownDefaults: boolean): Promise<{
     seq: nextSeq()
   } as never)
   await waitUntil(() => wrapper.find('[data-testid="import-prepare-card"]').exists())
-  expect(wrapper.get('[data-testid="card-title-precheck-1"]').text()).toBe('准备配置并开始预检')
+  expect(wrapper.get('[data-testid="card-title-precheck-1"]').text()).toBe('上传配置并开始预检')
   // 专用卡面替代通用卡：start_precheck 自身不渲染 hitl-gate/gate-rows/gate-actions，
   // 且此刻全屏不存在第二张通用确认卡（create_task 已结算为只读）
   expect(wrapper.find('[data-testid="card-title-precheck-1"]').element.closest('article')
@@ -488,20 +488,26 @@ async function runFullImportFlow(knownDefaults: boolean): Promise<{
   expect(wrapper.findAll('[data-testid="hitl-gate"]')).toHaveLength(0)
   expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(1)
   expect(wrapper.find('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
-  // 上传全部所选配置文件（EXCEL：单配置 single / 多配置 multiple）
+  // 选择文件只暂存本地：不触发上传/对账（EXCEL：单配置 single / 多配置 multiple）
   const input = wrapper.get('[data-testid="import-prepare-file"]')
   const picked = defaults.map((code) => new File(['x'], `${code}.xlsx`))
   expect((input.element as HTMLInputElement).multiple).toBe(defaults.length > 1)
+  const filesCallsBeforePick = tasks.getFiles.mock.calls.length
   Object.defineProperty(input.element, 'files', {value: picked, configurable: true})
   await input.trigger('change')
-  await waitUntil(() => flow.uploaded.length === defaults.length)
-  await waitUntil(() => wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled') === undefined)
-  expect(tasks.uploadFile).toHaveBeenCalledTimes(defaults.length)
-  expect(tasks.getFiles.mock.calls.length).toBeGreaterThanOrEqual(2)
+  await flushPromises()
+  expect(tasks.uploadFile).not.toHaveBeenCalled()
+  expect(tasks.getFiles.mock.calls.length).toBe(filesCallsBeforePick)
+  expect(wrapper.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(defaults.length)
+  expect(wrapper.get('[data-testid="import-prepare-count"]').text()).toBe(`${defaults.length}/${defaults.length}`)
+  expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeUndefined()
 
-  // ⑤ 提交同一 toolCallId 走既有 decide/ai.confirm（不产生第二张通用确认卡/第二次确认）
+  // ⑤ 提交才逐文件上传并 getFiles 对账，全部满足后同一 toolCallId 走既有 decide/ai.confirm
   await wrapper.get('[data-testid="import-prepare-submit"]').trigger('click')
   await waitUntil(() => api.confirm.mock.calls.length === 2)
+  await waitUntil(() => flow.uploaded.length === defaults.length)
+  expect(tasks.uploadFile).toHaveBeenCalledTimes(defaults.length)
+  expect(tasks.getFiles.mock.calls.length).toBeGreaterThanOrEqual(2)
   expect(api.confirm.mock.calls[1]?.[0]).toMatchObject({toolCallId: 'precheck-1', approved: true})
   expect(api.confirm.mock.calls[1]?.[0]?.input).toBeUndefined()
 
@@ -538,7 +544,7 @@ async function runFullImportFlow(knownDefaults: boolean): Promise<{
 
 describe('AI 导入配置完整链路（创建→导航→选择→准备卡→提交→PENDING+jobId）', () => {
   it('已知配置：默认只选已知配置；全链收尾于 PENDING+jobId，无轮询/无第二张确认卡/无后续自动推进', async () => {
-    const {wrapper, wizardWrapper, store} = await runFullImportFlow(true)
+    const {wrapper, wizardWrapper, store, defaults} = await runFullImportFlow(true)
     const workspace = useWorkspaceStore()
 
     // 终态与步骤：PRECHECK（不自动推进到 REVIEW/PUBLISH）
@@ -561,13 +567,22 @@ describe('AI 导入配置完整链路（创建→导航→选择→准备卡→�
     expect(parts.some((part) => part.kind === 'tool' && part.name === 'check_job_status')).toBe(false)
     expect(parts.some((part) => part.kind === 'tool' && part.name === 'get_workspace_state')).toBe(false)
 
-    // 无第二张通用确认卡：两次确认只有 create_task 与 start_precheck 各一次；收尾后无残留待决卡
+    // 无第二张通用确认卡：两次确认只有 create_task 与 start_precheck 各一次；收尾后原卡只读保留
     expect(api.confirm).toHaveBeenCalledTimes(2)
     const precheck = findToolPartOf(store, 'precheck-1')
     expect(precheck).toMatchObject({status: 'succeeded', target: {taskId: '7', jobId: '88', status: 'PENDING'}})
-    expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(1)
     expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    const readonlyCard = wrapper.get('[data-testid="import-prepare-readonly"]')
+    expect(readonlyCard.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(defaults.length)
+    expect(readonlyCard.text()).toContain('已上传')
+    expect(readonlyCard.text()).toContain(`${defaults[0]}.xlsx`)
     expect(wrapper.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="import-prepare-cancel"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="import-prepare-choose"]').attributes('disabled')).toBeDefined()
+    expect((wrapper.get('[data-testid="import-prepare-file"]').element as HTMLInputElement).disabled).toBe(true)
+    expect((wrapper.get('[data-testid="import-prepare-mode-EXCEL"]').element as HTMLInputElement).disabled).toBe(true)
+    expect(readonlyCard.findAll('[data-testid="import-prepare-remove"]').every((button) => button.attributes('disabled') !== undefined)).toBe(true)
     // 选择卡只提交一次、导航工具回灌一次
     expect(api.frontendToolResult).toHaveBeenCalledTimes(2)
     expect(wrapper.find('[data-testid="gf-form-selection"]').exists()).toBe(false)
@@ -589,7 +604,11 @@ describe('AI 导入配置完整链路（创建→导航→选择→准备卡→�
     expect(tasks.getJob).toHaveBeenCalledTimes(1)
     expect(watchState.watchJob).toHaveBeenCalledTimes(1)
     expect(findToolPartOf(store, 'precheck-1')).toMatchObject({status: 'succeeded'})
-    expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(1)
+    const readonlyCard = wrapper.get('[data-testid="import-prepare-readonly"]')
+    expect(readonlyCard.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(defaults.length)
+    expect(readonlyCard.text()).toContain('已上传')
+    expect(wrapper.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
     expect(api.frontendToolResult).toHaveBeenCalledTimes(2)
   })
@@ -725,7 +744,7 @@ describe('start_precheck suspended 首帧闪卡修复与普通确认卡负向回
     expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
     const title = wrapper.get('[data-testid="card-title-precheck-suspended"]')
-    expect(title.text()).toBe('准备配置并开始预检')
+    expect(title.text()).toBe('上传配置并开始预检')
     const cardText = title.element.closest('article')?.textContent ?? ''
     expect(cardText).not.toContain('拒绝')
     expect(cardText).not.toContain('批准')
@@ -746,7 +765,7 @@ describe('start_precheck suspended 首帧闪卡修复与普通确认卡负向回
     expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="card-title-precheck-suspended"]').text()).toBe('准备配置并开始预检')
+    expect(wrapper.get('[data-testid="card-title-precheck-suspended"]').text()).toBe('上传配置并开始预检')
     const after = store.messages
       .flatMap((item) => item.parts)
       .filter((part): part is ToolPart => part.kind === 'tool' && part.toolCallId === 'precheck-suspended')

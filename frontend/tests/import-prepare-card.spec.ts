@@ -1,17 +1,19 @@
 /**
- * `ImportPrepareCard.vue`：宿主待决 `start_precheck` 的专用卡面（PLAN §4.4 / §三.2）。
+ * `ImportPrepareCard.vue`：宿主待决 `start_precheck` 的专用上传准备卡。
  *
- * 锁住：模板单配置 xlsx / 多配置 zip；单配置也可选 EXCEL/ZIP；EXCEL 多配置 multiple、单配置 single；ZIP 始终 single；
- * 两段上传后每批 getFiles 对账；缺失/失败/未知真实展示；上传中禁止重复与提交；
- * operation 代次在切任务/卸载/换模式后作废迟到回包；提交走宿主同一个 toolCallId。
+ * 锁住：选择只暂存本地、提交才按选择顺序上传并 getFiles 对账、全部满足才走唯一 submitHandler；
+ * 文件卡三态（待上传/上传中…/已上传）、后选在前、上限禁用与截断提示、模式切换保留本地文件并重算；
+ * 全局 6 类错误单区 + 文件级 7 类错误卡内展示；失败/未知/未匹配/对账失败均不得提交；
+ * operation 代次在切任务/卸载/取消后作废迟到回包；提交后原卡只读并保留文件与下载入口。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, type DOMWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
 import ImportPrepareCard from '@/components/AiPanel/ImportPrepareCard.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { UPLOAD_MAX_BYTES } from '@/constants/upload'
+import zhCN from '@/locales/zh-CN.json'
+import enUS from '@/locales/en-US.json'
 import type { Task, TaskFile } from '@/types/task'
 
 const api = vi.hoisted(() => ({
@@ -19,17 +21,20 @@ const api = vi.hoisted(() => ({
   getFiles: vi.fn(),
   uploadFile: vi.fn(),
   downloadTemplates: vi.fn(),
+  downloadUploadFile: vi.fn(),
   listDefinitions: vi.fn()
 }))
 const downloadBlob = vi.hoisted(() => vi.fn())
+const message = vi.hoisted(() => ({ warning: vi.fn() }))
 
 vi.mock('@/api/tasks', () => ({ tasksApi: api }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: api }))
 vi.mock('@/utils/excel', () => ({
   downloadBlob,
-  xlsxFileName: (defCode: string) => `${defCode}.xlsx`
+  xlsxFileName: (defCode: string, defName?: string | null) => defName ? `${defCode}_${defName}.xlsx` : `${defCode}.xlsx`
 }))
 vi.mock('@/utils/log-caught-error', () => ({ logCaughtError: vi.fn() }))
+vi.mock('element-plus', () => ({ ElMessage: message }))
 
 function taskOf(defCodes: string[]): Task {
   return {
@@ -68,13 +73,16 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+let toolCallSeq = 0
+
 function mountCard(props: Record<string, unknown> = {}) {
+  const toolCallId = typeof props.toolCallId === 'string' ? props.toolCallId : `call-precheck-${++toolCallSeq}`
   return mount(ImportPrepareCard, {
     props: {
       taskId: '7',
-      toolCallId: 'call-precheck',
       submitHandler: vi.fn(async () => undefined),
-      ...props
+      ...props,
+      toolCallId
     }
   })
 }
@@ -86,420 +94,898 @@ async function pickFiles(wrapper: ReturnType<typeof mountCard>, files: File[]): 
   await flushPromises()
 }
 
+async function pickMode(wrapper: ReturnType<typeof mountCard>, mode: 'EXCEL' | 'ZIP'): Promise<void> {
+  await wrapper.get(`[data-testid="import-prepare-mode-${mode}"]`).trigger('change')
+  await flushPromises()
+}
+
+async function clickSubmit(wrapper: ReturnType<typeof mountCard>): Promise<void> {
+  await wrapper.get('[data-testid="import-prepare-submit"]').trigger('click')
+  await flushPromises()
+}
+
+function fileCards(wrapper: ReturnType<typeof mountCard>) {
+  return wrapper.findAll('[data-testid="import-prepare-file-card"]')
+}
+
+function cardNames(wrapper: ReturnType<typeof mountCard>): string[] {
+  return fileCards(wrapper).map((card) => {
+    const link = card.find('[data-testid="import-prepare-download"]')
+    return link.exists() ? link.text().trim() : card.get('[data-testid="import-prepare-file-name"]').text().trim()
+  })
+}
+
+function fileCard(wrapper: ReturnType<typeof mountCard>, name: string) {
+  const found = fileCards(wrapper).find((card) => {
+    const link = card.find('[data-testid="import-prepare-download"]')
+    const text = link.exists() ? link.text().trim() : card.get('[data-testid="import-prepare-file-name"]').text().trim()
+    return text === name
+  })
+  if (!found) {
+    throw new Error(`file card not found: ${name}; have ${cardNames(wrapper).join(', ')}`)
+  }
+  return found
+}
+
+function statusOf(card: DOMWrapper<Element>): string {
+  return card.get('[data-testid="import-prepare-file-status"]').text().trim()
+}
+
+function fileErrorOf(card: DOMWrapper<Element>): string {
+  const error = card.find('[data-testid="import-prepare-file-error"]')
+  return error.exists() ? error.text().trim() : ''
+}
+
+function globalError(wrapper: ReturnType<typeof mountCard>): string {
+  const error = wrapper.find('[data-testid="import-prepare-error"]')
+  return error.exists() ? error.text().trim() : ''
+}
+
+function successResult(file: File, defCode?: string) {
+  const code = defCode ?? file.name.replace(/\.(xlsx|zip)$/i, '')
+  return {
+    matchedFiles: code === '' ? [] : [{ defCode: code, fileName: file.name }],
+    unmatchedFiles: [] as string[],
+    count: code === '' ? 0 : 1
+  }
+}
+
+function cardTestId(wrapper: ReturnType<typeof mountCard>, testId: string) {
+  return wrapper.get(`[data-testid="${testId}"]`)
+}
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
   useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '7' })
   api.listDefinitions.mockResolvedValue([])
   api.downloadTemplates.mockResolvedValue(new Blob(['tpl']))
+  api.downloadUploadFile.mockResolvedValue(new Blob(['upload']))
   api.getTask.mockResolvedValue(taskOf(['COUNTRY']))
   api.getFiles.mockResolvedValue([])
   api.uploadFile.mockResolvedValue({ matchedFiles: [], unmatchedFiles: [], count: 0 })
 })
 
-describe('ImportPrepareCard：配置、模板与文件约束', () => {
-  it('单配置：可选择 EXCEL/ZIP；默认 single .xlsx，切 ZIP 后 single .zip；缺 UPLOAD 时禁止提交', async () => {
+describe('ImportPrepareCard：卡面结构、模板与本地暂存', () => {
+  it('单配置空态：模板链接、文件类型 radio、隐藏 file input、计数、空列表与禁用提交', async () => {
     const wrapper = mountCard()
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="import-prepare-defs"]').text()).toContain('COUNTRY')
-    expect(wrapper.find('[data-testid="import-prepare-modes"]').exists()).toBe(true)
-    const input = wrapper.get('[data-testid="import-prepare-file"]').element as HTMLInputElement
+    expect(wrapper.find('[data-testid="import-prepare-card"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('模板')
+    expect(wrapper.text()).toContain('文件类型')
+    const template = cardTestId(wrapper, 'import-prepare-template')
+    expect(template.text()).toContain('下载')
+    expect(template.classes().join(' ')).toContain('no-underline')
+    expect((cardTestId(wrapper, 'import-prepare-mode-EXCEL').element as HTMLInputElement).checked).toBe(true)
+    expect((cardTestId(wrapper, 'import-prepare-mode-ZIP').element as HTMLInputElement).checked).toBe(false)
+    expect(cardTestId(wrapper, 'import-prepare-choose').text()).toContain('选择本地文件')
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('0/1')
+    expect(cardTestId(wrapper, 'import-prepare-empty').text()).toContain('尚未选择文件')
+    const input = cardTestId(wrapper, 'import-prepare-file').element as HTMLInputElement
     expect(input.accept).toBe('.xlsx')
     expect(input.multiple).toBe(false)
-    expect(wrapper.get('[data-testid="import-prepare-missing"]').text()).toContain('COUNTRY')
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
-
-    await wrapper.get('[data-testid="import-prepare-mode-ZIP"]').trigger('click')
-    const zipInput = wrapper.get('[data-testid="import-prepare-file"]').element as HTMLInputElement
-    expect(zipInput.accept).toBe('.zip')
-    expect(zipInput.multiple).toBe(false)
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    expect(cardTestId(wrapper, 'import-prepare-choose').attributes('disabled')).toBeUndefined()
+    expect(api.uploadFile).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
-  it('多配置：默认 EXCEL multiple；切 ZIP 后 single 且只收 .zip；模板按配置数命名', async () => {
+  it('多配置：默认 EXCEL multiple、切 ZIP 为 single .zip；模板按配置数命名', async () => {
     api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
     const wrapper = mountCard()
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="import-prepare-modes"]').exists()).toBe(true)
-    const input = wrapper.get('[data-testid="import-prepare-file"]').element as HTMLInputElement
+    const input = cardTestId(wrapper, 'import-prepare-file').element as HTMLInputElement
     expect(input.accept).toBe('.xlsx')
     expect(input.multiple).toBe(true)
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('0/2')
 
-    await wrapper.get('[data-testid="import-prepare-template"]').trigger('click')
+    await cardTestId(wrapper, 'import-prepare-template').trigger('click')
     await flushPromises()
     expect(api.downloadTemplates).toHaveBeenCalledWith('7', ['CURRENCY', 'COUNTRY'])
     expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'templates-7.zip')
 
-    await wrapper.get('[data-testid="import-prepare-mode-ZIP"]').trigger('click')
-    const zipInput = wrapper.get('[data-testid="import-prepare-file"]').element as HTMLInputElement
+    await pickMode(wrapper, 'ZIP')
+    const zipInput = cardTestId(wrapper, 'import-prepare-file').element as HTMLInputElement
+    expect(zipInput.accept).toBe('.zip')
+    expect(zipInput.multiple).toBe(false)
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('0/1')
+    wrapper.unmount()
+  })
+
+  it('单配置模板下载：按配置编码保存 xlsx；下载中禁用并显示“正在下载…”，不产生卡内错误', async () => {
+    const pending = deferred<Blob>()
+    api.downloadTemplates.mockReturnValueOnce(pending.promise)
+    const wrapper = mountCard()
+    await flushPromises()
+
+    await cardTestId(wrapper, 'import-prepare-template').trigger('click')
+    await flushPromises()
+    expect(api.downloadTemplates).toHaveBeenCalledWith('7', ['COUNTRY'])
+    expect(cardTestId(wrapper, 'import-prepare-template').text()).toContain('正在下载…')
+    expect(cardTestId(wrapper, 'import-prepare-template').attributes('disabled')).toBeDefined()
+
+    pending.resolve(new Blob(['tpl']))
+    await flushPromises()
+    expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'COUNTRY.xlsx')
+    expect(cardTestId(wrapper, 'import-prepare-template').text()).toContain('下载')
+    wrapper.unmount()
+  })
+
+  it('模板下载失败：仅记录错误，不产生卡内全局错误', async () => {
+    const { logCaughtError } = await import('@/utils/log-caught-error')
+    api.downloadTemplates.mockRejectedValueOnce(new Error('模板下载失败'))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    await cardTestId(wrapper, 'import-prepare-template').trigger('click')
+    await flushPromises()
+
+    expect(logCaughtError).toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="import-prepare-error"]').exists()).toBe(false)
+    expect(cardTestId(wrapper, 'import-prepare-template').text()).toContain('下载')
+    wrapper.unmount()
+  })
+
+  it('选择文件只暂存本地：零上传/零额外对账，文件卡待上传且达到上限禁用选择与输入', async () => {
+    const wrapper = mountCard()
+    await flushPromises()
+    expect(api.getFiles).toHaveBeenCalledTimes(1)
+
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    await pickFiles(wrapper, [file])
+
+    expect(api.uploadFile).not.toHaveBeenCalled()
+    expect(api.getFiles).toHaveBeenCalledTimes(1)
+    expect(cardNames(wrapper)).toEqual(['COUNTRY.xlsx'])
+    const card = fileCard(wrapper, 'COUNTRY.xlsx')
+    expect(statusOf(card)).toBe('待上传')
+    expect(card.text()).toContain('1 B')
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('1/1')
+    expect(cardTestId(wrapper, 'import-prepare-choose').attributes('disabled')).toBeDefined()
+    expect((cardTestId(wrapper, 'import-prepare-file').element as HTMLInputElement).disabled).toBe(true)
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+    expect(globalError(wrapper)).toBe('')
+    wrapper.unmount()
+  })
+
+  it('文件卡后选在前', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    await pickFiles(wrapper, [new File(['1'], 'older-selection.xlsx')])
+    await pickFiles(wrapper, [new File(['2'], 'newer-selection.xlsx')])
+
+    expect(cardNames(wrapper)).toEqual(['newer-selection.xlsx', 'older-selection.xlsx'])
+    wrapper.unmount()
+  })
+
+  it('单次选择超过剩余上限：按顺序保留前 N 个，不形成卡内错误，仅本次弹一次数量提示', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    await pickFiles(wrapper, [
+      new File(['1'], 'first.xlsx'),
+      new File(['2'], 'second.xlsx'),
+      new File(['3'], 'third.xlsx')
+    ])
+
+    expect(cardNames(wrapper)).toEqual(['second.xlsx', 'first.xlsx'])
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('2/2')
+    expect(globalError(wrapper)).toBe('')
+    expect(message.warning).toHaveBeenCalledTimes(1)
+    expect(message.warning).toHaveBeenCalledWith(expect.objectContaining({
+      message: '文件数量超出上限。',
+      duration: 3000
+    }))
+    expect(cardTestId(wrapper, 'import-prepare-choose').attributes('disabled')).toBeDefined()
+    expect((cardTestId(wrapper, 'import-prepare-file').element as HTMLInputElement).disabled).toBe(true)
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+    expect(api.uploadFile).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('删除本地文件零请求；降到上限以下后选择与输入恢复', async () => {
+    const wrapper = mountCard()
+    await flushPromises()
+    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
+    expect(cardTestId(wrapper, 'import-prepare-choose').attributes('disabled')).toBeDefined()
+
+    await fileCard(wrapper, 'COUNTRY.xlsx').get('[data-testid="import-prepare-remove"]').trigger('click')
+    await flushPromises()
+
+    expect(fileCards(wrapper)).toHaveLength(0)
+    expect(cardTestId(wrapper, 'import-prepare-empty').text()).toContain('尚未选择文件')
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('0/1')
+    expect(cardTestId(wrapper, 'import-prepare-choose').attributes('disabled')).toBeUndefined()
+    expect((cardTestId(wrapper, 'import-prepare-file').element as HTMLInputElement).disabled).toBe(false)
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    expect(api.uploadFile).not.toHaveBeenCalled()
+    expect(api.getFiles).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('ZIP 模式选择：accept .zip / single，选择后仅暂存，提交才可用', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    const wrapper = mountCard()
+    await flushPromises()
+    await pickMode(wrapper, 'ZIP')
+
+    await pickFiles(wrapper, [new File(['z'], 'bundle.zip')])
+
+    expect(api.uploadFile).not.toHaveBeenCalled()
+    expect(cardNames(wrapper)).toEqual(['bundle.zip'])
+    expect(statusOf(fileCard(wrapper, 'bundle.zip'))).toBe('待上传')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+    const zipInput = cardTestId(wrapper, 'import-prepare-file').element as HTMLInputElement
     expect(zipInput.accept).toBe('.zip')
     expect(zipInput.multiple).toBe(false)
     wrapper.unmount()
   })
 
-  it('只读且配置不可知：显示“配置项以任务记录为准”，不显示“尚未选择配置项”，不加载当前任务', async () => {
-    const wrapper = mountCard({readonly: true})
-    await flushPromises()
-
-    expect(api.getTask).not.toHaveBeenCalled()
-    expect(api.getFiles).not.toHaveBeenCalled()
-    const text = wrapper.get('[data-testid="import-prepare-readonly"]').text()
-    expect(text).toContain('配置项以任务记录为准')
-    expect(text).not.toContain('尚未选择配置项')
-    wrapper.unmount()
-  })
-
-  it('单配置模板下载：按配置编码保存 xlsx', async () => {
-    const wrapper = mountCard()
-    await flushPromises()
-    await wrapper.get('[data-testid="import-prepare-template"]').trigger('click')
-    await flushPromises()
-    expect(api.downloadTemplates).toHaveBeenCalledWith('7', ['COUNTRY'])
-    expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'COUNTRY.xlsx')
-    wrapper.unmount()
-  })
-
-  it('切换 EXCEL/ZIP 模式清空本批未匹配文件与错误反馈', async () => {
+  it('模式切换保留本地文件：超限显示卡内数量错误并禁用选择/提交，不弹 toast；切回恢复', async () => {
     api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
     const wrapper = mountCard()
     await flushPromises()
-    api.uploadFile.mockResolvedValueOnce({
-      matchedFiles: [],
-      unmatchedFiles: ['ghost.xlsx'],
-      count: 0
-    })
-    await pickFiles(wrapper, [new File(['x'], 'ghost.xlsx')])
-    expect(wrapper.get('[data-testid="import-prepare-unmatched"]').text()).toContain('ghost.xlsx')
+    await pickFiles(wrapper, [new File(['1'], 'local-a.xlsx'), new File(['2'], 'local-b.xlsx')])
 
-    api.downloadTemplates.mockRejectedValueOnce(new Error('模板下载失败'))
-    await wrapper.get('[data-testid="import-prepare-template"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.get('[data-testid="import-prepare-error"]').text()).toContain('模板下载失败')
+    await pickMode(wrapper, 'ZIP')
 
-    await wrapper.get('[data-testid="import-prepare-mode-ZIP"]').trigger('click')
-    await flushPromises()
+    expect(cardNames(wrapper)).toEqual(['local-b.xlsx', 'local-a.xlsx'])
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('2/1')
+    expect(globalError(wrapper)).toBe('文件数量超出上限。')
+    expect(message.warning).not.toHaveBeenCalled()
+    expect(cardTestId(wrapper, 'import-prepare-choose').attributes('disabled')).toBeDefined()
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    expect(fileErrorOf(fileCard(wrapper, 'local-a.xlsx'))).toBe('文件与当前上传方式不匹配，请删除后重新选择。')
 
-    expect(wrapper.find('[data-testid="import-prepare-unmatched"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="import-prepare-error"]').exists()).toBe(false)
+    await pickMode(wrapper, 'EXCEL')
+
+    expect(globalError(wrapper)).toBe('')
+    expect(fileErrorOf(fileCard(wrapper, 'local-a.xlsx'))).toBe('')
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('2/2')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
   })
 
-  it('单配置 ZIP 模式：只上传单个压缩包并携带已选 defCodes', async () => {
-    const uploaded: TaskFile[] = []
-    api.uploadFile.mockImplementationOnce(async () => {
-      uploaded.push({id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: 'COUNTRY.xlsx'})
-      return {matchedFiles: [{defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx'}], count: 1}
-    })
-    api.getFiles.mockImplementation(async () => [...uploaded])
+  it('模式不匹配：文件卡与全局同时提示，禁用选择与提交；删除后恢复选择', async () => {
     const wrapper = mountCard()
     await flushPromises()
-    await wrapper.get('[data-testid="import-prepare-mode-ZIP"]').trigger('click')
+    await pickFiles(wrapper, [new File(['z'], 'wrong.zip')])
 
-    const zip = new File(['z'], 'bundle.zip')
-    await pickFiles(wrapper, [zip])
+    expect(fileErrorOf(fileCard(wrapper, 'wrong.zip'))).toBe('文件与当前上传方式不匹配，请删除后重新选择。')
+    expect(globalError(wrapper)).toBe('文件与当前上传方式不匹配，请删除后重新选择。')
+    expect(cardTestId(wrapper, 'import-prepare-choose').attributes('disabled')).toBeDefined()
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
 
-    expect(api.uploadFile).toHaveBeenCalledTimes(1)
-    expect(api.uploadFile).toHaveBeenCalledWith('7', zip, ['COUNTRY'], {useTestIdentity: true})
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeUndefined()
-    wrapper.unmount()
-  })
-
-  it('单配置 ZIP 模式多选：只上传首个压缩包，其余文件给出明确错误提示且不上传', async () => {
-    const wrapper = mountCard()
+    await fileCard(wrapper, 'wrong.zip').get('[data-testid="import-prepare-remove"]').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-testid="import-prepare-mode-ZIP"]').trigger('click')
-
-    await pickFiles(wrapper, [new File(['a'], 'first.zip'), new File(['b'], 'second.zip')])
-
-    expect(api.uploadFile).toHaveBeenCalledTimes(1)
-    expect((api.uploadFile.mock.calls[0]?.[1] as File).name).toBe('first.zip')
-    const errors = wrapper.findAll('[data-testid="import-prepare-file-error"]')
-    expect(errors.map((item) => item.text()).join('；')).toContain('second.zip')
+    expect(globalError(wrapper)).toBe('')
+    expect(cardTestId(wrapper, 'import-prepare-choose').attributes('disabled')).toBeUndefined()
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 
-  it('单配置多选：只上传首个文件，其余文件给出明确错误提示且不上传', async () => {
+  it('不可上传文件：类型不支持 / 超过 5MB / 空文件各自文件级错误，同类全局错误仅一条', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    const oversized = new File(['x'], 'oversized.xlsx')
+    Object.defineProperty(oversized, 'size', { value: 5 * 1024 * 1024 + 1, configurable: true })
     const wrapper = mountCard()
     await flushPromises()
 
-    await pickFiles(wrapper, [new File(['a'], 'COUNTRY.xlsx'), new File(['b'], 'EXTRA.xlsx')])
+    await pickFiles(wrapper, [new File(['c'], 'legacy.csv')])
+    expect(fileErrorOf(fileCard(wrapper, 'legacy.csv'))).toBe('文件类型不支持。')
+    expect(globalError(wrapper)).toBe('存在不能上传的文件，请处理后再提交。')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    await fileCard(wrapper, 'legacy.csv').get('[data-testid="import-prepare-remove"]').trigger('click')
+    await flushPromises()
 
-    expect(api.uploadFile).toHaveBeenCalledTimes(1)
-    expect((api.uploadFile.mock.calls[0]?.[1] as File).name).toBe('COUNTRY.xlsx')
-    const errors = wrapper.findAll('[data-testid="import-prepare-file-error"]')
-    expect(errors.length).toBeGreaterThan(0)
-    expect(errors.map((item) => item.text()).join('；')).toContain('EXTRA.xlsx')
+    await pickFiles(wrapper, [oversized])
+    expect(fileErrorOf(fileCard(wrapper, 'oversized.xlsx'))).toBe('文件大小超过 5MB。')
+    expect(globalError(wrapper)).toBe('存在不能上传的文件，请处理后再提交。')
+    await fileCard(wrapper, 'oversized.xlsx').get('[data-testid="import-prepare-remove"]').trigger('click')
+    await flushPromises()
+
+    const empty = new File([], 'empty-file.xlsx')
+    Object.defineProperty(empty, 'size', { value: 0, configurable: true })
+    await pickFiles(wrapper, [empty])
+    expect(fileErrorOf(fileCard(wrapper, 'empty-file.xlsx'))).toBe('空文件，请重新选择。')
+    expect(globalError(wrapper)).toBe('存在不能上传的文件，请处理后再提交。')
+    expect(wrapper.findAll('[data-testid="import-prepare-error"]')).toHaveLength(1)
     wrapper.unmount()
   })
 
-  it('ZIP 模式多选：只上传首个压缩包，其余文件给出明确错误提示且不上传', async () => {
+  it('多文件同时非法：全局仅一个错误区，每个文件卡各自展示文件级错误', async () => {
     api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
     const wrapper = mountCard()
     await flushPromises()
-    await wrapper.get('[data-testid="import-prepare-mode-ZIP"]').trigger('click')
 
-    await pickFiles(wrapper, [new File(['a'], 'first.zip'), new File(['b'], 'second.zip')])
+    await pickFiles(wrapper, [new File(['a'], 'bad-a.csv'), new File(['b'], 'bad-b.csv')])
 
-    expect(api.uploadFile).toHaveBeenCalledTimes(1)
-    expect((api.uploadFile.mock.calls[0]?.[1] as File).name).toBe('first.zip')
-    const errors = wrapper.findAll('[data-testid="import-prepare-file-error"]')
-    expect(errors.map((item) => item.text()).join('；')).toContain('second.zip')
+    expect(wrapper.findAll('[data-testid="import-prepare-error"]')).toHaveLength(1)
+    expect(globalError(wrapper)).toBe('存在不能上传的文件，请处理后再提交。')
+    expect(fileErrorOf(fileCard(wrapper, 'bad-a.csv'))).toBe('文件类型不支持。')
+    expect(fileErrorOf(fileCard(wrapper, 'bad-b.csv'))).toBe('文件类型不支持。')
+    expect(cardTestId(wrapper, 'import-prepare-choose').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 
-  it('类型不符（EXCEL 模式选 zip / 选 txt）⇒ 不发上传，显示原因', async () => {
+  it('文件名超过 255 字符 / 重复同名同大小：文件级要求错误，未超限长文件名可提交', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
     const wrapper = mountCard()
     await flushPromises()
 
-    await pickFiles(wrapper, [new File(['z'], 'bundle.zip')])
-    expect(api.uploadFile).not.toHaveBeenCalled()
-    expect(wrapper.find('[data-testid="import-prepare-file-error"]').exists()).toBe(true)
+    const tooLong = new File(['x'], `${'a'.repeat(251)}.xlsx`)
+    await pickFiles(wrapper, [tooLong])
+    expect(fileErrorOf(fileCard(wrapper, tooLong.name))).toBe('文件不符合上传要求。')
+    expect(globalError(wrapper)).toBe('存在不能上传的文件，请处理后再提交。')
+    await fileCard(wrapper, tooLong.name).get('[data-testid="import-prepare-remove"]').trigger('click')
+    await flushPromises()
 
-    await pickFiles(wrapper, [new File(['t'], 'notes.txt')])
-    expect(api.uploadFile).not.toHaveBeenCalled()
+    const validLong = new File(['x'], `${'a'.repeat(250)}.xlsx`)
+    await pickFiles(wrapper, [validLong])
+    expect(fileErrorOf(fileCard(wrapper, validLong.name))).toBe('')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+    await fileCard(wrapper, validLong.name).get('[data-testid="import-prepare-remove"]').trigger('click')
+    await flushPromises()
+
+    await pickFiles(wrapper, [new File(['same'], 'duplicate-file.xlsx'), new File(['same'], 'duplicate-file.xlsx')])
+    for (const card of fileCards(wrapper)) {
+      expect(fileErrorOf(card)).toBe('文件不符合上传要求。')
+    }
+    expect(globalError(wrapper)).toBe('存在不能上传的文件，请处理后再提交。')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 })
 
-describe('ImportPrepareCard：上传、对账与提交', () => {
-  it('上传调用显式携带测试身份配置（uploadFile 收到 config.useTestIdentity=true）', async () => {
-    const wrapper = mountCard()
+describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () => {
+  it('提交才上传：上传中锁定并显示“上传中…”，成功后 getFiles 对账并调用 submitHandler', async () => {
+    const uploaded: TaskFile[] = []
+    const pending = deferred<{ matchedFiles: Array<{ defCode: string; fileName: string }>; unmatchedFiles: string[]; count: number }>()
+    api.getFiles.mockImplementation(async () => [...uploaded])
+    api.uploadFile.mockReturnValueOnce(pending.promise)
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
     await flushPromises()
-    const file = new File(['x'], 'COUNTRY.xlsx')
+    expect(api.getFiles).toHaveBeenCalledTimes(1)
 
+    const file = new File(['x'], 'COUNTRY.xlsx')
     await pickFiles(wrapper, [file])
-    await flushPromises()
+    expect(api.uploadFile).not.toHaveBeenCalled()
+
+    await clickSubmit(wrapper)
 
     expect(api.uploadFile).toHaveBeenCalledTimes(1)
-    const config = api.uploadFile.mock.calls[0]?.[3] as {useTestIdentity?: boolean} | undefined
-    expect(config?.useTestIdentity).toBe(true)
+    expect(api.uploadFile).toHaveBeenCalledWith('7', file, ['COUNTRY'], { useTestIdentity: true })
+    expect(api.getFiles).toHaveBeenCalledTimes(1)
+    expect(submitHandler).not.toHaveBeenCalled()
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('上传中…')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    expect(cardTestId(wrapper, 'import-prepare-choose').attributes('disabled')).toBeDefined()
+    expect(fileCard(wrapper, 'COUNTRY.xlsx').get('[data-testid="import-prepare-remove"]').attributes('disabled')).toBeDefined()
+    expect(cardTestId(wrapper, 'import-prepare-cancel').attributes('disabled')).toBeUndefined()
+
+    uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: 'COUNTRY.xlsx' })
+    pending.resolve(successResult(file))
+    await flushPromises()
+    await flushPromises()
+
+    expect(api.getFiles.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('confirmed')).toBeUndefined()
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('已上传')
+    expect(wrapper.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="import-prepare-cancel"]').exists()).toBe(false)
+    expect(fileCard(wrapper, 'COUNTRY.xlsx').find('[data-testid="import-prepare-download"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
-  it('上传后 getFiles 对账补齐缺失 ⇒ 提交启用，唯一出口是宿主 submitHandler（无 confirmed 回退事件）', async () => {
+  it('多文件按选择顺序上传（即使展示为后选在前），对账齐全后才提交', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    const uploaded: TaskFile[] = []
+    api.uploadFile.mockImplementation(async (_taskId: string, file: File) => {
+      const result = successResult(file)
+      const matched = result.matchedFiles[0]
+      uploaded.push({ id: uploaded.length + 1, taskId: 7, defCode: matched!.defCode, fileType: 'UPLOAD', fileName: file.name })
+      return result
+    })
+    api.getFiles.mockImplementation(async () => [...uploaded])
     const submitHandler = vi.fn(async () => undefined)
     const wrapper = mountCard({ submitHandler })
     await flushPromises()
 
-    api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
-    const file = new File(['x'], 'COUNTRY.xlsx')
-    await pickFiles(wrapper, [file])
+    await pickFiles(wrapper, [new File(['a'], 'CURRENCY.xlsx'), new File(['b'], 'COUNTRY.xlsx')])
+    await clickSubmit(wrapper)
 
-    expect(api.uploadFile).toHaveBeenCalledWith('7', file, ['COUNTRY'], {useTestIdentity: true})
-    expect(api.getFiles).toHaveBeenCalled()
-    expect(wrapper.find('[data-testid="import-prepare-missing"]').exists()).toBe(false)
-    const submit = wrapper.get('[data-testid="import-prepare-submit"]')
-    expect(submit.attributes('disabled')).toBeUndefined()
-
-    await submit.trigger('click')
-    await flushPromises()
+    expect((api.uploadFile.mock.calls.map((call) => (call[1] as File).name))).toEqual(['CURRENCY.xlsx', 'COUNTRY.xlsx'])
     expect(submitHandler).toHaveBeenCalledTimes(1)
-    expect(wrapper.emitted('confirmed')).toBeUndefined()
+    expect(statusOf(fileCard(wrapper, 'CURRENCY.xlsx'))).toBe('已上传')
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('已上传')
     wrapper.unmount()
   })
 
-  it('上传中：禁止提交，且再次选择文件被忽略（不重复上传）', async () => {
-    const wrapper = mountCard()
-    await flushPromises()
-
-    const pending = deferred<{ matchedFiles: []; unmatchedFiles: []; count: number }>()
-    api.uploadFile.mockReturnValueOnce(pending.promise)
-    const first = new File(['x'], 'COUNTRY.xlsx')
-    const input = wrapper.get('[data-testid="import-prepare-file"]')
-    Object.defineProperty(input.element, 'files', { value: [first], configurable: true })
-    await input.trigger('change')
-    await flushPromises()
-
-    expect(wrapper.find('[data-testid="import-prepare-uploading"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
-
-    await pickFiles(wrapper, [new File(['y'], 'COUNTRY-2.xlsx')])
-    expect(api.uploadFile).toHaveBeenCalledTimes(1)
-
-    pending.resolve({ matchedFiles: [], unmatchedFiles: [], count: 0 })
-    await flushPromises()
-    wrapper.unmount()
-  })
-
-  it('上传失败（4xx）真实展示；对账仍缺 ⇒ 不能提交', async () => {
-    const wrapper = mountCard()
-    await flushPromises()
-    api.uploadFile.mockRejectedValueOnce(new ApiError('文件不合法', 400, 'BAD_REQUEST', null))
-    api.getFiles.mockResolvedValue([])
-
-    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
-    await flushPromises()
-
-    expect(wrapper.get('[data-testid="import-prepare-upload-failure"]').text()).toContain('COUNTRY.xlsx')
-    expect(wrapper.get('[data-testid="import-prepare-missing"]').text()).toContain('COUNTRY')
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
-    wrapper.unmount()
-  })
-
-  it('未匹配文件真实展示（unmatchedFiles），不写成成功', async () => {
-    const wrapper = mountCard()
-    await flushPromises()
-    api.uploadFile.mockResolvedValueOnce({matchedFiles: [], unmatchedFiles: ['ghost.xlsx'], count: 0})
-    api.getFiles.mockResolvedValue([])
-
-    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
-    await flushPromises()
-
-    expect(wrapper.get('[data-testid="import-prepare-unmatched"]').text()).toContain('ghost.xlsx')
-    expect(wrapper.find('[data-testid="import-prepare-all-uploaded"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
-    wrapper.unmount()
-  })
-
-  it('超过 5MB 的文件前端拦截：不上传并显示大小原因', async () => {
-    const wrapper = mountCard()
-    await flushPromises()
-    const oversized = new File(['x'], 'COUNTRY.xlsx')
-    Object.defineProperty(oversized, 'size', {value: UPLOAD_MAX_BYTES + 1, configurable: true})
-
-    await pickFiles(wrapper, [oversized])
-
-    expect(api.uploadFile).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-testid="import-prepare-file-error"]').text()).toContain('5MB')
-    wrapper.unmount()
-  })
-
-  it('同批多文件部分失败：成功文件真实保留，失败文件展示原因并对账，仍缺项则不能提交', async () => {
+  it('部分失败保留成功文件：失败文件回待上传并展示原因，不调用 submitHandler；重试仅上传失败项', async () => {
     api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
     const uploaded: TaskFile[] = []
-    api.uploadFile.mockImplementation(async (
-        _taskId: string,
-        file: File
-    ): Promise<{matchedFiles: Array<{defCode: string; fileName: string}>; unmatchedFiles?: string[]; count: number}> => {
-      if (file.name === 'COUNTRY.xlsx') {
+    let failCountry = true
+    api.uploadFile.mockImplementation(async (_taskId: string, file: File) => {
+      if (file.name === 'COUNTRY.xlsx' && failCountry) {
         throw new ApiError('文件不合法', 400, 'BAD_REQUEST', null)
       }
-      uploaded.push({id: 1, taskId: 7, defCode: 'CURRENCY', fileType: 'UPLOAD', fileName: file.name})
-      return {matchedFiles: [{defCode: 'CURRENCY', fileName: file.name}], count: 1}
+      const result = successResult(file)
+      const matched = result.matchedFiles[0]
+      uploaded.push({ id: uploaded.length + 1, taskId: 7, defCode: matched!.defCode, fileType: 'UPLOAD', fileName: file.name })
+      return result
     })
     api.getFiles.mockImplementation(async () => [...uploaded])
-    const wrapper = mountCard()
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
     await flushPromises()
 
     await pickFiles(wrapper, [new File(['a'], 'CURRENCY.xlsx'), new File(['b'], 'COUNTRY.xlsx')])
-    await flushPromises()
+    await clickSubmit(wrapper)
 
     expect(api.uploadFile).toHaveBeenCalledTimes(2)
     expect(api.getFiles.mock.calls.length).toBeGreaterThanOrEqual(2)
-    expect(wrapper.get('[data-testid="import-prepare-upload-failure"]').text()).toContain('COUNTRY.xlsx')
-    expect(wrapper.get('[data-testid="import-prepare-files"]').text()).toContain('CURRENCY')
-    expect(wrapper.get('[data-testid="import-prepare-missing"]').text()).toContain('COUNTRY')
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
+    expect(submitHandler).not.toHaveBeenCalled()
+    expect(statusOf(fileCard(wrapper, 'CURRENCY.xlsx'))).toBe('已上传')
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('待上传')
+    expect(fileErrorOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('上传失败，请重试。')
+    expect(globalError(wrapper)).toBe('上传失败，请重试。')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+
+    failCountry = false
+    await clickSubmit(wrapper)
+    await flushPromises()
+
+    expect(api.uploadFile).toHaveBeenCalledTimes(3)
+    expect((api.uploadFile.mock.calls[2]?.[1] as File).name).toBe('COUNTRY.xlsx')
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('已上传')
     wrapper.unmount()
   })
 
-  it('ZIP 模式：上传的是单个 zip 文件与已选 defCodes，随后 getFiles 对账补齐并允许提交', async () => {
-    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+  it('网络错误保持结果未知：展示上传失败文案且不提交，重试成功后可提交', async () => {
     const uploaded: TaskFile[] = []
-    api.uploadFile.mockImplementationOnce(async () => {
-      uploaded.push(
-        {id: 1, taskId: 7, defCode: 'CURRENCY', fileType: 'UPLOAD', fileName: 'CURRENCY.xlsx'},
-        {id: 2, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: 'COUNTRY.xlsx'}
-      )
-      return {
-        matchedFiles: [{defCode: 'CURRENCY', fileName: 'CURRENCY.xlsx'}, {defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx'}],
-        count: 2
-      }
-    })
+    api.uploadFile.mockRejectedValueOnce(new Error('network'))
     api.getFiles.mockImplementation(async () => [...uploaded])
-    const wrapper = mountCard()
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
     await flushPromises()
-    await wrapper.get('[data-testid="import-prepare-mode-ZIP"]').trigger('click')
 
-    const zip = new File(['z'], 'bundle.zip')
-    await pickFiles(wrapper, [zip])
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    await pickFiles(wrapper, [file])
+    await clickSubmit(wrapper)
+
+    expect(submitHandler).not.toHaveBeenCalled()
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('待上传')
+    expect(fileErrorOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('上传失败，请重试。')
+    expect(globalError(wrapper)).toBe('上传失败，请重试。')
+
+    api.uploadFile.mockImplementation(async () => {
+      uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: file.name })
+      return successResult(file)
+    })
+    await clickSubmit(wrapper)
+    await flushPromises()
+
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('已上传')
+    expect(globalError(wrapper)).toBe('')
+    wrapper.unmount()
+  })
+
+  it('单配置 UNKNOWN 且服务端已接收：对账收口为已上传、无重复卡与超限，重试提交成功', async () => {
+    const uploaded: TaskFile[] = []
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    api.uploadFile.mockRejectedValueOnce(new Error('network'))
+    api.getFiles
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(async () => {
+        uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: 'COUNTRY.xlsx' })
+        return [...uploaded]
+      })
+      .mockImplementation(async () => [...uploaded])
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    await pickFiles(wrapper, [file])
+    await clickSubmit(wrapper)
+    await flushPromises()
+    await flushPromises()
+
+    expect(submitHandler).not.toHaveBeenCalled()
+    expect(fileCards(wrapper)).toHaveLength(1)
+    expect(cardNames(wrapper)).toEqual(['COUNTRY.xlsx'])
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('已上传')
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('1/1')
+    expect(globalError(wrapper)).toBe('')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+
+    await clickSubmit(wrapper)
+    await flushPromises()
 
     expect(api.uploadFile).toHaveBeenCalledTimes(1)
-    expect(api.uploadFile).toHaveBeenCalledWith('7', zip, ['CURRENCY', 'COUNTRY'], {useTestIdentity: true})
-    expect(api.getFiles.mock.calls.length).toBeGreaterThanOrEqual(2)
-    expect(wrapper.find('[data-testid="import-prepare-missing"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeUndefined()
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('多配置 UNKNOWN 部分已被服务端接收：仅收口已接收项，真正未知项保持错误并可重试提交', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    const uploaded: TaskFile[] = []
+    let uploadAttempts = 0
+    api.uploadFile.mockImplementation(async (_taskId: string, file: File) => {
+      uploadAttempts += 1
+      if (uploadAttempts <= 2) {
+        if (file.name === 'COUNTRY.xlsx') {
+          uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: 'COUNTRY.xlsx' })
+        }
+        throw new Error('network')
+      }
+      const result = successResult(file)
+      const matched = result.matchedFiles[0]
+      uploaded.push({ id: uploaded.length + 1, taskId: 7, defCode: matched!.defCode, fileType: 'UPLOAD', fileName: file.name })
+      return result
+    })
+    api.getFiles
+      .mockResolvedValueOnce([])
+      .mockImplementation(async () => [...uploaded])
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    await pickFiles(wrapper, [new File(['a'], 'CURRENCY.xlsx'), new File(['b'], 'COUNTRY.xlsx')])
+    await clickSubmit(wrapper)
+    await flushPromises()
+    await flushPromises()
+
+    expect(submitHandler).not.toHaveBeenCalled()
+    expect(fileCards(wrapper)).toHaveLength(2)
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('2/2')
+    expect(globalError(wrapper)).toBe('上传失败，请重试。')
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('已上传')
+    expect(statusOf(fileCard(wrapper, 'CURRENCY.xlsx'))).toBe('待上传')
+    expect(fileErrorOf(fileCard(wrapper, 'CURRENCY.xlsx'))).toBe('上传失败，请重试。')
+    expect(fileErrorOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+
+    await clickSubmit(wrapper)
+    await flushPromises()
+
+    expect(api.uploadFile).toHaveBeenCalledTimes(3)
+    expect((api.uploadFile.mock.calls[2]?.[1] as File).name).toBe('CURRENCY.xlsx')
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    expect(statusOf(fileCard(wrapper, 'CURRENCY.xlsx'))).toBe('已上传')
+    expect(globalError(wrapper)).toBe('')
+    wrapper.unmount()
+  })
+
+  it('后端返回未匹配文件：文件卡要求错误 + 全局本地不合规错误，即使 getFiles 齐全也不提交', async () => {
+    const uploaded: TaskFile[] = []
+    api.uploadFile.mockResolvedValueOnce({
+      matchedFiles: [{ defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx' }],
+      unmatchedFiles: ['ghost.xlsx'],
+      count: 1
+    })
+    api.getFiles.mockImplementation(async () => [...uploaded])
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
+    uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: 'COUNTRY.xlsx' })
+    await clickSubmit(wrapper)
+
+    expect(submitHandler).not.toHaveBeenCalled()
+    expect(fileErrorOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('文件不符合上传要求。')
+    expect(globalError(wrapper)).toBe('存在不能上传的文件，请处理后再提交。')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('后端 409 冲突（如多文件匹配同一配置）：映射为文件不符合上传要求与全局本地不合规，不提交', async () => {
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+    api.uploadFile.mockRejectedValueOnce(new ApiError('Multiple files match the same configuration code: COUNTRY', 409, 'BAD_REQUEST', null))
+
+    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
+    await clickSubmit(wrapper)
+
+    expect(submitHandler).not.toHaveBeenCalled()
+    expect(fileErrorOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('文件不符合上传要求。')
+    expect(globalError(wrapper)).toBe('存在不能上传的文件，请处理后再提交。')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('上传后 getFiles 对账失败：保持结果未知并禁止提交', async () => {
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    api.uploadFile.mockResolvedValueOnce(successResult(file))
+    api.getFiles
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error('读取失败'))
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    await pickFiles(wrapper, [file])
+    await clickSubmit(wrapper)
+    await flushPromises()
+
+    expect(submitHandler).not.toHaveBeenCalled()
+    expect(globalError(wrapper)).toContain('已上传文件结果未知')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).not.toContain('全部配置项均已上传文件')
+    wrapper.unmount()
+  })
+
+  it('上传后 getFiles 对账进行中：显示核对中并禁用提交，结果仍缺项时不提交', async () => {
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    const pendingFiles = deferred<TaskFile[]>()
+    api.uploadFile.mockResolvedValueOnce(successResult(file))
+    api.getFiles
+      .mockResolvedValueOnce([])
+      .mockReturnValueOnce(pendingFiles.promise)
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    await pickFiles(wrapper, [file])
+    await clickSubmit(wrapper)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="import-prepare-reconciling"]').exists()).toBe(true)
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    expect(submitHandler).not.toHaveBeenCalled()
+
+    pendingFiles.resolve([])
+    await flushPromises()
+    expect(wrapper.find('[data-testid="import-prepare-reconciling"]').exists()).toBe(false)
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    expect(submitHandler).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('服务端已有已上传文件：显示已上传卡与下载入口，可直接提交且不重复上传', async () => {
+    api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    expect(cardNames(wrapper)).toEqual(['COUNTRY.xlsx'])
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('已上传')
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('1/1')
+    expect(cardTestId(wrapper, 'import-prepare-choose').attributes('disabled')).toBeDefined()
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+
+    await fileCard(wrapper, 'COUNTRY.xlsx').get('[data-testid="import-prepare-download"]').trigger('click')
+    await flushPromises()
+    expect(api.downloadUploadFile).toHaveBeenCalledWith('7', 'COUNTRY', { useTestIdentity: true })
+    expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'COUNTRY.xlsx')
+
+    await clickSubmit(wrapper)
+    await flushPromises()
+
+    expect(api.uploadFile).not.toHaveBeenCalled()
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('预检提交失败：展示“预检启动失败，请重试。”，文件保留并可重试', async () => {
+    const uploaded: TaskFile[] = []
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    api.uploadFile.mockImplementation(async () => {
+      uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: file.name })
+      return successResult(file)
+    })
+    api.getFiles.mockImplementation(async () => [...uploaded])
+    const submitHandler = vi.fn()
+      .mockRejectedValueOnce(new Error('confirm failed'))
+      .mockResolvedValueOnce(undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    await pickFiles(wrapper, [file])
+    await clickSubmit(wrapper)
+    await flushPromises()
+
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    expect(globalError(wrapper)).toBe('预检启动失败，请重试。')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('已上传')
+
+    await clickSubmit(wrapper)
+    await flushPromises()
+
+    expect(submitHandler).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('serverError 展示预检启动失败并禁用/锁定提交入口（不可提交时）', async () => {
+    api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
+    const wrapper = mountCard({ serverError: '后端预检失败' })
+    await flushPromises()
+
+    expect(globalError(wrapper)).toBe('预检启动失败，请重试。')
     wrapper.unmount()
   })
 
   it('取消操作：发出 cancel，不触发上传或提交', async () => {
     const submitHandler = vi.fn(async () => undefined)
-    const onCancel = vi.fn()
-    const wrapper = mountCard({submitHandler, onCancel})
+    const wrapper = mountCard({ submitHandler })
     await flushPromises()
 
-    await wrapper.get('[data-testid="import-prepare-cancel"]').trigger('click')
+    await cardTestId(wrapper, 'import-prepare-cancel').trigger('click')
     await flushPromises()
 
-    expect(onCancel).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('cancel')).toHaveLength(1)
     expect(api.uploadFile).not.toHaveBeenCalled()
     expect(submitHandler).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
-  it('上传后 getFiles 对账失败 ⇒ 保持“结果未知”，不得写成成功或未上传', async () => {
-    const wrapper = mountCard()
-    await flushPromises()
-    api.getFiles.mockRejectedValueOnce(new Error('读取失败'))
-
-    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
-    await flushPromises()
-
-    expect(wrapper.find('[data-testid="import-prepare-unknown"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="import-prepare-all-uploaded"]').exists()).toBe(false)
-    // 结果未知时不得渲染“仍缺少已上传文件”（对账失败 ≠ 未上传）
-    expect(wrapper.find('[data-testid="import-prepare-missing"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
-    wrapper.unmount()
-  })
-
-  it('上传后 getFiles 对账进行中（loading）⇒ 不显示“仍缺少已上传文件”', async () => {
-    const wrapper = mountCard()
-    await flushPromises()
-    const pendingFiles = deferred<TaskFile[]>()
-    api.getFiles.mockReturnValueOnce(pendingFiles.promise)
-
-    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
+  it('上传在途点击取消：发出 cancel 并作废在途回包，不发起对账也不提交', async () => {
+    const uploaded: TaskFile[] = []
+    const pending = deferred<{ matchedFiles: Array<{ defCode: string; fileName: string }>; unmatchedFiles: string[]; count: number }>()
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    api.getFiles.mockImplementation(async () => [...uploaded])
+    api.uploadFile.mockReturnValueOnce(pending.promise)
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="import-prepare-reconciling"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="import-prepare-missing"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
+    await pickFiles(wrapper, [file])
+    await clickSubmit(wrapper)
+    api.getFiles.mockClear()
 
-    pendingFiles.resolve([])
+    await cardTestId(wrapper, 'import-prepare-cancel').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="import-prepare-missing"]').exists()).toBe(true)
+    expect(wrapper.emitted('cancel')).toHaveLength(1)
+
+    pending.resolve(successResult(file))
+    await flushPromises()
+    await flushPromises()
+
+    expect(api.getFiles).not.toHaveBeenCalled()
+    expect(submitHandler).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })
 
-describe('ImportPrepareCard：operation 代次与迟到回包隔离', () => {
-  it('工作区切到别的任务后：旧卡清空旧任务/文件并禁止新模板、上传、提交（零 API）', async () => {
+describe('ImportPrepareCard：operation 代次、任务切换与只读', () => {
+  it('初始加载中切换模式：旧加载不被作废，最终任务与文件正确显示且可提交', async () => {
+    const pendingTask = deferred<Task>()
+    const pendingFiles = deferred<TaskFile[]>()
+    api.getTask.mockReset()
+    api.getTask.mockReturnValueOnce(pendingTask.promise)
+    api.getFiles.mockReset()
+    api.getFiles.mockReturnValueOnce(pendingFiles.promise)
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="import-prepare-reconciling"]').exists()).toBe(true)
+    expect(cardTestId(wrapper, 'import-prepare-mode-ZIP').attributes('disabled')).toBeUndefined()
+    await pickMode(wrapper, 'ZIP')
+    expect((cardTestId(wrapper, 'import-prepare-mode-ZIP').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.find('[data-testid="import-prepare-reconciling"]').exists()).toBe(true)
+
+    pendingTask.resolve(taskOf(['COUNTRY']))
+    pendingFiles.resolve(uploadFiles(['COUNTRY']))
+    await flushPromises()
+    await flushPromises()
+
+    expect(api.getTask).toHaveBeenCalledTimes(1)
+    expect(api.getFiles).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="import-prepare-reconciling"]').exists()).toBe(false)
+    expect(cardNames(wrapper)).toEqual(['COUNTRY.xlsx'])
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('已上传')
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('1/1')
+    expect((cardTestId(wrapper, 'import-prepare-mode-ZIP').element as HTMLInputElement).checked).toBe(true)
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+
+    api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
+    await clickSubmit(wrapper)
+    await flushPromises()
+    expect(api.uploadFile).not.toHaveBeenCalled()
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('初始加载中下载模板：不打断任务与文件加载，最终正确显示且可提交', async () => {
+    const pendingTask = deferred<Task>()
+    const pendingFiles = deferred<TaskFile[]>()
+    const pendingTemplate = deferred<Blob>()
+    api.getTask.mockReset()
+    api.getTask.mockReturnValueOnce(pendingTask.promise)
+    api.getFiles.mockReset()
+    api.getFiles.mockReturnValueOnce(pendingFiles.promise)
+    api.downloadTemplates.mockReturnValueOnce(pendingTemplate.promise)
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler, defCodes: ['COUNTRY'] })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="import-prepare-reconciling"]').exists()).toBe(true)
+    const template = cardTestId(wrapper, 'import-prepare-template')
+    expect(template.attributes('disabled')).toBeUndefined()
+    await template.trigger('click')
+    await flushPromises()
+    expect(api.downloadTemplates).toHaveBeenCalledWith('7', ['COUNTRY'])
+    expect(cardTestId(wrapper, 'import-prepare-template').text()).toContain('正在下载…')
+
+    pendingTask.resolve(taskOf(['COUNTRY']))
+    pendingFiles.resolve(uploadFiles(['COUNTRY']))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="import-prepare-reconciling"]').exists()).toBe(false)
+    expect(cardNames(wrapper)).toEqual(['COUNTRY.xlsx'])
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('已上传')
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('1/1')
+
+    pendingTemplate.resolve(new Blob(['tpl']))
+    await flushPromises()
+    expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'COUNTRY.xlsx')
+    expect(cardTestId(wrapper, 'import-prepare-template').text()).toContain('下载')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+
+    api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
+    await clickSubmit(wrapper)
+    await flushPromises()
+    expect(api.uploadFile).not.toHaveBeenCalled()
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('工作区切到别的任务后：旧卡清空本地文件与旧任务并禁止模板、选择、提交（零 API）', async () => {
     api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
     const submitHandler = vi.fn(async () => undefined)
-    const wrapper = mountCard({submitHandler})
+    const wrapper = mountCard({ submitHandler })
     await flushPromises()
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeUndefined()
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
 
-    useWorkspaceStore().enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99'})
+    useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99' })
     await flushPromises()
 
-    // 清旧任务/文件，并进入不可操作态
-    expect(wrapper.find('[data-testid="import-prepare-files"]').exists()).toBe(false)
+    expect(fileCards(wrapper)).toHaveLength(0)
     expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="import-prepare-template"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
-    const input = wrapper.get('[data-testid="import-prepare-file"]').element as HTMLInputElement
-    expect(input.disabled).toBe(true)
+    expect(cardTestId(wrapper, 'import-prepare-template').attributes('disabled')).toBeDefined()
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    expect(cardTestId(wrapper, 'import-prepare-cancel').attributes('disabled')).toBeDefined()
+    expect((cardTestId(wrapper, 'import-prepare-file').element as HTMLInputElement).disabled).toBe(true)
 
     api.downloadTemplates.mockClear()
     api.uploadFile.mockClear()
     api.getFiles.mockClear()
-    await wrapper.get('[data-testid="import-prepare-template"]').trigger('click')
+    await cardTestId(wrapper, 'import-prepare-template').trigger('click')
     await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
-    await wrapper.get('[data-testid="import-prepare-submit"]').trigger('click')
+    await cardTestId(wrapper, 'import-prepare-submit').trigger('click')
     await flushPromises()
 
     expect(api.downloadTemplates).not.toHaveBeenCalled()
@@ -510,12 +996,11 @@ describe('ImportPrepareCard：operation 代次与迟到回包隔离', () => {
   })
 
   it('切到别的任务后再切回原任务（最小参数）：重新 loadState，加载中禁用提交，完成后按权威结果恢复', async () => {
-    // 最小契约参数：只传 taskId（无 defCodes prop），已选配置只能来自 getTask
     const wrapper = mountCard()
     await flushPromises()
-    expect(wrapper.get('[data-testid="import-prepare-defs"]').text()).toContain('COUNTRY')
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('0/1')
 
-    useWorkspaceStore().enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99'})
+    useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99' })
     await flushPromises()
     expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(true)
 
@@ -526,121 +1011,248 @@ describe('ImportPrepareCard：operation 代次与迟到回包隔离', () => {
     api.getFiles.mockReset()
     api.getFiles.mockReturnValueOnce(pendingFiles.promise)
 
-    // 切回原任务
-    useWorkspaceStore().enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '7'})
+    useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '7' })
     await flushPromises()
 
-    // watcher 重新发起权威读取，加载期显示真实加载状态、禁用提交
     expect(api.getTask).toHaveBeenCalledTimes(1)
     expect(api.getTask).toHaveBeenCalledWith('7')
     expect(api.getFiles).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-testid="import-prepare-reconciling"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.find('[data-testid="import-prepare-unknown"]').exists()).toBe(false)
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="import-prepare-defs"]').text()).not.toContain('尚未选择配置项')
 
     pendingTask.resolve(taskOf(['COUNTRY']))
     pendingFiles.resolve(uploadFiles(['COUNTRY']))
     await flushPromises()
 
-    // 完成后按 getTask/getFiles 权威状态恢复：配置/文件可见、可提交、无错误文案
-    expect(wrapper.get('[data-testid="import-prepare-defs"]').text()).toContain('COUNTRY')
-    expect(wrapper.find('[data-testid="import-prepare-files"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="import-prepare-all-uploaded"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="import-prepare-unknown"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="import-prepare-missing"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeUndefined()
+    expect(cardNames(wrapper)).toEqual(['COUNTRY.xlsx'])
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('已上传')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('旧卡非激活时点取消：不发 cancel（零宿主 API/decide），激活时取消原行为不变', async () => {
-    const onCancel = vi.fn()
-    const wrapper = mountCard({onCancel})
+  it('旧卡非激活时点取消：不发 cancel；激活时取消原行为不变', async () => {
+    const wrapper = mountCard()
     await flushPromises()
-    useWorkspaceStore().enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99'})
+    useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99' })
     await flushPromises()
 
-    const cancelButton = wrapper.get('[data-testid="import-prepare-cancel"]')
+    const cancelButton = cardTestId(wrapper, 'import-prepare-cancel')
     expect(cancelButton.attributes('disabled')).toBeDefined()
     await cancelButton.trigger('click')
     await flushPromises()
-    expect(onCancel).not.toHaveBeenCalled()
+    expect(wrapper.emitted('cancel')).toBeUndefined()
 
-    // 切回原任务后取消恢复原行为
-    useWorkspaceStore().enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '7'})
+    useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '7' })
     await flushPromises()
-    await wrapper.get('[data-testid="import-prepare-cancel"]').trigger('click')
+    await cardTestId(wrapper, 'import-prepare-cancel').trigger('click')
     await flushPromises()
-    expect(onCancel).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('cancel')).toHaveLength(1)
     wrapper.unmount()
   })
 
-  it('非激活挂载（workspace.taskId=null）：不调用 getTask/getFiles/listDefinitions，不显示全上传文案或旧文件', async () => {
-    useWorkspaceStore().enterPage({pageId: 'import', page: 'import', taskType: null, step: null, taskId: null})
+  it('非激活挂载（workspace.taskId=null）：不调用 getTask/getFiles/listDefinitions，显示 stale 且禁止输入', async () => {
+    useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: null, step: null, taskId: null })
     api.getTask.mockResolvedValue(taskOf(['COUNTRY']))
     api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
-    api.listDefinitions.mockResolvedValue([{code: 'COUNTRY', name: '国家'}])
+    api.listDefinitions.mockResolvedValue([{ code: 'COUNTRY', name: '国家' }])
     const submitHandler = vi.fn(async () => undefined)
 
-    const wrapper = mountCard({submitHandler})
+    const wrapper = mountCard({ submitHandler })
     await flushPromises()
 
     expect(api.getTask).not.toHaveBeenCalled()
     expect(api.getFiles).not.toHaveBeenCalled()
     expect(api.listDefinitions).not.toHaveBeenCalled()
-    expect(wrapper.find('[data-testid="import-prepare-all-uploaded"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="import-prepare-files"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="import-prepare-unknown"]').exists()).toBe(false)
+    expect(fileCards(wrapper)).toHaveLength(0)
     expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    expect((cardTestId(wrapper, 'import-prepare-file').element as HTMLInputElement).disabled).toBe(true)
     wrapper.unmount()
   })
 
-  it('上传在途切任务（workspace.taskId 变化）⇒ 迟到回包不更新当前卡片', async () => {
-    const wrapper = mountCard()
-    await flushPromises()
+  it('上传在途切任务（workspace.taskId 变化）⇒ 迟到回包不更新当前卡片、不发起对账', async () => {
     const pending = deferred<{ matchedFiles: Array<{ defCode: string; fileName: string }>; unmatchedFiles: string[]; count: number }>()
     api.uploadFile.mockReturnValueOnce(pending.promise)
-
-    const input = wrapper.get('[data-testid="import-prepare-file"]')
-    Object.defineProperty(input.element, 'files', { value: [new File(['x'], 'COUNTRY.xlsx')], configurable: true })
-    await input.trigger('change')
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
     await flushPromises()
 
-    // 切到别的任务：旧代次作废
-    useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99' })
-    await flushPromises()
+    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
+    await clickSubmit(wrapper)
     api.getFiles.mockClear()
 
+    useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99' })
+    await flushPromises()
     pending.resolve({
       matchedFiles: [{ defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx' }],
       unmatchedFiles: ['ghost.xlsx'],
       count: 1
     })
     await flushPromises()
+    await flushPromises()
 
     expect(api.getFiles).not.toHaveBeenCalled()
-    expect(wrapper.find('[data-testid="import-prepare-unmatched"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="import-prepare-uploading"]').exists()).toBe(false)
+    expect(submitHandler).not.toHaveBeenCalled()
+    expect(fileCards(wrapper)).toHaveLength(0)
+    expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
   it('上传在途卸载组件 ⇒ 迟到回包不写状态、不发起对账', async () => {
-    const wrapper = mountCard()
-    await flushPromises()
-    const pending = deferred<{ matchedFiles: []; unmatchedFiles: string[]; count: number }>()
+    const pending = deferred<{ matchedFiles: Array<{ defCode: string; fileName: string }>; unmatchedFiles: string[]; count: number }>()
     api.uploadFile.mockReturnValueOnce(pending.promise)
-    const input = wrapper.get('[data-testid="import-prepare-file"]')
-    Object.defineProperty(input.element, 'files', { value: [new File(['x'], 'COUNTRY.xlsx')], configurable: true })
-    await input.trigger('change')
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
     await flushPromises()
 
+    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
+    await clickSubmit(wrapper)
     api.getFiles.mockClear()
     wrapper.unmount()
-    pending.resolve({ matchedFiles: [], unmatchedFiles: ['late.xlsx'], count: 0 })
+    pending.resolve({
+      matchedFiles: [{ defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx' }],
+      unmatchedFiles: ['late.xlsx'],
+      count: 1
+    })
     await flushPromises()
 
     expect(api.getFiles).not.toHaveBeenCalled()
+    expect(submitHandler).not.toHaveBeenCalled()
+  })
+
+  it('只读历史卡：不加载当前任务，显示中性配置说明且原卡控件全部禁用、无操作区', async () => {
+    const wrapper = mountCard({ readonly: true })
+    await flushPromises()
+
+    expect(api.getTask).not.toHaveBeenCalled()
+    expect(api.getFiles).not.toHaveBeenCalled()
+    const readonly = cardTestId(wrapper, 'import-prepare-readonly')
+    expect(readonly.text()).toContain('配置项以任务记录为准')
+    expect(readonly.text()).not.toContain('尚未选择配置项')
+    expect(cardTestId(wrapper, 'import-prepare-defs').text()).toBe('配置项以任务记录为准')
+    expect(readonly.text()).toContain('文件清单以任务记录为准')
+    expect(readonly.text()).not.toContain('尚未选择文件')
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('—')
+    expect(readonly.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(0)
+    expect(cardTestId(wrapper, 'import-prepare-choose').attributes('disabled')).toBeDefined()
+    expect((cardTestId(wrapper, 'import-prepare-file').element as HTMLInputElement).disabled).toBe(true)
+    expect((cardTestId(wrapper, 'import-prepare-mode-EXCEL').element as HTMLInputElement).disabled).toBe(true)
+    expect((cardTestId(wrapper, 'import-prepare-mode-ZIP').element as HTMLInputElement).disabled).toBe(true)
+    expect(cardTestId(wrapper, 'import-prepare-template').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="import-prepare-cancel"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('提交后原卡只读保留本地文件快照与下载入口：重新挂只读实例不请求任务/文件', async () => {
+    const uploaded: TaskFile[] = []
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    api.uploadFile.mockImplementation(async () => {
+      uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: file.name })
+      return successResult(file)
+    })
+    api.getFiles.mockImplementation(async () => [...uploaded])
+    const submitHandler = vi.fn(async () => undefined)
+    const toolCallId = 'call-readonly-snapshot'
+    const live = mountCard({ submitHandler, toolCallId })
+    await flushPromises()
+
+    await pickFiles(live, [file])
+    await clickSubmit(live)
+    await flushPromises()
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    expect(live.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
+    expect(live.find('[data-testid="import-prepare-cancel"]').exists()).toBe(false)
+    live.unmount()
+
+    api.getTask.mockClear()
+    api.getFiles.mockClear()
+    api.downloadUploadFile.mockClear()
+    downloadBlob.mockClear()
+    const readonly = mountCard({ readonly: true, toolCallId })
+    await flushPromises()
+
+    expect(api.getTask).not.toHaveBeenCalled()
+    expect(api.getFiles).not.toHaveBeenCalled()
+    const readonlyRoot = cardTestId(readonly, 'import-prepare-readonly')
+    expect(readonlyRoot.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(1)
+    expect(cardNames(readonly)).toEqual(['COUNTRY.xlsx'])
+    expect(statusOf(fileCard(readonly, 'COUNTRY.xlsx'))).toBe('已上传')
+    expect(cardTestId(readonly, 'import-prepare-count').text()).toBe('1/1')
+    expect(cardTestId(readonly, 'import-prepare-choose').attributes('disabled')).toBeDefined()
+    expect((cardTestId(readonly, 'import-prepare-file').element as HTMLInputElement).disabled).toBe(true)
+    expect((cardTestId(readonly, 'import-prepare-mode-EXCEL').element as HTMLInputElement).disabled).toBe(true)
+    expect(fileCard(readonly, 'COUNTRY.xlsx').get('[data-testid="import-prepare-remove"]').attributes('disabled')).toBeDefined()
+    expect(readonly.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
+    expect(readonly.find('[data-testid="import-prepare-cancel"]').exists()).toBe(false)
+
+    await fileCard(readonly, 'COUNTRY.xlsx').get('[data-testid="import-prepare-download"]').trigger('click')
+    await flushPromises()
+    expect(api.downloadUploadFile).toHaveBeenCalledWith('7', 'COUNTRY', { useTestIdentity: true })
+    expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'COUNTRY.xlsx')
+    readonly.unmount()
+  })
+
+  it('服务端已有 UPLOAD → 直接提交 → 重新挂只读实例：保留文件显示、状态与下载入口', async () => {
+    api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
+    const submitHandler = vi.fn(async () => undefined)
+    const toolCallId = 'call-readonly-server-snapshot'
+    const live = mountCard({ submitHandler, toolCallId })
+    await flushPromises()
+
+    expect(cardNames(live)).toEqual(['COUNTRY.xlsx'])
+    expect(statusOf(fileCard(live, 'COUNTRY.xlsx'))).toBe('已上传')
+    await clickSubmit(live)
+    await flushPromises()
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    expect(live.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
+    live.unmount()
+
+    api.getTask.mockClear()
+    api.getFiles.mockClear()
+    api.uploadFile.mockClear()
+    api.downloadUploadFile.mockClear()
+    downloadBlob.mockClear()
+    const readonly = mountCard({ readonly: true, toolCallId })
+    await flushPromises()
+
+    expect(api.getTask).not.toHaveBeenCalled()
+    expect(api.getFiles).not.toHaveBeenCalled()
+    const readonlyRoot = cardTestId(readonly, 'import-prepare-readonly')
+    expect(readonlyRoot.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(1)
+    expect(cardNames(readonly)).toEqual(['COUNTRY.xlsx'])
+    expect(statusOf(fileCard(readonly, 'COUNTRY.xlsx'))).toBe('已上传')
+    expect(cardTestId(readonly, 'import-prepare-count').text()).toBe('1/1')
+    expect(fileCard(readonly, 'COUNTRY.xlsx').attributes('data-file-key') ?? '').toMatch(/^server:/)
+    expect(readonlyRoot.text()).not.toContain('尚未选择文件')
+    expect(cardTestId(readonly, 'import-prepare-choose').attributes('disabled')).toBeDefined()
+    expect((cardTestId(readonly, 'import-prepare-file').element as HTMLInputElement).disabled).toBe(true)
+    expect((cardTestId(readonly, 'import-prepare-mode-EXCEL').element as HTMLInputElement).disabled).toBe(true)
+    expect(fileCard(readonly, 'COUNTRY.xlsx').get('[data-testid="import-prepare-remove"]').attributes('disabled')).toBeDefined()
+    expect(readonly.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
+    expect(readonly.find('[data-testid="import-prepare-cancel"]').exists()).toBe(false)
+
+    await fileCard(readonly, 'COUNTRY.xlsx').get('[data-testid="import-prepare-download"]').trigger('click')
+    await flushPromises()
+    expect(api.downloadUploadFile).toHaveBeenCalledWith('7', 'COUNTRY', { useTestIdentity: true })
+    expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'COUNTRY.xlsx')
+    readonly.unmount()
+  })
+
+  it('只读原因原文展示（用于已决失败/过期原因）', async () => {
+    const wrapper = mountCard({ readonly: true, readOnlyReason: '会话已过期，请重新发起。', readOnlyReasonTone: 'neutral' })
+    await flushPromises()
+
+    const reason = cardTestId(wrapper, 'import-prepare-readonly-reason')
+    expect(reason.text()).toContain('会话已过期，请重新发起。')
+    expect(reason.classes().join(' ')).toContain('text-[#57606a]')
+    wrapper.unmount()
+  })
+
+  it('无结构化来源的 fileErrorContentUnreadable 文案键已移除', () => {
+    expect(zhCN.ai.importPrepare).not.toHaveProperty('fileErrorContentUnreadable')
+    expect(enUS.ai.importPrepare).not.toHaveProperty('fileErrorContentUnreadable')
   })
 })

@@ -496,6 +496,18 @@
                                   :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
                               />
                             </template>
+                            <template v-else-if="importPreparePending(part)">
+                              <ImportPrepareCard
+                                  :task-id="importPreparePending(part)!.taskId"
+                                  :tool-call-id="part.toolCallId"
+                                  :def-codes="importPreparePending(part)!.defCodes ?? []"
+                                  readonly
+                                  :server-error="part.reason"
+                                  :read-only-reason="readOnlyReasonText(part) || null"
+                                  :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
+                                  :submit-handler="readonlyImportPrepareSubmitHandler"
+                              />
+                            </template>
                             <template v-else-if="part.name !== GENERATIVE_FORM_TOOL">
                               <div
                                   :class="['flex max-h-[min(280px,35vh)] flex-col gap-[8px] overflow-y-auto', SCROLLBAR_CLASS]">
@@ -4853,6 +4865,11 @@ function readOnlyFormValues(part: ToolPart): Record<string, unknown> | null {
  */
 function readonlyFilterCurrentValues(part: ToolPart): ExportFilterItemInput[] {
   return readonlyFilterCurrentValuesOf(part, ai.gateSubmissions[part.toolCallId])
+}
+
+/** 只读导入准备卡不可提交；保留必需契约 props，不新增提交路径。 */
+function readonlyImportPrepareSubmitHandler(): Promise<unknown> {
+  return Promise.resolve()
 }
 
 /**

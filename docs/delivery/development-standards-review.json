@@ -1185,6 +1185,66 @@
           "reason": "真实运行当前静态与交互自检：card-selfcheck.mjs STATIC_RC=0（commit-demo-selfcheck.log），card-interaction-selfcheck.mjs INTERACTION_RC=0（commit-demo-interaction-selfcheck.log），覆盖 41 场景、6+7 错误、三状态、截断 toast、上限禁用与删除恢复、模式切换、模板链接、滚动与平铺 Grid；external/worktree/main 三份 index.html 字节一致；逐 hunk 审查并核对无生产代码/测试改动；浏览器视觉验收与真实后端/模型为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:376f5108d1b0ca96a2ce5db596d883df5b559850daec40c452d944cb194a8562",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 审查最终暂存区 4 个纳管生产文件：ImportPrepareCard.vue 按验收 demo 重写上传准备卡模板、本地暂存零 API、提交才顺序上传并 getFiles 对账、六类全局与六类文件级错误、模式/模板独立代次、UNKNOWN/FAILED 服务端对账收口、服务端 UPLOAD 最小投影快照与历史只读中性展示；AiPanel.vue 只读分支新增 importPreparePending 原卡只读渲染且保留唯一 decide 提交出口；zh-CN.json 与 en-US.json 各 38 个 ai.importPrepare 键双语对齐并删除无来源 contentUnreadable 死键。2 个测试文件按 v4 规则排除。实际运行 5 个相关 spec 共 95 tests passed（RC=0）、vue-tsc --noEmit RC=0、eslint 生产两文件 RC=0，git diff --cached --check RC=0；无后端、导出逻辑、工具 schema 或依赖变更；全量前端、E2E、真实浏览器与真实模型为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T18:55:43+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash（施工提交执行者；DeepSeek 复审与 K3 终审已 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "仅新增 12 行 hunk：只读分支在 exportFilterPending 之后新增 v-else-if=importPreparePending(part) 的只读 ImportPrepareCard 渲染，传入 taskId/toolCallId/defCodes/readOnlyReason/serverError/readonly 与 noop readonlyImportPrepareSubmitHandler；未改 pending 分支、hitl-gate、suspended 首帧或 decide 提交链，不新增提交出口；由 ai-import-flow.spec.ts 完整链路与 suspended/取消用例验证。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 审查组件重写：模板对齐 FormRenderer 字段/radio/FMSG/滚动类并保留 data-testid；onFilesPicked 仅本地暂存与截断 ElMessage；setMode 不再 invalidateOperations，downloadTemplate 使用独立 templateToken；submit 仅按选择顺序调用 tasksApi.uploadFile 并 getFiles 权威对账，hadUploadFailure 阻止失败轮直接 submitHandler；reconcileLocalItems 将 UNKNOWN/FAILED 与同 fileName 服务端 UPLOAD 收口为已上传并去重，保留真正未知；快照保存本地状态与 serverFiles 的 defCode/fileName/fileType 最小投影，历史 readonly 中性展示且零 getTask/getFiles；所有 catch 走 logCaughtError；由 import-prepare-card.spec.ts 42 用例与 ai-import-flow.spec.ts 6 用例覆盖。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 审查 ai.importPrepare 英文块：标题/模板/文件类型/选择/计数/三态状态/全局 6 错误/文件级 6 错误/提交取消对齐验收 demo 定稿文案，新增 filesFromTaskRecord 并删除 fileErrorContentUnreadable 与旧死键；共 38 键，与 zh-CN.json 键集和占位符一致（locale-key-check.log: zhCount=38,enCount=38,sameKeys=true）。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 审查 ai.importPrepare 中文块：标题改为上传配置并开始预检，模板/文件类型/选择/计数/三态状态/全局 6 错误/文件级 6 错误/提交取消逐字对齐 demo COPY；新增 filesFromTaskRecord，删除 fileErrorContentUnreadable 与旧 missingUploads/allUploaded/singleFileOnly 等无消费者键；共 38 键，与 en-US.json 对齐且不触碰其他域文案。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对：复用 constants/upload.ts 的 checkUploadFile 与 uploadExtensionOf（未改该文件）、lodash 的 uniq/trim/take/head/join/includes/isEmpty/size、utils/markdown.ts 的 SCROLLBAR_CLASS、FormRenderer 同款 Tailwind 字段/radio/FMSG/链接类、既有 Element Plus ElMessage 与 tasksApi.uploadFile/downloadTemplates/downloadUploadFile/getFiles；未修改 package.json 或 lockfile，未新增依赖，未造第二套扩展名/5MB 常量。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批 diff 仅含 4 个前端 Vue/TS/JSON 文件与 2 个前端测试文件，没有 backend Java 源文件、方法签名、集合返回、Optional、Boolean 或 JSON 序列化形态变更，不适用 Java 50 行方法与 IDEA Reformat 门禁。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 ImportPrepareCard.vue 所有 catch（loadState、loadDefinitionNames、reconcileFiles、uploadPendingTargets、downloadTemplate、downloadUploadedFile、submit）均调用 logCaughtError；ApiError 4xx 映射 FAILED、网络/5xx 映射 UNKNOWN，对账失败置 filesState=unknown 并显示 reconcileUnknown 而不伪造成功；未解析后端自由文本或新增敏感日志；最终测试 4 组既有 parts-reducer stderr 已逐条分类为负面路径/桩缺失预期日志。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核对卡面与交互：单一 FMSG 全局错误区加文件卡底部文件级错误、三态状态与后选在前、上限禁用/删除恢复、截断只弹一次 3000ms ElMessage、模式切换保留本地文件且超限卡内报错、模板链接样式与下载中禁用、提交才上传、提交后原卡只读隐藏操作区并保留文件/下载入口、历史 readonly 中性展示、UNKNOWN 服务端已收去重不伪造 2/1 超限；38 个中英文 key 与 demo 文案一致。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对前端状态机：主操作 generation/operationToken/ownerKey/isCurrent 与模板下载独立 templateToken 隔离，setMode 不再作废初始加载，任务/toolCall/workspace/readonly/取消/卸载仍统一 invalidateOperations；submit 顺序为 uploadPendingTargets（withTestIdentity）→getFiles 权威对账→hadUploadFailure 阻断→唯一 props.submitHandler；reconcileLocalItems 仅将 UNKNOWN/FAILED 与未覆盖服务端 UPLOAD 收口；未改 API/SSE/Redis/工具 schema 或后端协议。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未引入字节流、SSE 增量解析、代理对或字素簇截断逻辑；文件名长度校验按既有前端 255 字符口径使用 file.name.length，展示由 Vue 模板插值转义防 XSS；locale JSON 与 Vue 文件为 UTF-8，git diff --cached --check 未发现空白或换行错误，无二次转码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存区仅 6 个批准前端文件（4 生产纳入指纹 + 2 测试按 v4 排除），源文件 diff 哈希与已批准 implementation.diff 一致（sha256:33f5a00ebba119fc2e3f555f66fda41754c801599700e46de661b75cdae4bd2f）；实测 5 个相关 spec 共 95 passed/RC=0（commit-tests.log）、vue-tsc --noEmit RC=0（commit-vue-tsc.log）、eslint 源码 RC=0（commit-eslint.log）、check-d6-sync --standards RC=0（commit-check-d6-standards.log）、git diff --cached --check RC=0；既有失败与基线一致并在 IMPLEMENTATION.md 记录；全量前端、后端 Maven、Playwright/真实浏览器、真实模型与真实后端联调为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
