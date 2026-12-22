@@ -51,7 +51,6 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
-import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultUserText;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.TruncationContract;
@@ -67,7 +66,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -83,7 +81,6 @@ import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.Strings;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -2702,8 +2699,8 @@ public class AiController {
      * B2：transcript 条目 → 既有 history 载荷形状。
      *
      * <p>只做形状映射，不做排序/去重（存储读取时已完成 last-wins + turnStartedAtMs 排序）。
-     * 工具结果仍走 {@link #historyToolResponses} 同一份用户面投影（信封解包 / 文案码 / resultView），
-     * 因此展示历史的卡面语义与实时帧同源。
+     * 工具结果由 {@link #transcriptToolResponse(TranscriptEntry)} 按写入的 outcome 单次投影（含 resultView），
+     * 展示历史的卡面语义与实时帧同源。
      */
     private List<Map<String, Object>> transcriptItems(List<TranscriptEntry> entries) {
         List<Map<String, Object>> items = new ArrayList<>(entries.size());
@@ -2871,228 +2868,47 @@ public class AiController {
                 item.put(TruncationContract.RETURNED_CHARS_FIELD, entry.toolReturnedChars());
             }
         }
+        if (entryOutcome == ToolOutcome.OK) {
+            Map<String, Object> view = historicalResultView(entry.toolCallId(), entry.name(), entry.result());
+            if (MapUtils.isNotEmpty(view)) {
+                item.put("resultView", view);
+            }
+        }
         return item;
     }
 
     /**
-     * 历史通道的工具结果（信封解包 + 用户面摘要）。
-     *
-     * <p>模型记忆里 {@code role:tool} 继续带信封 JSON（续跑与首轮同形），但 {@code /history}
-     * 是<b>回显给人/前端</b>的通道 —— 前端按 {@code responseData} 渲染工具结果原文，
-     * 直接透传信封会让卡片里出现一整段 {@code {"ok":...}}。因此先剥壳取 {@code message}，
-     * 再按 {@code code} 换成用户摘要（预算/步数/上游失败/资源锁/错入口/关闸/越 scope/超时/
-     * 他实例认领）；{@code outcome}/{@code code} 仍由 {@code toolCallStates} 原样回放。
-     * 命中摘要时以同名 {@code userTextCode} 透出原码供前端本地化；只有真正的模型信封才解包投影，
-     * 非信封结果按安全默认（未知）处理，不把技术原文透给用户。transcript 原文不走本方法，
-     * 由 {@link #transcriptToolResponse(TranscriptEntry)} 按写入的 outcome 单次投影。
+     * 历史 / transcript 共用的归档视图构造：只读持久化结果原文（{@code historical=true}），不查当前业务库。
      */
-    private List<Map<String, Object>> historyToolResponses(ToolResponseMessage message) {
-        List<Map<String, Object>> out = new ArrayList<>(message.getResponses().size());
-        for (ToolResponseMessage.ToolResponse response : message.getResponses()) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("id", response.id());
-            item.put("name", response.name());
-            EnvelopeDisplayFacts facts = envelopeDisplayFacts(response.responseData());
-            item.put("responseData", ToolResultUserText.forUser(facts.outcome(), response.name(), facts.code(),
-                    historyMessageText(response.responseData()), facts.target()));
-            item.put("userTextCode", ToolResultUserText.userTextCode(facts.outcome(), response.name(), facts.code(),
-                    facts.target()));
-            if (MapUtils.isNotEmpty(facts.target())) {
-                item.put("target", facts.target());
-            }
-            // 模型侧视图截断是**持久事实**（信封五字段），历史通道必须原样透出，
-            // 否则刷新后截断角标与 locale hover 消失（帧只活在实时流里）。
-            Map<String, Object> truncation = historyTruncation(response.responseData());
-            if (MapUtils.isNotEmpty(truncation)) {
-                item.putAll(truncation);
-            }
-            Map<String, Object> view = historyResultView(response);
-            if (MapUtils.isNotEmpty(view)) {
-                item.put("resultView", view);
-            }
-            out.add(item);
-        }
-        return out.isEmpty() ? List.of() : out;
-    }
-
-    /**
-     * 历史摘要只读信封里的机器码与结构化目标；非信封保持空事实。
-     */
-    private EnvelopeDisplayFacts envelopeDisplayFacts(String responseData) {
-        String json = ToolResultEnvelope.unwrapModelJson(responseData);
-        if (!Strings.CS.startsWith(StringUtils.trim(json), "{")) {
-            return EnvelopeDisplayFacts.EMPTY;
-        }
-        try {
-            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
-            if (node == null || !node.isObject() || !isToolResultEnvelope(node)) {
-                return EnvelopeDisplayFacts.EMPTY;
-            }
-            JsonNode code = node.get("code");
-            JsonNode outcome = node.get("outcome");
-            Map<String, Object> target = node.path("target").isObject()
-                    ? AiJsonUtils.OBJECT_MAPPER.convertValue(node.get("target"), Map.class) : Map.of();
-            return new EnvelopeDisplayFacts(ToolOutcome.fromWire(
-                    outcome == null || outcome.isNull() ? null : outcome.asText()),
-                    code == null || code.isNull() ? null : code.asText(), target);
-        } catch (Exception ex) {
-            // 展示增强不得让 /history 500：解析失败按"无码"处理，原文照旧
-            log.warn(
-                    "history tool result envelope code parse failed; passing through without code", ex);
-            return EnvelopeDisplayFacts.EMPTY;
-        }
-    }
-
-    private record EnvelopeDisplayFacts(ToolOutcome outcome, String code, Map<String, Object> target) {
-        private static final EnvelopeDisplayFacts EMPTY = new EnvelopeDisplayFacts(null, null, Map.of());
-    }
-
-    /**
-     * 历史通道的截断元数据：从持久化的工具结果信封里取回
-     * {@code truncated/strategy/originalChars/returnedChars}，并映射成前端段字段
-     * {@code noticeCode=model_view_truncated}。
-     *
-     * <p>为什么读信封而不是另存一份：模型侧裁剪就发生在
-     * {@code ToolResultEnvelope#toModelJson}，信封是这份事实的唯一持久来源；实时帧的截断字段
-     * 也由同一个 limiter 现算（{@code SseChatEmitter#markModelView}），两侧因此同源。
-     *
-     * <p>只对 {@code truncated=true} 出键：未截断/无信封保持载荷形状逐字不变。
-     * 信封可能带模型侧定界外壳（{@code <tool_result>}），先剥壳再解析。
-     */
-    private Map<String, Object> historyTruncation(String responseData) {
-        if (StringUtils.isBlank(responseData)) {
+    private Map<String, Object> historicalResultView(String toolCallId, String toolName, String resultText) {
+        if (this.resultViewProviders.isEmpty() || StringUtils.isBlank(toolName) || StringUtils.isBlank(toolCallId)) {
             return Map.of();
         }
-        try {
-            String json = ToolResultEnvelope.unwrapModelJson(responseData);
-            if (!Strings.CS.startsWith(StringUtils.trim(json), "{")) {
-                return Map.of();
-            }
-            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
-            if (node == null || !node.isObject() || !isToolResultEnvelope(node)
-                    || !node.path(TruncationContract.TRUNCATED_FIELD).asBoolean(false)) {
-                return Map.of();
-            }
-            Map<String, Object> fields = new LinkedHashMap<>();
-            fields.put(TruncationContract.TRUNCATED_FIELD, true);
-            fields.put(TruncationContract.NOTICE_CODE_FIELD, TruncationContract.NOTICE_CODE_MODEL_VIEW_TRUNCATED);
-            JsonNode strategy = node.get(TruncationContract.STRATEGY_FIELD);
-            if (strategy != null && strategy.isTextual()) {
-                fields.put(TruncationContract.STRATEGY_FIELD, strategy.asText());
-            }
-            for (String key : List.of(TruncationContract.ORIGINAL_CHARS_FIELD,
-                    TruncationContract.RETURNED_CHARS_FIELD)) {
-                JsonNode value = node.get(key);
-                if (value != null && value.isNumber()) {
-                    fields.put(key, value.asInt());
-                }
-            }
-            return fields;
-        } catch (Exception ex) {
-            // 展示增强不得让 /history 500：解析失败按"无截断元数据"处理
-            log.warn(
-                    "history tool result truncation metadata parse failed; passing through without fields", ex);
-            return Map.of();
-        }
-    }
-
-    /**
-     * 历史面的结果视图（按工具名从注册表重新派生；未声明投影的工具不产该键）。
-     *
-     * <p>三条口径与帧路径（`SpToolCallingManager#resultViewOf`）逐条对齐：
-     * ① 只对**成功结局**出视图 —— 失败/取消的卡面不产视图（"视图是成功结果的投影"）；
-     * ② 认领按工具名，投影器异常一律吞掉（展示增强不得让 {@code /history} 500）；
-     * ③ 返回空 Map 时不写键。
-     *
-     * <p><b>与帧路径唯一的差别</b>（Task 6 / BZ-33）：这里显式标 {@code historical=true}。
-     * 归档是"重放"，不允许再查一次业务库 —— 否则刷新后卡面显示的是今天的任务/数据，
-     * 与同轮 assistant 文本和历史"共 N 条"口径自相矛盾（不能每次 {@code /history} 都为每条历史
-     * {@code list_tasks} 重跑一次 {@code taskService.findAll()}）。
-     */
-    private Map<String, Object> historyResultView(ToolResponseMessage.ToolResponse response) {
-        if (this.resultViewProviders.isEmpty() || response.name() == null || response.id() == null) {
-            return Map.of();
-        }
-        if (!isHistoryOutcomeOk(response.responseData())) {
-            return Map.of();
-        }
-        String resultText = historyMessageText(response.responseData());
         for (ToolResultViewProvider provider : this.resultViewProviders) {
-            if (!provider.canSupport(response.name())) {
+            boolean supported;
+            try {
+                supported = provider.canSupport(toolName);
+            } catch (RuntimeException ex) {
+                log.warn("history resultView canSupport failed (no view this time, card shape without view) tool={} toolCallId={}",
+                        toolName, toolCallId, ex);
+                continue;
+            }
+            if (!supported) {
                 continue;
             }
             try {
                 // Task 6 / BZ-33：历史是"重放"，不是"重新查库"。投影器据此改用那次调用的结果原文，
                 // 不得用当前业务库改写归档卡面（不能每次 /history 都重跑 taskService.findAll()）。
-                ResultView view = provider.build(response.id(),
-                        response.name(), resultText, true);
+                ResultView view = provider.build(toolCallId, toolName, resultText, true);
                 return view == null ? Map.of() : view.toMap();
             } catch (RuntimeException ex) {
                 log.warn(
                         "history resultView build failed (no view this time, card shape without view) tool={} toolCallId={}",
-                        response.name(), response.id(), ex);
+                        toolName, toolCallId, ex);
                 return Map.of();
             }
         }
         return Map.of();
-    }
-
-    /**
-     * 历史响应的结局是否成功：信封带 {@code ok=false} ⇒ 否；非信封 / 无该键 ⇒ 仅视为"无失败证据"。
-     * 本判据只决定是否产出 resultView，<b>不代表</b>工具结局为成功（工具结局只认 outcome）。
-     */
-    private boolean isHistoryOutcomeOk(String responseData) {
-        String json = ToolResultEnvelope.unwrapModelJson(responseData);
-        if (!Strings.CS.startsWith(StringUtils.trim(json), "{")) {
-            return true;
-        }
-        try {
-            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
-            return node == null || !node.isObject() || node.path("ok").asBoolean(true);
-        } catch (Exception ex) {
-            log.warn("history tool result envelope parse failed; treating as no failure evidence", ex);
-            return true;
-        }
-    }
-
-    /**
-     * 历史工具结果的<b>用户面原文</b>：先剥模型侧定界外壳，再解信封取 {@code message}。
-     *
-     * <p>生产记忆里的 {@code responseData} 是 {@code toModelJson} 的产物
-     * （声明文本包裹的 tool_result 标签与结构化对象）。只做 {@link #unwrapEnvelope} 会因"整串不是以
-     * 空对象开头"而原样返回 ⇒ 卡面出现声明与内部信封 JSON。两步固定顺序：外壳 → 信封。</p>
-     */
-    private String historyMessageText(String responseData) {
-        return unwrapEnvelope(ToolResultEnvelope.unwrapModelJson(responseData));
-    }
-
-    /**
-     * 信封 JSON → {@code message} 原文；识别不了（非信封/普通 JSON 结果）一律原样返回。
-     */
-    private String unwrapEnvelope(String responseData) {
-        if (!Strings.CS.startsWith(StringUtils.trim(responseData), "{")) {
-            return responseData;
-        }
-        try {
-            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(responseData);
-            // 三键同现才当信封（outcome + retryable + message）：避免把"恰好也有 outcome/message
-            // 字段的普通工具 JSON 结果"误判成信封而吞掉原数据。
-            if (node != null && node.isObject() && isToolResultEnvelope(node)) {
-                return node.path("message").asText();
-            }
-        } catch (Exception ex) {
-            log.warn(
-                    "history tool result is not parseable envelope JSON; passing through raw text", ex);
-        }
-        return responseData;
-    }
-
-    /**
-     * 工具结果信封的三键签名（{@code outcome} 文本 + {@code retryable} 布尔 + {@code message} 文本）。
-     */
-    private static boolean isToolResultEnvelope(JsonNode node) {
-        return node.path("outcome").isTextual() && node.path("retryable").isBoolean()
-                && node.path("message").isTextual();
     }
 
     /**

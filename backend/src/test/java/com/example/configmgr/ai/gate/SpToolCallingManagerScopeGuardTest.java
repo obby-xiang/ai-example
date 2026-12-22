@@ -181,6 +181,7 @@ class SpToolCallingManagerScopeGuardTest {
         Map<String, Object> ledger = new LinkedHashMap<>();
         ledger.put("resultText", big);
         ledger.put("executedBy", "instance-old");
+        ledger.put("outcome", ToolOutcome.OK.wire());
         when(this.store.idemFor(RUN_ID, TOOL_CALL_ID)).thenReturn(ledger);
 
         ToolExecutionResult result = this.manager.executeToolCalls(prompt("list_tasks", "{}"),
@@ -247,6 +248,8 @@ class SpToolCallingManagerScopeGuardTest {
     private static RunSnapshot snapshot(AiContext context) {
         RunSnapshot snapshot = new RunSnapshot();
         snapshot.setRunId(RUN_ID);
+        snapshot.setTenantId(1L);
+        snapshot.setUserId(101L);
         snapshot.setStatus(RunSnapshot.RUNNING);
         snapshot.setContext(context.toMap());
         return snapshot;

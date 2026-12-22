@@ -3926,15 +3926,30 @@ public class SpToolCallingManager implements ToolCallingManager {
      * （帧上不多键，旧卡面逐字不变）。
      */
     private ResultView resultViewOf(PendingToolCall pending, String text, boolean ok) {
+        return resultViewOf(pending, text, ok, false);
+    }
+
+    /**
+     * 视图投影（可选历史通道）：{@code historical=true} 时必须由结果原文重建，不得查询当前业务库。
+     */
+    private ResultView resultViewOf(PendingToolCall pending, String text, boolean ok, boolean historical) {
         if (!ok || this.resultViewProviders.isEmpty()) {
             return null;
         }
         for (ToolResultViewProvider provider : this.resultViewProviders) {
-            if (!provider.canSupport(pending.getName())) {
+            boolean supported;
+            try {
+                supported = provider.canSupport(pending.getName());
+            } catch (RuntimeException ex) {
+                log.warn("resultView canSupport failed (no view for this provider) tool={} toolCallId={}",
+                        pending.getName(), pending.getToolCallId(), ex);
+                continue;
+            }
+            if (!supported) {
                 continue;
             }
             try {
-                ResultView view = provider.build(pending.getToolCallId(), pending.getName(), text);
+                ResultView view = provider.build(pending.getToolCallId(), pending.getName(), text, historical);
                 if (view != null) {
                     return view;
                 }
@@ -3944,6 +3959,40 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
         }
         return null;
+    }
+
+    private boolean hasResultViewProvider(PendingToolCall pending) {
+        String toolName = pending.getName();
+        if (StringUtils.isBlank(toolName) || this.resultViewProviders.isEmpty()) {
+            return false;
+        }
+        boolean uncertain = false;
+        for (ToolResultViewProvider provider : this.resultViewProviders) {
+            try {
+                if (provider.canSupport(toolName)) {
+                    return true;
+                }
+            } catch (RuntimeException ex) {
+                uncertain = true;
+                log.warn("resultView canSupport failed while checking resume compensation (continuing without view) tool={} toolCallId={}",
+                        toolName, pending.getToolCallId(), ex);
+            }
+        }
+        return uncertain;
+    }
+
+    /**
+     * 历史帧出口：无视图走既有三参 {@code toolResult}（归档确认不可得返回 null）；有视图走带视图的
+     * 真实归档确认并返回布尔结果。
+     */
+    private Boolean emitHistoricalResultView(String runId, PendingToolCall pending, String text) {
+        ResultView resultView = resultViewOf(pending, text, pending.effectiveOutcome() == ToolOutcome.OK, true);
+        String safeText = StringUtils.defaultString(text);
+        if (resultView == null) {
+            this.registry.of(runId).toolResult(pending, true, safeText);
+            return null;
+        }
+        return this.registry.of(runId).isToolResultArchived(pending, true, safeText, resultView, null);
     }
 
     /**
@@ -4206,7 +4255,15 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setResultText(reusedText);
         this.store.putPending(runId, pending);
         // 重放不重新执行：帧的结局由条目持久化的 outcome 决定，调用方不再传布尔结局。
-        this.registry.of(runId).toolResult(pending, true, StringUtils.defaultString(reusedText));
+        try {
+            if (BooleanUtils.isFalse(emitHistoricalResultView(runId, pending, reusedText))) {
+                log.warn("ledger replay tool_result not confirmed archived runId={} tool={} toolCallId={} outcome={}",
+                        runId, pending.getName(), pending.getToolCallId(), replayed.wire());
+            }
+        } catch (RuntimeException ex) {
+            log.warn("ledger replay failed to archive tool_result (replay continues) runId={} tool={} toolCallId={}",
+                    runId, pending.getName(), pending.getToolCallId(), ex);
+        }
         log.info("tool call hit the ledger; replaying the recorded result (no lock, no claim, no execution) runId={} tool={} toolCallId={} outcome={}",
                 runId, pending.getName(), pending.getToolCallId(), replayed.wire());
         return reusedText;
@@ -4494,6 +4551,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 && ToolOutcome.CODE_CREATE_TASK_TURN_LIMIT.equals(pending.effectiveCode())) {
             ensureCreateTaskLimitResultBeforeSettlement(runId, pending);
         }
+        ensureResumedResultViewBeforeSettlement(runId, pending);
         String text = StringUtils.defaultString(pending.getResultText());
         if (log.isDebugEnabled()) {
             log.debug("resume settlement reuses result runId={} toolCallId={} status={} executedBy={}", runId, pending.getToolCallId(),
@@ -4526,6 +4584,44 @@ public class SpToolCallingManager implements ToolCallingManager {
             log.warn(
                     "resume failed to re-send tool_start (settlement not blocked) runId={} toolCallId={}", runId,
                     pending.getToolCallId(), ex);
+        }
+    }
+
+    /**
+     * 续跑结算前幂等补发缺失的成功工具结果帧；仅处理有结果视图投影器的成功条目。
+     *
+     * <p>PRESENT 不重发；UNKNOWN 保守跳过（读降级不等于缺失）；视图由持久化结果原文重建，不查当前库。
+     */
+    private void ensureResumedResultViewBeforeSettlement(String runId, PendingToolCall pending) {
+        if (!pending.isExecuted() || pending.effectiveOutcome() != ToolOutcome.OK
+                || !hasResultViewProvider(pending)) {
+            return;
+        }
+        try {
+            SseChatEmitter emitter = this.registry.of(runId);
+            SseChatEmitter.ToolResultPresence presence = emitter.toolResultPresence(pending);
+            if (presence == SseChatEmitter.ToolResultPresence.PRESENT) {
+                return;
+            }
+            if (presence == SseChatEmitter.ToolResultPresence.UNKNOWN) {
+                log.warn("resume skipped missing tool_result compensation: archive presence unknown runId={} toolCallId={} tool={}",
+                        runId, pending.getToolCallId(), pending.getName());
+                return;
+            }
+            Boolean archived = emitHistoricalResultView(runId, pending, pending.getResultText());
+            if (BooleanUtils.isTrue(archived)) {
+                log.info("resume re-sent missing tool_result with historical resultView runId={} toolCallId={} tool={}",
+                        runId, pending.getToolCallId(), pending.getName());
+            } else if (BooleanUtils.isFalse(archived)) {
+                log.warn("resume tool_result compensation not confirmed archived runId={} toolCallId={} tool={}",
+                        runId, pending.getToolCallId(), pending.getName());
+            } else {
+                log.warn("resume re-sent missing tool_result via legacy frame without resultView (archive not confirmed) runId={} toolCallId={} tool={}",
+                        runId, pending.getToolCallId(), pending.getName());
+            }
+        } catch (RuntimeException ex) {
+            log.warn("resume failed to re-send missing tool_result (settlement not blocked) runId={} toolCallId={} tool={}",
+                    runId, pending.getToolCallId(), pending.getName(), ex);
         }
     }
 

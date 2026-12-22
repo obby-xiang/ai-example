@@ -1074,6 +1074,67 @@
           "reason": "最终暂存 7 文件（3 生产 + 4 测试按 v4 排除，另本 ledger）逐文件逐 hunk 审查；COMMIT-GREEN-CONTRACTS.log 53 tests/0F/0E BUILD SUCCESS，COMMIT-COMPILE.log 409 源文件 BUILD SUCCESS，COMMIT-CHECKSTYLE.log 0 violations，COMMIT-PMD.log BUILD SUCCESS；schema-structure-evidence.txt 复核 NORMALIZED_EQUAL=true 且原始差异仅 defCodes.description；全量测试、服务、真实模型/浏览器/Redis/数据库/E2E 与 IDEA Inspect Code 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:5722f28204f95d90e4bd34cf4cde4038b05d45bae3675765ae0b4d02a29848a8",
+      "status": "reviewed",
+      "reason": "提交前在 list-tasks-resultview-recovery worktree 将基线由 fa470632 安全同步到 origin/main 3cbbb7fe（stash -u→reset --hard→stash pop，SpToolCallingManager 自动合并无冲突，保留 51ce0828 canonical、fa470632 首帧、525dc687 启动回执汇总与 3cbbb7fe 提示词定稿修复）后，对最终暂存区逐文件逐 hunk 审查 6 个批准文件：SpToolCallingManager.java、AiController.java、ListTasksResultViewProvider.java 三个纳管生产文件（分别恢复历史 resultView 三路径/删除旧死链/同步 Javadoc）及 3 个测试文件（按 v4 排除：新增 ListTasksResultViewRecoveryTest.java，以及只补夹具/新增断言的 AiControllerHistoryTranscriptTest.java、SpToolCallingManagerScopeGuardTest.java）；另仅追加本 ledger 记录。功能逻辑变化清单 IMPLEMENTATION.md §4 与最终暂存 diff 一致，无其他 workstream 文件。IDEA Reformat Code 仅对 3 个生产文件执行返回 ok、无净变化；生产文件 SHA-256：SpToolCallingManager 8a947aac…、AiController 961d3b93…、ListTasksResultViewProvider f91b8050…。复跑证据：FINAL-recovery-test.log:423,427,434 为 14 tests/0F/0E BUILD SUCCESS；FINAL-scope-guard-target.log:67,71,78 为 ScopeGuard 目标用例 1/1 BUILD SUCCESS；FINAL-related-batch.log:411,424,440,695,777,782,931,2424,2476,2479 为 80 tests/4F/5E，失败逐项为既有披露的 ScopeGuard:126 断言漂移、ResultViewFrameTest 3 failures、ToolIdempotencyTest 5 errors；FINAL-static-clean-gates.log:26,42,49,59 为 clean compile 409 源文件、0 Checkstyle violations、PMD 7.29.0、BUILD SUCCESS。全量测试、服务、真实模型/浏览器/E2E、Redis/数据库与 IDEA Inspect Code 为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T17:31:23+08:00",
+      "reviewer": "agent-336 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "补齐 list_tasks 结果视图恢复三路径：成功结算后原 tool_result 缺失时续跑按 presence 幂等补偿；OK ledger 重放带 historical=true 重建的 resultView；/history transcript 成功条目返回 historical resultView。无视图/无 provider 工具保持既有三参 toolResult 调用与原文回退，删除旧 historyToolResponses 死链。",
+          "reason": "根因审计与用户明确规格要求恢复历史 list_tasks 表格卡面且不得查当前任务表、不得重复执行或写 ledger，旧死链按项目硬约束直接删除。",
+          "impact": "仅影响工具结果历史恢复/重放帧与 /history transcript 响应的可选 resultView 字段及异常 WARN 日志；工具 schema、模型文本、前端、Redis 键/TTL、SSE 帧类型、其他工具与正常执行/ledger 流程不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存 SpToolCallingManager.java：3935-3962 resultViewOf 增加 historical 重载并隔离 canSupport 异常；3964-3982 hasResultViewProvider 异常降级；3988-3996 emitHistoricalResultView 无视图走原三参 toolResult 返回 null、有视图走 isToolResultArchived 返回真实结果；4258-4266 ledger 重放仅 false 记 WARN 且继续；4554 与 4595-4626 续跑结算前补偿保留 PRESENT/UNKNOWN/MISSING 分支，true 才 INFO，false/null/异常均 WARN 且不阻断；未改上游 3595-3608 启动摘要文案与既有执行/ledger 语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存 ListTasksResultViewProvider.java:30 仅同步 Javadoc 引用 historyResultView 为 historicalResultView；provider 的 canSupport/build/historical 文本重建与任务表查询逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存 AiController.java：2871-2875 transcriptToolResponse 仅对 ToolOutcome.OK 添加 historical resultView；2883-2912 historicalResultView 对 canSupport/build 异常 WARN 回退，historical=true 只解析持久化文本；删除无生产消费者的 historyToolResponses/historyResultView/isHistoryOutcomeOk/envelopeDisplayFacts/EnvelopeDisplayFacts/historyTruncation/historyMessageText/unwrapEnvelope/isToolResultEnvelope 及无用导入，同步 Javadoc；保留现行 responseData/userTextCode/截断投影和上游启动回执逻辑。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存生产 diff：未改 pom/依赖文件，无新增库或自写通用工具；复用既有 ToolResultViewProvider、ListTasksResultViewProvider、SseChatEmitter 三参/带视图出口、BooleanUtils、StringUtils、MapUtils 与既有 provider 文本解析。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 个生产文件：新增方法分支均有显式大括号、命名符合既有风格；resultViewOf 3935-3962、hasResultViewProvider 3964-3982、emitHistoricalResultView 3988-3996、续跑补偿 4595-4626、historicalResultView 2883-2912 均未超行数/复杂度门槛；Boolean 三态用 BooleanUtils，集合不返回 null；IDEA Reformat 仅生产文件返回 ok；Checkstyle 0 violations、PMD BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 catch 均为英文参数化 WARN 且带上下文与末尾 Throwable：SpToolCallingManager 3941-3947/3951-3959/3970-3981/4263-4266/4622-4625，AiController 2889-2894/2904-2909；仅真实归档确认返回 true 才记 INFO 补发成功，false/null/异常均 WARN，不伪造成功；无原始结果正文或敏感信息日志。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批仅后端 resultView 可选字段与历史入口恢复，未改前端组件、卡片样式、i18n、滚动、按钮或确认交互；异常与不可解析静默回退原文旧卡面。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对：未改 Redis 键/TTL/脚本、SSE 帧类型、工具 schema、锁或状态机；补偿按既有 toolResultPresence 的 PRESENT/UNKNOWN/MISSING 幂等判断，PRESENT 不重发、UNKNOWN 保守跳过；ledger 重放只 putPending 与发帧，不 claim/不执行/不写 ledger；多实例同持久化文本确定性重建。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未引入字节流、SSE 增量解析或截断逻辑；历史与回退原文按既有字符串透传，中文占位/结果文本不变，解析复用 ListTasksResultViewProvider fromPersistedText，git diff --cached --check 通过。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 6 文件（3 生产 + 3 测试按 v4 排除）逐文件逐 hunk 审查并核对原复核证据；FINAL-recovery-test.log:423,427,434 为 14/14 BUILD SUCCESS，FINAL-scope-guard-target.log:67,71,78 为 1/1 BUILD SUCCESS，FINAL-related-batch.log:411,424,440,695,777,782,931,2424,2476,2479 为 80 tests/4F/5E 且既有披露失败逐项可核，FINAL-static-clean-gates.log:26,42,49,59 为 clean compile 409 源文件/0 Checkstyle/PMD/BUILD SUCCESS；全量测试、服务、真实模型/浏览器/Redis/数据库/E2E 与 IDEA Inspect Code 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

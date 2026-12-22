@@ -27,7 +27,7 @@ import java.util.Optional;
  * 这里改为<b>同一数据源</b>（{@link TaskService#findAll()}，与 {@code AiTools#listTasks()} 同一次查询同一排序）
  * 取结构化行：视图与文本同源不同投影，与 {@code ResultView} 的"两通道同源"取向一致。
  *
- * <p><b>历史归档</b>（{@code AiController#historyResultView}）走
+ * <p><b>历史归档</b>（{@code AiController#historicalResultView}）走
  * {@link #build(String, String, String, boolean)} 的 {@code historical=true} 分支：那时"当时的
  * 结构化数据源"已不存在，再查库读到的是<b>今天</b>的任务表 —— 归档卡面会与同轮 assistant 文本
  * 自相矛盾（BZ-33），且每次刷新都要全量载入一遍任务表（BZ-09 的放大器）。
