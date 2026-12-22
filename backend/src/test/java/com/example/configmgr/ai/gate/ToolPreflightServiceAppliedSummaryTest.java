@@ -14,8 +14,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 已确认导出输入的筛选摘要：只有明确有效空条件才是“不筛选”；null/空 items 与任一不可解析条件
- * 整段退回确认卡提示，不输出部分事实，不用 String.valueOf 伪造 Map/嵌套/空白值。
+ * 已确认导出输入的筛选摘要：只有明确有效空条件才是“不筛选”；可解析条件逐项输出，
+ * 不可解析项跳过且不掩盖其他有效项；全部不可解析时仍退回确认卡提示，不用 String.valueOf
+ * 伪造 Map/嵌套/空白值。
  */
 class ToolPreflightServiceAppliedSummaryTest {
 
@@ -44,13 +45,23 @@ class ToolPreflightServiceAppliedSummaryTest {
     }
 
     @Test
-    void partiallyUnparseableConditionFallsBackWithoutPartialClauses() {
+    void partiallyUnparseableConditionKeepsKnownClauses() {
         ToolPreflightService service = service();
 
         ExportJobInput mixed = input(Map.of(
                 "taxCalcCommunityCode", List.of("0001"),
                 "unknownField", "x"));
-        assertThat(service.exportAppliedConditionSummary(mixed)).isEqualTo(HINT);
+        assertThat(service.exportAppliedConditionSummary(mixed)).isEqualTo("计税单元：0001");
+    }
+
+    @Test
+    void partiallyUnparseableItemDoesNotHideOtherItems() {
+        ToolPreflightService service = service();
+
+        ExportJobInput mixedItems = new ExportJobInput(7L, List.of(
+                new ExportJobInput.Item(DEF, Map.of("taxCalcCommunityCode", List.of("0001"))),
+                new ExportJobInput.Item("", Map.of("unknownField", "x"))), 1L, "sha256:x");
+        assertThat(service.exportAppliedConditionSummary(mixedItems)).isEqualTo("计税单元：0001");
     }
 
     @Test

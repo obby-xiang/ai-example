@@ -1262,8 +1262,8 @@ public class ToolPreflightService {
     /**
      * 创建摘要的条件行：只读 {@code {fields:[{fieldCode,operator,value,defCode?}]}} 的展示解析。
      * 不做 normalize、不新增通过/拒绝结论；IMPORT 没有导出筛选条件时不产生该行，返回 {@code null}；
-     * 可生成摘要时直接输出摘要，存在丢弃条件时加部分无效后缀，
-     * 有丢弃且摘要不可生成时返回“未识别到有效的筛选条件”，无丢弃且不可生成时保持“暂未确定”。
+     * 可生成摘要的条件逐项输出，无法生成摘要的单项跳过；直接输出摘要，存在丢弃条件时加部分无效后缀，
+     * 全部无法生成时有丢弃返回“未识别到有效的筛选条件”，无丢弃保持“暂未确定”。
      */
     private String createConditionSummary(ConditionsRequest requested, String type,
                                           List<String> defCodes, boolean english, SchemaSnapshotContext schema,
@@ -1290,10 +1290,12 @@ public class ToolPreflightService {
         List<String> clauses = new ArrayList<>(fields.size());
         for (JsonNode entry : fields) {
             String clause = conditionSummaryClause(entry, defCodes, english, schema);
-            if (clause == null) {
-                return notDetermined(english);
+            if (clause != null) {
+                clauses.add(clause);
             }
-            clauses.add(clause);
+        }
+        if (CollectionUtils.isEmpty(clauses)) {
+            return notDetermined(english);
         }
         return StringUtils.join(clauses, english ? "; " : "；");
     }
@@ -1805,9 +1807,9 @@ public class ToolPreflightService {
 
     /**
      * 已确认导出输入的筛选摘要：字段/算子/值复用 {@link #conditionSummaryClause(JsonNode, List, boolean,
-     * SchemaSnapshotContext)} 的同一口径，不新增第二套渲染。只有“非空 items 且全部条件项为空”才是
-     * “不筛选（全部数据）”；null/空 items、未知字段、Map/嵌套集合、空白值等任一条件不可解析时，
-     * 整段退回“在确认卡中核对筛选条件”，不把未知写成无筛选，也不输出部分解析结果。
+     * SchemaSnapshotContext)} 的同一口径，不新增第二套渲染。可解析条件逐项输出，不可解析项跳过且不输出；
+     * 只有“非空有效 items 且全部条件项为空”才是“不筛选（全部数据）”；null/空 items 或全部条件无法生成
+     * 摘要时退回“在确认卡中核对筛选条件”，不把未知写成无筛选。
      */
     public String exportAppliedConditionSummary(ExportJobInput input) {
         String hint = "在确认卡中核对筛选条件";
@@ -1817,10 +1819,12 @@ public class ToolPreflightService {
         List<String> defCodes = input.items().stream().map(ExportJobInput.Item::defCode).toList();
         List<String> clauses = new ArrayList<>();
         boolean hasConditions = false;
+        boolean hasUnconfirmableItem = false;
         SchemaSnapshotContext schema = newSchemaSnapshotContext();
         for (ExportJobInput.Item item : input.items()) {
             if (item == null || StringUtils.isBlank(item.defCode())) {
-                return hint;
+                hasUnconfirmableItem = true;
+                continue;
             }
             if (MapUtils.isEmpty(item.conditions())) {
                 continue;
@@ -1828,13 +1832,18 @@ public class ToolPreflightService {
             hasConditions = true;
             for (Map.Entry<String, Object> condition : item.conditions().entrySet()) {
                 String clause = appliedConditionClause(item, condition, defCodes, schema);
-                if (clause == null) {
-                    return hint;
+                if (clause != null) {
+                    clauses.add(clause);
                 }
-                clauses.add(clause);
             }
         }
-        return hasConditions ? StringUtils.join(clauses, "；") : "不筛选（全部数据）";
+        if (CollectionUtils.isNotEmpty(clauses)) {
+            return StringUtils.join(clauses, "；");
+        }
+        if (hasConditions || hasUnconfirmableItem) {
+            return hint;
+        }
+        return "不筛选（全部数据）";
     }
 
     private String appliedConditionClause(ExportJobInput.Item item, Map.Entry<String, Object> condition,

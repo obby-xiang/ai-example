@@ -475,6 +475,62 @@
           "reason": "按最终暂存区逐文件逐 hunk 审查 1 个生产文件与 1 个测试文件，测试代码按 v4 排除；rebase 后执行 CreateTaskReferenceResolverTest 与 HtaxReferenceResolutionTest 共 72 tests（0 failures、1 既有基线 NoSuchMethodException），CreateEntryHitlProtectionTest 两条 dropped 摘要专项测试 2 tests 全通过；实际 compile 与测试编译成功、checkstyle 0 violations、pmd BUILD SUCCESS；IDEA Reformat Code 返回无差异；未运行全量测试、服务、真实模型或 E2E。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0e3d6ba7f24bb94db8231ef87adbe8875119d0368013381202e6d742cfbc6574",
+      "status": "reviewed",
+      "reason": "本批暂存 1 个生产文件 ToolPreflightService.java 与 2 个测试文件（测试按 v4 排除，不进入指纹与 files）：逐文件逐 hunk 审查 recognizedFilterSummary 改为逐项收集非 null clause 并用 CollectionUtils.isEmpty(clauses) 判断全部不可生成时回退 notDetermined，exportAppliedConditionSummary 跳过空 defCode item 与不可解析 condition、存在有效 clause 时输出部分事实并在无有效 clause 时按 hasConditions/hasUnconfirmableItem 保留原回退，未改 createConditionSummary 四态文案、IMPORT null、reportHash 与条件解析/校验；已在 b58392ba 基线上执行 IDEA Reformat Code（返回无差异）、相关类批量测试 163 tests/14F/1E（失败均与既有基线一致）、实际 javac 409+949 源文件编译、compile/checkstyle(0 violations)/pmd 均 BUILD SUCCESS；证据与未执行边界见仓外 SUMMARY-PARTIAL-IMPLEMENTATION.md 与 summary-partial-13/14 日志；提交门禁在本记录暂存后执行。",
+      "reviewedAt": "2026-12-22T11:49:29+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "ToolPreflightService.recognizedFilterSummary 逐项调用 conditionSummaryClause，clause 为 null 时跳过并继续收集其他有效 clause；仅当用 CollectionUtils.isEmpty(clauses) 判断没有任何有效 clause 时返回 notDetermined，createConditionSummary 既有四态包装、IMPORT null、中文后缀与 reportHash 不变。",
+          "reason": "用户批准修复单条不可解析导致已有有效摘要被整体掩盖的问题，保留可确定条件摘要并隐藏无法确认项，不把展示不可确认误加为“部分条件不合法”。",
+          "impact": "仅创建条件摘要展示：已知项+未知项并存时输出已知项；全部不可生成仍保持“暂未确定/未识别到有效的筛选条件”；不改变条件解析、校验、丢弃标记、schema 或续跑。"
+        },
+        {
+          "change": "ToolPreflightService.exportAppliedConditionSummary 跳过空 defCode item 与不可解析 condition，继续收集可解析 clause；有有效 clause 时输出部分事实，否则在存在条件或不可确认 item 时回退“在确认卡中核对筛选条件”，仅全部有效 item 条件为空时返回“不筛选（全部数据）”。",
+          "reason": "与用户批准的已确认导出筛选摘要部分事实输出一致，避免单项不可解析掩盖其他有效条件，同时不把未知写成无筛选。",
+          "impact": "仅已确认导出筛选摘要展示回退与局部输出；启动校验、条件归一化、schema、提示词与启动行为未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：createConditionSummary Javadoc 机械合并“逐项输出/单项跳过”与既有四态说明，方法体未改；recognizedFilterSummary 从遇错立即返回改为跳过 null clause 收集有效项，并用 CollectionUtils.isEmpty(clauses) 在全部无效时回退 notDetermined；exportAppliedConditionSummary Javadoc 与实现同步为跳过空 defCode/不可解析条件、CollectionUtils.isNotEmpty(clauses) 输出部分事实、否则按 hasConditions||hasUnconfirmableItem 回退确认卡提示、否则返回不筛选（全部数据）；未改其他方法、文案或配置。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用文件既有 org.apache.commons.collections4.CollectionUtils.isEmpty/isNotEmpty、MapUtils.isEmpty、StringUtils.isBlank/join 与 Java 标准集合/流，无新增依赖或 import；集合判空均符合公共能力优先规范。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ToolPreflightService.java 保持 UTF-8 空格缩进；recognizedFilterSummary 与 exportAppliedConditionSummary 方法长度/圈复杂度符合限制，显式大括号，Boolean/集合/字符串用法保持既有契约，无新增 null 返回或废弃 API；最终暂存后 IDEA Reformat Code 返回无差异。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未新增或修改生产日志、异常类型、catch 或错误出口；摘要失败仅按既有 fallback 返回提示文本，不涉及异常处理或敏感信息输出。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "按批准规格调整创建条件摘要与已确认导出筛选摘要的展示行为：可解析项输出、不可解析项跳过且不输出；沿用既有“在确认卡中核对筛选条件”“不筛选（全部数据）”“暂未确定/未识别到有效的筛选条件”及 dropped 后缀，未新增提示语，未修改 IMPORT null 或四态文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "仅修改 ToolPreflightService 内摘要展示方法与 Javadoc，未触及 API/SSE 帧、Redis 键或脚本、锁、状态机、并发、续跑、启动校验或 reportHash 计算。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 解码、SSE 帧解析、代理对/字素簇截断或流式逻辑；中文标点与分隔符沿用既有常量，git diff --cached --check 返回 0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按最终暂存区逐文件逐 hunk 审查 1 个生产文件与 2 个测试文件，测试代码按 v4 排除；在 b58392ba 基线执行相关类批量 163 tests/14F/1E（14F/1E 与既有基线同名，新增摘要与税单元 mixed 用例通过）、实际 javac 编译 409+949 源文件、compile/checkstyle(0 violations)/pmd BUILD SUCCESS、IDEA Reformat Code 无差异；未运行全量测试、服务、真实模型或 E2E。"
+        }
+      }
     }
   ]
 }

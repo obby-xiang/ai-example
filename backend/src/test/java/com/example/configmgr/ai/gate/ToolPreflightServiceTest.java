@@ -1032,6 +1032,34 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
+	void createTaskConditionSummaryKeepsKnownClauseWhenAnotherEntryCannotBeSummarized() {
+		ToolPreflightService service = createSummaryService();
+
+		ToolPreflightService.PreflightReport report = service.inspect("create_task",
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+						+ "{\"fieldCode\":\"noSuchField\",\"operator\":\"EQ\",\"value\":\"x\"},"
+						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
+				AiContext.empty());
+
+		assertThat(report.conditionSummary())
+				.isEqualTo("计税单元A：0021");
+		assertThat(report.conditionSummary()).doesNotContain("部分条件不合法", "noSuchField");
+	}
+
+	@Test
+	void createTaskConditionSummaryStaysNotDeterminedWhenNoEntryCanBeSummarized() {
+		ToolPreflightService service = createSummaryService();
+
+		ToolPreflightService.PreflightReport report = service.inspect("create_task",
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{\"fields\":["
+						+ "{\"fieldCode\":\"noSuchField\",\"operator\":\"EQ\",\"value\":\"x\"},"
+						+ "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"NOPE\",\"value\":[\"0021\"]}]}}",
+				AiContext.empty());
+
+		assertThat(report.conditionSummary()).isEqualTo("暂未确定");
+	}
+
+	@Test
 	void createTaskSummaryDoesNotChangeTargetOrReportHash() {
 		ToolPreflightService service = createSummaryService();
 		String arguments = "{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\"],\"conditions\":{}}";
