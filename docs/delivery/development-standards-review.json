@@ -1290,6 +1290,57 @@
           "reason": "逐 hunk 审查最终暂存区 5 文件（1 生产纳入指纹 + 4 测试按 v4 排除），生产 diff 与已批准 implementation.diff 一致（sha256:07dbd80ea7763573830b199edd9c5a09f8922c63f282a05811a068a2fea6ae6d）；复跑 33/33 与 34/34 测试 RC=0、clean test-compile 409 主源/951 测试源 RC=0、Checkstyle 0 violations RC=0、PMD 7.29.0 RC=0、IDEA Reformat 生产文件 ok 无 diff、git diff --cached --check RC=0；既有失败同基线集合，全量后端/前端/服务/真实模型/Redis/E2E 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:debe676db777ce6c4208b3b60f559b6f66cf1bde4f6c546192ab8697d8e8c5ad",
+      "status": "reviewed",
+      "reason": "提交推送期间远端 main 前进到 dd509332（修复导入任务省略配置编码被创建预检拒绝），本提交已 rebase 到 origin/main dd509332 并保留上游 IMPORT 预检修复与全部既有修复；冲突仅在 ledger，已保留 dd509332 的 ledger 记录后追加本批记录。最终暂存区 2 个批准文件（ToolPreflightService.java、ToolPreflightServiceConditionSummaryStructureTest.java，测试按 v4 排除）并仅追加本 ledger 记录。逐 hunk 审查生产文件：ToolPreflightService.java 在本批基线 78adf006 上仅新增 Spring @NonNull import、RecognizedFilterSummary(boolean hasRecognizedClause, @NonNull String text) 私有 record、@NonNull recognizedFilterSummary 返回结构化 record、createConditionSummary 改读 hasRecognizedClause() 并移除 notDetermined 文案等值比较；与 dd509332 的 IMPORT 预检改动（applyCreateDefCodeCheck/checkCreateDefCodes）互不冲突并共同保留，未改 canonical/resolver/audit/schema 或其他生产文件。DeepSeek 最终与 K3 §@NonNull 短返修复审均 APPROVED；IDEA Reformat Code 仅对生产文件执行返回 ok、无净变化（SHA-256 8335424c…）。rebased 后复跑证据：COMMIT-rebased-structure.log:76,80,87 为 3/3 BUILD SUCCESS，COMMIT-rebased-core-batch.log:256,260,267 为 6 类合计 49/49 BUILD SUCCESS（上游 dd509332 在 ToolPreflightImportCreateTest 新增 1 项，故由原 48 增为 49），COMMIT-rebased-static-clean-gates.log:26,42,49,59 为 clean compile 409 源文件、0 Checkstyle violations、PMD 7.29.0、BUILD SUCCESS；git diff --cached --check 通过。全量后端测试、前端/E2E、服务启动、真实模型/Redis/多实例与 IDEA Inspect Code 为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T19:54:33+08:00",
+      "reviewer": "agent-336 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "recognizedFilterSummary 改为返回私有结构化 record RecognizedFilterSummary(boolean hasRecognizedClause, @NonNull String text)，createConditionSummary 仅按 hasRecognizedClause() 分支；补齐 record 组件与方法返回值 Spring @NonNull。",
+          "reason": "消除 notDetermined 本地化展示文案等值判断，改用明确结构化状态；满足非空契约注解规范。",
+          "impact": "内部方法/记录结构变化，四态、IMPORT null、中英文输出、已知+未知、部分非法后缀、全无效固定句与清理/压缩/历史流程行为不变；未改 API/SSE/Redis/schema/canonical/resolver/audit/其他生产文件。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存 ToolPreflightService.java：:50 新增 org.springframework.lang.NonNull import；:1278-1282 createConditionSummary 改读 summary.hasRecognizedClause()，移除 Strings.CS.equals(summary, notDetermined(english))；:1285 私有 record RecognizedFilterSummary(boolean hasRecognizedClause, @NonNull String text)；:1288-1305 recognizedFilterSummary 返回 @NonNull record，无 fields/非数组/空数组/无 clause 分支返回 false+notDetermined，有效 clause 返回 true+join 文本；保留 rebase 上游 dd509332 的 applyCreateDefCodeCheck/checkCreateDefCodes IMPORT 预检修改；未改 conditionSummaryClause/清理/压缩/canonical/resolver/audit/schema 或其他文件。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对生产 diff：无新增依赖或 pom 变化；复用既有 StringUtils.join、CollectionUtils.isEmpty、Java record 与现有 Spring lang @NonNull；未手写重复通用工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 ToolPreflightService.java：私有不可变 record 承载结构化状态，hasRecognizedClause() 布尔访问器命名合规，@NonNull 组件/返回值复用 Spring 注解且未增加重复运行时校验；方法规模与复杂度未增；IDEA Reformat 仅生产文件执行返回 ok 无净变化；Checkstyle 0 violations、PMD 7.29.0 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批 hunk 未新增或修改 catch、日志、异常出口或重试/降级路径；条件摘要无 clause 分支沿用既有 notDetermined/noRecognizedFiltersText 文案且不伪造结果。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无前端、卡片、滚动或 i18n 变更；本批仅替换后端内部摘要状态判定来源，中英文现有展示文本逐字保持。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未改 API/SSE/Redis 键、TTL、锁、幂等、并发或状态机；仅 createConditionSummary 读取同对象内新建 record 的 hasRecognizedClause 状态，不引入共享可变状态或新存储。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、代理对/字素簇截断、分页或二次转码；中文/英文固定文案原样保留，git diff --cached --check 通过。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 2 文件（1 生产 + 1 测试按 v4 排除）逐文件逐 hunk 审查并核对审批记录；rebase 到 dd509332 后保留上游 IMPORT 预检修复；IDEA Reformat 仅生产文件返回 ok（SHA-256 8335424c…）；COMMIT-rebased-structure.log:76,80,87 为 3/3 BUILD SUCCESS，COMMIT-rebased-core-batch.log:256,260,267 为 6 类合计 49/49 BUILD SUCCESS，COMMIT-rebased-static-clean-gates.log:26,42,49,59 为 clean compile 409 源文件/Checkstyle 0/PMD 7.29.0/BUILD SUCCESS；git diff --cached --check RC=0；全量后端、前端/E2E、服务、真实模型/Redis/多实例与 IDEA Inspect Code 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

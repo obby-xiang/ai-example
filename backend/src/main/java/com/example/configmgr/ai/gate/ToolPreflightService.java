@@ -47,6 +47,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
@@ -1278,18 +1279,22 @@ public class ToolPreflightService {
         if (!Strings.CI.equals("EXPORT", type) || !requested.present()) {
             return notDetermined(english);
         }
-        String summary = recognizedFilterSummary(requested.node(), defCodes, english, schema);
-        if (Strings.CS.equals(summary, notDetermined(english))) {
-            return hasDroppedConditions ? noRecognizedFiltersText(english) : summary;
+        RecognizedFilterSummary summary = recognizedFilterSummary(requested.node(), defCodes, english, schema);
+        if (!summary.hasRecognizedClause()) {
+            return hasDroppedConditions ? noRecognizedFiltersText(english) : summary.text();
         }
-        return hasDroppedConditions ? StringUtils.join(summary, invalidConditionsSuffix(english)) : summary;
+        return hasDroppedConditions ? StringUtils.join(summary.text(), invalidConditionsSuffix(english)) : summary.text();
     }
 
-    private String recognizedFilterSummary(JsonNode node, List<String> defCodes, boolean english,
-                                           SchemaSnapshotContext schema) {
+    private record RecognizedFilterSummary(boolean hasRecognizedClause, @NonNull String text) {
+    }
+
+    @NonNull
+    private RecognizedFilterSummary recognizedFilterSummary(JsonNode node, List<String> defCodes, boolean english,
+                                                            SchemaSnapshotContext schema) {
         JsonNode fields = node == null ? null : node.get("fields");
         if (fields == null || !fields.isArray() || fields.isEmpty()) {
-            return notDetermined(english);
+            return new RecognizedFilterSummary(false, notDetermined(english));
         }
         List<String> clauses = new ArrayList<>(fields.size());
         for (JsonNode entry : fields) {
@@ -1299,9 +1304,9 @@ public class ToolPreflightService {
             }
         }
         if (CollectionUtils.isEmpty(clauses)) {
-            return notDetermined(english);
+            return new RecognizedFilterSummary(false, notDetermined(english));
         }
-        return StringUtils.join(clauses, english ? "; " : "；");
+        return new RecognizedFilterSummary(true, StringUtils.join(clauses, english ? "; " : "；"));
     }
 
     private static String noRecognizedFiltersText(boolean english) {
