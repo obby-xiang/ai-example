@@ -531,6 +531,67 @@
           "reason": "按最终暂存区逐文件逐 hunk 审查 1 个生产文件与 2 个测试文件，测试代码按 v4 排除；在 b58392ba 基线执行相关类批量 163 tests/14F/1E（14F/1E 与既有基线同名，新增摘要与税单元 mixed 用例通过）、实际 javac 编译 409+949 源文件、compile/checkstyle(0 violations)/pmd BUILD SUCCESS、IDEA Reformat Code 无差异；未运行全量测试、服务、真实模型或 E2E。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c10e83c868406bfc15a08d0f46af66dcbdc58ca5c730fc7c426997d644f45814",
+      "status": "reviewed",
+      "reason": "本批暂存 2 个非测试规范文档 AGENTS.md 与 docs/delivery/agent-collaboration.md：逐文件逐 hunk 对照 K31-DRAFT.md 第 15-121 行定稿核对 AGENTS.md 新增 1 条硬约束及协同文档 §3 交接说明与五行交接表、§4/§4.1 标题替换、§4.2-§4.4 施工自检/独立审查/返修复审门禁新增内容，既有正文与 §5-§7 未改；Node 只读逐字比对 4 个定稿块全部 OK，标题层级、表格列数与既有相对链接已核对，git diff --check 返回 0；本批仅规范文档，无代码/配置/接口变化，未运行测试、编译、IDEA、服务或 E2E（均 NOT_RUN），未将静态审查冒充实测；最终暂存后执行 node scripts/ci/check-d6-sync.mjs --standards 与真实 pre-commit，提交推送待本记录暂存后按门禁执行。",
+      "reviewedAt": "2026-12-22T12:01:00+08:00",
+      "reviewer": "agent-336 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "AGENTS.md 在“验证、提交与协同”既有模型分工条目（:75）与原 worktree 条目（:77）之间新增 :76 硬约束：主控派发须使用协同规则强制交接清单，完整提供明确规格、修改边界、绝对路径、真实模型身份/wire 和证据路径；DeepSeek 施工送审及独立审查须逐项检查用户规格、业务逻辑、开发规范、协同规范、功能逻辑变化清单、测试证据和 diff 范围并留存 PASS/FAIL 证据，任何未查或 FAIL 不得 APPROVED，DeepSeek 全过后才进入新的 K3.1 Pro 短实例终审。",
+          "reason": "K3.1 Pro 定稿 K31-DRAFT.md:26 经独立 K3 审查 APPROVED，要求把强制交接与逐项审查门禁固化为项目硬约束。",
+          "impact": "仅规范协同与审查流程；无产品代码、配置、接口、数据、状态机、前端交互、测试或功能逻辑变化。"
+        },
+        {
+          "change": "docs/delivery/agent-collaboration.md 在原 §3 派发路径段落（:37 保留）后新增 :39-47 强制交接说明及五项交接表；原 §4 标题替换为 :51-53 的 §4/§4.1 并保留原正文；在 §4.1 末尾与 §5（:102）之间新增 :64-100 的 §4.2 DeepSeek 施工者送审自检表、§4.3 独立 DeepSeek 审查门禁表、§4.4 返修复审与 K3.1 Pro 终审入口。",
+          "reason": "K3.1 Pro 定稿 K31-DRAFT.md:44-54、68-70、84-120 经独立 K3 审查 APPROVED，要求把强制交接清单、施工七域自检、独立审查七域门禁、证据一致性、限范围返修复审和短实例终审入口写成可核对规则。",
+          "impact": "仅规范文档条款与审查流程；未改既有 §2 权威顺序、§3 独立性/短返修例外及 §5-§7 内容，无产品功能逻辑变化。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对：仅在 :75 既有模型分工条目与 :77 原 worktree 条目之间新增 :76 一条硬约束，内容与 K31-DRAFT.md:26 逐字一致；既有 :1-75、:77-80 未改，定稿逐字比对返回 OK，git diff --check 返回 0，该文件 diff 为 1 insertion、0 deletion。"
+        },
+        {
+          "path": "docs/delivery/agent-collaboration.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对：:37 原派发路径段落保留，新增 :39-47 强制交接说明与交接表（每行 2 列，内容与 K31-DRAFT.md:44-54 一致）；原 §4 标题替换为 :51-53 的 §4/§4.1 标题（与 K31-DRAFT.md:68-70 一致），原 §4 正文 :55-62 完整保留；:64-100 新增 §4.2 施工自检、§4.3 独立审查、§4.4 返修复审与终审入口（与 K31-DRAFT.md:84-120 一致，标题位于 :64/:78/:96，表格每行 4 列），§5 仍在 :102 且 §5-§7 未改；定稿逐字比对 3 个块均 OK，git diff --check 返回 0。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改两份 Markdown 规范文档，不涉及依赖授权、工具库复用或公共能力映射，未改 backend/pom.xml、frontend/package.json 或锁文件。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java/TypeScript/Vue 源码、方法、API 或集合/JSON 序列化变化，仅规范文档文本；不触发 IDEA Reformat Code 或编译门禁，二者均如实记为 NOT_RUN。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改任何生产日志、异常类型、catch、限流或错误出口；两份文档的新增规则不涉及日志配置或运行时异常处理。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批修改的是智能体协同与审查规则文档，不涉及产品 ToC 用户可见文案、静默恢复、卡片渲染、i18n 或前端交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批未修改 API/SSE 协议、取消幂等、Redis 键/脚本、状态机、并发、模型调用资源边界或其他运行时代码；仅新增规范条款。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 解码、代理对/字素簇、SSE 帧解析或截断逻辑；两份文档为 UTF-8 中文 Markdown，git diff --check 返回 0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按最终暂存区逐文件逐 hunk 审查 AGENTS.md 与 docs/delivery/agent-collaboration.md：K31-DRAFT.md 4 个定稿块 Node 逐字比对全部 OK，锚点与标题/表格列数/既有链接目标已核对，git diff --check 返回 0；实际 diff 仅两份文档（52 insertions、1 deletion），无代码/配置变更；文档-only 范围下单元测试、编译、IDEA、服务、真实模型与 E2E 均 NOT_RUN，未写成通过；ledger 指纹与暂存内容一致后执行 standards 门禁与真实 pre-commit。"
+        }
+      }
     }
   ]
 }
