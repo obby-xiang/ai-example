@@ -1048,7 +1048,8 @@
     "engineFailed": "Failed to load the spreadsheet engine: {error}",
     "engineTimeout": "Loading the spreadsheet engine timed out (not ready after {seconds}s). Check your network and try again.",
     "engineUnmounted": "The spreadsheet engine is not mounted (component unmounted). Reopen the online editor.",
-    "engineNotReady": "The spreadsheet engine is not ready (component unmounted). Reopen the online editor."
+    "engineNotReady": "The spreadsheet engine is not ready (component unmounted). Reopen the online editor.",
+    "noDataSheet": "The workbook has no recognizable data sheet"
   },
   "excel": {
     "issue": {
@@ -1655,6 +1656,11 @@
       "noTaskBound": "No task is bound; the current edits cannot be saved",
       "uploadNotReady": "The UPLOAD file for \"{code}\" is not ready; it cannot be saved",
       "gridNotReadyToSave": "The editor grid for \"{code}\" is not ready; it cannot be saved",
+      "findSummary": "Find results: {count} matches, page {page}/{pages}",
+      "findPrev": "Previous",
+      "findNext": "Next",
+      "findZero": "No matches found",
+      "findLocation": "{sheet} row {row}, column {col}",
       "msg": {
         "saveInProgress": "The current edits are being saved; please wait",
         "editsChangedDuringSave": "Edits changed while saving; unsaved changes remain. Please save again.",

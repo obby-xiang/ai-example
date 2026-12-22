@@ -3,7 +3,9 @@ import { createPinia, setActivePinia } from 'pinia'
 import { executeFrontendTool } from '@/utils/frontend-tools'
 import { registerExcelAiTools, type ExcelAiHost } from '@/utils/excel-ai-tools'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { ActiveSheetRef, SheetTable } from '@/types/excel-ai'
+import type { ActiveSheetRef } from '@/types/excel-ai'
+import type { FixtureSheet } from './excel-remediation-fixtures'
+import { buildStructure, readTableRange, sheetColCount } from './excel-remediation-fixtures'
 
 vi.mock('@/router', () => ({
     default: { push: async () => undefined },
@@ -11,13 +13,17 @@ vi.mock('@/router', () => ({
 }))
 
 function makeHost(options: {partial?: boolean} = {}) {
+    const table: FixtureSheet = {sheetName: 'Sheet1', sheetIndex: 0, headers: ['name', 'code'], rows: [['Alpha', 'A-1'], ['Beta', 'B-1']]}
+    const auxTable: FixtureSheet = {sheetName: 'AuxSheet', sheetIndex: 1, visible: false, headers: ['name', 'code'], rows: [['Aux', 'X-1']]}
     const state = {
-        table: {sheetName: 'Sheet1', sheetIndex: 0, headers: ['name', 'code'], rows: [['Alpha', 'A-1'], ['Beta', 'B-1']]} as SheetTable,
+        table,
+        auxTable,
         active: {sheetName: 'Sheet1', sheetIndex: 0} as ActiveSheetRef,
         version: 1,
         writes: [] as Array<{row: number; col: number; value: unknown}>,
         partial: options.partial ?? false
     }
+    const sheets = (): FixtureSheet[] => [state.table, state.auxTable]
     const host: ExcelAiHost = {
         workbooks: () => [{workbookId: '7:DEMO', defCode: 'DEMO', name: '演示配置'}],
         currentWorkbookId: () => '7:DEMO',
@@ -26,10 +32,29 @@ function makeHost(options: {partial?: boolean} = {}) {
         loadGeneration: () => 1,
         contentVersion: () => state.version,
         activeSheet: () => state.active,
-        tables: () => [state.table],
-        activeDataTable: () => state.table,
+        structure: () => buildStructure(sheets(), state.active.sheetIndex),
+        readRange: (sheetRef, range, target) => {
+            const sheet = sheets().find((item) =>
+                item.sheetIndex === sheetRef.sheetIndex && item.sheetName === sheetRef.sheetName)
+            if (!sheet || sheet.visible === false) {
+                return null
+            }
+            if (range.row < 0 || range.col < 0 || range.rowCount < 1 || range.colCount < 1
+                || range.row + range.rowCount > sheet.rows.length
+                || range.col + range.colCount > sheetColCount(sheet)) {
+                return null
+            }
+            return readTableRange(sheet, range, target)
+        },
         navigateToWorkbook: async () => undefined,
-        selectSheet: async () => true,
+        selectSheet: async (ref) => {
+            const hit = sheets().find((sheet) => sheet.sheetName === ref.sheetName && sheet.sheetIndex === ref.sheetIndex)
+            if (!hit) {
+                return false
+            }
+            state.active = {...ref}
+            return true
+        },
         selectRange: () => true,
         writeCells: (updates) => {
             state.writes.push(...updates.map((update) => ({...update})))
@@ -241,7 +266,6 @@ describe('excel_replace 本地预览与确认生命周期', () => {
     it('辅助表不是当前活动注册数据 sheet 时 replace 拒绝且零写入', async () => {
         const {host, state} = makeHost()
         state.active = {sheetName: 'AuxSheet', sheetIndex: 1}
-        host.activeDataTable = () => null
         const session = registerExcelAiTools(host)
         try {
             const result = await run('excel_replace', {workbookId: '7:DEMO', searchString: 'Alpha', replacement: 'X'})

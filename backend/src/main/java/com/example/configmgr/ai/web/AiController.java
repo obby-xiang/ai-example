@@ -1092,6 +1092,11 @@ public class AiController {
                 extra.put(key, clientExtra.get(key));
             }
         }
+        boolean excelPage = "excel-editor".equals(client.page());
+        if (!excelPage || !clientExtra.containsKey("workbookId") || !clientExtra.containsKey("workbooks")) {
+            extra.remove("workbookId");
+            extra.remove("workbooks");
+        }
         Object serverImportMode = extra.get("importMode");
         if (StringUtils.isBlank(Objects.toString(serverImportMode, null))
                 && clientExtra.get("importMode") != null) {

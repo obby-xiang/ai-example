@@ -22,6 +22,7 @@ import { parseFieldOptions, type ConfigField } from '@/types/definition'
 import { loadSpreadCore, loadSpreadExcelIO, type SpreadSheets } from '@/utils/spreadjs'
 import { logCaughtError } from '@/utils/log-caught-error'
 import { takeGraphemePrefix } from '@/utils/graphemes'
+import { isRegisteredDataSheetEntry } from '@/utils/excel-data-sheets'
 
 
 /** SpreadJS 工作表类型（默认导入的名称空间下的 Worksheet）。 */
@@ -666,7 +667,11 @@ async function buildXlsx(sheets: readonly XlsxSheet[]): Promise<Blob> {
         return cellsXml === '' ? '' : `<row r="${rowIndex + 1}">${cellsXml}</row>`
       })
       .join('')
-    return `${XML_HEADER}<worksheet xmlns="${MAIN_NS}"><sheetData>${rowsXml}</sheetData></worksheet>`
+    const maxCols = sheet.rows.reduce((max, cells) => Math.max(max, cells.length), 0)
+    const dimension = sheet.rows.length > 0 && maxCols > 0
+      ? `<dimension ref="A1:${columnLetter(maxCols - 1)}${sheet.rows.length}"/>`
+      : '<dimension ref="A1"/>'
+    return `${XML_HEADER}<worksheet xmlns="${MAIN_NS}">${dimension}<sheetData>${rowsXml}</sheetData></worksheet>`
   })
 
   const workbookSheets = sheets
@@ -810,25 +815,29 @@ function sampleRow(fields: readonly ConfigField[]): Record<string, unknown> {
   return sample
 }
 
-/** 取数据工作表（跳过 `_` 前缀的隐藏表，与后端 findDataSheet 同规则）。 */
+function sheetVisible(sheet: SpreadWorksheet): boolean {
+  const candidate = sheet as unknown as {visible?: () => unknown}
+  if (typeof candidate.visible !== 'function') {
+    return true
+  }
+  const value = candidate.visible()
+  if (typeof value === 'boolean') {
+    return value
+  }
+  // SpreadJS Worksheet.visible() 返回 SheetTabVisible 枚举：hidden=0 / visible=1 / veryHidden=2。
+  return typeof value === 'number' ? value === 1 : true
+}
+
+/** 取首个合法注册数据工作表（统一 helper 排除水印/辅助/隐藏表，不回退首个表）。 */
 export function findDataSheet(workbook: GC.Spread.Sheets.Workbook): SpreadWorksheet | null {
   const count = workbook.getSheetCount()
   for (let index = 0; index < count; index += 1) {
     const sheet = workbook.getSheet(index)
-    const name = sheet.name()
-    if (!name.startsWith('_')) {
+    if (sheet && isRegisteredDataSheetEntry({sheetName: sheet.name(), visible: sheetVisible(sheet)})) {
       return sheet
     }
   }
-  return count > 0 ? workbook.getSheet(0) : null
-}
-
-/** 当前 activity sheet 是否为注册数据 sheet（辅助表不得被 replace/history 写入）。 */
-export function isRegisteredDataSheet(
-  workbook: GC.Spread.Sheets.Workbook,
-  sheet: SpreadWorksheet | null
-): boolean {
-  return sheet !== null && findDataSheet(workbook) === sheet
+  return null
 }
 
 // ── JSZip：解包 / 打包 ────────────────────────────────────────────────────────

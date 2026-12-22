@@ -203,6 +203,17 @@ class ExcelToolGuardTest {
         assertThat(guard.inspectResult(null, null, replaceArgs,
                 "{\"status\":\"partially_applied\",\"planId\":\"p-1\",\"contentVersion\":5}").accepted()).isTrue();
         assertThat(guard.inspectResult(null, null, replaceArgs, "{\"status\":\"rejected\"}").accepted()).isTrue();
+        assertThat(guard.inspectResult(null, null, replaceArgs,
+                "{\"status\":\"rejected\",\"code\":\"EXCEL_REPLACE_CELL_LIMIT_EXCEEDED\"}").accepted()).isTrue();
+        assertThat(guard.inspectResult(null, null, replaceArgs,
+                "{\"status\":\"rejected\",\"code\":\"EXCEL_REPLACE_UPDATE_LIMIT_EXCEEDED\"}").accepted()).isTrue();
+        assertThat(guard.inspectResult(null, null, replaceArgs,
+                "{\"status\":\"rejected\",\"code\":\"EXCEL_HISTORY_CAPACITY_EXHAUSTED\"}").accepted()).isTrue();
+        assertThat(guard.inspectResult(null, null, findArgs,
+                "{\"status\":\"rejected\",\"code\":\"EXCEL_FIND_PAGE_LIMIT_EXCEEDED\"}").accepted()).isTrue();
+        assertThat(guard.inspectResult(null, null, historyArgs,
+                "{\"status\":\"rejected\",\"appliedSteps\":0,\"contentVersion\":4,\"canUndo\":false,\"canRedo\":false,\"code\":\"EXCEL_HISTORY_CAPACITY_EXHAUSTED\"}")
+                .accepted()).isTrue();
         assertThat(guard.inspectResult(null, null, historyArgs,
                 "{\"status\":\"undone\",\"appliedSteps\":1,\"contentVersion\":4,\"canUndo\":true,\"canRedo\":true}")
                 .accepted()).isTrue();
@@ -227,6 +238,14 @@ class ExcelToolGuardTest {
                 "{\"status\":\"completed\",\"localQueryId\":\"q-1\",\"found\":true}").accepted()).isFalse();
         assertThat(guard.inspectResult(null, null, findArgs, "{\"status\":\"rejected\",\"matchCount\":0}").accepted())
                 .isFalse();
+        assertThat(guard.inspectResult(null, null, replaceArgs,
+                "{\"status\":\"rejected\",\"code\":\"EXCEL_UNKNOWN_CODE\"}").accepted()).isFalse();
+        assertThat(guard.inspectResult(null, null, replaceArgs,
+                "{\"status\":\"rejected\",\"code\":\"EXCEL_REPLACE_CELL_LIMIT_EXCEEDED\",\"before\":[\"a\"]}")
+                .accepted()).isFalse();
+        assertThat(guard.inspectResult(null, null, findArgs,
+                "{\"status\":\"completed\",\"localQueryId\":\"q-1\",\"code\":\"EXCEL_FIND_PAGE_LIMIT_EXCEEDED\"}")
+                .accepted()).isFalse();
         assertThat(guard.inspectResult(null, null, replaceArgs,
                 "{\"status\":\"succeeded\",\"planId\":\"p-1\",\"contentVersion\":4,\"before\":[\"a\"]}").accepted())
                 .isFalse();

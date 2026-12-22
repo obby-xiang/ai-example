@@ -46,7 +46,6 @@ import {
   blobToWorkbookJson,
   buildRowsXlsxBlob,
   findDataSheet,
-  isRegisteredDataSheet,
   readRows,
   setRows,
   validateRows,
@@ -56,8 +55,11 @@ import {
 import { loadSpreadCore, type SpreadSheets } from '@/utils/spreadjs'
 import { userFacingErrorText } from '@/utils/ui-error'
 import { logCaughtError } from '@/utils/log-caught-error'
+import { isRegisteredDataSheetEntry } from '@/utils/excel-data-sheets'
+import { readRegisteredRange, structureOfWorkbook, worksheetVisible } from '@/utils/excel-worksheet-read'
 import type { ConfigField } from '@/types/definition'
 import { parseRowData } from '@/types/data'
+import type { WorkbookStructure } from '@/types/excel-ai'
 import type { SheetAdapter, SheetCellUpdate, SheetSelection } from '@/utils/sheet-tools'
 
 const { t } = useI18n()
@@ -94,6 +96,8 @@ const emit = defineEmits<{
    * `null` = 选区被清空。程序化载入 / 上色期间（`restoring`）不触发。
    */
   (event: 'selection-changed', selection: SheetSelection | null): void
+  /** 活动 sheet 变化（含用户手动切换 sheet 页签），供页面即时失效本地查询快照。 */
+  (event: 'active-sheet-changed'): void
 }>()
 
 const host = ref<HTMLDivElement | null>(null)
@@ -324,6 +328,13 @@ async function initEngine(): Promise<void> {
     }
     const instance = new gs.Spread.Sheets.Workbook(host.value)
     bindSheetEvents(gs, instance.getActiveSheet())
+    if (typeof instance.bind === 'function' && gs.Spread.Sheets.Events.ActiveSheetChanged) {
+      instance.bind(gs.Spread.Sheets.Events.ActiveSheetChanged, () => {
+        if (!restoring) {
+          emit('active-sheet-changed')
+        }
+      })
+    }
     workbook.value = instance
     spreadNs = gs
     applyReadOnly()
@@ -459,7 +470,10 @@ async function loadFromJson(json: string, fieldDefs: readonly ConfigField[]): Pr
     restoring = true
     try {
       instance.fromJSON(json)
-      const sheet = findDataSheet(instance) ?? instance.getActiveSheet()
+      const sheet = findDataSheet(instance)
+      if (!sheet) {
+        throw new Error(t('sheet.noDataSheet'))
+      }
       fields = fieldDefs
       if (!isEmpty(fieldDefs)) {
         applyColumnsToSheet(spreadNs, sheet, fieldDefs)
@@ -487,7 +501,10 @@ async function loadFromXlsx(blob: Blob, fieldDefs: readonly ConfigField[]): Prom
     if (!instance || isEmpty(fieldDefs)) {
       return { missingHeaders: fieldDefs.map((field) => field.label) }
     }
-    const sheet = findDataSheet(instance) ?? instance.getActiveSheet()
+    const sheet = findDataSheet(instance)
+    if (!sheet) {
+      return { missingHeaders: fieldDefs.map((field) => field.label) }
+    }
     return { missingHeaders: readRows(sheet, fieldDefs).missingHeaders }
   } finally {
     finishLoad()
@@ -581,36 +598,6 @@ const workbookInstanceId = ((): string => {
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
   return `wb-${suffix}`
 })()
-
-/** 把一张 worksheet 读成数据表（表头 + 不含表头的数据行，全部转文本；另带 TEXT/FORMULA 本地数据）。 */
-function readSheetTable(sheet: SpreadWorksheet, sheetIndex: number): { sheetName: string; sheetIndex: number; headers: string[]; rows: string[][]; texts: string[][]; formulas: string[][] } {
-  const rowTotal = Math.max(0, sheet.getRowCount())
-  const colTotal = Math.max(0, sheet.getColumnCount())
-  const headers: string[] = []
-  for (let col = 0; col < colTotal; col += 1) {
-    headers.push(String(sheet.getValue(0, col) ?? ''))
-  }
-  const rows: string[][] = []
-  const texts: string[][] = []
-  const formulas: string[][] = []
-  for (let row = 1; row < rowTotal; row += 1) {
-    const values: string[] = []
-    const displayTexts: string[] = []
-    const formulaTexts: string[] = []
-    for (let col = 0; col < colTotal; col += 1) {
-      const raw = sheet.getValue(row, col)
-      values.push(raw === null || raw === undefined ? '' : String(raw))
-      const text = typeof sheet.getText === 'function' ? sheet.getText(row, col) : null
-      displayTexts.push(text === null || text === undefined ? (raw === null || raw === undefined ? '' : String(raw)) : String(text))
-      const formula = typeof sheet.getFormula === 'function' ? sheet.getFormula(row, col) : null
-      formulaTexts.push(formula === null || formula === undefined ? '' : String(formula))
-    }
-    rows.push(values)
-    texts.push(displayTexts)
-    formulas.push(formulaTexts)
-  }
-  return {sheetName: sheet.name(), sheetIndex, headers, rows, texts, formulas}
-}
 
 /** 工作表实例身份（重建换实例 ⇒ 换 id；同一实例稳定）。 */
 let sheetInstanceSequence = 0
@@ -810,31 +797,24 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
       const sheet = instance.getActiveSheet()
       return sheet ? {sheetName: sheet.name(), sheetIndex: instance.getActiveSheetIndex()} : null
     },
-    sheetTables: () => {
+    sheetStructure: (): WorkbookStructure => {
       const instance = workbook.value
       if (!instance) {
-        return []
+        throw new Error('Spreadsheet engine is not ready; cannot describe workbook structure')
       }
-      const tables: Array<{sheetName: string; sheetIndex: number; headers: string[]; rows: string[][]}> = []
-      for (let index = 0; index < instance.getSheetCount(); index += 1) {
-        const sheet = instance.getSheet(index)
-        if (sheet) {
-          tables.push(readSheetTable(sheet, index))
-        }
-      }
-      return tables
+      return structureOfWorkbook(instance)
     },
-    activeDataTable: () => {
+    readRange: (sheetName, sheetIndex, range, target) => {
       const instance = workbook.value
       if (!instance) {
         return null
       }
-      const index = instance.getActiveSheetIndex()
-      const sheet = instance.getActiveSheet()
-      if (!sheet || !isRegisteredDataSheet(instance, sheet)) {
+      try {
+        return readRegisteredRange(instance, sheetName, sheetIndex, range, target)
+      } catch (error) {
+        logCaughtError(error, 'components/SpreadGrid.vue:readRange')
         return null
       }
-      return readSheetTable(sheet, index)
     },
     selectSheet: (sheetName: string, sheetIndex: number): boolean => {
       const instance = workbook.value
@@ -849,8 +829,13 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
       return true
     },
     selectRange: (range): boolean => {
+      const instance = workbook.value
       const sheet = activeSheet()
-      if (!sheet) {
+      if (!instance || !sheet) {
+        return false
+      }
+      const visible = worksheetVisible(sheet)
+      if (!isRegisteredDataSheetEntry({sheetName: sheet.name(), visible})) {
         return false
       }
       const rows = Math.max(0, sheet.getRowCount() - 1)
@@ -860,6 +845,14 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
         return false
       }
       sheet.setSelection(range.row + 1, range.col, range.rowCount, range.colCount)
+      const view = sheet as unknown as {showCell?: (row: number, col: number, v: number, h: number) => void}
+      if (typeof view.showCell === 'function') {
+        try {
+          view.showCell(range.row + 1, range.col, 0, 0)
+        } catch (error) {
+          logCaughtError(error, 'components/SpreadGrid.vue:selectRangeScroll')
+        }
+      }
       return true
     },
     whenLoaded,

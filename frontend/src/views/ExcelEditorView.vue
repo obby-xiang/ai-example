@@ -87,6 +87,39 @@
       <el-button size="small" type="primary" class="mt-2" @click="reloadActive">{{ t('views.excelEditor.retryLoad') }}</el-button>
     </el-alert>
 
+    <div
+        v-if="findView"
+        class="mb-3 rounded border border-solid border-[#e4e7ed] bg-[#fafafa] px-3 py-2"
+        data-testid="excel-find-panel"
+    >
+      <div class="flex items-center gap-2 text-xs text-[#606266]">
+        <span data-testid="excel-find-summary">
+          {{ t('views.excelEditor.findSummary', {count: findView.totalMatches, page: findView.page, pages: findView.totalPages}) }}
+        </span>
+        <el-button size="small" :disabled="findView.page <= 1" data-testid="excel-find-prev" @click="changeFindPage(findView.page - 1)">
+          {{ t('views.excelEditor.findPrev') }}
+        </el-button>
+        <el-button size="small" :disabled="findView.page >= findView.totalPages" data-testid="excel-find-next" @click="changeFindPage(findView.page + 1)">
+          {{ t('views.excelEditor.findNext') }}
+        </el-button>
+      </div>
+      <div v-if="findView.totalMatches === 0" class="mt-1 text-xs text-[#909399]" data-testid="excel-find-zero">
+        {{ t('views.excelEditor.findZero') }}
+      </div>
+      <div v-else class="mt-1 flex flex-wrap gap-1">
+        <el-button
+            v-for="(match, index) in findView.matches"
+            :key="`${match.sheetIndex}:${match.row}:${match.col}`"
+            size="small"
+            text
+            data-testid="excel-find-locate"
+            @click="locateFindMatch(index)"
+        >
+          {{ t('views.excelEditor.findLocation', {sheet: match.sheetName, row: match.row + 2, col: match.col + 1}) }}
+        </el-button>
+      </div>
+    </div>
+
     <div v-if="selectedCodes.length > 0" class="flex gap-4 items-start">
       <div class="flex flex-col gap-1 w-[260px] shrink-0" role="tablist" :aria-label="t('views.excelEditor.selectedTabsAria')">
         <button
@@ -122,6 +155,7 @@
             :def-code="activeDefCode"
             :sheet-name="defName(activeDefCode)"
             @data-changed="onGridChanged"
+            @active-sheet-changed="onActiveSheetChanged"
         />
         <el-empty v-if="!activeDefCode && !loading" :description="t('views.excelEditor.selectDef')" :image-size="60"/>
       </div>
@@ -149,14 +183,17 @@ import {logCaughtError} from '@/utils/log-caught-error'
 import {userFacingErrorText} from '@/utils/ui-error'
 import type {SheetAdapter} from '@/utils/sheet-tools'
 import {
-  ExcelWorkbookMetaCache,
   leaveExcelEditor,
   registerExcelAiTools,
   type ExcelAiHost,
   type ExcelAiSession
 } from '@/utils/excel-ai-tools'
+import {loadWorkbookStructureOnly} from '@/utils/excel-workbook-preflight'
+import {preflightWorkbookStructure} from '@/utils/excel-data-sheets'
+import type {LocalQuerySnapshot} from '@/utils/excel-ai-plans'
 import {useWorkspaceStore} from '@/stores/workspace'
 import type {ConfigDefinition, ConfigField} from '@/types/definition'
+import type {ActiveSheetRef, ExcelRange} from '@/types/excel-ai'
 import type {Task} from '@/types/task'
 
 interface GridApi {
@@ -212,20 +249,45 @@ let uploadOwner: object | null = null
 
 const workspace = useWorkspaceStore()
 let excelAiSession: ExcelAiSession | null = null
+let unsubscribeExcelQuery: (() => void) | null = null
 
-/** 已加载 Workbook 的结构元数据缓存（仅本页内存、仅结构；不保存单元格内容，不挂载第二工作簿执行器）。 */
-const workbookMetaCache = new ExcelWorkbookMetaCache()
+interface FindViewState {
+  localQueryId: string
+  totalMatches: number
+  page: number
+  pageSize: number
+  totalPages: number
+  matches: Array<{sheetName: string; sheetIndex: number; row: number; col: number}>
+}
 
-function rememberWorkbookTables(): void {
-  const id = excelWorkbookId()
-  if (id === null) {
+const findView = ref<FindViewState | null>(null)
+
+function projectFindView(snapshot: LocalQuerySnapshot | null): FindViewState | null {
+  if (!snapshot) {
+    return null
+  }
+  return {
+    localQueryId: snapshot.localQueryId,
+    totalMatches: snapshot.totalMatches,
+    page: snapshot.page,
+    pageSize: snapshot.pageSize,
+    totalPages: Math.max(1, Math.ceil(snapshot.totalMatches / snapshot.pageSize)),
+    matches: snapshot.matches.map((match) => ({...match}))
+  }
+}
+
+function changeFindPage(page: number): void {
+  if (!findView.value) {
     return
   }
-  const adapter = excelAdapter()
-  if (!adapter) {
+  excelAiSession?.showQueryPage(findView.value.localQueryId, page)
+}
+
+function locateFindMatch(index: number): void {
+  if (!findView.value) {
     return
   }
-  workbookMetaCache.remember(id, adapter.sheetTables?.() ?? [], adapter.activeSheetInfo?.() ?? null)
+  void excelAiSession?.locateQueryMatch(findView.value.localQueryId, index)
 }
 
 function excelWorkbookId(): string | null {
@@ -235,8 +297,8 @@ function excelWorkbookId(): string | null {
   return `${taskId.value}:${activeDefCode.value}`
 }
 
-function syncExcelWorkspace(): void {
-  if (taskId.value === null || activeDefCode.value === '') {
+function enterExcelPageContext(): void {
+  if (taskId.value === null) {
     return
   }
   workspace.enterPage({
@@ -244,14 +306,23 @@ function syncExcelWorkspace(): void {
     page: 'excel-editor',
     taskType: task.value?.type ?? null,
     step: task.value?.currentStep ?? null,
-    taskId: taskId.value,
-    workbookId: excelWorkbookId(),
-    workbooks: selectedCodes.value.map((code) => ({
-      workbookId: `${taskId.value}:${code}`,
-      defCode: code,
-      name: defName(code)
-    }))
+    taskId: taskId.value
   })
+}
+
+function syncExcelWorkspace(): void {
+  if (taskId.value === null || activeDefCode.value === '') {
+    return
+  }
+  workspace.setExcelWorkbookContext(excelWorkbookId(), selectedCodes.value.map((code) => ({
+    workbookId: `${taskId.value}:${code}`,
+    defCode: code,
+    name: defName(code)
+  })))
+}
+
+function clearExcelAiState(): void {
+  excelAiSession?.clearState()
 }
 
 function excelAdapter(): SheetAdapter | null {
@@ -261,6 +332,44 @@ function excelAdapter(): SheetAdapter | null {
     logCaughtError(error, 'views/ExcelEditorView.vue:excelAdapter')
     return null
   }
+}
+
+async function preflightExcelNavigation(target: {
+  workbookId: string
+  sheetName?: string
+  sheetIndex?: number
+  range?: ExcelRange
+}): Promise<boolean> {
+  if (target.workbookId === excelWorkbookId()) {
+    const adapter = excelAdapter()
+    let structure = null
+    try {
+      structure = adapter?.sheetStructure?.() ?? null
+    } catch (error) {
+      logCaughtError(error, 'views/ExcelEditorView.vue:preflightLiveStructure')
+      return false
+    }
+    return structure !== null && preflightWorkbookStructure(structure, adapter?.activeSheetInfo?.() ?? null, target)
+  }
+  const generation = taskGeneration
+  const structure = await loadWorkbookStructureOnly(target.workbookId, {
+    generation: () => taskGeneration,
+    downloadUploadFile: (targetTaskId, defCode) =>
+      tasksApi.downloadUploadFile(targetTaskId, defCode, withTestIdentity()),
+    downloadTemplate: (defCode) => definitionsApi.downloadTemplate(defCode, withTestIdentity()),
+    isMissingUploadError,
+    logError: (error, location) => logCaughtError(error, location)
+  })
+  if (!structure || generation !== taskGeneration) {
+    return false
+  }
+  const activeEntry = structure.activeSheetIndex === null
+    ? null
+    : structure.sheets.find((sheet) => sheet.sheetIndex === structure.activeSheetIndex) ?? null
+  const active: ActiveSheetRef | null = activeEntry
+    ? {sheetName: activeEntry.sheetName, sheetIndex: activeEntry.sheetIndex}
+    : null
+  return preflightWorkbookStructure(structure, active, target)
 }
 
 function buildExcelHost(): ExcelAiHost {
@@ -276,8 +385,16 @@ function buildExcelHost(): ExcelAiHost {
     loadGeneration: () => excelAdapter()?.loadGeneration?.() ?? 0,
     contentVersion: () => excelAdapter()?.contentVersion?.() ?? 0,
     activeSheet: () => excelAdapter()?.activeSheetInfo?.() ?? null,
-    tables: () => excelAdapter()?.sheetTables?.() ?? [],
-    activeDataTable: () => excelAdapter()?.activeDataTable?.() ?? null,
+    structure: () => {
+      try {
+        return excelAdapter()?.sheetStructure?.() ?? null
+      } catch (error) {
+        logCaughtError(error, 'views/ExcelEditorView.vue:hostStructure')
+        return null
+      }
+    },
+    readRange: (sheet, range, target) =>
+      excelAdapter()?.readRange?.(sheet.sheetName, sheet.sheetIndex, range, target) ?? null,
     navigateToWorkbook: async (defCode) => {
       const switched = await switchTo(defCode)
       if (!switched) {
@@ -285,22 +402,29 @@ function buildExcelHost(): ExcelAiHost {
       }
       await nextTick()
       await gridRef.value?.whenLoaded()
-      // 切换成功后清理旧 Workbook 结构缓存，只重建新 Workbook 的结构元数据（无单元格内容）
-      workbookMetaCache.clear()
-      rememberWorkbookTables()
       syncExcelWorkspace()
     },
-    preflightNavigation: async (target) => workbookMetaCache.preflight(target),
-    selectSheet: async (ref) => excelAdapter()?.selectSheet?.(ref.sheetName, ref.sheetIndex) ?? false,
+    preflightNavigation: (target) => preflightExcelNavigation(target),
+    selectSheet: async (ref) => {
+      const selected = excelAdapter()?.selectSheet?.(ref.sheetName, ref.sheetIndex) ?? false
+      if (selected) {
+        excelAiSession?.invalidateQueries()
+      }
+      return selected
+    },
     selectRange: (range) => excelAdapter()?.selectRange?.(range) ?? false,
-    writeCells: (updates) => excelAdapter()?.writeCells(updates) ?? {applied: [], error: new Error('grid not ready')}
+    writeCells: (updates) => excelAdapter()?.writeCells(updates) ?? {applied: [], error: new Error('grid not ready')},
+    writeGuard: () => gridReadOnly.value || isReviewLocked.value || saving.value || loading.value
+      || switching.value || uploading.value
   }
 }
 
 function disposeExcelAi(): void {
+  unsubscribeExcelQuery?.()
+  unsubscribeExcelQuery = null
   excelAiSession?.dispose()
   excelAiSession = null
-  workbookMetaCache.clear()
+  findView.value = null
 }
 
 function readRequestedDefCode(): string {
@@ -461,6 +585,11 @@ function onGridChanged(): void {
   if (code !== '') {
     dirtyDefs.add(code)
   }
+  excelAiSession?.invalidateQueries()
+}
+
+function onActiveSheetChanged(): void {
+  excelAiSession?.invalidateQueries()
 }
 
 async function loadTemplateDraft(
@@ -492,7 +621,7 @@ async function loadTemplateDraft(
       return
     }
     grid.rebindActiveSheetEvents()
-    rememberWorkbookTables()
+    clearExcelAiState()
     if (!isEmpty(missingHeaders)) {
       ElMessage.warning(t('views.import.msg.missingHeaders', {code, headers: join(missingHeaders, ', ')}))
     }
@@ -526,6 +655,7 @@ async function loadActive(generation: number, code: string): Promise<void> {
     return
   }
   const editSequenceBeforeLoad = gridEditSequence
+  clearExcelAiState()
   if (!hasUsableFields(code)) {
     uploadStates[code] = 'error'
     loadErrors[code] = fieldsProblem(code)
@@ -582,7 +712,7 @@ async function loadActive(generation: number, code: string): Promise<void> {
       return
     }
     grid.rebindActiveSheetEvents()
-    rememberWorkbookTables()
+    clearExcelAiState()
     if (!isEmpty(missingHeaders)) {
       ElMessage.warning(t('views.import.msg.missingHeaders', {code, headers: join(missingHeaders, ', ')}))
     }
@@ -614,6 +744,7 @@ async function reloadActive(): Promise<void> {
   }
   const token = ++switchingToken
   switching.value = true
+  clearExcelAiState()
   try {
     await loadActive(generation, code)
   } finally {
@@ -673,6 +804,7 @@ async function initializeFromRoute(): Promise<void> {
       }
       requestedDefCode.value = targetDefCode
       activeDefCode.value = targetDefCode
+      clearExcelAiState()
       await nextTick()
       if (token !== routeToken) {
         return
@@ -773,6 +905,8 @@ async function initializeFromRoute(): Promise<void> {
     clearTaskScopedState()
     activeDefCode.value = targetDefCode
     rootError.value = null
+    enterExcelPageContext()
+    clearExcelAiState()
     await nextTick()
     if (token !== routeToken) {
       return
@@ -983,7 +1117,7 @@ async function readBackUploadedFile(
       return
     }
     grid.rebindActiveSheetEvents()
-    rememberWorkbookTables()
+    clearExcelAiState()
     if (!isEmpty(missingHeaders)) {
       ElMessage.warning(t('views.import.msg.missingHeaders', {code, headers: join(missingHeaders, ', ')}))
     }
@@ -1138,6 +1272,7 @@ async function switchTo(code: string): Promise<boolean> {
     if (generation !== taskGeneration || forTask !== taskId.value) {
       return false
     }
+    clearExcelAiState()
     requestedDefCode.value = code
     activeDefCode.value = code
     syncRouteToActive(code)
@@ -1146,9 +1281,6 @@ async function switchTo(code: string): Promise<boolean> {
       return false
     }
     await loadActive(generation, code)
-    // 手动或工具切换成功后清理旧 Workbook 结构缓存并重建当前 Workbook 元数据
-    workbookMetaCache.clear()
-    rememberWorkbookTables()
     return true
   } finally {
     if (switchingToken === token) {
@@ -1169,6 +1301,9 @@ function handleBeforeUnload(event: BeforeUnloadEvent): string | undefined {
 onMounted(() => {
   window.addEventListener('beforeunload', handleBeforeUnload)
   excelAiSession = registerExcelAiTools(buildExcelHost())
+  unsubscribeExcelQuery = excelAiSession.subscribeQuery((snapshot) => {
+    findView.value = projectFindView(snapshot)
+  })
   void initializeFromRoute()
 })
 
@@ -1180,6 +1315,9 @@ onBeforeUnmount(() => {
   savingToken += 1
   disposeExcelAi()
   resetUploadScope()
+  if (workspace.pageId === 'excel-editor') {
+    workspace.clearExcelWorkbookContext()
+  }
   window.removeEventListener('beforeunload', handleBeforeUnload)
 })
 

@@ -549,6 +549,157 @@
           "reason": "同步 origin/main 4a68b0c1 后复跑后端相关 75/75（真实 Redis 1/1、上游新增 14 项）、compile、Checkstyle 0、PMD 0；前端相关 51 pass/1 既有基线 R2 fail；vue-tsc RC0、生产 eslint RC0；IDEA Reformat 10 个后端生产文件；独立 DeepSeek FINAL2 APPROVED 与 K3.1 Pro K31 APPROVED；真实浏览器/模型 NOT_RUN 未写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f1e881536fdf551e5eb8b896a8e25c71c7c8655ae5adeec953138bd075e8b3cc",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 核对 Excel 四工具可用性、生命周期与性能整改 33 文件（18 个 v4 覆盖非测试文件、15 个测试文件按规则排除）：统一数据表 helper 与 visible 0/1/2 枚举、未挂载目标 OOXML 结构-only 预检、Workbook 专用 workspace patch/离页清键、writeGuard 投影、稀疏历史版本链与容量 50/5000/100000/淘汰/partially_applied 保护、find 50/100 分页游标/500 行块/内联定位、replace 5000 cells/500 行/1000 updates、移除整表物化与自写 wildcardRegex、SearchCondition 原生语义共用、AiController 非 Excel 页/缺 workbook 键清服务端旧两键、ExcelToolGuard rejected 封闭容量 code 白名单、三处生产 catch 改用 logCaughtError；复跑前端 110、回归 89、后端 31、compile、Checkstyle 0、PMD 0、vue-tsc/eslint/build RC0，受影响旧测试 22 失败与基线一致，IDEA Reformat 已执行；独立 DeepSeek FINAL2 APPROVED 与 K3 APPROVED；真实 Vue 整页/真实模型 NOT_RUN 未写成通过。",
+      "reviewedAt": "2026-12-23T04:03:00+08:00",
+      "reviewer": "agent-341 / DeepSeek/deepseek-flash（提交执行者；独立 DeepSeek 复审 DEEPSEEK-REMEDIATION-REVIEW-FINAL2.md APPROVED、K3.1 Pro 终审 K31-REMEDIATION-REVIEW.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "按批准方案落地统一数据表 helper、未挂载目标 OOXML 结构-only 预检、find 50/100 分页与内联展示、replace/history 容量定稿、writeGuard、稀疏历史版本链与 Range 块读取",
+          "reason": "EXCEL-REMEDIATION-PLAN/ADDENDUM 与 PERFORMANCE-CAPACITY-REVIEW 定稿要求完整整改 Excel 四工具可用性、生命周期与性能",
+          "impact": "影响 excel-editor 页面、四工具执行器、SpreadGrid 适配器、本地查询/历史 Store 与页面 i18n；不改变其他向导与既有确认状态机"
+        },
+        {
+          "change": "find/replace 共用 SpreadJS 17.1.5 原生 SearchCondition 通配符/大小写/整格语义并删除自定义 wildcardRegex 与替换正则",
+          "reason": "计划要求统一原生语义并通过真实宿主差分验证 find/replace 一致",
+          "impact": "仅影响 Excel 查找/替换匹配与替换结果；真实宿主 2268 次差分一致"
+        },
+        {
+          "change": "ExcelToolGuard 仅对 rejected 结果允许封闭集合容量错误码（EXCEL_FIND_PAGE_LIMIT_EXCEEDED/EXCEL_REPLACE_CELL_LIMIT_EXCEEDED/EXCEL_REPLACE_UPDATE_LIMIT_EXCEEDED/EXCEL_HISTORY_CAPACITY_EXHAUSTED）",
+          "reason": "容量定稿要求超限写前 structured rejected，且仅使用既有 status/outcome/code 通道且不含 D3/D4",
+          "impact": "影响四工具 rejected 结果白名单；不改确认状态机、SSE 帧或其他工具结果"
+        },
+        {
+          "change": "AiController.mergeWorkspaceFacts 在 client.page 非 excel-editor 或 client extra 缺 workbookId/workbooks 时删除服务端旧两键",
+          "reason": "同任务离页或缺失 D0 workbook 事实时避免旧 workbookId/workbooks 残留到后续轮次",
+          "impact": "仅影响挂起续跑前工作区上下文合并的 D0 两键清理；其他 page facts 合并保持不变"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/excel/ExcelToolGuard.java",
+          "status": "checked",
+          "reason": "rejected 结果白名单新增封闭集合容量 code 校验并保留其他精确字段校验；不新增 SSE 字段或其他工具通道。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "mergeWorkspaceFacts 在非 excel-editor 或 client extra 缺 workbookId/workbooks 时移除服务端旧两键，保持其他 PAGE_FACT_EXTRA_KEYS 合并逻辑。"
+        },
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "删除 readSheetTable/sheetTables/activeDataTable 整表物化入口，改用共享结构描述与注册数据表 500 行块读取、注册表范围选择与 showCell 滚动、active-sheet-changed 事件；无合法数据表时加载 fail-closed。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "新增 Excel 页查找内联面板与无数据表英文文案；未改其他工具/确认卡既有 key。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "新增 Excel 页查找内联面板与无数据表中文文案；未改其他工具/确认卡既有 key。"
+        },
+        {
+          "path": "frontend/src/stores/workspace.ts",
+          "status": "checked",
+          "reason": "新增 setExcelWorkbookContext/clearExcelWorkbookContext 两个 Workbook 专用 D0 patch/清理 action，只改 workbookId/workbooks，不触发 recentActions。"
+        },
+        {
+          "path": "frontend/src/types/excel-ai.ts",
+          "status": "checked",
+          "reason": "新增 SheetStructure/WorkbookStructure 结构类型并移除整表 SheetTable 类型。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-plans.ts",
+          "status": "checked",
+          "reason": "查询 Store 改为每 Workbook 仅 1 个快照（当前页+游标+计数+订阅通知），增加容量常量、reserveHistoryCapacity 确定淘汰与 partially_applied 保护，删除无调用 markPartiallyApplied。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-tools.ts",
+          "status": "checked",
+          "reason": "移除 tables/activeDataTable/整表比较/旧通配符，改为 Range 块读、writeGuard、稀疏历史版本链与容量结构化拒绝、查找分页/定位 API 及三处日志修复调用链。"
+        },
+        {
+          "path": "frontend/src/utils/excel-data-sheets.ts",
+          "status": "checked",
+          "reason": "新增统一注册数据表身份 helper（排除 Evaluation Version/_meta/_dict/下划线/不可见表）与结构预检函数，无整表内容。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ooxml-structure.ts",
+          "status": "checked",
+          "reason": "新增 OOXML 结构-only 读取（workbook/rels/dimension 流式头部，256KB 上限），stream.pause catch 改用 logCaughtError 固定英文上下文并保持原 resolve 语义。"
+        },
+        {
+          "path": "frontend/src/utils/excel-range-reader.ts",
+          "status": "checked",
+          "reason": "新增 500 行块 Range 读取、find 分页扫描与 replace 限额/公式冲突扫描，不保存完整匹配集合。"
+        },
+        {
+          "path": "frontend/src/utils/excel-search.ts",
+          "status": "checked",
+          "reason": "新增 SpreadJS 原生 SearchCondition 通配符/大小写/整格语义的 find/replace 共用实现；compile 与 replace 正则失败 catch 均改用 logCaughtError 固定英文上下文并保持 false/原值降级。"
+        },
+        {
+          "path": "frontend/src/utils/excel-workbook-preflight.ts",
+          "status": "checked",
+          "reason": "新增未挂载目标结构加载：复用上传/模板获取链，缺文件/解析失败/代次变化均 fail-closed，不创建隐藏 Workbook。"
+        },
+        {
+          "path": "frontend/src/utils/excel-worksheet-read.ts",
+          "status": "checked",
+          "reason": "新增真实 SpreadJS 结构描述与注册数据表 Range 块读取共享工具，正确处理 visible() 0/1/2 枚举与 TEXT/FORMULA 读取。"
+        },
+        {
+          "path": "frontend/src/utils/excel.ts",
+          "status": "checked",
+          "reason": "findDataSheet 改用统一 helper 并正确处理 visible 枚举且不回退水印表；自产 xlsx 增加 dimension；删除无生产调用 isRegisteredDataSheet。"
+        },
+        {
+          "path": "frontend/src/utils/sheet-tools.ts",
+          "status": "checked",
+          "reason": "适配器接口删除 sheetTables/activeDataTable 整表入口，新增 sheetStructure/readRange 结构/块读类型。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "接入结构/Range host、未挂载 OOXML 导航预检、writeGuard 投影、Workbook 专用 patch/离页清键、手动切换/重载/上传回读/实例重建清理、查询即时失效与内联查找面板。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；复用项目现有 JSZip、SpreadJS 17.1.5、lodash、Tailwind、Vue i18n、logCaughtError 与既有 workspace store，未自写替代通用库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "AiController/ExcelToolGuard 延续项目 MapUtils/StringUtils/Objects/Set/List 写法，未改变方法空返回与不可变边界；后端 compile、Checkstyle 0 与 PMD 0 通过，IDEA Reformat 已执行。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "excel-ooxml-structure stream.pause、excel-search compile 与 replaceSpreadValue 三处 catch 均用 logCaughtError 保留 Throwable 与固定英文上下文，不含单元格/匹配/文件内容；stream error 原样 reject、正则失败仍 false/原值，测试覆盖日志与透传。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "查找结果仅 Excel 页内联显示计数/坐标/分页/零匹配并复用 selectRange/showCell 定位，不新增模态或 ElMessageBox，文案走中英 i18n，结果不进入模型/日志/持久状态。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "不新增 SSE 帧/Redis 键/数据库状态或第二套确认协议；ExcelToolGuard 仅允许 rejected 封闭容量 code；AiController 仅合并 D0 workbook 键清理，确认状态机及其他 page facts 不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "OOXML 仅流式读取头部到 dimension/sheetData 标记且有 256KB 上限，不展开单元格 XML；工作表名与搜索文本按现有 JS/SpreadJS 字符串处理，未新增编码转换、代理对或字素截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对最终 33 文件（18 covered）；复跑前端 110、回归 89、后端定向 31、compile、Checkstyle 0、PMD 0、vue-tsc/eslint/build RC0；受影响旧测试 22 失败与基线一致，整类后端 3 既有失败与基线一致；独立 DeepSeek FINAL2 APPROVED 与 K3 APPROVED；真实 Vue 整页/真实模型 NOT_RUN 未写成通过。"
+        }
+      }
     }
   ]
 }

@@ -244,6 +244,18 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.touch(`进入${PAGE_LABELS[this.pageId] ?? this.page}`, 'UI')
     },
 
+    /** Workbook 专用 D0 patch：只更新 workbookId/workbooks，不重置任务字段、不写 recentActions。 */
+    setExcelWorkbookContext(workbookId: string | null, workbooks: ReadonlyArray<{ workbookId: string; defCode: string; name: string }>): void {
+      this.workbookId = workbookId
+      this.workbooks = workbooks.map((item) => ({...item}))
+    },
+
+    /** 离开 Excel 编辑页时清空 Workbook 上下文（只清 D0 这两个键）。 */
+    clearExcelWorkbookContext(): void {
+      this.workbookId = null
+      this.workbooks = []
+    },
+
     /**
      * 身份切换（租户/用户）时的**旧工作区上下文收口**（前端身份专项 F-5）。
      *

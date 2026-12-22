@@ -47,6 +47,10 @@ public class ExcelToolGuard implements FrontendToolGuard {
 
     private static final Set<String> SEARCH_ORDERS = Set.of("ROW", "COLUMN");
 
+    private static final Set<String> REJECTED_CODES = Set.of("EXCEL_FIND_PAGE_LIMIT_EXCEEDED",
+            "EXCEL_REPLACE_CELL_LIMIT_EXCEEDED", "EXCEL_REPLACE_UPDATE_LIMIT_EXCEEDED",
+            "EXCEL_HISTORY_CAPACITY_EXHAUSTED");
+
     @Override
     public boolean canSupport(String toolName) {
         return toolName != null && EXCEL_TOOLS.contains(toolName);
@@ -313,7 +317,13 @@ public class ExcelToolGuard implements FrontendToolGuard {
             issues.add("history 结果 status 仅允许 undone、redone、stale 或 rejected");
             return;
         }
-        requireExactKeys(result, Set.of("status", "appliedSteps", "contentVersion", "canUndo", "canRedo"), issues);
+        Set<String> keys = "rejected".equals(status) && result.has("code")
+                ? Set.of("status", "appliedSteps", "contentVersion", "canUndo", "canRedo", "code")
+                : Set.of("status", "appliedSteps", "contentVersion", "canUndo", "canRedo");
+        requireExactKeys(result, keys, issues);
+        if (result.has("code")) {
+            requireRejectedCode(result, issues);
+        }
         int minSteps = "undone".equals(status) || "redone".equals(status) ? 1 : 0;
         requireResultInteger(result, "appliedSteps", minSteps, issues);
         requireResultInteger(result, "contentVersion", 1, issues);
@@ -327,7 +337,11 @@ public class ExcelToolGuard implements FrontendToolGuard {
             requireResultText(result, "localQueryId", issues);
             return;
         }
-        if ("rejected".equals(status) || "stale".equals(status)) {
+        if ("rejected".equals(status)) {
+            requireRejectedOrCode(result, issues);
+            return;
+        }
+        if ("stale".equals(status)) {
             requireExactKeys(result, Set.of("status"), issues);
             return;
         }
@@ -335,7 +349,11 @@ public class ExcelToolGuard implements FrontendToolGuard {
     }
 
     private static void validateReplaceResult(JsonNode result, String status, List<String> issues) {
-        if ("rejected".equals(status) || "stale".equals(status)) {
+        if ("rejected".equals(status)) {
+            requireRejectedOrCode(result, issues);
+            return;
+        }
+        if ("stale".equals(status)) {
             requireExactKeys(result, Set.of("status"), issues);
             return;
         }
@@ -346,6 +364,22 @@ public class ExcelToolGuard implements FrontendToolGuard {
         requireExactKeys(result, Set.of("status", "planId", "contentVersion"), issues);
         requireResultText(result, "planId", issues);
         requireResultInteger(result, "contentVersion", 1, issues);
+    }
+
+    private static void requireRejectedOrCode(JsonNode result, List<String> issues) {
+        if (result.has("code")) {
+            requireExactKeys(result, Set.of("status", "code"), issues);
+            requireRejectedCode(result, issues);
+        } else {
+            requireExactKeys(result, Set.of("status"), issues);
+        }
+    }
+
+    private static void requireRejectedCode(JsonNode result, List<String> issues) {
+        JsonNode code = result.get("code");
+        if (code == null || !code.isTextual() || !REJECTED_CODES.contains(code.asText())) {
+            issues.add("code 仅允许 Excel 容量拒绝错误码");
+        }
     }
 
     private static void requireExactKeys(JsonNode node, Set<String> allowed, List<String> issues) {

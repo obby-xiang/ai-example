@@ -3,6 +3,7 @@
  *
  * <p>只在 excel-editor 页面注册；执行器属于页面代次，取消/超时/切换/卸载后旧续体不得落笔。
  * 匹配内容、坐标、数量、旧值与 before/after 只在本地处理，不进入模型结果或日志。
+ * Range 读写全部按块读取，不做整表 rows/texts/formulas 物化，也不以整表 JSON.stringify 比较。
  */
 import { registerFrontendToolExecutor, unregisterFrontendToolExecutor, type FrontendToolCall } from '@/utils/frontend-tools'
 import type { UiEventLifetime } from '@/stores/workspace'
@@ -11,12 +12,35 @@ import type {
     ExcelFindConditions,
     ExcelRange,
     SheetCellUpdate,
-    SheetTable,
     SheetWriteOutcome,
     WorkbookContext,
-    WorkbookRef
+    WorkbookRef,
+    WorkbookStructure
 } from '@/types/excel-ai'
-import { ExcelAiLocalStore } from '@/utils/excel-ai-plans'
+import {
+    EXCEL_FIND_PAGE_LIMIT_EXCEEDED,
+    EXCEL_REPLACE_CELL_LIMIT_EXCEEDED,
+    EXCEL_REPLACE_UPDATE_LIMIT_EXCEEDED,
+    ExcelAiLocalStore,
+    FIND_DEFAULT_PAGE_SIZE,
+    FIND_MAX_PAGE_SIZE,
+    REPLACE_MAX_PLAN_CELLS,
+    type QueryIdentity,
+    type QueryListener
+} from '@/utils/excel-ai-plans'
+import {
+    findSheetStructure,
+    rangeFitsStructure,
+    registeredDataSheets
+} from '@/utils/excel-data-sheets'
+import {
+    readRangeBlocks,
+    scanFindPage,
+    scanReplaceMatches,
+    type RangeReadSource,
+    type ScanSheet
+} from '@/utils/excel-range-reader'
+import { replaceSpreadValue } from '@/utils/excel-search'
 import { logCaughtError } from '@/utils/log-caught-error'
 
 export interface ExcelAiHost {
@@ -27,13 +51,12 @@ export interface ExcelAiHost {
     loadGeneration(): number
     contentVersion(): number
     activeSheet(): ActiveSheetRef | null
-    /** 当前挂载 Workbook 的全部 sheet 数据（仅本地读取）。 */
-    tables(): SheetTable[]
-    activeDataTable(): SheetTable | null
+    /** 已挂载 SpreadJS 实例的当前结构事实源（仅结构、不含单元格内容）。 */
+    structure(): WorkbookStructure | null
     /** 切换 Workbook（复用现有 switchTo，等待新 grid whenLoaded）。 */
     navigateToWorkbook(defCode: string): Promise<void>
     /**
-     * 切换前的目标结构预检（复用已缓存元数据/非 UI 解析，不挂载第二工作簿）：
+     * 切换前的目标结构预检（已挂载实例或既有上传/模板获取链 + OOXML 结构-only 读取）：
      * 验证目标 sheet/Range 成立才允许调用 navigateToWorkbook；缺失则视为无法验证（失败关闭）。
      */
     preflightNavigation?(target: {
@@ -45,11 +68,24 @@ export interface ExcelAiHost {
     selectSheet(ref: ActiveSheetRef): Promise<boolean>
     selectRange(range: ExcelRange): boolean
     writeCells(updates: SheetCellUpdate[]): SheetWriteOutcome
+    /** 读取已挂载 Workbook 某注册数据 sheet 的目标 Range（按块读取，原始值/显示文本/公式）。 */
+    readRange(sheet: ActiveSheetRef, range: ExcelRange, target: 'VALUE' | 'TEXT' | 'FORMULA'): string[][] | null
+    /** 直接投影 ExcelEditorView 现有只读/锁定/保存/加载/切换/上传状态；true = 禁止写入。 */
+    writeGuard?(): boolean
 }
+
+export type FindPageOutcome = {ok: true} | {ok: false; code?: string}
 
 export interface ExcelAiSession {
     store: ExcelAiLocalStore
     dispose(): void
+    /** 按当前身份立即失效不匹配的查询快照。 */
+    invalidateQueries(): void
+    /** 清理本地查询与历史计划（手动切换/重载/上传回读/实例重建/换任务时调用）。 */
+    clearState(): void
+    showQueryPage(localQueryId: string, page: number, pageSize?: number): FindPageOutcome
+    locateQueryMatch(localQueryId: string, matchIndex: number): Promise<boolean>
+    subscribeQuery(listener: QueryListener): () => void
 }
 
 export function randomId(prefix: string): string {
@@ -88,6 +124,21 @@ export function registerExcelAiTools(host: ExcelAiHost): ExcelAiSession {
                 unregisterFrontendToolExecutor(name)
             }
             store.clear()
+        },
+        invalidateQueries(): void {
+            invalidateQueriesForHost(host, store)
+        },
+        clearState(): void {
+            store.clear()
+        },
+        showQueryPage(localQueryId: string, page: number, pageSize?: number): FindPageOutcome {
+            return showQueryPageForHost(host, store, localQueryId, page, pageSize)
+        },
+        locateQueryMatch(localQueryId: string, matchIndex: number): Promise<boolean> {
+            return locateQueryMatchForHost(host, store, localQueryId, matchIndex)
+        },
+        subscribeQuery(listener: QueryListener): () => void {
+            return store.subscribeQuery(listener)
         }
     }
 }
@@ -121,103 +172,6 @@ export async function leaveExcelEditor(state: {
 
 function alive(lifetime?: UiEventLifetime, isActive: () => boolean = () => true): boolean {
     return !(lifetime && lifetime.abandoned) && isActive()
-}
-
-/** 预检缓存中的单个 sheet 结构元数据（不含任何单元格内容）。 */
-export interface CachedSheetMeta {
-    sheetName: string
-    sheetIndex: number
-    dataRowCount: number
-    colCount: number
-}
-
-/** 预检缓存中的 Workbook 结构元数据：只有 sheet 名称/索引、数据行列上界、活动 sheet 与注册数据 sheet。 */
-export interface CachedWorkbookMeta {
-    sheets: CachedSheetMeta[]
-    active: ActiveSheetRef | null
-    dataSheet: { sheetName: string; sheetIndex: number } | null
-}
-
-/** 把完整 SheetTable 投影为无单元格内容的结构元数据。 */
-export function projectWorkbookMeta(tables: SheetTable[], active: ActiveSheetRef | null): CachedWorkbookMeta {
-    const sheets: CachedSheetMeta[] = tables.map((table) => ({
-        sheetName: table.sheetName,
-        sheetIndex: table.sheetIndex,
-        dataRowCount: table.rows.length,
-        colCount: Math.max(table.headers.length, ...table.rows.map((row) => row.length), 0)
-    }))
-    const data = tables.find((table) => !table.sheetName.startsWith('_')) ?? tables[0] ?? null
-    return {
-        sheets,
-        active: active ? {sheetName: active.sheetName, sheetIndex: active.sheetIndex} : null,
-        dataSheet: data ? {sheetName: data.sheetName, sheetIndex: data.sheetIndex} : null
-    }
-}
-
-/** 预检结构元数据缓存（仅内存、仅结构，不保存 rows/texts/formulas 或任何单元格内容）。 */
-export class ExcelWorkbookMetaCache {
-    private readonly cache = new Map<string, CachedWorkbookMeta>()
-
-    remember(workbookId: string, tables: SheetTable[], active: ActiveSheetRef | null): void {
-        if (tables.length === 0) {
-            return
-        }
-        this.cache.set(workbookId, projectWorkbookMeta(tables, active))
-    }
-
-    get(workbookId: string): CachedWorkbookMeta | null {
-        return this.cache.get(workbookId) ?? null
-    }
-
-    size(): number {
-        return this.cache.size
-    }
-
-    clear(): void {
-        this.cache.clear()
-    }
-
-    preflight(target: {
-        workbookId: string
-        sheetName?: string
-        sheetIndex?: number
-        range?: ExcelRange
-    }): boolean {
-        const meta = this.cache.get(target.workbookId)
-        if (!meta) {
-            return false
-        }
-        const hasName = target.sheetName !== undefined && target.sheetName !== null
-        const hasIndex = target.sheetIndex !== undefined && target.sheetIndex !== null
-        const hit = (hasName || hasIndex)
-            ? meta.sheets.find((sheet) => (!hasName || sheet.sheetName === target.sheetName)
-                && (!hasIndex || sheet.sheetIndex === target.sheetIndex)) ?? null
-            : null
-        if ((hasName || hasIndex) && !hit) {
-            return false
-        }
-        if (target.range) {
-            const active = meta.active
-            const rangeSheet = hit ?? (active
-                ? meta.sheets.find((sheet) => sheet.sheetName === active.sheetName
-                    && sheet.sheetIndex === active.sheetIndex) ?? null
-                : null)
-            if (!rangeSheet) {
-                return false
-            }
-            if (!meta.dataSheet || meta.dataSheet.sheetName !== rangeSheet.sheetName
-                || meta.dataSheet.sheetIndex !== rangeSheet.sheetIndex) {
-                return false
-            }
-            if (target.range.row < 0 || target.range.col < 0
-                || target.range.rowCount < 1 || target.range.colCount < 1
-                || target.range.row + target.range.rowCount > rangeSheet.dataRowCount
-                || target.range.col + target.range.colCount > rangeSheet.colCount) {
-                return false
-            }
-        }
-        return true
-    }
 }
 
 function resultText(value: Record<string, unknown>): string {
@@ -317,111 +271,157 @@ function parseFindConditions(args: Record<string, unknown>, allowReplacement: bo
     }
 }
 
-interface MatchCell {
-    sheetName: string
-    sheetIndex: number
-    row: number
-    col: number
+interface DynamicIdentity {
+    workbookId: string
+    workbookInstanceId: string
+    loadGeneration: number
+    contentVersion: number
+    activeSheet?: ActiveSheetRef
 }
 
-function currentIdentity(host: ExcelAiHost, workbookId: string) {
-    const activeSheet = host.activeSheet()
+function currentIdentity(host: ExcelAiHost, workbookId: string): DynamicIdentity {
+    const active = host.activeSheet()
     return {
         workbookId,
         workbookInstanceId: host.workbookInstanceId(),
         loadGeneration: host.loadGeneration(),
         contentVersion: host.contentVersion(),
-        sheet: activeSheet ?? undefined
+        activeSheet: active ?? undefined
     }
 }
 
-function resolveSheets(host: ExcelAiHost, conditions: ExcelFindConditions): SheetTable[] | null {
-    const tables = host.tables()
-    if (conditions.sheetName !== undefined && conditions.sheetIndex !== undefined) {
-        const hit = tables.find((table) => table.sheetName === conditions.sheetName
-            && table.sheetIndex === conditions.sheetIndex)
-        return hit ? [hit] : null
-    }
-    return tables
+function sameDynamicIdentity(a: DynamicIdentity, b: DynamicIdentity): boolean {
+    return a.workbookId === b.workbookId
+        && a.workbookInstanceId === b.workbookInstanceId
+        && a.loadGeneration === b.loadGeneration
+        && a.contentVersion === b.contentVersion
+        && (a.activeSheet?.sheetName ?? null) === (b.activeSheet?.sheetName ?? null)
+        && (a.activeSheet?.sheetIndex ?? -1) === (b.activeSheet?.sheetIndex ?? -1)
 }
 
-function rangeFits(table: SheetTable, range: ExcelRange): boolean {
-    const colCount = Math.max(table.headers.length, ...table.rows.map((row) => row.length), 0)
-    return range.row + range.rowCount <= table.rows.length && range.col + range.colCount <= colCount
+function invalidateQueriesForHost(host: ExcelAiHost, store: ExcelAiLocalStore): void {
+    const workbookId = host.currentWorkbookId()
+    const active = host.activeSheet()
+    if (!workbookId || !active) {
+        store.clearQueries()
+        return
+    }
+    const identity: QueryIdentity = {
+        ...currentIdentity(host, workbookId),
+        activeSheet: active
+    }
+    store.invalidateQueries(identity)
 }
 
-function cellMatches(value: string, conditions: ExcelFindConditions): boolean {
-    const needle = conditions.searchString
-    const haystack = conditions.matchCase ? value : value.toLowerCase()
-    const target = conditions.matchCase ? needle : needle.toLowerCase()
-    if (conditions.wholeCell) {
-        return conditions.useWildcard ? wildcardRegex(target, true).test(haystack) : haystack === target
+function scanSheetOf(sheet: {sheetName: string; sheetIndex: number; dataRowCount: number; colCount: number}): ScanSheet {
+    return {
+        sheetName: sheet.sheetName,
+        sheetIndex: sheet.sheetIndex,
+        dataRowCount: sheet.dataRowCount,
+        colCount: sheet.colCount
     }
-    if (conditions.useWildcard) {
-        return wildcardRegex(target, false).test(haystack)
-    }
-    return haystack.includes(target)
 }
 
-function wildcardRegex(pattern: string, whole: boolean): RegExp {
-    const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*/g, '.*')
-        .replace(/\?/g, '.')
-    return new RegExp(whole ? `^${escaped}$` : escaped)
+interface FindContext {
+    targets: ScanSheet[]
+    querySheet?: ActiveSheetRef
 }
 
-function replaceValue(value: string, conditions: ExcelFindConditions, replacement: string): string {
-    const flags = conditions.matchCase ? 'g' : 'gi'
-    const escaped = conditions.searchString.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const pattern = conditions.useWildcard ? escaped.replace(/\\\*/g, '.*').replace(/\\\?/g, '.') : escaped
-    if (conditions.wholeCell) {
-        return cellMatches(value, conditions) ? replacement : value
+function resolveFindContext(host: ExcelAiHost, conditions: ExcelFindConditions): FindContext | null {
+    const structure = host.structure()
+    if (!structure) {
+        return null
     }
-    return value.replace(new RegExp(pattern, flags), () => replacement)
-}
-
-function searchCellValue(table: SheetTable, row: number, col: number, target: ExcelFindConditions['searchTarget']): string {
-    if (target === 'FORMULA') {
-        return table.formulas?.[row]?.[col] ?? ''
-    }
-    if (target === 'TEXT') {
-        return table.texts?.[row]?.[col] ?? table.rows[row]?.[col] ?? ''
-    }
-    return table.rows[row]?.[col] ?? ''
-}
-
-function findMatches(tables: SheetTable[], conditions: ExcelFindConditions): MatchCell[] | null {
-    const matches: MatchCell[] = []
-    const target = conditions.searchTarget ?? 'VALUE'
-    for (const table of tables) {
-        const range = conditions.range
-        if (range && !rangeFits(table, range)) {
+    const hasSheet = (conditions.sheetName !== undefined && conditions.sheetName !== null)
+        || (conditions.sheetIndex !== undefined && conditions.sheetIndex !== null)
+    if (hasSheet) {
+        const hit = findSheetStructure(structure, conditions)
+        if (!hit || !hit.registered) {
             return null
         }
-        const rows = range ? {start: range.row, end: range.row + range.rowCount} : {start: 0, end: table.rows.length}
-        const maxCols = Math.max(table.headers.length, ...table.rows.map((row) => row.length), 0)
-        const cols = range ? {start: range.col, end: range.col + range.colCount} : {start: 0, end: maxCols}
-        if (conditions.searchOrder === 'COLUMN') {
-            for (let col = cols.start; col < cols.end; col += 1) {
-                for (let row = rows.start; row < rows.end; row += 1) {
-                    const value = searchCellValue(table, row, col, target)
-                    if (value !== '' && cellMatches(value, conditions)) {
-                        matches.push({sheetName: table.sheetName, sheetIndex: table.sheetIndex, row, col})
-                    }
-                }
-            }
-        } else {
-            for (let row = rows.start; row < rows.end; row += 1) {
-                for (let col = cols.start; col < cols.end; col += 1) {
-                    const value = searchCellValue(table, row, col, target)
-                    if (value !== '' && cellMatches(value, conditions)) {
-                        matches.push({sheetName: table.sheetName, sheetIndex: table.sheetIndex, row, col})
-                    }
-                }
-            }
+        if (conditions.range && !rangeFitsStructure(hit, conditions.range)) {
+            return null
+        }
+        return {
+            targets: [scanSheetOf(hit)],
+            querySheet: {sheetName: hit.sheetName, sheetIndex: hit.sheetIndex}
         }
     }
-    return matches
+    if (conditions.range) {
+        const active = host.activeSheet()
+        if (!active) {
+            return null
+        }
+        const hit = findSheetStructure(structure, active)
+        if (!hit || !hit.registered || !rangeFitsStructure(hit, conditions.range)) {
+            return null
+        }
+        return {targets: [scanSheetOf(hit)]}
+    }
+    const targets = registeredDataSheets(structure).map(scanSheetOf)
+    if (targets.length === 0) {
+        return null
+    }
+    return {targets}
+}
+
+function showQueryPageForHost(
+    host: ExcelAiHost,
+    store: ExcelAiLocalStore,
+    localQueryId: string,
+    page: number,
+    pageSize?: number
+): FindPageOutcome {
+    const snapshot = store.query(localQueryId)
+    if (!snapshot) {
+        return {ok: false}
+    }
+    const effectiveSize = pageSize === undefined ? snapshot.pageSize : pageSize
+    if (!Number.isInteger(effectiveSize) || effectiveSize < 1 || effectiveSize > FIND_MAX_PAGE_SIZE) {
+        return {ok: false, code: EXCEL_FIND_PAGE_LIMIT_EXCEEDED}
+    }
+    if (!Number.isInteger(page) || page < 1) {
+        return {ok: false}
+    }
+    invalidateQueriesForHost(host, store)
+    if (!store.query(localQueryId)) {
+        return {ok: false}
+    }
+    const context = resolveFindContext(host, snapshot.conditions)
+    if (!context) {
+        return {ok: false}
+    }
+    const result = scanFindPage(host as RangeReadSource, context.targets, snapshot.conditions, page, effectiveSize)
+    if (!result) {
+        return {ok: false}
+    }
+    store.updateQueryPage(localQueryId, page, effectiveSize, result.totalMatches, result.matches, result.cursor)
+    return {ok: true}
+}
+
+async function locateQueryMatchForHost(
+    host: ExcelAiHost,
+    store: ExcelAiLocalStore,
+    localQueryId: string,
+    matchIndex: number
+): Promise<boolean> {
+    const snapshot = store.query(localQueryId)
+    if (!snapshot) {
+        return false
+    }
+    const hit = snapshot.matches[matchIndex]
+    if (!hit) {
+        return false
+    }
+    const active = host.activeSheet()
+    if (!active || active.sheetName !== hit.sheetName || active.sheetIndex !== hit.sheetIndex) {
+        const selected = await host.selectSheet({sheetName: hit.sheetName, sheetIndex: hit.sheetIndex})
+        if (!selected) {
+            return false
+        }
+        invalidateQueriesForHost(host, store)
+    }
+    return host.selectRange({row: hit.row, col: hit.col, rowCount: 1, colCount: 1})
 }
 
 async function runNavigate(host: ExcelAiHost, store: ExcelAiLocalStore, args: Record<string, unknown>,
@@ -491,18 +491,24 @@ async function runNavigate(host: ExcelAiHost, store: ExcelAiLocalStore, args: Re
             return resultText({status: 'rejected'})
         }
     }
-    const tables = host.tables()
-    const hit = (hasSheetName || hasSheetIndex)
-        ? tables.find((table) =>
-            (!hasSheetName || table.sheetName === args.sheetName)
-            && (!hasSheetIndex || table.sheetIndex === args.sheetIndex)) ?? null
+    const structure = host.structure()
+    if (!structure) {
+        return resultText({status: 'rejected'})
+    }
+    const hasSheet = hasSheetName || hasSheetIndex
+    const hit = hasSheet
+        ? findSheetStructure(structure, {
+            sheetName: hasSheetName ? args.sheetName as string : undefined,
+            sheetIndex: hasSheetIndex ? args.sheetIndex as number : undefined
+        })
         : null
-    if ((hasSheetName || hasSheetIndex) && !hit) {
+    if (hasSheet && !hit) {
         return resultText({status: 'rejected'})
     }
     if (range) {
-        const rangeTable = hit ?? host.activeDataTable() ?? tables[0]
-        if (!rangeTable || !rangeFits(rangeTable, range)) {
+        const active = host.activeSheet()
+        const rangeSheet = hit ?? (active ? findSheetStructure(structure, active) : null)
+        if (!rangeSheet || !rangeSheet.registered || !rangeFitsStructure(rangeSheet, range)) {
             return resultText({status: 'rejected'})
         }
     }
@@ -514,14 +520,16 @@ async function runNavigate(host: ExcelAiHost, store: ExcelAiLocalStore, args: Re
         if (!selected || !alive(lifetime, isActive)) {
             return resultText({status: 'rejected'})
         }
+        invalidateQueriesForHost(host, store)
     }
     if (range) {
         if (!alive(lifetime, isActive)) {
             return resultText({status: 'rejected'})
         }
-        const activeTable = host.activeDataTable()
-        if (!activeTable || !rangeFits(activeTable, range) || !host.selectRange(range)
-            || !alive(lifetime, isActive)) {
+        const active = host.activeSheet()
+        const activeEntry = active ? findSheetStructure(structure, active) : null
+        if (!activeEntry || !activeEntry.registered || !rangeFitsStructure(activeEntry, range)
+            || !host.selectRange(range) || !alive(lifetime, isActive)) {
             return resultText({status: 'rejected'})
         }
     }
@@ -530,7 +538,7 @@ async function runNavigate(host: ExcelAiHost, store: ExcelAiLocalStore, args: Re
         return resultText({status: 'rejected'})
     }
     // 仅跨 Workbook 切换且验证/定位全部成功后，才清理旧 Workbook 的本地查询/历史资格；
-    // 同 Workbook 导航（选区或切 sheet）保留查询与撤销历史。
+    // 同 Workbook 导航（选区或切 sheet）保留撤销历史（查询按活动 sheet 变化即时失效）。
     if (switched) {
         store.clear()
     }
@@ -555,138 +563,152 @@ async function runFind(host: ExcelAiHost, store: ExcelAiLocalStore, args: Record
     if (conditions.workbookId !== host.currentWorkbookId()) {
         return resultText({status: 'rejected'})
     }
-    const tables = resolveSheets(host, conditions)
-    if (!tables) {
+    const context = resolveFindContext(host, conditions)
+    if (!context) {
         return resultText({status: 'rejected'})
     }
-    const matches = findMatches(tables, conditions)
-    if (!matches) {
+    const scan = scanFindPage(host as RangeReadSource, context.targets, conditions, 1, FIND_DEFAULT_PAGE_SIZE)
+    if (!scan) {
         return resultText({status: 'rejected'})
+    }
+    if (!alive(lifetime, isActive)) {
+        return resultText({status: 'stale'})
     }
     const identity = currentIdentity(host, conditions.workbookId)
-    store.invalidateQueries(identity)
     const snapshot = store.addQuery({
         ...identity,
-        sheet: conditions.sheetName !== undefined && conditions.sheetIndex !== undefined
-            ? {sheetName: conditions.sheetName, sheetIndex: conditions.sheetIndex}
-            : undefined,
+        querySheet: context.querySheet,
         range: conditions.range,
-        matches
+        conditions,
+        page: 1,
+        pageSize: FIND_DEFAULT_PAGE_SIZE,
+        totalMatches: scan.totalMatches,
+        matches: scan.matches,
+        cursor: scan.cursor
     })
     return resultText({status: 'completed', localQueryId: snapshot.localQueryId})
 }
 
-async function runReplace(host: ExcelAiHost, store: ExcelAiLocalStore, args: Record<string, unknown>,
-                          lifetime?: UiEventLifetime, isActive: () => boolean = () => true): Promise<string> {
-    if (!alive(lifetime, isActive)) {
-        return resultText({status: 'stale'})
+function activeDataEntry(host: ExcelAiHost): {
+    sheet: ActiveSheetRef
+    entry: {sheetName: string; sheetIndex: number; dataRowCount: number; colCount: number; registered: boolean}
+} | null {
+    const structure = host.structure()
+    const active = host.activeSheet()
+    if (!structure || !active) {
+        return null
     }
-    const conditions = parseFindConditions(args, true)
-    if (!conditions || typeof args.replacement !== 'string') {
-        return resultText({status: 'rejected'})
+    const entry = findSheetStructure(structure, active)
+    if (!entry || !entry.registered) {
+        return null
     }
-    const replacement = args.replacement
-    if (conditions.workbookId !== host.currentWorkbookId()) {
-        return resultText({status: 'rejected'})
-    }
-    const activeTable = host.activeDataTable()
-    const activeSheet = host.activeSheet()
-    if (!activeTable || !activeSheet) {
-        return resultText({status: 'rejected'})
-    }
-    if (conditions.sheetName !== undefined
-        && (conditions.sheetName !== activeTable.sheetName || conditions.sheetIndex !== activeTable.sheetIndex)) {
-        return resultText({status: 'rejected'})
-    }
-    const matches = findMatches([activeTable], conditions)
-    if (!matches || matches.length === 0) {
-        return resultText({status: 'rejected'})
-    }
-    if (replacement.startsWith('=')) {
-        return resultText({status: 'rejected'})
-    }
-    const built = buildPlanMatrices(activeTable, conditions, replacement, matches)
-    if (!built) {
-        return resultText({status: 'rejected'})
-    }
-    const identity = currentIdentity(host, conditions.workbookId)
-    if (!alive(lifetime, isActive)) {
-        return resultText({status: 'rejected'})
-    }
-    if (!sameIdentity(host, identity) || !sameTable(host.activeDataTable(), activeTable)) {
-        return resultText({status: 'stale'})
-    }
-    const outcome = host.writeCells(built.updates)
-    const appliedCount = outcome.applied.length
-    const contentVersion = host.contentVersion()
-    if (appliedCount === 0) {
-        return resultText({status: 'rejected'})
-    }
-    if (outcome.error !== undefined || appliedCount < built.updates.length) {
-        const actualAfter = applyActualAfter(built, outcome.applied)
-        const partial = store.addPlan({
-            workbookId: identity.workbookId,
-            workbookInstanceId: identity.workbookInstanceId,
-            loadGeneration: identity.loadGeneration,
-            sheetName: activeTable.sheetName,
-            sheetIndex: activeTable.sheetIndex,
-            range: built.planRange,
-            before: built.before,
-            after: actualAfter,
-            beforeContentVersion: identity.contentVersion,
-            afterContentVersion: contentVersion,
-            status: 'partially_applied'
-        })
-        return resultText({status: 'partially_applied', planId: partial.planId, contentVersion})
-    }
-    const tableAfter = host.activeDataTable()
-    const verified = tableAfter !== null && built.updates.every((update) =>
-        (tableAfter.rows[update.row]?.[update.col] ?? '') === update.value)
-    if (!verified) {
-        const actualAfter = tableAfter === null
-            ? applyActualAfter(built, outcome.applied)
-            : actualRangeValues(tableAfter, built.planRange)
-        const partial = store.addPlan({
-            workbookId: identity.workbookId,
-            workbookInstanceId: identity.workbookInstanceId,
-            loadGeneration: identity.loadGeneration,
-            sheetName: activeTable.sheetName,
-            sheetIndex: activeTable.sheetIndex,
-            range: built.planRange,
-            before: built.before,
-            after: actualAfter,
-            beforeContentVersion: identity.contentVersion,
-            afterContentVersion: contentVersion,
-            status: 'partially_applied'
-        })
-        return resultText({status: 'partially_applied', planId: partial.planId, contentVersion})
-    }
-    const plan = store.addPlan({
-        workbookId: identity.workbookId,
-        workbookInstanceId: identity.workbookInstanceId,
-        loadGeneration: identity.loadGeneration,
-        sheetName: activeTable.sheetName,
-        sheetIndex: activeTable.sheetIndex,
-        range: built.planRange,
-        before: built.before,
-        after: built.after,
-        beforeContentVersion: identity.contentVersion,
-        afterContentVersion: contentVersion,
-        status: 'applied'
-    })
-    return resultText({status: 'succeeded', planId: plan.planId, contentVersion})
+    return {sheet: {sheetName: entry.sheetName, sheetIndex: entry.sheetIndex}, entry}
 }
 
-function actualRangeValues(table: SheetTable, range: ExcelRange): string[][] {
-    const out: string[][] = []
-    for (let r = 0; r < range.rowCount; r++) {
-        const row: string[] = []
-        for (let c = 0; c < range.colCount; c++) {
-            row.push(table.rows[range.row + r]?.[range.col + c] ?? '')
-        }
-        out.push(row)
+interface BuiltPlan {
+    updates: SheetCellUpdate[]
+    before: string[][]
+    after: string[][]
+    planRange: ExcelRange
+}
+
+interface PlanBuildOutcome {
+    plan?: BuiltPlan
+    code?: string
+}
+
+function buildReplacePlan(
+    host: ExcelAiHost,
+    sheet: ActiveSheetRef,
+    sheetEntry: {sheetName: string; sheetIndex: number; dataRowCount: number; colCount: number},
+    range: ExcelRange,
+    conditions: ExcelFindConditions,
+    replacement: string
+): PlanBuildOutcome {
+    const scan = scanReplaceMatches(host as RangeReadSource, scanSheetOf(sheetEntry), range, conditions)
+    if (!scan) {
+        return {}
     }
-    return out
+    if (scan.exceeded) {
+        return {code: EXCEL_REPLACE_UPDATE_LIMIT_EXCEEDED}
+    }
+    if (scan.formulaConflict || scan.matches.length === 0) {
+        return {}
+    }
+    const rows = scan.matches.map((match) => match.row)
+    const cols = scan.matches.map((match) => match.col)
+    const minRow = Math.min(...rows)
+    const maxRow = Math.max(...rows)
+    const minCol = Math.min(...cols)
+    const maxCol = Math.max(...cols)
+    const planRange: ExcelRange = {
+        row: minRow,
+        col: minCol,
+        rowCount: maxRow - minRow + 1,
+        colCount: maxCol - minCol + 1
+    }
+    if (planRange.rowCount * planRange.colCount > REPLACE_MAX_PLAN_CELLS) {
+        return {code: EXCEL_REPLACE_CELL_LIMIT_EXCEEDED}
+    }
+    const before = readRangeBlocks(host as RangeReadSource, sheet, planRange, 'VALUE')
+    if (!before) {
+        return {}
+    }
+    const after = before.map((row) => [...row])
+    const updates: SheetCellUpdate[] = []
+    for (const match of scan.matches) {
+        const relRow = match.row - minRow
+        const relCol = match.col - minCol
+        const beforeValue = before[relRow]?.[relCol] ?? ''
+        const next = replaceSpreadValue(beforeValue, conditions.searchString, replacement, {
+            matchCase: conditions.matchCase === true,
+            wholeCell: conditions.wholeCell === true,
+            useWildcard: conditions.useWildcard === true
+        })
+        if (next.startsWith('=')) {
+            return {}
+        }
+        updates.push({row: match.row, col: match.col, value: next})
+        after[relRow][relCol] = next
+    }
+    // 替换前后逐记录非空：只按匹配行读取整行（分块），不复制整表。
+    const matchedRows = [...new Set(scan.matches.map((match) => match.row))].sort((a, b) => a - b)
+    const rowValues = new Map<number, string[]>()
+    let index = 0
+    while (index < matchedRows.length) {
+        let end = index
+        while (end + 1 < matchedRows.length && matchedRows[end + 1] === matchedRows[end] + 1) {
+            end += 1
+        }
+        const spanStart = matchedRows[index]
+        const spanEnd = matchedRows[end]
+        const span = readRangeBlocks(host as RangeReadSource, sheet, {
+            row: spanStart, col: 0, rowCount: spanEnd - spanStart + 1, colCount: sheetEntry.colCount
+        }, 'VALUE')
+        if (!span) {
+            return {}
+        }
+        for (let rowOffset = 0; rowOffset <= spanEnd - spanStart; rowOffset += 1) {
+            rowValues.set(spanStart + rowOffset, span[rowOffset])
+        }
+        index = end + 1
+    }
+    const updatesByRow = new Map<number, Map<number, string>>()
+    for (const update of updates) {
+        const bucket = updatesByRow.get(update.row) ?? new Map<number, string>()
+        bucket.set(update.col, String(update.value))
+        updatesByRow.set(update.row, bucket)
+    }
+    for (const row of matchedRows) {
+        const merged = [...(rowValues.get(row) ?? [])]
+        for (const [col, value] of updatesByRow.get(row) ?? []) {
+            merged[col] = value
+        }
+        if (merged.every((value) => value === '')) {
+            return {}
+        }
+    }
+    return {plan: {updates, before, after, planRange}}
 }
 
 function applyActualAfter(
@@ -704,42 +726,142 @@ function applyActualAfter(
     return after
 }
 
-function buildPlanMatrices(table: SheetTable, conditions: ExcelFindConditions, replacement: string,
-                           matches: MatchCell[]) {
-    const minRow = Math.min(...matches.map((m) => m.row))
-    const maxRow = Math.max(...matches.map((m) => m.row))
-    const minCol = Math.min(...matches.map((m) => m.col))
-    const maxCol = Math.max(...matches.map((m) => m.col))
-    const before = table.rows.slice(minRow, maxRow + 1)
-        .map((row) => row.slice(minCol, maxCol + 1).map((value) => value ?? ''))
-    const after = before.map((row) => [...row])
-    const updates: SheetCellUpdate[] = []
-    const rows: Array<{location: string; before: string; after: string}> = []
-    for (const match of matches) {
-        if ((table.formulas?.[match.row]?.[match.col] ?? '') !== '') {
-            // 公式目标不得被 replace 改写
-            return null
-        }
-        const beforeValue = table.rows[match.row]?.[match.col] ?? ''
-        const next = replaceValue(beforeValue, conditions, replacement)
-        if (next.startsWith('=')) {
-            return null
-        }
-        updates.push({row: match.row, col: match.col, value: next})
-        after[match.row - minRow][match.col - minCol] = next
-        rows.push({location: `${match.row + 1},${match.col + 1}`, before: beforeValue, after: next})
+function matricesEqual(a: string[][] | null, b: string[][]): boolean {
+    if (!a || a.length !== b.length) {
+        return false
     }
-    for (const match of matches) {
-        const merged = [...(table.rows[match.row] ?? [])]
-        for (const update of updates.filter((item) => item.row === match.row)) {
-            merged[update.col] = String(update.value)
+    for (let r = 0; r < b.length; r += 1) {
+        if (!a[r] || a[r].length !== b[r].length) {
+            return false
         }
-        if (merged.every((value) => value === '')) {
-            return null
+        for (let c = 0; c < b[r].length; c += 1) {
+            if (a[r][c] !== b[r][c]) {
+                return false
+            }
         }
     }
-    const range: ExcelRange = {row: minRow, col: minCol, rowCount: maxRow - minRow + 1, colCount: maxCol - minCol + 1}
-    return {updates, before, after, rows, planRange: range}
+    return true
+}
+
+async function runReplace(host: ExcelAiHost, store: ExcelAiLocalStore, args: Record<string, unknown>,
+                          lifetime?: UiEventLifetime, isActive: () => boolean = () => true): Promise<string> {
+    if (!alive(lifetime, isActive)) {
+        return resultText({status: 'stale'})
+    }
+    const conditions = parseFindConditions(args, true)
+    if (!conditions || typeof args.replacement !== 'string') {
+        return resultText({status: 'rejected'})
+    }
+    const replacement = args.replacement
+    if (conditions.workbookId !== host.currentWorkbookId()) {
+        return resultText({status: 'rejected'})
+    }
+    const active = activeDataEntry(host)
+    if (!active) {
+        return resultText({status: 'rejected'})
+    }
+    if (conditions.sheetName !== undefined
+        && (conditions.sheetName !== active.entry.sheetName || conditions.sheetIndex !== active.entry.sheetIndex)) {
+        return resultText({status: 'rejected'})
+    }
+    const effective: ExcelRange = conditions.range ?? {
+        row: 0, col: 0, rowCount: active.entry.dataRowCount, colCount: active.entry.colCount
+    }
+    if (effective.rowCount * effective.colCount > REPLACE_MAX_PLAN_CELLS) {
+        return resultText({status: 'rejected', code: EXCEL_REPLACE_CELL_LIMIT_EXCEEDED})
+    }
+    if (!rangeFitsStructure(active.entry, effective)) {
+        return resultText({status: 'rejected'})
+    }
+    if (replacement.startsWith('=')) {
+        return resultText({status: 'rejected'})
+    }
+    const identity = currentIdentity(host, conditions.workbookId)
+    if (!alive(lifetime, isActive)) {
+        return resultText({status: 'rejected'})
+    }
+    const built = buildReplacePlan(host, active.sheet, active.entry, effective, conditions, replacement)
+    if (built.code) {
+        return resultText({status: 'rejected', code: built.code})
+    }
+    if (!built.plan) {
+        return resultText({status: 'rejected'})
+    }
+    const plan = built.plan
+    if (!alive(lifetime, isActive)) {
+        return resultText({status: 'stale'})
+    }
+    const currentBeforeWrite = activeDataEntry(host)
+    const identityNow = currentIdentity(host, conditions.workbookId)
+    if (!currentBeforeWrite || currentBeforeWrite.entry.sheetName !== active.sheet.sheetName
+        || currentBeforeWrite.entry.sheetIndex !== active.sheet.sheetIndex
+        || !sameDynamicIdentity(identity, identityNow)) {
+        return resultText({status: 'stale'})
+    }
+    const liveBefore = readRangeBlocks(host as RangeReadSource, active.sheet, plan.planRange, 'VALUE')
+    if (!matricesEqual(liveBefore, plan.before)) {
+        return resultText({status: 'stale'})
+    }
+    if (!alive(lifetime, isActive)) {
+        return resultText({status: 'rejected'})
+    }
+    if (host.writeGuard && host.writeGuard()) {
+        return resultText({status: 'rejected'})
+    }
+    const reserve = store.reserveHistoryCapacity(plan.planRange.rowCount * plan.planRange.colCount)
+    if (!reserve.ok) {
+        return resultText({status: 'rejected', code: reserve.code})
+    }
+    const outcome = host.writeCells(plan.updates)
+    const appliedCount = outcome.applied.length
+    const contentVersion = host.contentVersion()
+    if (appliedCount === 0) {
+        return resultText({status: 'rejected'})
+    }
+    const planIdentity = {
+        workbookId: identity.workbookId,
+        workbookInstanceId: identity.workbookInstanceId,
+        loadGeneration: identity.loadGeneration,
+        sheetName: active.sheet.sheetName,
+        sheetIndex: active.sheet.sheetIndex,
+        range: plan.planRange,
+        before: plan.before,
+        beforeContentVersion: identity.contentVersion,
+        afterContentVersion: contentVersion
+    }
+    if (outcome.error !== undefined || appliedCount < plan.updates.length) {
+        const actualAfter = applyActualAfter(plan, outcome.applied)
+        const partial = store.addPlan({...planIdentity, after: actualAfter, status: 'partially_applied'})
+        return resultText({status: 'partially_applied', planId: partial.planId, contentVersion})
+    }
+    const tableAfter = readRangeBlocks(host as RangeReadSource, active.sheet, plan.planRange, 'VALUE')
+    if (!matricesEqual(tableAfter, plan.after)) {
+        const actualAfter = tableAfter ?? applyActualAfter(plan, outcome.applied)
+        const partial = store.addPlan({...planIdentity, after: actualAfter, status: 'partially_applied'})
+        return resultText({status: 'partially_applied', planId: partial.planId, contentVersion})
+    }
+    const saved = store.addPlan({...planIdentity, after: plan.after, status: 'applied'})
+    return resultText({status: 'succeeded', planId: saved.planId, contentVersion})
+}
+
+function planCellKey(sheetIndex: number, row: number, col: number): string {
+    return `${sheetIndex}:${row}:${col}`
+}
+
+function overlayCellValue(
+    overlay: Map<string, string>,
+    sheetIndex: number,
+    row: number,
+    col: number,
+    live: string[][],
+    range: ExcelRange
+): string {
+    const key = planCellKey(sheetIndex, row, col)
+    const overlaid = overlay.get(key)
+    if (overlaid !== undefined) {
+        return overlaid
+    }
+    return live[row - range.row]?.[col - range.col] ?? ''
 }
 
 async function runHistory(host: ExcelAiHost, store: ExcelAiLocalStore, args: Record<string, unknown>,
@@ -748,7 +870,7 @@ async function runHistory(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
     const base = (status: string, appliedSteps: number) => resultText({
         status,
         appliedSteps,
-        contentVersion: currentVersion,
+        contentVersion: host.contentVersion(),
         canUndo: store.canUndo(),
         canRedo: store.canRedo()
     })
@@ -773,55 +895,79 @@ async function runHistory(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
     if (plans.length !== steps) {
         return base('rejected', 0)
     }
-    const activeSheet = host.activeSheet()
-    const instanceId = host.workbookInstanceId()
-    const generation = host.loadGeneration()
-    const workbookId = host.currentWorkbookId()
-    const activeDataTable = host.activeDataTable()
-    const tables = activeDataTable === null ? [] : [activeDataTable]
-    const topVersionOk = action === 'UNDO'
-        ? plans[0].afterContentVersion === currentVersion
-        : plans[0].beforeContentVersion === currentVersion
-    const precheck = activeDataTable !== null && topVersionOk && plans.every((plan) =>
-        plan.workbookId === workbookId
-        && plan.workbookInstanceId === instanceId && plan.loadGeneration === generation
-        && activeSheet !== null && plan.sheetName === activeSheet.sheetName
-        && plan.sheetIndex === activeSheet.sheetIndex
-        && plan.sheetName === activeDataTable.sheetName && plan.sheetIndex === activeDataTable.sheetIndex
-        && cellsEqual(tables, plan, action === 'UNDO' ? plan.after : plan.before))
-    if (!precheck) {
+    const activeData = activeDataEntry(host)
+    const identity = host.currentWorkbookId() === null
+        ? null
+        : currentIdentity(host, host.currentWorkbookId() as string)
+    if (!activeData || !identity) {
         return base('rejected', 0)
+    }
+    const active = activeData.sheet
+    const activeEntry = activeData.entry
+    const aligned = plans.every((plan) =>
+        plan.workbookId === identity.workbookId
+        && plan.workbookInstanceId === identity.workbookInstanceId
+        && plan.loadGeneration === identity.loadGeneration
+        && plan.sheetName === active.sheetName && plan.sheetIndex === active.sheetIndex
+        && plan.sheetName === activeEntry.sheetName && plan.sheetIndex === activeEntry.sheetIndex
+        && rangeFitsStructure(activeEntry, plan.range))
+    if (!aligned) {
+        return base('rejected', 0)
+    }
+    const versionChainOk = action === 'UNDO'
+        ? plans[0].afterContentVersion === currentVersion
+            && plans.every((plan, index) => index === 0
+                || plan.afterContentVersion === plans[index - 1].beforeContentVersion)
+        : plans[0].beforeContentVersion === currentVersion
+            && plans.every((plan, index) => index === 0
+                || plan.beforeContentVersion === plans[index - 1].afterContentVersion)
+    if (!versionChainOk) {
+        return base('rejected', 0)
+    }
+    // 链式稀疏中间态预检：UNDO 以较新计划 before、REDO 以较旧计划 after 组成中间态，
+    // 再核对目标计划 after/before；Range 外值以 live Range 读取保持不变。
+    const overlay = new Map<string, string>()
+    for (const plan of plans) {
+        const live = readRangeBlocks(host as RangeReadSource, active, plan.range, 'VALUE')
+        if (!live) {
+            return base('rejected', 0)
+        }
+        const expected = action === 'UNDO' ? plan.after : plan.before
+        for (let r = 0; r < plan.range.rowCount; r += 1) {
+            for (let c = 0; c < plan.range.colCount; c += 1) {
+                const row = plan.range.row + r
+                const col = plan.range.col + c
+                const actual = overlayCellValue(overlay, plan.sheetIndex, row, col, live, plan.range)
+                if (actual !== (expected[r]?.[c] ?? '')) {
+                    return base('rejected', 0)
+                }
+            }
+        }
+        const nextState = action === 'UNDO' ? plan.before : plan.after
+        for (let r = 0; r < plan.range.rowCount; r += 1) {
+            for (let c = 0; c < plan.range.colCount; c += 1) {
+                overlay.set(planCellKey(plan.sheetIndex, plan.range.row + r, plan.range.col + c),
+                    nextState[r]?.[c] ?? '')
+            }
+        }
     }
     if (!alive(lifetime, isActive)) {
         return base('rejected', 0)
     }
-    if (host.workbookInstanceId() !== instanceId || host.loadGeneration() !== generation
-        || host.contentVersion() !== currentVersion || host.currentWorkbookId() !== workbookId) {
-        return base('stale', 0)
-    }
-    if (plans.some((plan) => activeDataSheetForPlan(host, plan) === null)) {
+    if (!sameDynamicIdentity(identity, currentIdentity(host, identity.workbookId))) {
         return base('stale', 0)
     }
     let appliedSteps = 0
     for (const plan of plans) {
         if (!alive(lifetime, isActive)) {
-            return resultText({
-                status: appliedSteps === 0 ? 'stale' : 'rejected',
-                appliedSteps,
-                contentVersion: host.contentVersion(),
-                canUndo: store.canUndo(),
-                canRedo: store.canRedo()
-            })
+            return base(appliedSteps === 0 ? 'stale' : 'rejected', appliedSteps)
         }
-        // 确认后、每次写入前重新核对当前活动注册数据 sheet 与计划 sheetName+sheetIndex
-        if (activeDataSheetForPlan(host, plan) === null) {
-            return resultText({
-                status: appliedSteps === 0 ? 'stale' : 'rejected',
-                appliedSteps,
-                contentVersion: host.contentVersion(),
-                canUndo: store.canUndo(),
-                canRedo: store.canRedo()
-            })
+        if (host.writeGuard && host.writeGuard()) {
+            return base('rejected', appliedSteps)
+        }
+        const entryNow = activeDataEntry(host)
+        if (!entryNow || entryNow.sheet.sheetName !== plan.sheetName || entryNow.sheet.sheetIndex !== plan.sheetIndex) {
+            return base('rejected', appliedSteps)
         }
         const source = action === 'UNDO' ? plan.after : plan.before
         const target = action === 'UNDO' ? plan.before : plan.after
@@ -831,12 +977,14 @@ async function runHistory(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
                 updates.push({row: plan.range.row + r, col: plan.range.col + c, value: target[r]?.[c] ?? ''})
             }
         }))
-        const outcome = host.writeCells(updates)
-        const table = activeDataSheetForPlan(host, plan)
-        const verified = outcome.applied.length === updates.length && outcome.error === undefined && table !== null
-            && updates.every((update) => (table.rows[update.row]?.[update.col] ?? '') === update.value)
-        if (!verified) {
-            break
+        if (updates.length > 0) {
+            const outcome = host.writeCells(updates)
+            const table = readRangeBlocks(host as RangeReadSource, active, plan.range, 'VALUE')
+            const verified = outcome.applied.length === updates.length && outcome.error === undefined
+                && matricesEqual(table, target)
+            if (!verified) {
+                break
+            }
         }
         appliedSteps += 1
         const afterVersion = host.contentVersion()
@@ -864,38 +1012,4 @@ async function runHistory(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
         canUndo: store.canUndo(),
         canRedo: store.canRedo()
     })
-}
-
-function activeDataSheetForPlan(host: ExcelAiHost, plan: {sheetName: string; sheetIndex: number}): SheetTable | null {
-    const sheet = host.activeSheet()
-    const table = host.activeDataTable()
-    if (!sheet || !table) {
-        return null
-    }
-    const sheetMatches = sheet.sheetName === plan.sheetName && sheet.sheetIndex === plan.sheetIndex
-    const tableMatches = table.sheetName === plan.sheetName && table.sheetIndex === plan.sheetIndex
-    return sheetMatches && tableMatches ? table : null
-}
-
-function cellsEqual(tables: SheetTable[], plan: {sheetName: string; sheetIndex: number; range: ExcelRange; before?: string[][]; after?: string[][]}, expected: string[][]): boolean {
-    const table = tables.find((item) => item.sheetName === plan.sheetName && item.sheetIndex === plan.sheetIndex)
-    if (!table || !rangeFits(table, plan.range)) {
-        return false
-    }
-    return expected.every((row, r) => row.every((value, c) =>
-        (table.rows[plan.range.row + r]?.[plan.range.col + c] ?? '') === value))
-}
-
-function sameIdentity(host: ExcelAiHost, identity: {workbookId: string; workbookInstanceId: string; loadGeneration: number; contentVersion: number}): boolean {
-    return host.currentWorkbookId() === identity.workbookId
-        && host.workbookInstanceId() === identity.workbookInstanceId
-        && host.loadGeneration() === identity.loadGeneration
-        && host.contentVersion() === identity.contentVersion
-}
-
-function sameTable(current: SheetTable | null, original: SheetTable): boolean {
-    if (!current || current.sheetName !== original.sheetName || current.sheetIndex !== original.sheetIndex) {
-        return false
-    }
-    return JSON.stringify(current.rows) === JSON.stringify(original.rows)
 }

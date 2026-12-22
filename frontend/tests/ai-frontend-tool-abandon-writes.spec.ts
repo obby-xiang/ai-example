@@ -23,7 +23,9 @@ import {
   unregisterFrontendToolExecutor
 } from '@/utils/frontend-tools'
 import { leaveExcelEditor, registerExcelAiTools, type ExcelAiHost } from '@/utils/excel-ai-tools'
-import type { ActiveSheetRef, SheetTable } from '@/types/excel-ai'
+import type { ActiveSheetRef } from '@/types/excel-ai'
+import type { FixtureSheet } from './excel-remediation-fixtures'
+import { buildStructure, readTableRange, sheetColCount } from './excel-remediation-fixtures'
 
 const api = vi.hoisted(() => ({
   health: vi.fn(),
@@ -191,8 +193,9 @@ function makeExcelHost(hooks: {
   onContentVersion?: (calls: number) => void
   onWrite?: (calls: number) => void
 } = {}) {
+  const table: FixtureSheet = {sheetName: 'Sheet1', sheetIndex: 0, headers: ['name', 'code'], rows: [['Alpha', 'A-1'], ['Beta', 'B-1']]}
   const state = {
-    table: { sheetName: 'Sheet1', sheetIndex: 0, headers: ['name', 'code'], rows: [['Alpha', 'A-1'], ['Beta', 'B-1']] } as SheetTable,
+    table,
     active: { sheetName: 'Sheet1', sheetIndex: 0 } as ActiveSheetRef,
     version: 1,
     writes: [] as Array<{ row: number; col: number; value: unknown }>
@@ -211,10 +214,23 @@ function makeExcelHost(hooks: {
       return state.version
     },
     activeSheet: () => state.active,
-    tables: () => [state.table],
-    activeDataTable: () => state.table,
+    structure: () => buildStructure([state.table], 0),
+    readRange: (sheetRef, range, target) => {
+      if (sheetRef.sheetIndex !== 0 || sheetRef.sheetName !== state.table.sheetName) {
+        return null
+      }
+      if (range.row < 0 || range.col < 0 || range.rowCount < 1 || range.colCount < 1
+        || range.row + range.rowCount > state.table.rows.length
+        || range.col + range.colCount > sheetColCount(state.table)) {
+        return null
+      }
+      return readTableRange(state.table, range, target)
+    },
     navigateToWorkbook: async () => undefined,
-    selectSheet: async () => true,
+    selectSheet: async (ref) => {
+      state.active = {...ref}
+      return true
+    },
     selectRange: () => true,
     writeCells: (updates) => {
       writeCalls += 1

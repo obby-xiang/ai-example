@@ -34,16 +34,24 @@ export interface WorkbookContext {
     activeSheet: ActiveSheetRef
 }
 
-export interface SheetTable {
+/** 单张工作表的结构元数据（不含任何单元格内容）。 */
+export interface SheetStructure {
     sheetName: string
     sheetIndex: number
-    headers: string[]
-    /** 数据行（不含表头），0 基坐标与 Range 一致。 */
-    rows: string[][]
-    /** 显示文本（TEXT 查找目标）；缺省按值。 */
-    texts?: string[][]
-    /** 公式文本（FORMULA 查找目标 / 公式目标拒绝依据）；空字符串表示非公式。 */
-    formulas?: string[][]
+    visible: boolean
+    /** 数据行数（不含表头行），0 基 Range 上界按此口径。 */
+    dataRowCount: number
+    colCount: number
+    /** 是否为合法注册数据表（可见、非水印/辅助表）。 */
+    registered: boolean
+}
+
+/** 工作簿结构元数据：来自已挂载 SpreadJS 实例或 OOXML 结构-only 读取。 */
+export interface WorkbookStructure {
+    sheets: SheetStructure[]
+    source: 'live' | 'ooxml'
+    /** 活动 sheet 索引；未知为 null。 */
+    activeSheetIndex: number | null
 }
 
 export interface SheetCellUpdate {

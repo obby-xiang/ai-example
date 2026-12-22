@@ -1048,7 +1048,8 @@
     "engineFailed": "表格引擎加载失败：{error}",
     "engineTimeout": "表格引擎加载超时（超过 {seconds} 秒未就绪），请检查网络后重试",
     "engineUnmounted": "表格引擎未挂载（组件已卸载），请重新打开在线编辑",
-    "engineNotReady": "表格引擎未就绪（组件已卸载），请重新打开在线编辑"
+    "engineNotReady": "表格引擎未就绪（组件已卸载），请重新打开在线编辑",
+    "noDataSheet": "工作簿缺少可识别的数据表"
   },
   "excel": {
     "issue": {
@@ -1655,6 +1656,11 @@
       "noTaskBound": "缺少任务绑定，无法保存当前编辑",
       "uploadNotReady": "「{code}」的 UPLOAD 文件未就绪，无法保存",
       "gridNotReadyToSave": "「{code}」的编辑表格未就绪，无法保存",
+      "findSummary": "查找结果：共 {count} 个匹配，第 {page}/{pages} 页",
+      "findPrev": "上一页",
+      "findNext": "下一页",
+      "findZero": "没有找到匹配内容",
+      "findLocation": "{sheet} 第 {row} 行，第 {col} 列",
       "msg": {
         "saveInProgress": "正在保存当前编辑，请稍候",
         "editsChangedDuringSave": "保存期间编辑已更新，仍有未保存修改，请再次保存",

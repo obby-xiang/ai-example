@@ -174,6 +174,78 @@ class AiControllerWorkspaceContextTest {
 	}
 
 	@Test
+	void sameTaskLeavingExcelEditorRemovesStaleWorkbookFactsAndKeepsOtherPageFacts() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		Map<String, Object> serverExtra = new LinkedHashMap<>(AiContext.fromMap(snapshot.getContext()).getExtra());
+		serverExtra.put("pageId", "excel-editor");
+		serverExtra.put("selectedDefs", List.of("OLD_DEF"));
+		serverExtra.put("workbookId", "42:OLD");
+		serverExtra.put("workbooks", List.of(Map.of("workbookId", "42:OLD", "defCode", "OLD", "name", "旧工作簿")));
+		snapshot.setContext(AiContext.of("excel-editor", "IMPORT", "UPLOAD", 42L, "ACTIVE", serverExtra).toMap());
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.runStore.instanceId()).thenReturn("inst-a");
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(pending));
+		Map<String, Object> clientExtra = new LinkedHashMap<>();
+		clientExtra.put("pageId", "export");
+		clientExtra.put("selectedDefs", List.of("CURRENCY"));
+		clientExtra.put("selectionSynced", true);
+		clientExtra.put("dataVersion", 9);
+		AiChatRequest.Context context = new AiChatRequest.Context("export", "EXPORT", "EXPORT", 42L,
+				"ACTIVE", clientExtra);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
+					false, null, null, context))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		AiContext stored = AiContext.fromMap(snapshot.getContext());
+		assertThat(stored.getPage()).isEqualTo("export");
+		assertThat(stored.getTaskId()).isEqualTo(42L);
+		assertThat(stored.getExtra()).doesNotContainKeys("workbookId", "workbooks");
+		assertThat(stored.getExtra().get("pageId")).isEqualTo("export");
+		assertThat(stored.getExtra().get("selectedDefs")).isEqualTo(List.of("CURRENCY"));
+		assertThat(stored.getExtra().get("selectionSynced")).isEqualTo(true);
+		assertThat(stored.getExtra().get("dataVersion")).isEqualTo(9);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+	}
+
+	@Test
+	void excelEditorClientMissingWorkbookFactsRemovesStaleServerKeys() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		Map<String, Object> serverExtra = new LinkedHashMap<>(AiContext.fromMap(snapshot.getContext()).getExtra());
+		serverExtra.put("pageId", "excel-editor");
+		serverExtra.put("workbookId", "42:OLD");
+		serverExtra.put("workbooks", List.of(Map.of("workbookId", "42:OLD", "defCode", "OLD", "name", "旧工作簿")));
+		snapshot.setContext(AiContext.of("excel-editor", "IMPORT", "UPLOAD", 42L, "ACTIVE", serverExtra).toMap());
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.runStore.instanceId()).thenReturn("inst-a");
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(pending));
+		Map<String, Object> clientExtra = new LinkedHashMap<>();
+		clientExtra.put("pageId", "excel-editor");
+		clientExtra.put("selectedDefs", List.of("CURRENCY"));
+		AiChatRequest.Context context = new AiChatRequest.Context("excel-editor", "IMPORT", "UPLOAD", 42L,
+				"ACTIVE", clientExtra);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
+					false, null, null, context))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		AiContext stored = AiContext.fromMap(snapshot.getContext());
+		assertThat(stored.getExtra()).doesNotContainKeys("workbookId", "workbooks");
+		assertThat(stored.getExtra().get("selectedDefs")).isEqualTo(List.of("CURRENCY"));
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+	}
+
+	@Test
 	void blankWorkspacePageSkipsWriteBackButKeepsDecision() throws Exception {
 		RunSnapshot snapshot = suspendedSnapshot();
 		when(this.runStore.get(RUN)).thenReturn(snapshot);

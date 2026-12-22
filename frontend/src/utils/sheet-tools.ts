@@ -6,6 +6,7 @@
  *
  * 行列口径：适配器行 = **数据行下标（0 基）**，对外文案统一 Excel 行号；列 = 适配器列下标（0 基）。
  */
+import type { WorkbookStructure } from '@/types/excel-ai'
 
 /** 适配器批量写单位（`writeCells` 一条 = 一次 suspendPaint 内的批量落值）。 */
 export interface SheetCellUpdate {
@@ -87,10 +88,15 @@ export interface SheetAdapter {
     workbookInstanceId?(): string
     /** 当前活动 sheet 的名称与 0 基索引。 */
     activeSheetInfo?(): { sheetName: string; sheetIndex: number } | null
-    /** 当前挂载 Workbook 的全部 sheet 数据（仅本地读取，不含公式回写）。 */
-    sheetTables?(): Array<{ sheetName: string; sheetIndex: number; headers: string[]; rows: string[][] }>
-    /** 当前活动注册数据 sheet 的数据表。 */
-    activeDataTable?(): { sheetName: string; sheetIndex: number; headers: string[]; rows: string[][] } | null
+    /** 当前挂载 Workbook 的仅结构元数据（不含任何单元格内容）。 */
+    sheetStructure?(): WorkbookStructure
+    /** 按块读取注册数据 sheet 的目标 Range（VALUE/TEXT/FORMULA）；非法/非注册表返回 null。 */
+    readRange?(
+        sheetName: string,
+        sheetIndex: number,
+        range: { row: number; col: number; rowCount: number; colCount: number },
+        target: 'VALUE' | 'TEXT' | 'FORMULA'
+    ): string[][] | null
     selectSheet?(sheetName: string, sheetIndex: number): boolean
     selectRange?(range: { row: number; col: number; rowCount: number; colCount: number }): boolean
     whenLoaded?(): Promise<void>

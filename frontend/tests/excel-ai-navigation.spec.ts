@@ -3,26 +3,29 @@ import { createPinia, setActivePinia } from 'pinia'
 import { executeFrontendTool } from '@/utils/frontend-tools'
 import { leaveExcelEditor, registerExcelAiTools, type ExcelAiHost } from '@/utils/excel-ai-tools'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { ActiveSheetRef, SheetTable } from '@/types/excel-ai'
+import type { ActiveSheetRef } from '@/types/excel-ai'
+import { preflightWorkbookStructure } from '@/utils/excel-data-sheets'
+import type { FixtureSheet } from './excel-remediation-fixtures'
+import { buildStructure, readTableRange, sheetColCount } from './excel-remediation-fixtures'
 
 vi.mock('@/router', () => ({
     default: { push: async () => undefined },
     ROUTE_NAMES: new Proxy({}, { get: (_target, key) => String(key) })
 }))
 
-const DEMO_TABLES: SheetTable[] = [
+const DEMO_TABLES: FixtureSheet[] = [
     {sheetName: 'Sheet1', sheetIndex: 0, headers: ['name'], rows: [['a']]},
     {sheetName: 'Sheet2', sheetIndex: 1, headers: ['name'], rows: [['b']]},
-    {sheetName: '_Aux', sheetIndex: 2, headers: ['name'], rows: [['aux-secret']]}
+    {sheetName: '_Aux', sheetIndex: 2, visible: false, headers: ['name'], rows: [['aux-secret']]}
 ]
-const OTHER_TABLES: SheetTable[] = [
+const OTHER_TABLES: FixtureSheet[] = [
     {sheetName: 'OtherSheet', sheetIndex: 0, headers: ['name'], rows: [['c']]}
 ]
 
-function cloneTables(tables: SheetTable[]): SheetTable[] {
+function cloneTables(tables: FixtureSheet[]): FixtureSheet[] {
     return tables.map((table) => ({
         ...table,
-        headers: [...table.headers],
+        headers: table.headers ? [...table.headers] : undefined,
         rows: table.rows.map((row) => [...row])
     }))
 }
@@ -45,8 +48,15 @@ function makeHost() {
         rangeSelected: null as null | {row: number; col: number; rowCount: number; colCount: number},
         writes: 0
     }
-    const tablesOf = (workbookId = state.current): SheetTable[] =>
+    const tablesOf = (workbookId = state.current): FixtureSheet[] =>
         workbookId === '7:DEMO' ? demoTables : otherTables
+    const activeOf = (workbookId = state.current): ActiveSheetRef => {
+        if (workbookId === state.current) {
+            return state.active
+        }
+        const first = tablesOf(workbookId)[0]
+        return first ? {sheetName: first.sheetName, sheetIndex: first.sheetIndex} : {sheetName: '', sheetIndex: -1}
+    }
     const host: ExcelAiHost = {
         workbooks: () => [
             {workbookId: '7:DEMO', defCode: 'DEMO', name: '演示配置'},
@@ -58,47 +68,32 @@ function makeHost() {
         loadGeneration: () => state.generation,
         contentVersion: () => state.version,
         activeSheet: () => state.active,
-        tables: () => tablesOf(),
-        activeDataTable: () => {
-            const table = tablesOf().find((t) => t.sheetIndex === state.active.sheetIndex) ?? null
-            return table && !table.sheetName.startsWith('_') ? table : null
+        structure: () => buildStructure(tablesOf(), activeOf().sheetIndex),
+        readRange: (sheetRef, range, target) => {
+            const sheet = tablesOf().find((item) =>
+                item.sheetName === sheetRef.sheetName && item.sheetIndex === sheetRef.sheetIndex)
+            if (!sheet) {
+                return null
+            }
+            const visible = sheet.visible !== false
+            if (!visible || sheet.sheetName.startsWith('_')) {
+                return null
+            }
+            if (range.row < 0 || range.col < 0 || range.rowCount < 1 || range.colCount < 1
+                || range.row + range.rowCount > sheet.rows.length
+                || range.col + range.colCount > sheetColCount(sheet)) {
+                return null
+            }
+            return readTableRange(sheet, range, target)
         },
         preflightNavigation: async (target) => {
             state.preflightCalls.push(target.workbookId)
-            const tables = target.workbookId === '7:DEMO' || target.workbookId === '7:OTHER'
-                ? tablesOf(target.workbookId) : null
-            if (!tables) {
+            if (target.workbookId !== '7:DEMO' && target.workbookId !== '7:OTHER') {
                 return false
             }
-            const hasName = target.sheetName !== undefined && target.sheetName !== null
-            const hasIndex = target.sheetIndex !== undefined && target.sheetIndex !== null
-            const hit = (hasName || hasIndex)
-                ? tables.find((table) => (!hasName || table.sheetName === target.sheetName)
-                    && (!hasIndex || table.sheetIndex === target.sheetIndex)) ?? null
-                : null
-            if ((hasName || hasIndex) && !hit) {
-                return false
-            }
-            if (target.range) {
-                const rangeTable = hit ?? (target.workbookId === state.current
-                    ? tables.find((table) => table.sheetIndex === state.active.sheetIndex) ?? null
-                    : tables[0] ?? null)
-                if (!rangeTable) {
-                    return false
-                }
-                const dataSheet = tables.find((table) => !table.sheetName.startsWith('_')) ?? tables[0]
-                if (!dataSheet || dataSheet.sheetName !== rangeTable.sheetName
-                    || dataSheet.sheetIndex !== rangeTable.sheetIndex) {
-                    return false
-                }
-                const maxCols = Math.max(rangeTable.headers.length,
-                    ...rangeTable.rows.map((row) => row.length), 0)
-                if (target.range.row + target.range.rowCount > rangeTable.rows.length
-                    || target.range.col + target.range.colCount > maxCols) {
-                    return false
-                }
-            }
-            return true
+            const tables = tablesOf(target.workbookId)
+            const active = activeOf(target.workbookId)
+            return preflightWorkbookStructure(buildStructure(tables, active.sheetIndex), active, target)
         },
         navigateToWorkbook: async (defCode) => {
             state.navigateCalls.push(defCode)
@@ -465,7 +460,8 @@ describe('AI Excel 导航与 D0 上下文', () => {
             const navSheet = await run('excel_navigate', {workbookId: '7:DEMO', sheetName: 'Sheet2', sheetIndex: 1})
             expect(navSheet.parsed.status).toBe('succeeded')
             expect(session.store.canUndo()).toBe(true)
-            expect(session.store.query(queryId)).not.toBeNull()
+            // 活动 sheet 变化使查询快照立即失效，历史保留
+            expect(session.store.query(queryId)).toBeNull()
             const navBack = await run('excel_navigate', {workbookId: '7:DEMO', sheetName: 'Sheet1', sheetIndex: 0})
             expect(navBack.parsed.status).toBe('succeeded')
             const undoSheet = await run('excel_history', {action: 'UNDO'})

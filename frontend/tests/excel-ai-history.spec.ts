@@ -3,7 +3,9 @@ import { createPinia, setActivePinia } from 'pinia'
 import { executeFrontendTool } from '@/utils/frontend-tools'
 import { registerExcelAiTools, type ExcelAiHost } from '@/utils/excel-ai-tools'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { ActiveSheetRef, SheetTable } from '@/types/excel-ai'
+import type { ActiveSheetRef } from '@/types/excel-ai'
+import type { FixtureSheet } from './excel-remediation-fixtures'
+import { buildStructure, readTableRange, sheetColCount } from './excel-remediation-fixtures'
 
 vi.mock('@/router', () => ({
     default: { push: async () => undefined },
@@ -11,23 +13,19 @@ vi.mock('@/router', () => ({
 }))
 
 function makeHost(options: {failWriteAt?: number} = {}) {
+    const table: FixtureSheet = {sheetName: 'Sheet1', sheetIndex: 0, headers: ['name', 'code'], rows: [['Alpha', 'A-1'], ['Beta', 'B-1']]}
+    const auxTable: FixtureSheet = {sheetName: 'AuxSheet', sheetIndex: 1, visible: false, headers: ['name', 'code'], rows: [['Aux', 'X-1']]}
     const state = {
-        table: {sheetName: 'Sheet1', sheetIndex: 0, headers: ['name', 'code'], rows: [['Alpha', 'A-1'], ['Beta', 'B-1']]} as SheetTable,
-        auxTable: {sheetName: 'AuxSheet', sheetIndex: 1, headers: ['name', 'code'], rows: [['Aux', 'X-1']]} as SheetTable,
+        table,
+        auxTable,
         active: {sheetName: 'Sheet1', sheetIndex: 0} as ActiveSheetRef,
         version: 1,
         writeCalls: 0,
         failWriteAt: options.failWriteAt ?? 0
     }
-    const activeTable = (): SheetTable | null => {
-        if (state.active.sheetIndex === 0) {
-            return state.table
-        }
-        if (state.active.sheetIndex === 1) {
-            return state.auxTable
-        }
-        return null
-    }
+    const sheets = (): FixtureSheet[] => [state.table, state.auxTable]
+    const activeTable = (): FixtureSheet | null =>
+        sheets().find((sheet) => sheet.sheetIndex === state.active.sheetIndex) ?? null
     const host: ExcelAiHost = {
         workbooks: () => [{workbookId: '7:DEMO', defCode: 'DEMO', name: '演示配置'}],
         currentWorkbookId: () => '7:DEMO',
@@ -36,10 +34,29 @@ function makeHost(options: {failWriteAt?: number} = {}) {
         loadGeneration: () => 1,
         contentVersion: () => state.version,
         activeSheet: () => state.active,
-        tables: () => [state.table, state.auxTable],
-        activeDataTable: () => activeTable(),
+        structure: () => buildStructure(sheets(), state.active.sheetIndex),
+        readRange: (sheetRef, range, target) => {
+            const sheet = sheets().find((item) =>
+                item.sheetIndex === sheetRef.sheetIndex && item.sheetName === sheetRef.sheetName)
+            if (!sheet || sheet.visible === false) {
+                return null
+            }
+            if (range.row < 0 || range.col < 0 || range.rowCount < 1 || range.colCount < 1
+                || range.row + range.rowCount > sheet.rows.length
+                || range.col + range.colCount > sheetColCount(sheet)) {
+                return null
+            }
+            return readTableRange(sheet, range, target)
+        },
         navigateToWorkbook: async () => undefined,
-        selectSheet: async () => true,
+        selectSheet: async (ref) => {
+            const hit = sheets().find((sheet) => sheet.sheetName === ref.sheetName && sheet.sheetIndex === ref.sheetIndex)
+            if (!hit) {
+                return false
+            }
+            state.active = {...ref}
+            return true
+        },
         selectRange: () => true,
         writeCells: (updates) => {
             state.writeCalls += 1

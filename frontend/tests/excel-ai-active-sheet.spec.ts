@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findDataSheet, isRegisteredDataSheet } from '@/utils/excel'
+import { findDataSheet } from '@/utils/excel'
 
 type SpreadSheet = NonNullable<ReturnType<typeof findDataSheet>>
 
@@ -15,12 +15,10 @@ function workbook(sheets: SpreadSheet[]): Parameters<typeof findDataSheet>[0] {
 }
 
 describe('当前活动注册数据 sheet 身份', () => {
-    it('findDataSheet 选择首个非 _ 前缀数据表；辅助表不算注册数据 sheet', () => {
+    it('findDataSheet 选择首个合法注册数据表，跳过 _ 前缀辅助表', () => {
         const data = sheet('DataSheet')
         const aux = sheet('_Aux')
         const wb = workbook([aux, data])
         expect(findDataSheet(wb)).toBe(data)
-        expect(isRegisteredDataSheet(wb, data)).toBe(true)
-        expect(isRegisteredDataSheet(wb, aux)).toBe(false)
     })
 })
