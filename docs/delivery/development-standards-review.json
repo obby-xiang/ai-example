@@ -962,6 +962,57 @@
           "reason": "最终暂存 1 个生产文件 + 3 个测试文件逐文件逐 hunk 审查，测试按 v4 排除；FINAL-targeted-tests.log 相关三文件 58 passed/3 failed（3 个失败与主仓基线 BASELINE-export-filter-ai-panel.log 同名，未写成通过），FINAL-vue-tsc.log/FINAL-eslint-parts.log 均记录 rc=0，git diff --cached --check 返回 0；未运行全量测试、浏览器/E2E、真实模型、服务或提交后回归。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ef7c0f4e40ed72f83f34e662ecb59ad48033ba172f3074e27257e104bdd42688",
+      "status": "reviewed",
+      "reason": "本批在 fa470632 基线上（已安全快进并保留 51ce0828 canonical 去重与 fa470632 首帧修复）暂存 2 个文件：1 个纳管生产文件 ToolPreflightService.java 修改 exportAppliedConditionSummary 公共字段结构化汇总与专属条件保留，1 个直接测试 ToolPreflightServiceAppliedSummaryTest.java 按 v4 排除。功能逻辑变化清单沿用 IMPLEMENTATION.md §2 三行并已与实际 diff 核对；实际验证 COMMIT-GREEN-TARGETED.log 17/0/0 BUILD SUCCESS、COMMIT-RELATED-BATCH.log 234 tests/14F/2E（失败与基线既有同名：CreateTaskReferenceResolverTest 1E、ToolPreflightServiceTest 5F/1E、CreateEntryHitlProtectionTest 9F）、COMMIT-COMPILE.log clean compile 409 源文件 BUILD SUCCESS、COMMIT-CHECKSTYLE.log 0 violations、COMMIT-PMD.log BUILD SUCCESS；IDEA Reformat 仅生产文件前后 SHA-256 均为 89327fac08586c454c7b7dff39a9d879bfce98bb1ec49d7d919951fa78673b9b 无差异；全量测试、服务、真实模型/浏览器/Redis/数据库/E2E 与 IDEA Inspect Code 为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T16:27:44+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "ToolPreflightService.exportAppliedConditionSummary 改为从 ExportFilterSchemaService.commonFilters() 的结构化公共字段 key 集合识别公共字段：公共条件跨 item 按 fieldCode+operator+values 保序去重、首次出现保留、不同公共值不合并并以公共定义渲染一次；各 item 仅渲染非公共/专属条件并保留 item defCode；未知/非法分类、四态与部分非法后缀、null/空 items 不变。",
+          "reason": "用户最终规格要求启动筛选摘要以最终 confirmed ExportJobInput.items 为事实源，按公共字段定义把公共条件只汇总一次，不改 items/筛选执行/校验/fingerprint、不新增快照字段、不按渲染文本去重、不回退 create_task 初始值。",
+          "impact": "仅影响确认后启动回执的筛选摘要文本及多 TAX_UNIT item 的公共条件展示次数；不改 ExportJobInput/draft/confirmed 数据契约、items 执行数据、prepareExport、confirmedExportArguments、schema 服务、resolver、前端或提示词。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存：exportAppliedConditionSummary(:1814-1835) 读取 commonAppliedFieldCodes 并按 item 收集；commonAppliedFieldCodes(:1838-1858) 只读 commonFilters() key 且异常记录 WARN 保留 Throwable；appendAppliedItemConditions(:1860-1891) 先执行 appliedConditionValues 非法判定，再对公共字段用 AppliedConditionKey(fieldCode, operator, values) 加入 seenCommon 去重并首次渲染，非公共字段继续传 item.defCode；appliedOperator(:1893-1895) 与 AppliedConditionKey(:1897-1901) 为结构化键；appliedConditionClause(:1914-1926) 仅非空白 entryDefCode 写入 defCode；未改其他方法或数据契约。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 CollectionUtils.isEmpty、MapUtils.isEmpty、StringUtils.isBlank、Set.copyOf、List.copyOf、StringUtils.join 与既有 conditionSummaryClause 渲染；未新增依赖、未改 pom/package/锁文件，不新增第二套渲染或手写判空同义逻辑。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增/修改方法均在 50 行与复杂度 20 限额内，显式 if/for 大括号，无通配/static import；AppliedConditionKey 使用 record 并防御性复制 values；顺序取值使用 values.getFirst()；未新增 null 集合返回、可变共享状态或废弃 API。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "commonAppliedFieldCodes 读取 commonFilters() 的 RuntimeException catch 记录英文 WARN 并保留 Throwable 与加载上下文；未打印实体或敏感值；既有 conditionSummaryClause 的 WARN 路径与异常出口保持不变，未新增异常控制流。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "启动筛选摘要沿用既有 conditionSummaryClause 的标签、算子、值、四态文案与部分非法后缀；仅改变多 item 公共条件只汇总一次和专属条件保留 defCode；未修改前端、卡片渲染、i18n、静默恢复或滚动交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批仅修改 ToolPreflightService 的同步纯函数式启动摘要渲染及其测试，未触及 API/SSE 协议、Redis 键/脚本/TTL、锁、幂等、状态机、并发、续跑、数据库访问或模型调用资源边界；seenCommon 为单次调用局部集合。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 解码、SSE 帧解析、代理对/字素簇截断或流式逻辑；新增逻辑仅处理已解析的 Map/List 条件值与字符串比较，git diff --cached --check 返回 0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按最终暂存区逐文件逐 hunk 核对 2 个文件（1 个纳管生产文件、1 个测试按 v4 排除），git diff --cached --check RC=0；COMMIT-GREEN-TARGETED.log 17 tests/0F/0E BUILD SUCCESS，COMMIT-RELATED-BATCH.log 234 tests/14F/2E 且失败/错误逐项为既有基线（CreateTaskReferenceResolverTest createTaskRequiresDefCodesArrayInToolContract 1E、ToolPreflightServiceTest 5F/1E、CreateEntryHitlProtectionTest 9F），COMMIT-COMPILE.log:26,39 实际 clean compile 409 源文件 BUILD SUCCESS，COMMIT-CHECKSTYLE.log:11,13 0 violations，COMMIT-PMD.log:22 BUILD SUCCESS；IDEA Reformat 仅生产文件无差异；全量测试、服务、真实模型/浏览器/Redis/数据库/E2E 与 IDEA Inspect Code 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

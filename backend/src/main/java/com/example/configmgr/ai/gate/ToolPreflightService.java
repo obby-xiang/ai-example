@@ -1820,10 +1820,13 @@ public class ToolPreflightService {
                 .map(ExportJobInput.Item::defCode)
                 .toList();
         List<String> clauses = new ArrayList<>();
+        Set<String> commonFields = commonAppliedFieldCodes();
+        Set<AppliedConditionKey> seenCommon = new HashSet<>();
         boolean hasDroppedConditions = false;
         SchemaSnapshotContext schema = newSchemaSnapshotContext();
         for (ExportJobInput.Item item : input.items()) {
-            hasDroppedConditions |= hasDroppedAppliedConditions(item, defCodes, schema, clauses);
+            hasDroppedConditions |= appendAppliedItemConditions(item, defCodes, commonFields, seenCommon,
+                    schema, clauses);
         }
         if (CollectionUtils.isEmpty(clauses)) {
             return hasDroppedConditions ? "未识别到有效的筛选条件" : "暂未确定";
@@ -1832,8 +1835,32 @@ public class ToolPreflightService {
         return hasDroppedConditions ? StringUtils.join(summary, invalidConditionsSuffix(false)) : summary;
     }
 
-    private boolean hasDroppedAppliedConditions(ExportJobInput.Item item, List<String> defCodes,
-                                                  SchemaSnapshotContext schema, List<String> clauses) {
+    private Set<String> commonAppliedFieldCodes() {
+        if (this.exportFilterSchemaService == null) {
+            return Set.of();
+        }
+        try {
+            List<ExportFilterDefinition> commonFilters = this.exportFilterSchemaService.commonFilters();
+            if (CollectionUtils.isEmpty(commonFilters)) {
+                return Set.of();
+            }
+            Set<String> fieldCodes = new HashSet<>();
+            for (ExportFilterDefinition definition : commonFilters) {
+                if (definition != null && StringUtils.isNotBlank(definition.key())) {
+                    fieldCodes.add(definition.key());
+                }
+            }
+            return Set.copyOf(fieldCodes);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to load common export filters for applied condition summary", ex);
+            return Set.of();
+        }
+    }
+
+    private boolean appendAppliedItemConditions(ExportJobInput.Item item, List<String> defCodes,
+                                                Set<String> commonFields,
+                                                Set<AppliedConditionKey> seenCommon,
+                                                SchemaSnapshotContext schema, List<String> clauses) {
         if (item == null || StringUtils.isBlank(item.defCode()) || MapUtils.isEmpty(item.conditions())) {
             return false;
         }
@@ -1843,12 +1870,34 @@ public class ToolPreflightService {
                 hasDroppedConditions = true;
                 continue;
             }
-            String clause = appliedConditionClause(item, condition.getKey(), parsed.values(), defCodes, schema);
+            String fieldCode = condition.getKey();
+            if (commonFields.contains(fieldCode)) {
+                if (!seenCommon.add(new AppliedConditionKey(fieldCode, appliedOperator(parsed.values()),
+                        parsed.values()))) {
+                    continue;
+                }
+                String clause = appliedConditionClause(null, fieldCode, parsed.values(), List.of(), schema);
+                if (clause != null) {
+                    clauses.add(clause);
+                }
+                continue;
+            }
+            String clause = appliedConditionClause(item.defCode(), fieldCode, parsed.values(), defCodes, schema);
             if (clause != null) {
                 clauses.add(clause);
             }
         }
         return hasDroppedConditions;
+    }
+
+    private static String appliedOperator(List<String> values) {
+        return values.size() > 1 ? "IN" : "EQ";
+    }
+
+    private record AppliedConditionKey(String fieldCode, String operator, List<String> values) {
+        private AppliedConditionKey {
+            values = List.copyOf(values);
+        }
     }
 
     private static ConditionValueResult appliedConditionValues(Map.Entry<String, Object> condition) {
@@ -1862,12 +1911,14 @@ public class ToolPreflightService {
         return parsed;
     }
 
-    private String appliedConditionClause(ExportJobInput.Item item, String fieldCode, List<String> values,
+    private String appliedConditionClause(String entryDefCode, String fieldCode, List<String> values,
                                           List<String> defCodes, SchemaSnapshotContext schema) {
         ObjectNode entry = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
         entry.put("fieldCode", fieldCode);
-        entry.put("operator", values.size() > 1 ? "IN" : "EQ");
-        entry.put("defCode", item.defCode());
+        entry.put("operator", appliedOperator(values));
+        if (StringUtils.isNotBlank(entryDefCode)) {
+            entry.put("defCode", entryDefCode);
+        }
         if (values.size() > 1) {
             var array = entry.putArray("value");
             values.forEach(array::add);

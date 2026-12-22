@@ -2,10 +2,12 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.export.filter.ExportFilterControl;
 import com.example.configmgr.export.filter.ExportFilterDefinition;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.ExportJobInput;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -27,6 +29,8 @@ class ToolPreflightServiceAppliedSummaryTest {
     private static final String PARTIAL_SUFFIX = "；部分条件不合法，未予采纳";
 
     private static final String DEF = "MERP_HTAX_SS_140";
+
+    private static final String DEF_B = "MERP_HTAX_SS_030";
 
     @Test
     void appliedSummaryRendersFieldOperatorAndValueOrNotDetermined() {
@@ -131,10 +135,157 @@ class ToolPreflightServiceAppliedSummaryTest {
         assertThat(service.exportAppliedConditionSummary(multi)).isEqualTo("计税单元：0001、0002");
     }
 
+    @Test
+    void confirmedCommonValueRendersOnceAcrossMultipleTaxUnitItemsWithoutOldValue() {
+        ToolPreflightService service = service();
+
+        ExportJobInput confirmed = inputItems(List.of(
+                new ExportJobInput.Item(DEF, Map.of("taxCalcCommunityCode", List.of("0031"))),
+                new ExportJobInput.Item(DEF_B, Map.of("taxCalcCommunityCode", List.of("0031"))),
+                new ExportJobInput.Item("MERP_HTAX_SS_020", Map.of("taxCalcCommunityCode", List.of("0031")))));
+
+        assertThat(service.exportAppliedConditionSummary(confirmed))
+                .isEqualTo("计税单元：0031")
+                .doesNotContain("0021")
+                .containsOnlyOnce("计税单元");
+    }
+
+    @Test
+    void confirmedExportArgumentsReplaceInitialCommonValueBeforeSummary() {
+        ToolPreflightService service = service();
+        String initialArguments = "{\"taskId\":\"7\",\"items\":[{\"defCode\":\"MERP_HTAX_SS_140\","
+                + "\"conditions\":{\"taxCalcCommunityCode\":[\"0021\"]}}],"
+                + "\"revision\":\"1\",\"fingerprint\":\"sha256:initial\"}";
+        ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(List.of(
+                new ExportJobInput.Item(DEF, Map.of("taxCalcCommunityCode", List.of("0031"))),
+                new ExportJobInput.Item(DEF_B, Map.of("taxCalcCommunityCode", List.of("0031")))), 2L);
+
+        String confirmedArguments = ToolPreflightService.confirmedExportArguments(initialArguments, confirmed);
+        ExportJobInput finalInput = ToolPreflightService.readExportInput(confirmedArguments);
+
+        assertThat(finalInput.items()).hasSize(2);
+        assertThat(service.exportAppliedConditionSummary(finalInput))
+                .isEqualTo("计税单元：0031")
+                .doesNotContain("0021")
+                .containsOnlyOnce("计税单元");
+    }
+
+    @Test
+    void differentCommonValuesArePreservedInEncounterOrderWhileExactDuplicatesAreRemoved() {
+        ToolPreflightService service = service();
+
+        ExportJobInput mixed = inputItems(List.of(
+                new ExportJobInput.Item(DEF, Map.of("taxCalcCommunityCode", List.of("0031"))),
+                new ExportJobInput.Item(DEF_B, Map.of("taxCalcCommunityCode", List.of("0041"))),
+                new ExportJobInput.Item("MERP_HTAX_SS_020", Map.of("taxCalcCommunityCode", List.of("0031"))),
+                new ExportJobInput.Item("MERP_HTAX_SS_021",
+                        Map.of("taxCalcCommunityCode", List.of("0031", "0041")))));
+
+        assertThat(service.exportAppliedConditionSummary(mixed))
+                .isEqualTo("计税单元：0031；计税单元：0041；计税单元：0031、0041");
+    }
+
+    @Test
+    void dedicatedConditionsRenderPerItemWithDefCodeWhileCommonRendersOnce() {
+        ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+        when(schemaService.commonFilters()).thenReturn(List.of(
+                new ExportFilterDefinition("taxCalcCommunityCode", "计税单元",
+                        ExportFilterControl.MULTI_SELECT, null, false)));
+        when(schemaService.schemaFor(DEF)).thenReturn(List.of(
+                new ExportFilterDefinition("code", "编码A", ExportFilterControl.EXACT_TEXT, null, false)));
+        when(schemaService.schemaFor(DEF_B)).thenReturn(List.of(
+                new ExportFilterDefinition("code", "编码B", ExportFilterControl.EXACT_TEXT, null, false)));
+        ToolPreflightService service = service(schemaService);
+        Map<String, Object> first = new LinkedHashMap<>();
+        first.put("taxCalcCommunityCode", List.of("0031"));
+        first.put("code", "A1");
+        Map<String, Object> second = new LinkedHashMap<>();
+        second.put("taxCalcCommunityCode", List.of("0031"));
+        second.put("code", "B1");
+
+        ExportJobInput confirmed = inputItems(List.of(
+                new ExportJobInput.Item(DEF, first),
+                new ExportJobInput.Item(DEF_B, second)));
+
+        assertThat(service.exportAppliedConditionSummary(confirmed))
+                .isEqualTo("计税单元：0031；编码A：A1；编码B：B1")
+                .containsOnlyOnce("计税单元");
+    }
+
+    @Test
+    void clearedCommonConditionDoesNotFallBackToOldValue() {
+        ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+        when(schemaService.commonFilters()).thenReturn(List.of(
+                new ExportFilterDefinition("taxCalcCommunityCode", "计税单元",
+                        ExportFilterControl.MULTI_SELECT, null, false)));
+        when(schemaService.schemaFor(DEF)).thenReturn(List.of(
+                new ExportFilterDefinition("code", "编码A", ExportFilterControl.EXACT_TEXT, null, false)));
+        when(schemaService.schemaFor(DEF_B)).thenReturn(List.of(
+                new ExportFilterDefinition("code", "编码B", ExportFilterControl.EXACT_TEXT, null, false)));
+        ToolPreflightService service = service(schemaService);
+
+        ExportJobInput dedicatedOnly = inputItems(List.of(
+                new ExportJobInput.Item(DEF, Map.of("code", "A1")),
+                new ExportJobInput.Item(DEF_B, Map.of("code", "B1"))));
+        assertThat(service.exportAppliedConditionSummary(dedicatedOnly))
+                .isEqualTo("编码A：A1；编码B：B1")
+                .doesNotContain("计税单元", "0021");
+
+        ExportJobInput cleared = inputItems(List.of(
+                new ExportJobInput.Item(DEF, Map.of()),
+                new ExportJobInput.Item(DEF_B, Map.of())));
+        assertThat(service.exportAppliedConditionSummary(cleared))
+                .isEqualTo(NOT_DETERMINED)
+                .doesNotContain("0021", "计税单元");
+    }
+
+    @Test
+    void invalidCommonValuesStillDropWithSingleSuffixAndAllInvalidStaysFixedText() {
+        ToolPreflightService service = service();
+
+        ExportJobInput partial = inputItems(List.of(
+                new ExportJobInput.Item(DEF, Map.of("taxCalcCommunityCode", List.of("0031"))),
+                new ExportJobInput.Item(DEF_B, Map.of("taxCalcCommunityCode", List.of("0031"))),
+                new ExportJobInput.Item("MERP_HTAX_SS_020",
+                        Map.of("taxCalcCommunityCode", Map.of("code", "0031"))),
+                new ExportJobInput.Item("MERP_HTAX_SS_021",
+                        Map.of("taxCalcCommunityCode", List.of("0031")))));
+        assertThat(service.exportAppliedConditionSummary(partial))
+                .isEqualTo("计税单元：0031" + PARTIAL_SUFFIX)
+                .containsOnlyOnce("计税单元")
+                .containsOnlyOnce("部分条件不合法");
+
+        ExportJobInput allInvalid = inputItems(List.of(
+                new ExportJobInput.Item(DEF, Map.of("taxCalcCommunityCode", Map.of("code", "0031"))),
+                new ExportJobInput.Item(DEF_B, Map.of("taxCalcCommunityCode", ""))));
+        assertThat(service.exportAppliedConditionSummary(allInvalid)).isEqualTo(NO_VALID_FILTERS);
+    }
+
+    @Test
+    void unknownDedicatedFieldStillSkippedWithoutSuffixWhileCommonRendersOnce() {
+        ToolPreflightService service = service();
+
+        ExportJobInput mixed = inputItems(List.of(
+                new ExportJobInput.Item(DEF, Map.of(
+                        "taxCalcCommunityCode", List.of("0031"),
+                        "unknownField", "x")),
+                new ExportJobInput.Item(DEF_B, Map.of("taxCalcCommunityCode", List.of("0031")))));
+
+        assertThat(service.exportAppliedConditionSummary(mixed)).isEqualTo("计税单元：0031");
+    }
+
     private static ToolPreflightService service() {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
-        when(schemaService.schemaFor(DEF)).thenReturn(List.of(
-                new ExportFilterDefinition("taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
+        ExportFilterDefinition common = new ExportFilterDefinition("taxCalcCommunityCode", "计税单元",
+                ExportFilterControl.MULTI_SELECT, null, false);
+        for (String defCode : List.of(DEF, DEF_B, "MERP_HTAX_SS_020", "MERP_HTAX_SS_021")) {
+            when(schemaService.schemaFor(defCode)).thenReturn(List.of(common));
+        }
+        when(schemaService.commonFilters()).thenReturn(List.of(common));
+        return service(schemaService);
+    }
+
+    private static ToolPreflightService service(ExportFilterSchemaService schemaService) {
         ToolPreflightService service = ToolPreflightServiceTestFactory.create(null, null);
         service.setExportFilterSchemaService(schemaService);
         return service;
@@ -142,5 +293,9 @@ class ToolPreflightServiceAppliedSummaryTest {
 
     private static ExportJobInput input(Map<String, Object> conditions) {
         return new ExportJobInput(7L, List.of(new ExportJobInput.Item(DEF, conditions)), 1L, "sha256:x");
+    }
+
+    private static ExportJobInput inputItems(List<ExportJobInput.Item> items) {
+        return new ExportJobInput(7L, items, 1L, "sha256:x");
     }
 }
