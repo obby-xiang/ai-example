@@ -104,15 +104,15 @@ class PromptRulePacksTest {
     }
 
     @Test
-    void systemPromptNoLongerContainsToolSpecificProcessCopy() {
+    void systemPromptKeepsGenericActionRulesAndSelectionFallback() {
         assertThat(ResilientChatService.SYSTEM_PROMPT)
                 .contains("行动原则：")
                 .contains("事实与安全：")
                 .contains("输出要求：")
                 .contains("回答语言遵循“回答语言（本轮）”")
+                .contains("无法唯一匹配配置时直接 defCodes=[] 交选择卡")
                 .doesNotContain("工具收尾时不主动复述")
                 .doesNotContain("已创建的任务不得重建或重复批准")
-                .doesNotContain("defCodes=[]")
                 .doesNotContain("taxCalcCommunityCode")
                 .doesNotContain("NEW EXPORT 必须显式传");
     }

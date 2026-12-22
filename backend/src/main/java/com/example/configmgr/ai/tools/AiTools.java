@@ -494,14 +494,14 @@ public class AiTools {
     public String createTask(
             @ToolParam(description = "任务标题；省略时按 taskType 生成默认标题。标题不作为续接身份。", required = false) String title,
             @ToolParam(description = """
-                    配置定义编码数组。Schema 允许省略以支持续接；NEW 运行时必须显式提供，未确定配置时提供 []。每个编码单独一个元素，只使用用户或可信上下文已明确的编码，或 list_config_defs 按唯一匹配/层级规则返回的权威编码；不得按数字位数或字符串形态推断。名称/简称/别名不能唯一匹配时传 [] 交选择卡；完全未指定配置且未指定层级时也传 []。
-                    创建或续接任务的操作请求不查 KB，也不调用 get_config_def。仅在用户明确给出配置名称/简称/别名或指定定义层级时，最多调用一次 list_config_defs 校准；泛称“配置”和裸编码不触发目录校准。校准后直接结构化提交 create_task，不重复列目录、不反复枚举或推测编码类型。无法唯一匹配时仍以 defCodes=[] 交选择卡，不为消歧追加 KB、get_config_def 或目录调用。
-                    EXPORT 中，编码列表与配置名同时出现时，编码列表是公共计税单元筛选条件，不是配置项；只说“导出若干编码的配置”时编码也是筛选条件，未指定配置则 defCodes=[]。将原始编码逐项保留为 conditions.fields 中 fieldCode=taxCalcCommunityCode、operator=IN 的 value 字符串数组，公共条件不写 defCode；不得因配置层级丢弃该公共条件，其计税单元值由宿主只应用于 TAX_UNIT 配置。上述句法已明确条件角色，不适用“无法确定时省略该条件”；值的有效性由工具预检和筛选卡处理，不自行猜测或预先删减。
+                    配置定义编码数组。Schema 允许省略以支持续接；NEW 运行时必须显式提供，未确定配置时提供 []。每个编码单独一个元素，只使用用户或可信上下文已明确的编码，或 list_config_defs 按唯一匹配/层级规则返回的权威编码；不得按数字位数或字符串形态推断。
+                    仅在用户明确给出配置名称/简称/别名或指定定义层级时，最多调用一次 list_config_defs；泛称“配置”和裸编码不触发。无法唯一匹配时直接传 [] 交选择卡，不查 KB，不读 get_config_def。
                     续接未修改时可省略、传 null 或 []；明确修改时传最终完整集合；明确清空使用 clearDefinitions=true。仅作宿主选择候选，不在创建时隐式落库。\
                     """, required = false) String[] defCodes,
             @ToolParam(description = """
                     EXPORT 固定筛选条件对象。Schema 允许省略以支持 IMPORT 与续接；NEW EXPORT 运行时必须显式提供，无筛选传 {}；IMPORT 省略。
                     续接未修改时整个省略，不传 null，也不以 {} 表示不修改；明确清空全部条件才传 {}；非清空修改传最终完整条件。非空条件只整体替换所点名 defCode 的条件，未点名配置保留，省略字段视为删除。
+                    编码列表与配置名同现，或用户只说“导出若干编码的配置”时，编码列表是公共计税单元条件，不是配置项；未指定配置时 defCodes=[]。在 fields 中写 fieldCode=taxCalcCommunityCode、operator=IN，value 为逐项保留的原始编码字符串数组；公共条件不写 defCode，不得因配置层级省略，只应用于 TAX_UNIT 配置。上述句法已明确条件角色，不适用“无法确定时省略该条件”；值的有效性由工具预检和筛选卡处理，不预删。
                     fields 仅承载固定导出筛选 schema 中的业务条件，不承载定义层级或独立范围键。EXACT_TEXT/SINGLE_SELECT 使用等值，FUZZY_TEXT 使用包含，MULTI_SELECT 使用多值。结果中的 conditionSummary 直接描述实际识别的有效条件；部分有效时追加未采用提示，全部无效时明确说明未识别到有效条件，不是完整结构化条件回读。\
                     """, required = false) CreateTaskFieldQueryCondition conditions,
             @ToolParam(description = "仅续接且用户明确清空全部配置时传 true；此时 defCodes 必须省略、为 null 或 []。NEW 省略或传 false；省略/false 且 defCodes 缺失、null 或 [] 表示不修改。", required = false) Boolean clearDefinitions,

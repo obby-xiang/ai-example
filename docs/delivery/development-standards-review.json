@@ -1341,6 +1341,56 @@
           "reason": "最终暂存 2 文件（1 生产 + 1 测试按 v4 排除）逐文件逐 hunk 审查并核对审批记录；rebase 到 dd509332 后保留上游 IMPORT 预检修复；IDEA Reformat 仅生产文件返回 ok（SHA-256 8335424c…）；COMMIT-rebased-structure.log:76,80,87 为 3/3 BUILD SUCCESS，COMMIT-rebased-core-batch.log:256,260,267 为 6 类合计 49/49 BUILD SUCCESS，COMMIT-rebased-static-clean-gates.log:26,42,49,59 为 clean compile 409 源文件/Checkstyle 0/PMD 7.29.0/BUILD SUCCESS；git diff --cached --check RC=0；全量后端、前端/E2E、服务、真实模型/Redis/多实例与 IDEA Inspect Code 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ea72fccc1a13a82947c92f09a0e58705a335fb38397ef998dbcfa5a7f70d5f8f",
+      "status": "reviewed",
+      "reason": "提交推送期间远端 main 前进到 1a6c0a99（改条件摘要判定为结构化状态），本提交已 rebase 到 origin/main 1a6c0a99 并保留上游改动与其 ledger 记录；冲突仅在 ledger，已保留上游记录后追加本批记录。逐文件逐 hunk 审查最终暂存区 6 文件：2 个生产文件仅替换模型可见文本（ResilientChatService.SYSTEM_PROMPT 行动原则 1/2/6 三项、AiTools.createTask 的 defCodes 与 conditions 参数 description），4 个测试文件同步镜像/定向断言/机械子串与 create_task.schema 哈希，按 v4 规则排除；生产 diff 与已批准 PRODUCTION.diff 逐字节一致，DeepSeek 复审 agent-296 与 K3 终审 agent-2071 均 APPROVED；实测 SystemPromptNewTaskCreationTest 3/3、8 类定向 45/45、clean compile 409 源文件、Checkstyle 0、PMD 7.29.0、description 归一化 schema SHA ec2ca010… 相等、IDEA Reformat 2 个生产文件返回 ok 且无 diff、git diff --cached --check RC=0；真实模型 A/B、全量后端/前端/E2E 为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T20:01:54+08:00",
+      "reviewer": "agent-301 / DeepSeek/deepseek-flash（提交执行者；DeepSeek 复审 agent-296 与 K3 终审 agent-2071 已 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 SYSTEM_PROMPT 仅 3 处变化：第 1 项增加操作请求直接行动、不以 KB/get_config_def 或重复目录读取作前置、无法唯一匹配直接 defCodes=[] 交选择卡；第 2 项增加只输出必要工具调用和简短结果、不穷举、不自我辩论、不反复校准、无信息增益不读取；第 6 项增加不追问未采用值。事实与安全 7-10 项、输出要求、确认卡/续接语义逐字未变；IDEA Reformat 仅该生产文件返回 ok 且字节无 diff；由 PromptOnlyAlignmentContractTest 6/6、PromptRulePacksTest 8/8、SystemPromptNewTaskCreationTest 3/3 覆盖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 createTask 参数注解仅 2 段 description 文本：defCodes 删除条件分类长文并保留配置编码选择、最多一次 list_config_defs、无法唯一匹配 [] 交选择卡、续接/清空语义；conditions 新增编码列表与配置名同现或“导出若干编码的配置”为公共计税单元条件、未指定配置 defCodes=[]、fieldCode=taxCalcCommunityCode、operator=IN、原始编码数组逐项保留、公共条件不写 defCode、只应用 TAX_UNIT。参数名/类型/required=false/顺序与其他参数/schema 结构未变；归一化 schema SHA 与 baseline 相同（ec2ca010…, len=600）；IDEA Reformat 返回 ok 无 diff。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批仅替换既有 Java 文本块字面量与测试镜像/哈希；无 pom.xml/package.json 或 import 改动，无新增依赖与公共工具；复用 PromptOnlyAlignmentContractTest 全文契约与 MethodToolCallbackProvider 生成 schema 的 ToolDefinitionConvergenceTest 断言。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "生产仅文本块内容替换，方法签名、record 组件、参数顺序、注解 required=false 与缩进结构未改；长模型可见文本由 PromptOnlyAlignmentContractTest 的 isEqualTo 全文镜像与定向断言锁定；IDEA Reformat 仅 2 个生产文件返回 ok 且 diff 无变化；clean compile 409 源文件、Checkstyle 0、PMD 7.29.0。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增或修改 catch、日志、异常；仅替换模型可见文案；第 9 项失败、取消、超时、跳过和未知结局如实说明及第 10 项不输出密钥/凭据等安全条目逐字未变，无敏感内容或凭据输出变化。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未改前端、卡片或 i18n；模型可见文字保留选择卡、确认卡、筛选卡与启动收尾边界，无具体业务编码示例；由 PromptOnlyAlignmentContractTest、CreateTaskOpenWizardPromptContractTest 与 ToolPreflightServiceAppliedSummaryTest 等 8 类定向 45/45 覆盖。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅改 create_task 两参数 description 文本；未改 API、SSE、Redis、锁、TTL、并发、状态机或工具披露范围；ToolDefinitionConvergenceTest 的 create_task schema 哈希更新且 desc=c3994043… 与其余 12 工具逐字未变，schema 结构归一化 SHA 相等。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "无字节流、SSE、截断或二次转码变更；新增中文文案保持既有 UTF-8 文本块缩进与段落边界，无代理对/字素簇逻辑；git diff --cached --check RC=0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 审查最终暂存区 6 文件（2 生产纳入指纹 + 4 测试按 v4 排除），生产 diff 与已批准 IMPLEMENTATION.diff/PRODUCTION.diff 逐字节一致；rebase 到 1a6c0a99 后仅保留上游条件摘要提交及其 ledger 记录，未夹带上游业务 hunk；实测 SystemPromptNewTaskCreationTest 3/3（COMMIT-SystemPromptNewTaskCreationTest.log）、8 类定向 45/45（COMMIT-targeted-45.log）、clean compile 409 源文件/Checkstyle 0/PMD 7.29.0（COMMIT-clean-compile-checkstyle-pmd.log）、description 归一化 schema SHA ec2ca010… 相等（COMMIT-SCHEMA-NORMALIZED-EVIDENCE.log）、IDEA Reformat 生产 2 文件 ok 无 diff（COMMIT-format.log）、git diff --cached --check RC=0；既有失败与 NOT_RUN 边界（真实模型 A/B、全量后端/前端/E2E、真实 Redis）如实保留。"
+        }
+      }
     }
   ]
 }

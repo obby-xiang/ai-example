@@ -14,7 +14,7 @@ class SystemPromptNewTaskCreationTest {
         String prompt = ResilientChatService.SYSTEM_PROMPT;
 
         assertThat(prompt).contains("已知信息足够时直接行动")
-                .contains("操作请求使用当前披露的工具")
+                .contains("操作请求直接行动，使用当前披露的工具")
                 .contains("不把创建、续接、导出、筛选、下载转成知识问答")
                 .contains("不猜测参数、编码、状态或结果")
                 .contains("不展示自我辩论或冗长核验过程")
@@ -28,7 +28,7 @@ class SystemPromptNewTaskCreationTest {
         String prompt = ResilientChatService.SYSTEM_PROMPT;
 
         assertThat(prompt).contains("已知信息足够时直接行动")
-                .contains("操作请求使用当前披露的工具")
+                .contains("操作请求直接行动，使用当前披露的工具")
                 .contains("不猜测参数、编码、状态或结果")
                 .contains("没有所需事实时，使用现有选择卡或说明可核实的下一步");
     }
