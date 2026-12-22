@@ -319,6 +319,43 @@ class ResumeProviderGoneTerminalTest {
 			});
 	}
 
+	@Test
+	void providerGoneFailureHistoryCarriesStructuredJobStatusForSettledCheckJobStatus() throws Exception {
+		seedSuspendedSnapshot();
+		PendingToolCall settled = tool("c-check-job", PendingToolCall.EXECUTED);
+		settled.setName("check_job_status");
+		settled.setKind(PendingToolCall.KIND_BACKEND);
+		settled.setArguments("{\"jobId\":41}");
+		settled.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.OK.wire());
+		settled.setResultText("作业 #41 [EXPORT] 状态:RUNNING 进度:1/4 错误:0");
+		this.mapper.readerForUpdating(settled).readValue("{\"jobStatus\":\"FAILED\"}");
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setInFlightToolCalls(new java.util.ArrayList<>(List.of(settled)));
+		this.store.save(snapshot);
+		this.store.putPending(RUN_ID, settled);
+		when(this.chatService.failureHistory(any(RunSnapshot.class), any(), any(), anyString(), anyString()))
+			.thenAnswer(invocation -> this.codec.deserializeAll(
+					invocation.getArgument(0, RunSnapshot.class).getMessageJson()));
+
+		this.service.resume(RUN_ID);
+
+		List<org.springframework.ai.chat.messages.Message> history = this.codec.deserializeAll(
+				this.store.get(RUN_ID).getMessageJson());
+		assertThat(history).filteredOn(org.springframework.ai.chat.messages.ToolResponseMessage.class::isInstance)
+			.singleElement()
+			.satisfies(message -> {
+				org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse response =
+						((org.springframework.ai.chat.messages.ToolResponseMessage) message).getResponses().getFirst();
+				com.example.configmgr.ai.tool.ToolResultEnvelope envelope =
+						com.example.configmgr.ai.tool.ToolResultEnvelope.fromJson(response.responseData());
+				assertThat(envelope.message())
+					.isEqualTo("作业 #41 [EXPORT] 状态:RUNNING 进度:1/4 错误:0");
+				assertThat(envelope.target())
+					.containsEntry("jobId", "41")
+					.containsEntry("jobStatus", "FAILED");
+			});
+	}
+
 	private static PendingToolCall tool(String toolCallId, String status) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(toolCallId);

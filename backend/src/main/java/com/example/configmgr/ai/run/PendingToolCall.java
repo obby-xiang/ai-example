@@ -1,6 +1,8 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
+import com.example.configmgr.job.entity.Job;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -12,6 +14,7 @@ import lombok.Setter;
 import lombok.ToString;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
+import org.apache.commons.lang3.EnumUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -36,6 +39,11 @@ public class PendingToolCall {
     public static final String CREATED_TASK_ID = "createdTaskId";
 
     public static final String CREATED_JOB_ID = "createdJobId";
+
+    /**
+     * check_job_status 执行时从真实作业读取到的结构化状态在 ToolContext 与持久化条目中的键。
+     */
+    public static final String JOB_STATUS = "jobStatus";
 
     /**
      * 宿主 toolCallId 的保留命名空间：模型工具调用不得使用此前缀。
@@ -233,6 +241,12 @@ public class PendingToolCall {
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     private Long createdJobId;
 
+    /**
+     * check_job_status 成功执行时读取到的真实作业状态（结构化执行事实；不从 resultText 反解）。
+     */
+    @JsonProperty("jobStatus")
+    private String jobStatus;
+
     @JsonProperty("executed")
     @ToString.Include
     private boolean executed;
@@ -382,6 +396,21 @@ public class PendingToolCall {
     }
 
     /**
+     * 条目携带的结构化作业状态：仅成功的 {@code check_job_status} 且值属于真实
+     * {@link Job.JobStatus} 枚举时返回状态名；缺失、未知或非成功结局返回 null，不猜。
+     */
+    @JsonIgnore
+    public String effectiveJobStatus() {
+        if (effectiveOutcome() != ToolOutcome.OK
+                || !AiToolNames.CHECK_JOB_STATUS.equals(this.name)
+                || StringUtils.isBlank(this.jobStatus)) {
+            return null;
+        }
+        Job.JobStatus status = EnumUtils.getEnum(Job.JobStatus.class, this.jobStatus);
+        return status == null ? null : status.name();
+    }
+
+    /**
      * 该条目是否带挂起种类。
      *
      * <p>{@code kind} 是服务端写入的通道事实：缺失时无法证明该走确认门还是前端回灌 ⇒
@@ -416,6 +445,7 @@ public class PendingToolCall {
         out.put("resultText", this.resultText);
         out.put(CREATED_TASK_ID, this.createdTaskId == null ? null : String.valueOf(this.createdTaskId));
         out.put(CREATED_JOB_ID, this.createdJobId == null ? null : String.valueOf(this.createdJobId));
+        out.put(JOB_STATUS, effectiveJobStatus());
         out.put("executed", this.executed);
         out.put("executedBy", this.executedBy);
         out.put("claimedAtMs", Long.toString(this.claimedAtMs));

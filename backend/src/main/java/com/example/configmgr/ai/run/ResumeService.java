@@ -1859,13 +1859,20 @@ public class ResumeService {
         }
         PendingToolCall settled = this.store.pending(state.runId, effective.getToolCallId());
         PendingToolCall source = ObjectUtils.getIfNull(settled, effective);
-        ToolResponseMessage.ToolResponse response = new ToolResponseMessage.ToolResponse(effective.getToolCallId(),
-                effective.getName(), SpToolCallingManager.withConditionSummary(ToolResultEnvelope.of(
-                source.effectiveOutcome(), source.effectiveCode(), text,
-                effective.getArguments(), source.getCreatedTaskId(), source.getCreatedJobId(),
-                ToolResultEnvelope.acceptedJobStatus(effective.getName(), source.effectiveOutcome(),
-                        source.getCreatedJobId())), source).toModelJson(this.limiter, effective.getName()));
+        ToolResponseMessage.ToolResponse response = resumeToolResponse(effective, source, text);
         return new RebuildItem(null, response, settlementLabel(source), source);
+    }
+
+    private ToolResponseMessage.ToolResponse resumeToolResponse(PendingToolCall effective, PendingToolCall source,
+                                                                 String text) {
+        ToolResultEnvelope envelope = SpToolCallingManager.withConditionSummary(ToolResultEnvelope.of(
+                source.effectiveOutcome(), source.effectiveCode(), text, effective.getArguments(),
+                source.getCreatedTaskId(), source.getCreatedJobId(),
+                ToolResultEnvelope.acceptedJobStatus(effective.getName(), source.effectiveOutcome(),
+                        source.getCreatedJobId())), source);
+        return new ToolResponseMessage.ToolResponse(effective.getToolCallId(), effective.getName(),
+                envelope.withJobStatus(source.effectiveJobStatus())
+                        .toModelJson(this.limiter, effective.getName()));
     }
 
     private ResumeResult completeToolRebuild(ResumeState state, List<ToolResponseMessage.ToolResponse> responses) {
@@ -3258,6 +3265,7 @@ public class ResumeService {
                                         source.getCreatedTaskId(), source.getCreatedJobId(),
                                         ToolResultEnvelope.acceptedJobStatus(item.getName(), source.effectiveOutcome(),
                                                 source.getCreatedJobId())), source)
+                                .withJobStatus(source.effectiveJobStatus())
                                 .toModelJson(this.limiter, item.getName())));
             }
             history.add(ToolResponseMessage.builder().responses(responses).build());

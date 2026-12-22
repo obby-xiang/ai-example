@@ -85,14 +85,15 @@ public class ToolUnknownReconciler {
                 log.info("UNKNOWN reconciliation hit the ledger runId={} toolCallId={} outcome={}", runId, toolCallId,
                         outcome.wire());
                 return new Reconciliation(true, outcome, ObjectUtils.toString(ledger.get("code"), (String) null),
-                        StringUtils.defaultString(resultText), executedBy);
+                        StringUtils.defaultString(resultText), executedBy,
+                        ObjectUtils.toString(ledger.get(PendingToolCall.JOB_STATUS), (String) null));
             }
             // 台账命中但结局本身就是 unknown：保持 UNKNOWN（不能把"没判定出来"写成成功）
             String text = StringUtils.defaultIfBlank(resultText,
                     "台账记录存在但结局为 UNKNOWN：无法判定该调用是否已执行，需人工对账。");
             log.warn("UNKNOWN reconciliation hit the ledger but the outcome is still unknown (stays UNKNOWN) runId={} toolCallId={}", runId,
                     toolCallId);
-            return new Reconciliation(true, ToolOutcome.UNKNOWN, null, text, executedBy);
+            return new Reconciliation(true, ToolOutcome.UNKNOWN, null, text, executedBy, null);
         }
 
         // ② 认领：有人拿了执行权、尚未交付
@@ -120,7 +121,7 @@ public class ToolUnknownReconciler {
     }
 
     private static Reconciliation unknown(String text) {
-        return new Reconciliation(false, ToolOutcome.UNKNOWN, null, text, null);
+        return new Reconciliation(false, ToolOutcome.UNKNOWN, null, text, null, null);
     }
 
     /**
@@ -131,9 +132,10 @@ public class ToolUnknownReconciler {
      * @param code       结论码（取自台账，可空）
      * @param text       人读文案（台账原文，或"保持 UNKNOWN + 为什么"的如实措辞）
      * @param executedBy 台账里的执行者（未命中为空）
+     * @param jobStatus  台账里的结构化作业状态（未命中为空；由 effectiveJobStatus 校验）
      */
     public record Reconciliation(boolean ledgerHit, ToolOutcome outcome, String code, String text,
-                                 String executedBy) {
+                                 String executedBy, String jobStatus) {
 
         /**
          * 是否收敛为确定结局（只有这一种情况允许覆盖条目的 outcome）。

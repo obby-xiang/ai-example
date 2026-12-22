@@ -23,7 +23,7 @@ class AiToolsCheckJobStatusTest {
 
     @Test
     void nullJobIdIsRejectedBeforeRepositoryLookup() {
-        assertThatThrownBy(() -> this.aiTools.checkJobStatus(null))
+        assertThatThrownBy(() -> this.aiTools.checkJobStatus(null, null))
                 .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
                         ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.ILLEGAL_ARGUMENT))
                 .hasMessageContaining("ILLEGAL_ARGUMENT：jobId 必填");
@@ -41,7 +41,7 @@ class AiToolsCheckJobStatusTest {
         job.setErrorCount(2);
         when(this.jobService.findById(9L)).thenReturn(job);
 
-        assertThat(this.aiTools.checkJobStatus(9L))
+        assertThat(this.aiTools.checkJobStatus(9L, null))
                 .isEqualTo("作业 #9 [EXPORT] 状态:RUNNING 进度:3/10 错误:2");
     }
 }

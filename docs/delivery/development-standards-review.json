@@ -1606,6 +1606,106 @@
           "reason": "最终暂存 6 文件（4 前端生产纳入指纹 + 2 前端测试按 v4 排除）逐文件逐 hunk 审查；在最新 origin/main 29c425314 上 git apply --check/index 均 EXIT 0 且保留上游 AiPanel/ledger 非重叠改动，暂存 stat 6 files 434 insertions/61 deletions 与批准 DIFF.stat 一致，git diff --cached --check RC=0；实测 commit-ai-import-flow.log 8/8 RC=0、commit-import-prepare-card.log 49/49 RC=0、commit-ai-approved-fixes.log 12/12 RC=0、commit-vue-tsc.log RC=0、commit-eslint-production.log RC=0；更广 140 项批次维持原披露 44 failed/96 passed RC=1，未宣称全绿；全量前端、后端编译/测试、浏览器/E2E、服务、真实模型/Redis/多实例、IDEA Reformat/Inspect 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:b47b8852bd1df994146f537277de2ec4419a53f83ec1ec821b798fc5141b65b3",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查最终暂存区 12 个纳管生产文件（13 个测试文件按 v4 排除）：后端以 CheckJobStatusResult.of(Job) 直接投影真实 JobStatus，经 AiTools checkJobStatus(Long, ToolContext) 写入执行局部 holder，freshForSettlement 持久化 PendingToolCall.jobStatus；RunStore/RunStore ledger、replayLedger、ToolUnknownReconciler 恢复同一结构化字段；SSE、history、modelData、ResumeService、ResilientChatService 统一经 effectiveJobStatus() 读取，不再反解中文展示文本；前端 AiPanel.vue jobId 优先 target.jobId、缺失空白非法才回退结构化 args.jobId，非 OK 不参与失败集合。已安全同步最新 origin/main c0d524ef（29c42531 后上游仅改 AiPanel 非重叠区域与 ledger；两次同步自动合并无冲突，ledger 冲突保留上游记录后追加本批记录；25 个批准文件增删行 618 行与批准 patch 逐行一致，三份新增文件 blob hash 一致，无额外冲突）。DeepSeek 复审 DEEPSEEK-REVIEW-FINAL.md 与 K3 终审 K31-REVIEW.md 均 APPROVED；K3 唯一阻断 applyReconciliation Javadoc 已同步。静态门禁：IDEA Reformat 对 11 个后端生产文件调用返回 ok 且与备份字节一致（前端不适用），commit-backend-clean-compile-checkstyle-pmd.log:26,42,49,59,64 为 clean compile 410 源文件、0 Checkstyle、PMD 7.29.0 BUILD SUCCESS rc=0。最终代码树行为与前端口径新证据：commit-backend-focused-64.log:181,183,188,381,383,385,387,405,679,681,683,687,694,699 为 65/0/0 BUILD SUCCESS rc=0（原 64 项 + 上游 PromptOnlyAlignmentContractTest 新增 1 项）；commit-frontend-focused.log:8,9,13 为 7 passed/12 skipped rc=0；commit-frontend-export-filter.log:28,45,57,70,71,75 为 3 existing failures/16 passed rc=1（3 条既有测试失败，不宣称全绿）；commit-vue-tsc.log:2 与 commit-eslint-production.log:2 均 rc=0；git diff --cached --check RC=0。全量/真实模型/Redis/服务/浏览器/IDEA Inspect Code 为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T21:07:38+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（施工提交执行者；DeepSeek 复审 DEEPSEEK-REVIEW-FINAL.md 与 K3 终审 K31-REVIEW.md 已 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 SpToolCallingManager.java：为 check_job_status 创建执行局部 AtomicReference<Job.JobStatus> holder 并传入 ToolContext，freshForSettlement 将成功执行捕获的真实枚举写入 PendingToolCall.jobStatus；modelData/replayLedger/对账读取统一使用 effectiveJobStatus()，applyReconciliation 写回 outcome/code/jobStatus/executed/executedBy 且 Javadoc 已同步；未改其他工具/状态机/Redis 逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolUnknownReconciler.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 ToolUnknownReconciler.java：Reconciliation 携带台账恢复的 jobStatus，applyReconciliation 采纳时写回 pending 的 jobStatus；保留既有 outcome/code/executedBy 对账语义与失败关闭，不查询作业表或文本反解。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 TranscriptEntries.java：history toolCallStates target 从 PendingToolCall.effectiveJobStatus() 读取结构化 jobStatus，经 ToolResultEnvelope.withJobStatus 附加；不再从展示文本反解，其他历史投影字段与结构不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 PendingToolCall.java：新增 JOB_STATUS 执行上下文槽、@JsonProperty(\"jobStatus\") 持久化字段与 effectiveJobStatus() 唯一校验读取口（仅 outcome=ok、工具名 check_job_status 且值属于真实 Job.JobStatus 枚举时返回，否则 null）；asMap/JSON 往返保持显式字段，未改其他 pending 字段或默认行为。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 ResilientChatService.java：终态工具响应信封仅改为 withJobStatus(source.effectiveJobStatus())，展示文本、取消轮次响应、模型信封结构与其余流程不变；未新增文本解析或本地缓存。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 ResumeService.java：resumeToolResponse 与 providerGoneFailureHistory 重建模型信封时使用持久化 effectiveJobStatus() 生成 target.jobStatus，展示消息全文与续跑/失败终态语义不变，不重新查询作业表。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 RunStore.java：ledgerWrite 持久化记录写入 jobStatus，replayLedger 恢复同一结构化字段；未改 Redis 键名/TTL/认领与执行顺序，非 OK/空值不伪造。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 SseChatEmitter.java：tool_result 帧 target 读取 effectiveJobStatus() 而非展示文本解析，Javadoc 同步说明结构化来源与非 OK 不暴露；帧类型、字段与发送时机未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 ToolResultEnvelope.java：target 支持结构化 jobId 与 jobStatus 附加键，withJobStatus 对空白/未知不写键；类注/Javadoc 同步为来自持久化 effectiveJobStatus()、不从 message 反解；未改 message/outcome/publishMode 等既有字段。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 AiTools.java：checkJobStatus 增加 Spring AI 注入的 ToolContext，使用 CheckJobStatusResult.of(jobService.findById(jobId)) 直接调用 recordJobStatus 写入真实 Job.JobStatus holder；displayText 格式与 jobId 空值校验/查询次数不变，未新增 1 参死委托，模型工具名/描述/参数 schema 不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/CheckJobStatusResult.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 CheckJobStatusResult.java：Java record 仅承载 Job 的真实 JobStatus 与既有格式 displayText() 投影，删除并禁止 parse/jobStatusOf 中文展示文本反解逻辑；无新依赖，Javadoc 与字段类型明确。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 AiPanel.vue：新增 jobIdOf/structuredJobIdOf，jobId 优先有效 target.jobId、缺失/空白/非法才回退 parseToolArgs(part.args).jobId；failedExportJobIds 仅接受 outcome==='ok'、name==='check_job_status' 且 target.jobStatus==='FAILED'，hasFailedExportExecution 共用同一结构化 helper；不回退展示文本，不改 i18n/其他卡片或消息渲染；上游 c0d524ef 的确认卡错误透传改动保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对生产 12 文件：后端复用既有 Apache Commons EnumUtils/StringUtils 与 Spring AI ToolContext，前端复用既有 trim/isEmpty/parseToolArgs，无新增 pom.xml/package.json 依赖、工具类或第二套状态枚举；未引入废弃 API。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对：CheckJobStatusResult 使用不可变 record，PendingToolCall 显式 @JsonProperty(\"jobStatus\")，新增方法规模与分支显式大括号合规；applyReconciliation Javadoc 与真实写回字段一致；IDEA Reformat 覆盖 11 个后端生产文件调用返回 ok 且与备份逐字节一致（前端不适用 IDEA 格式化），Checkstyle 0 violations、PMD 7.29.0 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对应新增 catch/日志/异常出口；AiTools 无 holder/空状态直接不缓存且保留既有 jobId 校验错误，effectiveJobStatus 对非 OK/未知/非法值返回 null 不猜测；展示文本与序列化格式不变，无敏感对象或原始响应输出。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核对仅导出筛选卡失败徽标与 jobId 结构化取值调整：结构化 FAILED 才显示既有只读失败状态，非 FAILED/UNKNOWN/缺失及非 OK 不触发；未改卡片布局、文案、i18n 或其他交互入口，展示文本逐字保持；上游导入准备卡/确认卡错误透传改动保留。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对仅对既有 pending/ledger/模型 target 增加 additive jobStatus 字段，RunStore ledgerWrite 写入并在 replayLedger/UNKNOWN 对账恢复；执行 holder 为单次执行局部对象，无 ThreadLocal/缓存/新 Redis 命令或 TTL/键/状态机变化，SSE/history 帧结构只附加结构化字段。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "逐 hunk 核对已删除中文展示文本反解，displayText 格式逐字保留；未改 UTF-8 解码、SSE 分帧/截断、代理对/字素簇或二次转码；CheckJobStatusStructuredStatusTest 覆盖文本单独/冲突/未知/结构化优先。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 25 文件（12 生产纳入指纹 + 13 测试按 v4 排除）逐文件逐 hunk 审查，最终同步 origin/main c0d524ef 自动合并无冲突、618 增删行与批准 patch 逐行一致、三份新增 blob 一致；commit-backend-focused-64.log:181,183,188,381,383,385,387,405,679,681,683,687,694,699 为 65/0/0 BUILD SUCCESS rc=0（含上游新增 1 项）；commit-frontend-focused.log:8,9,13 为 7 passed/12 skipped rc=0；commit-frontend-export-filter.log:28,45,57,70,71,75 为 3 既有失败/16 passed rc=1 如实披露；commit-vue-tsc.log:2 与 commit-eslint-production.log:2 均 rc=0；commit-backend-clean-compile-checkstyle-pmd.log:26,42,49,59,64 为 compile 410/Checkstyle 0/PMD 7.29 rc=0；check-d6-sync --standards 与真实 pre-commit 见 commit-logs；全量/真实模型/Redis/服务/浏览器/IDEA Inspect Code 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -5014,6 +5014,10 @@ public class RunStore {
         if (pending.getCreatedJobId() != null) {
             record.put(PendingToolCall.CREATED_JOB_ID, String.valueOf(pending.getCreatedJobId()));
         }
+        String jobStatus = pending.effectiveJobStatus();
+        if (jobStatus != null) {
+            record.put(PendingToolCall.JOB_STATUS, jobStatus);
+        }
         try {
             String json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(record);
             Map<String, Object> meta = new LinkedHashMap<>();

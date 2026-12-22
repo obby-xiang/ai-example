@@ -4182,17 +4182,36 @@ function formBodyTitle(part: ToolPart): string {
   return title === cardTitle(part) || title === t('ai.gf.title') ? '' : title
 }
 
+/**
+ * 作业号结构化取值：优先持久化 target.jobId；缺失、空白或非法时才回退解析结构化工具 args 中的 jobId，
+ * 不回退展示文本。check_job_status 仅当 outcome 为 ok 且 target.jobStatus 为 FAILED 时参与失败匹配；
+ * hasFailedExportExecution 使用同一 jobId 口径核对导出工具段。
+ */
+function jobIdOf(value: unknown): string | null {
+  if (typeof value === 'number' && isFinite(value)) {
+    return String(value)
+  }
+  if (typeof value === 'string' && !isEmpty(trim(value))) {
+    return trim(value)
+  }
+  return null
+}
+
+function structuredJobIdOf(part: ToolPart): string | null {
+  return jobIdOf(part.target?.jobId) ?? jobIdOf(parseToolArgs(part.args).jobId)
+}
+
 const failedExportJobIds = computed(() => {
   const ids = new Set<string>()
   for (const message of ai.messages) {
     for (const part of message.parts) {
       if (part.kind !== 'tool' || part.name !== 'check_job_status'
-          || !/(?:^|\s)状态:FAILED(?:\s|$)/.test(part.result ?? '')) {
+          || part.outcome !== 'ok' || part.target?.jobStatus !== 'FAILED') {
         continue
       }
-      const jobId = parseToolArgs(part.args).jobId
-      if ((typeof jobId === 'number' && isFinite(jobId)) || (typeof jobId === 'string' && !isEmpty(jobId))) {
-        ids.add(String(jobId))
+      const jobId = structuredJobIdOf(part)
+      if (jobId !== null) {
+        ids.add(jobId)
       }
     }
   }
@@ -4203,11 +4222,8 @@ function hasFailedExportExecution(part: ToolPart): boolean {
   if (exportFilterPending(part) === null) {
     return false
   }
-  const jobId = part.target?.jobId
-  if ((typeof jobId !== 'number' && typeof jobId !== 'string') || (typeof jobId === 'string' && isEmpty(jobId))) {
-    return false
-  }
-  return failedExportJobIds.value.has(String(jobId))
+  const jobId = structuredJobIdOf(part)
+  return jobId !== null && failedExportJobIds.value.has(jobId)
 }
 
 function cardStatusView(part: ToolPart): ReturnType<typeof cardStatusOf> {

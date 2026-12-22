@@ -3561,7 +3561,8 @@ public class SseChatEmitter {
      * <p>
      * {@code outcome} 是结局的<b>唯一事实源</b>，{@code outcome}/{@code code} 取自待决条目的持久化信封；
      * {@code target} 从工具参数 JSON 提取任务等目标，并合入待决条目持久化的 {@code createdTaskId}/
-     * {@code createdJobId}；条目没有结构化任务号/作业号时保持缺失，不从结果文本反解。
+     * {@code createdJobId} 与 {@code check_job_status} 执行时捕获的结构化 {@code jobStatus}；
+     * 条目没有结构化事实时保持缺失，不从结果文本反解，非 {@code ok} 结局不暴露 {@code jobStatus}。
      * {@code result} 仍是<b>全文</b>（人读通道，不受模型侧裁剪影响）。
      *
      * <p>
@@ -3611,9 +3612,10 @@ public class SseChatEmitter {
         frame.put("outcome", outcome.wire());
         frame.put("code", code);
         frame.put("retryable", outcome.isRetryable(code));
+        String jobStatus = pending.effectiveJobStatus();
         Map<String, Object> target = ToolResultEnvelope.targetOf(pending.getArguments(), pending.getCreatedTaskId(),
                 pending.getCreatedJobId(), ToolResultEnvelope.acceptedJobStatus(pending.getName(), outcome,
-                        pending.getCreatedJobId()));
+                        pending.getCreatedJobId()), jobStatus);
         if (MapUtils.isNotEmpty(target)) {
             frame.put("target", target);
         }

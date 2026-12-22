@@ -243,7 +243,7 @@ class AiToolsInvocationTest {
         assertThatThrownBy(() -> aiTools.getConfigDef("NO_SUCH_DEF"))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("不存在: NO_SUCH_DEF");
-        assertThatThrownBy(() -> aiTools.checkJobStatus(999_999L))
+        assertThatThrownBy(() -> aiTools.checkJobStatus(999_999L, null))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("不存在: 999999");
     }

@@ -3845,6 +3845,12 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (createdJobId != null) {
             fresh.setCreatedJobId(createdJobId);
         }
+        if (execution.ok()) {
+            Job.JobStatus jobStatus = jobScope.takeJobStatus();
+            if (jobStatus != null) {
+                fresh.setJobStatus(jobStatus.name());
+            }
+        }
         fresh.setResultText(execution.text());
         fresh.setExecuted(true);
         fresh.setExecutedBy(this.store.instanceId());
@@ -3877,29 +3883,44 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
     }
 
-    private record JobExecutionScope(Prompt prompt, AtomicReference<Long> createdJobId) {
+    private record JobExecutionScope(Prompt prompt, AtomicReference<Long> createdJobId,
+                                     AtomicReference<Job.JobStatus> jobStatus) {
 
         private Long takeCreatedJobId() {
             return this.createdJobId == null ? null : this.createdJobId.getAndSet(null);
         }
 
+        private Job.JobStatus takeJobStatus() {
+            return this.jobStatus == null ? null : this.jobStatus.getAndSet(null);
+        }
+
     }
 
     private JobExecutionScope jobExecutionScope(Prompt prompt, PendingToolCall pending) {
-        if (AiToolNames.ConfirmTool.of(pending.getName()).isEmpty()
+        boolean confirmTool = AiToolNames.ConfirmTool.of(pending.getName()).isPresent();
+        boolean checkJobStatus = AiToolNames.CHECK_JOB_STATUS.equals(pending.getName());
+        if ((!confirmTool && !checkJobStatus)
                 || !(prompt.getOptions() instanceof ToolCallingChatOptions options)) {
-            return new JobExecutionScope(prompt, null);
+            return new JobExecutionScope(prompt, null, null);
         }
         ToolCallingChatOptions copy = options.copy();
         if (copy == null) {
-            return new JobExecutionScope(prompt, null);
+            return new JobExecutionScope(prompt, null, null);
         }
         Map<String, Object> toolContext = options.getToolContext();
         Map<String, Object> context = toolContext == null ? new LinkedHashMap<>() : new LinkedHashMap<>(toolContext);
-        AtomicReference<Long> holder = new AtomicReference<>();
-        context.put(PendingToolCall.CREATED_JOB_ID, holder);
+        AtomicReference<Long> createdJobId = null;
+        if (confirmTool) {
+            createdJobId = new AtomicReference<>();
+            context.put(PendingToolCall.CREATED_JOB_ID, createdJobId);
+        }
+        AtomicReference<Job.JobStatus> jobStatus = null;
+        if (checkJobStatus) {
+            jobStatus = new AtomicReference<>();
+            context.put(PendingToolCall.JOB_STATUS, jobStatus);
+        }
         copy.setToolContext(context);
-        return new JobExecutionScope(new Prompt(prompt.getInstructions(), copy), holder);
+        return new JobExecutionScope(new Prompt(prompt.getInstructions(), copy), createdJobId, jobStatus);
     }
 
     private record ClaimStep(boolean finished, String result, RunStore.ClaimResult claim) {
@@ -4252,6 +4273,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setExecutedBy(ObjectUtils.toString(ObjectUtils.getIfNull(executedBy, this.store::instanceId), (String) null));
         pending.setCreatedTaskId(createdTaskIdOf(ledger.get(PendingToolCall.CREATED_TASK_ID)));
         pending.setCreatedJobId(createdTaskIdOf(ledger.get(PendingToolCall.CREATED_JOB_ID)));
+        pending.setJobStatus(ObjectUtils.toString(ledger.get(PendingToolCall.JOB_STATUS), (String) null));
         pending.setResultText(reusedText);
         this.store.putPending(runId, pending);
         // 重放不重新执行：帧的结局由条目持久化的 outcome 决定，调用方不再传布尔结局。
@@ -4388,11 +4410,12 @@ public class SpToolCallingManager implements ToolCallingManager {
      * @param budget 本批剩余窗口（{@code unlimited()} = 不按窗口收缩）
      */
     private String modelData(PendingToolCall pending, String text, ModelWriteBudget budget) {
-        String modelJson = withConditionSummary(ToolResultEnvelope
+        ToolResultEnvelope envelope = withConditionSummary(ToolResultEnvelope
                 .of(pending.effectiveOutcome(), pending.effectiveCode(), text, pending.getArguments(),
                         pending.getCreatedTaskId(), pending.getCreatedJobId(),
                         ToolResultEnvelope.acceptedJobStatus(pending.getName(), pending.effectiveOutcome(),
-                                pending.getCreatedJobId())), pending)
+                                pending.getCreatedJobId())), pending);
+        String modelJson = envelope.withJobStatus(pending.effectiveJobStatus())
                 .toModelJson(this.limiter, pending.getName(), budget.nextCapChars());
         budget.consume(modelJson);
         return modelJson;
@@ -4482,6 +4505,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 pending.getArguments(), pending.getCreatedTaskId(), pending.getCreatedJobId(),
                 ToolResultEnvelope.acceptedJobStatus(pending.getName(), pending.effectiveOutcome(),
                         pending.getCreatedJobId())), pending)
+                .withJobStatus(pending.effectiveJobStatus())
                 .toModelJson(this.limiter, pending.getName());
     }
 
@@ -4648,8 +4672,8 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 把一次 UNKNOWN 对账的结论写回条目并返回回填文本。
      *
      * <p>只有 {@link ToolUnknownReconciler.Reconciliation#isAdopted()}（台账命中且结局非 unknown）才覆盖
-     * {@code outcome/code/executedBy}；其余情况保持 UNKNOWN，只更新人读文案 —— 不确定性不能被对账器
-     * "猜"成成功。
+     * {@code outcome/code/jobStatus/executed/executedBy}；其余情况保持 UNKNOWN，只更新人读文案 ——
+     * 不确定性不能被对账器 "猜"成成功。
      */
     private String applyReconciliation(String runId, PendingToolCall pending) {
         ToolUnknownReconciler.Reconciliation reconciliation = this.unknownReconciler.reconcile(runId, pending);
@@ -4660,6 +4684,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (reconciliation.isAdopted()) {
             pending.setOutcome(reconciliation.outcome().wire());
             pending.setCode(reconciliation.code());
+            pending.setJobStatus(reconciliation.jobStatus());
             pending.setExecuted(true);
             if (reconciliation.executedBy() != null) {
                 pending.setExecutedBy(reconciliation.executedBy());

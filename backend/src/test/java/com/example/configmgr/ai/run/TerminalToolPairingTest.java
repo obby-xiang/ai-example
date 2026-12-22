@@ -184,6 +184,33 @@ class TerminalToolPairingTest {
 		assertThat(countResponseOccurrences(result, CALL_A)).isEqualTo(1);
 	}
 
+	@Test
+	void failureHistoryCarriesStructuredJobStatusForSettledCheckJobStatus() throws Exception {
+		ResilientChatService service = service();
+		PendingToolCall check = pending(CALL_A);
+		check.setName("check_job_status");
+		check.setArguments("{\"jobId\":41}");
+		check.setStatus(PendingToolCall.EXECUTED);
+		check.setExecuted(true);
+		check.setOutcome(ToolOutcome.OK.wire());
+		check.setResultText("作业 #41 [EXPORT] 状态:RUNNING 进度:1/4 错误:0");
+		com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readerForUpdating(check)
+			.readValue("{\"jobStatus\":\"FAILED\"}");
+		List<Message> history = List.of(new UserMessage("查询作业进度"), assistantWithCalls(CALL_A));
+		RunSnapshot snapshot = snapshot(history, check);
+
+		List<Message> result = service.failureHistory(snapshot, "", "", "AI_UPSTREAM_TIMEOUT", "上游超时");
+
+		ToolResponseMessage paired = result.stream()
+			.filter(ToolResponseMessage.class::isInstance)
+			.map(ToolResponseMessage.class::cast)
+			.findFirst()
+			.orElseThrow(() -> new AssertionError("历史缺少工具响应配对"));
+		ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(paired.getResponses().getFirst().responseData());
+		assertThat(envelope.message()).isEqualTo("作业 #41 [EXPORT] 状态:RUNNING 进度:1/4 错误:0");
+		assertThat(envelope.target()).containsEntry("jobId", "41").containsEntry("jobStatus", "FAILED");
+	}
+
 	private ResilientChatService service() {
 		return new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class), this.codec, this.store,
 				mock(RunRegistry.class), mock(ToolRegistry.class), mock(ContextBuilder.class),

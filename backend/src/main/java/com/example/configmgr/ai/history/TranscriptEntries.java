@@ -376,9 +376,10 @@ public final class TranscriptEntries {
             state.put("submittedValues", pending.getResultText());
         }
         putConfirmedExportValues(state, pending, kind, status);
+        String jobStatus = pending.effectiveJobStatus();
         Map<String, Object> target = ToolResultEnvelope.targetOf(pending.getArguments(), pending.getCreatedTaskId(),
                 pending.getCreatedJobId(), ToolResultEnvelope.acceptedJobStatus(pending.getName(),
-                        pending.effectiveOutcome(), pending.getCreatedJobId()));
+                        pending.effectiveOutcome(), pending.getCreatedJobId()), jobStatus);
         if (MapUtils.isNotEmpty(target)) {
             state.put("target", target);
         }

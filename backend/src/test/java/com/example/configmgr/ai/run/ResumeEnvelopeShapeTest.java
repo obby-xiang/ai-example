@@ -54,6 +54,8 @@ class ResumeEnvelopeShapeTest {
 
 	private static final String MESSAGE = "导入作业已启动（作业 #4242）";
 
+	private static final String CHECK_JOB_STATUS_TEXT = "作业 #41 [EXPORT] 状态:RUNNING 进度:1/4 错误:0";
+
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
@@ -133,6 +135,62 @@ class ResumeEnvelopeShapeTest {
 		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), history.capture(),
 				eq(this.emitter));
 		assertThat(toolMessage(history.getValue()).getResponses().get(0).responseData()).isEqualTo(modelText);
+	}
+
+	@Test
+	void resumedCheckJobStatusEnvelopeCarriesPersistedStructuredJobStatusNotDisplayText() throws Exception {
+		PendingToolCall inFlight = checkJobEntry();
+		PendingToolCall stored = checkJobEntry();
+		seedSuspendedRun(inFlight, stored);
+		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
+			.thenReturn(new Prompt(List.of()));
+		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
+			.thenReturn(CHECK_JOB_STATUS_TEXT);
+		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
+		doAnswer(invocation -> {
+			invocation.getArgument(0, Runnable.class).run();
+			return null;
+		}).when(this.executor).execute(any(Runnable.class));
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		ToolResponseMessage toolMessage = toolMessage(this.codec.deserializeAll(snapshot.getMessageJson()));
+		ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolMessage.getResponses().get(0).responseData());
+		assertThat(envelope.message()).isEqualTo(CHECK_JOB_STATUS_TEXT);
+		assertThat(envelope.target()).containsEntry("jobId", "41").containsEntry("jobStatus", "FAILED");
+	}
+
+	private void seedSuspendedRun(PendingToolCall inFlight, PendingToolCall stored) {
+		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setModelId("deepseek-flash");
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		snapshot.setContext(AiContext.of("export", "EXPORT", "EXPORT", 7L, null).toMap());
+		snapshot.setMessageJson(this.codec.serializeAll(List.of(
+				new org.springframework.ai.chat.messages.SystemMessage("system"), new UserMessage("查询作业进度"))));
+		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(inFlight)));
+		this.store.save(snapshot);
+		this.store.seedPending(RUN_ID, stored);
+	}
+
+	private PendingToolCall checkJobEntry() throws Exception {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(CALL_ID);
+		pending.setName("check_job_status");
+		pending.setType("function");
+		pending.setArguments("{\"jobId\":41}");
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setOutcome(ToolOutcome.OK.wire());
+		pending.setResultText(CHECK_JOB_STATUS_TEXT);
+		pending.setExecuted(true);
+		pending.setExecutedBy("instance-old");
+		this.mapper.readerForUpdating(pending).readValue("{\"jobStatus\":\"FAILED\"}");
+		return pending;
 	}
 
 	private void seedSuspendedRun() {

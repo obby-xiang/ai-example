@@ -35,7 +35,8 @@ import java.util.regex.Pattern;
  * <li>{@code code}：机器可读错误码（成功为 null）；</li>
  * <li>{@code outcome}：{@link ToolOutcome} 的线上字面量；</li>
  * <li>{@code retryable}：由 outcome + code 推导（见 {@link ToolOutcome#isRetryable(String)}）；</li>
- * <li>{@code target}：工具参数目标与真实执行产生的可选 {@code taskId}/{@code jobId}；不从 message 反解标识符；</li>
+ * <li>{@code target}：工具参数目标与真实执行产生的可选 {@code taskId}/{@code jobId}/{@code jobStatus}；
+ * {@code jobStatus} 来自执行时捕获并持久化的结构化作业状态，非 {@code ok} 结局不暴露，不从 message 反解标识符；</li>
  * <li>{@code message}：原有的人读文本（越 scope/拒绝/超时文案一字不改）；</li>
  * <li>{@code truncated/strategy/originalChars/returnedChars/notice}：<b>统一截断字段契约</b>
  * （G5；定义见 {@link TruncationContract}）—— 与 SSE 帧侧同名字段同源，模型因此能看见
@@ -94,7 +95,8 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
      * <p>{@code code} 是<b>配置定义编码</b>（{@code get_config_def} 的入参名）：失败信封因此带上
      * "出错的参数值"，模型/前端拿到的是 {@code code + 参数} 而不是只能靠中文关键词猜的文案。
      */
-    private static final List<String> TARGET_KEYS = List.of("taskId", "defCode", "code", "step", "page", "openWizard");
+    private static final List<String> TARGET_KEYS = List.of("taskId", "jobId", "defCode", "code", "step", "page",
+            "openWizard");
 
     /**
      * 模型侧工具结果的定界符（spotlighting delimiting 的最小形态）。
@@ -210,7 +212,17 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
      */
     public static Map<String, Object> targetOf(String argumentsJson, Long createdTaskId, Long createdJobId,
                                                String jobAcceptanceStatus) {
-        return withCreatedIds(readTarget(argumentsJson).value(), createdTaskId, createdJobId, jobAcceptanceStatus);
+        return targetOf(argumentsJson, createdTaskId, createdJobId, jobAcceptanceStatus, null);
+    }
+
+    /**
+     * 带作业状态的结构化目标投影：{@code jobStatus} 为 null/空白时不写键，未知不猜。
+     */
+    public static Map<String, Object> targetOf(String argumentsJson, Long createdTaskId, Long createdJobId,
+                                               String jobAcceptanceStatus, String jobStatus) {
+        Map<String, Object> target = withCreatedIds(readTarget(argumentsJson).value(), createdTaskId, createdJobId,
+                jobAcceptanceStatus);
+        return withJobStatus(target, jobStatus);
     }
 
     private static Map<String, Object> withCreatedIds(Map<String, Object> target, Long createdTaskId,
@@ -232,6 +244,15 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         return Collections.unmodifiableMap(copy);
     }
 
+    private static Map<String, Object> withJobStatus(Map<String, Object> target, String jobStatus) {
+        if (StringUtils.isBlank(jobStatus)) {
+            return target;
+        }
+        Map<String, Object> copy = new LinkedHashMap<>(MapUtils.emptyIfNull(target));
+        copy.put("jobStatus", jobStatus);
+        return Collections.unmodifiableMap(copy);
+    }
+
     private static TargetRead readTarget(String argumentsJson) {
         if (StringUtils.isBlank(argumentsJson)) {
             return new TargetRead(TargetStatus.MISSING, Map.of());
@@ -245,7 +266,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
             for (String key : TARGET_KEYS) {
                 JsonNode value = node.get(key);
                 if (value != null && !value.isNull()) {
-                    target.put(key, "taskId".equals(key) && value.isNumber() ? value.asText()
+                    target.put(key, ("taskId".equals(key) || "jobId".equals(key)) && value.isNumber() ? value.asText()
                             : AiJsonUtils.OBJECT_MAPPER.convertValue(value, Object.class));
                 }
             }
@@ -385,6 +406,20 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         copy.put("conditionSummary", conditionSummary);
         return new ToolResultEnvelope(this.ok, this.code, this.outcome, this.retryable, copy, this.message,
                 this.truncated, this.strategy, this.originalChars, this.returnedChars, this.notice, this.targetStatus);
+    }
+
+    /**
+     * 增量附加结构化作业状态：调用方只传执行时捕获并校验过的事实（{@code PendingToolCall#effectiveJobStatus()}）；
+     * 空/未知不写键，其余字段与展示文本不变。
+     */
+    public ToolResultEnvelope withJobStatus(String jobStatus) {
+        if (StringUtils.isBlank(jobStatus)) {
+            return this;
+        }
+        Map<String, Object> copy = withJobStatus(this.target, jobStatus);
+        return new ToolResultEnvelope(this.ok, this.code, this.outcome, this.retryable, copy, this.message,
+                this.truncated, this.strategy, this.originalChars, this.returnedChars, this.notice,
+                TargetStatus.PRESENT);
     }
 
     /**

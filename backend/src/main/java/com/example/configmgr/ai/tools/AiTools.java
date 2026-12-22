@@ -7,6 +7,7 @@ import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.ai.tool.CheckJobStatusResult;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.PlainTextToolResultConverter;
 import com.example.configmgr.ai.tool.ToolCategory;
@@ -414,15 +415,29 @@ public class AiTools {
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
     public String checkJobStatus(
-            @ToolParam(description = "已启动作业回复或已有作业信息中的真实作业 ID，不是任务 ID。") Long jobId) {
+            @ToolParam(description = "已启动作业回复或已有作业信息中的真实作业 ID，不是任务 ID。") Long jobId,
+            ToolContext toolContext) {
         if (jobId == null) {
             throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
                     "ILLEGAL_ARGUMENT：jobId 必填，且必须来自真实作业信息；不要用任务 ID 代替。");
         }
-        Job job = jobService.findById(jobId);
-        return String.format("作业 #%d [%s] 状态:%s 进度:%d/%d 错误:%d",
-                job.getId(), job.getJobType(), job.getStatus(),
-                job.getProgress(), job.getTotal(), job.getErrorCount());
+        CheckJobStatusResult result = CheckJobStatusResult.of(jobService.findById(jobId));
+        recordJobStatus(toolContext, result.status());
+        return result.displayText();
+    }
+
+    /**
+     * 将本次真实读取到的作业状态写入执行上下文的结构化槽，供结算时持久化；无槽（直调）不缓存。
+     */
+    @SuppressWarnings("unchecked")
+    private static void recordJobStatus(ToolContext toolContext, Job.JobStatus status) {
+        Map<String, Object> context = toolContext == null ? null : toolContext.getContext();
+        if (context == null || status == null) {
+            return;
+        }
+        if (context.get(PendingToolCall.JOB_STATUS) instanceof AtomicReference<?> holder) {
+            ((AtomicReference<Job.JobStatus>) holder).set(status);
+        }
     }
 
     @Tool(name = AiToolNames.READ_TOOL_RESULT, description = """

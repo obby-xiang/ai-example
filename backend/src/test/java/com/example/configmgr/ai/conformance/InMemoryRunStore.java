@@ -1094,6 +1094,10 @@ public class InMemoryRunStore extends RunStore {
 		if (pending.getCreatedJobId() != null) {
 			record.put(PendingToolCall.CREATED_JOB_ID, String.valueOf(pending.getCreatedJobId()));
 		}
+		String jobStatus = pending.effectiveJobStatus();
+		if (jobStatus != null) {
+			record.put(PendingToolCall.JOB_STATUS, jobStatus);
+		}
 		List<Map<String, Object>> records = ledgerList(runId);
 		synchronized (records) {
 			int index = records.size();

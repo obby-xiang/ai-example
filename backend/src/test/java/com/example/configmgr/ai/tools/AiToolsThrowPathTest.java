@@ -83,7 +83,7 @@ class AiToolsThrowPathTest {
                     assertThat(ex.getCode()).isEqualTo(ResourceNotFoundException.DEFAULT_CODE);
                     assertThat(ex.getMessage()).contains("任务 不存在: 999999");
                 });
-        assertThatThrownBy(() -> aiTools.checkJobStatus(999999L))
+        assertThatThrownBy(() -> aiTools.checkJobStatus(999999L, null))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("不存在");
     }

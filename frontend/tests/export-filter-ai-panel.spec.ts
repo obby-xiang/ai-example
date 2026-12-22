@@ -369,6 +369,7 @@ describe('AI export filter terminal rendering', () => {
       status: 'succeeded',
       args: '{"jobId":41}',
       result: '作业 #41 [EXPORT] 状态:FAILED 进度:4/4 错误:1',
+      target: { jobId: '41', jobStatus: 'FAILED' },
       outcome: 'ok',
       requiresAction: false
     }
@@ -394,6 +395,248 @@ describe('AI export filter terminal rendering', () => {
     expect(start.decision).toBe('approved')
     expect(start.submittedValues).toEqual({ taskId: 7, items: finalItems })
     expect(check.result).toBe('作业 #41 [EXPORT] 状态:FAILED 进度:4/4 错误:1')
+  })
+
+  it('does not infer post execution failure from check_job_status display text alone', async () => {
+    const current = message('succeeded')
+    const start = current.parts[0] as ToolPart
+    start.args = args(finalItems)
+    start.decision = 'approved'
+    start.submittedValues = { taskId: 7, items: finalItems }
+    start.target = { taskId: '47', jobId: '41' }
+    const check: ToolPart = {
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'job-status-old-text-only',
+      name: 'check_job_status',
+      kind2: 'BACKEND',
+      status: 'succeeded',
+      args: '{"jobId":41}',
+      result: '作业 #41 [EXPORT] 状态:FAILED 进度:4/4 错误:1',
+      outcome: 'ok',
+      requiresAction: false
+    }
+    const store = useAiStore()
+    store.messages = [current, {
+      id: 'message-job-status-old-text-only',
+      role: 'assistant',
+      content: '',
+      parts: [check],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: true
+    }]
+    store.historyLoaded = true
+
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('已提交')
+  })
+
+  it('uses structured jobStatus even when display text conflicts', async () => {
+    const current = message('succeeded')
+    const start = current.parts[0] as ToolPart
+    start.args = args(finalItems)
+    start.decision = 'approved'
+    start.submittedValues = { taskId: 7, items: finalItems }
+    start.target = { taskId: '47', jobId: '41' }
+    const check: ToolPart = {
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'job-status-structured-status',
+      name: 'check_job_status',
+      kind2: 'BACKEND',
+      status: 'succeeded',
+      args: '{"jobId":41}',
+      result: '作业 #41 [EXPORT] 状态:RUNNING 进度:1/4 错误:0',
+      target: { jobId: '41', jobStatus: 'FAILED' },
+      outcome: 'ok',
+      requiresAction: false
+    }
+    const store = useAiStore()
+    store.messages = [current, {
+      id: 'message-job-status-structured-status',
+      role: 'assistant',
+      content: '',
+      parts: [check],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: true
+    }]
+    store.historyLoaded = true
+
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('执行失败')
+  })
+
+  it('does not treat non-failed or unknown structured jobStatus as failure', async () => {
+    const current = message('succeeded')
+    const start = current.parts[0] as ToolPart
+    start.args = args(finalItems)
+    start.decision = 'approved'
+    start.submittedValues = { taskId: 7, items: finalItems }
+    start.target = { taskId: '47', jobId: '41' }
+    const statuses: Array<string | undefined> = [
+      'PENDING', 'RUNNING', 'COMPLETED', 'CANCELLED', 'UNKNOWN', undefined
+    ]
+    const checks: ToolPart[] = statuses.map((jobStatus, index) => ({
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'job-status-non-failed-' + index,
+      name: 'check_job_status',
+      kind2: 'BACKEND',
+      status: 'succeeded',
+      args: '{"jobId":41}',
+      result: '作业 #41 [EXPORT] 状态:FAILED 进度:4/4 错误:1',
+      target: jobStatus === undefined ? { jobId: '41' } : { jobId: '41', jobStatus },
+      outcome: 'ok',
+      requiresAction: false
+    }))
+    const store = useAiStore()
+    store.messages = [current, {
+      id: 'message-job-status-non-failed',
+      role: 'assistant',
+      content: '',
+      parts: checks,
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: true
+    }]
+    store.historyLoaded = true
+
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('已提交')
+  })
+
+  it('matches failed export job by target jobId before conflicting args jobId', async () => {
+    const current = message('succeeded')
+    const start = current.parts[0] as ToolPart
+    start.args = args(finalItems)
+    start.decision = 'approved'
+    start.submittedValues = { taskId: 7, items: finalItems }
+    start.target = { taskId: '47', jobId: '41' }
+    const check: ToolPart = {
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'job-status-target-priority',
+      name: 'check_job_status',
+      kind2: 'BACKEND',
+      status: 'succeeded',
+      args: '{"jobId":99}',
+      result: '作业 #41 [EXPORT] 状态:FAILED 进度:4/4 错误:1',
+      target: { jobId: '41', jobStatus: 'FAILED' },
+      outcome: 'ok',
+      requiresAction: false
+    }
+    const store = useAiStore()
+    store.messages = [current, {
+      id: 'message-job-status-target-priority',
+      role: 'assistant',
+      content: '',
+      parts: [check],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: true
+    }]
+    store.historyLoaded = true
+
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('执行失败')
+  })
+
+  it('falls back to structured args jobId when target jobId is blank', async () => {
+    const current = message('succeeded')
+    const start = current.parts[0] as ToolPart
+    start.args = args(finalItems)
+    start.decision = 'approved'
+    start.submittedValues = { taskId: 7, items: finalItems }
+    start.target = { taskId: '47', jobId: '41' }
+    const check: ToolPart = {
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'job-status-args-fallback',
+      name: 'check_job_status',
+      kind2: 'BACKEND',
+      status: 'succeeded',
+      args: '{"jobId":41}',
+      result: '作业 #41 [EXPORT] 状态:FAILED 进度:4/4 错误:1',
+      target: { jobId: '', jobStatus: 'FAILED' },
+      outcome: 'ok',
+      requiresAction: false
+    }
+    const store = useAiStore()
+    store.messages = [current, {
+      id: 'message-job-status-args-fallback',
+      role: 'assistant',
+      content: '',
+      parts: [check],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: true
+    }]
+    store.historyLoaded = true
+
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('执行失败')
+  })
+
+  it('does not treat non-ok check_job_status as post execution failure', async () => {
+    const current = message('succeeded')
+    const start = current.parts[0] as ToolPart
+    start.args = args(finalItems)
+    start.decision = 'approved'
+    start.submittedValues = { taskId: 7, items: finalItems }
+    start.target = { taskId: '47', jobId: '41' }
+    const check: ToolPart = {
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'job-status-non-ok',
+      name: 'check_job_status',
+      kind2: 'BACKEND',
+      status: 'failed',
+      args: '{"jobId":41}',
+      result: '作业 #41 [EXPORT] 状态:FAILED 进度:4/4 错误:1',
+      target: { jobId: '41', jobStatus: 'FAILED' },
+      outcome: 'failed',
+      requiresAction: false
+    }
+    const store = useAiStore()
+    store.messages = [current, {
+      id: 'message-job-status-non-ok',
+      role: 'assistant',
+      content: '',
+      parts: [check],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: true
+    }]
+    store.historyLoaded = true
+
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('已提交')
   })
 
   it('编辑未提交筛选草稿后镜像包含该字段（刷新可恢复的写入口）', async () => {

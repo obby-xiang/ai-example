@@ -225,7 +225,7 @@ class PromptOnlyAlignmentContractTest {
         assertThat(toolParam(getWorkspaceState.getParameters()[0])).isEqualTo(
                 "仅供没有宿主执行信封的直调使用。正常模型调用始终以宿主当前绑定的 taskId/page 为准；此值不改变绑定，宿主信封存在时被忽略。");
 
-        Method checkJobStatus = AiTools.class.getMethod("checkJobStatus", Long.class);
+        Method checkJobStatus = AiTools.class.getMethod("checkJobStatus", Long.class, ToolContext.class);
         assertThat(checkJobStatus.getAnnotation(Tool.class).description()).isEqualTo(CHECK_JOB_STATUS_DESCRIPTION);
         assertThat(toolParam(checkJobStatus.getParameters()[0]))
                 .isEqualTo("已启动作业回复或已有作业信息中的真实作业 ID，不是任务 ID。");

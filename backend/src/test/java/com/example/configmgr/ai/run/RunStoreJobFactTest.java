@@ -16,6 +16,27 @@ class RunStoreJobFactTest {
     private final RunStore store = new RunStore(this.fake.redis, new AiProperties());
 
     @Test
+    void executionLedgerRoundTripPreservesStructuredJobStatus() throws Exception {
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId("call-job-status");
+        pending.setName("check_job_status");
+        pending.setKind(PendingToolCall.KIND_BACKEND);
+        pending.setArguments("{\"jobId\":41}");
+        pending.setOutcome(ToolOutcome.OK.wire());
+        pending.setExecuted(true);
+        com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readerForUpdating(pending)
+                .readValue("{\"jobStatus\":\"FAILED\"}");
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 7L)) {
+            this.store.appendLedger("run-job-status-ledger", pending,
+                    "作业 #41 [EXPORT] 状态:RUNNING 进度:1/4 错误:0");
+
+            assertThat(this.store.ledger("run-job-status-ledger")).singleElement().satisfies(record ->
+                    assertThat(record).containsEntry("jobStatus", "FAILED"));
+        }
+    }
+
+    @Test
     void executionLedgerRoundTripPreservesCreatedJobIdAsAString() {
         PendingToolCall pending = new PendingToolCall();
         pending.setToolCallId("call-job");

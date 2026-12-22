@@ -32,6 +32,22 @@ class AiToolsToolSchemaTest {
     }
 
     @Test
+    void checkJobStatusSchemaExposesOnlyJobIdAndKeepsToolContextHidden() throws Exception {
+        ToolCallback checkJobStatus = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
+                        .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
+                .filter(callback -> AiToolNames.CHECK_JOB_STATUS.equals(callback.getToolDefinition().name()))
+                .findFirst()
+                .orElseThrow();
+
+        JsonNode document = AiJsonUtils.OBJECT_MAPPER.readTree(checkJobStatus.getToolDefinition().inputSchema());
+        List<String> propertyNames = new ArrayList<>();
+        document.path("properties").fieldNames().forEachRemaining(propertyNames::add);
+        assertThat(propertyNames).containsExactly("jobId");
+        assertThat(checkJobStatus.getToolDefinition().description())
+                .contains("状态", "进度", "错误数", "不得把任务 ID 当 jobId");
+    }
+
+    @Test
     void createTaskDescriptionsDeclareRecognizedConditionSummaryAndKeepSchemaShape() throws Exception {
         ToolCallback createTask = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
                         .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
