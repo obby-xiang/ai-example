@@ -78,6 +78,37 @@ class ToolPreflightImportCreateTest {
         assertThat(report.configSummary()).isNull();
         assertThat(report.conditionSummary()).isNull();
         assertThat(report.asMap().get("conditionSummary")).isNull();
+        assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+                .contains("CREATE_TYPE")
+                .doesNotContain("CREATE_DEF_CODES");
+
+        verify(this.definitionService, never()).findAll();
+    }
+
+    @Test
+    void importCreateWithOmittedDefCodesPassesWithUndeterminedSummaries() {
+        ToolPreflightService.PreflightReport omitted = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"title\":\"导入任务\"}", AiContext.empty());
+        ToolPreflightService.PreflightReport nullCodes = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"title\":\"导入任务\",\"defCodes\":null}", AiContext.empty());
+
+        assertThat(omitted.pass()).isTrue();
+        assertThat(omitted.target()).containsEntry("type", "IMPORT");
+        assertThat(omitted.configSummary()).isNull();
+        assertThat(omitted.conditionSummary()).isNull();
+        assertThat(omitted.asMap().get("configSummary")).isNull();
+        assertThat(omitted.asMap().get("conditionSummary")).isNull();
+        assertThat(omitted.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+                .contains("CREATE_TYPE")
+                .doesNotContain("CREATE_DEF_CODES");
+
+        assertThat(nullCodes.pass()).isTrue();
+        assertThat(nullCodes.configSummary()).isNull();
+        assertThat(nullCodes.conditionSummary()).isNull();
+        assertThat(nullCodes.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+                .doesNotContain("CREATE_DEF_CODES");
+
+        verify(this.definitionService, never()).findAll();
     }
 
     @Test
@@ -198,14 +229,26 @@ class ToolPreflightImportCreateTest {
     }
 
     @Test
-    void importCreateRejectsUnknownDefCodeAndMissingDefCodes() {
+    void importCreateRejectsUnknownDefCodeAndAllowsOmittedDefCodesWhileExportStillRequiresExplicit() {
         ToolPreflightService.PreflightReport unknown = this.preflight.inspect("create_task",
                 "{\"taskType\":\"IMPORT\",\"defCodes\":[\"UNKNOWN\"]}", AiContext.empty());
         assertThat(unknown.pass()).isFalse();
+        assertThat(unknown.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+                .contains("CREATE_DEF_CODES");
 
-        ToolPreflightService.PreflightReport missing = this.preflight.inspect("create_task",
+        ToolPreflightService.PreflightReport importMissing = this.preflight.inspect("create_task",
                 "{\"taskType\":\"IMPORT\"}", AiContext.empty());
-        assertThat(missing.pass()).isFalse();
+        assertThat(importMissing.pass()).isTrue();
+        assertThat(importMissing.configSummary()).isNull();
+        assertThat(importMissing.conditionSummary()).isNull();
+        assertThat(importMissing.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+                .doesNotContain("CREATE_DEF_CODES");
+
+        ToolPreflightService.PreflightReport exportMissing = this.preflight.inspect("create_task",
+                "{\"taskType\":\"EXPORT\",\"conditions\":{}}", AiContext.empty());
+        assertThat(exportMissing.pass()).isFalse();
+        assertThat(exportMissing.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+                .contains("CREATE_DEF_CODES");
     }
 
     @Test

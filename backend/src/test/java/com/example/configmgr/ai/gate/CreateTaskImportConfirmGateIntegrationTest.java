@@ -24,6 +24,7 @@ import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.job.service.JobService;
+import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskRepository;
@@ -201,6 +202,44 @@ class CreateTaskImportConfirmGateIntegrationTest {
         assertThat(this.taskRepository.count()).isEqualTo(before + 1);
         assertThat(this.store.pending(this.runId, parked.getToolCallId()).getCreatedTaskId()).isEqualTo(createdId);
         assertThat(replay).isNotBlank();
+    }
+
+    @Test
+    void importNewCreateWithOmittedDefCodesThroughConfirmGateCreatesTaskAndBindsImportContext() throws Exception {
+        String title = "导入未指定配置-" + shortId();
+        AiContext initial = AiContext.empty();
+        seedRun(initial);
+        String args = "{\"taskType\":\"IMPORT\",\"title\":\"" + title + "\",\"openWizard\":true}";
+        long before = this.taskRepository.count();
+
+        PendingToolCall parked = parkCreateTask(initial, args);
+        assertParkedConfirm(parked, before);
+        assertThat(parked.getPreflight().get("configSummary")).isNull();
+        assertThat(parked.getPreflight().get("conditionSummary")).isNull();
+
+        ConfirmGate.Submission submission = approveAndResume(initial, parked);
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+
+        PendingToolCall settled = this.store.pending(this.runId, parked.getToolCallId());
+        Long createdId = settled.getCreatedTaskId();
+        assertThat(createdId).isNotNull().isPositive();
+        assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+        assertThat(settled.getResultText()).contains("已创建导入任务 #" + createdId);
+        assertThat(this.taskRepository.count()).isEqualTo(before + 1);
+
+        Task created = this.taskRepository.findById(createdId).orElseThrow();
+        assertThat(created.getType()).isEqualTo(Task.TaskType.IMPORT);
+        assertThat(created.getTitle()).isEqualTo(title);
+        assertThat(created.getCurrentStep()).isEqualTo("UPLOAD");
+
+        AiContext bound = AiContext.fromMap(this.store.get(this.runId).getContext());
+        assertThat(bound.getTaskId()).isEqualTo(createdId);
+        assertThat(bound.getTaskType()).isEqualTo("IMPORT");
+        assertThat(bound.getPage()).isEqualTo("import");
+        assertThat(bound.getExtra()).doesNotContainKey(RunContextRefresher.EXTRA_CREATE_TASK_DEF_CODES);
+        TaskSlots slots = TaskSlots.fromExtra(bound.getExtra());
+        assertThat(slots.hasDefCodes()).isFalse();
+        assertThat(slots.selectionInitialized()).isFalse();
     }
 
     @Test

@@ -1245,6 +1245,51 @@
           "reason": "最终暂存区仅 6 个批准前端文件（4 生产纳入指纹 + 2 测试按 v4 排除），源文件 diff 哈希与已批准 implementation.diff 一致（sha256:33f5a00ebba119fc2e3f555f66fda41754c801599700e46de661b75cdae4bd2f）；实测 5 个相关 spec 共 95 passed/RC=0（commit-tests.log）、vue-tsc --noEmit RC=0（commit-vue-tsc.log）、eslint 源码 RC=0（commit-eslint.log）、check-d6-sync --standards RC=0（commit-check-d6-standards.log）、git diff --cached --check RC=0；既有失败与基线一致并在 IMPLEMENTATION.md 记录；全量前端、后端 Maven、Playwright/真实浏览器、真实模型与真实后端联调为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:6a55868a4d422e2a881b5802a5f953f0ce0434ff9bfbb3fe935efa4527b09c1a",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查最终暂存区 1 个纳管生产文件 ToolPreflightService.java：applyCreateDefCodeCheck 传入 Strings.CI.equals(\"IMPORT\", create.type()) 的 importType，checkCreateDefCodes 在 !requested.present() 且 continuationRequested||importType 时返回 null，NEW IMPORT 省略/null defCodes 通过预检且不产生 CREATE_DEF_CODES，NEW EXPORT 缺失仍失败、续接不修改、显式编码目录校验不变，Javadoc 同步；4 个测试文件按 v4 排除。生产已执行 IDEA Reformat 仅该文件返回 ok 且无 diff；实测 33/33 与 34/34 测试 RC=0、clean test-compile 409 主源/951 测试源 RC=0、Checkstyle 0 violations RC=0、PMD 7.29.0 RC=0、git diff --cached --check RC=0；无前端、导出、工具 schema 或 API/SSE/Redis 改动；全量后端与真实服务/模型为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T19:48:07+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash（施工提交执行者；DeepSeek 复审与 K3 终审已 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 处 hunk：inspectCreate Javadoc 同步 NEW EXPORT/IMPORT 差异；applyCreateDefCodeCheck 以 Strings.CI.equals(\"IMPORT\", create.type()) 传入 importType；checkCreateDefCodes 增加 boolean importType 并在 !requested.present() 时 continuationRequested||importType 返回 null（省略/null 的 NEW IMPORT 与空数组均不产生 CREATE_DEF_CODES，EXPORT 仍走 missingCreateDefCodesCheck，显式非空/非法/未知编码校验不变）。IDEA Reformat 仅该生产文件返回 ok 且字节无变化；由 4 个测试文件的 33/33 与相关 34/34 用例覆盖。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 ToolPreflightService.java：IMPORT 类型判断复用已导入 org.apache.commons.lang3.Strings.CI.equals，未新增依赖、工具类、常量或第二套目录校验；显式编码校验继续复用 DefinitionSlotCatalog.Snapshot、knownDefinitionCodes 与 DefinitionService.findAll。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对：checkCreateDefCodes 增加 boolean importType，方法保持短于 50 行且分支均显式大括号，无新集合返回 null、Optional 或包装 Boolean；inspectCreate Javadoc 与行为同步；未对测试文件执行 IDEA 格式化，生产文件 IDEA Reformat 返回 ok 且无 diff。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "本批未新增或修改 catch、日志与异常出口；显式未知编码仍走既有 WARN 与 fail-closed 分支，省略/null/空数组 IMPORT 仅跳过 CREATE_DEF_CODES 检查，错误详情与日志级别不变；测试日志中的既有失败与基线同集合已记录。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未改前端、文案、卡片或 i18n；IMPORT 省略/null defCodes 的 configSummary 与 conditionSummary 保持 null 不展示暂未确定占位；批准后 TaskSlots 未初始化，ImportDefinitionSelectionForm 默认全选完整目录的选择卡链路未改且有 9/9 与确认门 4/4 用例覆盖。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅调整 create_task 只读预检对 NEW IMPORT 省略/null defCodes 的放行；未改 API、SSE、Redis、锁、幂等、TTL、线程或任务状态机；SpToolCallingManager 挂起前 preflight 与批准后执行前 verifyApprovedReport 共用 inspectCreate，CreateTaskImportConfirmGateIntegrationTest 覆盖确认门整链。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未引入字节流、SSE 帧解析、截断、代理对/字素簇或二次转码变更；生产仅 Java 类型分支与 Javadoc 文本，相关文件 UTF-8/空格风格保持，git diff --cached --check RC=0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 审查最终暂存区 5 文件（1 生产纳入指纹 + 4 测试按 v4 排除），生产 diff 与已批准 implementation.diff 一致（sha256:07dbd80ea7763573830b199edd9c5a09f8922c63f282a05811a068a2fea6ae6d）；复跑 33/33 与 34/34 测试 RC=0、clean test-compile 409 主源/951 测试源 RC=0、Checkstyle 0 violations RC=0、PMD 7.29.0 RC=0、IDEA Reformat 生产文件 ok 无 diff、git diff --cached --check RC=0；既有失败同基线集合，全量后端/前端/服务/真实模型/Redis/E2E 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

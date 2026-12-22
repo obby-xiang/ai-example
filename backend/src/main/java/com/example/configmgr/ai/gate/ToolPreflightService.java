@@ -655,7 +655,9 @@ public class ToolPreflightService {
      * <li>全部存在 ⇒ 通过，且编码写进 {@code target.defCodes}、{@code CREATE_DEF_CODES.args}、
      *     影响面文案与报告指纹（确认卡上看到的就是被校验过的那一组）；</li>
      * <li>任一不存在/形状非法/校验器缺失 ⇒ <b>预检失败</b>，不进入确认门、不创建（fail-closed）；</li>
-     * <li>NEW 未传 {@code defCodes} ⇒ <b>预检失败</b>；续接缺失/null/空数组且未清空 ⇒ 不修改、不产生检查；
+     * <li>NEW EXPORT 未传 {@code defCodes} ⇒ <b>预检失败</b>；NEW IMPORT 省略/null/空数组 ⇒ 通过，
+     *     由创建后的宿主选择卡收集配置（不产生 {@code CREATE_DEF_CODES} 检查）；
+     *     续接缺失/null/空数组且未清空 ⇒ 不修改、不产生检查；
      *     只有 {@code clearDefinitions=true} 才是明确空候选（无候选可校验）。</li>
      * </ul>
      * 执行前复核（{@code verifyApprovedReport}）会重跑本方法：批准与执行之间定义被删 ⇒ 指纹变化 ⇒
@@ -881,7 +883,8 @@ public class ToolPreflightService {
     private void applyCreateDefCodeCheck(DefCodes requested, CreateInputs create,
                                          List<PreflightReport.Check> checks, SchemaSnapshotContext schema) {
         PreflightReport.Check defCodeCheck = checkCreateDefCodes(requested,
-                create.continuationRequest().present(), create.english(), schema);
+                create.continuationRequest().present(), Strings.CI.equals("IMPORT", create.type()),
+                create.english(), schema);
         if (defCodeCheck != null) {
             if (CollectionUtils.isNotEmpty(requested.codes()) || requested.invalid()) {
                 create.target().put("defCodes", requested.codes());
@@ -999,12 +1002,13 @@ public class ToolPreflightService {
     }
 
     private PreflightReport.Check checkCreateDefCodes(DefCodes requested, boolean continuationRequested,
-                                                      boolean english, SchemaSnapshotContext schema) {
+                                                      boolean importType, boolean english,
+                                                      SchemaSnapshotContext schema) {
         // 结构化 defCodes：宿主校验通过后才允许成为"已知配置"候选
         List<String> defCodes = requested.codes();
         if (!requested.present()) {
-            if (continuationRequested) {
-                // 续接省略/null = 不修改配置（空数组在下方同样不产生检查）。
+            if (continuationRequested || importType) {
+                // 续接省略/null = 不修改配置；IMPORT 新建省略/null = 交给创建后宿主选择卡收集。
                 return null;
             }
             return missingCreateDefCodesCheck(english);

@@ -51,6 +51,19 @@ class ImportDefinitionSelectionFormTest {
     }
 
     @Test
+    void omittedCreateTaskCandidatesLeaveSelectionUninitializedAndDefaultWholeCatalog() throws Exception {
+        ImportDefinitionSelectionForm form = form(catalog("ORDER", "ROLE"));
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put(com.example.configmgr.ai.gate.RunContextRefresher.EXTRA_CREATE_TASK_TASK_ID,
+                String.valueOf(TASK_ID));
+        extra.put(com.example.configmgr.ai.gate.RunContextRefresher.EXTRA_CREATE_TASK_RUN_ID, RUN_ID);
+        JsonNode args = arguments(form, extra);
+
+        assertThat(args.path("purpose").asText()).isEqualTo("SELECT_DEFINITIONS");
+        assertThat(defaults(args)).containsExactly("ORDER", "ROLE");
+    }
+
+    @Test
     void persistedSelectionIsRestored() throws Exception {
         ImportDefinitionSelectionForm form = form(catalog("ORDER", "ROLE", "EXTRA"));
         Map<String, Object> extra = new LinkedHashMap<>();

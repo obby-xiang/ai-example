@@ -2,6 +2,7 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.export.filter.ExportFilterConditionValidator;
@@ -69,6 +70,28 @@ class RunContextRefresherImportCreateTest {
         verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
         verify(this.draftStore, never()).read(anyString(), anyString());
         verify(this.validator, never()).buildDraftItems(anyList(), any());
+    }
+
+    @Test
+    void importCreateWithoutDefCodesBindsImportPageAndLeavesSelectionUninitialized() {
+        PendingToolCall omitted = settledCreateTask("{\"taskType\":\"IMPORT\",\"openWizard\":true}");
+        PendingToolCall empty = settledCreateTask(
+                "{\"taskType\":\"IMPORT\",\"defCodes\":[],\"openWizard\":true}");
+
+        AiContext omittedNext = this.refresher.next(RUN_ID, AiContext.empty(), omitted).orElseThrow();
+        AiContext emptyNext = this.refresher.next(RUN_ID, AiContext.empty(), empty).orElseThrow();
+        for (AiContext next : java.util.List.of(omittedNext, emptyNext)) {
+            assertThat(next.getTaskId()).isEqualTo(TASK_ID);
+            assertThat(next.getTaskType()).isEqualTo("IMPORT");
+            assertThat(next.getPage()).isEqualTo("import");
+            assertThat(next.getExtra()).doesNotContainKey(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
+            TaskSlots slots = TaskSlots.fromExtra(next.getExtra());
+            assertThat(slots.defCodes()).isEmpty();
+            assertThat(slots.hasDefCodes()).isFalse();
+            assertThat(slots.selectionInitialized()).isFalse();
+        }
+        assertThat(omittedNext.getExtra()).doesNotContainKey(RunContextRefresher.EXTRA_CREATE_TASK_DEF_CODES);
+        verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
     }
 
     @Test
