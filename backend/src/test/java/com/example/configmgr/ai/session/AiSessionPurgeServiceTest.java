@@ -160,6 +160,54 @@ class AiSessionPurgeServiceTest {
 	}
 
 	@Test
+	void importSubmissionRidesWithPendingPurgeAndNoDedicatedKeysExist() throws Exception {
+		seedFullSession(SESSION_A, "run-sub", "call-sub");
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("host-start-precheck-run-sub-7");
+		pending.setName("start_precheck");
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setStatus(PendingToolCall.APPROVED);
+		Map<String, Object> file = new LinkedHashMap<>();
+		file.put("uploadFileId", "upload-1");
+		file.put("fileName", "COUNTRY.xlsx");
+		file.put("size", 12);
+		file.put("type", "xlsx");
+		file.put("coveredDefCodes", List.of("COUNTRY"));
+		Map<String, Object> serverFile = new LinkedHashMap<>();
+		serverFile.put("defCode", "COUNTRY");
+		serverFile.put("fileName", "COUNTRY.xlsx");
+		serverFile.put("fileType", "UPLOAD");
+		serverFile.put("storageKey", "storage-country");
+		Map<String, Object> submission = new LinkedHashMap<>();
+		submission.put("mode", "EXCEL");
+		submission.put("defCodes", List.of("COUNTRY"));
+		submission.put("files", List.of(file));
+		submission.put("serverFiles", List.of(serverFile));
+		Map<String, Object> preflight = new LinkedHashMap<>();
+		preflight.put("target", Map.of("taskId", "7"));
+		preflight.put("reportHash", "launch-hash");
+		preflight.put("submission", submission);
+		pending.setPreflight(preflight);
+		Map<String, String> table = new LinkedHashMap<>();
+		table.put(pending.getToolCallId(), this.fixture.mapper.writeValueAsString(pending));
+		this.fixture.fake.hashes.put(this.fixture.store.pendingKey("run-sub"), table);
+
+		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
+
+		assertThat(result.complete()).isTrue();
+		assertThat(this.fixture.fake.hashes).as("提交值随 pending 一并删除").doesNotContainKey(
+				this.fixture.store.pendingKey("run-sub"));
+		assertThat(this.fixture.store.pendingKey("run-sub")).doesNotContain("import").doesNotContain("submission");
+		List<String> allKeys = new ArrayList<>();
+		allKeys.addAll(this.fixture.fake.hashes.keySet());
+		allKeys.addAll(this.fixture.fake.strings.keySet());
+		allKeys.addAll(this.fixture.fake.lists.keySet());
+		allKeys.addAll(this.fixture.fake.zsets.keySet());
+		assertThat(allKeys).as("不得存在 ai:import:prepare:draft:* 或任何 Submission 专用键")
+				.noneMatch(key -> key.contains("import:prepare") || key.contains("submission"));
+	}
+
+	@Test
 	void invalidSessionIdIsRejectedBeforeAnyRedisInteraction() {
 		assertThatThrownBy(() -> this.fixture.service.purge("{}", "test"))
 			.isInstanceOf(IllegalArgumentException.class);

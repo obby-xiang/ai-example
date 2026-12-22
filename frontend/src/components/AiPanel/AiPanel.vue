@@ -501,6 +501,7 @@
                                   :task-id="importPreparePending(part)!.taskId"
                                   :tool-call-id="part.toolCallId"
                                   :def-codes="importPreparePending(part)!.defCodes ?? []"
+                                  :submission="importPrepareSubmissionOf(part)"
                                   readonly
                                   :server-error="part.reason"
                                   :read-only-reason="readOnlyReasonText(part) || null"
@@ -745,11 +746,12 @@
                                       :task-id="importPreparePending(part)!.taskId"
                                       :tool-call-id="part.toolCallId"
                                       :def-codes="importPreparePending(part)!.defCodes ?? []"
+                                      :submission="importPrepareSubmissionOf(part)"
                                       :server-error="part.reason"
                                       :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId)"
                                       :readonly="isSessionExpiredReadOnly"
                                       :read-only-reason="isSessionExpiredReadOnly ? readOnlyReasonText(part) || null : null"
-                                      :submit-handler="() => decide(true, part.toolCallId, undefined, {propagateError: true})"
+                                      :submit-handler="(submission) => decide(true, part.toolCallId, submission, {propagateError: true})"
                                       @cancel="decide(false, part.toolCallId)"
                                   />
                                 </template>
@@ -1412,10 +1414,12 @@ import {
   type AiLoadErrorView,
   type ChatMessage,
   type ConfirmCallOptions,
+  type ImportPrepareSubmission,
   type MessagePart,
   type TextPart,
   type ToolPart
 } from '@/types/ai'
+import {parseImportPrepareSubmission} from '@/utils/import-prepare-submission'
 import type {ActiveUploadHandoff} from '@/types/ui-handoff'
 import {UI_HANDOFF_TOOLS} from '@/types/tools'
 import {resolveAiRef} from '@/utils/ai-regions'
@@ -5145,7 +5149,7 @@ function keepCurrentCardExpanded(toolCallId: string): void {
   }
 }
 
-async function decide(approved: boolean, toolCallId: string, input?: ExportJobInput,
+async function decide(approved: boolean, toolCallId: string, input?: ExportJobInput | ImportPrepareSubmission,
                       options?: ConfirmCallOptions): Promise<void> {
   if (ai.isBusinessWriteBlocked) {
     return
@@ -5153,6 +5157,11 @@ async function decide(approved: boolean, toolCallId: string, input?: ExportJobIn
   keepCurrentCardExpanded(toolCallId)
   const reason = approved ? undefined : '用户拒绝执行'
   await ai.confirm(approved, reason, toolCallId, input, options)
+}
+
+/** 只读导入准备卡取值：仅从段上的提交值严格解析（缺字段/坏形状/禁止字段一律 null → 中性卡）。 */
+function importPrepareSubmissionOf(part: ToolPart): ImportPrepareSubmission | null {
+  return parseImportPrepareSubmission(part.submittedValues)
 }
 
 /** GF-B：表单提交（值已由 FormRenderer 按 schema 做过客户端复核）。 */

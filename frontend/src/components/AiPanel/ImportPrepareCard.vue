@@ -228,37 +228,6 @@
   </div>
 </template>
 
-<script lang="ts">
-interface CachedLocalFile {
-  localId: string
-  file: File
-  name: string
-  size: number
-  status: 'SELECTED' | 'UPLOADING' | 'UPLOADED' | 'FAILED' | 'UNKNOWN'
-  errorKey: 'uploadFailed' | 'uploadUnknown' | 'invalidRequirements' | null
-  errorDetail: string | null
-  unmatchedFiles: string[]
-  coveredDefCodes: string[]
-}
-
-interface CachedServerFile {
-  defCode: string
-  fileName: string
-  fileType: string
-}
-
-interface CachedCardSnapshot {
-  mode: 'EXCEL' | 'ZIP'
-  defCodes: string[]
-  names: Record<string, string>
-  files: CachedLocalFile[]
-  serverFiles: CachedServerFile[]
-}
-
-const SNAPSHOT_LIMIT = 20
-const cardSnapshots = new Map<string, CachedCardSnapshot>()
-</script>
-
 <script setup lang="ts">
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
@@ -274,6 +243,10 @@ import {downloadBlob, xlsxFileName} from '@/utils/excel'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {withTestIdentity} from '@/utils/test-identity'
 import type {Task, TaskFile} from '@/types/task'
+import type {
+  ImportPrepareSubmission,
+  ImportPrepareSubmissionFile
+} from '@/types/ai'
 
 type UploadMode = 'EXCEL' | 'ZIP'
 type LocalStatus = 'SELECTED' | 'UPLOADING' | 'UPLOADED' | 'FAILED' | 'UNKNOWN'
@@ -287,22 +260,17 @@ type FileErrorKey = 'fileErrorUnsupportedType' | 'fileErrorSizeExceeded' | 'file
 
 interface LocalFile {
   localId: string
-  file: File
+  /** 提交前只保留本组件内存里的 File；只读恢复（无本地文件）时为 null。 */
+  file: File | null
+  /** 来源上传文件 id（第一段上传返回）；UNKNOWN 对账与提交值身份用。 */
+  uploadFileId: string | null
   name: string
-  size: number
+  size: number | null
   status: LocalStatus
   errorKey: LocalErrorKey | null
   errorDetail: string | null
   unmatchedFiles: string[]
   coveredDefCodes: string[]
-}
-
-interface CardSnapshot {
-  mode: UploadMode
-  defCodes: string[]
-  names: Record<string, string>
-  files: LocalFile[]
-  serverFiles: CachedServerFile[]
 }
 
 interface DisplayFile {
@@ -316,6 +284,12 @@ interface DisplayFile {
   errorKey: LocalErrorKey | null
   errorDetail: string | null
   unmatchedFiles: string[]
+  downloadDefCode: string | null
+}
+
+interface ServerOnlyUnit {
+  key: string
+  name: string
   downloadDefCode: string | null
 }
 
@@ -375,8 +349,10 @@ const props = withDefaults(defineProps<{
   taskId: string
   toolCallId: string
   /** 唯一提交出口（宿主传入同一 toolCallId 的 decide/ai.confirm）；必需契约，无本地回退出口。 */
-  submitHandler: () => Promise<unknown>
+  submitHandler: (submission: ImportPrepareSubmission) => Promise<unknown>
   defCodes?: string[]
+  /** 只读卡恢复用提交值（来自段上的 submittedValues 严格解析）；无快照保持中性展示。 */
+  submission?: ImportPrepareSubmission | null
   readonly?: boolean
   serverError?: string | null
   businessWriteBlocked?: boolean
@@ -384,6 +360,7 @@ const props = withDefaults(defineProps<{
   readOnlyReasonTone?: 'error' | 'neutral'
 }>(), {
   defCodes: () => [],
+  submission: null,
   readonly: false,
   serverError: null,
   businessWriteBlocked: false,
@@ -398,19 +375,6 @@ const emit = defineEmits<{
 const {t} = useI18n()
 const ai = useAiStore()
 const workspace = useWorkspaceStore()
-
-function snapshotKeyOf(): string {
-  return `${ai.sessionId}|${props.toolCallId}|${props.taskId}`
-}
-
-function cloneLocalFile(item: LocalFile): LocalFile {
-  return {
-    ...item,
-    errorDetail: item.errorDetail ?? null,
-    unmatchedFiles: [...item.unmatchedFiles],
-    coveredDefCodes: [...item.coveredDefCodes]
-  }
-}
 
 function displayStatusOf(status: LocalStatus): DisplayStatus {
   if (status === 'UPLOADING') {
@@ -459,24 +423,50 @@ function backendErrorDetailOf(error: unknown): string | null {
   return null
 }
 
-const restoredReadonly = props.readonly && cardSnapshots.has(snapshotKeyOf())
-const readonlyWithoutSnapshot = props.readonly && !restoredReadonly
-const initialSnapshot = restoredReadonly ? cardSnapshots.get(snapshotKeyOf()) : undefined
+function submissionTaskFiles(source: ImportPrepareSubmission | null): TaskFile[] {
+  if (source === null) {
+    return []
+  }
+  return source.serverFiles.map((file, index) => ({
+    id: `submission-server-${index}`,
+    taskId: props.taskId,
+    defCode: file.defCode,
+    fileType: file.fileType,
+    fileName: file.fileName,
+    storageKey: file.storageKey
+  }))
+}
+
+function submissionLocalFiles(source: ImportPrepareSubmission | null): LocalFile[] {
+  if (source === null) {
+    return []
+  }
+  return source.files.map((file, index) => ({
+    localId: `submission-${index}`,
+    file: null,
+    uploadFileId: file.uploadFileId ?? file.fileId ?? null,
+    name: file.fileName,
+    size: file.size ?? null,
+    status: 'UPLOADED' as LocalStatus,
+    errorKey: null,
+    errorDetail: null,
+    unmatchedFiles: [],
+    coveredDefCodes: [...file.coveredDefCodes]
+  }))
+}
+
+const initialSubmission = props.readonly ? (props.submission ?? null) : null
+const submissionRestored = ref(initialSubmission !== null)
+const readonlyWithoutSnapshot = computed(() => props.readonly && !submissionRestored.value)
 
 const task = ref<Task | null>(null)
-const files = ref<TaskFile[]>((initialSnapshot?.serverFiles ?? []).map((file, index) => ({
-  id: `snapshot-${index}`,
-  taskId: props.taskId,
-  defCode: file.defCode,
-  fileType: file.fileType,
-  fileName: file.fileName
-})))
-const names = ref<Record<string, string>>(initialSnapshot ? {...initialSnapshot.names} : {})
-const cachedDefCodes = ref<string[]>(initialSnapshot ? [...initialSnapshot.defCodes] : [])
+const files = ref<TaskFile[]>(submissionTaskFiles(initialSubmission))
+const names = ref<Record<string, string>>({})
+const cachedDefCodes = ref<string[]>(initialSubmission ? [...initialSubmission.defCodes] : [])
 const filesState = ref<'loading' | 'known' | 'unknown'>(props.readonly ? 'known' : 'loading')
-const mode = ref<UploadMode>(initialSnapshot?.mode ?? 'EXCEL')
+const mode = ref<UploadMode>(initialSubmission?.mode ?? 'EXCEL')
 const busy = ref<'templates' | 'upload' | 'submit' | null>(null)
-const localFiles = ref<LocalFile[]>(initialSnapshot ? initialSnapshot.files.map(cloneLocalFile) : [])
+const localFiles = ref<LocalFile[]>(submissionLocalFiles(initialSubmission))
 const submitted = ref(false)
 const loadFailed = ref(false)
 const precheckFailed = ref(false)
@@ -484,6 +474,19 @@ const precheckErrorDetail = ref<string | null>(null)
 const emptyPick = ref(false)
 const downloadingFileKey = ref<string | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
+
+/** 只读卡从提交值恢复：直接应用解析后的白名单快照（不读任务列表/新 API）。 */
+function applySubmission(source: ImportPrepareSubmission | null): void {
+  if (source === null || !props.readonly) {
+    return
+  }
+  submissionRestored.value = true
+  mode.value = source.mode
+  cachedDefCodes.value = [...source.defCodes]
+  files.value = submissionTaskFiles(source)
+  localFiles.value = submissionLocalFiles(source)
+  filesState.value = 'known'
+}
 
 let mounted = false
 let localSeq = 0
@@ -571,24 +574,82 @@ const serverOnlyFiles = computed<TaskFile[]>(() => files.value.filter((file) => 
   return !coveredDefCodes.value.has(trim(String(file.defCode ?? '')))
 }))
 
-const displayFiles = computed<DisplayFile[]>(() => {
-  const serverItems: DisplayFile[] = serverOnlyFiles.value.map((file, index) => {
-    const defCode = trim(String(file.defCode ?? ''))
-    const fileName = trim(String(file.fileName ?? ''))
+/**
+ * 服务端已有行的展示文件名：组内文件名一致且有界时取该名，否则取组身份（uploadFileId）；
+ * 缺失或越界返回 null（不伪造展示名）。
+ */
+function serverUnitFileName(rows: TaskFile[], fallbackId: string): string | null {
+  const names = uniq(rows
+    .map((row) => trim(String(row.fileName ?? '')))
+    .filter((name) => name !== ''))
+  const candidate = size(names) === 1 ? (head(names) ?? '') : fallbackId
+  if (isEmpty(candidate) || candidate.length > MAX_FILE_NAME_LENGTH) {
+    return null
+  }
+  return candidate
+}
+
+/**
+ * server-only UPLOAD 行的展示单元：ZIP 模式按来源 uploadFileId 聚合为权威组（同一上传的多个配置项行
+ * 只对应一个来源包），缺 id 的行单独成组；EXCEL 模式按行展示。
+ */
+const serverOnlyUnits = computed<ServerOnlyUnit[]>(() => {
+  const rows = serverOnlyFiles.value
+  if (mode.value !== 'ZIP') {
+    return rows.map((row, index) => {
+      const defCode = trim(String(row.defCode ?? ''))
+      const fileName = trim(String(row.fileName ?? ''))
+      return {
+        key: `server:${defCode}:${fileName}:${index}`,
+        name: fileName !== '' ? fileName : defCode,
+        downloadDefCode: defCode !== '' ? defCode : null
+      }
+    })
+  }
+  const groups = new Map<string, TaskFile[]>()
+  const identities: string[] = []
+  for (const row of rows) {
+    const uploadFileId = trim(String(row.uploadFileId ?? ''))
+    const identity = uploadFileId !== '' ? `id:${uploadFileId}` : `row:${identities.length}`
+    const existing = groups.get(identity)
+    if (existing === undefined) {
+      groups.set(identity, [row])
+      identities.push(identity)
+    } else {
+      existing.push(row)
+    }
+  }
+  return identities.map((identity, index) => {
+    const groupRows = groups.get(identity) ?? []
+    const uploadFileId = trim(String(head(groupRows)?.uploadFileId ?? ''))
+    const groupCodes = uniq(groupRows
+      .map((row) => trim(String(row.defCode ?? '')))
+      .filter((code) => code !== ''))
+    const fileName = serverUnitFileName(groupRows, uploadFileId)
+    const rowFileName = trim(String(head(groupRows)?.fileName ?? ''))
+    const downloadDefCode = head(groupCodes) ?? ''
     return {
-      key: `server:${defCode}:${fileName}:${index}`,
-      isLocal: false,
-      localId: null,
-      name: fileName !== '' ? fileName : defCode,
-      size: null,
-      status: 'UPLOADED',
-      displayStatus: 'UPLOADED',
-      errorKey: null,
-      errorDetail: null,
-      unmatchedFiles: [],
-      downloadDefCode: defCode !== '' ? defCode : null
+      key: `server:${uploadFileId !== '' ? uploadFileId : rowFileName}:${join(groupCodes, ',')}:${index}`,
+      name: fileName ?? (rowFileName !== '' ? rowFileName : downloadDefCode),
+      downloadDefCode: downloadDefCode !== '' ? downloadDefCode : null
     }
   })
+})
+
+const displayFiles = computed<DisplayFile[]>(() => {
+  const serverItems: DisplayFile[] = serverOnlyUnits.value.map((unit) => ({
+    key: unit.key,
+    isLocal: false,
+    localId: null,
+    name: unit.name,
+    size: null,
+    status: 'UPLOADED',
+    displayStatus: 'UPLOADED',
+    errorKey: null,
+    errorDetail: null,
+    unmatchedFiles: [],
+    downloadDefCode: unit.downloadDefCode
+  }))
   const localItems: DisplayFile[] = localFiles.value.map((item) => ({
     key: item.localId,
     isLocal: true,
@@ -679,7 +740,7 @@ const readonlyDefsLabel = computed(() => defCodes.value.length > 0
 const readOnlyReasonText = computed(() => props.readOnlyReason ?? '')
 const showNoDefs = computed(() => isTaskActive.value && filesState.value === 'known' && isEmpty(defCodes.value))
 
-const selectedCountText = computed(() => readonlyWithoutSnapshot
+const selectedCountText = computed(() => readonlyWithoutSnapshot.value
   ? '—'
   : t('ai.importPrepare.selectedCount', {
     selected: displayFiles.value.length,
@@ -707,7 +768,7 @@ const canSubmit = computed(() => !props.readonly && !submitted.value && isTaskAc
 
 const templateDisabled = computed(() => !isTaskActive.value || isEmpty(defCodes.value)
   || busy.value !== null || downloadingFileKey.value !== null
-  || (props.readonly && !restoredReadonly && localFiles.value.length === 0))
+  || (props.readonly && readonlyWithoutSnapshot.value && localFiles.value.length === 0))
 
 const activeErrorKey = computed<GlobalErrorKey | null>(() => {
   if (props.readonly || submitted.value || !isTaskActive.value) {
@@ -852,34 +913,6 @@ function downloadDisabled(file: DisplayFile): boolean {
     || file.downloadDefCode === null
 }
 
-function persistSnapshot(): void {
-  if (props.readonly) {
-    return
-  }
-  const key = snapshotKeyOf()
-  const snapshot: CardSnapshot = {
-    mode: mode.value,
-    defCodes: [...defCodes.value],
-    names: {...names.value},
-    files: localFiles.value.map(cloneLocalFile),
-    serverFiles: files.value
-      .filter((file) => file.fileType === 'UPLOAD')
-      .map((file) => ({
-        defCode: trim(String(file.defCode ?? '')),
-        fileName: trim(String(file.fileName ?? '')),
-        fileType: trim(String(file.fileType ?? ''))
-      }))
-  }
-  cardSnapshots.delete(key)
-  cardSnapshots.set(key, snapshot)
-  if (cardSnapshots.size > SNAPSHOT_LIMIT) {
-    const oldest = cardSnapshots.keys().next().value
-    if (oldest !== undefined) {
-      cardSnapshots.delete(oldest)
-    }
-  }
-}
-
 function markLocalItemUploaded(item: LocalFile, matched: TaskFile[], usedDefCodes: Set<string>): void {
   const matchedCodes = uniq(matched
     .map((file) => trim(String(file.defCode ?? '')))
@@ -892,14 +925,21 @@ function markLocalItemUploaded(item: LocalFile, matched: TaskFile[], usedDefCode
   item.errorDetail = null
   item.unmatchedFiles = []
   item.coveredDefCodes = matchedCodes
+  const matchedUploadIds = uniq(matched
+    .map((file) => trim(String(file.uploadFileId ?? '')))
+    .filter((uploadFileId) => uploadFileId !== ''))
+  if (matchedUploadIds.length === 1) {
+    item.uploadFileId = head(matchedUploadIds) ?? item.uploadFileId
+  }
   for (const code of matchedCodes) {
     usedDefCodes.add(code)
   }
 }
 
 /**
- * 对账以服务端为准：服务端已出现同名文件时，把本地 UNKNOWN/FAILED 收口为已上传，
- * 避免同一逻辑文件重复计卡；服务端未确认的真正未知/失败项保持待上传与错误。
+ * 对账以服务端为准：本地 UNKNOWN/FAILED 行按「来源上传文件 id + 覆盖配置项」权威组收口为已上传
+ * （同一上传的 UPLOAD 行共享 uploadFileId，其 defCode 集合即覆盖集合，ZIP 尤其不能靠猜剩余项）；
+ * 缺少来源 id 时只按同名行匹配，服务端未确认的真正未知/失败项保持待上传与错误。
  */
 function reconcileLocalItems(serverFiles: TaskFile[]): void {
   const uploadFiles = serverFiles.filter((file) => (
@@ -921,22 +961,17 @@ function reconcileLocalItems(serverFiles: TaskFile[]): void {
     || (item.status === 'FAILED' && item.errorKey === 'uploadFailed')
   ))
   for (const item of unresolved) {
-    const matched = uploadFiles.filter((file) => (
-      !usedDefCodes.has(trim(String(file.defCode ?? '')))
-      && trim(String(file.fileName ?? '')) === item.name
-    ))
+    const byAuthority = item.uploadFileId === null
+      ? []
+      : uploadFiles.filter((file) => trim(String(file.uploadFileId ?? '')) === item.uploadFileId)
+    const matched = !isEmpty(byAuthority)
+      ? byAuthority
+      : uploadFiles.filter((file) => (
+        !usedDefCodes.has(trim(String(file.defCode ?? '')))
+        && trim(String(file.fileName ?? '')) === item.name
+      ))
     if (!isEmpty(matched)) {
       markLocalItemUploaded(item, matched, usedDefCodes)
-    }
-  }
-  for (const item of localFiles.value) {
-    if (item.status !== 'UNKNOWN' || item.errorKey !== 'uploadUnknown'
-        || uploadExtensionOf(item.name) !== '.zip') {
-      continue
-    }
-    const remaining = uploadFiles.filter((file) => !usedDefCodes.has(trim(String(file.defCode ?? ''))))
-    if (!isEmpty(remaining)) {
-      markLocalItemUploaded(item, remaining, usedDefCodes)
     }
   }
 }
@@ -984,7 +1019,6 @@ async function loadState(): Promise<void> {
     }
     task.value = loadedTask ?? null
     applyFiles(loadedFiles)
-    persistSnapshot()
     void loadDefinitionNames(owner, taskId)
   } catch (error) {
     if (!isCurrent(owner)) {
@@ -1010,7 +1044,6 @@ async function loadDefinitionNames(owner: OperationOwner, taskId: string): Promi
       }
     }
     names.value = next
-    persistSnapshot()
   } catch (error) {
     // 名称只是展示增强：读不到仍可只用编码展示，不阻断准备流程。
     logCaughtError(error, 'ImportPrepareCard:definitions')
@@ -1025,7 +1058,6 @@ async function reconcileFiles(owner: OperationOwner): Promise<void> {
       return
     }
     applyFiles(loadedFiles)
-    persistSnapshot()
   } catch (error) {
     if (!isCurrent(owner)) {
       return
@@ -1070,6 +1102,7 @@ async function onFilesPicked(event: Event): Promise<void> {
     localFiles.value.push({
       localId: `local-${++localSeq}`,
       file,
+      uploadFileId: null,
       name: file.name,
       size: file.size,
       status: 'SELECTED',
@@ -1086,7 +1119,6 @@ async function onFilesPicked(event: Event): Promise<void> {
       showClose: false
     })
   }
-  persistSnapshot()
 }
 
 function removeFile(file: DisplayFile): void {
@@ -1097,7 +1129,6 @@ function removeFile(file: DisplayFile): void {
   precheckFailed.value = false
   precheckErrorDetail.value = null
   emptyPick.value = false
-  persistSnapshot()
 }
 
 function setMode(next: UploadMode): void {
@@ -1109,13 +1140,12 @@ function setMode(next: UploadMode): void {
   precheckFailed.value = false
   precheckErrorDetail.value = null
   emptyPick.value = false
-  persistSnapshot()
 }
 
 async function downloadTemplate(): Promise<void> {
   if (isEmpty(defCodes.value) || !isTaskActive.value || busy.value !== null
       || downloadingFileKey.value !== null
-      || (props.readonly && !restoredReadonly && localFiles.value.length === 0)) {
+      || (props.readonly && readonlyWithoutSnapshot.value && localFiles.value.length === 0)) {
     return
   }
   const codes = [...defCodes.value]
@@ -1186,12 +1216,27 @@ async function uploadPendingTargets(owner: OperationOwner, codes: string[]): Pro
     item.errorKey = null
     item.errorDetail = null
     item.unmatchedFiles = []
-    persistSnapshot()
+    const file = item.file
+    if (file === null) {
+      item.status = 'FAILED'
+      item.errorKey = 'uploadFailed'
+      continue
+    }
     try {
       // POST /files 不在 AI 身份自动补头路径；显式传测试身份 opt-in，与两段配置上传共享同一 config。
-      const result = await tasksApi.uploadFile(owner.taskId, item.file, codes, withTestIdentity())
+      const result = await tasksApi.uploadFile(owner.taskId, file, codes, withTestIdentity(), {
+        onFileId: (fileId) => {
+          if (isCurrent(owner)) {
+            item.uploadFileId = fileId
+          }
+        }
+      })
       if (!isCurrent(owner)) {
         return hadUploadFailure
+      }
+      const resultFileId = trim(String(result?.fileId ?? ''))
+      if (resultFileId !== '') {
+        item.uploadFileId = resultFileId
       }
       const matchedDefCodes = uniq((result?.matchedFiles ?? [])
         .map((matched) => trim(String(matched?.defCode ?? '')))
@@ -1223,9 +1268,118 @@ async function uploadPendingTargets(owner: OperationOwner, codes: string[]): Pro
       item.errorDetail = backendErrorDetailOf(error)
       item.unmatchedFiles = []
     }
-    persistSnapshot()
   }
   return hadUploadFailure
+}
+
+function submissionFileTypeOf(name: string): string {
+  return uploadExtensionOf(name) === '.zip' ? 'zip' : 'xlsx'
+}
+
+function serverOnlySubmissionFile(row: TaskFile): ImportPrepareSubmissionFile | null {
+  const defCode = trim(String(row.defCode ?? ''))
+  const fileName = trim(String(row.fileName ?? ''))
+  const uploadFileId = trim(String(row.uploadFileId ?? ''))
+  if (defCode === '' || fileName === '' || uploadFileId === '') {
+    return null
+  }
+  return {
+    uploadFileId,
+    fileName,
+    type: submissionFileTypeOf(fileName),
+    coveredDefCodes: [defCode]
+  }
+}
+
+/**
+ * ZIP 模式的 server-only 权威候选：同一 uploadFileId 的多条 UPLOAD 行聚合为一个来源包，
+ * coveredDefCodes 取组内有序去重并集；缺来源身份、混合上传组或未覆盖全部配置项返回 null（不猜测）。
+ */
+function serverOnlyZipSubmissionFile(): ImportPrepareSubmissionFile | null {
+  const rows = serverOnlyFiles.value
+  if (isEmpty(rows)) {
+    return null
+  }
+  const uploadIds: string[] = []
+  for (const row of rows) {
+    const uploadFileId = trim(String(row.uploadFileId ?? ''))
+    if (uploadFileId === '') {
+      return null
+    }
+    uploadIds.push(uploadFileId)
+  }
+  const distinctUploadIds = uniq(uploadIds)
+  const uploadFileId = head(distinctUploadIds) ?? ''
+  if (size(distinctUploadIds) !== 1 || uploadFileId === '') {
+    return null
+  }
+  const covered = uniq(rows
+    .map((row) => trim(String(row.defCode ?? '')))
+    .filter((code) => code !== ''))
+  if (isEmpty(covered) || size(covered) !== size(defCodes.value)
+      || covered.some((code) => !includes(defCodes.value, code))) {
+    return null
+  }
+  const fileName = serverUnitFileName(rows, uploadFileId)
+  if (fileName === null) {
+    return null
+  }
+  return {
+    uploadFileId,
+    fileName,
+    type: 'zip',
+    coveredDefCodes: covered
+  }
+}
+
+/**
+ * 点击提交时的白名单候选：本地已上传文件 + 服务端已有 UPLOAD 行（权威元数据）。
+ * 提交前不写任何存储，仅提交时随同一 /api/ai/confirm 发出；缺来源身份时返回 null（不提交假候选）。
+ */
+function buildSubmissionCandidate(): ImportPrepareSubmission | null {
+  const submissionFiles: ImportPrepareSubmissionFile[] = []
+  for (const item of localFiles.value) {
+    if (item.status !== 'UPLOADED' || item.errorKey === 'invalidRequirements' || !isEmpty(item.unmatchedFiles)) {
+      continue
+    }
+    if (item.uploadFileId === null) {
+      return null
+    }
+    submissionFiles.push({
+      uploadFileId: item.uploadFileId,
+      fileName: item.name,
+      ...(item.size !== null ? {size: item.size} : {}),
+      type: submissionFileTypeOf(item.name),
+      coveredDefCodes: [...item.coveredDefCodes]
+    })
+  }
+  if (mode.value === 'ZIP' && !isEmpty(serverOnlyFiles.value)) {
+    const zipEntry = serverOnlyZipSubmissionFile()
+    if (zipEntry === null) {
+      return null
+    }
+    submissionFiles.push(zipEntry)
+  } else {
+    for (const row of serverOnlyFiles.value) {
+      const entry = serverOnlySubmissionFile(row)
+      if (entry === null) {
+        return null
+      }
+      submissionFiles.push(entry)
+    }
+  }
+  const serverFiles = files.value
+    .filter((file) => file.fileType === 'UPLOAD' && trim(String(file.defCode ?? '')) !== '')
+    .map((file) => ({
+      defCode: trim(String(file.defCode ?? '')),
+      fileName: trim(String(file.fileName ?? '')),
+      fileType: 'UPLOAD',
+      storageKey: trim(String(file.storageKey ?? ''))
+    }))
+  if (isEmpty(submissionFiles) || isEmpty(serverFiles) || serverFiles.some((file) => file.storageKey === '')) {
+    return null
+  }
+  return {mode: mode.value, defCodes: [...defCodes.value], files: submissionFiles, serverFiles}
 }
 
 async function submit(): Promise<void> {
@@ -1258,16 +1412,21 @@ async function submit(): Promise<void> {
         || isEmpty(defCodes.value) || props.readonly || props.businessWriteBlocked) {
       return
     }
+    const submission = buildSubmissionCandidate()
+    if (submission === null) {
+      precheckFailed.value = true
+      precheckErrorDetail.value = null
+      return
+    }
     busy.value = 'submit'
     try {
-      await props.submitHandler()
+      await props.submitHandler(submission)
       if (!isCurrent(owner)) {
         return
       }
       submitted.value = true
       precheckFailed.value = false
       precheckErrorDetail.value = null
-      persistSnapshot()
     } catch (error) {
       if (!isCurrent(owner)) {
         return
@@ -1290,7 +1449,6 @@ function cancel(): void {
   invalidateOperations()
   busy.value = null
   downloadingFileKey.value = null
-  cardSnapshots.delete(snapshotKeyOf())
   emit('cancel')
 }
 
@@ -1301,6 +1459,11 @@ watch(() => props.readonly, (value) => {
   invalidateOperations()
   busy.value = null
   downloadingFileKey.value = null
+  applySubmission(props.submission ?? null)
+})
+
+watch(() => props.submission, (value) => {
+  applySubmission(value ?? null)
 })
 
 watch(() => props.taskId, () => {
@@ -1318,7 +1481,9 @@ watch(() => props.taskId, () => {
   precheckErrorDetail.value = null
   emptyPick.value = false
   filesState.value = 'loading'
-  persistSnapshot()
+  if (props.readonly) {
+    applySubmission(props.submission ?? null)
+  }
   void loadState()
 })
 
@@ -1337,7 +1502,9 @@ watch(() => props.toolCallId, () => {
   precheckErrorDetail.value = null
   emptyPick.value = false
   filesState.value = 'loading'
-  persistSnapshot()
+  if (props.readonly) {
+    applySubmission(props.submission ?? null)
+  }
   void loadState()
 })
 
@@ -1375,15 +1542,10 @@ watch(() => workspace.taskId, (current, previous) => {
   precheckErrorDetail.value = null
   emptyPick.value = false
   filesState.value = 'unknown'
-  persistSnapshot()
 })
 
 onMounted(() => {
   mounted = true
-  if (!props.readonly) {
-    cardSnapshots.delete(snapshotKeyOf())
-    persistSnapshot()
-  }
   void loadState()
 })
 

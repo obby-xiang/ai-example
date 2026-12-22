@@ -318,9 +318,23 @@ beforeEach(() => {
     }
     const existing = flow.uploaded.find((item) => item.defCode === base && item.fileType === 'UPLOAD')
     if (existing === undefined) {
-      flow.uploaded.push({id: flow.uploaded.length + 1, taskId: 7, defCode: base, fileType: 'UPLOAD', fileName: file.name})
+      flow.uploaded.push({
+        id: flow.uploaded.length + 1,
+        taskId: 7,
+        defCode: base,
+        fileType: 'UPLOAD',
+        fileName: file.name,
+        storageKey: `storage-${base}`,
+        uploadFileId: `upload-${base}`
+      })
     }
-    return {defCode: base, fileName: file.name, matchedFiles: [{defCode: base, fileName: file.name}], count: 1}
+    return {
+      defCode: base,
+      fileName: file.name,
+      fileId: `upload-${base}`,
+      matchedFiles: [{defCode: base, fileName: file.name}],
+      count: 1
+    }
   })
   installIdentityFixture()
 })
@@ -522,6 +536,17 @@ async function runFullImportFlow(knownDefaults: boolean): Promise<{
   expect(tasks.getFiles.mock.calls.length).toBeGreaterThanOrEqual(2)
   expect(api.confirm.mock.calls[1]?.[0]).toMatchObject({toolCallId: 'precheck-1', approved: true})
   expect(api.confirm.mock.calls[1]?.[0]?.input).toBeUndefined()
+  const importSubmission = api.confirm.mock.calls[1]?.[0]?.importSubmission as {
+    mode: string
+    defCodes: string[]
+    files: Array<{uploadFileId?: string}>
+    serverFiles: Array<{fileType: string; storageKey?: string}>
+  } | undefined
+  expect(importSubmission).toMatchObject({mode: 'EXCEL', defCodes: defaults})
+  expect(importSubmission?.files).toHaveLength(defaults.length)
+  expect(importSubmission?.serverFiles).toHaveLength(defaults.length)
+  expect(importSubmission?.files.every((file) => typeof file.uploadFileId === 'string' && file.uploadFileId !== '')).toBe(true)
+  expect(importSubmission?.serverFiles.every((file) => file.fileType === 'UPLOAD' && String(file.storageKey).startsWith('storage-'))).toBe(true)
 
   // ⑥ 后端受理快照 PENDING + createdJobId（88）→ START_JOB_SYNC → import.syncJob
   store.handleFrame({
@@ -900,5 +925,42 @@ describe('start_precheck 确认失败真实宿主链路（AiPanel → decide →
     expect(wrapper.get('[data-testid="import-prepare-cancel"]').attributes('disabled')).toBeUndefined()
     expect(findToolPartOf(store, toolCallId)).toMatchObject({status: 'pending', requiresAction: true})
     expect(store.gateSubmissionOf(toolCallId)).toBeNull()
+  })
+})
+
+describe('start_precheck 候选缺失/非法：不静默省略 importSubmission', () => {
+  it('缺/坏候选直接本地失败：不发送 /api/ai/confirm，卡片保持待决可重试', async () => {
+    const store = useAiStore()
+    store.sessionId = 'sess-import-invalid-candidate'
+    store.activeRunId = 'run-import'
+    store.messages = [{
+      id: 'm-invalid-candidate',
+      role: 'assistant',
+      content: '',
+      parts: [{
+        kind: 'tool',
+        seg: 0,
+        toolCallId: 'precheck-invalid',
+        name: 'start_precheck',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: JSON.stringify({taskId: '7'}),
+        requiresAction: true
+      }],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: false
+    }]
+
+    await store.confirm(true, undefined, 'precheck-invalid',
+      {mode: 'EXCEL', defCodes: [], files: [], serverFiles: []})
+
+    expect(api.confirm).not.toHaveBeenCalled()
+    const part = findToolPartOf(store, 'precheck-invalid')
+    expect(part).toMatchObject({status: 'pending', requiresAction: true})
+    expect(part?.submittedValues).toBeUndefined()
+    expect(store.gateSubmissionOf('precheck-invalid')).toBeNull()
   })
 })

@@ -376,6 +376,7 @@ public final class TranscriptEntries {
             state.put("submittedValues", pending.getResultText());
         }
         putConfirmedExportValues(state, pending, kind, status);
+        putConfirmedImportValues(state, pending, kind, status);
         String jobStatus = pending.effectiveJobStatus();
         Map<String, Object> target = ToolResultEnvelope.targetOf(pending.getArguments(), pending.getCreatedTaskId(),
                 pending.getCreatedJobId(), ToolResultEnvelope.acceptedJobStatus(pending.getName(),
@@ -454,6 +455,137 @@ public final class TranscriptEntries {
         if (projected != null) {
             state.put("submittedValues", projected);
         }
+    }
+
+    /**
+     * 宿主已受理的 {@code start_precheck} 导入提交值：仅 {@code KIND_CONFIRM + start_precheck} 且
+     * {@code APPROVED} 或 {@code EXECUTED/OK} 时，把 {@code pending.preflight.submission} 按白名单
+     * 投影为 {@code submittedValues} 字符串；未决、拒绝、取消、失败、UNKNOWN 与无快照一律不投影。
+     */
+    private static void putConfirmedImportValues(Map<String, Object> state, PendingToolCall pending,
+                                                 String kind, String status) {
+        if (!PendingToolCall.KIND_CONFIRM.equals(kind) || !AiToolNames.START_PRECHECK.equals(pending.getName())) {
+            return;
+        }
+        boolean accepted = (PendingToolCall.APPROVED.equals(status)
+                && PendingToolCall.APPROVED.equals(pending.getStatus()))
+                || (PendingToolCall.EXECUTED.equals(status)
+                && ToolOutcome.fromWire(pending.getOutcome()) == ToolOutcome.OK);
+        if (!accepted) {
+            return;
+        }
+        String projected = confirmedImportSubmission(pending.getPreflight());
+        if (projected != null) {
+            state.put("submittedValues", projected);
+        }
+    }
+
+    private static String confirmedImportSubmission(Map<String, Object> preflight) {
+        if (MapUtils.isEmpty(preflight)) {
+            return null;
+        }
+        Map<String, Object> submission = asMap(preflight.get("submission"));
+        if (submission == MISSING_MAP) {
+            return null;
+        }
+        String mode = textOf(submission.get("mode"));
+        List<String> defCodes = codeListOf(submission.get("defCodes"));
+        List<Map<String, Object>> files = whitelistedSubmissionFiles(submission.get("files"));
+        List<Map<String, Object>> serverFiles = whitelistedServerFiles(submission.get("serverFiles"));
+        if (mode == null || CollectionUtils.isEmpty(defCodes) || CollectionUtils.isEmpty(files)
+                || CollectionUtils.isEmpty(serverFiles)) {
+            return null;
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("mode", mode);
+        out.put("defCodes", defCodes);
+        out.put("files", files);
+        out.put("serverFiles", serverFiles);
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(out);
+        } catch (JsonProcessingException ex) {
+            log.warn("confirmed import submission could not be serialized; skipping projection", ex);
+            return null;
+        }
+    }
+
+    private static List<Map<String, Object>> whitelistedSubmissionFiles(Object raw) {
+        if (!(raw instanceof List<?> items) || CollectionUtils.isEmpty(items)) {
+            return List.of();
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object item : items) {
+            Map<String, Object> file = asMap(item);
+            if (file == MISSING_MAP) {
+                return List.of();
+            }
+            String uploadFileId = textOf(file.get("uploadFileId"));
+            String fileName = textOf(file.get("fileName"));
+            String type = textOf(file.get("type"));
+            List<String> covered = codeListOf(file.get("coveredDefCodes"));
+            Object size = file.get("size");
+            boolean hasSize = size != null;
+            if (uploadFileId == null || fileName == null || type == null || CollectionUtils.isEmpty(covered)
+                    || (hasSize && !(size instanceof Number))) {
+                return List.of();
+            }
+            Map<String, Object> projected = new LinkedHashMap<>();
+            projected.put("uploadFileId", uploadFileId);
+            projected.put("fileName", fileName);
+            if (hasSize) {
+                projected.put("size", size);
+            }
+            projected.put("type", type);
+            projected.put("coveredDefCodes", covered);
+            out.add(projected);
+        }
+        return out;
+    }
+
+    private static List<Map<String, Object>> whitelistedServerFiles(Object raw) {
+        if (!(raw instanceof List<?> items) || CollectionUtils.isEmpty(items)) {
+            return List.of();
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object item : items) {
+            Map<String, Object> serverFile = asMap(item);
+            if (serverFile == MISSING_MAP) {
+                return List.of();
+            }
+            String defCode = textOf(serverFile.get("defCode"));
+            String fileName = textOf(serverFile.get("fileName"));
+            String fileType = textOf(serverFile.get("fileType"));
+            String storageKey = textOf(serverFile.get("storageKey"));
+            if (defCode == null || fileName == null || fileType == null || storageKey == null) {
+                return List.of();
+            }
+            Map<String, Object> projected = new LinkedHashMap<>();
+            projected.put("defCode", defCode);
+            projected.put("fileName", fileName);
+            projected.put("fileType", fileType);
+            projected.put("storageKey", storageKey);
+            out.add(projected);
+        }
+        return out;
+    }
+
+    private static String textOf(Object value) {
+        return value instanceof String text ? StringUtils.trimToNull(text) : null;
+    }
+
+    private static List<String> codeListOf(Object raw) {
+        if (!(raw instanceof List<?> items) || CollectionUtils.isEmpty(items)) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (Object item : items) {
+            String code = textOf(item);
+            if (code == null) {
+                return List.of();
+            }
+            out.add(code);
+        }
+        return out;
     }
 
     private static String confirmedExportValues(String argumentsJson) {

@@ -51,13 +51,20 @@ export function getFiles(id: number | string, config: AxiosRequestConfig = {}): 
 /** 配置上传的类型标识（PLAN §4.2）。 */
 export type TaskFileUploadKind = 'EXCEL' | 'ZIP'
 
-/** 配置文件上传结果（保留既有 `uploadFile` 返回外观）。 */
+/** 配置文件上传结果（保留既有 `uploadFile` 返回外观；`fileId` 为来源上传文件标识）。 */
 export interface TaskFileUploadResult {
   defCode?: string
   fileName?: string
+  /** 来源上传文件 id（第一段 POST /api/files 返回，与 TaskFile.uploadFileId 同源）。 */
+  fileId?: string
   matchedFiles: Array<{ defCode: string; fileName: string }>
   unmatchedFiles?: string[]
   count: number
+}
+
+/** 两段上传的进度钩子：第一段取到 `fileId` 后、第二段发出前回调（用于 UNKNOWN 对账身份）。 */
+export interface TaskFileUploadHooks {
+  onFileId?: (fileId: string) => void
 }
 
 /**
@@ -101,14 +108,18 @@ export async function uploadFile(
   id: number | string,
   file: File,
   defCodes: readonly string[],
-  config: AxiosRequestConfig = {}
+  config: AxiosRequestConfig = {},
+  hooks?: TaskFileUploadHooks
 ): Promise<TaskFileUploadResult> {
   const fileId = await uploadToFileStorage(file, config)
-  return await post<TaskFileUploadResult>(
+  hooks?.onFileId?.(fileId)
+  const result = await post<TaskFileUploadResult>(
     `/tasks/${id}/files/upload`,
     { kind: uploadFileKindOf(file.name), fileIds: [fileId], defCodes: [...defCodes] },
     config
   )
+  const resolved = typeof result?.fileId === 'string' && result.fileId !== '' ? result.fileId : fileId
+  return {...result, fileId: resolved}
 }
 
 /** 下载单个配置的文件（xlsx 字节流；EXPORT 优先，回退 UPLOAD）。 */

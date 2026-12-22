@@ -134,6 +134,7 @@ import {
     type FrontendToolResultAck,
     type GateStaleCode,
     type GateSubmission,
+    type ImportPrepareSubmission,
     type MessagePart,
     type MessageTruncationFields,
     type PendingToolCall,
@@ -144,6 +145,7 @@ import {
 } from '@/types/ai'
 import type {FormSpec, FormValueIssue} from '@/types/form-schema'
 import type {ExportFilterItemInput, ExportJobInput} from '@/types/export-filter'
+import {parseImportPrepareSubmission} from '@/utils/import-prepare-submission'
 import {
     FORM_DRAFT_PREFIX,
     clearFormDraft,
@@ -6271,10 +6273,11 @@ export const useAiStore = defineStore('ai', {
                                 part.decidedAt = decidedAt
                             }
                             // 解析、形状校验与兜底只归口 parts.ts 的统一 helper；历史与帧同一口径：
-                            // FRONTEND 只认成功终态；start_export 的宿主筛选卡还允许 APPROVED（running）。
+                            // FRONTEND 只认成功终态；start_export 的宿主筛选卡与 start_precheck 的
+                            // 导入准备卡还允许 APPROVED（running）。
                             const acceptsSubmittedValues = kind === 'FRONTEND'
                                 ? mappedStatus === 'succeeded'
-                                : kind === 'CONFIRM' && name === 'start_export'
+                                : kind === 'CONFIRM' && (name === 'start_export' || name === 'start_precheck')
                                     && (mappedStatus === 'succeeded' || mappedStatus === 'running')
                             if (acceptsSubmittedValues && typeof state.submittedValues === 'string') {
                                 part.submittedValues =
@@ -10258,7 +10261,8 @@ export const useAiStore = defineStore('ai', {
          * 宿主消息与工具段，不得回落到全局单槽 `pendingToolCall`。省略 id 时保留旧单槽兜底
          * （既有调用方的兼容路径）。
          */
-        async confirm(approved: boolean, reason?: string, toolCallId?: string, input?: ExportJobInput,
+        async confirm(approved: boolean, reason?: string, toolCallId?: string,
+                      input?: ExportJobInput | ImportPrepareSubmission,
                       options?: ConfirmCallOptions): Promise<void> {
             if (this.isBusinessWriteBlocked) {
                 return
@@ -10346,9 +10350,23 @@ export const useAiStore = defineStore('ai', {
             const targetPart = host ? findToolPart(host, toolCallId) : null
             const recovery = recoveryEntriesByRun.get(runId)
             const ownerEvidence = workspaceOwnerEvidence(recovery?.context, recovery?.byToolCallId.get(toolCallId), targetPart)
+            const exportInput = name === 'start_export' && input ? input as ExportJobInput : null
+            const importSubmission = name === 'start_precheck' && approved ? parseImportPrepareSubmission(input) : null
             try {
+                if (name === 'start_precheck' && approved && importSubmission === null) {
+                    // 缺/坏提交候选不得静默省略后请求批准：按本地失败回退（与后端 400 同一失败面，可重试）。
+                    const message = translate('ai.notice.decisionFailed')
+                    throw new ApiError(message, 400, ErrorCode.BAD_REQUEST, {message})
+                }
                 await aiApi.confirm(
-                    {runId, toolCallId, approved, reason: reason ?? null, ...(input ? {input} : {})},
+                    {
+                        runId,
+                        toolCallId,
+                        approved,
+                        reason: reason ?? null,
+                        ...(exportInput ? {input: exportInput} : {}),
+                        ...(importSubmission ? {importSubmission} : {})
+                    },
                     // R7：身份头显式随请求发出（拦截器在微任务里跑，点击后立刻切身份时它读到的是新身份）。
                     {headers: identityHeaders(identityAtDecision), workspaceOwnerEvidence: ownerEvidence}
                 )
@@ -10356,13 +10374,17 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 // 请求被后端受理后才落提交值：回包缺失/409/确定未受理都不得留下"已提交"事实。
-                if (approved && input) {
+                if (approved && exportInput) {
                     this.writeSubmittedValues(toolCallId, {
-                        taskId: input.taskId,
-                        items: input.items,
-                        revision: input.revision,
-                        fingerprint: input.fingerprint
+                        taskId: exportInput.taskId,
+                        items: exportInput.items,
+                        revision: exportInput.revision,
+                        fingerprint: exportInput.fingerprint
                     })
+                }
+                if (approved && importSubmission) {
+                    this.writeSubmittedValues(toolCallId,
+                        importSubmission as unknown as Record<string, unknown>)
                 }
                 // 决策送达 ⇒ 带 lastSeq 重连收流（挂起期连接已被服务端收掉）。
                 // 顺序先于 clearSuspendedIfNoOtherConfirms：后者在多卡批次里可能把 suspended 置 false，

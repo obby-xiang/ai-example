@@ -3,6 +3,7 @@ package com.example.configmgr.ai.gate;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.form.ImportPrepareForm;
+import com.example.configmgr.ai.form.ImportPrepareSubmission;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -141,8 +142,16 @@ class ImportPrecheckRedisPersistenceIntegrationTest {
         assertThat(before).isNotNull();
         String preparedHash = String.valueOf(before.getPreflight().get("reportHash"));
         upload(task.getId(), code, "A-v1");
+        List<TaskFile> uploadRows = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD");
+        TaskFile uploaded = uploadRows.getFirst();
+        ImportPrepareSubmission candidate = new ImportPrepareSubmission("EXCEL", List.of(code),
+                List.of(new ImportPrepareSubmission.File(uploaded.getOriginalPath(), uploaded.getFileName(), null,
+                        "xlsx", List.of(code))),
+                List.of(new ImportPrepareSubmission.ServerFile(code, uploaded.getFileName(), "UPLOAD",
+                        uploaded.getStoragePath())));
 
-        ConfirmGate.Submission submission = gate.gate().submitDecision(this.runId, toolCallId, true, null);
+        ConfirmGate.Submission submission = gate.gate().submitDecision(this.runId, toolCallId, true, null, null,
+                candidate);
 
         assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
         Task reloaded = this.taskService.findById(task.getId());
@@ -153,11 +162,13 @@ class ImportPrecheckRedisPersistenceIntegrationTest {
         PendingToolCall persisted = this.store.pending(this.runId, toolCallId);
         assertThat(persisted.getStatus()).isEqualTo(PendingToolCall.APPROVED);
         assertThat(persisted.getPreflight()).containsEntry("reportHash", launchHash);
+        assertThat(persisted.getPreflight()).containsKey("submission");
         Object raw = this.redis.opsForHash().get(this.store.pendingKey(this.runId), toolCallId);
         assertThat(raw).isNotNull();
         JsonNode rawJson = AiJsonUtils.OBJECT_MAPPER.readTree(String.valueOf(raw));
         assertThat(rawJson.path("status").asText()).isEqualTo(PendingToolCall.APPROVED);
         assertThat(rawJson.path("preflight").path("reportHash").asText()).isEqualTo(launchHash);
+        assertThat(rawJson.path("preflight").path("submission").path("mode").asText()).isEqualTo("EXCEL");
     }
 
     private GateBundle gateBundle() {

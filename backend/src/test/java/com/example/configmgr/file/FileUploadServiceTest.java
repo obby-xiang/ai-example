@@ -150,9 +150,10 @@ class FileUploadServiceTest {
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             var result = this.service.uploadToTask(task(), "EXCEL", List.of(fileId), List.of("A"));
-            assertThat(result).containsOnlyKeys("defCode", "fileName", "matchedFiles", "unmatchedFiles", "count")
+            assertThat(result).containsOnlyKeys("defCode", "fileName", "fileId", "matchedFiles", "unmatchedFiles", "count")
                     .containsEntry("defCode", "A")
                     .containsEntry("fileName", "A.xlsx")
+                    .containsEntry("fileId", fileId)
                     .containsEntry("matchedFiles", List.of(Map.of("defCode", "A", "fileName", "A.xlsx")))
                     .containsEntry("unmatchedFiles", List.of())
                     .containsEntry("count", 1);
@@ -174,7 +175,8 @@ class FileUploadServiceTest {
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             var result = this.service.uploadToTask(task(), "ZIP", List.of(zipFileId), List.of("A", "B"));
-            assertThat(result).containsOnlyKeys("matchedFiles", "unmatchedFiles", "count")
+            assertThat(result).containsOnlyKeys("fileId", "matchedFiles", "unmatchedFiles", "count")
+                    .containsEntry("fileId", zipFileId)
                     .containsEntry("matchedFiles", List.of(
                             Map.of("defCode", "A", "fileName", "A.xlsx"),
                             Map.of("defCode", "B", "fileName", "B.xlsx")))

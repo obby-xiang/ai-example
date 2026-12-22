@@ -335,15 +335,28 @@ public class FileUploadService {
             result.put("defCode", plan.files().getFirst().defCode());
             result.put("fileName", plan.files().getFirst().fileName());
         }
+        putUploadFileId(result, plan.files().stream().map(PlannedFile::originalPath).toList());
         result.put("matchedFiles", matched);
         result.put("unmatchedFiles", plan.unmatched());
         result.put("count", matched.size());
         return result;
     }
 
+    /**
+     * 上传结果携带来源上传文件标识（第一段 {@code fileId}，与 TaskFile.uploadFileId 同源）：
+     * 单次上传只有一个来源文件时输出，供同页 UNKNOWN 对账与提交值身份使用。
+     */
+    private static void putUploadFileId(Map<String, Object> result, List<String> uploadFileIds) {
+        List<String> distinct = uploadFileIds.stream().filter(StringUtils::isNotBlank).distinct().toList();
+        if (CollectionUtils.size(distinct) == 1) {
+            result.put("fileId", distinct.getFirst());
+        }
+    }
+
     private Optional<Map<String, Object>> replayIfSettled(long taskId, String kind, List<String> ids,
                                                           List<String> codes) {
         List<Map<String, String>> matched = new ArrayList<>();
+        List<String> uploadFileIds = new ArrayList<>();
         TaskFile firstRow = null;
         for (String fileId : ids) {
             List<TaskFile> rows = replayRows(taskId, kind, fileId);
@@ -362,6 +375,7 @@ public class FileUploadService {
                 if (firstRow == null) {
                     firstRow = row;
                 }
+                uploadFileIds.add(row.getOriginalPath());
                 matched.add(Map.of("defCode", row.getDefCode(),
                         "fileName", StringUtils.defaultString(row.getFileName())));
             }
@@ -372,6 +386,7 @@ public class FileUploadService {
             result.put("defCode", first.get("defCode"));
             result.put("fileName", first.get("fileName"));
         }
+        putUploadFileId(result, uploadFileIds);
         result.put("matchedFiles", matched);
         result.put("unmatchedFiles", KIND_ZIP.equals(kind) ? replayUnmatchedFiles(firstRow) : List.of());
         result.put("count", matched.size());

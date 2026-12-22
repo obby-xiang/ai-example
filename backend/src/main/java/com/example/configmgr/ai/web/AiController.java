@@ -1168,11 +1168,15 @@ public class AiController {
     private ConfirmGate.Submission submitConfirmation(ConfirmRequest request, boolean approved, String reason) {
         AiTrace.bind(request.runId(), null);
         try {
-            if (request.input() == null) {
-                return this.confirmGate.submitDecision(request.runId(), request.toolCallId(), approved, reason);
+            if (request.importSubmission() == null) {
+                if (request.input() == null) {
+                    return this.confirmGate.submitDecision(request.runId(), request.toolCallId(), approved, reason);
+                }
+                return this.confirmGate.submitDecision(request.runId(), request.toolCallId(), approved, reason,
+                        request.input());
             }
             return this.confirmGate.submitDecision(request.runId(), request.toolCallId(), approved, reason,
-                    request.input());
+                    request.input(), request.importSubmission());
         } finally {
             AiTrace.clear();
         }

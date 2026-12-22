@@ -413,3 +413,145 @@ describe('submittedValues 契约：历史回读只收 JSON 对象', () => {
     expect(readOnlyStateOf(withoutValues)).toBe('expired')
   })
 })
+
+/** start_precheck 的导入提交值：仅 APPROVED / EXECUTED+ok 且严格白名单形状才回填。 */
+function importSubmissionValue(): Record<string, unknown> {
+  return {
+    mode: 'EXCEL',
+    defCodes: ['COUNTRY'],
+    files: [{
+      uploadFileId: 'upload-1',
+      fileName: 'COUNTRY.xlsx',
+      size: 12,
+      type: 'xlsx',
+      coveredDefCodes: ['COUNTRY']
+    }],
+    serverFiles: [{
+      defCode: 'COUNTRY',
+      fileName: 'COUNTRY.xlsx',
+      fileType: 'UPLOAD',
+      storageKey: 'storage-country'
+    }]
+  }
+}
+
+describe('submittedValues 契约：start_precheck 导入提交值', () => {
+  it('APPROVED/running 时回填导入提交值', () => {
+    const store = useAiStore()
+    const raw = JSON.stringify(importSubmissionValue())
+    const part = toolPart(
+      store.buildHistoryMessages(formHistory({
+        toolCallId: 'c-import-approved',
+        kind: 'CONFIRM',
+        name: 'start_precheck',
+        status: 'APPROVED',
+        decision: 'approved',
+        submittedValues: raw,
+        responseData: '预检作业已启动'
+      })),
+      'c-import-approved'
+    )
+
+    expect(part.submittedValues).toEqual(importSubmissionValue())
+  })
+
+  it('EXECUTED/ok 时回填导入提交值', () => {
+    const store = useAiStore()
+    const raw = JSON.stringify(importSubmissionValue())
+    const part = toolPart(
+      store.buildHistoryMessages(formHistory({
+        toolCallId: 'c-import-executed',
+        kind: 'CONFIRM',
+        name: 'start_precheck',
+        status: 'EXECUTED',
+        outcome: 'ok',
+        decision: 'approved',
+        submittedValues: raw,
+        responseData: '预检作业已启动（作业 #88）'
+      })),
+      'c-import-executed'
+    )
+
+    expect(part.submittedValues).toEqual(importSubmissionValue())
+  })
+
+  it('坏形状（缺字段/坏数组/禁止字段/错误类型/覆盖不一致）一律不恢复', () => {
+    const store = useAiStore()
+    const base = importSubmissionValue()
+    const variants: Array<Record<string, unknown>> = [
+      {...base, serverFiles: undefined},
+      {...base, files: 'not-array'},
+      {...base, contentBase64: 'AAAA'},
+      {...base, files: [{...(base as {files: Array<Record<string, unknown>>}).files[0], unmatchedFiles: ['ghost.xlsx']}]},
+      {...base, files: [{...(base as {files: Array<Record<string, unknown>>}).files[0], status: 'UPLOADING'}]},
+      {...base, files: [{...(base as {files: Array<Record<string, unknown>>}).files[0], size: '12'}]},
+      {...base, files: [{...(base as {files: Array<Record<string, unknown>>}).files[0], coveredDefCodes: ['OTHER']}]},
+      {...base, mode: 'RAR'},
+      {...base, defCodes: ['COUNTRY', 'COUNTRY']}
+    ]
+    variants.forEach((variant, index) => {
+      const part = toolPart(
+        store.buildHistoryMessages(formHistory({
+          toolCallId: `c-import-bad-${index}`,
+          kind: 'CONFIRM',
+          name: 'start_precheck',
+          status: 'APPROVED',
+          decision: 'approved',
+          submittedValues: JSON.stringify(variant),
+          responseData: '预检作业已启动'
+        })),
+        `c-import-bad-${index}`
+      )
+      expect(part.submittedValues, `bad variant ${index}`).toBeUndefined()
+    })
+  })
+
+  it('坏 JSON 与非批准/执行态不恢复导入提交值', () => {
+    const store = useAiStore()
+    const rejected = toolPart(
+      store.buildHistoryMessages(formHistory({
+        toolCallId: 'c-import-rejected',
+        kind: 'CONFIRM',
+        name: 'start_precheck',
+        status: 'REJECTED',
+        decision: 'rejected',
+        submittedValues: JSON.stringify(importSubmissionValue()),
+        responseData: '用户拒绝了该操作'
+      })),
+      'c-import-rejected'
+    )
+    const broken = toolPart(
+      store.buildHistoryMessages(formHistory({
+        toolCallId: 'c-import-broken',
+        kind: 'CONFIRM',
+        name: 'start_precheck',
+        status: 'APPROVED',
+        decision: 'approved',
+        submittedValues: '{"mode":"EXCEL"',
+        responseData: '预检作业已启动'
+      })),
+      'c-import-broken'
+    )
+
+    expect(rejected.submittedValues).toBeUndefined()
+    expect(broken.submittedValues).toBeUndefined()
+  })
+
+  it('其它 CONFIRM 不消费导入提交值形状', () => {
+    const store = useAiStore()
+    const part = toolPart(
+      store.buildHistoryMessages(formHistory({
+        toolCallId: 'c-other-import',
+        kind: 'CONFIRM',
+        name: 'create_task',
+        status: 'APPROVED',
+        decision: 'approved',
+        submittedValues: JSON.stringify(importSubmissionValue()),
+        responseData: '已创建任务'
+      })),
+      'c-other-import'
+    )
+
+    expect(part.submittedValues).toBeUndefined()
+  })
+})

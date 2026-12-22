@@ -28,6 +28,7 @@ import {
 } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
 import { parseToolArgs } from '@/utils/frontend-tools'
+import { parseImportPrepareSubmission } from '@/utils/import-prepare-submission'
 import { translate } from '@/composables/useCopy'
 import { logCaughtError } from '@/utils/log-caught-error'
 
@@ -755,11 +756,15 @@ function confirmDecisionOutcome(frame: { decision?: unknown; status?: unknown })
 
 /**
  * 2A②：GF 结局帧的 `result` 就是用户提交值原文（ConfirmGate#submitFrontendResult 落 resultText
- * → SseChatEmitter#frontendToolResult 原样入帧）；start_export 的宿主筛选卡由历史状态携带同一形状。
- * 只收合法 JSON **对象**；坏 JSON / 数组 / null / 标量一律不伪造（回执卡从 status 派生，值缺失保持空）。
+ * → SseChatEmitter#frontendToolResult 原样入帧）；start_export 的宿主筛选卡与 start_precheck 的
+ * 导入准备卡由历史状态携带同一形状。
+ *
+ * <p>只收合法 JSON **对象**；坏 JSON / 数组 / null / 标量一律不伪造（回执卡从 status 派生，值缺失保持空）。
+ * `start_precheck` 另经 `parseImportPrepareSubmission` 严格形状校验：缺字段、坏数组、禁止字段或
+ * 错误类型均不恢复（不写 `submittedValues`）。
  */
 export function submittedValuesFromResult(name: string, result: string | null | undefined): Record<string, unknown> | null {
-  if ((name !== GENERATIVE_FORM_TOOL && name !== 'start_export')
+  if ((name !== GENERATIVE_FORM_TOOL && name !== 'start_export' && name !== 'start_precheck')
       || typeof result !== 'string' || result === '') {
     return null
   }
@@ -772,6 +777,10 @@ export function submittedValuesFromResult(name: string, result: string | null | 
   }
   if (!isObjectLike(parsed) || Array.isArray(parsed)) {
     return null
+  }
+  if (name === 'start_precheck') {
+    const submission = parseImportPrepareSubmission(parsed)
+    return submission === null ? null : submission as unknown as Record<string, unknown>
   }
   return parsed as Record<string, unknown>
 }

@@ -12,6 +12,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
 import ImportPrepareCard from '@/components/AiPanel/ImportPrepareCard.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { parseImportPrepareSubmission } from '@/utils/import-prepare-submission'
 import zhCN from '@/locales/zh-CN.json'
 import enUS from '@/locales/en-US.json'
 import type { Task, TaskFile } from '@/types/task'
@@ -53,14 +54,20 @@ function taskOf(defCodes: string[]): Task {
   }
 }
 
-function uploadFiles(defCodes: string[]): TaskFile[] {
-  return defCodes.map((defCode) => ({
-    id: defCode.length,
+function serverRow(defCode: string, fileName: string, uploadId = `upload-${defCode}`): TaskFile {
+  return {
+    id: defCode.length + 1,
     taskId: 7,
     defCode,
     fileType: 'UPLOAD',
-    fileName: `${defCode}.xlsx`
-  }))
+    fileName,
+    storageKey: `storage-${defCode}`,
+    uploadFileId: uploadId
+  }
+}
+
+function uploadFiles(defCodes: string[]): TaskFile[] {
+  return defCodes.map((defCode) => serverRow(defCode, `${defCode}.xlsx`))
 }
 
 function deferred<T>() {
@@ -144,6 +151,7 @@ function globalError(wrapper: ReturnType<typeof mountCard>): string {
 function successResult(file: File, defCode?: string) {
   const code = defCode ?? file.name.replace(/\.(xlsx|zip)$/i, '')
   return {
+    fileId: code === '' ? undefined : `upload-${code}`,
     matchedFiles: code === '' ? [] : [{ defCode: code, fileName: file.name }],
     unmatchedFiles: [] as string[],
     count: code === '' ? 0 : 1
@@ -152,6 +160,17 @@ function successResult(file: File, defCode?: string) {
 
 function cardTestId(wrapper: ReturnType<typeof mountCard>, testId: string) {
   return wrapper.get(`[data-testid="${testId}"]`)
+}
+
+function storageKeysOf(storage: Storage): string[] {
+  const keys: string[] = []
+  for (let index = 0; index < storage.length; index += 1) {
+    const key = storage.key(index)
+    if (key !== null) {
+      keys.push(key)
+    }
+  }
+  return keys
 }
 
 beforeEach(() => {
@@ -557,7 +576,8 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
     await clickSubmit(wrapper)
 
     expect(api.uploadFile).toHaveBeenCalledTimes(1)
-    expect(api.uploadFile).toHaveBeenCalledWith('7', file, ['COUNTRY'], { useTestIdentity: true })
+    expect(api.uploadFile).toHaveBeenCalledWith('7', file, ['COUNTRY'], { useTestIdentity: true },
+      expect.objectContaining({ onFileId: expect.any(Function) }))
     expect(api.getFiles).toHaveBeenCalledTimes(1)
     expect(submitHandler).not.toHaveBeenCalled()
     expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('上传中…')
@@ -566,7 +586,7 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
     expect(fileCard(wrapper, 'COUNTRY.xlsx').get('[data-testid="import-prepare-remove"]').attributes('disabled')).toBeDefined()
     expect(cardTestId(wrapper, 'import-prepare-cancel').attributes('disabled')).toBeUndefined()
 
-    uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: 'COUNTRY.xlsx' })
+    uploaded.push(serverRow('COUNTRY', 'COUNTRY.xlsx'))
     pending.resolve(successResult(file))
     await flushPromises()
     await flushPromises()
@@ -587,7 +607,7 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
     api.uploadFile.mockImplementation(async (_taskId: string, file: File) => {
       const result = successResult(file)
       const matched = result.matchedFiles[0]
-      uploaded.push({ id: uploaded.length + 1, taskId: 7, defCode: matched!.defCode, fileType: 'UPLOAD', fileName: file.name })
+      uploaded.push(serverRow(matched!.defCode, file.name))
       return result
     })
     api.getFiles.mockImplementation(async () => [...uploaded])
@@ -615,7 +635,7 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
       }
       const result = successResult(file)
       const matched = result.matchedFiles[0]
-      uploaded.push({ id: uploaded.length + 1, taskId: 7, defCode: matched!.defCode, fileType: 'UPLOAD', fileName: file.name })
+      uploaded.push(serverRow(matched!.defCode, file.name))
       return result
     })
     api.getFiles.mockImplementation(async () => [...uploaded])
@@ -664,7 +684,7 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
     expect(globalError(wrapper)).toBe('上传失败，请重试。')
 
     api.uploadFile.mockImplementation(async () => {
-      uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: file.name })
+      uploaded.push(serverRow('COUNTRY', file.name))
       return successResult(file)
     })
     await clickSubmit(wrapper)
@@ -683,7 +703,7 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
     api.getFiles
       .mockResolvedValueOnce([])
       .mockImplementationOnce(async () => {
-        uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: 'COUNTRY.xlsx' })
+        uploaded.push(serverRow('COUNTRY', 'COUNTRY.xlsx'))
         return [...uploaded]
       })
       .mockImplementation(async () => [...uploaded])
@@ -721,13 +741,13 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
       uploadAttempts += 1
       if (uploadAttempts <= 2) {
         if (file.name === 'COUNTRY.xlsx') {
-          uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: 'COUNTRY.xlsx' })
+          uploaded.push(serverRow('COUNTRY', 'COUNTRY.xlsx'))
         }
         throw new Error('network')
       }
       const result = successResult(file)
       const matched = result.matchedFiles[0]
-      uploaded.push({ id: uploaded.length + 1, taskId: 7, defCode: matched!.defCode, fileType: 'UPLOAD', fileName: file.name })
+      uploaded.push(serverRow(matched!.defCode, file.name))
       return result
     })
     api.getFiles
@@ -776,7 +796,7 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
     await flushPromises()
 
     await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
-    uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: 'COUNTRY.xlsx' })
+    uploaded.push(serverRow('COUNTRY', 'COUNTRY.xlsx'))
     await clickSubmit(wrapper)
 
     expect(submitHandler).not.toHaveBeenCalled()
@@ -941,7 +961,7 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
     const uploaded: TaskFile[] = []
     const file = new File(['x'], 'COUNTRY.xlsx')
     api.uploadFile.mockImplementation(async () => {
-      uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: file.name })
+      uploaded.push(serverRow('COUNTRY', file.name))
       return successResult(file)
     })
     api.getFiles.mockImplementation(async () => [...uploaded])
@@ -972,7 +992,7 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
     const uploaded: TaskFile[] = []
     const file = new File(['x'], 'COUNTRY.xlsx')
     api.uploadFile.mockImplementation(async () => {
-      uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: file.name })
+      uploaded.push(serverRow('COUNTRY', file.name))
       return successResult(file)
     })
     api.getFiles.mockImplementation(async () => [...uploaded])
@@ -1311,15 +1331,19 @@ describe('ImportPrepareCard：operation 代次、任务切换与只读', () => {
     wrapper.unmount()
   })
 
-  it('提交后原卡只读保留本地文件快照与下载入口：重新挂只读实例不请求任务/文件', async () => {
+  it('提交仅上传白名单候选、零存储写入；只读卡凭提交值恢复文件与下载入口（不请求任务/文件）', async () => {
     const uploaded: TaskFile[] = []
     const file = new File(['x'], 'COUNTRY.xlsx')
     api.uploadFile.mockImplementation(async () => {
-      uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: file.name })
+      uploaded.push(serverRow('COUNTRY', file.name))
       return successResult(file)
     })
     api.getFiles.mockImplementation(async () => [...uploaded])
-    const submitHandler = vi.fn(async () => undefined)
+    const storageWrites: string[] = []
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key) => {
+      storageWrites.push(String(key))
+    })
+    const submitHandler = vi.fn(async (_submission: unknown) => undefined)
     const toolCallId = 'call-readonly-snapshot'
     const live = mountCard({ submitHandler, toolCallId })
     await flushPromises()
@@ -1328,15 +1352,44 @@ describe('ImportPrepareCard：operation 代次、任务切换与只读', () => {
     await clickSubmit(live)
     await flushPromises()
     expect(submitHandler).toHaveBeenCalledTimes(1)
+    const submission = submitHandler.mock.calls[0]?.[0] as {
+      mode: string
+      defCodes: string[]
+      files: Array<Record<string, unknown>>
+      serverFiles: Array<Record<string, unknown>>
+    }
+    expect(submission.mode).toBe('EXCEL')
+    expect(submission.defCodes).toEqual(['COUNTRY'])
+    expect(submission.files).toEqual([{
+      uploadFileId: 'upload-COUNTRY',
+      fileName: 'COUNTRY.xlsx',
+      size: 1,
+      type: 'xlsx',
+      coveredDefCodes: ['COUNTRY']
+    }])
+    expect(submission.serverFiles).toEqual([{
+      defCode: 'COUNTRY',
+      fileName: 'COUNTRY.xlsx',
+      fileType: 'UPLOAD',
+      storageKey: 'storage-COUNTRY'
+    }])
+    expect(storageWrites).toEqual([])
+    const storedKeys = storageKeysOf(sessionStorage).concat(storageKeysOf(localStorage))
+    expect(storedKeys.some((key) => /import|draft|prepare|call-readonly-snapshot/i.test(key))).toBe(false)
     expect(live.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
     expect(live.find('[data-testid="import-prepare-cancel"]').exists()).toBe(false)
     live.unmount()
+    setItemSpy.mockRestore()
 
     api.getTask.mockClear()
     api.getFiles.mockClear()
     api.downloadUploadFile.mockClear()
     downloadBlob.mockClear()
-    const readonly = mountCard({ readonly: true, toolCallId })
+    const readonly = mountCard({
+      readonly: true,
+      toolCallId,
+      submission: JSON.parse(JSON.stringify(submission))
+    })
     await flushPromises()
 
     expect(api.getTask).not.toHaveBeenCalled()
@@ -1360,9 +1413,9 @@ describe('ImportPrepareCard：operation 代次、任务切换与只读', () => {
     readonly.unmount()
   })
 
-  it('服务端已有 UPLOAD → 直接提交 → 重新挂只读实例：保留文件显示、状态与下载入口', async () => {
+  it('服务端已有 UPLOAD → 直接提交候选来自权威行 → 只读实例凭提交值恢复文件显示与下载入口', async () => {
     api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
-    const submitHandler = vi.fn(async () => undefined)
+    const submitHandler = vi.fn(async (_submission: unknown) => undefined)
     const toolCallId = 'call-readonly-server-snapshot'
     const live = mountCard({ submitHandler, toolCallId })
     await flushPromises()
@@ -1372,6 +1425,23 @@ describe('ImportPrepareCard：operation 代次、任务切换与只读', () => {
     await clickSubmit(live)
     await flushPromises()
     expect(submitHandler).toHaveBeenCalledTimes(1)
+    expect(api.uploadFile).not.toHaveBeenCalled()
+    const submission = submitHandler.mock.calls[0]?.[0] as {
+      files: Array<Record<string, unknown>>
+      serverFiles: Array<Record<string, unknown>>
+    }
+    expect(submission.files).toEqual([{
+      uploadFileId: 'upload-COUNTRY',
+      fileName: 'COUNTRY.xlsx',
+      type: 'xlsx',
+      coveredDefCodes: ['COUNTRY']
+    }])
+    expect(submission.serverFiles).toEqual([{
+      defCode: 'COUNTRY',
+      fileName: 'COUNTRY.xlsx',
+      fileType: 'UPLOAD',
+      storageKey: 'storage-COUNTRY'
+    }])
     expect(live.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
     live.unmount()
 
@@ -1380,7 +1450,11 @@ describe('ImportPrepareCard：operation 代次、任务切换与只读', () => {
     api.uploadFile.mockClear()
     api.downloadUploadFile.mockClear()
     downloadBlob.mockClear()
-    const readonly = mountCard({ readonly: true, toolCallId })
+    const readonly = mountCard({
+      readonly: true,
+      toolCallId,
+      submission: JSON.parse(JSON.stringify(submission))
+    })
     await flushPromises()
 
     expect(api.getTask).not.toHaveBeenCalled()
@@ -1390,7 +1464,6 @@ describe('ImportPrepareCard：operation 代次、任务切换与只读', () => {
     expect(cardNames(readonly)).toEqual(['COUNTRY.xlsx'])
     expect(statusOf(fileCard(readonly, 'COUNTRY.xlsx'))).toBe('已上传')
     expect(cardTestId(readonly, 'import-prepare-count').text()).toBe('1/1')
-    expect(fileCard(readonly, 'COUNTRY.xlsx').attributes('data-file-key') ?? '').toMatch(/^server:/)
     expect(readonlyRoot.text()).not.toContain('尚未选择文件')
     expect(cardTestId(readonly, 'import-prepare-choose').attributes('disabled')).toBeDefined()
     expect((cardTestId(readonly, 'import-prepare-file').element as HTMLInputElement).disabled).toBe(true)
@@ -1416,8 +1489,308 @@ describe('ImportPrepareCard：operation 代次、任务切换与只读', () => {
     wrapper.unmount()
   })
 
+  it('同页 UNKNOWN ZIP：仅按来源 uploadFileId 权威组收口，不猜剩余项', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    const zipRow = (defCode: string, uploadId = 'upload-zip-1') => serverRow(defCode, `${defCode}.xlsx`, uploadId)
+    api.uploadFile.mockImplementationOnce(async (
+      _taskId: string,
+      _file: File,
+      _codes: readonly string[],
+      _config: unknown,
+      hooks?: { onFileId?: (fileId: string) => void }
+    ) => {
+      hooks?.onFileId?.('upload-zip-1')
+      throw new Error('network')
+    })
+    api.getFiles.mockResolvedValueOnce([]).mockImplementation(async () => [
+      zipRow('CURRENCY'),
+      zipRow('COUNTRY')
+    ])
+    const wrapper = mountCard({ submitHandler: vi.fn(async () => undefined) })
+    await flushPromises()
+
+    await pickMode(wrapper, 'ZIP')
+    await pickFiles(wrapper, [new File(['z'], 'bundle.zip')])
+    await clickSubmit(wrapper)
+    await flushPromises()
+    await flushPromises()
+
+    expect(fileCards(wrapper)).toHaveLength(1)
+    expect(cardNames(wrapper)).toEqual(['bundle.zip'])
+    expect(statusOf(fileCard(wrapper, 'bundle.zip'))).toBe('已上传')
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('1/1')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+
+    // 服务端仅有别的上传（uploadFileId 不同）时不得把剩余行猜成这份 ZIP 的覆盖项
+    api.getFiles.mockResolvedValueOnce([]).mockImplementation(async () => [
+      zipRow('CURRENCY', 'upload-zip-8'),
+      zipRow('COUNTRY', 'upload-zip-8')
+    ])
+    const other = mountCard({ submitHandler: vi.fn(async () => undefined) })
+    await flushPromises()
+    api.uploadFile.mockImplementationOnce(async (
+      _taskId: string,
+      _file: File,
+      _codes: readonly string[],
+      _config: unknown,
+      hooks?: { onFileId?: (fileId: string) => void }
+    ) => {
+      hooks?.onFileId?.('upload-zip-9')
+      throw new Error('network')
+    })
+    await pickMode(other, 'ZIP')
+    await pickFiles(other, [new File(['z'], 'bundle.zip')])
+    await clickSubmit(other)
+    await flushPromises()
+    await flushPromises()
+    expect(statusOf(fileCard(other, 'bundle.zip'))).toBe('待上传')
+    expect(fileErrorOf(fileCard(other, 'bundle.zip'))).toBe('上传失败，请重试。')
+    expect(cardNames(other)).toEqual(expect.arrayContaining(['upload-zip-8', 'bundle.zip']))
+    wrapper.unmount()
+    other.unmount()
+  })
+
+  it('确认失败保留本地文件与错误详情、保持可编辑，可重试提交（不重复上传）', async () => {
+    const uploaded: TaskFile[] = []
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    api.uploadFile.mockImplementation(async () => {
+      uploaded.push(serverRow('COUNTRY', file.name))
+      return successResult(file)
+    })
+    api.getFiles.mockImplementation(async () => [...uploaded])
+    const submitHandler = vi.fn()
+      .mockRejectedValueOnce(new ApiError('导入提交与权威上传记录不一致', 400, 'BAD_REQUEST',
+        { message: '导入提交与权威上传记录不一致' }))
+      .mockResolvedValueOnce(undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    await pickFiles(wrapper, [file])
+    await clickSubmit(wrapper)
+    await flushPromises()
+
+    expect(globalError(wrapper)).toBe('导入提交与权威上传记录不一致')
+    expect(cardNames(wrapper)).toEqual(['COUNTRY.xlsx'])
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('已上传')
+    expect(wrapper.find('[data-testid="import-prepare-submit"]').exists()).toBe(true)
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+    expect(cardTestId(wrapper, 'import-prepare-remove').attributes('disabled')).toBeUndefined()
+
+    await clickSubmit(wrapper)
+    await flushPromises()
+
+    expect(submitHandler).toHaveBeenCalledTimes(2)
+    expect(api.uploadFile).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('ZIP 提交候选：单一来源文件覆盖全部选择项，serverFiles 来自权威 UPLOAD 行', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    const zipRows: TaskFile[] = [
+      serverRow('CURRENCY', 'CURRENCY.xlsx', 'upload-zip-1'),
+      serverRow('COUNTRY', 'COUNTRY.xlsx', 'upload-zip-1')
+    ]
+    api.getFiles.mockResolvedValueOnce([]).mockImplementation(async () => [...zipRows])
+    api.uploadFile.mockResolvedValueOnce({
+      fileId: 'upload-zip-1',
+      matchedFiles: [
+        { defCode: 'CURRENCY', fileName: 'CURRENCY.xlsx' },
+        { defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx' }
+      ],
+      unmatchedFiles: [],
+      count: 2
+    })
+    const submitHandler = vi.fn(async (_submission: unknown) => undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    await pickMode(wrapper, 'ZIP')
+    await pickFiles(wrapper, [new File(['z'], 'bundle.zip')])
+    await clickSubmit(wrapper)
+    await flushPromises()
+
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    const submission = submitHandler.mock.calls[0]?.[0] as {
+      mode: string
+      defCodes: string[]
+      files: Array<Record<string, unknown>>
+      serverFiles: Array<Record<string, unknown>>
+    }
+    expect(submission.mode).toBe('ZIP')
+    expect(submission.defCodes).toEqual(['CURRENCY', 'COUNTRY'])
+    expect(submission.files).toEqual([{
+      uploadFileId: 'upload-zip-1',
+      fileName: 'bundle.zip',
+      size: 1,
+      type: 'zip',
+      coveredDefCodes: ['CURRENCY', 'COUNTRY']
+    }])
+    expect(submission.serverFiles).toEqual([
+      { defCode: 'CURRENCY', fileName: 'CURRENCY.xlsx', fileType: 'UPLOAD', storageKey: 'storage-CURRENCY' },
+      { defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx', fileType: 'UPLOAD', storageKey: 'storage-COUNTRY' }
+    ])
+    wrapper.unmount()
+  })
+
+  it('选择/删除/模式切换/上传中/失败零草稿读写（不写 sessionStorage/localStorage，不新增 API）', async () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => undefined)
+    const removeSpy = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => undefined)
+    const pending = deferred<{ matchedFiles: Array<{ defCode: string; fileName: string }>; unmatchedFiles: string[]; count: number }>()
+    api.uploadFile.mockReturnValueOnce(pending.promise)
+    const wrapper = mountCard({ submitHandler: vi.fn(async () => undefined) })
+    await flushPromises()
+    const file = new File(['x'], 'COUNTRY.xlsx')
+
+    await pickFiles(wrapper, [file])
+    await fileCard(wrapper, 'COUNTRY.xlsx').get('[data-testid="import-prepare-remove"]').trigger('click')
+    await flushPromises()
+    await pickMode(wrapper, 'ZIP')
+    await pickMode(wrapper, 'EXCEL')
+    await pickFiles(wrapper, [file])
+    await clickSubmit(wrapper)
+    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('上传中…')
+    pending.resolve({ matchedFiles: [], unmatchedFiles: [file.name], count: 0 })
+    await flushPromises()
+
+    expect(setItemSpy).not.toHaveBeenCalled()
+    expect(removeSpy).not.toHaveBeenCalled()
+    const storedKeys = storageKeysOf(sessionStorage).concat(storageKeysOf(localStorage))
+    expect(storedKeys.some((key) => /import|draft|prepare/i.test(key))).toBe(false)
+    expect(Object.keys(api).sort()).toEqual([
+      'downloadTemplates', 'downloadUploadFile', 'getFiles', 'getTask', 'listDefinitions', 'uploadFile'
+    ])
+    wrapper.unmount()
+    setItemSpy.mockRestore()
+    removeSpy.mockRestore()
+  })
+
   it('无结构化来源的 fileErrorContentUnreadable 文案键已移除', () => {
     expect(zhCN.ai.importPrepare).not.toHaveProperty('fileErrorContentUnreadable')
     expect(enUS.ai.importPrepare).not.toHaveProperty('fileErrorContentUnreadable')
+  })
+})
+
+describe('ImportPrepareCard：server-only ZIP 权威组聚合与提交', () => {
+  function rejectPrecheckExpected() {
+    return vi.fn(async (_submission: unknown) => undefined)
+  }
+
+  it('同一 uploadFileId 的多条 UPLOAD 行聚合为一个 ZIP 候选：covered 并集、展示取组身份、再次解析一致', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    api.getFiles.mockResolvedValue([
+      serverRow('CURRENCY', 'CURRENCY.xlsx', 'upload-zip-1'),
+      serverRow('COUNTRY', 'COUNTRY.xlsx', 'upload-zip-1')
+    ])
+    const submitHandler = rejectPrecheckExpected()
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    await pickMode(wrapper, 'ZIP')
+    expect(fileCards(wrapper)).toHaveLength(1)
+    expect(cardNames(wrapper)).toEqual(['upload-zip-1'])
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('1/1')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+
+    await clickSubmit(wrapper)
+    await flushPromises()
+
+    expect(api.uploadFile).not.toHaveBeenCalled()
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    const submission = submitHandler.mock.calls[0]?.[0]
+    expect(submission).toEqual({
+      mode: 'ZIP',
+      defCodes: ['CURRENCY', 'COUNTRY'],
+      files: [{
+        uploadFileId: 'upload-zip-1',
+        fileName: 'upload-zip-1',
+        type: 'zip',
+        coveredDefCodes: ['CURRENCY', 'COUNTRY']
+      }],
+      serverFiles: [
+        { defCode: 'CURRENCY', fileName: 'CURRENCY.xlsx', fileType: 'UPLOAD', storageKey: 'storage-CURRENCY' },
+        { defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx', fileType: 'UPLOAD', storageKey: 'storage-COUNTRY' }
+      ]
+    })
+    expect(parseImportPrepareSubmission(submission)).toEqual(submission)
+    wrapper.unmount()
+  })
+
+  it('组内 fileName 一致时展示名取该一致名，组身份仍为 uploadFileId', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    api.getFiles.mockResolvedValue([
+      serverRow('CURRENCY', 'bundle.xlsx', 'upload-zip-2'),
+      serverRow('COUNTRY', 'bundle.xlsx', 'upload-zip-2')
+    ])
+    const submitHandler = rejectPrecheckExpected()
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    await pickMode(wrapper, 'ZIP')
+    expect(fileCards(wrapper)).toHaveLength(1)
+    expect(cardNames(wrapper)).toEqual(['bundle.xlsx'])
+    await clickSubmit(wrapper)
+    await flushPromises()
+
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    const submission = submitHandler.mock.calls[0]?.[0] as { files: Array<Record<string, unknown>> }
+    expect(submission.files).toEqual([{
+      uploadFileId: 'upload-zip-2',
+      fileName: 'bundle.xlsx',
+      type: 'zip',
+      coveredDefCodes: ['CURRENCY', 'COUNTRY']
+    }])
+    wrapper.unmount()
+  })
+
+  it('混合 uploadFileId（多组各覆盖部分配置项）：按两组分别展示并因超过 ZIP 上限禁止提交，不猜测', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    api.getFiles.mockResolvedValue([
+      serverRow('CURRENCY', 'CURRENCY.xlsx', 'upload-zip-1'),
+      serverRow('COUNTRY', 'COUNTRY.xlsx', 'upload-zip-2')
+    ])
+    const submitHandler = rejectPrecheckExpected()
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    await pickMode(wrapper, 'ZIP')
+    expect(fileCards(wrapper)).toHaveLength(2)
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    await clickSubmit(wrapper)
+    await flushPromises()
+    expect(submitHandler).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('同源组覆盖不全（缺少配置项的 UPLOAD 行）：禁止提交', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    api.getFiles.mockResolvedValue([serverRow('CURRENCY', 'CURRENCY.xlsx', 'upload-zip-1')])
+    const submitHandler = rejectPrecheckExpected()
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    await pickMode(wrapper, 'ZIP')
+    expect(fileCards(wrapper)).toHaveLength(1)
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    await clickSubmit(wrapper)
+    await flushPromises()
+    expect(submitHandler).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('缺 uploadFileId 的 UPLOAD 行：不构造候选，提交失败关闭且不调用 submitHandler', async () => {
+    api.getTask.mockResolvedValue(taskOf(['COUNTRY']))
+    api.getFiles.mockResolvedValue([serverRow('COUNTRY', 'COUNTRY.xlsx', '')])
+    const submitHandler = rejectPrecheckExpected()
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    await pickMode(wrapper, 'ZIP')
+    expect(fileCards(wrapper)).toHaveLength(1)
+    await clickSubmit(wrapper)
+    await flushPromises()
+    expect(submitHandler).not.toHaveBeenCalled()
+    expect(globalError(wrapper)).toBe('预检启动失败，请重试。')
+    wrapper.unmount()
   })
 })

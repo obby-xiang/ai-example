@@ -108,6 +108,35 @@ export interface AiChatRequest {
   params?: AiChatParams
 }
 
+/** 导入准备提交值 · 单个已上传文件的来源身份与覆盖配置项（白名单）。 */
+export interface ImportPrepareSubmissionFile {
+  fileId?: string
+  uploadFileId?: string
+  fileName: string
+  size?: number
+  type: string
+  coveredDefCodes: string[]
+}
+
+/** 导入准备提交值 · 服务端 UPLOAD 行的只读元数据（白名单）。 */
+export interface ImportPrepareSubmissionServerFile {
+  defCode: string
+  fileName: string
+  fileType: string
+  storageKey: string
+}
+
+/**
+ * 导入准备卡提交值（`start_precheck` 批准时随同一 `/api/ai/confirm` 携带的 `importSubmission`）：
+ * 仅白名单元数据，不含 File、base64、本地路径、上传中/失败状态或错误。
+ */
+export interface ImportPrepareSubmission {
+  mode: 'EXCEL' | 'ZIP'
+  defCodes: string[]
+  files: ImportPrepareSubmissionFile[]
+  serverFiles: ImportPrepareSubmissionServerFile[]
+}
+
 /** HITL 确认/拒绝请求体（POST /api/ai/confirm）。 */
 export interface ConfirmRequest {
   runId: string
@@ -118,6 +147,8 @@ export interface ConfirmRequest {
   reason?: string | null
   /** start_export 批准时提交用户刚编辑的完整配置、筛选值与草案身份。 */
   input?: ExportJobInput
+  /** 仅批准 start_precheck 时携带的导入准备白名单元数据；拒绝/取消及其它工具不得携带。 */
+  importSubmission?: ImportPrepareSubmission
 }
 
 /** 前端确认调用选项（仅本地控制，不进入 POST /api/ai/confirm 请求体）。 */

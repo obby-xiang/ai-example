@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.form.ImportPrepareSubmission;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ReplyLanguage;
 import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
@@ -134,7 +135,8 @@ public class ToolPreflightService {
         CREATE_DEF_CODES("配置项可用", "Configuration items valid"),
         CREATE_CONDITIONS("筛选条件可用", "Filter conditions valid"),
         CREATE_CONTINUATION("续接目标可用", "Continuation target valid"),
-        CREATE_CLEAR_DEFINITIONS("清空配置参数可用", "Clear-definitions flag valid");
+        CREATE_CLEAR_DEFINITIONS("清空配置参数可用", "Clear-definitions flag valid"),
+        IMPORT_SUBMISSION("导入提交内容可用", "Import submission valid");
 
         private final String zh;
 
@@ -727,6 +729,17 @@ public class ToolPreflightService {
      * 计算 {@code launchFactsHash}；缺失/重复/非法元数据失败关闭。
      */
     public PreflightReport inspectStartPrecheckLaunch(String argumentsJson, AiContext context) {
+        return inspectStartPrecheckLaunch(argumentsJson, context, null).report();
+    }
+
+    /**
+     * 启动阶段预检（带可选导入提交候选）：同一次读取 Task、UPLOAD 行与 digest 完成校验并规范化
+     * 候选 Submission（不新增第二轮文件 IO）。候选为 {@code null} 时行为与两参入口一致。
+     *
+     * @return 报告 + 可选规范化提交值（候选无效或报告未通过时为 {@code null}）
+     */
+    public ImportLaunchInspection inspectStartPrecheckLaunch(String argumentsJson, AiContext context,
+                                                            ImportPrepareSubmission candidate) {
         boolean english = isEnglish();
         Long taskId = taskIdOf(argumentsJson);
         Optional<Task> found = jobService.findTask(taskId);
@@ -744,12 +757,27 @@ public class ToolPreflightService {
         checks.add(PreflightReport.check(CheckCode.HAS_UPLOAD,
                 task != null && !state.defCodes().isEmpty() && launch.isComplete(), uploadArgs,
                 uploadDetail(launch, english)));
+        ImportPrepareSubmission normalized = null;
+        if (candidate != null) {
+            ImportSubmissionRules.Result rules = ImportSubmissionRules.validate(candidate, state.defCodes(),
+                    uploads, launch, english);
+            checks.add(PreflightReport.check(CheckCode.IMPORT_SUBMISSION, rules.pass(), argsOf(),
+                    StringUtils.defaultString(rules.detail())));
+            normalized = rules.submission();
+        }
         boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
         String impactText = english ? "Will start precheck for " + state.defCodes().size() + " configuration items"
                 : "将启动预检：" + state.defCodes().size() + " 个配置项";
         String configSummary = renderConfigCodes(state.defCodes(), english, newSchemaSnapshotContext());
-        return new PreflightReport(pass, target, checks, impactText, configSummary, null, null,
+        PreflightReport report = new PreflightReport(pass, target, checks, impactText, configSummary, null, null,
                 ImportPrecheckFacts.launchFactsHash(launch));
+        return new ImportLaunchInspection(report, pass ? normalized : null);
+    }
+
+    /**
+     * 启动阶段预检结果：报告 + 可选规范化 {@link ImportPrepareSubmission}（普通执行前复核不带候选）。
+     */
+    public record ImportLaunchInspection(PreflightReport report, ImportPrepareSubmission submission) {
     }
 
     private List<PreflightReport.Check> preparationChecks(Long taskId, Task task, StartState state, boolean english,

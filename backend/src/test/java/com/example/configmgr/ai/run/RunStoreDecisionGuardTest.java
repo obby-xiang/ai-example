@@ -6,6 +6,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -173,6 +176,88 @@ class RunStoreDecisionGuardTest {
 		this.fake.table(DECIDED_KEY).put(plusCallId, PendingToolCall.REJECTED + "|+12|inst-b");
 		assertThat(this.store.pending(RUN_ID, plusCallId).getResolvedAtMs())
 			.as("Long.parseLong/NumberUtils accept leading plus").isEqualTo(12L);
+	}
+
+	/**
+	 * 批准与提交值同一原子写：完整 pending（含 {@code preflight.submission}）与决策 guard 同脚本落库；
+	 * 后到请求（无论提交值相同还是不同）都拿不到首写、也不得覆盖首个提交值。
+	 */
+	@Test
+	void applyDecisionStoresSubmissionWithGuardAndLaterWriteCannotOverwrite() throws Exception {
+		PendingToolCall approved = new PendingToolCall();
+		approved.setToolCallId(CALL_ID);
+		approved.setName("start_precheck");
+		approved.setKind(PendingToolCall.KIND_CONFIRM);
+		approved.setStatus(PendingToolCall.APPROVED);
+		approved.setReason("用户批准");
+		approved.setPreflight(Map.of("target", Map.of("taskId", "7"),
+				"reportHash", "launch-hash", "submission", importSubmission("upload-1", "COUNTRY.xlsx")));
+
+		RunStore.DecisionClaim first = this.store.tryApplyDecision(RUN_ID, approved);
+
+		assertThat(first.won()).as("首写抢到").isTrue();
+		String pendingKey = this.store.pendingKey(RUN_ID);
+		String decidedKey = this.store.decidedKey(RUN_ID);
+		String raw = this.fake.hashTables.get(pendingKey).get(CALL_ID);
+		assertThat(raw).isNotNull();
+		assertThat(this.mapper.readTree(raw).path("status").asText()).isEqualTo(PendingToolCall.APPROVED);
+		assertThat(this.mapper.readTree(raw).path("preflight").path("submission").path("files").get(0)
+			.path("uploadFileId").asText()).as("提交值随批准事实同一份待决记录落库").isEqualTo("upload-1");
+		assertThat(this.fake.hashTables.keySet()).as("只写既有 pending/decided 两个键，不产生 Submission 专用键")
+			.containsExactlyInAnyOrder(pendingKey, decidedKey);
+		assertThat(this.fake.strings.keySet()).as("不产生任何新字符串键").isEmpty();
+		assertThat(this.fake.lists.keySet()).as("不产生任何新列表键").isEmpty();
+		java.time.Duration pendingTtl = this.fake.expiries.get(pendingKey);
+		java.time.Duration decidedTtl = this.fake.expiries.get(decidedKey);
+		assertThat(pendingTtl).as("提交值随 pending 既有 TTL 续期（不新增专用 TTL）").isNotNull();
+		assertThat(pendingTtl.toMillis()).isPositive();
+		assertThat(decidedTtl).isNotNull();
+		assertThat(decidedTtl.toMillis()).isPositive();
+
+		PendingToolCall sameContent = new PendingToolCall();
+		sameContent.setToolCallId(CALL_ID);
+		sameContent.setName("start_precheck");
+		sameContent.setKind(PendingToolCall.KIND_CONFIRM);
+		sameContent.setStatus(PendingToolCall.APPROVED);
+		sameContent.setPreflight(Map.of("target", Map.of("taskId", "7"),
+				"reportHash", "launch-hash", "submission", importSubmission("upload-1", "COUNTRY.xlsx")));
+		PendingToolCall differentContent = new PendingToolCall();
+		differentContent.setToolCallId(CALL_ID);
+		differentContent.setName("start_precheck");
+		differentContent.setKind(PendingToolCall.KIND_CONFIRM);
+		differentContent.setStatus(PendingToolCall.APPROVED);
+		differentContent.setPreflight(Map.of("target", Map.of("taskId", "7"),
+				"reportHash", "launch-hash", "submission", importSubmission("upload-2", "OTHER.xlsx")));
+
+		RunStore.DecisionClaim secondSame = this.store.tryApplyDecision(RUN_ID, sameContent);
+		RunStore.DecisionClaim secondDifferent = this.store.tryApplyDecision(RUN_ID, differentContent);
+
+		assertThat(secondSame.won()).as("同内容后到同样抢不到").isFalse();
+		assertThat(secondDifferent.won()).as("异内容后到同样抢不到").isFalse();
+		String after = this.fake.hashTables.get(pendingKey).get(CALL_ID);
+		assertThat(after).isEqualTo(raw);
+		assertThat(this.mapper.readTree(after).path("preflight").path("submission").path("files").get(0)
+			.path("uploadFileId").asText()).as("首个提交值不得被后到请求覆盖").isEqualTo("upload-1");
+	}
+
+	private static Map<String, Object> importSubmission(String uploadFileId, String fileName) {
+		Map<String, Object> file = new java.util.LinkedHashMap<>();
+		file.put("uploadFileId", uploadFileId);
+		file.put("fileName", fileName);
+		file.put("size", 12);
+		file.put("type", "xlsx");
+		file.put("coveredDefCodes", List.of("COUNTRY"));
+		Map<String, Object> serverFile = new java.util.LinkedHashMap<>();
+		serverFile.put("defCode", "COUNTRY");
+		serverFile.put("fileName", fileName);
+		serverFile.put("fileType", "UPLOAD");
+		serverFile.put("storageKey", "storage-country");
+		Map<String, Object> submission = new java.util.LinkedHashMap<>();
+		submission.put("mode", "EXCEL");
+		submission.put("defCodes", List.of("COUNTRY"));
+		submission.put("files", List.of(file));
+		submission.put("serverFiles", List.of(serverFile));
+		return submission;
 	}
 
 	/** D5：WAL —— guard 已写、条目仍 PENDING 时，读侧可据 guard 收敛出结论。 */

@@ -104,6 +104,8 @@ export interface TaskFile {
     version?: string
     /** 不可变文件存储键（预检绑定摘要与当前文件比对用） */
     storageKey?: string | null
+    /** 来源上传文件 id（第一段上传返回；同页 UNKNOWN 对账与提交值身份，不用于草稿恢复） */
+    uploadFileId?: string | null
     createdAt?: string
     updatedAt?: string
 }

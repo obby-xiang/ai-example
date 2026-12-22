@@ -609,13 +609,175 @@ class TranscriptEntriesTest {
 		PendingToolCall pending = exportConfirmation(completeExportArguments());
 		pending.setStatus(PendingToolCall.PENDING);
 		PendingToolCall otherConfirm = exportConfirmation(completeExportArguments());
-		otherConfirm.setName("start_export");
+		otherConfirm.setName("create_task");
 		otherConfirm.setStatus(PendingToolCall.APPROVED);
 
 		assertThat(TranscriptEntries.toolCallState(pending, PendingToolCall.PENDING))
 			.doesNotContainKey("submittedValues");
 		assertThat(TranscriptEntries.toolCallState(otherConfirm, PendingToolCall.APPROVED))
 			.doesNotContainKey("submittedValues");
+	}
+
+	@Test
+	void approvedStartPrecheckProjectsPreflightSubmissionAsSubmittedValues() throws Exception {
+		PendingToolCall pending = importConfirmation(importSubmission());
+		pending.setStatus(PendingToolCall.APPROVED);
+
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.APPROVED);
+
+		var projected = confirmedProjection(state);
+		assertThat(projected.get("mode").asText()).isEqualTo("EXCEL");
+		assertThat(projected.get("defCodes")).hasSize(1);
+		assertThat(projected.get("defCodes").get(0).asText()).isEqualTo("COUNTRY");
+		assertThat(projected.get("files")).hasSize(1);
+		assertThat(projected.get("files").get(0).get("uploadFileId").asText()).isEqualTo("upload-1");
+		assertThat(projected.get("files").get(0).get("fileName").asText()).isEqualTo("COUNTRY.xlsx");
+		assertThat(projected.get("files").get(0).get("size").isNumber()).isTrue();
+		assertThat(projected.get("files").get(0).get("size").asInt()).isEqualTo(12);
+		assertThat(projected.get("files").get(0).get("type").asText()).isEqualTo("xlsx");
+		assertThat(projected.get("files").get(0).get("coveredDefCodes").get(0).asText()).isEqualTo("COUNTRY");
+		assertThat(projected.get("serverFiles").get(0).get("defCode").asText()).isEqualTo("COUNTRY");
+		assertThat(projected.get("serverFiles").get(0).get("fileName").asText()).isEqualTo("COUNTRY.xlsx");
+		assertThat(projected.get("serverFiles").get(0).get("fileType").asText()).isEqualTo("UPLOAD");
+		assertThat(projected.get("serverFiles").get(0).get("storageKey").asText()).isEqualTo("storage-country");
+	}
+
+	@Test
+	void executedStartPrecheckWithOkProjectsPreflightSubmission() throws Exception {
+		PendingToolCall pending = importConfirmation(importSubmission());
+		pending.setStatus(PendingToolCall.APPROVED);
+		pending.setExecuted(true);
+		pending.setOutcome(ToolOutcome.OK.wire());
+
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.EXECUTED);
+
+		assertThat(state).containsEntry("outcome", ToolOutcome.OK.wire());
+		assertThat(confirmedProjection(state).get("mode").asText()).isEqualTo("EXCEL");
+	}
+
+	@Test
+	void startPrecheckWithoutAcceptedStateDoesNotProjectSubmission() {
+		PendingToolCall stillPending = importConfirmation(importSubmission());
+		stillPending.setStatus(PendingToolCall.PENDING);
+		PendingToolCall rejected = importConfirmation(importSubmission());
+		rejected.setStatus(PendingToolCall.REJECTED);
+		rejected.setOutcome(ToolOutcome.REJECTED.wire());
+		PendingToolCall cancelled = importConfirmation(importSubmission());
+		cancelled.setStatus(PendingToolCall.CANCELLED);
+		cancelled.setOutcome(ToolOutcome.CANCELLED.wire());
+		PendingToolCall failed = importConfirmation(importSubmission());
+		failed.setStatus(PendingToolCall.APPROVED);
+		failed.setExecuted(true);
+		failed.setOutcome(ToolOutcome.FAILED.wire());
+		PendingToolCall unknown = importConfirmation(importSubmission());
+		unknown.setStatus(PendingToolCall.APPROVED);
+		unknown.setExecuted(true);
+		unknown.setOutcome(ToolOutcome.UNKNOWN.wire());
+		PendingToolCall noSnapshot = importConfirmation(null);
+		noSnapshot.setStatus(PendingToolCall.APPROVED);
+		PendingToolCall snapshotButRejectedEntry = importConfirmation(importSubmission());
+		snapshotButRejectedEntry.setStatus(PendingToolCall.REJECTED);
+
+		assertThat(TranscriptEntries.toolCallState(stillPending, PendingToolCall.PENDING))
+			.doesNotContainKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(rejected, PendingToolCall.REJECTED))
+			.doesNotContainKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(cancelled, PendingToolCall.CANCELLED))
+			.doesNotContainKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(failed, PendingToolCall.EXECUTED))
+			.doesNotContainKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(unknown, PendingToolCall.EXECUTED))
+			.doesNotContainKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(noSnapshot, PendingToolCall.APPROVED))
+			.doesNotContainKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(snapshotButRejectedEntry, PendingToolCall.APPROVED))
+			.as("条目本身不是 APPROVED 时不投影").doesNotContainKey("submittedValues");
+	}
+
+	@Test
+	void startPrecheckProjectionDropsNonWhitelistKeys() throws Exception {
+		Map<String, Object> submission = importSubmission();
+		submission.put("contentBase64", "AAA");
+		submission.put("status", "UPLOADING");
+		submission.put("localId", "local-1");
+		@SuppressWarnings("unchecked")
+		Map<String, Object> file = new java.util.LinkedHashMap<>((Map<String, Object>) ((List<?>) submission.get("files")).getFirst());
+		file.put("unmatchedFiles", List.of("ghost.xlsx"));
+		file.put("error", "boom");
+		submission.put("files", List.of(file));
+		@SuppressWarnings("unchecked")
+		Map<String, Object> serverFile = new java.util.LinkedHashMap<>((Map<String, Object>) ((List<?>) submission.get("serverFiles")).getFirst());
+		serverFile.put("uploadFileId", "spoofed");
+		submission.put("serverFiles", List.of(serverFile));
+		PendingToolCall pending = importConfirmation(submission);
+		pending.setStatus(PendingToolCall.APPROVED);
+
+		var projected = confirmedProjection(TranscriptEntries.toolCallState(pending, PendingToolCall.APPROVED));
+
+		List<String> rootNames = new ArrayList<>();
+		projected.fieldNames().forEachRemaining(rootNames::add);
+		assertThat(rootNames).containsExactly("mode", "defCodes", "files", "serverFiles");
+		List<String> fileNames = new ArrayList<>();
+		projected.get("files").get(0).fieldNames().forEachRemaining(fileNames::add);
+		assertThat(fileNames).containsExactly("uploadFileId", "fileName", "size", "type", "coveredDefCodes");
+		List<String> serverFileNames = new ArrayList<>();
+		projected.get("serverFiles").get(0).fieldNames().forEachRemaining(serverFileNames::add);
+		assertThat(serverFileNames).containsExactly("defCode", "fileName", "fileType", "storageKey");
+		assertThat(projected.toString()).doesNotContain("contentBase64").doesNotContain("UPLOADING")
+			.doesNotContain("local-1").doesNotContain("ghost.xlsx").doesNotContain("spoofed");
+	}
+
+	@Test
+	void startPrecheckProjectsSubmissionFileWithoutSizeField() throws Exception {
+		Map<String, Object> submission = importSubmission();
+		@SuppressWarnings("unchecked")
+		Map<String, Object> withoutSize = new java.util.LinkedHashMap<>(
+			(Map<String, Object>) ((List<?>) submission.get("files")).getFirst());
+		withoutSize.remove("size");
+		submission.put("files", List.of(withoutSize));
+		PendingToolCall pending = importConfirmation(submission);
+		pending.setStatus(PendingToolCall.APPROVED);
+
+		var projected = confirmedProjection(TranscriptEntries.toolCallState(pending, PendingToolCall.APPROVED));
+
+		assertThat(projected.get("files").get(0).has("size")).as("size 缺省允许（不补 0）").isFalse();
+		assertThat(projected.get("files").get(0).get("uploadFileId").asText()).isEqualTo("upload-1");
+	}
+
+	private static PendingToolCall importConfirmation(Map<String, Object> submission) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("host-start-precheck-run-7-7");
+		pending.setName(AiToolNames.START_PRECHECK);
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setArguments("{\"taskId\":7}");
+		Map<String, Object> preflight = new java.util.LinkedHashMap<>();
+		preflight.put("target", Map.of("taskId", "7"));
+		preflight.put("reportHash", "launch-hash");
+		if (submission != null) {
+			preflight.put("submission", submission);
+		}
+		pending.setPreflight(preflight);
+		return pending;
+	}
+
+	private static Map<String, Object> importSubmission() {
+		Map<String, Object> file = new java.util.LinkedHashMap<>();
+		file.put("uploadFileId", "upload-1");
+		file.put("fileName", "COUNTRY.xlsx");
+		file.put("size", 12);
+		file.put("type", "xlsx");
+		file.put("coveredDefCodes", List.of("COUNTRY"));
+		Map<String, Object> serverFile = new java.util.LinkedHashMap<>();
+		serverFile.put("defCode", "COUNTRY");
+		serverFile.put("fileName", "COUNTRY.xlsx");
+		serverFile.put("fileType", "UPLOAD");
+		serverFile.put("storageKey", "storage-country");
+		Map<String, Object> submission = new java.util.LinkedHashMap<>();
+		submission.put("mode", "EXCEL");
+		submission.put("defCodes", List.of("COUNTRY"));
+		submission.put("files", List.of(file));
+		submission.put("serverFiles", List.of(serverFile));
+		return submission;
 	}
 
 	private static PendingToolCall exportConfirmation(String arguments) {

@@ -54,6 +54,15 @@ public class TaskFile {
     @Column(name = "original_path", length = 512)
     private String originalPath;
 
+    /**
+     * 该 UPLOAD 行的来源上传文件标识（两段上传第一段 {@code POST /api/files} 返回的 {@code fileId}）：
+     * 供同页 UNKNOWN 上传按 {@code uploadFileId + coveredDefCodes} 权威对账，不作为草稿恢复依据。
+     */
+    @JsonProperty("uploadFileId")
+    public String getUploadFileId() {
+        return this.originalPath;
+    }
+
     @JsonProperty("fileName")
     @Column(name = "file_name", length = 256)
     private String fileName;

@@ -1781,6 +1781,152 @@
           "reason": "最终暂存 23 文件（22 批准 + ledger 记录）逐文件逐 hunk 审查；同步 31e79f03 后保留上游修改且批准增删行 1322 行一致；commit-backend-focused.log:931,934,950（117/2F 基线 Atomic）、commit-backend-related.log:490,493,509（115/1F1E 基线）、commit-backend-observed.log:2928,2931,2947（81/8F1E 基线）、commit-backend-static.log:26,42,49,59,64（410 源文件/Checkstyle 0/PMD 7.29）、commit-frontend-focused.log:107,108,112（2F/79P 基线卡头）、commit-frontend-complete.log:1590,1591,1595（5F/177P 基线 5 项）、commit-vue-tsc.log:2、commit-eslint-production.log:2 与 git diff --cached --check 均按实际记录；基线失败维持披露；check-d6-sync --standards 与真实 pre-commit 见 commit-logs；全量/真实模型/Redis/服务/浏览器/IDEA Inspect Code 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:35ce37fddf78ac176818168469550b5e5b7202668de55b3071c9945ebea9e3ec",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查最终暂存 28 路径中的 17 个纳管非测试文件（11 个测试文件按 v4 排除）：实现导入准备提交值 importSubmission 白名单校验/原子落库/Transcript 投影/前端只读恢复，server-only ZIP 按 uploadFileId 聚合成单卡与单候选，PMD 原 11 项集合空值以私有 RowsResult/FilesResult(@NonNull 集合 + valid) 闭合。提交轮已同步 origin/main 1bd0b8e1 并保留上游 31e79f03/1bd0b8e1 创建链与结构化状态改动（TranscriptEntries 合并保留 effectiveJobStatus/target），批准增删行未变。DeepSeek 复审 DEEPSEEK-REVIEW-FINAL4.md 与 K3 终审 K31-REVIEW.md 均 APPROVED。IDEA Reformat 9 个后端生产文件返回 ok 且 sha256 一致。最终树门禁证据：COMMIT2/commit-backend-static.log 编译 412 源文件/Checkstyle 0/PMD 7.29.0 BUILD SUCCESS rc=0；COMMIT2/commit-backend-targeted.log 125 tests/0F/0E；COMMIT2/commit-backend-rules-direct.log 4 tests/0F/0E；COMMIT2/commit-frontend-focused.log 86 passed；COMMIT2/commit-vue-tsc.log VUETSC_EXIT=0；COMMIT2/commit-eslint-production.log ESLINT_EXIT=0；git diff --cached --check rc=0；check-d6-sync --standards 与真实 pre-commit 见 COMMIT2 日志；全量测试、真实 Redis Cluster、真实模型、浏览器、服务、IDEA Inspect Code 为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T23:23:30+08:00",
+      "reviewer": "agent-337 / DeepSeek/deepseek-flash（施工与提交执行者；独立 DeepSeek DEEPSEEK-REVIEW-FINAL4.md 与 K3 K31-REVIEW.md 已 APPROVED）",
+      "specChanges": [
+        {
+          "change": "确认请求新增 importSubmission 白名单字段，仅批准 start_precheck 可携带并随 pending.preflight.submission 原子保存；拒绝/取消/其它工具携带即拒绝。",
+          "reason": "按批准方案保存用户确认的导入准备提交值，供 Transcript 投影与只读恢复使用。",
+          "impact": "ConfirmRequest、AiController、ConfirmGate、ToolPreflightService 校验链以及前端 ai.confirm 请求体。"
+        },
+        {
+          "change": "Transcript submittedValues 投影扩展到 KIND_CONFIRM + start_precheck 的 APPROVED 或 EXECUTED/OK，按 mode/defCodes/files/serverFiles 白名单输出且 size 缺省不输出。",
+          "reason": "刷新、重连与历史恢复时还原已批准导入准备卡的只读快照。",
+          "impact": "TranscriptEntries 投影、submitted-values 契约与前端历史回填逻辑。"
+        },
+        {
+          "change": "导入准备卡 server-only ZIP 按 uploadFileId 聚合为单张展示卡与单文件提交候选（coveredDefCodes 有序去重并集），缺 uploadFileId/混合组/覆盖不全失败关闭；EXCEL 保持逐行。",
+          "reason": "修复多配置仅有服务端 UPLOAD 行时 ZIP 候选被按条目拆分导致无法完成同一 confirm。",
+          "impact": "ImportPrepareCard 展示与候选构造、ImportSubmissionRules 的 ZIP 单权威组校验。"
+        },
+        {
+          "change": "ImportSubmissionRules 内部以私有 RowsResult/FilesResult(@NonNull 集合 + valid) 替代 rowsByDefCode 与 normalize* 的集合 return null；失败返回空集合且 valid=false，公开 Result、拒绝 detail、size 契约与成功提交值不变。",
+          "reason": "闭合提交门禁 PMD 11 项 ReturnEmptyCollectionRatherThanNull 与规范 §3.1 集合返回非 null。",
+          "impact": "仅 ImportSubmissionRules 内部方法签名与校验分支；外部 API 与前端契约无变化。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ImportPrepareSubmission.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增白名单值对象：mode/defCodes/files/serverFiles 显式 @JsonProperty；根与 File/ServerFile 以 @JsonAnySetter 捕获白名单外字段并按 CollectionUtils.isNotEmpty 判定；toWhitelistMap 仅输出白名单字段，size 缺省或越界不输出且以 Integer 渲染，不伪造 0；无存储/IO/敏感字段 toString。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 ConfirmGate：submitDecision 新增 ImportPrepareSubmission 重载；拒绝/取消/非 start_precheck 携带 submission 由 rejectUnexpectedImportSubmission 拒绝；批准 start_precheck 缺失候选由 requireImportSubmission 抛 IllegalArgumentException 且零决策零 guard；verifyImportPrecheckConfirmation 固定走 3 参 inspectStartPrecheckLaunch，要求规范化 submission 非空后写 pending.preflight.submission，再由既有 RunStore.tryApplyDecision 原子落库；reportHash 仍为 launchFactsHash。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ImportSubmissionRules.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对校验规则：defCodes 与任务选择集合相等、UPLOAD 行按 defCode 恰一行且 originalPath 非空、ZIP 恰一 uploadFileId 权威组覆盖全集且候选恰一文件、EXCEL 逐项匹配权威 fileName/uploadFileId 并以同一 launch facts 的服务端 size 填充、ZIP 无权威事实保留有界客户端 size 或缺省不输出、引用字段有界且禁止字段拒绝；REFIX4 以私有 RowsResult/FilesResult(@NonNull + valid) 替代集合 return null，失败返回空集合且 valid=false，validate 仅改判 valid 并保持原拒绝 detail；validate 45 行，无 Optional 包集合。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 CheckCode.IMPORT_SUBMISSION 与 ImportLaunchInspection record；3 参 inspectStartPrecheckLaunch 在一次 Task/UPLOAD 行/digest 读取内调用 ImportSubmissionRules.validate 并返回 report+规范化 submission，候选为 null 时与两参入口一致；两参入口委托 null；上游 create_task 的 defCodes/conditions/clearDefinitions 定稿改动完整保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：仅 KIND_CONFIRM + start_precheck 且 APPROVED 或 EXECUTED/OK 时，将 pending.preflight.submission 投影为 submittedValues；白名单仅 mode/defCodes/files(uploadFileId,fileName,可选 size,type,coveredDefCodes)/serverFiles，size 缺省不输出、坏形状/禁止字段/无快照不投影；序列化失败 log.warn 保留异常；同步冲突合并保留上游 effectiveJobStatus 与 target 传递。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：确认入口将 ConfirmRequest 的 importSubmission 原样传给 ConfirmGate.submitDecision 重载，未改变既有确认/拒绝/取消路由与响应结构。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/ConfirmRequest.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 additive 的 importSubmission 字段及 getter/setter，保留既有 6 参构造器；不改变其他请求字段与 Jackson 字段名。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/file/FileUploadService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：上传结果与 replay 通过 putUploadFileId 在去重后恰一个来源文件时输出 fileId（CollectionUtils.size(distinct)==1 并取 getFirst），来源取 TaskFile.originalPath；不改变 matchedFiles/unmatchedFiles/count 结构。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/TaskFile.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增只读派生 JSON 属性 uploadFileId 透出 originalPath，仅用于 UNKNOWN 对账与提交值身份，不改变持久化字段映射与其他响应字段。"
+        },
+        {
+          "path": "frontend/src/api/tasks.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：上传结果类型新增 fileId，uploadFile 支持 onFileId 钩子在第一段响应/回放时回传来源文件 id；未改变请求路径、参数与重试语义。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：只读与可编辑导入准备卡均传 :submission=importPrepareSubmissionOf(part)（仅从段 submittedValues 经严格解析取值，失败为 null 中性卡），submit-handler 将 submission 传给 decide，decide 入参联合 ExportJobInput|ImportPrepareSubmission；上游结构化 jobStatus 与门卡展示改动完整保留。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：提交前仅组件内本地态（无 cardSnapshots/草稿写入）；本地提交按确定顺序上传并经 getFiles 对账；serverOnlyUnits/serverUnitFileName/serverOnlyZipSubmissionFile 在 ZIP 模式按 uploadFileId 聚合展示与单文件候选（coveredDefCodes 有序去重并集、缺 id/混合组/覆盖不全返回 null 失败关闭），EXCEL 保持逐行；首元素访问使用 lodash head；只读由 submission 恢复，无快照保持中性。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：approve start_precheck 时仅当 strict 解析成功才在同一 /api/ai/confirm 携带 importSubmission，解析失败本地 400 回退不发送请求；仅 POST 受理成功后 writeSubmittedValues；历史回填将 start_precheck 与 start_export 并列为 CONFIRM running/succeeded 可接受；普通失败恢复 pending 并回抛详情。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 ImportPrepareSubmission/ImportPrepareSubmissionFile/ImportPrepareSubmissionServerFile 与 ConfirmCallOptions input 联合类型，字段与后端白名单契约一致，无额外可选或越界字段。"
+        },
+        {
+          "path": "frontend/src/types/task.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：TaskFile 类型新增可选 uploadFileId 字段，对应后端 originalPath 透出，未改变其他字段类型。"
+        },
+        {
+          "path": "frontend/src/utils/import-prepare-submission.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：parseImportPrepareSubmission 严格校验白名单键、mode/defCodes/非空不重复数组、file 身份一致、size 有限非负可选、serverFiles 覆盖全部 defCodes 且 ZIP 恰一文件覆盖全集；禁字段/坏形状返回 null；数组首元素经 lodash first 读取；parse catch 走 logCaughtError。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：submittedValuesFromResult 将 start_precheck 纳入可投影工具并保留已有 start_export 与字符串/对象形状校验，未改变其余工具判定。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对无 pom.xml/package.json/锁文件变更：后端复用 Apache Commons CollectionUtils/StringUtils/Strings/ListUtils 与既有 Spring @NonNull、JDK record，前端复用 lodash first/head/size/uniq/trim/join 与既有 logCaughtError；未手写同义判空、未用 Optional 包装集合、未引入新依赖或平行工具类。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对：新 DTO 显式 @JsonProperty，Result/ImportLaunchInspection/RowsResult/FilesResult 为 record 且集合组件 @NonNull，集合返回不再为 null（valid=false 配空集合），布尔方法 is/has 前缀，顺序集合取 getFirst/getLast，判断循环均显式大括号，validate 45 行且方法内复杂度受控，Javadoc 多行块注释，JSON 使用 AiJsonUtils.OBJECT_MAPPER；Checkstyle 0、PMD 7.29.0 0 violations。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对新增异常路径：Transcript serialization 失败 log.warn(..., ex) 保留异常并返回不投影，未打印提交正文或敏感字段；前端解析/提交错误走 logCaughtError，对用户仅透出安全业务 detail；未新增空 catch、上游原始响应体日志或中文技术日志。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未新增或修改 locale/i18n 文案键；导入准备卡复用既有布局与状态展示，server-only ZIP 聚合为单卡且名称取一致文件名或 uploadFileId 组身份（有界），不暴露内部标识；只读卡沿用既有只读原因与下载入口；提交失败保留可编辑与错误详情，成功后转只读。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对：提交值仅随 pending.preflight.submission 由既有 RunStore.tryApplyDecision 原子落库，未新增 Store/Controller/API/Redis 键/TTL/CAS/Lua；未改 RunStore 生产代码，guard 首写与并发语义保持；上传 fileId 仅复用既有响应结构；Redis 持久化集成测试已同步携带候选但真实 Redis/Cluster 运行为 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未修改 SSE/字节流解码、帧拼装或二次转码逻辑；仅对 fileName（≤255）/type（≤64）做长度上界校验且不截断，前端严格 JSON 形状校验不解析半截帧；新增文案与日志均为固定 UTF-8 文本。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 28 文件（17 纳管 + 11 测试）逐文件逐 hunk 审查；同步 1bd0b8e1 保留上游 jobStatus/创建链且批准增删行一致；COMMIT2/commit-backend-static.log:26,42,49,59,64 为编译 412/Checkstyle 0/PMD 7.29 BUILD SUCCESS rc=0；commit-backend-targeted.log:8822,8829,8834 为 125 tests/0F/0E rc=0；commit-backend-rules-direct.log:62,69,74 为 4 tests/0F/0E rc=0；commit-frontend-focused.log 为 86 passed；commit-vue-tsc.log 与 commit-eslint-production.log 均显式 RC=0；IDEA Reformat 9 文件 ok 且 sha256 一致；git diff --cached --check rc=0；check-d6-sync --standards 与真实 pre-commit 见 COMMIT2 日志；全量测试、真实 Redis/Cluster、真实模型、浏览器/E2E、服务、IDEA Inspect Code 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

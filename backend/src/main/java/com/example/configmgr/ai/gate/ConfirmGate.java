@@ -3,6 +3,7 @@ package com.example.configmgr.ai.gate;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.form.GenerativeFormRules;
+import com.example.configmgr.ai.form.ImportPrepareSubmission;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.recovery.ClaimToken;
@@ -1995,12 +1996,21 @@ public class ConfirmGate {
      * {@code event=approval_decided}，让"有人点过、但没生效"这类形态在日志里也有痕迹。
      */
     public Submission submitDecision(String runId, String toolCallId, boolean approved, String reason) {
-        return submitDecision(runId, toolCallId, approved, reason, null);
+        return submitDecision(runId, toolCallId, approved, reason, null, null);
     }
 
     public Submission submitDecision(String runId, String toolCallId, boolean approved, String reason,
                                      ExportJobInput input) {
-        Submission submission = doSubmitDecision(runId, toolCallId, approved, reason, input);
+        return submitDecision(runId, toolCallId, approved, reason, input, null);
+    }
+
+    /**
+     * 人工决策入口（含 {@code start_precheck} 批准的导入提交候选）：候选只在批准该宿主工具时消费，
+     * 规范化后写进同一 {@code pending.preflight.submission}，随批准事实原子落库。
+     */
+    public Submission submitDecision(String runId, String toolCallId, boolean approved, String reason,
+                                     ExportJobInput input, ImportPrepareSubmission importSubmission) {
+        Submission submission = doSubmitDecision(runId, toolCallId, approved, reason, input, importSubmission);
         traceDecision(runId, toolCallId, approved ? "approve" : "reject", submission.pending(),
                 String.valueOf(submission.outcome()), "user");
         return submission;
@@ -2029,7 +2039,7 @@ public class ConfirmGate {
      * 打成 NPE。这是刻意的降级分支，不是给生产路径留的后门。
      */
     private Submission doSubmitDecision(String runId, String toolCallId, boolean approved, String reason,
-                                        ExportJobInput input) {
+                                        ExportJobInput input, ImportPrepareSubmission importSubmission) {
         PendingToolCall pending = pendingForWrite(runId, toolCallId);
         if (pending == null) {
             return new Submission(Outcome.NOT_FOUND, null, false, null);
@@ -2040,6 +2050,7 @@ public class ConfirmGate {
         if (!PendingToolCall.PENDING.equals(pending.getStatus())) {
             return new Submission(Outcome.DUPLICATE, pending, false, null);
         }
+        rejectUnexpectedImportSubmission(runId, pending, approved, importSubmission);
         if (approved && AiToolNames.START_EXPORT.equals(pending.getName())) {
             Submission rejected = prepareExportConfirmation(runId, pending, input);
             if (rejected != null) {
@@ -2047,7 +2058,8 @@ public class ConfirmGate {
             }
         }
         if (approved && AiToolNames.START_PRECHECK.equals(pending.getName())) {
-            verifyImportPrecheckConfirmation(runId, pending);
+            requireImportSubmission(runId, pending, importSubmission);
+            verifyImportPrecheckConfirmation(runId, pending, importSubmission);
         }
         applyPendingDecision(runId, pending, approved, reason);
         RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending);
@@ -2144,14 +2156,48 @@ public class ConfirmGate {
     }
 
     /**
+     * {@code importSubmission} 只允许随 {@code start_precheck} 的批准携带；拒绝/取消与其它工具携带即拒绝
+     * （不沉默消费，也不改写条目）。
+     */
+    private void rejectUnexpectedImportSubmission(String runId, PendingToolCall pending, boolean approved,
+                                                  ImportPrepareSubmission importSubmission) {
+        if (importSubmission == null) {
+            return;
+        }
+        if (!approved || !AiToolNames.START_PRECHECK.equals(pending.getName())) {
+            log.warn("import submission is only accepted when approving start_precheck runId={} toolCallId={} tool={} approved={}",
+                    runId, pending.getToolCallId(), pending.getName(), approved);
+            throw new IllegalArgumentException("Import submission is only accepted when approving start_precheck");
+        }
+    }
+
+    /**
+     * 批准 {@code start_precheck} 必须携带 {@code importSubmission}：缺省即拒绝（不写决策、不改条目），
+     * 不存在"无候选也放行"的分支 —— 否则会出现"已批准但提交值缺失、只读卡无法恢复"的不一致状态。
+     */
+    private void requireImportSubmission(String runId, PendingToolCall pending,
+                                         ImportPrepareSubmission importSubmission) {
+        if (importSubmission != null) {
+            return;
+        }
+        log.warn("import submission is required when approving start_precheck runId={} toolCallId={}",
+                runId, pending.getToolCallId());
+        throw new IllegalArgumentException("Import submission is required when approving start_precheck");
+    }
+
+    /**
      * 导入准备卡的批准前两段复核：先复核准备基线（任务/步骤/排序完整选择集/冲突事实）与挂起时一致；
      * 再执行完整启动预检（每个 defCode 恰好一个 UPLOAD，读取 storageKey/@Version/sha256/size 计算
-     * launchFactsHash）。卡内上传/替换合法（不影响准备基线），批准后以本次 launchFactsHash 写入同一
-     * pending.preflight 供执行前复核与 JobService 行锁复核使用。
+     * launchFactsHash），并在同一次读取内校验/规范化审批随带的 {@code importSubmission}。
+     * 卡内上传/替换合法（不影响准备基线）；两段都通过后把本次 launchFactsHash 与规范化
+     * submission 写入同一 {@code pending.preflight}，供执行前复核、JobService 行锁复核与历史恢复使用。
      */
-    private void verifyImportPrecheckConfirmation(String runId, PendingToolCall pending) {
+    private void verifyImportPrecheckConfirmation(String runId, PendingToolCall pending,
+                                                  ImportPrepareSubmission importSubmission) {
         if (this.preflight == null) {
-            return;
+            log.warn("import preflight service is unavailable before approval; confirmation refused runId={} toolCallId={}",
+                    runId, pending.getToolCallId());
+            throw new IllegalArgumentException("Import preflight is unavailable; confirmation refused");
         }
         RunSnapshot snapshot = this.store.get(runId);
         AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
@@ -2165,14 +2211,22 @@ public class ConfirmGate {
                     runId, pending.getToolCallId());
             throw new IllegalArgumentException("Import preparation baseline changed; confirmation must be refreshed");
         }
-        ToolPreflightService.PreflightReport launch = this.preflight.inspectStartPrecheckLaunch(
-                pending.getArguments(), context);
+        ToolPreflightService.ImportLaunchInspection inspection = this.preflight.inspectStartPrecheckLaunch(
+                pending.getArguments(), context, importSubmission);
+        ToolPreflightService.PreflightReport launch = inspection == null ? null : inspection.report();
         if (launch == null || !launch.pass()) {
             log.warn("import launch precheck failed before approval; confirmation refused runId={} toolCallId={}",
                     runId, pending.getToolCallId());
             throw new IllegalArgumentException("Import launch precheck failed; confirmation must be refreshed");
         }
-        pending.setPreflight(launch.asMap());
+        if (inspection.submission() == null) {
+            log.warn("import submission was not normalized before approval; confirmation refused runId={} toolCallId={}",
+                    runId, pending.getToolCallId());
+            throw new IllegalArgumentException("Import submission could not be normalized; confirmation must be refreshed");
+        }
+        Map<String, Object> storedPreflight = new LinkedHashMap<>(launch.asMap());
+        storedPreflight.put("submission", inspection.submission().toWhitelistMap());
+        pending.setPreflight(storedPreflight);
         log.info("import launch facts verified and recorded on pending runId={} toolCallId={} launchFactsHash={}",
                 runId, pending.getToolCallId(), launch.reportHash());
     }
