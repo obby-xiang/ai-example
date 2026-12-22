@@ -1,0 +1,409 @@
+package com.example.configmgr.ai.excel;
+
+import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.form.FormIssue;
+import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.ai.tool.FrontendToolGuard;
+import com.fasterxml.jackson.databind.JsonNode;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * AI Excel 四工具的参数与结果白名单守卫（下发前 + 回灌前）。
+ *
+ * <p>四工具只在 excel-editor 页面披露和执行；这里的校验只按工具名/字段白名单判定，
+ * 不信任模型给前端的内容。成功结果只允许规格字段，禁止任何 D3/D4 嵌套内容。
+ */
+@Slf4j
+@Component
+public class ExcelToolGuard implements FrontendToolGuard {
+
+    public static final String ARGUMENTS_REJECTED = "EXCEL_TOOL_ARGUMENTS_REJECTED";
+
+    public static final String RESULT_REJECTED = "EXCEL_TOOL_RESULT_REJECTED";
+
+    private static final Set<String> EXCEL_TOOLS = Set.of(AiToolNames.EXCEL_NAVIGATE, AiToolNames.EXCEL_HISTORY,
+            AiToolNames.EXCEL_FIND, AiToolNames.EXCEL_REPLACE);
+
+    private static final Set<String> NAVIGATE_ARGS = Set.of("workbookId", "sheetName", "sheetIndex", "range");
+
+    private static final Set<String> HISTORY_ARGS = Set.of("action", "steps");
+
+    private static final Set<String> FIND_ARGS = Set.of("workbookId", "sheetName", "sheetIndex", "range",
+            "searchString", "matchCase", "wholeCell", "useWildcard", "searchTarget", "searchOrder");
+
+    private static final Set<String> REPLACE_ARGS = Set.of("workbookId", "sheetName", "sheetIndex", "range",
+            "searchString", "matchCase", "wholeCell", "useWildcard", "searchTarget", "searchOrder", "replacement");
+
+    private static final Set<String> RANGE_KEYS = Set.of("row", "col", "rowCount", "colCount");
+
+    private static final Set<String> SEARCH_TARGETS = Set.of("VALUE", "TEXT", "FORMULA");
+
+    private static final Set<String> SEARCH_ORDERS = Set.of("ROW", "COLUMN");
+
+    @Override
+    public boolean canSupport(String toolName) {
+        return toolName != null && EXCEL_TOOLS.contains(toolName);
+    }
+
+    @Override
+    public Verdict inspectArguments(String argumentsJson) {
+        return Verdict.reject(ARGUMENTS_REJECTED, "缺少工具名，无法复核 Excel 工具入参。",
+                List.of("必须显式提供工具名"));
+    }
+
+    @Override
+    public Verdict inspectArguments(String toolName, String argumentsJson) {
+        if (!canSupport(toolName)) {
+            return Verdict.reject(ARGUMENTS_REJECTED, "非 Excel 四工具，未复核。", List.of("工具名不在白名单"));
+        }
+        JsonNode args = parseObject(argumentsJson, toolName, "arguments");
+        if (args == null) {
+            return rejectArgs(List.of("工具参数无法解析为 JSON 对象"));
+        }
+        List<String> issues = new ArrayList<>();
+        requireKnownKeys(args, allowedArguments(toolName), issues);
+        switch (toolName) {
+            case AiToolNames.EXCEL_NAVIGATE -> validateNavigate(args, issues);
+            case AiToolNames.EXCEL_HISTORY -> validateHistory(args, issues);
+            case AiToolNames.EXCEL_FIND -> validateFindLike(args, issues, false);
+            case AiToolNames.EXCEL_REPLACE -> validateFindLike(args, issues, true);
+            default -> issues.add("未知的 Excel 工具");
+        }
+        return issues.isEmpty() ? Verdict.accept() : rejectArgs(issues);
+    }
+
+    private static Set<String> allowedArguments(String toolName) {
+        return switch (toolName) {
+            case AiToolNames.EXCEL_NAVIGATE -> NAVIGATE_ARGS;
+            case AiToolNames.EXCEL_HISTORY -> HISTORY_ARGS;
+            case AiToolNames.EXCEL_FIND -> FIND_ARGS;
+            case AiToolNames.EXCEL_REPLACE -> REPLACE_ARGS;
+            default -> Set.of();
+        };
+    }
+
+    private static void validateNavigate(JsonNode args, List<String> issues) {
+        requireText(args, "workbookId", issues);
+        if (hasAny(args, "sheetName", "sheetIndex")) {
+            validateSheet(args, issues);
+        }
+        validateOptionalRange(args, issues);
+    }
+
+    private static void validateHistory(JsonNode args, List<String> issues) {
+        String action = requireText(args, "action", issues);
+        if (action != null && !"UNDO".equals(action) && !"REDO".equals(action)) {
+            issues.add("action 仅允许 UNDO 或 REDO");
+        }
+        if (args.has("steps") && !args.get("steps").isNull()) {
+            if (!isIntegerValue(args.get("steps")) || args.get("steps").asInt() < 1) {
+                issues.add("steps 必须为正整数");
+            }
+        }
+    }
+
+    private static void validateFindLike(JsonNode args, List<String> issues, boolean replace) {
+        requireText(args, "workbookId", issues);
+        requireText(args, "searchString", issues);
+        if (replace) {
+            JsonNode replacement = args.get("replacement");
+            if (replacement == null || replacement.isNull() || !replacement.isTextual()) {
+                issues.add("replacement 必填且必须为字符串（允许空字符串）");
+            }
+        }
+        boolean hasName = hasNonNull(args, "sheetName");
+        boolean hasIndex = hasNonNull(args, "sheetIndex");
+        if (hasName != hasIndex) {
+            issues.add("sheetName 与 sheetIndex 必须同时提供或同时省略");
+        }
+        if (hasName || hasIndex) {
+            validateSheet(args, issues);
+        }
+        validateOptionalRange(args, issues);
+        validateOptionalBoolean(args, "matchCase", issues);
+        validateOptionalBoolean(args, "wholeCell", issues);
+        validateOptionalBoolean(args, "useWildcard", issues);
+        if (hasNonNull(args, "searchTarget")) {
+            JsonNode target = args.get("searchTarget");
+            if (!target.isTextual() || !SEARCH_TARGETS.contains(target.asText())) {
+                issues.add("searchTarget 仅允许 VALUE、TEXT 或 FORMULA");
+            }
+        }
+        if (hasNonNull(args, "searchOrder")) {
+            JsonNode order = args.get("searchOrder");
+            if (!order.isTextual() || !SEARCH_ORDERS.contains(order.asText())) {
+                issues.add("searchOrder 仅允许 ROW 或 COLUMN");
+            }
+        }
+    }
+
+    private static void validateSheet(JsonNode args, List<String> issues) {
+        if (hasNonNull(args, "sheetName")) {
+            JsonNode name = args.get("sheetName");
+            if (!name.isTextual() || StringUtils.isBlank(name.asText())) {
+                issues.add("sheetName 必须为非空字符串");
+            }
+        }
+        if (hasNonNull(args, "sheetIndex")) {
+            JsonNode index = args.get("sheetIndex");
+            if (!isIntegerValue(index) || index.asInt() < 0) {
+                issues.add("sheetIndex 必须为 0 基非负整数");
+            }
+        }
+    }
+
+    private static void validateOptionalRange(JsonNode args, List<String> issues) {
+        if (!hasNonNull(args, "range")) {
+            return;
+        }
+        JsonNode range = args.get("range");
+        if (!range.isObject()) {
+            issues.add("range 必须为对象");
+            return;
+        }
+        requireKnownKeys(range, RANGE_KEYS, issues);
+        requireIntegerAtLeast(range, "row", 0, issues);
+        requireIntegerAtLeast(range, "col", 0, issues);
+        requireIntegerAtLeast(range, "rowCount", 1, issues);
+        requireIntegerAtLeast(range, "colCount", 1, issues);
+    }
+
+    private static void requireIntegerAtLeast(JsonNode node, String key, int min, List<String> issues) {
+        JsonNode value = node.get(key);
+        if (value == null || !isIntegerValue(value) || value.asInt() < min) {
+            issues.add("range." + key + " 必须为" + (min == 0 ? "非负整数" : "正整数"));
+        }
+    }
+
+    private static void validateOptionalBoolean(JsonNode args, String key, List<String> issues) {
+        if (hasNonNull(args, key) && !args.get(key).isBoolean()) {
+            issues.add(key + " 必须为布尔值");
+        }
+    }
+
+    private static String requireText(JsonNode args, String key, List<String> issues) {
+        JsonNode value = args.get(key);
+        if (value == null || !value.isTextual() || StringUtils.isBlank(value.asText())) {
+            issues.add(key + " 必填且必须为非空字符串");
+            return null;
+        }
+        return value.asText();
+    }
+
+    private static boolean hasAny(JsonNode args, String... keys) {
+        for (String key : keys) {
+            if (hasNonNull(args, key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasNonNull(JsonNode args, String key) {
+        return args.has(key) && !args.get(key).isNull();
+    }
+
+    private static boolean isIntegerValue(JsonNode node) {
+        return node != null && node.isIntegralNumber() && node.canConvertToInt();
+    }
+
+    private static void requireKnownKeys(JsonNode node, Set<String> allowed, List<String> issues) {
+        Iterator<String> names = node.fieldNames();
+        while (names.hasNext()) {
+            String name = names.next();
+            if (!allowed.contains(name)) {
+                issues.add("不允许的字段：" + name);
+            }
+        }
+    }
+
+    private static Verdict rejectArgs(List<String> issues) {
+        List<FormIssue> formIssues = issues.stream().map(message -> FormIssue.field("", ARGUMENTS_REJECTED, message))
+                .toList();
+        return Verdict.rejectIssues(ARGUMENTS_REJECTED, "Excel 工具入参不符合白名单，未下发、未执行。", formIssues);
+    }
+
+    @Override
+    public Verdict inspectResult(String argumentsJson, String resultJson) {
+        return inspectResult(null, null, argumentsJson, resultJson);
+    }
+
+    @Override
+    public Verdict inspectResult(String runId, String toolCallId, String argumentsJson, String resultJson) {
+        String toolName = toolNameOf(argumentsJson);
+        if (!canSupport(toolName)) {
+            return Verdict.reject(RESULT_REJECTED, "非 Excel 四工具结果，未复核。", List.of("工具名不在白名单"));
+        }
+        JsonNode result = parseObject(resultJson, toolName, "result");
+        if (result == null) {
+            return rejectResult(List.of("工具结果无法解析为 JSON 对象"));
+        }
+        JsonNode statusNode = result.get("status");
+        if (statusNode == null || !statusNode.isTextual()) {
+            return rejectResult(List.of("status 必填且必须为字符串"));
+        }
+        String status = statusNode.asText();
+        List<String> issues = new ArrayList<>();
+        switch (toolName) {
+            case AiToolNames.EXCEL_NAVIGATE -> validateNavigateResult(result, status, issues);
+            case AiToolNames.EXCEL_HISTORY -> validateHistoryResult(result, status, issues);
+            case AiToolNames.EXCEL_FIND -> validateFindResult(result, status, issues);
+            case AiToolNames.EXCEL_REPLACE -> validateReplaceResult(result, status, issues);
+            default -> issues.add("未知的 Excel 工具");
+        }
+        return issues.isEmpty() ? Verdict.accept() : rejectResult(issues);
+    }
+
+    /**
+     * 回灌复核接口不带工具名；由已通过入参白名单的入参形状唯一确定工具（四工具入参互不重叠）。
+     */
+    private static String toolNameOf(String argumentsJson) {
+        JsonNode args = parseObject(argumentsJson, "excel_tool", "arguments(toolNameOf)");
+        if (args == null) {
+            return null;
+        }
+        if (args.has("action")) {
+            return AiToolNames.EXCEL_HISTORY;
+        }
+        if (args.has("replacement")) {
+            return AiToolNames.EXCEL_REPLACE;
+        }
+        if (args.has("searchString")) {
+            return AiToolNames.EXCEL_FIND;
+        }
+        if (args.has("workbookId")) {
+            return AiToolNames.EXCEL_NAVIGATE;
+        }
+        return null;
+    }
+
+    private static void validateNavigateResult(JsonNode result, String status, List<String> issues) {
+        if ("rejected".equals(status)) {
+            requireExactKeys(result, Set.of("status"), issues);
+            return;
+        }
+        if (!"succeeded".equals(status)) {
+            issues.add("navigate 结果 status 仅允许 succeeded 或 rejected");
+            return;
+        }
+        requireExactKeys(result, Set.of("status", "workbookId", "workbookInstanceId", "loadGeneration",
+                "activeSheet"), issues);
+        requireResultText(result, "workbookId", issues);
+        requireResultText(result, "workbookInstanceId", issues);
+        requireResultInteger(result, "loadGeneration", 0, issues);
+        JsonNode activeSheet = result.get("activeSheet");
+        if (activeSheet == null || !activeSheet.isObject()) {
+            issues.add("activeSheet 必须为对象");
+            return;
+        }
+        requireExactKeys(activeSheet, Set.of("sheetName", "sheetIndex"), issues);
+        requireResultText(activeSheet, "sheetName", issues);
+        requireResultInteger(activeSheet, "sheetIndex", 0, issues);
+    }
+
+    private static void validateHistoryResult(JsonNode result, String status, List<String> issues) {
+        if (!Set.of("undone", "redone", "stale", "rejected").contains(status)) {
+            issues.add("history 结果 status 仅允许 undone、redone、stale 或 rejected");
+            return;
+        }
+        requireExactKeys(result, Set.of("status", "appliedSteps", "contentVersion", "canUndo", "canRedo"), issues);
+        int minSteps = "undone".equals(status) || "redone".equals(status) ? 1 : 0;
+        requireResultInteger(result, "appliedSteps", minSteps, issues);
+        requireResultInteger(result, "contentVersion", 1, issues);
+        requireResultBoolean(result, "canUndo", issues);
+        requireResultBoolean(result, "canRedo", issues);
+    }
+
+    private static void validateFindResult(JsonNode result, String status, List<String> issues) {
+        if ("completed".equals(status)) {
+            requireExactKeys(result, Set.of("status", "localQueryId"), issues);
+            requireResultText(result, "localQueryId", issues);
+            return;
+        }
+        if ("rejected".equals(status) || "stale".equals(status)) {
+            requireExactKeys(result, Set.of("status"), issues);
+            return;
+        }
+        issues.add("find 结果 status 仅允许 completed、rejected 或 stale");
+    }
+
+    private static void validateReplaceResult(JsonNode result, String status, List<String> issues) {
+        if ("rejected".equals(status) || "stale".equals(status)) {
+            requireExactKeys(result, Set.of("status"), issues);
+            return;
+        }
+        if (!"succeeded".equals(status) && !"partially_applied".equals(status)) {
+            issues.add("replace 结果 status 仅允许 succeeded、stale、rejected 或 partially_applied");
+            return;
+        }
+        requireExactKeys(result, Set.of("status", "planId", "contentVersion"), issues);
+        requireResultText(result, "planId", issues);
+        requireResultInteger(result, "contentVersion", 1, issues);
+    }
+
+    private static void requireExactKeys(JsonNode node, Set<String> allowed, List<String> issues) {
+        Iterator<String> names = node.fieldNames();
+        List<String> seen = new ArrayList<>();
+        while (names.hasNext()) {
+            String name = names.next();
+            seen.add(name);
+            if (!allowed.contains(name)) {
+                issues.add("不允许的结果字段：" + name);
+            }
+        }
+        for (String required : allowed) {
+            if (!node.has(required)) {
+                issues.add("缺少结果字段：" + required);
+            }
+        }
+    }
+
+    private static void requireResultText(JsonNode node, String key, List<String> issues) {
+        JsonNode value = node.get(key);
+        if (value == null || !value.isTextual() || StringUtils.isBlank(value.asText())) {
+            issues.add(key + " 必须为非空字符串");
+        }
+    }
+
+    private static void requireResultInteger(JsonNode node, String key, int min, List<String> issues) {
+        JsonNode value = node.get(key);
+        if (value == null || !isIntegerValue(value) || value.asInt() < min) {
+            issues.add(key + " 必须为" + (min == 0 ? "非负整数" : "不小于 " + min + " 的整数"));
+        }
+    }
+
+    private static void requireResultBoolean(JsonNode node, String key, List<String> issues) {
+        JsonNode value = node.get(key);
+        if (value == null || !value.isBoolean()) {
+            issues.add(key + " 必须为布尔值");
+        }
+    }
+
+    private static Verdict rejectResult(List<String> issues) {
+        List<FormIssue> formIssues = issues.stream().map(message -> FormIssue.field("", RESULT_REJECTED, message))
+                .toList();
+        return Verdict.rejectIssues(RESULT_REJECTED, "Excel 工具结果不符合白名单，未采用。", formIssues);
+    }
+
+    private static JsonNode parseObject(String json, String toolName, String context) {
+        if (StringUtils.isBlank(json)) {
+            return null;
+        }
+        try {
+            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
+            return node != null && node.isObject() ? node : null;
+        } catch (Exception notJson) {
+            log.warn("Excel tool JSON parse failed; rejecting (fail-closed) tool={} context={}", toolName, context,
+                    notJson);
+            return null;
+        }
+    }
+
+}

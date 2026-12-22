@@ -823,6 +823,14 @@ export function findDataSheet(workbook: GC.Spread.Sheets.Workbook): SpreadWorksh
   return count > 0 ? workbook.getSheet(0) : null
 }
 
+/** 当前 activity sheet 是否为注册数据 sheet（辅助表不得被 replace/history 写入）。 */
+export function isRegisteredDataSheet(
+  workbook: GC.Spread.Sheets.Workbook,
+  sheet: SpreadWorksheet | null
+): boolean {
+  return sheet !== null && findDataSheet(workbook) === sheet
+}
+
 // ── JSZip：解包 / 打包 ────────────────────────────────────────────────────────
 
 /** ZIP 条目（解包结果）。 */

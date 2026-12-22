@@ -343,6 +343,212 @@
           "reason": "最终 diff 实测复跑相关 5 文件 128/128 通过（FINAL-128.log），npx vue-tsc --noEmit EXIT=0（FINAL-vue-tsc.log）、npx eslint src EXIT=0（FINAL-eslint.log）；独立 DeepSeek 审查 DEEPSEEK-REVIEW.md APPROVED 与 K3.1 Pro 终审 K31-REVIEW.md APPROVED 已归档；未运行真实模型/真实浏览器回归（本批为静态展示改动，截图证据见 worktree 外 NOTES.md）。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:fa4e6a11b311b8dc778ef64ad5182126efd1d98cc14ee89672a7a056a30ab92c",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 核对 Excel 四工具与确认卡合入（51 文件，含 20 个新增文件；v4 覆盖 29 个非测试文件，22 个测试路径按规则排除）：后端 DANGER+FRONTEND 确认门、D0/D2 预检与 workbookName 失败关闭、原子交接 Lua 清 req/decided、JSON catch 英文 WARN；前端确认卡白名单投影/中英 i18n/logCaughtError、四工具执行器与模态删除；已同步 origin/main 4a68b0c1 并保留上游导入/提示改动。同步后复跑后端 75/75（含真实 Redis 1/1 与上游新增 14 项）、compile、Checkstyle 0、PMD 0；前端相关 51 pass/1 既有基线 R2 fail；vue-tsc RC0、生产 eslint RC0；IDEA Reformat 已执行；独立 DeepSeek FINAL2 APPROVED、K3.1 Pro K31 APPROVED；真实浏览器/模型 NOT_RUN。",
+      "reviewedAt": "2026-12-23T02:21:51+08:00",
+      "reviewer": "agent-337 / DeepSeek/deepseek-flash（提交执行者；独立 DeepSeek 审查 DEEPSEEK-CONFIRM-CARD-REVIEW-FINAL2.md APPROVED、K3.1 Pro 终审 K31-CONFIRM-CARD-REVIEW.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "excel_replace/excel_history 由本地 ElMessageBox 模态预览确认改为 AI 对话内现有 CONFIRM 卡（拒绝/批准）；批准后在报告复核通过前提下原子交接 CONFIRM+APPROVED→FRONTEND+PENDING 并复用 frontend_tool_request/frontend_tool_result",
+          "reason": "用户纠偏规格要求统一确认协议、禁止模态预览与平行按钮",
+          "impact": "影响 Excel 两写工具的确认交互与执行前置状态机；不改变 create_task/start_export/start_precheck 既有确认卡行为与帧协议类型"
+        },
+        {
+          "change": "Excel 写入预检新增 D0/D2 白名单 target（含来自 D0 workbooks 的 workbookName，缺失/空名称失败关闭）、EXCEL_PAGE/EXCEL_WORKBOOK 检查与 reportHash；默认 sheet/range 文案走 ai.hitl.excel 中英文 i18n，空 replacement 原样保留",
+          "reason": "批准方案与 K3 阻断要求卡面展示 Workbook 名称+ID、默认文案国际化且不泄漏 D3/D4",
+          "impact": "影响 Excel 预检载荷/指纹与确认卡展示；不进模型单元格内容、匹配、before/after 或版本字段"
+        },
+        {
+          "change": "新增 Excel 四工具浏览器执行器与本地计划/历史 Store；replace/history 在批准后执行本地查找、非空记录/公式/身份版本/部分落笔/恢复校验，结果走既有 frontend_tool_result 白名单；navigate/find 保持 READ+FRONTEND",
+          "reason": "实现已批准的 AI Excel 四工具规格与 D3/D4 仅留本地原则",
+          "impact": "新增四工具披露与浏览器执行能力及本地内存状态；不改数据库/Redis 业务表与旧工具语义"
+        },
+        {
+          "change": "ToolPreflightService JSON 解析 catch 增加英文 WARN+Throwable/toolName/context 并失败关闭，AiPanel excelConfirmRows catch 改用 logCaughtError；ToolRegistry 精确豁免两写工具 DANGER+FRONTEND 并补充注释",
+          "reason": "K3 终审 B1/B2 与开发规范要求异常可追踪、豁免语义清晰",
+          "impact": "仅影响错误日志/失败关闭与注释；不改变正常路径、协议字段或既有卡交互"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/excel/ExcelToolGuard.java",
+          "status": "checked",
+          "reason": "新增 Excel 四工具入参/结果白名单守卫（覆盖 navigate/history/find/replace 允许字段、range 子键及成功/部分/拒绝/过期结果白名单，拒绝 D3/D4 额外字段）；本次移除未用 Map 导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "退出/清理导出上下文时同时移除 workbookId/workbooks 两个 Excel D0 键，避免旧 Workbook 上下文泄漏到后续轮次；未改其他键清理。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "新增 shouldHandoffApprovedFrontend 判定与 awaitApprovedFrontend 交接分支：CONFIRM+APPROVED 且 FRONTEND 通道条目在报告复核后改为 FRONTEND+PENDING 并复用 awaitFrontend，禁止进入资源锁/认领/FRONTEND_STUB；并保持 executeOnce 原顺序。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "新增 inspectExcelWrite 及拆分辅助方法：参数解析 catch 记录英文 WARN+Throwable 并失败关闭；从 D0 workbooks 解析 workbookName（缺失/空名称失败）；投影 D0/D2 白名单目标与 EXCEL_PAGE/EXCEL_WORKBOOK 检查、impact、reportHash；拆分后满足行数/复杂度门禁。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "新增 HANDOFF_CONFIRM_TO_FRONTEND_SCRIPT 与 handoffConfirmedToFrontend：原子校验 CONFIRM+APPROVED/未执行/参数/reportHash，写 FRONTEND+PENDING、清 req/decided、保留参数/preflight/TTL，重复返回 ALREADY_FRONTEND；并整理 markRequestEmitted 注释位置。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "新增 Excel 四工具名称常量与 ALL 注册表成员（excel_navigate/excel_history/excel_find/excel_replace），不新增其他工具。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "扩展 D0 workbooks 白名单渲染及 workbookId/workbooks 预算处理：workbooks 按完整对象逐条纳入总预算、超限整项省略并注明数量；提取 renderExtraWorkbooks 后方法行数/复杂度满足 Checkstyle/PMD。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "两 Excel 写工具以 DANGER+FRONTEND 注册并在风险/通道不变量中按工具名精确豁免，补充豁免注释；披露与风险查询路径未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "新增 excel_navigate/excel_history/excel_find/excel_replace @Tool 定义与 DANGER/READ FRONTEND 元数据，替换/历史改为 AI 对话确认卡描述；保留上游 create_task 定义改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "确认调用入口在 importSubmission 为空时保持上游原 input 分支，有 importSubmission 时传新重载；Excel 确认仍走既有 /confirm 路径无新增端点。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-22-ai-excel-four-tools.md",
+          "status": "checked",
+          "reason": "新增 Excel 四工具与确认卡施工计划，记录 DANGER+FRONTEND、预检、原子交接、确认卡/i18n/测试与回滚范围；实现与该计划一致。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-22-ai-excel-four-tools-design.md",
+          "status": "checked",
+          "reason": "新增 Excel 四工具与确认卡设计规格，定义 D0/D2 白名单、原子交接状态机、前端执行器本地计划与恢复/部分落笔语义；与实现及审查一致。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "新增 excelConfirmRows 白名单投影（workbookName+ID、sheet/range 默认走 ai.hitl.excel i18n、空 replacement 保留、action/steps），catch 使用 logCaughtError；复用 CONFIRM 卡拒绝/批准按钮并保持 D3/D4 不显示及上游导入卡逻辑。"
+        },
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "扩展 Excel 网格适配能力（activitySheet/selectSheet/selectRange/writeCells、workbook 版本与实例标识、表格快照读取等）供 Excel 四工具宿主调用；未改既有渲染/编辑主路径。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "新增 ai.fields Excel 字段英文 label 映射与 ai.hitl.excel.defaultSheet/defaultRange 英文默认文案，并保留上游 actionHint 文案。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "新增 ai.fields Excel 字段中文 label 映射与 ai.hitl.excel.defaultSheet/defaultRange 中文默认文案，并保留上游 actionHint 文案。"
+        },
+        {
+          "path": "frontend/src/stores/workspace.ts",
+          "status": "checked",
+          "reason": "扩展工作区 D0 上下文上报 workbookId/workbooks（迁移/进入页面/快照与 reset 清理），供 AI 上下文与确认卡使用；未改任务/导出导入流程。"
+        },
+        {
+          "path": "frontend/src/types/excel-ai.ts",
+          "status": "checked",
+          "reason": "新增 Excel AI 本地类型（WorkbookRef/ActiveSheetRef/ExcelRange/SheetTable/LocalEditPlan/匹配与计划结构），仅类型声明无运行时逻辑。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "扩展 ToolPreflightTarget 与确认帧相关类型（Excel workbookId/workbookName/sheetName/sheetIndex/range/D2 字段及 action/steps），保持既有帧字段兼容。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "新增 excel_navigate/excel_history/excel_find/excel_replace 前端工具描述、scope page:excel-editor、参数定义及风险元数据，保持既有前端工具描述不变。"
+        },
+        {
+          "path": "frontend/src/types/workspace.ts",
+          "status": "checked",
+          "reason": "扩展工作区上下文类型增加 excel-editor 页面及 workbookId/workbooks D0 字段。"
+        },
+        {
+          "path": "frontend/src/utils/card-content.ts",
+          "status": "checked",
+          "reason": "为 Excel 确认卡字段新增 FIELD_LABEL_KEYS 中文/英文映射（workbookId/sheet/range/searchString/replacement/searchTarget/searchOrder/matchCase/wholeCell/useWildcard/action/steps），未改既有字段值渲染。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-plans.ts",
+          "status": "checked",
+          "reason": "新增本地 Excel 编辑计划/查询 Store（计划前后矩阵、版本、撤销/重做栈、查询快照与清理），供 replace/history/find 执行器使用；仅内存态。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-tools.ts",
+          "status": "checked",
+          "reason": "新增四个 Excel 浏览器执行器 registerExcelAiTools 与 leaveExcelEditor：replace 本地查找/公式与非空记录校验/身份版本复核/writeCells/部分落笔恢复；history 逐步撤销恢复与后置核对；find/navigate 本地能力；删除模态确认，执行器即批准后执行。"
+        },
+        {
+          "path": "frontend/src/utils/excel.ts",
+          "status": "checked",
+          "reason": "新增 Excel 注册数据 sheet 判定与范围/结构辅助（isRegisteredDataSheet 等），供 AI 工具复用既有 Excel 逻辑。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "扩展前端工具参数校验允许 excel_replace 空 replacement 且拒绝未知字段，补充 excel-editor 页面就绪探针与四工具描述接入；未改超时/去重/权限框架。"
+        },
+        {
+          "path": "frontend/src/utils/sheet-tools.ts",
+          "status": "checked",
+          "reason": "为 sheet 工具适配器新增活动数据表/表格读取等 Excel 所需可选能力，保持旧页面工具路径兼容。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "新增 Excel 四工具摘要展示文案与参数摘要格式（navigate/find/replace/history），兼容旧摘要回退。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "接入 Excel AI 会话与执行器注册/离页 dispose/工作区 D0 同步；删除 ElMessageBox 模态预览与 host.confirm，保留保存/上传/版本/上下文逻辑；仅替换确认入口。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 Apache Commons/StringUtils、Jackson、Spring Data Redis Lua/RedisTemplate、Vue/Pinia/lodash/Tailwind 与项目 i18n/组件；未新增依赖或自写通用工具函数。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "后端新增常量/集合/空值判断复用 StringUtils/CollectionUtils/MapUtils/Objects 与 Lombok；inspectExcelWrite/renderExtra/executeOnce 经拆分满足不超过 50 行、圈复杂度不超过 20，Checkstyle 0、PMD 0；返回不可变空集合。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ToolPreflightService JSON catch 使用英文参数化 WARN 保留 Throwable/toolName/context 并失败关闭；AiPanel catch 走 logCaughtError；未打印单元格/模型原文/D3-D4，错误码沿用既有契约。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "复用现有 CONFIRM 卡拒绝/批准按钮与现有卡头；Excel 字段中文/英文 label 与默认 sheet/range 走 i18n，空 replacement 原样显示，不新增模态/技术话术，D3/D4 不进入卡片。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "HANDOFF_CONFIRM_TO_FRONTEND_SCRIPT 在单 Lua 原子校验并写 FRONTEND+PENDING、清 req/decided、保留 TTL，重复交接幂等；真实 127.0.0.1:6379 验证通过；未新增 Redis 键或 SSE 帧类型，继续复用既有确认/回灌协议。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "实现不新增字节流或 SSE 分片逻辑；新增 i18n 文案为完整中英文，workbookId/name/range/文本值按字符串处理，无截断或代理对/字素切割；JSON 解析失败显式记录并失败关闭。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "同步 origin/main 4a68b0c1 后复跑后端相关 75/75（真实 Redis 1/1、上游新增 14 项）、compile、Checkstyle 0、PMD 0；前端相关 51 pass/1 既有基线 R2 fail；vue-tsc RC0、生产 eslint RC0；IDEA Reformat 10 个后端生产文件；独立 DeepSeek FINAL2 APPROVED 与 K3.1 Pro K31 APPROVED；真实浏览器/模型 NOT_RUN 未写成通过。"
+        }
+      }
     }
   ]
 }

@@ -752,6 +752,37 @@ public class RunStore {
             return {1, repair and prev or ARGV[3], repair and 'REPAIRED' or 'APPLIED'}
             """, List.class);
 
+    private static final RedisScript<List> HANDOFF_CONFIRM_TO_FRONTEND_SCRIPT = new DefaultRedisScript<>("""
+            -- HANDOFF_CONFIRM_TO_FRONTEND: 已批准 CONFIRM 条目原子交接为 FRONTEND+PENDING 并清旧 req 位
+            -- KEYS: pending, req, decided
+            -- ARGV: field, expectedArguments, expectedReportHash, ttlMs
+            local field = ARGV[1]
+            local raw = redis.call('HGET', KEYS[1], field)
+            if not raw then return {0, 'MISSING'} end
+            local ok, obj = pcall(cjson.decode, raw)
+            if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING'} end
+            if obj['kind'] == 'FRONTEND' then return {2, obj['status'] or ''} end
+            if obj['kind'] ~= 'CONFIRM' or obj['status'] ~= 'APPROVED' then return {0, 'NOT_APPROVED'} end
+            if obj['executed'] == true then return {0, 'EXECUTED'} end
+            if (obj['arguments'] or '') ~= ARGV[2] then return {0, 'ARGUMENTS_CHANGED'} end
+            if ARGV[3] ~= '' then
+              local pf = obj['preflight']
+              local hash = pf and pf['reportHash'] or ''
+              if hash ~= ARGV[3] then return {0, 'REPORT_CHANGED'} end
+            end
+            obj['kind'] = 'FRONTEND'
+            obj['status'] = 'PENDING'
+            obj['req'] = false
+            obj['reqAtMs'] = 0
+            redis.call('HSET', KEYS[1], field, cjson.encode(obj))
+            redis.call('PEXPIRE', KEYS[1], ARGV[4])
+            redis.call('HDEL', KEYS[2], field)
+            redis.call('PEXPIRE', KEYS[2], ARGV[4])
+            -- 批准决策 guard 已随交接消费：保留会挡住后续 FRONTEND_RESULT 决策写
+            redis.call('HDEL', KEYS[3], field)
+            return {1, 'TRANSITIONED'}
+            """, List.class);
+
     private static final RedisScript<List> CLAIM_EXECUTION_SCRIPT = new DefaultRedisScript<>("""
             -- CLAIM_EXECUTION: 取消、fence、状态、claim 与完整 pending 原子推进
             -- KEYS: claim, pending, fence, cancel
@@ -4738,6 +4769,43 @@ public class RunStore {
         if (atMs > 0L) {
             pending.setReqAtMs(atMs);
         }
+    }
+
+    /** 确认条目交接为前端执行的结果分类。 */
+    public enum ConfirmHandoffOutcome {
+        TRANSITIONED, ALREADY_FRONTEND, NOT_MATCHING
+    }
+
+    /** 原子交接结果（附带交接后的当前条目）。 */
+    public record ConfirmHandoffResult(ConfirmHandoffOutcome outcome, PendingToolCall pending) {
+    }
+
+    /**
+     * 已批准 CONFIRM 条目的原子交接：{@code CONFIRM+APPROVED -> FRONTEND+PENDING}，并在同一原子边界
+     * 清除旧 {@code ai:req} 位与已消费的批准决策 guard（否则会挡住后续 FRONTEND_RESULT 决策写），
+     * 保留参数/preflight/批准记录与 TTL。重复交接幂等返回当前条目。
+     */
+    public ConfirmHandoffResult handoffConfirmedToFrontend(String runId, String toolCallId,
+                                                           String expectedArguments, String expectedReportHash) {
+        List<?> result;
+        try {
+            result = this.redis.execute(HANDOFF_CONFIRM_TO_FRONTEND_SCRIPT,
+                    List.of(pendingKey(runId), reqKey(runId), decidedKey(runId)), toolCallId,
+                    StringUtils.defaultString(expectedArguments), StringUtils.defaultString(expectedReportHash),
+                    String.valueOf(ttlFor(runId).toMillis()));
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to hand off confirmed tool call " + toolCallId, ex);
+        }
+        long code = result == null || result.isEmpty() || !(result.getFirst() instanceof Number number)
+                ? 0L : number.longValue();
+        PendingToolCall fresh = pendingLenient(runId, toolCallId);
+        if (code == 1L) {
+            return new ConfirmHandoffResult(ConfirmHandoffOutcome.TRANSITIONED, fresh);
+        }
+        if (code == 2L) {
+            return new ConfirmHandoffResult(ConfirmHandoffOutcome.ALREADY_FRONTEND, fresh);
+        }
+        return new ConfirmHandoffResult(ConfirmHandoffOutcome.NOT_MATCHING, fresh);
     }
 
     /**

@@ -94,6 +94,10 @@ export interface WorkspaceSnapshot {
     selectionInitialized: boolean
     /** 导入模式 */
     importMode: ImportMode | null
+    /** 当前活动 Workbook（D0 键 extra.workbookId，仅 excel-editor 页面上报）。 */
+    workbookId?: string | null
+    /** 当前任务条目对应的 Workbook 列表（D0 键 extra.workbooks）。 */
+    workbooks?: Array<{ workbookId: string; defCode: string; name: string }>
     /**
      * 数据版本号（工作区状态变化的单调计数，供 AI 判断是否要重新拉取）。
      * **时间线字段**：进页复位不重置它（见 {@link WorkspaceContract.enterPage}）。

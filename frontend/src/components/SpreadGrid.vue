@@ -46,6 +46,7 @@ import {
   blobToWorkbookJson,
   buildRowsXlsxBlob,
   findDataSheet,
+  isRegisteredDataSheet,
   readRows,
   setRows,
   validateRows,
@@ -572,6 +573,45 @@ let sheetLoadGeneration = 0
  */
 let sheetContentVersion = 0
 
+/** Workbook 级身份：每次组件挂载（每次 Workbook 实例）随机生成，不复用 worksheet 级 ID。 */
+const workbookInstanceId = ((): string => {
+  const cryptoApi = globalThis.crypto as Crypto | undefined
+  const suffix = cryptoApi && typeof cryptoApi.randomUUID === 'function'
+    ? cryptoApi.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  return `wb-${suffix}`
+})()
+
+/** 把一张 worksheet 读成数据表（表头 + 不含表头的数据行，全部转文本；另带 TEXT/FORMULA 本地数据）。 */
+function readSheetTable(sheet: SpreadWorksheet, sheetIndex: number): { sheetName: string; sheetIndex: number; headers: string[]; rows: string[][]; texts: string[][]; formulas: string[][] } {
+  const rowTotal = Math.max(0, sheet.getRowCount())
+  const colTotal = Math.max(0, sheet.getColumnCount())
+  const headers: string[] = []
+  for (let col = 0; col < colTotal; col += 1) {
+    headers.push(String(sheet.getValue(0, col) ?? ''))
+  }
+  const rows: string[][] = []
+  const texts: string[][] = []
+  const formulas: string[][] = []
+  for (let row = 1; row < rowTotal; row += 1) {
+    const values: string[] = []
+    const displayTexts: string[] = []
+    const formulaTexts: string[] = []
+    for (let col = 0; col < colTotal; col += 1) {
+      const raw = sheet.getValue(row, col)
+      values.push(raw === null || raw === undefined ? '' : String(raw))
+      const text = typeof sheet.getText === 'function' ? sheet.getText(row, col) : null
+      displayTexts.push(text === null || text === undefined ? (raw === null || raw === undefined ? '' : String(raw)) : String(text))
+      const formula = typeof sheet.getFormula === 'function' ? sheet.getFormula(row, col) : null
+      formulaTexts.push(formula === null || formula === undefined ? '' : String(formula))
+    }
+    rows.push(values)
+    texts.push(displayTexts)
+    formulas.push(formulaTexts)
+  }
+  return {sheetName: sheet.name(), sheetIndex, headers, rows, texts, formulas}
+}
+
 /** 工作表实例身份（重建换实例 ⇒ 换 id；同一实例稳定）。 */
 let sheetInstanceSequence = 0
 const sheetInstanceIds = new WeakMap<object, string>()
@@ -761,6 +801,68 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
     instanceId: (): string => sheetInstanceIdOf(live()),
     loadGeneration: (): number => sheetLoadGeneration,
     contentVersion: (): number => sheetContentVersion,
+    workbookInstanceId: (): string => workbookInstanceId,
+    activeSheetInfo: () => {
+      const instance = workbook.value
+      if (!instance) {
+        return null
+      }
+      const sheet = instance.getActiveSheet()
+      return sheet ? {sheetName: sheet.name(), sheetIndex: instance.getActiveSheetIndex()} : null
+    },
+    sheetTables: () => {
+      const instance = workbook.value
+      if (!instance) {
+        return []
+      }
+      const tables: Array<{sheetName: string; sheetIndex: number; headers: string[]; rows: string[][]}> = []
+      for (let index = 0; index < instance.getSheetCount(); index += 1) {
+        const sheet = instance.getSheet(index)
+        if (sheet) {
+          tables.push(readSheetTable(sheet, index))
+        }
+      }
+      return tables
+    },
+    activeDataTable: () => {
+      const instance = workbook.value
+      if (!instance) {
+        return null
+      }
+      const index = instance.getActiveSheetIndex()
+      const sheet = instance.getActiveSheet()
+      if (!sheet || !isRegisteredDataSheet(instance, sheet)) {
+        return null
+      }
+      return readSheetTable(sheet, index)
+    },
+    selectSheet: (sheetName: string, sheetIndex: number): boolean => {
+      const instance = workbook.value
+      if (!instance || sheetIndex < 0 || sheetIndex >= instance.getSheetCount()) {
+        return false
+      }
+      const sheet = instance.getSheet(sheetIndex)
+      if (!sheet || sheet.name() !== sheetName) {
+        return false
+      }
+      instance.setActiveSheet(sheet.name())
+      return true
+    },
+    selectRange: (range): boolean => {
+      const sheet = activeSheet()
+      if (!sheet) {
+        return false
+      }
+      const rows = Math.max(0, sheet.getRowCount() - 1)
+      const cols = !isEmpty(fields) ? size(fields) : sheet.getColumnCount()
+      if (range.row < 0 || range.col < 0 || range.rowCount < 1 || range.colCount < 1
+          || range.row + range.rowCount > rows || range.col + range.colCount > cols) {
+        return false
+      }
+      sheet.setSelection(range.row + 1, range.col, range.rowCount, range.colCount)
+      return true
+    },
+    whenLoaded,
     // 屏幕态标记（AI 表格工具治理 §5.4）：只设底色，不碰 cell style 的持久结构、
     // 不调 conditionalFormats —— 后者会进 toWorkbookJson()，而导出链只读值（collectRows）。
     markCells: (cells, tone) => {

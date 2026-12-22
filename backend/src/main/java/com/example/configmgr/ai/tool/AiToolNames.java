@@ -57,6 +57,16 @@ public final class AiToolNames {
 
     public static final String GENERATIVE_FORM = "generative_form";
 
+    // ── AI Excel 四工具（仅 excel-editor 页面披露与执行） ──
+
+    public static final String EXCEL_NAVIGATE = "excel_navigate";
+
+    public static final String EXCEL_HISTORY = "excel_history";
+
+    public static final String EXCEL_FIND = "excel_find";
+
+    public static final String EXCEL_REPLACE = "excel_replace";
+
     // ── 知识库三工具（KbTools）：KB 开关注只过滤这三个 ──
 
     public static final String KB_SEARCH = "kb_search";
@@ -81,6 +91,7 @@ public final class AiToolNames {
     public static final List<String> ALL = List.of(LIST_CONFIG_DEFS, GET_CONFIG_DEF, LIST_TASKS, GET_WORKSPACE_STATE,
             CHECK_JOB_STATUS, READ_TOOL_RESULT, CREATE_TASK,
             DOWNLOAD_EXPORT_FILES, NAVIGATE_TO, GENERATIVE_FORM,
+            EXCEL_NAVIGATE, EXCEL_HISTORY, EXCEL_FIND, EXCEL_REPLACE,
             KB_SEARCH, KB_READ_DOC, KB_LOOKUP_TERM);
 
     /**

@@ -148,6 +148,14 @@ import {withTestIdentity} from '@/utils/test-identity'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {userFacingErrorText} from '@/utils/ui-error'
 import type {SheetAdapter} from '@/utils/sheet-tools'
+import {
+  ExcelWorkbookMetaCache,
+  leaveExcelEditor,
+  registerExcelAiTools,
+  type ExcelAiHost,
+  type ExcelAiSession
+} from '@/utils/excel-ai-tools'
+import {useWorkspaceStore} from '@/stores/workspace'
 import type {ConfigDefinition, ConfigField} from '@/types/definition'
 import type {Task} from '@/types/task'
 
@@ -161,6 +169,8 @@ interface GridApi {
   validateLocal(): ExcelRowIssue[]
 
   getSheetAdapter(): SheetAdapter
+
+  whenLoaded(): Promise<void>
 }
 
 type UploadState = 'loading' | 'ready' | 'draft' | 'missing' | 'error'
@@ -199,6 +209,99 @@ let switchingToken = 0
 let savingToken = 0
 let gridEditSequence = 0
 let uploadOwner: object | null = null
+
+const workspace = useWorkspaceStore()
+let excelAiSession: ExcelAiSession | null = null
+
+/** 已加载 Workbook 的结构元数据缓存（仅本页内存、仅结构；不保存单元格内容，不挂载第二工作簿执行器）。 */
+const workbookMetaCache = new ExcelWorkbookMetaCache()
+
+function rememberWorkbookTables(): void {
+  const id = excelWorkbookId()
+  if (id === null) {
+    return
+  }
+  const adapter = excelAdapter()
+  if (!adapter) {
+    return
+  }
+  workbookMetaCache.remember(id, adapter.sheetTables?.() ?? [], adapter.activeSheetInfo?.() ?? null)
+}
+
+function excelWorkbookId(): string | null {
+  if (taskId.value === null || activeDefCode.value === '') {
+    return null
+  }
+  return `${taskId.value}:${activeDefCode.value}`
+}
+
+function syncExcelWorkspace(): void {
+  if (taskId.value === null || activeDefCode.value === '') {
+    return
+  }
+  workspace.enterPage({
+    pageId: 'excel-editor',
+    page: 'excel-editor',
+    taskType: task.value?.type ?? null,
+    step: task.value?.currentStep ?? null,
+    taskId: taskId.value,
+    workbookId: excelWorkbookId(),
+    workbooks: selectedCodes.value.map((code) => ({
+      workbookId: `${taskId.value}:${code}`,
+      defCode: code,
+      name: defName(code)
+    }))
+  })
+}
+
+function excelAdapter(): SheetAdapter | null {
+  try {
+    return gridRef.value?.getSheetAdapter() ?? null
+  } catch (error) {
+    logCaughtError(error, 'views/ExcelEditorView.vue:excelAdapter')
+    return null
+  }
+}
+
+function buildExcelHost(): ExcelAiHost {
+  return {
+    workbooks: () => selectedCodes.value.map((code) => ({
+      workbookId: `${taskId.value}:${code}`,
+      defCode: code,
+      name: defName(code)
+    })),
+    currentWorkbookId: () => excelWorkbookId(),
+    workbookName: (defCode) => defName(defCode),
+    workbookInstanceId: () => excelAdapter()?.workbookInstanceId?.() ?? '',
+    loadGeneration: () => excelAdapter()?.loadGeneration?.() ?? 0,
+    contentVersion: () => excelAdapter()?.contentVersion?.() ?? 0,
+    activeSheet: () => excelAdapter()?.activeSheetInfo?.() ?? null,
+    tables: () => excelAdapter()?.sheetTables?.() ?? [],
+    activeDataTable: () => excelAdapter()?.activeDataTable?.() ?? null,
+    navigateToWorkbook: async (defCode) => {
+      const switched = await switchTo(defCode)
+      if (!switched) {
+        throw new Error('workbook switch rejected')
+      }
+      await nextTick()
+      await gridRef.value?.whenLoaded()
+      // 切换成功后清理旧 Workbook 结构缓存，只重建新 Workbook 的结构元数据（无单元格内容）
+      workbookMetaCache.clear()
+      rememberWorkbookTables()
+      syncExcelWorkspace()
+    },
+    preflightNavigation: async (target) => workbookMetaCache.preflight(target),
+    selectSheet: async (ref) => excelAdapter()?.selectSheet?.(ref.sheetName, ref.sheetIndex) ?? false,
+    selectRange: (range) => excelAdapter()?.selectRange?.(range) ?? false,
+    writeCells: (updates) => excelAdapter()?.writeCells(updates) ?? {applied: [], error: new Error('grid not ready')}
+  }
+}
+
+function disposeExcelAi(): void {
+  excelAiSession?.dispose()
+  excelAiSession = null
+  workbookMetaCache.clear()
+}
 
 function readRequestedDefCode(): string {
   const raw = route.query.defCode
@@ -389,6 +492,7 @@ async function loadTemplateDraft(
       return
     }
     grid.rebindActiveSheetEvents()
+    rememberWorkbookTables()
     if (!isEmpty(missingHeaders)) {
       ElMessage.warning(t('views.import.msg.missingHeaders', {code, headers: join(missingHeaders, ', ')}))
     }
@@ -478,6 +582,7 @@ async function loadActive(generation: number, code: string): Promise<void> {
       return
     }
     grid.rebindActiveSheetEvents()
+    rememberWorkbookTables()
     if (!isEmpty(missingHeaders)) {
       ElMessage.warning(t('views.import.msg.missingHeaders', {code, headers: join(missingHeaders, ', ')}))
     }
@@ -878,6 +983,7 @@ async function readBackUploadedFile(
       return
     }
     grid.rebindActiveSheetEvents()
+    rememberWorkbookTables()
     if (!isEmpty(missingHeaders)) {
       ElMessage.warning(t('views.import.msg.missingHeaders', {code, headers: join(missingHeaders, ', ')}))
     }
@@ -1040,6 +1146,9 @@ async function switchTo(code: string): Promise<boolean> {
       return false
     }
     await loadActive(generation, code)
+    // 手动或工具切换成功后清理旧 Workbook 结构缓存并重建当前 Workbook 元数据
+    workbookMetaCache.clear()
+    rememberWorkbookTables()
     return true
   } finally {
     if (switchingToken === token) {
@@ -1059,6 +1168,7 @@ function handleBeforeUnload(event: BeforeUnloadEvent): string | undefined {
 
 onMounted(() => {
   window.addEventListener('beforeunload', handleBeforeUnload)
+  excelAiSession = registerExcelAiTools(buildExcelHost())
   void initializeFromRoute()
 })
 
@@ -1068,23 +1178,23 @@ onBeforeUnmount(() => {
   loadToken += 1
   switchingToken += 1
   savingToken += 1
+  disposeExcelAi()
   resetUploadScope()
   window.removeEventListener('beforeunload', handleBeforeUnload)
 })
 
-onBeforeRouteLeave(async () => {
-  if (uploading.value) {
-    return false
-  }
-  if (isReviewLocked.value || dirtyDefs.size === 0) {
-    return true
-  }
-  if (switching.value || loading.value || saving.value) {
-    return false
-  }
-  const outcome = await saveCurrent(false)
-  return outcome.ok
-})
+onBeforeRouteLeave(async () => leaveExcelEditor({
+  uploading: uploading.value,
+  locked: isReviewLocked.value,
+  dirty: dirtyDefs.size > 0,
+  busy: switching.value || loading.value || saving.value,
+  save: async () => (await saveCurrent(false)).ok
+}, disposeExcelAi))
+
+watch(
+    () => [taskId.value, activeDefCode.value, selectedCodes.value.join(','), defs.value.length],
+    () => syncExcelWorkspace()
+)
 
 watch(
     () => [route.query.taskId, route.query.defCode],

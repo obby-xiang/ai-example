@@ -136,7 +136,9 @@ public class ToolPreflightService {
         CREATE_CONDITIONS("筛选条件可用", "Filter conditions valid"),
         CREATE_CONTINUATION("续接目标可用", "Continuation target valid"),
         CREATE_CLEAR_DEFINITIONS("清空配置参数可用", "Clear-definitions flag valid"),
-        IMPORT_SUBMISSION("导入提交内容可用", "Import submission valid");
+        IMPORT_SUBMISSION("导入提交内容可用", "Import submission valid"),
+        EXCEL_PAGE("Excel 编辑页", "Excel editor page"),
+        EXCEL_WORKBOOK("目标 Workbook 一致", "Target workbook matches");
 
         private final String zh;
 
@@ -253,7 +255,8 @@ public class ToolPreflightService {
         if (AiToolNames.ConfirmTool.of(toolName).isPresent()) {
             return true;
         }
-        return TOOL_CREATE_TASK.equals(toolName);
+        return TOOL_CREATE_TASK.equals(toolName) || AiToolNames.EXCEL_REPLACE.equals(toolName)
+                || AiToolNames.EXCEL_HISTORY.equals(toolName);
     }
 
     public String prepareExport(String sessionId, String runId, String argumentsJson, AiContext context) {
@@ -635,6 +638,154 @@ public class ToolPreflightService {
         }
         if (AiToolNames.START_PRECHECK.equals(toolName)) {
             return inspectStartPrecheckLaunch(argumentsJson, context);
+        }
+        if (AiToolNames.EXCEL_REPLACE.equals(toolName) || AiToolNames.EXCEL_HISTORY.equals(toolName)) {
+            return inspectExcelWrite(toolName, argumentsJson, context);
+        }
+        return null;
+    }
+
+    /**
+     * Excel 写入工具（replace/history）的 D0/D2 预检：只校验页面/Workbook 与声明式目标及输入，
+     * 不读取单元格、不查找匹配、不构造 before/after；浏览器执行段仍复核真实数据、版本与实例。
+     */
+    private PreflightReport inspectExcelWrite(String toolName, String argumentsJson, AiContext context) {
+        boolean english = isEnglish();
+        Map<String, Object> target = new LinkedHashMap<>();
+        String currentWorkbookId = excelCurrentWorkbookId(context);
+        boolean replace = AiToolNames.EXCEL_REPLACE.equals(toolName);
+        JsonNode args = parseExcelWriteArguments(toolName, argumentsJson);
+        String requestedWorkbook = replace && args != null && args.hasNonNull("workbookId")
+                ? args.get("workbookId").asText() : currentWorkbookId;
+        String workbookName = resolveExcelWorkbookName(context, requestedWorkbook);
+        target.put("workbookId", requestedWorkbook);
+        target.put("workbookName", workbookName);
+        if (replace) {
+            putExcelReplaceTarget(target, args);
+        } else {
+            putExcelHistoryTarget(target, args);
+        }
+        List<PreflightReport.Check> checks = excelWriteChecks(context, args != null, requestedWorkbook,
+                currentWorkbookId, workbookName, english);
+        boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
+        String impact = excelWriteImpact(replace, english);
+        String hash = reportHash(toolName, target, checks, impact, null, null);
+        return new PreflightReport(pass, target, checks, impact, null, null, null, hash);
+    }
+
+    private static String excelCurrentWorkbookId(AiContext context) {
+        Object extraWorkbookId = context == null || context.getExtra() == null ? null
+                : context.getExtra().get("workbookId");
+        return extraWorkbookId == null ? null : String.valueOf(extraWorkbookId);
+    }
+
+    private static JsonNode parseExcelWriteArguments(String toolName, String argumentsJson) {
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.readTree(StringUtils.defaultString(argumentsJson));
+        } catch (Exception notJson) {
+            log.warn("Failed to parse Excel write arguments; failing closed toolName={} context={}", toolName,
+                    "excel-write-preflight", notJson);
+            return null;
+        }
+    }
+
+    private static void putExcelReplaceTarget(Map<String, Object> target, JsonNode args) {
+        if (args == null) {
+            return;
+        }
+        if (args.hasNonNull("sheetName")) {
+            target.put("sheetName", args.get("sheetName").asText());
+        }
+        if (args.hasNonNull("sheetIndex")) {
+            target.put("sheetIndex", args.get("sheetIndex").asInt());
+        }
+        if (args.has("range") && args.get("range").isObject()) {
+            JsonNode range = args.get("range");
+            Map<String, Object> targetRange = new LinkedHashMap<>();
+            for (String key : List.of("row", "col", "rowCount", "colCount")) {
+                if (range.hasNonNull(key)) {
+                    targetRange.put(key, range.get(key).asInt());
+                }
+            }
+            target.put("range", targetRange);
+        }
+        target.put("searchString", args.hasNonNull("searchString") ? args.get("searchString").asText() : null);
+        target.put("replacement", args.hasNonNull("replacement") ? args.get("replacement").asText() : null);
+        target.put("searchTarget", args.hasNonNull("searchTarget") ? args.get("searchTarget").asText() : "VALUE");
+        target.put("searchOrder", args.hasNonNull("searchOrder") ? args.get("searchOrder").asText() : "ROW");
+        target.put("matchCase", args.hasNonNull("matchCase") && args.get("matchCase").asBoolean());
+        target.put("wholeCell", args.hasNonNull("wholeCell") && args.get("wholeCell").asBoolean());
+        target.put("useWildcard", args.hasNonNull("useWildcard") && args.get("useWildcard").asBoolean());
+    }
+
+    private static void putExcelHistoryTarget(Map<String, Object> target, JsonNode args) {
+        target.put("action", args != null && args.hasNonNull("action") ? args.get("action").asText() : null);
+        target.put("steps", args != null && args.hasNonNull("steps") ? args.get("steps").asInt() : 1);
+    }
+
+    private static List<PreflightReport.Check> excelWriteChecks(AiContext context, boolean argsParsed,
+            String requestedWorkbook, String currentWorkbookId, String workbookName, boolean english) {
+        boolean pageOk = context != null && "excel-editor".equals(context.getPage());
+        boolean workbookMatched = argsParsed && StringUtils.isNotBlank(requestedWorkbook)
+                && StringUtils.equals(requestedWorkbook, currentWorkbookId);
+        boolean workbookOk = workbookMatched && StringUtils.isNotBlank(workbookName);
+        List<PreflightReport.Check> checks = new ArrayList<>(2);
+        Map<String, Object> pageArgs = new LinkedHashMap<>();
+        pageArgs.put("page", context == null ? null : context.getPage());
+        checks.add(PreflightReport.check(CheckCode.EXCEL_PAGE, pageOk, pageArgs,
+                pageOk ? "" : (english ? "Not on the Excel editor page" : "当前不在 Excel 在线编辑页")));
+        Map<String, Object> workbookArgs = new LinkedHashMap<>();
+        workbookArgs.put("workbookId", requestedWorkbook);
+        checks.add(PreflightReport.check(CheckCode.EXCEL_WORKBOOK, workbookOk, workbookArgs,
+                excelWorkbookDetail(english, workbookOk, workbookMatched)));
+        return checks;
+    }
+
+    private static String excelWorkbookDetail(boolean english, boolean workbookOk, boolean workbookMatched) {
+        if (workbookOk) {
+            return "";
+        }
+        if (workbookMatched) {
+            return english ? "Current workbook is not listed in the D0 workbook list"
+                    : "当前工作簿不在 D0 工作簿列表中";
+        }
+        return english ? "Target workbook does not match the current workbook"
+                : "目标 Workbook 与当前活动 Workbook 不一致";
+    }
+
+    private static String excelWriteImpact(boolean replace, boolean english) {
+        if (replace) {
+            return english
+                    ? "Approved: replace matching values in the current workbook; records and versions are still verified before writing"
+                    : "批准后将在当前 Workbook 按上述条件执行替换；执行前仍会复核记录与版本。";
+        }
+        return english
+                ? "Approved: undo or redo the selected AI edit plans in the current workbook; plan state is still verified before writing"
+                : "批准后将在当前 Workbook 按 AI 编辑计划撤销或恢复；执行前仍会核对计划前后状态。";
+    }
+
+    /**
+     * 从当前 D0 {@code workbooks} 列表解析目标 Workbook 名称；缺失/非列表/无对应项/名称为空返回 null，
+     * 由调用方按失败关闭处理（不猜测名称、不回落显示裸 ID）。
+     */
+    private static String resolveExcelWorkbookName(AiContext context, String workbookId) {
+        if (context == null || context.getExtra() == null || StringUtils.isBlank(workbookId)) {
+            return null;
+        }
+        Object raw = context.getExtra().get("workbooks");
+        if (!(raw instanceof List<?> list)) {
+            return null;
+        }
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> map)) {
+                continue;
+            }
+            Object id = map.get("workbookId");
+            if (!StringUtils.equals(workbookId, id == null ? null : String.valueOf(id))) {
+                continue;
+            }
+            Object name = map.get("name");
+            return name instanceof String text && StringUtils.isNotBlank(text) ? text : null;
         }
         return null;
     }

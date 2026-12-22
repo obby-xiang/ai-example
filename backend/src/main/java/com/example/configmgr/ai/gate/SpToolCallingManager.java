@@ -2806,6 +2806,33 @@ public class SpToolCallingManager implements ToolCallingManager {
         return sb.toString();
     }
 
+    private boolean shouldHandoffApprovedFrontend(PendingToolCall pending) {
+        return PendingToolCall.KIND_CONFIRM.equals(pending.getKind())
+                && PendingToolCall.APPROVED.equals(pending.getStatus())
+                && this.toolRegistry.channelOf(pending.getName()) == ToolMeta.Channel.FRONTEND;
+    }
+
+    private String awaitApprovedFrontend(String runId, PendingToolCall pending) {
+        Map<String, Object> preflight = pending.getPreflight();
+        Object hash = preflight == null ? null : preflight.get("reportHash");
+        RunStore.ConfirmHandoffResult handoff = this.store.handoffConfirmedToFrontend(runId,
+                pending.getToolCallId(), pending.getArguments(), hash == null ? "" : String.valueOf(hash));
+        if (handoff.outcome() == RunStore.ConfirmHandoffOutcome.NOT_MATCHING) {
+            log.warn("approved Excel write entry could not be handed off to frontend runId={} tool={} toolCallId={}",
+                    runId, pending.getName(), pending.getToolCallId());
+            return settleBlocked(runId, pending, ErrorCodes.PRECHECK_STALE, PRECHECK_STALE_TEXT);
+        }
+        PendingToolCall fresh = handoff.pending();
+        if (fresh == null) {
+            return settleBlocked(runId, pending, ErrorCodes.PRECHECK_STALE, PRECHECK_STALE_TEXT);
+        }
+        if (handoff.outcome() == RunStore.ConfirmHandoffOutcome.ALREADY_FRONTEND && fresh.isResolved()) {
+            String text = fresh.getResultText();
+            return text == null ? "" : text;
+        }
+        return awaitFrontend(runId, fresh, contextOf(runId));
+    }
+
     /**
      * 前端工具：挂起等前端回灌（结局帧由 ConfirmGate 侧发出）。
      *
@@ -3122,6 +3149,11 @@ public class SpToolCallingManager implements ToolCallingManager {
         String staleReport = verifyApprovedReport(runId, pending, context);
         if (staleReport != null) {
             return staleReport;
+        }
+        // Excel 写入工具：已批准确认条目原子交接为 FRONTEND+PENDING 后复用现有 awaitFrontend，
+        // 禁止进入后端资源锁、认领或执行 FRONTEND_STUB。
+        if (shouldHandoffApprovedFrontend(pending)) {
+            return awaitApprovedFrontend(runId, pending);
         }
 
         // ② F2：目标资源硬校验（参数指向的任务必须存在、类型对得上、且在同一个工作区任务内）
@@ -4766,11 +4798,11 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private String kindOf(String toolName) {
-        if (this.toolRegistry.channelOf(toolName) == ToolMeta.Channel.FRONTEND) {
-            return PendingToolCall.KIND_FRONTEND;
-        }
         if (this.toolRegistry.riskOf(toolName) == ToolMeta.RiskLevel.DANGER) {
             return PendingToolCall.KIND_CONFIRM;
+        }
+        if (this.toolRegistry.channelOf(toolName) == ToolMeta.Channel.FRONTEND) {
+            return PendingToolCall.KIND_FRONTEND;
         }
         return PendingToolCall.KIND_BACKEND;
     }

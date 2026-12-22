@@ -239,8 +239,16 @@ class ToolRegistryDisclosureTest {
 
     @Test
     void everyRegisteredCallbackHasMetadataAndScope() {
-        List<ToolCallback> callbacks = toolRegistry.forContext(
-                AiContext.of("tasks", "EXPORT", "EXPORT", 1L, Map.of()));
+        java.util.Map<String, ToolCallback> byName = new java.util.LinkedHashMap<>();
+        for (ToolCallback callback : toolRegistry.forContext(
+                AiContext.of("tasks", "EXPORT", "EXPORT", 1L, Map.of()))) {
+            byName.putIfAbsent(callback.getToolDefinition().name(), callback);
+        }
+        for (ToolCallback callback : toolRegistry.forContext(
+                AiContext.of("excel-editor", "EXPORT", "EXPORT", 1L, Map.of()))) {
+            byName.putIfAbsent(callback.getToolDefinition().name(), callback);
+        }
+        List<ToolCallback> callbacks = new java.util.ArrayList<>(byName.values());
         assertThat(callbacks).hasSize(toolRegistry.registeredCount());
         for (var callback : callbacks) {
             String name = callback.getToolDefinition().name();
@@ -332,6 +340,31 @@ class ToolRegistryDisclosureTest {
         List<String> values = new ArrayList<>();
         array.forEach(element -> values.add(element.asText()));
         return values;
+    }
+
+    @Test
+    void excelFourToolsAreDisclosedOnlyOnExcelEditorPage() {
+        List<String> excelTools = List.of("excel_navigate", "excel_history", "excel_find", "excel_replace");
+        AiContext editor = AiContext.of("excel-editor", "EXPORT", "EXPORT", 1L, Map.of());
+        assertThat(namesFor(editor)).containsAll(excelTools);
+        assertThat(namesFor(editor)).as("页面外不披露").contains("navigate_to");
+        for (String page : List.of("tasks", "export", "import", "definitions", "data", "settings_ai")) {
+            AiContext other = AiContext.of(page, "EXPORT", "EXPORT", 1L, Map.of());
+            assertThat(namesFor(other)).as("非 excel-editor 页面不披露四工具：" + page)
+                    .doesNotContainAnyElementsOf(excelTools);
+            for (String tool : excelTools) {
+                assertThat(toolRegistry.isContextMatched(tool, other)).as("直接调用也必须拒绝：" + page + "/" + tool)
+                        .isFalse();
+            }
+        }
+        for (String tool : excelTools) {
+            assertThat(toolRegistry.channelOf(tool)).isEqualTo(ToolMeta.Channel.FRONTEND);
+            ToolMeta.RiskLevel expected = tool.equals("excel_replace") || tool.equals("excel_history")
+                    ? ToolMeta.RiskLevel.DANGER
+                    : ToolMeta.RiskLevel.READ;
+            assertThat(toolRegistry.riskOf(tool)).as(tool + " 风险等级").isEqualTo(expected);
+            assertThat(toolRegistry.isContextMatched(tool, editor)).isTrue();
+        }
     }
 
     private List<String> namesFor(AiContext context) {

@@ -136,6 +136,44 @@ class AiControllerWorkspaceContextTest {
 	}
 
 	@Test
+	void frontendToolResultMergesWorkbookContextAndReplacesOldValues() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		Map<String, Object> serverExtra = new LinkedHashMap<>(AiContext.fromMap(snapshot.getContext()).getExtra());
+		serverExtra.put("workbookId", "7:OLD");
+		serverExtra.put("workbooks", List.of(Map.of("workbookId", "7:OLD", "defCode", "OLD", "name", "旧工作簿")));
+		snapshot.setContext(AiContext.of("excel-editor", "IMPORT", "UPLOAD", 42L, "ACTIVE", serverExtra).toMap());
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.runStore.instanceId()).thenReturn("inst-a");
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(pending));
+		Map<String, Object> clientExtra = new LinkedHashMap<>();
+		clientExtra.put("pageId", "excel-editor");
+		clientExtra.put("workbookId", "7:NEW");
+		clientExtra.put("workbooks", List.of(
+				Map.of("workbookId", "7:NEW", "defCode", "NEW", "name", "新工作簿"),
+				Map.of("workbookId", "7:OTHER", "defCode", "OTHER", "name", "另一工作簿")));
+		AiChatRequest.Context context = new AiChatRequest.Context("excel-editor", "IMPORT", "UPLOAD", 42L,
+				"ACTIVE", clientExtra);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
+					false, null, null, context))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		AiContext stored = AiContext.fromMap(snapshot.getContext());
+		assertThat(stored.getExtra().get("workbookId")).as("navigate 后回灌的新 workbookId 覆盖旧值").isEqualTo("7:NEW");
+		assertThat(stored.getExtra().get("workbooks")).as("workbooks 新列表覆盖旧列表")
+			.isEqualTo(List.of(
+					Map.of("workbookId", "7:NEW", "defCode", "NEW", "name", "新工作簿"),
+					Map.of("workbookId", "7:OTHER", "defCode", "OTHER", "name", "另一工作簿")));
+		assertThat(String.valueOf(stored.getExtra().get("workbooks"))).doesNotContain("7:OLD");
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+	}
+
+	@Test
 	void blankWorkspacePageSkipsWriteBackButKeepsDecision() throws Exception {
 		RunSnapshot snapshot = suspendedSnapshot();
 		when(this.runStore.get(RUN)).thenReturn(snapshot);

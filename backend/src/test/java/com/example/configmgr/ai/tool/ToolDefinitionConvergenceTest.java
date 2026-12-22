@@ -41,8 +41,12 @@ class ToolDefinitionConvergenceTest {
 
     private static final String EXPECTED_BASELINE = """
             check_job_status|desc=e205dfe08fa95c6910c31abd80448791fd292d6a289d7d2a6d10e7feb39e8373|schema=10e43a4ceac450daad0cd36316bad276785844b8d4088a1fd16f26cfaa9028b8|scope=[page:tasks, task:*]|risk=READ|channel=BACKEND|category=R
-            create_task|desc=c3994043c88b3c10c71f8c3c5cc719b05fc3e1e4b5cb4d90372e7a0d68a7431f|schema=b91ffa783e8d4c522cc8dfe5e744e8bee0ce39b2b8533b27445fc4486e832f05|scope=[*]|risk=DANGER|channel=BACKEND|category=W
+            create_task|desc=ef6a5363b8da7c8c4489560d51706e498c8ea51680715adfa8a49011ee92a7b7|schema=4c38c9361056a56167e0d1733c4a5f9e9d0b49e0bc09ad4ce7f7070aa181ca4e|scope=[*]|risk=DANGER|channel=BACKEND|category=W
             download_export_files|desc=709bbcb9a2dff154783e5854c9124ab609b0cdf2663d00185b58adf197286169|schema=f2fe1b15731d20f9aafdadc38494ec407c5083f35dbc87d16d72788d6174b3bc|scope=[task:EXPORT/EXPORT]|risk=READ|channel=FRONTEND|category=F
+            excel_find|desc=37a47d9c79f84340c4e1c671eabffab0f4a168f5ac6070472fc5980f29da6da8|schema=3f68f7f17a4aced9202db278a460bac5ebd45bd3225ee18dd69840c7dfb02bc1|scope=[page:excel-editor]|risk=READ|channel=FRONTEND|category=R
+            excel_history|desc=e14ea49cc65eef5c37e671d817d207bd95da4d27c8adc49a66a97a84b24a7741|schema=a21eee130614e01cc38959d71504e5ca73843ab0353d04b2b0a7d0e0bd7b443a|scope=[page:excel-editor]|risk=DANGER|channel=FRONTEND|category=U
+            excel_navigate|desc=d27b8f2a2e17c87688d9d407f27f3485f8f6b15a4dd584b47dccb9e72b9c1b88|schema=71479cbc992257c5d22d8d23bfe15f454ff5530f2de5b6eae9af1c4208146528|scope=[page:excel-editor]|risk=READ|channel=FRONTEND|category=U
+            excel_replace|desc=727179266d0d4864db9b6b2269f691bf4cfd29b206dcd99d1670211bad166b4d|schema=8d2716980eea1551b57104f76001040cbfbb123f6fa5bdc28df387f0751772e8|scope=[page:excel-editor]|risk=DANGER|channel=FRONTEND|category=W
             generative_form|desc=05581b857098548e556e75a60de384cc8ef664af5665e4330ab5df814a0d2a73|schema=9a258b5afe01e472ca1b239d08c11db1ac3c3499ed4ee2b546615d564605a385|scope=[*]|risk=READ|channel=FRONTEND|category=H
             get_config_def|desc=41577888584210c50c84641f21b30135b501b524e18025ad4b33510a2fbbc69c|schema=533b2ca143c6aa16411762199519e01790766597b16a6dcab17f9a9bce57e3dd|scope=[*]|risk=READ|channel=BACKEND|category=R
             get_workspace_state|desc=8464840fac3b55daf0cd01a92351cc484df3933dabeb8f025cf8cf5d04ae5ded|schema=58213a5aeb86afdb7321b5b06d734c4391041070873212e07b82d95bdb3b0693|scope=[*]|risk=READ|channel=BACKEND|category=R
@@ -55,7 +59,7 @@ class ToolDefinitionConvergenceTest {
             read_tool_result|desc=3db43c21ba4e618942f6590c09f3fd6697e4df81e5dc2d090f307676249a9193|schema=fd8944d3df8ce517ef52de333d49e95fa8eb8797997a64c8f84cff73d5efa357|scope=[*]|risk=READ|channel=BACKEND|category=R""";
 
     @Test
-    void thirteenToolsKeepExactDefinitionsAcrossAnnotationOnlySource() {
+    void seventeenToolsKeepExactDefinitionsAcrossAnnotationOnlySource() {
         String baseline = renderedBaseline();
         System.out.println("TOOL_BASELINE_BEGIN\n" + baseline + "\nTOOL_BASELINE_END");
         assertThat(baseline).isEqualTo(EXPECTED_BASELINE);
@@ -78,10 +82,17 @@ class ToolDefinitionConvergenceTest {
             context.refresh();
 
             ToolRegistry registry = context.getBean(ToolRegistry.class);
-            List<ToolCallback> disclosed = registry.forContext(
-                    AiContext.of("tasks", "EXPORT", "EXPORT", null, null));
+            java.util.Map<String, ToolCallback> byName = new java.util.LinkedHashMap<>();
+            for (ToolCallback callback : registry.forContext(AiContext.of("tasks", "EXPORT", "EXPORT", null, null))) {
+                byName.putIfAbsent(callback.getToolDefinition().name(), callback);
+            }
+            for (ToolCallback callback : registry.forContext(
+                    AiContext.of("excel-editor", "EXPORT", "EXPORT", null, null))) {
+                byName.putIfAbsent(callback.getToolDefinition().name(), callback);
+            }
+            List<ToolCallback> disclosed = new ArrayList<>(byName.values());
             List<String> names = disclosed.stream().map(callback -> callback.getToolDefinition().name()).sorted().toList();
-            assertThat(names).hasSize(13).containsExactlyInAnyOrderElementsOf(AiToolNames.ALL);
+            assertThat(names).hasSize(17).containsExactlyInAnyOrderElementsOf(AiToolNames.ALL);
             List<String> lines = new ArrayList<>();
             for (ToolCallback callback : disclosed) {
                 String name = callback.getToolDefinition().name();

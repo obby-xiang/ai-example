@@ -83,4 +83,15 @@ export interface SheetAdapter {
      * 表内内容版本（可选）：这张表自己的内容每变一次 +1（载入 / AI 写入 / 用户手改）。
      */
     contentVersion?(): number
+    /** Workbook 级随机身份（每次挂载一个，不复用 worksheet 级 instanceId）。 */
+    workbookInstanceId?(): string
+    /** 当前活动 sheet 的名称与 0 基索引。 */
+    activeSheetInfo?(): { sheetName: string; sheetIndex: number } | null
+    /** 当前挂载 Workbook 的全部 sheet 数据（仅本地读取，不含公式回写）。 */
+    sheetTables?(): Array<{ sheetName: string; sheetIndex: number; headers: string[]; rows: string[][] }>
+    /** 当前活动注册数据 sheet 的数据表。 */
+    activeDataTable?(): { sheetName: string; sheetIndex: number; headers: string[]; rows: string[][] } | null
+    selectSheet?(sheetName: string, sheetIndex: number): boolean
+    selectRange?(range: { row: number; col: number; rowCount: number; colCount: number }): boolean
+    whenLoaded?(): Promise<void>
 }

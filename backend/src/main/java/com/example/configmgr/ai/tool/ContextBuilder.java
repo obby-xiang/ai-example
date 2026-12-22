@@ -32,7 +32,9 @@ import java.util.regex.Pattern;
  * {@code extra} 契约键）。非白名单键<b>不进系统消息</b>（仍原样留在快照里，供排障时查看）；</li>
  * <li><b>序列化截断</b>：每个值序列化后限长（超长即截断并标 {@code …}），整段 extra 另有总预算，
  * 超出即丢弃剩余键并注明"已省略 N 项" —— 上下文成本可控且"被省略"这件事对模型可见
- * （不静默消失）。</li>
+ * （不静默消失）。{@code workbookId} 同样受单值上限与总预算约束：单值上限内做全角定界中和并完整保留（不截断），
+ * 超限时整值省略并明确标记，绝不截半 ID；{@code workbooks} 按完整对象逐条纳入总预算，
+ * 超出只省略整个对象并注明数量，同样不截半 JSON/ID。</li>
  * </ol>
  *
  * <h2>定界注入收口</h2>
@@ -63,7 +65,7 @@ public class ContextBuilder {
      * 否则客户端可伪造槽位并压掉收集表单。渲染入口见 {@link #renderTaskSlots(TaskSlots)}。
      */
     public static final List<String> ALLOWED_EXTRA_KEYS = List.of("pageId", "selectedDefs", "importMode",
-            "dataVersion", "contractVersion", "recentActions");
+            "dataVersion", "contractVersion", "recentActions", "workbookId", "workbooks");
 
     /**
      * 「任务详情已应用」标记键（{@code extra.selectionSynced}，前端工作区上报）。
@@ -125,7 +127,8 @@ public class ContextBuilder {
             "import", "导入向导",
             "definitions", "配置定义",
             "data", "数据浏览",
-            "settings_ai", "AI 设置");
+            "settings_ai", "AI 设置",
+            "excel-editor", "Excel 在线编辑");
 
     /**
      * 单个 extra 值序列化后的上限（字符）。
@@ -136,6 +139,11 @@ public class ContextBuilder {
      * 整段 extra 的上限（字符）；超出即按白名单顺序截停并标注省略项数。
      */
     public static final int EXTRA_TOTAL_MAX_CHARS = 800;
+
+    /**
+     * {@code workbookId} 超过单值上限时的整值省略标记（不含任何原值片段，绝不截半 ID）。
+     */
+    public static final String WORKBOOK_ID_OMITTED_MARKER = "（超出单值上限，已省略）";
 
     /**
      * 工作区段（{@link #buildContextMessage} 的第一行）：段头是"整段替换从哪儿开始"的唯一锚点。
@@ -413,28 +421,45 @@ public class ContextBuilder {
         if (MapUtils.isEmpty(raw)) {
             return "";
         }
-        Map<String, String> allowed = new LinkedHashMap<>();
-        for (String key : ALLOWED_EXTRA_KEYS) {
-            Object value = raw.get(key);
-            if (value != null) {
-                // 单值先剥不可见字符/换行并按 300 字符截断，再中和可提前闭合定界的收口标签
-                allowed.put(key, safeDelimitedField(serialize(value), EXTRA_VALUE_MAX_CHARS));
-            }
-        }
-        if (MapUtils.isEmpty(allowed)) {
-            return "";
-        }
         Map<String, String> kept = new LinkedHashMap<>();
         int used = 0;
         int omitted = 0;
-        for (Map.Entry<String, String> entry : allowed.entrySet()) {
-            int cost = entry.getKey().length() + entry.getValue().length() + 3;
+        for (String key : ALLOWED_EXTRA_KEYS) {
+            if ("workbooks".equals(key)) {
+                continue;
+            }
+            Object value = raw.get(key);
+            if (value == null) {
+                continue;
+            }
+            String rendered;
+            if ("workbookId".equals(key)) {
+                String serialized = serialize(value);
+                // 直接判长：> 既有单值上限整值省略（不调用截断函数）；<= 上限做全角定界中和但不截断
+                rendered = serialized.length() > EXTRA_VALUE_MAX_CHARS
+                        ? WORKBOOK_ID_OMITTED_MARKER
+                        : completeDelimitedField(serialized);
+            } else {
+                rendered = safeDelimitedField(serialize(value), EXTRA_VALUE_MAX_CHARS);
+            }
+            int cost = key.length() + rendered.length() + 3;
             if (used + cost > EXTRA_TOTAL_MAX_CHARS && MapUtils.isNotEmpty(kept)) {
                 omitted++;
                 continue;
             }
-            kept.put(entry.getKey(), entry.getValue());
+            kept.put(key, rendered);
             used += cost;
+        }
+        Object workbooks = raw.get("workbooks");
+        String renderedWorkbooks = workbooks == null ? null : renderExtraWorkbooks(workbooks, used);
+        if (renderedWorkbooks != null) {
+            kept.put("workbooks", renderedWorkbooks);
+            used += renderedWorkbooks.length() + "workbooks".length() + 3;
+        } else if (workbooks != null) {
+            omitted++;
+        }
+        if (MapUtils.isEmpty(kept)) {
+            return "";
         }
         StringBuilder sb = new StringBuilder();
         sb.append(kept);
@@ -442,6 +467,74 @@ public class ContextBuilder {
             sb.append("（另有 ").append(omitted).append(" 项因超出上下文预算被省略）");
         }
         return sb.toString();
+    }
+
+    private String renderExtraWorkbooks(Object workbooks, int used) {
+        int keyOverhead = "workbooks".length() + 3;
+        int budgetForValue = Math.max(0, EXTRA_TOTAL_MAX_CHARS - used - keyOverhead);
+        return renderWorkbooks(workbooks, budgetForValue);
+    }
+
+    /**
+     * {@code workbooks} 的专用渲染：按完整对象逐条纳入剩余总预算，超出只省略整个对象并注明数量。
+     */
+    private String renderWorkbooks(Object value, int budgetChars) {
+        if (budgetChars < 2) {
+            return null;
+        }
+        if (!(value instanceof List<?> list)) {
+            String rendered = safeDelimitedField(serialize(value), EXTRA_VALUE_MAX_CHARS);
+            return rendered.length() <= budgetChars ? rendered : null;
+        }
+        int limit = budgetChars;
+        for (int pass = 0; pass < 5; pass++) {
+            RenderedEntries entries = renderEntries(list, limit);
+            if (entries.omitted() == 0) {
+                return entries.text();
+            }
+            String marker = "（另有 " + entries.omitted() + " 项因超出上下文预算被省略）";
+            int nextLimit = budgetChars - marker.length();
+            if (nextLimit == limit) {
+                return entries.text() + marker;
+            }
+            if (nextLimit < 2) {
+                return null;
+            }
+            limit = nextLimit;
+        }
+        RenderedEntries entries = renderEntries(list, limit);
+        return entries.omitted() == 0 ? entries.text()
+                : entries.text() + "（另有 " + entries.omitted() + " 项因超出上下文预算被省略）";
+    }
+
+    private record RenderedEntries(String text, int omitted) {
+    }
+
+    private RenderedEntries renderEntries(List<?> list, int budgetChars) {
+        StringBuilder array = new StringBuilder("[");
+        int omitted = 0;
+        int length = 2;
+        for (Object item : list) {
+            String entry = completeDelimitedField(serialize(item));
+            int comma = array.length() > 1 ? 1 : 0;
+            int addition = entry.length() + comma;
+            if (length + addition > budgetChars) {
+                omitted++;
+                continue;
+            }
+            if (comma > 0) {
+                array.append(',');
+            }
+            array.append(entry);
+            length += addition;
+        }
+        array.append(']');
+        return new RenderedEntries(array.toString(), omitted);
+    }
+
+    /** 完整保留原文的定界中和（只剥不可见字符、不截断）。 */
+    static String completeDelimitedField(String raw) {
+        return neutralizeClosingDelimiters(safeField(raw, Integer.MAX_VALUE));
     }
 
     /**

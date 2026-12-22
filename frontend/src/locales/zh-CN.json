@@ -219,7 +219,8 @@
         "import": "导入向导",
         "definitions": "配置定义",
         "data": "数据浏览",
-        "settings_ai": "AI 设置"
+        "settings_ai": "AI 设置",
+        "excel_editor": "Excel 在线编辑"
       },
       "task": "任务 #{id}",
       "step": "步骤 {label}",
@@ -363,6 +364,10 @@
     "hitl": {
       "createTaskConsequence": {
         "EXPORT": "不会立即开始导出。"
+      },
+      "excel": {
+        "defaultSheet": "当前活动注册数据表",
+        "defaultRange": "当前活动数据范围"
       }
     },
     "importPrepare": {
@@ -744,7 +749,19 @@
       "ignoreCase": "忽略大小写",
       "fieldType": "字段类型",
       "maxChars": "最大字符数",
-      "offset": "起始位置"
+      "offset": "起始位置",
+      "workbookId": "工作簿",
+      "sheet": "工作表",
+      "range": "范围",
+      "searchString": "查找内容",
+      "replacement": "替换为",
+      "searchTarget": "查找目标",
+      "searchOrder": "查找顺序",
+      "matchCase": "区分大小写",
+      "wholeCell": "整格匹配",
+      "useWildcard": "使用通配符",
+      "action": "操作",
+      "steps": "步数"
     },
     "values": {
       "level": {
@@ -907,6 +924,22 @@
       "title": "下载导出文件",
       "summary": "下载导出文件",
       "withCount": "下载导出文件（{count} 个配置项）"
+    },
+    "excel_navigate": {
+      "title": "导航 Excel",
+      "summary": "切换工作簿、工作表或选区"
+    },
+    "excel_history": {
+      "title": "Excel 编辑历史",
+      "summary": "按 AI 编辑计划撤销或恢复"
+    },
+    "excel_find": {
+      "title": "查找 Excel 内容",
+      "summary": "在当前工作簿中查找"
+    },
+    "excel_replace": {
+      "title": "替换 Excel 内容",
+      "summary": "预览并确认替换"
     },
     "read_tool_result": {
       "title": "读取截断工具结果",

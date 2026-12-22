@@ -185,7 +185,19 @@ const FIELD_LABEL_KEYS: Record<string, string> = {
     ignoreCase: 'ai.fields.ignoreCase',
     fieldType: 'ai.fields.fieldType',
     maxChars: 'ai.fields.maxChars',
-    offset: 'ai.fields.offset'
+    offset: 'ai.fields.offset',
+    workbookId: 'ai.fields.workbookId',
+    sheet: 'ai.fields.sheet',
+    range: 'ai.fields.range',
+    searchString: 'ai.fields.searchString',
+    replacement: 'ai.fields.replacement',
+    searchTarget: 'ai.fields.searchTarget',
+    searchOrder: 'ai.fields.searchOrder',
+    matchCase: 'ai.fields.matchCase',
+    wholeCell: 'ai.fields.wholeCell',
+    useWildcard: 'ai.fields.useWildcard',
+    action: 'ai.fields.action',
+    steps: 'ai.fields.steps'
 }
 
 const INTERNAL_FIELDS = new Set([

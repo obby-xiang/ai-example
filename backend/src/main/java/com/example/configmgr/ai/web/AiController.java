@@ -1061,7 +1061,7 @@ public class AiController {
      * 客户端可覆盖的页面事实键（换任务时先清掉旧任务作用域，再叠加这些当前页面值）。
      */
     private static final List<String> PAGE_FACT_EXTRA_KEYS = List.of("pageId", "selectedDefs", "selectionSynced",
-            "recentActions", "dataVersion", "contractVersion");
+            "recentActions", "dataVersion", "contractVersion", "workbookId", "workbooks");
 
     /**
      * 选择表单回灌的序列化外壳开销：快照键、冒号、逗号与最外层花括号（按字节级上界取整）。

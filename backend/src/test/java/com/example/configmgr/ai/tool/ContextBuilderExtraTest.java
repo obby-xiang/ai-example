@@ -126,7 +126,7 @@ class ContextBuilderExtraTest {
         // selectionSynced 走 JUDGE_ONLY_EXTRA_KEYS（只判定、不进模型载荷），故不在本表。
         assertThat(new ArrayList<>(ContextBuilder.ALLOWED_EXTRA_KEYS))
                 .containsExactly("pageId", "selectedDefs", "importMode", "dataVersion", "contractVersion",
-                        "recentActions");
+                        "recentActions", "workbookId", "workbooks");
         assertThat(ContextBuilder.JUDGE_ONLY_EXTRA_KEYS).containsExactly(ContextBuilder.SELECTION_SYNCED_KEY);
     }
 

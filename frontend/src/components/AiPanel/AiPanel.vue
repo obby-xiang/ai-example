@@ -4620,6 +4620,61 @@ function gateVisibleRows(part: ToolPart, rows: FieldRow[]): FieldRow[] {
   return part.name === 'create_task' ? visible.filter((row) => row.key !== 'title') : visible
 }
 
+/** Excel 写入工具确认卡：只投影 D0/D2 白名单，不展示匹配数/坐标/before/after/版本等本地数据。 */
+function excelConfirmRows(part: ToolPart): FieldRow[] {
+  let args: Record<string, unknown> = {}
+  try {
+    const parsed: unknown = JSON.parse(part.args || '{}')
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      args = parsed as Record<string, unknown>
+    }
+  } catch (error) {
+    logCaughtError(error, 'components/AiPanel/AiPanel.vue:excelConfirmRows')
+    args = {}
+  }
+  const preflightTarget = part.preflight?.target && typeof part.preflight.target === 'object'
+      ? part.preflight.target as Record<string, unknown>
+      : null
+  const pick = (key: string): unknown => preflightTarget && preflightTarget[key] !== undefined
+      ? preflightTarget[key]
+      : args[key]
+  const rows: FieldRow[] = []
+  const add = (key: string, value: string): void => {
+    rows.push({key, label: cardFieldLabel(key), value})
+  }
+  const workbookId = String(pick('workbookId') ?? '')
+  const workbookName = pick('workbookName')
+  add('workbookId', workbookName !== undefined && workbookName !== null && String(workbookName) !== ''
+      ? `${String(workbookName)} (${workbookId})` : workbookId)
+  if (part.name === 'excel_replace') {
+    const sheetName = pick('sheetName')
+    const sheetIndex = pick('sheetIndex')
+    add('sheet', sheetName !== undefined && sheetName !== null
+        && sheetIndex !== undefined && sheetIndex !== null
+        ? `${String(sheetName)} (${String(sheetIndex)})` : t('ai.hitl.excel.defaultSheet'))
+    const range = pick('range')
+    if (range && typeof range === 'object' && !Array.isArray(range)) {
+      const r = range as Record<string, unknown>
+      add('range', `row=${String(r.row ?? '')}, col=${String(r.col ?? '')}, `
+          + `rowCount=${String(r.rowCount ?? '')}, colCount=${String(r.colCount ?? '')}`)
+    } else {
+      add('range', t('ai.hitl.excel.defaultRange'))
+    }
+    add('searchString', String(pick('searchString') ?? ''))
+    const replacement = pick('replacement')
+    add('replacement', replacement === undefined || replacement === null ? '' : String(replacement))
+    add('searchTarget', String(pick('searchTarget') ?? 'VALUE'))
+    add('searchOrder', String(pick('searchOrder') ?? 'ROW'))
+    add('matchCase', String(Boolean(pick('matchCase'))))
+    add('wholeCell', String(Boolean(pick('wholeCell'))))
+    add('useWildcard', String(Boolean(pick('useWildcard'))))
+  } else {
+    add('action', String(pick('action') ?? ''))
+    add('steps', String(pick('steps') ?? 1))
+  }
+  return rows
+}
+
 /** 门卡卡体展示确认时的参数与 preflight 快照；权威快照覆盖同义参数，避免重复。 */
 function gateRows(part: ToolPart): FieldRow[] {
   return cachedForLocale(
@@ -4628,6 +4683,9 @@ function gateRows(part: ToolPart): FieldRow[] {
       'gateRows',
       [part.args, part.preflight],
       () => {
+        if (part.name === 'excel_replace' || part.name === 'excel_history') {
+          return excelConfirmRows(part)
+        }
         let rows = part.name === 'create_task'
             ? createTaskSummaryRows(part, true)
             : [...argRows(part, true)]
@@ -4645,9 +4703,9 @@ function gateRows(part: ToolPart): FieldRow[] {
           {
             key: 'type',
             label: cardFieldLabel('type'),
-            value: localizedCardFieldValue('type', target.type) ?? target.type
+            value: localizedCardFieldValue('type', target.type) ?? target.type ?? ''
           },
-          {key: 'title', label: cardFieldLabel('title'), value: target.title}
+          {key: 'title', label: cardFieldLabel('title'), value: target.title ?? ''}
         ]
         const hasTaskTypeRow = isCreateTask && rows.some((existing) =>
             existing.key === 'type' || existing.key === 'taskType' || existing.key === 'task')

@@ -583,6 +583,43 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	@Override
+	public ConfirmHandoffResult handoffConfirmedToFrontend(String runId, String toolCallId,
+			String expectedArguments, String expectedReportHash) {
+		synchronized (pendingTable(runId)) {
+			PendingToolCall stored = pendingTable(runId).get(toolCallId);
+			if (stored == null) {
+				return new ConfirmHandoffResult(ConfirmHandoffOutcome.NOT_MATCHING, null);
+			}
+			if (PendingToolCall.KIND_FRONTEND.equals(stored.getKind())) {
+				reqTable(runId).remove(toolCallId);
+				return new ConfirmHandoffResult(ConfirmHandoffOutcome.ALREADY_FRONTEND,
+						pending(runId, toolCallId));
+			}
+			if (!PendingToolCall.KIND_CONFIRM.equals(stored.getKind())
+					|| !PendingToolCall.APPROVED.equals(stored.getStatus()) || stored.isExecuted()) {
+				return new ConfirmHandoffResult(ConfirmHandoffOutcome.NOT_MATCHING, stored);
+			}
+			if (!java.util.Objects.equals(java.util.Objects.toString(stored.getArguments(), ""),
+					java.util.Objects.toString(expectedArguments, ""))) {
+				return new ConfirmHandoffResult(ConfirmHandoffOutcome.NOT_MATCHING, stored);
+			}
+			if (expectedReportHash != null && !expectedReportHash.isEmpty()) {
+				Object hash = stored.getPreflight() == null ? null : stored.getPreflight().get("reportHash");
+				if (!expectedReportHash.equals(String.valueOf(hash))) {
+					return new ConfirmHandoffResult(ConfirmHandoffOutcome.NOT_MATCHING, stored);
+				}
+			}
+			stored.setKind(PendingToolCall.KIND_FRONTEND);
+			stored.setStatus(PendingToolCall.PENDING);
+			stored.setReq(Boolean.FALSE);
+			stored.setReqAtMs(0L);
+			reqTable(runId).remove(toolCallId);
+			decidedTable(runId).remove(toolCallId);
+			return new ConfirmHandoffResult(ConfirmHandoffOutcome.TRANSITIONED, pending(runId, toolCallId));
+		}
+	}
+
+	@Override
 	public PendingToolCall markRequestEmitted(String runId, String toolCallId, long atMs) {
 		PendingToolCall pending = pending(runId, toolCallId);
 		if (pending == null || !PendingToolCall.PENDING.equals(pending.getStatus())) {

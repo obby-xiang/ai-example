@@ -6,8 +6,9 @@
  * AI 表格工具已整体退场。模型代选与步骤推进工具已删除：
  * 选择经 GF 卡提交并由后端 `TaskService.selectDefs` 写入，人工 `nextStep`/`goStep`/`selectDefs` 保留。
  * 所以：
- * - 路由 1 覆盖 `FRONTEND_TOOLS` 登记的前端工具（当前只有 `download_export_files`，
- *   由导出向导页面注册执行器）；
+ * - 路由 1 覆盖 `FRONTEND_TOOLS` 登记的前端工具：`download_export_files`（导出向导页面注册执行器）
+ *   与 AI Excel 四工具 `excel_navigate/excel_history/excel_find/excel_replace`
+ *   （仅 excel-editor 页面注册执行器，离页/卸载时注销）；
  * - 路由 2（兜底直调 `dispatchUiEvent`，与路由 3 是**同一落点**，并非"落回路由 3"）是**补丁②**：
  *   把蓝本形态的工作区动作（`navigate_to` 及蓝本别名）做成可执行能力表（见 `WORKSPACE_ACTIONS`）；
  * - `generative_form` 前端执行接入已落地（GF-B）：`stores/ai.ts` 对 `frontend_tool_request` 特判 +
@@ -239,9 +240,18 @@ function validateArgs(
     args: Record<string, unknown>
 ): { ok: true; coerced: Record<string, unknown> } | { ok: false; reason: string } {
     const coerced: Record<string, unknown> = {...args}
+    const excelTool = descriptor.name.startsWith('excel_')
+    if (excelTool) {
+        const known = new Set(descriptor.args.map((spec) => spec.name))
+        const unknown = Object.keys(args).filter((key) => !known.has(key))
+        if (unknown.length > 0) {
+            return {ok: false, reason: `存在不允许的参数 ${unknown.join(', ')}（不接受 expectedContentVersion 等未知字段）`}
+        }
+    }
     for (const spec of descriptor.args) {
         const value = args[spec.name]
-        if (isNil(value) || value === '') {
+        const allowEmpty = excelTool && descriptor.name === 'excel_replace' && spec.name === 'replacement'
+        if (isNil(value) || (value === '' && !allowEmpty)) {
             if (spec.required) {
                 return {ok: false, reason: `缺少必填参数 ${spec.name}（${spec.description}）`}
             }
@@ -824,7 +834,8 @@ const PAGE_READY_PROBES: Record<WorkspacePageId, readonly string[]> = {
     import: [],
     definitions: [],
     data: [],
-    settings_ai: []
+    settings_ai: [],
+    'excel-editor': []
 }
 
 /** 页面就绪等待上限（毫秒）：超过即如实告知"仍在加载"，不无限等。 */
@@ -878,7 +889,8 @@ const TASK_DETAIL_READY_PROBES: Record<WorkspacePageId, string | null> = {
     import: null,
     definitions: null,
     data: null,
-    settings_ai: null
+    settings_ai: null,
+    'excel-editor': null
 }
 
 /**

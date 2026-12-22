@@ -583,6 +583,8 @@ public class RunContextRefresher {
         clearCreateTaskCandidates(base);
         extra.remove("selectedDefs");
         extra.remove(ContextBuilder.SELECTION_SYNCED_KEY);
+        extra.remove("workbookId");
+        extra.remove("workbooks");
     }
 
     private static void clearCreateTaskCandidates(AiContext base) {

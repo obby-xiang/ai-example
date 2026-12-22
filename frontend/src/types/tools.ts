@@ -67,7 +67,32 @@ export interface FrontendToolDescriptor {
 }
 
 /** 前端工具名（与后端 @Tool(name=...) 严格同名）。 */
-export type FrontendToolName = 'download_export_files'
+export type FrontendToolName =
+    | 'download_export_files'
+    | 'excel_navigate'
+    | 'excel_history'
+    | 'excel_find'
+    | 'excel_replace'
+
+const EXCEL_RANGE_ARG = {
+    name: 'range',
+    type: 'object' as const,
+    required: false,
+    description: '可选 Range：row/col 为 0 基数据坐标，rowCount/colCount 必须为正整数'
+}
+
+const EXCEL_FIND_ARGS = [
+    {name: 'workbookId', type: 'string' as const, required: true, description: '目标 Workbook ID（<taskId>:<defCode>），必须等于当前活动 workbookId'},
+    {name: 'sheetName', type: 'string' as const, required: false, description: '可选工作表名称；与 sheetIndex 必须同时提供'},
+    {name: 'sheetIndex', type: 'number' as const, required: false, description: '可选工作表索引，0 基；与 sheetName 必须同时提供'},
+    EXCEL_RANGE_ARG,
+    {name: 'searchString', type: 'string' as const, required: true, description: '必填非空查找字符串'},
+    {name: 'matchCase', type: 'boolean' as const, required: false, description: '可选，默认 false'},
+    {name: 'wholeCell', type: 'boolean' as const, required: false, description: '可选，默认 false'},
+    {name: 'useWildcard', type: 'boolean' as const, required: false, description: '可选，默认 false'},
+    {name: 'searchTarget', type: 'string' as const, required: false, description: 'VALUE、TEXT 或 FORMULA，默认 VALUE'},
+    {name: 'searchOrder', type: 'string' as const, required: false, description: 'ROW 或 COLUMN，默认 ROW'}
+]
 
 /**
  * 交接型前端工具的帧路由集合：用于识别历史/在途 `ui_request_upload` 帧，
@@ -89,6 +114,53 @@ export const FRONTEND_TOOLS: readonly FrontendToolDescriptor[] = [
         args: [
             {name: 'taskId', type: 'number', required: true, description: '任务ID'},
             {name: 'defCodes', type: 'string[]', required: true, description: '配置定义编码列表（必填非空）'}
+        ]
+    },
+    {
+        name: 'excel_navigate',
+        displayName: '导航 Excel',
+        description: '仅在 excel-editor 页面切换当前任务条目内的 Excel 工作簿、工作表或选区。',
+        channel: 'FRONTEND',
+        riskLevel: 'READ',
+        scopePatterns: ['page:excel-editor'],
+        args: [
+            {name: 'workbookId', type: 'string', required: true, description: '目标 Workbook ID（<taskId>:<defCode>）'},
+            {name: 'sheetName', type: 'string', required: false, description: '可选目标工作表名称'},
+            {name: 'sheetIndex', type: 'number', required: false, description: '可选目标工作表索引，0 基'},
+            EXCEL_RANGE_ARG
+        ]
+    },
+    {
+        name: 'excel_history',
+        displayName: 'Excel 编辑历史',
+        description: '仅在 excel-editor 页面撤销或恢复当前活动 Workbook 中已确认的 AI 替换计划。',
+        channel: 'FRONTEND',
+        riskLevel: 'WRITE',
+        scopePatterns: ['page:excel-editor'],
+        args: [
+            {name: 'action', type: 'string', required: true, description: 'UNDO 或 REDO'},
+            {name: 'steps', type: 'number', required: false, description: '正整数，默认 1'}
+        ]
+    },
+    {
+        name: 'excel_find',
+        displayName: '查找 Excel 内容',
+        description: '仅在 excel-editor 页面的当前挂载 Workbook 内查找。',
+        channel: 'FRONTEND',
+        riskLevel: 'READ',
+        scopePatterns: ['page:excel-editor'],
+        args: EXCEL_FIND_ARGS
+    },
+    {
+        name: 'excel_replace',
+        displayName: '替换 Excel 内容',
+        description: '使用与 excel_find 完全相同的查找条件并额外提供 replacement，由浏览器内部查找、预览并确认后才替换。',
+        channel: 'FRONTEND',
+        riskLevel: 'WRITE',
+        scopePatterns: ['page:excel-editor'],
+        args: [
+            ...EXCEL_FIND_ARGS,
+            {name: 'replacement', type: 'string', required: true, description: '必填替换文本，允许空字符串'}
         ]
     }
 ] as const
@@ -142,7 +214,7 @@ export interface FrontendToolExecution {
 export const WORKSPACE_CONTRACT_VERSION = 1
 
 /** 可被 AI 驱动的页面标识（与 ToolScope 的 page:* 标签一致）。 */
-export type WorkspacePageId = 'tasks' | 'export' | 'import' | 'definitions' | 'data' | 'settings_ai'
+export type WorkspacePageId = 'tasks' | 'export' | 'import' | 'definitions' | 'data' | 'settings_ai' | 'excel-editor'
 
 /** 一键恢复向导的目标（任务中心 → 导出向导）。 */
 export type UiEvent =

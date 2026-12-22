@@ -76,12 +76,30 @@ export type PendingStatus =
 export interface ToolPreflightTarget {
   /** 任务 id（demo 卡面渲染为「任务 #5」）；`create_task` 无此键 */
   taskId?: string | number
-  /** 任务标题（demo：「订单配置导入」）；`create_task` 为待创建任务的标题 */
-  title: string
-  /** 任务类型（demo：「导入」；`create_task` 为待创建类型 EXPORT/IMPORT） */
-  type: string
+  /** 任务标题（demo：「订单配置导入」）；`create_task` 为待创建任务的标题；Excel 工具不携带 */
+  title?: string
+  /** 任务类型（demo：「导入」；`create_task` 为待创建类型 EXPORT/IMPORT）；Excel 工具不携带 */
+  type?: string
   /** 任务状态（demo：「进行中」）；`create_task` 无此键 */
   status?: string
+  /** Excel 写入工具：当前/目标 Workbook ID 与名称（D0） */
+  workbookId?: string
+  workbookName?: string
+  /** Excel replace 声明式 sheet（D0） */
+  sheetName?: string
+  sheetIndex?: number
+  range?: { row?: number; col?: number; rowCount?: number; colCount?: number }
+  /** Excel replace D2 输入（不含任何单元格内容、匹配或版本） */
+  searchString?: string | null
+  replacement?: string | null
+  searchTarget?: string
+  searchOrder?: string
+  matchCase?: boolean
+  wholeCell?: boolean
+  useWildcard?: boolean
+  /** Excel history D2 输入 */
+  action?: string | null
+  steps?: number
 }
 
 /** 单项预检结论（`pass=false` 在门卡形态下不会出现 —— 预检失败后端不弹卡）。 */

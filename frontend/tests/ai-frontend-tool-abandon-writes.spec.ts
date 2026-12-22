@@ -22,6 +22,8 @@ import {
   registerFrontendToolExecutor,
   unregisterFrontendToolExecutor
 } from '@/utils/frontend-tools'
+import { leaveExcelEditor, registerExcelAiTools, type ExcelAiHost } from '@/utils/excel-ai-tools'
+import type { ActiveSheetRef, SheetTable } from '@/types/excel-ai'
 
 const api = vi.hoisted(() => ({
   health: vi.fn(),
@@ -182,5 +184,193 @@ describe('R3 停止：在途工具立即作废（不是只停后续动作）', (
     await pending
 
     expect(useWorkspaceStore().selectedDefs).toEqual([])
+  })
+})
+
+function makeExcelHost(hooks: {
+  onContentVersion?: (calls: number) => void
+  onWrite?: (calls: number) => void
+} = {}) {
+  const state = {
+    table: { sheetName: 'Sheet1', sheetIndex: 0, headers: ['name', 'code'], rows: [['Alpha', 'A-1'], ['Beta', 'B-1']] } as SheetTable,
+    active: { sheetName: 'Sheet1', sheetIndex: 0 } as ActiveSheetRef,
+    version: 1,
+    writes: [] as Array<{ row: number; col: number; value: unknown }>
+  }
+  let versionReads = 0
+  let writeCalls = 0
+  const host: ExcelAiHost = {
+    workbooks: () => [{ workbookId: '7:DEMO', defCode: 'DEMO', name: '演示配置' }],
+    currentWorkbookId: () => '7:DEMO',
+    workbookName: () => '演示配置',
+    workbookInstanceId: () => 'wb-1',
+    loadGeneration: () => 1,
+    contentVersion: () => {
+      versionReads += 1
+      hooks.onContentVersion?.(versionReads)
+      return state.version
+    },
+    activeSheet: () => state.active,
+    tables: () => [state.table],
+    activeDataTable: () => state.table,
+    navigateToWorkbook: async () => undefined,
+    selectSheet: async () => true,
+    selectRange: () => true,
+    writeCells: (updates) => {
+      writeCalls += 1
+      state.writes.push(...updates.map((update) => ({ ...update })))
+      const applied: typeof updates = []
+      for (const update of updates) {
+        const row = state.table.rows[update.row] ?? []
+        row[update.col] = String(update.value)
+        state.table.rows[update.row] = row
+        applied.push(update)
+      }
+      if (applied.length > 0) {
+        state.version += 1
+      }
+      hooks.onWrite?.(writeCalls)
+      return { applied }
+    }
+  }
+  return { host, state }
+}
+
+const REPLACE_ARGS = { workbookId: '7:DEMO', searchString: 'Alpha', replacement: 'Gamma' }
+const CLEAN_LEAVE = {
+  uploading: false,
+  locked: false,
+  dirty: false,
+  busy: false,
+  save: async () => true
+}
+
+describe('R4 Excel 写入工具：批准交接后的停止/离页/超时/迟到续体', () => {
+  beforeEach(() => {
+    useWorkspaceStore().enterPage({ pageId: 'excel-editor', page: 'excel-editor', taskId: 7 })
+  })
+
+  it('批准交接后在途停止：续体不再写单元格（executor 零写、无 plan）', async () => {
+    const store = useAiStore()
+    store.$patch({ loading: true, activeRunId: 'run-1' })
+    let stopPromise: Promise<void> | null = null
+    const { host, state } = makeExcelHost({
+      onContentVersion: (calls) => {
+        if (calls === 1) {
+          stopPromise = store.stop()
+        }
+      }
+    })
+    const session = registerExcelAiTools(host)
+    try {
+      const execution = await executeFrontendTool({ name: 'excel_replace', args: REPLACE_ARGS, budgetMs: 5_000 })
+      const parsed = JSON.parse(execution.result) as Record<string, unknown>
+
+      expect(parsed.status).toBe('rejected')
+      expect(state.writes).toEqual([])
+      expect(state.table.rows[0][0]).toBe('Alpha')
+      expect(session.store.canUndo()).toBe(false)
+      expect(store.lastRoundOutcome).toBe('cancelled')
+      await stopPromise
+    } finally {
+      session.dispose()
+    }
+  })
+
+  it('离页（leaveExcelEditor → dispose）后迟到请求不写；执行中离页也零写', async () => {
+    const { host: lateHost, state: lateState } = makeExcelHost()
+    const lateSession = registerExcelAiTools(lateHost)
+    expect(await leaveExcelEditor(CLEAN_LEAVE, lateSession.dispose)).toBe(true)
+    const late = await executeFrontendTool({ name: 'excel_replace', args: REPLACE_ARGS, budgetMs: 5_000 })
+    expect(late.outcome).toBe('failed')
+    expect(late.availability).toBe('degraded')
+    expect(late.result).toContain('当前不可用')
+    expect(lateState.writes).toEqual([])
+    expect(lateState.table.rows[0][0]).toBe('Alpha')
+
+    let session: ReturnType<typeof registerExcelAiTools> | null = null
+    const { host, state } = makeExcelHost({
+      onContentVersion: (calls) => {
+        if (calls === 1) {
+          void leaveExcelEditor(CLEAN_LEAVE, () => session?.dispose())
+        }
+      }
+    })
+    session = registerExcelAiTools(host)
+    try {
+      const mid = await executeFrontendTool({ name: 'excel_replace', args: REPLACE_ARGS, budgetMs: 5_000 })
+      const parsed = JSON.parse(mid.result) as Record<string, unknown>
+      expect(parsed.status).toBe('rejected')
+      expect(state.writes).toEqual([])
+      expect(state.table.rows[0][0]).toBe('Alpha')
+    } finally {
+      session?.dispose()
+    }
+  })
+
+  it('交接帧已过期（执行期限已到）：timeout 且零写、不启动执行器', async () => {
+    const { host, state } = makeExcelHost()
+    const session = registerExcelAiTools(host)
+    try {
+      const execution = await executeFrontendTool({
+        name: 'excel_replace',
+        args: REPLACE_ARGS,
+        budgetMs: 5_000,
+        expiresAt: Date.now() - 1_000
+      })
+
+      expect(execution.outcome).toBe('timeout')
+      expect(execution.code).toBe('UI_BUDGET_EXHAUSTED')
+      expect(execution.result).toContain('执行期限已到，本次未启动执行器')
+      expect(state.writes).toEqual([])
+      expect(state.table.rows[0][0]).toBe('Alpha')
+      expect(session.store.canUndo()).toBe(false)
+    } finally {
+      session.dispose()
+    }
+  })
+
+  it('迟到续体：撤销多步时停止，已执行步骤保留、后续计划步骤不再落笔', async () => {
+    const store = useAiStore()
+    let armed = false
+    let stopPromise: Promise<void> | null = null
+    const { host, state } = makeExcelHost({
+      onWrite: (calls) => {
+        if (armed && calls === 3) {
+          stopPromise = store.stop()
+        }
+      }
+    })
+    const session = registerExcelAiTools(host)
+    try {
+      const first = await executeFrontendTool({ name: 'excel_replace', args: REPLACE_ARGS, budgetMs: 5_000 })
+      const second = await executeFrontendTool({
+        name: 'excel_replace',
+        args: { workbookId: '7:DEMO', searchString: 'Beta', replacement: 'Delta' },
+        budgetMs: 5_000
+      })
+      expect(JSON.parse(first.result).status).toBe('succeeded')
+      expect(JSON.parse(second.result).status).toBe('succeeded')
+      expect(state.table.rows).toEqual([['Gamma', 'A-1'], ['Delta', 'B-1']])
+      expect(state.writes).toHaveLength(2)
+
+      store.$patch({ loading: true, activeRunId: 'run-1' })
+      armed = true
+      const undo = await executeFrontendTool({
+        name: 'excel_history',
+        args: { action: 'UNDO', steps: 2 },
+        budgetMs: 5_000
+      })
+      const parsed = JSON.parse(undo.result) as Record<string, unknown>
+
+      expect(parsed.status).toBe('rejected')
+      expect(parsed.appliedSteps).toBe(1)
+      expect(state.table.rows).toEqual([['Gamma', 'A-1'], ['Beta', 'B-1']])
+      expect(state.writes).toHaveLength(3)
+      expect(session.store.canUndo()).toBe(true)
+      await stopPromise
+    } finally {
+      session.dispose()
+    }
   })
 })

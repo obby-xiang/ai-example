@@ -219,7 +219,8 @@
         "import": "Import wizard",
         "definitions": "Definitions",
         "data": "Data browser",
-        "settings_ai": "AI settings"
+        "settings_ai": "AI settings",
+        "excel_editor": "Excel editor"
       },
       "task": "Task #{id}",
       "step": "Step {label}",
@@ -363,6 +364,10 @@
     "hitl": {
       "createTaskConsequence": {
         "EXPORT": "Exporting does not start yet."
+      },
+      "excel": {
+        "defaultSheet": "Current registered data sheet",
+        "defaultRange": "Current data range"
       }
     },
     "importPrepare": {
@@ -744,7 +749,19 @@
       "ignoreCase": "Ignore case",
       "fieldType": "Field type",
       "maxChars": "Maximum characters",
-      "offset": "Offset"
+      "offset": "Offset",
+      "workbookId": "Workbook",
+      "sheet": "Sheet",
+      "range": "Range",
+      "searchString": "Find",
+      "replacement": "Replace with",
+      "searchTarget": "Search target",
+      "searchOrder": "Search order",
+      "matchCase": "Match case",
+      "wholeCell": "Whole cell match",
+      "useWildcard": "Use wildcard",
+      "action": "Action",
+      "steps": "Steps"
     },
     "values": {
       "level": {
@@ -907,6 +924,22 @@
       "title": "Download export files",
       "summary": "Download export files",
       "withCount": "Download export files ({count} definitions)"
+    },
+    "excel_navigate": {
+      "title": "Navigate Excel",
+      "summary": "Switch workbook, worksheet, or selection"
+    },
+    "excel_history": {
+      "title": "Excel edit history",
+      "summary": "Undo or redo AI edit plans"
+    },
+    "excel_find": {
+      "title": "Find in Excel",
+      "summary": "Search the current workbook"
+    },
+    "excel_replace": {
+      "title": "Replace in Excel",
+      "summary": "Preview and confirm replacement"
     },
     "read_tool_result": {
       "title": "Read truncated tool result",

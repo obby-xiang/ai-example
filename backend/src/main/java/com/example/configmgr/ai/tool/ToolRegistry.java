@@ -224,6 +224,12 @@ public class ToolRegistry implements SmartInitializingSingleton {
      *
      * <p>为什么必须启动失败：运行期只能二选一（要么死卡、要么绕过确认），没有安全的默认。
      * 启动时点名到工具，比上线后在确认卡上发现"点了没反应"或"没点就写了"容易查得多。
+     *
+     * <p><b>Excel 写入工具例外</b>：{@code excel_replace}/{@code excel_history} 采用
+     * {@code DANGER + FRONTEND}，但不会死锁：确认门先按 {@code kind=CONFIRM} 挂起等人批准，
+     * 批准且报告复核通过后由 {@code awaitApprovedFrontend} 原子交接为 {@code FRONTEND + PENDING}，
+     * 再复用既有前端回灌通道；风险档保证进入确认门、通道保证由浏览器执行。例外仅按这两个
+     * 工具名精确放行，其他 {@code DANGER + FRONTEND} 仍在启动期拒绝。
      */
     private void assertRiskChannelInvariant() {
         List<String> dangerousFrontend = new ArrayList<>();
@@ -231,7 +237,9 @@ public class ToolRegistry implements SmartInitializingSingleton {
         for (ToolMeta meta : metaMap.values()) {
             ToolMeta.RiskLevel risk = meta.getRiskLevel();
             ToolMeta.Channel channel = meta.getChannel();
-            if (risk == ToolMeta.RiskLevel.DANGER && channel != ToolMeta.Channel.BACKEND) {
+            boolean excelWriteHandoff = AiToolNames.EXCEL_REPLACE.equals(meta.getName())
+                    || AiToolNames.EXCEL_HISTORY.equals(meta.getName());
+            if (risk == ToolMeta.RiskLevel.DANGER && channel != ToolMeta.Channel.BACKEND && !excelWriteHandoff) {
                 dangerousFrontend.add(meta.getName());
             }
             if (channel == ToolMeta.Channel.BACKEND && risk != ToolMeta.RiskLevel.READ

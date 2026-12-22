@@ -15,7 +15,7 @@ describe('T-42：前端登记表与权威名册一致', () => {
 
   it('AI 表格/在线编辑器退场后，注册表只剩人工下载', () => {
     const names = FRONTEND_TOOLS.map((tool) => tool.name)
-    expect(names).toEqual(['download_export_files'])
+    expect(names).toEqual(['download_export_files', 'excel_navigate', 'excel_history', 'excel_find', 'excel_replace'])
     for (const name of ['open_export_file_editor', 'read_sheet_summary',
       'aggregate_sheet', 'inspect_columns', 'review_cells', 'find_rows', 'normalize_column', 'replace_values',
       'update_rows', 'undo_last_sheet_edit']) {

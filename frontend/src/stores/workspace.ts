@@ -61,7 +61,8 @@ const PAGE_ROUTES: Record<WorkspacePageId, string> = {
   import: ROUTE_NAMES.importWizard,
   definitions: ROUTE_NAMES.definitions,
   data: ROUTE_NAMES.dataBrowser,
-  settings_ai: ROUTE_NAMES.aiSettings
+  settings_ai: ROUTE_NAMES.aiSettings,
+  'excel-editor': ROUTE_NAMES.excelEditor
 }
 
 /** 页面 id 的中文名（**回灌给模型的说明文本用**；C5 红线：切 en 后仍须是中文）。 */
@@ -71,7 +72,8 @@ const PAGE_LABELS: Record<WorkspacePageId, string> = {
   import: '导入向导',
   definitions: '配置定义',
   data: '数据浏览',
-  settings_ai: 'AI 设置'
+  settings_ai: 'AI 设置',
+  'excel-editor': 'Excel 在线编辑'
 }
 
 /**
@@ -84,11 +86,13 @@ const PAGE_LABEL_KEYS: Record<WorkspacePageId, string> = {
   import: 'ai.workspace.page.import',
   definitions: 'ai.workspace.page.definitions',
   data: 'ai.workspace.page.data',
-  settings_ai: 'ai.workspace.page.settings_ai'
+  settings_ai: 'ai.workspace.page.settings_ai',
+  'excel-editor': 'ai.workspace.page.excel_editor'
 }
 
 type WorkspacePageState = Pick<WorkspaceSnapshot,
-    'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'selectionInitialized' | 'importMode'>
+    'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'selectionInitialized' | 'importMode'
+    | 'workbookId' | 'workbooks'>
 
 function resetWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSnapshot>): void {
   store.taskType = init.taskType ?? null
@@ -98,6 +102,8 @@ function resetWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSn
   store.selectedDefs = init.selectedDefs === undefined ? [] : [...init.selectedDefs]
   store.selectionInitialized = typeof init.selectionInitialized === 'boolean' && init.selectionInitialized
   store.importMode = init.importMode ?? null
+  store.workbookId = init.workbookId ?? null
+  store.workbooks = init.workbooks === undefined ? [] : [...init.workbooks]
 }
 
 function patchWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSnapshot>): void {
@@ -121,6 +127,12 @@ function patchWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSn
   }
   if (init.importMode !== undefined) {
     store.importMode = init.importMode
+  }
+  if (init.workbookId !== undefined) {
+    store.workbookId = init.workbookId
+  }
+  if (init.workbooks !== undefined) {
+    store.workbooks = [...init.workbooks]
   }
 }
 
@@ -151,6 +163,9 @@ export const useWorkspaceStore = defineStore('workspace', {
     selectionInitialized: false,
     /** 导入模式 */
     importMode: null as ImportMode | null,
+    /** D0：当前活动 Workbook 与任务条目列表（仅 excel-editor 页面上报）。 */
+    workbookId: null as string | null,
+    workbooks: [] as Array<{ workbookId: string; defCode: string; name: string }>,
     /** 数据版本号：工作区状态每次变更自增，供 AI 判断是否需要重拉 */
     dataVersion: 0,
     /** 最近的工作区动作（契约事件形态；随下一轮 AI 请求注入上下文，见 buildContext） */
@@ -408,6 +423,10 @@ export const useWorkspaceStore = defineStore('workspace', {
           // 披露标签源 —— 只给后端的工具披露判定用，**刻意不进提示词**
           // （ContextBuilder.ALLOWED_EXTRA_KEYS 不含本键，见那里的刻意例外登记）。
           uiRegionCount: listAiRegions().length,
+          // D0 Workbook 上下文：只在 excel-editor 页面上报，其他页面不含这两个键。
+          ...(this.pageId === 'excel-editor'
+            ? {workbookId: this.workbookId ?? '', workbooks: this.workbooks.map((item) => ({...item}))}
+            : {}),
           // 契约联动：把"用户刚刚手点了什么"一并交给模型（只带最近若干条）
           recentActions: this.recentActions.map((record) => `${record.summary}（来源：${record.source}）`)
         }
@@ -426,6 +445,8 @@ export const useWorkspaceStore = defineStore('workspace', {
         selectedDefs: [...this.selectedDefs],
         selectionInitialized: this.selectionInitialized,
         importMode: this.importMode,
+        workbookId: this.workbookId,
+        workbooks: this.workbooks.map((item) => ({...item})),
         dataVersion: this.dataVersion
       }
     }
