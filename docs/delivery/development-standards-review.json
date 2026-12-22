@@ -809,6 +809,57 @@
           "reason": "最终暂存 76 文件（23 生产+53 测试）逐文件逐 hunk 核对；gate-backend-static.log:23,41,66,83 实际编译 409 主源+950 测试源、Checkstyle 0、PMD 成功；gate-backend-specified.log:127,134 五类契约 26/0/0；gate-backend-summary-filter.log:427,5411,5468 摘要/筛选批量 222 tests/14F/2E（既有失败与 main 基线一致，AppliedSummary 10/10、DraftTest 13/13）；gate-backend-rework.log:843,846 121 tests/4F/4E 既有失败；gate-frontend-tests.log:1269-1270 74/76（2 个既有基线失败），gate-frontend-summary.log:2 vue-tsc_rc=0；全量测试/服务/真实模型/E2E 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:456cecdf6bf6a2a50f3a90bc454d4876d7d323f036cd527148e343c6f3fafc19",
+      "status": "reviewed",
+      "reason": "按 FINAL-COPY.md §3/§4.1/§4.2 与 K31-REVIEW.md §9/§10 单点更新最终暂存 3 个批准源码/测试文件（另本 ledger 记录；1 个后端生产文件，2 个测试文件按 v4 排除）并逐 hunk 核对；仅修改 AiTools.java 的 createTask.defCodes @ToolParam.description 及既有两个测试文件镜像/语义断言/create_task inputSchema 基线 SHA，无业务逻辑、schema 结构/required、record 组件、工具披露、提示词、规则包或 KB 规则变化；未带入其他 workstream。IDEA Reformat 仅对 AiTools.java 执行返回 ok 且文件 SHA-256 前后均为 36a6f787d18b5c1cf7d5b9916f925bfae939c4e779a8033dd16e206d29a8caf1、diff 无变化；最终复跑五类契约 FINAL-CONTRACTS.log 为 27 tests/0F/0E BUILD SUCCESS，FINAL-COMPILE.log BUILD SUCCESS，FINAL-CHECKSTYLE.log 0 violations，FINAL-PMD.log BUILD SUCCESS；description 归一化后 inputSchema 结构相等证据见 schema-structure-evidence.txt（NORMALIZED_EQUAL=true，规范化 SHA-256 双侧 88e0bed4069e5f1865a173a9aacf82c8736c2580abb70ac8aac99a8db6c034c9）；RED/GREEN 证据保留；真实模型、全量测试、服务与 IDEA Inspect Code 为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T13:37:04+08:00",
+      "reviewer": "agent-301 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "按 FINAL-COPY.md §3 补充 create_task.defCodes 的模型可见描述：创建/续接操作请求不查 KB、一次 list_config_defs 校准后直接结构化提交、无法唯一匹配仍传 defCodes=[]、EXPORT 编码列表与配置名同现归入公共计税单元条件（conditions.fields 的 fieldCode=taxCalcCommunityCode/operator=IN/value，不写 defCode、仅应用 TAX_UNIT）等句法；同步 PromptOnlyAlignmentContractTest 全文镜像与 12 条语义断言，并按 K3 §10 仅更新 ToolDefinitionConvergenceTest 的 create_task inputSchema SHA。",
+          "reason": "执行用户批准并由独立 K3.1 Pro §9/§10 最终 APPROVED 的 FINAL-COPY 定稿，修复原场景 1 模型将编码列表误判为不可确定而提交空条件的问题。",
+          "impact": "仅影响 create_task.defCodes 的模型可见描述及 create_task inputSchema 的机械 SHA 指纹；方法签名、参数顺序/类型/required、record 组件、schema 结构、业务逻辑、canonical/审计、工具披露、主提示/规则包/KB 规则和其他工具描述保持不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存 AiTools.java：仅 createTask 的 defCodes @ToolParam.description 新增 FINAL-COPY §3 规定的两段模型可见文本（AiTools.java:498-499），保留原首段、续接末段和 Java text block 续行符；方法签名、参数顺序/类型/required、createTask 方法体、schema 结构、canonical/审计/披露与其他工具描述未改；新增文本不含具体业务编码示例；description 归一化后 inputSchema 与基线结构相等。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 AiTools.java 与两个测试文件：仅模型可见描述/镜像/基线 SHA 变化，未新增依赖或 pom/lock 修改，未新增集合/字符串/相等比较实现或公共工具复用选择变化。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "核对 AiTools.java:496-501 与测试 diff：方法签名、参数顺序、类型、required、record 组件与 schema 结构未改；IDEA Reformat 仅对 AiTools.java 执行返回 ok 且文件 SHA-256 前后一致、diff 无变化；最终 Checkstyle 0 violations、PMD BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对生产与测试 diff：未新增 catch、日志、异常类型或业务码变化，仅新增模型可见参数描述及测试镜像/基线 SHA；无密钥、个人信息或原始响应体输出，原日志/异常路径保持。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "新增模型可见描述覆盖不查 KB、一次目录校准、公共计税单元条件句法；未修改前端文件、ToC 卡片、i18n、按钮或确认门交互流程，用户交互结构无变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "核对 diff 未改 API/SSE 字段、Redis 键/脚本/TTL、状态机、锁、并发、续跑控制流或数据库访问；无业务执行路径变化，仅 create_task 参数描述文本与测试基线 SHA 更新。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "核对 diff 仅中文模型可见文本与测试镜像/哈希，未改 UTF-8 解码、SSE 完整帧、代理对/字素簇截断、分页或流式解析；git diff --cached --check 通过。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 3 个批准源码/测试文件（另本 ledger 记录；AiTools.java 为 v4 覆盖文件，2 个测试文件按 v4 排除）并逐 hunk 核对；FINAL-CONTRACTS.log 显示五类契约 27 tests/0F/0E BUILD SUCCESS，RED/GREEN 日志真实，FINAL-COMPILE.log BUILD SUCCESS、FINAL-CHECKSTYLE.log 0 violations、FINAL-PMD.log BUILD SUCCESS；baseline/current inputSchema 去除 description 后 NORMALIZED_EQUAL=true；真实模型、全量测试、服务与 IDEA Inspect Code 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

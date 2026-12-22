@@ -495,6 +495,8 @@ public class AiTools {
             @ToolParam(description = "任务标题；省略时按 taskType 生成默认标题。标题不作为续接身份。", required = false) String title,
             @ToolParam(description = """
                     配置定义编码数组。Schema 允许省略以支持续接；NEW 运行时必须显式提供，未确定配置时提供 []。每个编码单独一个元素，只使用用户或可信上下文已明确的编码，或 list_config_defs 按唯一匹配/层级规则返回的权威编码；不得按数字位数或字符串形态推断。名称/别名不能唯一匹配、完全未指定配置时均传 []，交选择卡。
+                    创建或续接任务的操作请求不查 KB。明确导入/导出且有疑似配置名时，直接且仅调用一次 list_config_defs 校准；校准后直接结构化提交 create_task，不重复列目录、不反复枚举或推测编码类型。无法唯一匹配时仍以 defCodes=[] 交选择卡，不为消歧追加 KB 或目录调用。
+                    EXPORT 中，编码列表与配置名同时出现时，编码列表是公共计税单元筛选条件，不是配置项；只说“导出若干编码的配置”时编码也是筛选条件，未指定配置则 defCodes=[]。将原始编码逐项保留为 conditions.fields 中 fieldCode=taxCalcCommunityCode、operator=IN 的 value 字符串数组，公共条件不写 defCode；不得因配置层级丢弃该公共条件，其计税单元值由宿主只应用于 TAX_UNIT 配置。上述句法已明确条件角色，不适用“无法确定时省略该条件”；值的有效性由工具预检和筛选卡处理，不自行猜测或预先删减。
                     续接未修改时可省略、传 null 或 []；明确修改时传最终完整集合；明确清空使用 clearDefinitions=true。仅作宿主选择候选，不在创建时隐式落库。\
                     """, required = false) String[] defCodes,
             @ToolParam(description = """
