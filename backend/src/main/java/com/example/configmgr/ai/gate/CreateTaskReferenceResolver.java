@@ -190,6 +190,12 @@ public class CreateTaskReferenceResolver {
                         issue.reference()));
                 continue;
             }
+            if (issue.kind() == Kind.ENUM_VALUE && CollectionUtils.isNotEmpty(issue.resolvedValues())) {
+                retained.add(array.get(index));
+                discarded.add(new DiscardedCondition(index, issue.kind().name(), issue.reason().name(),
+                        issue.reference()));
+                continue;
+            }
             discarded.add(new DiscardedCondition(index, issue.kind().name(), issue.reason().name(),
                     array.get(index).toString()));
         }
@@ -743,26 +749,35 @@ public class CreateTaskReferenceResolver {
     private void resolveEnumArray(ObjectNode field, ArrayNode values, SlotField definition, int fieldIndex,
                                   List<UnresolvedReference> unresolved) {
         String original = values.toString();
-        List<String> resolvedValues = new ArrayList<>();
+        List<String> kept = new ArrayList<>();
         Reason reason = null;
-        for (int index = 0; index < values.size(); index++) {
-            JsonNode value = values.get(index);
+        for (JsonNode value : values) {
             if (!value.isTextual()) {
                 throw new IllegalArgumentException("IN enum values must be strings");
             }
-            List<String> matches = optionMatches(value.asText(), definition.options());
+            String text = value.asText();
+            List<String> matches = optionMatches(text, definition.options());
             if (matches.size() == 1) {
-                values.set(index, AiJsonUtils.OBJECT_MAPPER.getNodeFactory().textNode(matches.getFirst()));
-                resolvedValues.add(matches.getFirst());
-            } else if (reason == null && isUnresolvedOption(definition, matches)) {
-                reason = matchReason(value.asText(), matches.size());
+                kept.add(matches.getFirst());
+            } else if (isUnresolvedOption(definition, matches)) {
+                if (reason == null) {
+                    reason = matchReason(text, matches.size());
+                }
+            } else {
+                kept.add(text);
             }
         }
-        if (reason == null) {
+        List<String> distinctKept = kept.stream().distinct().toList();
+        if (reason != null) {
+            unresolved.add(new UnresolvedReference(Kind.ENUM_VALUE, 0, fieldIndex, original,
+                    definition.optionValues(), reason, true, distinctKept));
+        }
+        if (CollectionUtils.isEmpty(distinctKept)) {
             return;
         }
-        unresolved.add(new UnresolvedReference(Kind.ENUM_VALUE, 0, fieldIndex, original,
-                definition.optionValues(), reason, true, resolvedValues.stream().distinct().toList()));
+        ArrayNode canonical = AiJsonUtils.OBJECT_MAPPER.getNodeFactory().arrayNode();
+        distinctKept.forEach(canonical::add);
+        field.set("value", canonical);
     }
 
     private static boolean isUnresolvedOption(SlotField definition, List<String> matches) {

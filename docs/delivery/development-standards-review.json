@@ -419,6 +419,62 @@
           "reason": "按最终暂存区逐文件逐 hunk 审查 2 个生产文件与 4 个测试文件，测试代码按 v4 排除；相关类批量测试 201 tests/14F/2E 与既有基线一致，实际 javac 编译 409+949 源文件，compile/checkstyle(0 violations)/pmd 均 BUILD SUCCESS；IDEA Reformat Code 返回无差异；未运行全量/服务/真实模型/E2E。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:6733d72deb46beb0c823c478f2d40b1babb39558ae25aae3860eea7e4f6e2c0e",
+      "status": "reviewed",
+      "reason": "本批 rebase 到 54db46ac 后暂存 1 个生产文件 CreateTaskReferenceResolver.java 与 1 个测试文件 CreateTaskReferenceResolverTest.java（测试按 v4 排除，不进入指纹与 files）：逐文件逐 hunk 核对 discardInvalidFields 冲突解决保留 TAX_UNIT_VALUE 与新增 ENUM_VALUE 两条按 Kind 互斥的 retained/DiscardedCondition 分支，以及 resolveEnumArray 的 kept 全量扫描、保序 distinctKept、CollectionUtils.isEmpty(distinctKept) 判空与 canonical 数组写回；测试改动仅新增用例未弱化既有断言；已在 rebase 后执行 IDEA Reformat Code（返回无差异）、实际 javac 编译、compile/checkstyle(0 violations)/pmd、CreateTaskReferenceResolverTest 与 HtaxReferenceResolutionTest 批量测试及 CreateEntryHitlProtectionTest 两条 dropped 摘要专项测试；既有基线反射错误与未运行范围见仓外 ENUM-PARTIAL-COMMIT-REPORT.md 及集成日志；提交门禁在本记录暂存后执行。",
+      "reviewedAt": "2026-12-22T11:46:00+08:00",
+      "reviewer": "agent-336 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "CreateTaskReferenceResolver.resolveEnumArray 对普通枚举 IN 数组全量扫描：exact 唯一命中写入 canonical code，未命中但非未解析项的开放文本原样保留，未解析项仅记录首个 reason 并仅将有效值写入 UnresolvedReference.resolvedValues；对保留值按原顺序使用 stream distinct 去重，distinctKept 非空时写回 field value 数组，全部无效时用 CollectionUtils.isEmpty(distinctKept) 判空后返回并由既有清空路径处理；配合 discardInvalidFields 的 ENUM_VALUE 且 resolvedValues 非空分支保留 field 并记录 ENUM_VALUE discarded，使 hasDroppedConditions=true。",
+          "reason": "用户批准普通枚举 IN 数组部分有效值保留修复，避免单个无效/未解析枚举值导致整组有效值与开放文本被丢弃；全无效仍维持原丢弃行为。",
+          "impact": "仅普通枚举 IN 数组解析、canonical 写回与 discarded 审计；税单元 IN 数组、GLOBAL 主键、multi-select、启动硬校验与提示词不变。"
+        },
+        {
+          "change": "rebase 到 54db46ac 时 discardInvalidFields 出现 autostash 冲突，解决为按 Kind 互斥保留 TAX_UNIT_VALUE 与 ENUM_VALUE 两条部分保留分支，二者均复用既有 DiscardedCondition 构造与 continue，不改变任一分支的保留条件、reference 或 reason 语义。",
+          "reason": "主基线已含税单元部分保留分支，本批新增普通枚举部分保留分支；两分支按 issue.kind() 互斥，必须同时存在且互不影响。",
+          "impact": "仅合并两套部分有效保留分支的共存结构；税单元部分保留与普通枚举部分保留行为各自保持原批准规格，无新增功能或行为变化。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：discardInvalidFields 在既有 TAX_UNIT_VALUE 且 resolvedValues 非空分支之后新增 ENUM_VALUE 且 resolvedValues 非空分支，使用 CollectionUtils.isNotEmpty 判空，保留原 field 并写入 DiscardedCondition 后 continue，两条分支按 issue.kind() 互斥，其余丢弃路径不变；resolveEnumArray 删除 resolvedValues 临时列表与按 index set，改为遍历 values 收集 kept（exact 唯一命中写 canonical code，非未解析项保留开放文本，未解析项只记首个 reason），用 stream distinct 保序去重得到 distinctKept，reason 非空时以 distinctKept 构造 UnresolvedReference，CollectionUtils.isEmpty(distinctKept) 为真直接返回，否则组装 canonical ArrayNode 写回 field value；未改税单元、GLOBAL、multi-select 或下游校验。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用文件既有 org.apache.commons.collections4.CollectionUtils.isNotEmpty/isEmpty、JDK Stream.toList 与 AiJsonUtils.OBJECT_MAPPER 节点工厂，无新增依赖，未改 backend/pom.xml 或锁文件；新代码集合判空采用 CollectionUtils，符合公共能力优先映射。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "CreateTaskReferenceResolver.java 保持 UTF-8 与空格缩进；改动仅在既有方法体内，新增分支带显式大括号，resolveEnumArray 与 discardInvalidFields 方法规模及圈复杂度未超 50 行/20 限制，集合判空使用 CollectionUtils；已对最终暂存文件执行 IDEA Reformat Code 返回无差异。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改生产日志、异常类型、catch 或错误出口；resolveEnumArray 既有非文本元素 IllegalArgumentException 保持不变，未引入新的敏感信息输出或静默吞错。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅改创建条件引用解析与 discarded 审计分支，未修改用户可见摘要文案、创建卡渲染、i18n 或前端交互；税单元既有摘要逻辑不受影响。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "仅内存中的创建条件数组解析与 UnresolvedReference 构造，未改 API/SSE 协议、Redis 键或脚本、锁、状态机、并发与续跑逻辑，也未改 canonical 参数下游链路。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 帧解析、代理对/字素簇截断或文本编码边界；仅调整 JSON 数组元素遍历与去重写回，git diff --check 返回 0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按最终暂存区逐文件逐 hunk 审查 1 个生产文件与 1 个测试文件，测试代码按 v4 排除；rebase 后执行 CreateTaskReferenceResolverTest 与 HtaxReferenceResolutionTest 共 72 tests（0 failures、1 既有基线 NoSuchMethodException），CreateEntryHitlProtectionTest 两条 dropped 摘要专项测试 2 tests 全通过；实际 compile 与测试编译成功、checkstyle 0 violations、pmd BUILD SUCCESS；IDEA Reformat Code 返回无差异；未运行全量测试、服务、真实模型或 E2E。"
+        }
+      }
     }
   ]
 }

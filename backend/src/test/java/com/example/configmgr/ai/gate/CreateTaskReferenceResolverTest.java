@@ -4,6 +4,7 @@ import com.example.configmgr.ai.gate.CreateTaskReferenceResolver.Status;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.SlotDefinition.SlotField;
+import com.example.configmgr.ai.slot.SlotDefinition.SlotOption;
 import com.example.configmgr.ai.tools.AiTools;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
@@ -97,6 +98,97 @@ class CreateTaskReferenceResolverTest {
         JsonNode value = read(resolved.canonicalArguments()).path("conditions").path("fields").get(0).path("value");
         assertThat(value.isArray()).isTrue();
         assertThat(value).containsExactly(json("CNY"), json("USD"));
+    }
+
+    @Test
+    void enumInArrayKeepsValidValuesDropsUnknownAndMarksDropped() {
+        CreateTaskReferenceResolver resolver = resolver(() -> List.of(currency("CNY", "USD")));
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve("""
+                {"type":"EXPORT","defCodes":["CURRENCY"],"conditions":{"fields":[
+                  {"fieldCode":"code","operator":"IN","value":["cny","BAD","usd","CNY"]}
+                ]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolution.hasDroppedConditions()).isTrue();
+        JsonNode field = read(resolution.canonicalArguments()).path("conditions").path("fields").get(0);
+        assertThat(field.path("fieldCode").asText()).isEqualTo("code");
+        assertThat(field.path("operator").asText()).isEqualTo("IN");
+        assertThat(field.path("value")).containsExactly(json("CNY"), json("USD"));
+        assertThat(resolution.canonicalArguments()).doesNotContain("BAD");
+        assertThat(resolution.originalConditions()).contains("BAD");
+        assertThat(resolution.discardedConditions()).singleElement().satisfies(discarded -> {
+            assertThat(discarded.kind()).isEqualTo("ENUM_VALUE");
+            assertThat(discarded.reason()).isEqualTo("NOT_FOUND");
+            assertThat(discarded.originalCondition()).contains("BAD");
+        });
+    }
+
+    @Test
+    void allInvalidEnumInArrayDropsFieldAndClearsConditions() {
+        CreateTaskReferenceResolver resolver = resolver(() -> List.of(currency("CNY", "USD")));
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve("""
+                {"type":"EXPORT","defCodes":["CURRENCY"],"conditions":{"fields":[
+                  {"fieldCode":"code","operator":"IN","value":["BAD","NOPE"]}
+                ]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolution.hasDroppedConditions()).isTrue();
+        assertThat(read(resolution.canonicalArguments()).path("conditions").isEmpty()).isTrue();
+        assertThat(resolution.discardedConditions()).singleElement().satisfies(discarded -> {
+            assertThat(discarded.kind()).isEqualTo("ENUM_VALUE");
+            assertThat(discarded.reason()).isEqualTo("NOT_FOUND");
+        });
+        assertThat(resolution.originalConditions()).contains("BAD", "NOPE");
+    }
+
+    @Test
+    void enumInArrayDeduplicatesResolvedValuesInOriginalOrder() {
+        CreateTaskReferenceResolver resolver = resolver(() -> List.of(currency("CNY", "USD")));
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve("""
+                {"type":"EXPORT","defCodes":["CURRENCY"],"conditions":{"fields":[
+                  {"fieldCode":"code","operator":"IN","value":["usd","CNY","usd","cny","USD"]}
+                ]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolution.hasDroppedConditions()).isFalse();
+        JsonNode field = read(resolution.canonicalArguments()).path("conditions").path("fields").get(0);
+        assertThat(field.path("operator").asText()).isEqualTo("IN");
+        assertThat(field.path("value")).containsExactly(json("USD"), json("CNY"));
+        assertThat(resolution.discardedConditions()).isEmpty();
+    }
+
+    @Test
+    void enumInArrayDropsAmbiguousValuesButKeepsExactHits() {
+        List<SlotOption> options = List.of(
+                new SlotOption("CNY", "人民币"),
+                new SlotOption("USD", "美元"),
+                new SlotOption("A", "重复"),
+                new SlotOption("B", "重复"));
+        SlotDefinition definition = new SlotDefinition("CURRENCY", "货币字典", List.of(
+                new SlotField("code", "货币代码", true, List.of("CNY", "USD", "A", "B"), options)));
+        CreateTaskReferenceResolver resolver = resolver(() -> List.of(definition));
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve("""
+                {"type":"EXPORT","defCodes":["CURRENCY"],"conditions":{"fields":[
+                  {"fieldCode":"code","operator":"IN","value":["人民币","重复","美元"]}
+                ]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolution.hasDroppedConditions()).isTrue();
+        JsonNode field = read(resolution.canonicalArguments()).path("conditions").path("fields").get(0);
+        assertThat(field.path("operator").asText()).isEqualTo("IN");
+        assertThat(field.path("value")).containsExactly(json("CNY"), json("USD"));
+        assertThat(resolution.discardedConditions()).singleElement().satisfies(discarded -> {
+            assertThat(discarded.kind()).isEqualTo("ENUM_VALUE");
+            assertThat(discarded.reason()).isEqualTo("AMBIGUOUS");
+        });
     }
 
     @Test
