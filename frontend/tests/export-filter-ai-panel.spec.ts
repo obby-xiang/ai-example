@@ -143,6 +143,56 @@ function expectSameForm(wrapper: VueWrapper, readonly: boolean, statusLabel: str
 }
 
 describe('AI export filter terminal rendering', () => {
+  it('create_task EXPORT 省略/null/{} conditions 不渲染导出筛选卡并保留创建摘要', async () => {
+    const cases = [
+      '{"taskType":"EXPORT","title":"月报"}',
+      '{"taskType":"EXPORT","title":"月报","conditions":null}',
+      '{"taskType":"EXPORT","title":"月报","conditions":{}}'
+    ]
+    for (const args of cases) {
+      const store = useAiStore()
+      store.messages = [{
+        id: 'm-create-no-filter',
+        role: 'assistant',
+        content: '',
+        reasoning: '',
+        toolRuns: [],
+        pendingCall: null,
+        streaming: false,
+        done: false,
+        parts: [{
+          kind: 'tool',
+          seg: 0,
+          toolCallId: 'create-task-no-filter',
+          name: 'create_task',
+          kind2: 'CONFIRM',
+          status: 'pending',
+          args,
+          requiresAction: true,
+          preflight: {
+            target: {type: 'EXPORT', title: '月报'},
+            checks: [],
+            impact: '将创建 EXPORT 任务「月报」',
+            conditionSummary: '暂未确定',
+            publishMode: null,
+            reportHash: 'hash-create-no-filter'
+          }
+        } as unknown as ToolPart]
+      }]
+      store.historyLoaded = true
+      const wrapper = mount(AiPanel)
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(false)
+      const rows = wrapper.get('[data-testid="gate-rows"]').text()
+      expect(rows).toContain('配置项')
+      expect(rows).toContain('筛选条件')
+      expect(rows).not.toContain('任务名称')
+      expect(rows).not.toContain('月报')
+      wrapper.unmount()
+    }
+  })
+
   it('待决筛选卡与快照重建不推进工作区步骤：保持 SELECT_DEFS', async () => {
     const store = useAiStore()
     const workspace = useWorkspaceStore()

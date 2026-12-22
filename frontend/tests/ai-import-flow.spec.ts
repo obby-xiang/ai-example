@@ -343,6 +343,9 @@ async function runFullImportFlow(knownDefaults: boolean): Promise<{
   flow.createArgs = knownDefaults
     ? {taskType: 'IMPORT', title: '导入任务', defCodes: ['CURRENCY']}
     : {taskType: 'IMPORT', title: '导入任务'}
+  const createPreflight = knownDefaults
+    ? {...IMPORT_PREFLIGHT, configSummary: 'CURRENCY（币种）'}
+    : IMPORT_PREFLIGHT
 
   const store = useAiStore()
   const workspace = useWorkspaceStore()
@@ -376,7 +379,7 @@ async function runFullImportFlow(knownDefaults: boolean): Promise<{
     toolCallId: 'create-1',
     name: 'create_task',
     args: JSON.stringify(flow.createArgs),
-    preflight: IMPORT_PREFLIGHT,
+    preflight: createPreflight,
     runId: 'run-import',
     seq: nextSeq()
   } as never)
@@ -386,8 +389,15 @@ async function runFullImportFlow(knownDefaults: boolean): Promise<{
   const createRows = wrapper.get('[data-testid="gate-rows"]').text()
   expect((createRows.match(/任务类型/g) ?? []).length).toBe(1)
   expect(createRows).toContain('导入配置')
+  expect(createRows).toContain('配置项')
+  expect(createRows).not.toContain('任务名称')
+  expect(createRows).not.toContain('导入任务')
   expect(createRows).not.toContain('筛选条件')
-  expect(createRows).not.toContain('暂未确定')
+  if (knownDefaults) {
+    expect(createRows).toContain('CURRENCY')
+  } else {
+    expect(createRows).toContain('暂未确定')
+  }
   expect(wrapper.find('[data-testid="import-prepare-card"]').exists()).toBe(false)
   expect(workspace.step).toBeNull()
   // 通用确认卡批准（同一个 toolCallId）
@@ -458,6 +468,7 @@ async function runFullImportFlow(knownDefaults: boolean): Promise<{
   } as never)
   await flushPromises()
   await waitUntil(() => wrapper.findComponent({name: 'DefSelector'}).exists())
+  expect(wrapper.get('[data-testid="card-title-gf-sel-1"]').text()).toBe('选择配置项')
   const selector = wrapper.findComponent({name: 'DefSelector'})
   expect(selector.props('modelValue')).toEqual(defaults)
   // 提交前后端持久化选择（权威任务条目）

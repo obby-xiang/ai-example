@@ -243,6 +243,148 @@ class CreateTaskImportConfirmGateIntegrationTest {
     }
 
     @Test
+    void importNewCreateWithUnsupportedConditionsFailsPreflightWithFinalDetailAndZeroSideEffects() {
+        AiContext initial = AiContext.empty();
+        seedRun(initial);
+        String title = "导入不支持条件-" + shortId();
+        String args = "{\"taskType\":\"IMPORT\",\"title\":\"" + title + "\",\"conditions\":null}";
+        long before = this.taskRepository.count();
+
+        ToolExecutionResult result = this.manager.executeToolCalls(prompt(initial),
+                response("call-import-conditions", args));
+
+        assertThat(this.taskRepository.count()).isEqualTo(before);
+        assertThat(this.store.get(this.runId).getStatus()).isNotEqualTo(RunSnapshot.SUSPENDED);
+        PendingToolCall failed = this.store.pending(this.runId, "call-import-conditions");
+        assertThat(failed).isNotNull();
+        assertThat(failed.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+        assertThat(failed.getCreatedTaskId()).isNull();
+        assertThat(toolText(result)).contains("预检未通过").contains("CREATE_CONDITIONS")
+                .contains("IMPORT 任务不支持 conditions 参数；请省略该参数后重试，本次未创建任务。");
+        assertThat(AiContext.fromMap(this.store.get(this.runId).getContext()).getTaskId()).isNull();
+        verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
+    }
+
+    @Test
+    void importNewCreateWithUnsupportedClearDefinitionsFailsPreflightWithFinalDetailAndZeroSideEffects() {
+        AiContext initial = AiContext.empty();
+        seedRun(initial);
+        String title = "导入不支持清空-" + shortId();
+        String args = "{\"taskType\":\"IMPORT\",\"title\":\"" + title + "\",\"clearDefinitions\":false}";
+        long before = this.taskRepository.count();
+
+        ToolExecutionResult result = this.manager.executeToolCalls(prompt(initial),
+                response("call-import-clear", args));
+
+        assertThat(this.taskRepository.count()).isEqualTo(before);
+        assertThat(this.store.get(this.runId).getStatus()).isNotEqualTo(RunSnapshot.SUSPENDED);
+        PendingToolCall failed = this.store.pending(this.runId, "call-import-clear");
+        assertThat(failed).isNotNull();
+        assertThat(failed.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+        assertThat(failed.getCreatedTaskId()).isNull();
+        assertThat(toolText(result)).contains("预检未通过").contains("CREATE_CLEAR_DEFINITIONS")
+                .contains("IMPORT 任务不支持 clearDefinitions 参数；请省略该参数后重试，本次未创建任务。");
+        assertThat(AiContext.fromMap(this.store.get(this.runId).getContext()).getTaskId()).isNull();
+        verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
+    }
+
+    @Test
+    void importNewCreateWithMixedUnknownDefCodesFailsClosedWithoutCreatingTask() {
+        String valid = define("IMPMIX_" + shortId());
+        String unknown = "UNKNOWN_" + shortId();
+        AiContext initial = AiContext.empty();
+        seedRun(initial);
+        String title = "导入混合编码-" + shortId();
+        String args = "{\"taskType\":\"IMPORT\",\"title\":\"" + title + "\",\"defCodes\":[\"" + valid
+                + "\",\"" + unknown + "\"]}";
+        long before = this.taskRepository.count();
+
+        ToolExecutionResult result = this.manager.executeToolCalls(prompt(initial),
+                response("call-import-mixed", args));
+
+        assertThat(this.taskRepository.count()).isEqualTo(before);
+        assertThat(this.store.get(this.runId).getStatus()).isNotEqualTo(RunSnapshot.SUSPENDED);
+        PendingToolCall failed = this.store.pending(this.runId, "call-import-mixed");
+        assertThat(failed).isNotNull();
+        assertThat(failed.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+        assertThat(failed.getCreatedTaskId()).isNull();
+        assertThat(toolText(result)).contains("预检未通过").contains("CREATE_DEF_CODES").contains(unknown);
+        assertThat(AiContext.fromMap(this.store.get(this.runId).getContext()).getTaskId()).isNull();
+        verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
+    }
+
+    @Test
+    void exportNewCreateWithOmittedDefCodesAndConditionsEntersConfirmGateAndCreatesOnlyAfterApproval()
+            throws Exception {
+        AiContext initial = AiContext.empty();
+        seedRun(initial);
+        String title = "导出默认建卡-" + shortId();
+        String args = "{\"taskType\":\"EXPORT\",\"title\":\"" + title + "\",\"openWizard\":true}";
+        long before = this.taskRepository.count();
+
+        PendingToolCall parked = parkCreateTask(initial, args);
+        assertParkedConfirm(parked, before);
+        assertThat(parked.getPreflight().get("configSummary")).isEqualTo("暂未确定");
+        assertThat(parked.getPreflight().get("conditionSummary")).isEqualTo("暂未确定");
+
+        ConfirmGate.Submission submission = approveAndResume(initial, parked);
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+
+        PendingToolCall settled = this.store.pending(this.runId, parked.getToolCallId());
+        Long createdId = settled.getCreatedTaskId();
+        assertThat(createdId).isNotNull().isPositive();
+        assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+        assertThat(settled.getResultText()).contains("已创建导出任务 #" + createdId);
+        assertThat(this.taskRepository.count()).isEqualTo(before + 1);
+        Task created = this.taskRepository.findById(createdId).orElseThrow();
+        assertThat(created.getType()).isEqualTo(Task.TaskType.EXPORT);
+        assertThat(created.getTitle()).isEqualTo(title);
+    }
+
+    @Test
+    void newExportAndImportDefinitionAndConditionCombinationsEnterConfirmCardWithoutSideEffects() throws Exception {
+        List<String> defCodesValues = List.of("__OMIT__", "null", "[]");
+        List<String> conditionValues = List.of("__OMIT__", "null", "{}");
+        long expectedTasks = this.taskRepository.count();
+        int checked = 0;
+        for (String defCodes : defCodesValues) {
+            for (String conditions : conditionValues) {
+                parkCombinationExpectConfirm("EXPORT", defCodes, conditions, expectedTasks);
+                checked += 1;
+            }
+        }
+        for (String defCodes : defCodesValues) {
+            parkCombinationExpectConfirm("IMPORT", defCodes, "__OMIT__", expectedTasks);
+            checked += 1;
+        }
+        assertThat(checked).isEqualTo(12);
+    }
+
+    private void parkCombinationExpectConfirm(String type, String defCodesJson, String conditionsJson,
+                                              long expectedTasks) {
+        this.runId = "run-combo-gate-" + UUID.randomUUID();
+        this.sessionId = "s-combo-gate-" + UUID.randomUUID();
+        when(this.registry.of(this.runId)).thenReturn(this.emitter);
+        AiContext initial = AiContext.empty();
+        seedRun(initial);
+        StringBuilder args = new StringBuilder("{\"taskType\":\"").append(type)
+                .append("\",\"title\":\"组合建卡-").append(shortId()).append("\",\"openWizard\":true");
+        if (!"__OMIT__".equals(defCodesJson)) {
+            args.append(",\"defCodes\":").append(defCodesJson);
+        }
+        if (!"__OMIT__".equals(conditionsJson)) {
+            args.append(",\"conditions\":").append(conditionsJson);
+        }
+        args.append('}');
+
+        PendingToolCall parked = parkCreateTask(initial, args.toString());
+        assertParkedConfirm(parked, expectedTasks);
+        assertThat(parked.getCreatedTaskId()).isNull();
+        assertThat(parked.getPreflight().get("target").toString()).contains(type);
+        assertThat(this.taskRepository.count()).isEqualTo(expectedTasks);
+    }
+
+    @Test
     void importContinuationOfActiveImportTaskReusesTaskWithoutCreatingAnother() throws Exception {
         String defCode = define("IMPCONT_" + shortId());
         Task existing = this.taskService.create(Task.TaskType.IMPORT, "导入续接-" + shortId());

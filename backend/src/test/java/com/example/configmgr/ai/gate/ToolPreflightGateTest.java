@@ -479,7 +479,7 @@ class ToolPreflightGateTest {
 				new ToolPreflightService.PreflightReport.Check("CREATE_DEF_CODES", "配置项可用", pass, pass ? ""
 						: "配置项不存在：ORDER；请选择存在的配置项后再创建", Map.of()),
 				new ToolPreflightService.PreflightReport.Check("CREATE_CONDITIONS", "筛选条件可用", pass, pass ? ""
-						: "NEW 导出任务必须显式传 conditions（无筛选传 {}）", Map.of()));
+						: "IMPORT 任务不支持 conditions 参数；请省略该参数后重试，本次未创建任务。", Map.of()));
 	}
 
 	private Prompt promptWithTools() {

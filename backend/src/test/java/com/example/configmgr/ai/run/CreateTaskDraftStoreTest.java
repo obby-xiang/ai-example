@@ -1,14 +1,19 @@
 package com.example.configmgr.ai.run;
 
+import ch.qos.logback.classic.Level;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.common.TestLogCapture;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.lang.NonNull;
 
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.List;
 
@@ -28,6 +33,8 @@ class CreateTaskDraftStoreTest {
 
     private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
+    private final IllegalStateException unreadableCause = new IllegalStateException("snapshot unreadable");
+
     private final RunStore runStore = mock(RunStore.class);
 
     private CreateTaskDraftStore store;
@@ -46,8 +53,8 @@ class CreateTaskDraftStoreTest {
         when(this.runStore.snapshotOwner("run-3")).thenReturn(owner(SESSION_ID));
         when(this.runStore.snapshotOwner("run-missing")).thenReturn(new RunStore.SnapshotOwner(
                 RunStore.SnapshotOwner.State.MISSING, null));
-        when(this.runStore.snapshotOwner("run-unreadable")).thenReturn(new RunStore.SnapshotOwner(
-                RunStore.SnapshotOwner.State.UNREADABLE, null));
+        when(this.runStore.snapshotOwner("run-unreadable")).thenReturn(
+                RunStore.SnapshotOwner.unreadable(this.unreadableCause));
         this.store = new CreateTaskDraftStore(redisProvider, new AiProperties(), runStoreProvider);
     }
 
@@ -116,18 +123,163 @@ class CreateTaskDraftStoreTest {
 
         assertThatThrownBy(() -> this.store.read("run-2", TASK_ID))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("不可解析");
+                .hasMessageContaining("Cannot parse session task draft content")
+                .hasCauseInstanceOf(Exception.class);
 
         this.fake.goDown();
         assertThatThrownBy(() -> this.store.read("run-2", TASK_ID))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("读取会话任务草案失败");
+                .hasMessageContaining("Failed to read session task draft")
+                .hasCauseInstanceOf(RuntimeException.class);
         this.fake.heal();
 
         assertThatThrownBy(() -> this.store.read("run-unreadable", TASK_ID))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("无法解析轮次快照的会话归属");
+                .hasMessageContaining("Cannot resolve session ownership from run snapshot")
+                .satisfies(error -> assertThat(error.getCause()).isSameAs(this.unreadableCause));
         assertThat(this.store.read("run-missing", TASK_ID)).isNull();
+    }
+
+    @Test
+    void realRunStoreRedisFailureAndCorruptSnapshotPropagateCauseThroughRead() {
+        RunStore realRunStore = new RunStore(this.fake.redis, new AiProperties());
+        CreateTaskDraftStore realStore = storeWithRealRunStore(realRunStore);
+
+        this.fake.goDown();
+        assertThatThrownBy(() -> realStore.read("run-redis-down", TASK_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot resolve session ownership from run snapshot")
+                .satisfies(error -> assertThat(error.getCause())
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("Redis"));
+        this.fake.heal();
+
+        this.fake.strings.put(realRunStore.runKey("run-corrupt"), "{broken");
+        assertThatThrownBy(() -> realStore.read("run-corrupt", TASK_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot resolve session ownership from run snapshot")
+                .satisfies(error -> assertThat(error.getCause()).isInstanceOf(JsonProcessingException.class));
+    }
+
+    @Test
+    void realRunStoreStructuralUnreadableCarriesExplicitIllegalStateCause() {
+        RunStore realRunStore = new RunStore(this.fake.redis, new AiProperties());
+        CreateTaskDraftStore realStore = storeWithRealRunStore(realRunStore);
+        this.fake.strings.put(realRunStore.runKey("run-array"), "[]");
+        this.fake.strings.put(realRunStore.runKey("run-number-session"), "{\"sessionId\":123}");
+
+        assertThatThrownBy(() -> realStore.read("run-array", TASK_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .satisfies(error -> assertThat(error.getCause())
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("top-level JSON is not an object"));
+        assertThatThrownBy(() -> realStore.read("run-number-session", TASK_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .satisfies(error -> assertThat(error.getCause())
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("sessionId must be a string or null"));
+    }
+
+    @Test
+    void realRunStoreBlankAttributedSessionFailsClosedWithWarning() {
+        RunStore realRunStore = new RunStore(this.fake.redis, new AiProperties());
+        CreateTaskDraftStore realStore = storeWithRealRunStore(realRunStore);
+        this.fake.strings.put(realRunStore.runKey("run-blank-session"), "{\"sessionId\":\"   \"}");
+
+        try (TestLogCapture capture = TestLogCapture.attachTo(CreateTaskDraftStore.class)) {
+            assertThatThrownBy(() -> realStore.read("run-blank-session", TASK_ID))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("sessionId is blank");
+            assertThat(capture.messages(Level.WARN))
+                    .anySatisfy(message -> assertThat(message)
+                            .contains("blank sessionId")
+                            .contains("run-blank-session"));
+        }
+    }
+
+    @Test
+    void strictReadHelpersDeclareNonNullContracts() throws Exception {
+        Method redisForRead = CreateTaskDraftStore.class.getDeclaredMethod("redisForRead");
+        assertThat(redisForRead.isAnnotationPresent(NonNull.class)).as("redisForRead return").isTrue();
+
+        Method sessionIdForRead = CreateTaskDraftStore.class.getDeclaredMethod("sessionIdForRead", String.class);
+        assertThat(sessionIdForRead.getParameters()[0].isAnnotationPresent(NonNull.class))
+                .as("sessionIdForRead runId").isTrue();
+    }
+
+    @Test
+    void emptyDraftIsReturnedAsExistingCandidateWithoutDefaultSelection() {
+        String key = CreateTaskDraftStore.sessionKey(SESSION_ID);
+        this.fake.hashTables.computeIfAbsent(key, ignored -> new java.util.HashMap<>())
+                .put(Long.toString(TASK_ID), "{\"defCodes\":[],\"atMs\":1}");
+
+        CreateTaskDraftStore.Draft draft = this.store.read("run-2", TASK_ID);
+
+        assertThat(draft).isNotNull();
+        assertThat(draft.defCodes()).isEmpty();
+    }
+
+    @Test
+    void readFailsClosedWhenRedisOrRunStoreUnavailableOrFailing() {
+        ObjectProvider<StringRedisTemplate> healthyRedis = mock(ObjectProvider.class);
+        when(healthyRedis.getIfAvailable()).thenReturn(this.fake.redis);
+        ObjectProvider<RunStore> healthyRuns = mock(ObjectProvider.class);
+        when(healthyRuns.getIfAvailable()).thenReturn(this.runStore);
+        RuntimeException redisProviderFailure = new IllegalStateException("redis provider down");
+        ObjectProvider<StringRedisTemplate> failingRedis = mock(ObjectProvider.class);
+        when(failingRedis.getIfAvailable()).thenThrow(redisProviderFailure);
+        CreateTaskDraftStore redisFailing = new CreateTaskDraftStore(failingRedis, new AiProperties(), healthyRuns);
+
+        assertThatThrownBy(() -> redisFailing.read("run-1", TASK_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .satisfies(error -> assertThat(error.getCause()).isSameAs(redisProviderFailure));
+
+        ObjectProvider<StringRedisTemplate> missingRedis = mock(ObjectProvider.class);
+        when(missingRedis.getIfAvailable()).thenReturn(null);
+        CreateTaskDraftStore redisMissing = new CreateTaskDraftStore(missingRedis, new AiProperties(), healthyRuns);
+
+        assertThatThrownBy(() -> redisMissing.read("run-1", TASK_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("StringRedisTemplate");
+
+        RuntimeException runStoreProviderFailure = new IllegalStateException("run store provider down");
+        ObjectProvider<RunStore> failingRuns = mock(ObjectProvider.class);
+        when(failingRuns.getIfAvailable()).thenThrow(runStoreProviderFailure);
+        CreateTaskDraftStore runStoreFailing = new CreateTaskDraftStore(healthyRedis, new AiProperties(), failingRuns);
+
+        assertThatThrownBy(() -> runStoreFailing.read("run-1", TASK_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .satisfies(error -> assertThat(error.getCause()).isSameAs(runStoreProviderFailure));
+
+        ObjectProvider<RunStore> missingRuns = mock(ObjectProvider.class);
+        when(missingRuns.getIfAvailable()).thenReturn(null);
+        CreateTaskDraftStore runStoreMissing = new CreateTaskDraftStore(healthyRedis, new AiProperties(), missingRuns);
+
+        assertThatThrownBy(() -> runStoreMissing.read("run-1", TASK_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("RunStore");
+
+        RuntimeException snapshotFailure = new IllegalStateException("run snapshot read down");
+        RunStore failingSnapshot = mock(RunStore.class);
+        when(failingSnapshot.snapshotOwner("run-1")).thenThrow(snapshotFailure);
+        ObjectProvider<RunStore> snapshotRuns = mock(ObjectProvider.class);
+        when(snapshotRuns.getIfAvailable()).thenReturn(failingSnapshot);
+        CreateTaskDraftStore snapshotFailing = new CreateTaskDraftStore(healthyRedis, new AiProperties(), snapshotRuns);
+
+        assertThatThrownBy(() -> snapshotFailing.read("run-1", TASK_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .satisfies(error -> assertThat(error.getCause()).isSameAs(snapshotFailure));
+    }
+
+    @Test
+    void readRejectsJsonNullDraftContent() {
+        String key = CreateTaskDraftStore.sessionKey(SESSION_ID);
+        this.fake.hashTables.computeIfAbsent(key, ignored -> new java.util.HashMap<>())
+                .put(Long.toString(TASK_ID), "null");
+
+        assertThatThrownBy(() -> this.store.read("run-2", TASK_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot parse session task draft content");
     }
 
     @Test
@@ -157,10 +309,18 @@ class CreateTaskDraftStoreTest {
                 .hasMessage("properties");
 
         AiProperties missingTtl = mock(AiProperties.class);
-        when(missingTtl.getEffectiveSessionTtl()).thenReturn(null);
+        when(missingTtl.getEffectiveSessionContentTtl()).thenReturn(null);
         assertThatThrownBy(() -> new CreateTaskDraftStore(redisProvider, missingTtl, runStoreProvider))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("session TTL");
+    }
+
+    private CreateTaskDraftStore storeWithRealRunStore(RunStore realRunStore) {
+        ObjectProvider<StringRedisTemplate> redisProvider = mock(ObjectProvider.class);
+        when(redisProvider.getIfAvailable()).thenReturn(this.fake.redis);
+        ObjectProvider<RunStore> runStoreProvider = mock(ObjectProvider.class);
+        when(runStoreProvider.getIfAvailable()).thenReturn(realRunStore);
+        return new CreateTaskDraftStore(redisProvider, new AiProperties(), runStoreProvider);
     }
 
     private static RunStore.SnapshotOwner owner(String sessionId) {

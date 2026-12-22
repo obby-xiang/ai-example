@@ -256,9 +256,11 @@ describe('create_task 确认卡：任务类型单行与 IMPORT 摘要防御', ()
     const rows = wrapper.get('[data-testid="gate-rows"]').text()
     expect((rows.match(/任务类型/g) ?? []).length).toBe(1)
     expect(rows).toContain('导入配置')
-    expect(rows).toContain('导入任务')
+    expect(rows).toContain('配置项')
+    expect(rows).toContain('暂未确定')
+    expect(rows).not.toContain('任务名称')
+    expect(rows).not.toContain('导入任务')
     expect(rows).not.toContain('筛选条件')
-    expect(rows).not.toContain('暂未确定')
     wrapper.unmount()
   })
 
@@ -286,11 +288,13 @@ describe('create_task 确认卡：任务类型单行与 IMPORT 摘要防御', ()
     expect((rows.match(/任务类型/g) ?? []).length).toBe(1)
     expect(rows).toContain('配置项')
     expect(rows).toContain('COUNTRY（国家）')
+    expect(rows).not.toContain('任务名称')
+    expect(rows).not.toContain('导入任务')
     expect(rows).not.toContain('筛选条件')
     wrapper.unmount()
   })
 
-  it('IMPORT 确认卡：旧载荷“当前：暂未确定”不渲染配置项行，真实候选与明确清空保留', async () => {
+  it('IMPORT 确认卡：旧载荷“当前：暂未确定”显示暂未确定配置行，真实候选与明确清空保留', async () => {
     const hidden = await mountPanel([
       hitlMessage({
         kind: 'tool',
@@ -309,9 +313,10 @@ describe('create_task 确认卡：任务类型单行与 IMPORT 摘要防御', ()
       })
     ])
     const hiddenRows = hidden.get('[data-testid="gate-rows"]').text()
-    expect(hiddenRows).not.toContain('配置项')
+    expect(hiddenRows).toContain('配置项')
+    expect(hiddenRows).toContain('暂未确定')
     expect(hiddenRows).not.toContain('当前：暂未确定')
-    expect(hiddenRows).not.toContain('暂未确定')
+    expect(hiddenRows).not.toContain('任务名称')
     hidden.unmount()
 
     const candidate = await mountPanel([
@@ -359,7 +364,7 @@ describe('create_task 确认卡：任务类型单行与 IMPORT 摘要防御', ()
     cleared.unmount()
   })
 
-  it('IMPORT 确认卡英文旧载荷：Current: Not determined 不渲染，真实候选与 (empty) 保留', async () => {
+  it('IMPORT 确认卡英文旧载荷：Current: Not determined 显示 Not determined，真实候选与 (empty) 保留', async () => {
     applyLocale('en-US')
     const hidden = await mountPanel([
       hitlMessage({
@@ -379,9 +384,10 @@ describe('create_task 确认卡：任务类型单行与 IMPORT 摘要防御', ()
       })
     ])
     const hiddenRows = hidden.get('[data-testid="gate-rows"]').text()
-    expect(hiddenRows).not.toContain('Definitions')
+    expect(hiddenRows).toContain('Definitions')
+    expect(hiddenRows).toContain('Not determined')
     expect(hiddenRows).not.toContain('Current: Not determined')
-    expect(hiddenRows).not.toContain('Not determined')
+    expect(hiddenRows).not.toContain('Task name')
     hidden.unmount()
 
     const candidate = await mountPanel([
@@ -428,6 +434,77 @@ describe('create_task 确认卡：任务类型单行与 IMPORT 摘要防御', ()
     expect(clearedRows).toContain('Current: Not determined; this request: (empty)')
     cleared.unmount()
     applyLocale('zh-CN')
+  })
+
+  it('IMPORT 未确定摘要与原始 defCodes 冲突时，pending 与结局帧都显示当前语言未确定', async () => {
+    const cases = [
+      {locale: 'zh-CN' as const, label: '配置项', expected: '暂未确定', summaries: ['暂未确定', '当前：暂未确定']},
+      {locale: 'en-US' as const, label: 'Definitions', expected: 'Not determined', summaries: ['Not determined', 'Current: Not determined']}
+    ]
+    let seq = 0
+    for (const item of cases) {
+      applyLocale(item.locale)
+      try {
+        for (const configSummary of item.summaries) {
+          const args = '{"taskType":"IMPORT","title":"导入任务","defCodes":["COUNTRY"]}'
+          const preflight = {
+            ...IMPORT_PREFLIGHT,
+            configSummary
+          } as unknown as ToolPreflight
+          const pendingId = `c-import-conflict-pending-${seq++}`
+          const pending = await mountPanel([
+            hitlMessage({
+              kind: 'tool',
+              seg: 0,
+              toolCallId: pendingId,
+              name: 'create_task',
+              kind2: 'CONFIRM',
+              status: 'pending',
+              args,
+              timeoutSeconds: 120,
+              requiresAction: true,
+              preflight
+            })
+          ])
+          const pendingRows = pending.get('[data-testid="gate-rows"]').text()
+          expect(pendingRows, `${item.locale} ${configSummary} pending`).toContain(item.label)
+          expect(pendingRows, `${item.locale} ${configSummary} pending`).toContain(item.expected)
+          expect(pendingRows, `${item.locale} ${configSummary} pending`).not.toContain('COUNTRY')
+          pending.unmount()
+
+          for (const terminal of [
+            {status: 'succeeded', decision: 'approved'},
+            {status: 'failed', decision: 'approved'},
+            {status: 'rejected', decision: 'rejected'},
+            {status: 'expired', decision: undefined}
+          ] as const) {
+            const id = `c-import-conflict-${terminal.status}-${seq++}`
+            const wrapper = await mountPanel([
+              hitlMessage({
+                kind: 'tool',
+                seg: 0,
+                toolCallId: id,
+                name: 'create_task',
+                kind2: 'CONFIRM',
+                status: terminal.status,
+                decision: terminal.decision,
+                args,
+                result: '已创建导入任务 #12',
+                requiresAction: false,
+                preflight
+              } as ToolPart)
+            ])
+            const rows = wrapper.get(`[data-testid="ro-rows-${id}"]`).text()
+            expect(rows, `${item.locale} ${configSummary} ${terminal.status}`).toContain(item.label)
+            expect(rows, `${item.locale} ${configSummary} ${terminal.status}`).toContain(item.expected)
+            expect(rows, `${item.locale} ${configSummary} ${terminal.status}`).not.toContain('COUNTRY')
+            wrapper.unmount()
+          }
+        }
+      } finally {
+        applyLocale('zh-CN')
+      }
+    }
   })
 
   it('EXPORT 确认卡不套用 IMPORT 占位过滤：当前：暂未确定照常显示', async () => {
@@ -487,7 +564,104 @@ describe('create_task 确认卡：任务类型单行与 IMPORT 摘要防御', ()
     expect(rows).toContain('COUNTRY（国家）')
     expect(rows).toContain('筛选条件')
     expect(rows).toContain('计税单元：0021')
+    expect(rows).not.toContain('任务名称')
+    expect(rows).not.toContain('月报')
     expect(wrapper.get('[data-testid="gate-consequence"]').text()).toBe('不会立即开始导出。')
     wrapper.unmount()
+  })
+
+  it('IMPORT/EXPORT 创建卡在有/无 preflight 的 pending、历史与结局帧均无任务名称且配置行常驻', async () => {
+    const types = ['IMPORT', 'EXPORT'] as const
+    const variants = ['none', 'undetermined', 'known'] as const
+    const terminals = [
+      {status: 'succeeded', decision: 'approved'},
+      {status: 'failed', decision: 'approved'},
+      {status: 'rejected', decision: 'rejected'},
+      {status: 'expired', decision: undefined}
+    ] as const
+    let index = 0
+    for (const type of types) {
+      for (const variant of variants) {
+        const title = type === 'IMPORT' ? '导入任务' : '月报'
+        const args = JSON.stringify(type === 'IMPORT' ? {taskType: 'IMPORT', title} : {taskType: 'EXPORT', title})
+        const preflight = variant === 'none'
+            ? undefined
+            : variant === 'undetermined'
+                ? {
+                    target: {type, title},
+                    checks: [{name: '创建类型合法', pass: true, detail: ''}],
+                    impact: `将创建 ${type} 任务「${title}」`,
+                    configSummary: '暂未确定',
+                    conditionSummary: type === 'EXPORT' ? '暂未确定' : '不适用（导入任务不使用导出筛选条件）',
+                    publishMode: null,
+                    reportHash: `hash-${type}-${variant}`
+                  } as unknown as ToolPreflight
+                : {
+                    target: {type, title},
+                    checks: [{name: '创建类型合法', pass: true, detail: ''}],
+                    impact: `将创建 ${type} 任务「${title}」`,
+                    configSummary: type === 'IMPORT' ? 'COUNTRY（国家）' : 'MERP_HTAX_SS_140（税则配置）',
+                    conditionSummary: type === 'EXPORT' ? '计税单元：0021' : '不适用（导入任务不使用导出筛选条件）',
+                    publishMode: null,
+                    reportHash: `hash-${type}-${variant}`
+                  } as unknown as ToolPreflight
+        const expectedConfig = variant === 'known'
+            ? (type === 'IMPORT' ? 'COUNTRY（国家）' : 'MERP_HTAX_SS_140（税则配置）')
+            : '暂未确定'
+
+        const pendingId = `c-matrix-${type}-${variant}-pending-${index++}`
+        const pending = await mountPanel([
+          hitlMessage({
+            kind: 'tool',
+            seg: 0,
+            toolCallId: pendingId,
+            name: 'create_task',
+            kind2: 'CONFIRM',
+            status: 'pending',
+            args,
+            timeoutSeconds: 120,
+            requiresAction: true,
+            preflight
+          } as ToolPart)
+        ])
+        const pendingRows = pending.get('[data-testid="gate-rows"]').text()
+        expect(pendingRows, pendingId).toContain('任务类型')
+        expect(pendingRows, pendingId).toContain(type === 'IMPORT' ? '导入配置' : '导出配置')
+        expect(pendingRows, pendingId).toContain('配置项')
+        expect(pendingRows, pendingId).toContain(expectedConfig)
+        expect(pendingRows, pendingId).not.toContain('任务名称')
+        expect(pendingRows, pendingId).not.toContain(title)
+        expect(pendingRows.includes('筛选条件'), pendingId).toBe(type === 'EXPORT')
+        pending.unmount()
+
+        for (const terminal of terminals) {
+          const terminalId = `c-matrix-${type}-${variant}-${terminal.status}-${index++}`
+          const wrapper = await mountPanel([
+            hitlMessage({
+              kind: 'tool',
+              seg: 0,
+              toolCallId: terminalId,
+              name: 'create_task',
+              kind2: 'CONFIRM',
+              status: terminal.status,
+              decision: terminal.decision,
+              args,
+              result: type === 'IMPORT' ? '已创建导入任务 #12' : '已创建导出任务 #12',
+              requiresAction: false,
+              preflight
+            } as ToolPart)
+          ])
+          const rows = wrapper.get(`[data-testid="ro-rows-${terminalId}"]`).text()
+          expect(rows, terminalId).toContain('任务类型')
+          expect(rows, terminalId).toContain(type === 'IMPORT' ? '导入配置' : '导出配置')
+          expect(rows, terminalId).toContain('配置项')
+          expect(rows, terminalId).toContain(expectedConfig)
+          expect(rows, terminalId).not.toContain('任务名称')
+          expect(rows, terminalId).not.toContain(title)
+          expect(rows.includes('筛选条件'), terminalId).toBe(type === 'EXPORT')
+          wrapper.unmount()
+        }
+      }
+    }
   })
 })

@@ -48,6 +48,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
@@ -3485,17 +3486,17 @@ public class RunStore {
             raw = this.redis.opsForValue().get(runKey(runId));
         } catch (RuntimeException ex) {
             log.warn("snapshot owner read failed runId={} (treating as unreadable; caller must fail closed)", runId, ex);
-            return SnapshotOwner.unreadable();
+            return SnapshotOwner.unreadable(ex);
         }
         if (raw == null) {
             return SnapshotOwner.missing();
         }
         try {
-            return topLevelOwner(raw);
+            return topLevelOwner(runId, raw);
         } catch (Exception ex) {
             // 坏值 = 数据问题：不得猜成"他会话"，交给调用方中止/记可重试错误。
             log.warn("snapshot bad value runId={} (owner unreadable; caller must fail closed)", runId, ex);
-            return SnapshotOwner.unreadable();
+            return SnapshotOwner.unreadable(ex);
         }
     }
 
@@ -3506,10 +3507,11 @@ public class RunStore {
      * 非字符串非 null（数字/对象/数组/布尔）⇒ {@code UNREADABLE}（结构不符 RunSnapshot：
      * 不得把这类值强转成字符串后再静默当"他会话"跳过）；顶层不是 JSON 对象 ⇒ {@code UNREADABLE}。
      */
-    private SnapshotOwner topLevelOwner(String rawJson) throws java.io.IOException {
+    private SnapshotOwner topLevelOwner(String runId, String rawJson) throws java.io.IOException {
         try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(rawJson)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
-                return SnapshotOwner.unreadable();
+                return SnapshotOwner.unreadable(new IllegalStateException(
+                        "Run snapshot top-level JSON is not an object runId=" + runId));
             }
             while (parser.nextToken() == JsonToken.FIELD_NAME) {
                 String name = parser.currentName();
@@ -3521,7 +3523,8 @@ public class RunStore {
                     if (value == JsonToken.VALUE_NULL) {
                         return SnapshotOwner.absent();
                     }
-                    return SnapshotOwner.unreadable();
+                    return SnapshotOwner.unreadable(new IllegalStateException(
+                            "Run snapshot sessionId must be a string or null runId=" + runId + " token=" + value));
                 }
                 // 只跳过当前字段的子树：嵌套对象里的同名键不会被误读成归属。
                 parser.skipChildren();
@@ -3535,8 +3538,13 @@ public class RunStore {
      *
      * @param state     见 {@link State}
      * @param sessionId 仅 {@link State#ATTRIBUTED} 时非空
+     * @param cause     仅 {@link State#UNREADABLE} 时携带真实原因（Redis 读失败、坏 JSON 或结构非法）
      */
-    public record SnapshotOwner(State state, String sessionId) {
+    public record SnapshotOwner(State state, String sessionId, Throwable cause) {
+
+        public SnapshotOwner(State state, String sessionId) {
+            this(state, sessionId, null);
+        }
 
         /**
          * 归属读取的四种结论。
@@ -3574,8 +3582,9 @@ public class RunStore {
             return new SnapshotOwner(State.MISSING, null);
         }
 
-        static SnapshotOwner unreadable() {
-            return new SnapshotOwner(State.UNREADABLE, null);
+        @NonNull
+        static SnapshotOwner unreadable(@NonNull Throwable cause) {
+            return new SnapshotOwner(State.UNREADABLE, null, cause);
         }
 
     }
@@ -5168,7 +5177,8 @@ public class RunStore {
         SnapshotOwner owner = evidence.owner();
         if (owner.state() == SnapshotOwner.State.UNREADABLE) {
             throw new AiStateUnavailableException(
-                    "AI_STATE_UNAVAILABLE：当前运行状态暂不可确认，本次未读取；待运行状态恢复后再按原 toolCallId 请求。");
+                    "AI_STATE_UNAVAILABLE：当前运行状态暂不可确认，本次未读取；待运行状态恢复后再按原 toolCallId 请求。",
+                    owner.cause());
         }
         if (owner.state() != SnapshotOwner.State.ATTRIBUTED || ObjectUtils.notEqual(sessionId, owner.sessionId())) {
             throw new ResourceNotFoundException(
@@ -5266,7 +5276,9 @@ public class RunStore {
         boolean truncated = false;
         try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(raw)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
-                return new SnapshotEvidence(SnapshotOwner.unreadable(), false);
+                return new SnapshotEvidence(SnapshotOwner.unreadable(new IllegalStateException(
+                        "Run snapshot top-level JSON is not an object runId=" + runId
+                                + " toolCallId=" + toolCallId)), false);
             }
             while (parser.nextToken() == JsonToken.FIELD_NAME) {
                 String field = parser.currentName();
@@ -5275,7 +5287,9 @@ public class RunStore {
                     if (value == JsonToken.VALUE_STRING) {
                         sessionId = parser.getText();
                     } else if (value != JsonToken.VALUE_NULL) {
-                        return new SnapshotEvidence(SnapshotOwner.unreadable(), false);
+                        return new SnapshotEvidence(SnapshotOwner.unreadable(new IllegalStateException(
+                                "Run snapshot sessionId must be a string or null runId=" + runId
+                                        + " toolCallId=" + toolCallId + " token=" + value)), false);
                     }
                 } else if ("messageJson".equals(field)) {
                     truncated = isReadTruncationEvidence(parser, toolCallId);

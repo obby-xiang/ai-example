@@ -140,17 +140,18 @@ public class CreateTaskDraftStore {
     }
 
     /**
-     * 读取某轮所属会话的某个任务草案。
+     * 严格读取某轮所属会话的某个任务草案：只有确认无草案才返回 {@code null}。
      *
      * @return {@code null} = 没有草案（run 快照不存在/无 sessionId、字段缺失或已过期）
-     * @throws IllegalStateException 会话归属读取失败、Redis 读失败或内容损坏（调用方按<b>内部失败</b>处理）
+     * @throws IllegalStateException Redis/RunStore 获取或读取失败、会话归属损坏、内容损坏或 JSON
+     *                               字面量 null（调用方按<b>内部失败</b>处理，不得回落默认全选）
      */
     public Draft read(String runId, long taskId) {
-        StringRedisTemplate redis = redis();
-        if (redis == null || taskId <= 0L) {
+        if (taskId <= 0L || StringUtils.isBlank(runId)) {
             return null;
         }
-        String sessionId = sessionIdOf(runId);
+        StringRedisTemplate redis = redisForRead();
+        String sessionId = sessionIdForRead(runId);
         if (sessionId == null) {
             return null;
         }
@@ -164,6 +165,59 @@ public class CreateTaskDraftStore {
             return null;
         }
         return parse(String.valueOf(raw), taskId);
+    }
+
+    @NonNull
+    private StringRedisTemplate redisForRead() {
+        StringRedisTemplate redis;
+        try {
+            redis = this.redisProvider == null ? null : this.redisProvider.getIfAvailable();
+        } catch (RuntimeException ex) {
+            throw new IllegalStateException("Failed to obtain StringRedisTemplate for session task draft read", ex);
+        }
+        if (redis == null) {
+            throw new IllegalStateException("StringRedisTemplate is unavailable for session task draft read");
+        }
+        return redis;
+    }
+
+    /**
+     * 读取路径的会话归属：Redis/RunStore 获取或快照读取失败必须带 cause 抛出，不得当作无草案；
+     * 归属为 ATTRIBUTED 但 sessionId 空白同样属于不可确认状态，必须 WARN 并失败关闭。
+     */
+    private String sessionIdForRead(@NonNull String runId) {
+        RunStore runs;
+        try {
+            runs = this.runStoreProvider == null ? null : this.runStoreProvider.getIfAvailable();
+        } catch (RuntimeException ex) {
+            throw new IllegalStateException("Failed to obtain RunStore for session task draft read runId=" + runId, ex);
+        }
+        if (runs == null) {
+            throw new IllegalStateException("RunStore is unavailable for session task draft read runId=" + runId);
+        }
+        RunStore.SnapshotOwner owner;
+        try {
+            owner = runs.snapshotOwner(runId);
+        } catch (RuntimeException ex) {
+            throw new IllegalStateException("Failed to read run snapshot ownership for session task draft runId=" + runId, ex);
+        }
+        if (owner == null) {
+            return null;
+        }
+        return switch (owner.state()) {
+            case ATTRIBUTED -> {
+                if (StringUtils.isBlank(owner.sessionId())) {
+                    log.warn("run snapshot ownership attributed with blank sessionId; failing closed runId={}", runId);
+                    throw new IllegalStateException(
+                            "Run snapshot ownership is attributed but sessionId is blank runId=" + runId);
+                }
+                yield owner.sessionId();
+            }
+            case MISSING, ABSENT -> null;
+            case UNREADABLE -> throw new IllegalStateException(
+                    "Cannot resolve session ownership from run snapshot (read failed or invalid value) runId=" + runId,
+                    owner.cause());
+        };
     }
 
     /**
@@ -221,10 +275,19 @@ public class CreateTaskDraftStore {
             return null;
         }
         return switch (owner.state()) {
-            case ATTRIBUTED -> StringUtils.defaultIfBlank(owner.sessionId(), null);
+            case ATTRIBUTED -> {
+                if (StringUtils.isBlank(owner.sessionId())) {
+                    log.warn("run snapshot ownership attributed with blank sessionId; task draft skipped runId={}",
+                            runId);
+                    throw new IllegalStateException(
+                            "Run snapshot ownership is attributed but sessionId is blank runId=" + runId);
+                }
+                yield owner.sessionId();
+            }
             case MISSING, ABSENT -> null;
             case UNREADABLE -> throw new IllegalStateException(
-                    "Cannot resolve session ownership from run snapshot (read failed or invalid value) runId=" + runId);
+                    "Cannot resolve session ownership from run snapshot (read failed or invalid value) runId=" + runId,
+                    owner.cause());
         };
     }
 
@@ -236,7 +299,7 @@ public class CreateTaskDraftStore {
             throw new IllegalStateException("Cannot parse session task draft content taskId=" + taskId, ex);
         }
         if (draft == null) {
-            return null;
+            throw new IllegalStateException("Cannot parse session task draft content: null taskId=" + taskId);
         }
         return draft;
     }

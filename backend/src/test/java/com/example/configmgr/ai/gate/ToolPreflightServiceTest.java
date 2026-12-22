@@ -261,12 +261,12 @@ class ToolPreflightServiceTest {
 		assertThat(failure(report, "目标任务一致")).contains("任务 #5").contains("任务 #8");
 	}
 
-	/** EXPORT 只有显式 conditions={} 才表示明确全量；IMPORT 不要求 conditions。 */
+	/** EXPORT 省略或 {} 表示无筛选；IMPORT 不要求 conditions。 */
 	@Test
 	void createTaskPreflightAcceptsExplicitEmptyConditionsForExport() {
 		ToolPreflightService.PreflightReport explicitEmpty = this.service.inspect("create_task",
 				"{\"taskType\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[],\"conditions\":{}}", AiContext.empty());
-		assertThat(explicitEmpty.pass()).as("{} = 显式全量，合法").isTrue();
+		assertThat(explicitEmpty.pass()).as("{} = 无筛选，合法").isTrue();
 		assertThat(explicitEmpty.conditionSummary()).isEqualTo("暂未确定");
 
 		ToolPreflightService.PreflightReport importMissing = this.service.inspect("create_task",
@@ -275,31 +275,32 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
-	void createTaskPreflightRequiresDefCodesForNew() {
+	void createTaskPreflightAllowsOmittedDefCodesForNewExport() {
 		ToolPreflightService.PreflightReport report = this.service.inspect("create_task",
 				"{\"taskType\":\"EXPORT\",\"title\":\"季度导出\",\"conditions\":{}}", AiContext.empty());
 
-		assertThat(report.pass()).as("NEW 缺失 defCodes 必须失败").isFalse();
+		assertThat(report.pass()).as("NEW EXPORT 省略 defCodes 交后续宿主选择卡").isTrue();
 		assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
-				.contains("CREATE_DEF_CODES");
+				.doesNotContain("CREATE_DEF_CODES");
+		assertThat(report.target()).containsEntry("type", "EXPORT");
 	}
 
 	@Test
-	void createTaskPreflightRequiresConditionsForNewExport() {
+	void createTaskPreflightAllowsOmittedAndNullConditionsForNewExport() {
 		ToolPreflightService.PreflightReport missing = this.service.inspect("create_task",
 				"{\"taskType\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[]}", AiContext.empty());
 		ToolPreflightService.PreflightReport explicitNull = this.service.inspect("create_task",
 				"{\"taskType\":\"EXPORT\",\"title\":\"季度导出\",\"defCodes\":[],\"conditions\":null}",
 				AiContext.empty());
 
-		assertThat(missing.pass()).as("NEW EXPORT 缺失 conditions 必须失败").isFalse();
+		assertThat(missing.pass()).as("NEW EXPORT 省略 conditions 交后续筛选卡").isTrue();
 		assertThat(missing.conditionSummary()).isEqualTo("暂未确定");
 		assertThat(missing.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
-				.contains("CREATE_CONDITIONS");
-		assertThat(explicitNull.pass()).isFalse();
+				.doesNotContain("CREATE_CONDITIONS");
+		assertThat(explicitNull.pass()).isTrue();
 		assertThat(explicitNull.conditionSummary()).isEqualTo("暂未确定");
 		assertThat(explicitNull.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
-				.contains("CREATE_CONDITIONS");
+				.doesNotContain("CREATE_CONDITIONS");
 	}
 
 	@Test

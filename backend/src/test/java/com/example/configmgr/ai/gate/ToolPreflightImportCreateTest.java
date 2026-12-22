@@ -1,6 +1,9 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.export.filter.ExportFilterSchemaService;
@@ -11,7 +14,9 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.ai.tool.AiContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.lang.NonNull;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +58,7 @@ class ToolPreflightImportCreateTest {
     @Test
     void importNewCreatePreflightHasIndependentSummaryAndHash() {
         ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task",
-                "{\"taskType\":\"IMPORT\",\"defCodes\":[\"A\"],\"openWizard\":true,\"conditions\":{}}",
+                "{\"taskType\":\"IMPORT\",\"defCodes\":[\"A\"],\"openWizard\":true}",
                 AiContext.empty());
 
         assertThat(report.pass()).isTrue();
@@ -67,6 +72,129 @@ class ToolPreflightImportCreateTest {
         assertThat(export.pass()).isTrue();
         assertThat(export.reportHash()).isNotEqualTo(report.reportHash());
         assertThat(export.conditionSummary()).doesNotContain("不适用");
+    }
+
+    @Test
+    void newExportDefersOmittedNullAndEmptyDefCodesAndConditionsToCards() {
+        List<String> cases = List.of(
+                "{\"taskType\":\"EXPORT\"}",
+                "{\"taskType\":\"EXPORT\",\"defCodes\":null}",
+                "{\"taskType\":\"EXPORT\",\"defCodes\":[]}",
+                "{\"taskType\":\"EXPORT\",\"conditions\":{}}",
+                "{\"taskType\":\"EXPORT\",\"defCodes\":null,\"conditions\":{}}");
+
+        for (String args : cases) {
+            ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task", args,
+                    AiContext.empty());
+
+            assertThat(report.pass()).as(args).isTrue();
+            assertThat(report.checks()).as(args).extracting(ToolPreflightService.PreflightReport.Check::code)
+                    .doesNotContain("CREATE_DEF_CODES", "CREATE_CONDITIONS");
+            assertThat(report.target()).containsEntry("type", "EXPORT");
+        }
+        verify(this.definitionService, never()).findAll();
+    }
+
+    @Test
+    void newExportKeepsKnownConfigurationAndFailsMixedUnknownAsWhole() {
+        ToolPreflightService.PreflightReport known = this.preflight.inspect("create_task",
+                "{\"taskType\":\"EXPORT\",\"defCodes\":[\"A\"],\"conditions\":{}}", AiContext.empty());
+        ToolPreflightService.PreflightReport mixed = this.preflight.inspect("create_task",
+                "{\"taskType\":\"EXPORT\",\"defCodes\":[\"A\",\"UNKNOWN\"],\"conditions\":{}}", AiContext.empty());
+
+        assertThat(known.pass()).isTrue();
+        assertThat(known.configSummary()).contains("A");
+        assertThat(known.target()).containsEntry("defCodes", List.of("A"));
+        assertThat(mixed.pass()).isFalse();
+        ToolPreflightService.PreflightReport.Check failed = checkOf(mixed, "CREATE_DEF_CODES");
+        assertThat(failed.pass()).isFalse();
+        assertThat(failed.detail()).contains("UNKNOWN");
+    }
+
+    @Test
+    void importNewRejectsAnyConditionsKeyBeforeTargetWriteWithFinalDetail() {
+        List<String> shapes = List.of("null", "false", "{}", "{\"fields\":[]}",
+                "{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"x\"}]}", "[]", "\"x\"");
+
+        for (String shape : shapes) {
+            String args = "{\"taskType\":\"IMPORT\",\"title\":\"导入任务\",\"conditions\":" + shape + "}";
+            ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task", args,
+                    AiContext.empty());
+
+            assertThat(report.pass()).as(args).isFalse();
+            ToolPreflightService.PreflightReport.Check failed = checkOf(report, "CREATE_CONDITIONS");
+            assertThat(failed.pass()).as(args).isFalse();
+            assertThat(failed.detail()).as(args).isEqualTo(
+                    "IMPORT 任务不支持 conditions 参数；请省略该参数后重试，本次未创建任务。");
+            assertThat(report.target()).doesNotContainKeys("conditions", "clearDefinitions");
+        }
+    }
+
+    @Test
+    void importNewRejectsAnyClearDefinitionsKeyBeforeTargetWriteWithFinalDetail() {
+        List<String> shapes = List.of("null", "false", "{}", "true", "\"true\"", "[]");
+
+        for (String shape : shapes) {
+            String args = "{\"taskType\":\"IMPORT\",\"title\":\"导入任务\",\"clearDefinitions\":" + shape + "}";
+            ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task", args,
+                    AiContext.empty());
+
+            assertThat(report.pass()).as(args).isFalse();
+            ToolPreflightService.PreflightReport.Check failed = checkOf(report, "CREATE_CLEAR_DEFINITIONS");
+            assertThat(failed.pass()).as(args).isFalse();
+            assertThat(failed.detail()).as(args).isEqualTo(
+                    "IMPORT 任务不支持 clearDefinitions 参数；请省略该参数后重试，本次未创建任务。");
+            assertThat(report.target()).doesNotContainKeys("conditions", "clearDefinitions");
+        }
+    }
+
+    @Test
+    void importNewReportsBothUnsupportedParametersWithoutWritingTarget() {
+        ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"conditions\":null,\"clearDefinitions\":false}", AiContext.empty());
+
+        assertThat(report.pass()).isFalse();
+        assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+                .contains("CREATE_CONDITIONS", "CREATE_CLEAR_DEFINITIONS");
+        assertThat(checkOf(report, "CREATE_CONDITIONS").pass()).isFalse();
+        assertThat(checkOf(report, "CREATE_CLEAR_DEFINITIONS").pass()).isFalse();
+        assertThat(report.target()).doesNotContainKeys("conditions", "clearDefinitions");
+    }
+
+    @Test
+    void importNewUnsupportedParametersUseFinalEnglishCopy() {
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+                new TenantUser(1L, 101L), RequestContext.EN)) {
+            ToolPreflightService.PreflightReport conditions = this.preflight.inspect("create_task",
+                    "{\"taskType\":\"IMPORT\",\"conditions\":null}", AiContext.empty());
+            ToolPreflightService.PreflightReport clear = this.preflight.inspect("create_task",
+                    "{\"taskType\":\"IMPORT\",\"clearDefinitions\":false}", AiContext.empty());
+
+            assertThat(checkOf(conditions, "CREATE_CONDITIONS").detail()).isEqualTo(
+                    "IMPORT tasks do not support the conditions parameter. Omit it and try again; no task was created.");
+            assertThat(checkOf(clear, "CREATE_CLEAR_DEFINITIONS").detail()).isEqualTo(
+                    "IMPORT tasks do not support the clearDefinitions parameter. Omit it and try again; no task was created.");
+        }
+    }
+
+    @Test
+    void importContinuationKeepsExistingUnsupportedParameterSemantics() {
+        Task importTask = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+        when(this.jobService.findTask(TASK_ID)).thenReturn(Optional.of(importTask));
+        AiContext bound = AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, "ACTIVE", Map.of());
+
+        ToolPreflightService.PreflightReport conditions = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"continuationOfTaskId\":" + TASK_ID + ",\"conditions\":{}}", bound);
+        ToolPreflightService.PreflightReport clear = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"continuationOfTaskId\":" + TASK_ID
+                        + ",\"clearDefinitions\":true}", bound);
+
+        assertThat(conditions.pass()).isTrue();
+        assertThat(conditions.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+                .doesNotContain("CREATE_CONDITIONS");
+        assertThat(clear.pass()).isTrue();
+        assertThat(clear.target()).containsEntry("clearDefinitions", true);
+        assertThat(checkOf(clear, "CREATE_CLEAR_DEFINITIONS").pass()).isTrue();
     }
 
     @Test
@@ -229,7 +357,7 @@ class ToolPreflightImportCreateTest {
     }
 
     @Test
-    void importCreateRejectsUnknownDefCodeAndAllowsOmittedDefCodesWhileExportStillRequiresExplicit() {
+    void importCreateRejectsUnknownDefCodeAndAllowsOmittedDefCodesWhileExportAlsoDefersToSelectionCard() {
         ToolPreflightService.PreflightReport unknown = this.preflight.inspect("create_task",
                 "{\"taskType\":\"IMPORT\",\"defCodes\":[\"UNKNOWN\"]}", AiContext.empty());
         assertThat(unknown.pass()).isFalse();
@@ -246,9 +374,20 @@ class ToolPreflightImportCreateTest {
 
         ToolPreflightService.PreflightReport exportMissing = this.preflight.inspect("create_task",
                 "{\"taskType\":\"EXPORT\",\"conditions\":{}}", AiContext.empty());
-        assertThat(exportMissing.pass()).isFalse();
+        assertThat(exportMissing.pass()).isTrue();
         assertThat(exportMissing.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
-                .contains("CREATE_DEF_CODES");
+                .doesNotContain("CREATE_DEF_CODES");
+    }
+
+    @Test
+    void importNewCreateWithMixedKnownAndUnknownDefCodesFailsAsWhole() {
+        ToolPreflightService.PreflightReport report = this.preflight.inspect("create_task",
+                "{\"taskType\":\"IMPORT\",\"defCodes\":[\"A\",\"UNKNOWN\"]}", AiContext.empty());
+
+        assertThat(report.pass()).isFalse();
+        ToolPreflightService.PreflightReport.Check failed = checkOf(report, "CREATE_DEF_CODES");
+        assertThat(failed.pass()).isFalse();
+        assertThat(failed.detail()).contains("UNKNOWN");
     }
 
     @Test
@@ -347,6 +486,37 @@ class ToolPreflightImportCreateTest {
                 "{\"taskType\":{\"v\":\"IMPORT\"},\"defCodes\":[\"A\"]}", AiContext.empty()).pass()).isFalse();
         assertThat(this.preflight.inspect("create_task",
                 "{\"taskType\":\"OTHER\",\"defCodes\":[\"A\"]}", AiContext.empty()).pass()).isFalse();
+    }
+
+    @Test
+    void newImportHelperNonNullContractsAreAnnotated() throws Exception {
+        Method isNewImport = java.util.Arrays.stream(ToolPreflightService.class.getDeclaredMethods())
+                .filter(method -> "isNewImport".equals(method.getName()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(isNewImport.getParameterCount()).isEqualTo(1);
+        assertThat(isNewImport.getParameters()[0].isAnnotationPresent(NonNull.class))
+                .as("isNewImport create").isTrue();
+
+        Method hasArgument = ToolPreflightService.class.getDeclaredMethod(
+                "hasArgument", String.class, String.class);
+        assertThat(hasArgument.getParameters()[1].isAnnotationPresent(NonNull.class))
+                .as("hasArgument name").isTrue();
+
+        Method unsupportedDetail = ToolPreflightService.class.getDeclaredMethod(
+                "importUnsupportedParameterDetail", boolean.class, String.class);
+        assertThat(unsupportedDetail.isAnnotationPresent(NonNull.class))
+                .as("importUnsupportedParameterDetail return").isTrue();
+        assertThat(unsupportedDetail.getParameters()[1].isAnnotationPresent(NonNull.class))
+                .as("importUnsupportedParameterDetail parameter").isTrue();
+    }
+
+    private static ToolPreflightService.PreflightReport.Check checkOf(
+            ToolPreflightService.PreflightReport report, String code) {
+        return report.checks().stream()
+                .filter(check -> code.equals(check.code()))
+                .findFirst()
+                .orElseThrow();
     }
 
     private static ConfigDefinition definition(String code) {

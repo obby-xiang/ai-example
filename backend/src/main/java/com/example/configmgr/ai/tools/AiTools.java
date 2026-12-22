@@ -499,8 +499,9 @@ public class AiTools {
      * @param toolContext 宿主上下文（含 {@code runId}，单轮上限/幂等的作用域）；直调测试可为 null
      */
     @Tool(name = AiToolNames.CREATE_TASK, description = """
-            创建 NEW 任务，或按用户明确要求续接当前导出任务。用于导出、筛选、准备导出配置和创建导入任务；不用于下载既有文件。
-            默认 NEW，不以当前页任务或标题推断续接；标题缺省生成，无需追问。创建经现有确认卡批准，每轮最多一次；创建只产生任务，不启动作业。IMPORT 不使用导出条件。结果只返回真实任务事实、下一步和有效条件摘要，不返回被丢弃的原始条件。\
+            创建 NEW 任务，或按用户明确要求续接当前导出任务。用于创建 EXPORT 或 IMPORT 任务；不用于下载既有文件。
+            默认 NEW，不以当前页任务或标题推断续接；标题缺省生成，无需追问。直接调用本工具进入现有确认卡，批准后才创建，每轮最多一次；创建只产生任务，不启动作业。配置或筛选尚未确定时不要追问，不要为此读取 KB 或 get_config_def。
+            NEW 省略 defCodes 时交创建后的宿主选择卡；NEW EXPORT 省略 conditions 或传 {} 表示无筛选，交后续筛选卡。NEW IMPORT 不支持 conditions 或 clearDefinitions，出现任一参数即拒绝创建。结果只返回真实任务事实、下一步和有效条件摘要，不返回被丢弃的原始条件。\
             """,
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
@@ -509,17 +510,17 @@ public class AiTools {
     public String createTask(
             @ToolParam(description = "任务标题；省略时按 taskType 生成默认标题。标题不作为续接身份。", required = false) String title,
             @ToolParam(description = """
-                    配置定义编码数组。Schema 允许省略以支持续接；NEW 运行时必须显式提供，未确定配置时提供 []。每个编码单独一个元素，只使用用户或可信上下文已明确的编码，或 list_config_defs 按唯一匹配/层级规则返回的权威编码；不得按数字位数或字符串形态推断。
-                    仅在用户明确给出配置名称/简称/别名或指定定义层级时，最多调用一次 list_config_defs；泛称“配置”和裸编码不触发。无法唯一匹配时直接传 [] 交选择卡，不查 KB，不读 get_config_def。
-                    续接未修改时可省略、传 null 或 []；明确修改时传最终完整集合；明确清空使用 clearDefinitions=true。仅作宿主选择候选，不在创建时隐式落库。\
+                    配置定义编码数组。NEW 已知配置时传完整编码数组；省略、传 null 或 [] 表示暂未确定，交创建后的宿主选择卡，不要因此追问。每个编码单独一个元素，只使用用户或可信上下文已明确的编码，或 list_config_defs 按唯一匹配/层级规则返回的权威编码；不得按数字位数或字符串形态推断。
+                    仅在用户明确给出配置名称/简称/别名或指定定义层级时，最多调用一次 list_config_defs；泛称“配置”和裸编码不触发。无法唯一匹配时省略 defCodes，不查 KB，不读 get_config_def。
+                    续接未修改时省略、传 null 或 []；明确修改时传最终完整集合；明确清空使用 clearDefinitions=true。仅作宿主选择候选，不在创建时隐式落库。\
                     """, required = false) String[] defCodes,
             @ToolParam(description = """
-                    EXPORT 固定筛选条件对象。Schema 允许省略以支持 IMPORT 与续接；NEW EXPORT 运行时必须显式提供，无筛选传 {}；IMPORT 省略。
+                    EXPORT 固定筛选条件对象。NEW EXPORT 省略或传 {} 表示无筛选，由后续筛选卡处理，不要因此追问。NEW IMPORT 不支持本参数，出现即拒绝创建。
                     续接未修改时整个省略，不传 null，也不以 {} 表示不修改；明确清空全部条件才传 {}；非清空修改传最终完整条件。非空条件只整体替换所点名 defCode 的条件，未点名配置保留，省略字段视为删除。
-                    编码列表与配置名同现，或用户只说“导出若干编码的配置”时，编码列表是公共计税单元条件，不是配置项；未指定配置时 defCodes=[]。在 fields 中写 fieldCode=taxCalcCommunityCode、operator=IN，value 为逐项保留的原始编码字符串数组；公共条件不写 defCode，不得因配置层级省略，只应用于 TAX_UNIT 配置。上述句法已明确条件角色，不适用“无法确定时省略该条件”；值的有效性由工具预检和筛选卡处理，不预删。
+                    编码列表与配置名同现，或用户只说“导出若干编码的配置”时，编码列表是公共计税单元条件，不是配置项；未指定配置时省略 defCodes。在 fields 中写 fieldCode=taxCalcCommunityCode、operator=IN，value 为逐项保留的原始编码字符串数组；公共条件不写 defCode，不得因配置层级省略，只应用于 TAX_UNIT 配置。上述句法已明确条件角色，不适用“无法确定时省略该条件”；值的有效性由工具预检和筛选卡处理，不预删。
                     fields 仅承载固定导出筛选 schema 中的业务条件，不承载定义层级或独立范围键。EXACT_TEXT/SINGLE_SELECT 使用等值，FUZZY_TEXT 使用包含，MULTI_SELECT 使用多值。结果中的 conditionSummary 直接描述实际识别的有效条件；部分有效时追加未采用提示，全部无效时明确说明未识别到有效条件，不是完整结构化条件回读。\
                     """, required = false) CreateTaskFieldQueryCondition conditions,
-            @ToolParam(description = "仅续接且用户明确清空全部配置时传 true；此时 defCodes 必须省略、为 null 或 []。NEW 省略或传 false；省略/false 且 defCodes 缺失、null 或 [] 表示不修改。", required = false) Boolean clearDefinitions,
+            @ToolParam(description = "仅续接且用户明确清空全部配置时传 true；此时 defCodes 必须省略、为 null 或 []。NEW EXPORT 省略或传 false；NEW IMPORT 不支持本参数，出现（包括 null、false）即拒绝创建。续接省略/false 且 defCodes 缺失、null 或 [] 表示不修改。", required = false) Boolean clearDefinitions,
             @ToolParam(description = "仅用户明确续接当前导出任务时传当前绑定的任务号；省略表示 NEW。目标必须是同类型未完成 EXPORT。", required = false) Long continuationOfTaskId,
             @ToolParam(description = "省略或 true 表示创建后打开对应向导；仅用户明确限定创建后停止时传 false。", required = false) Boolean openWizard,
             @ToolParam(description = "EXPORT 或 IMPORT；省略按 EXPORT。IMPORT 不使用 conditions/clearDefinitions。", required = false) String taskType,

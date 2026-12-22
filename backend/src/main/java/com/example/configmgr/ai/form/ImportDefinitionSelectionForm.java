@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
@@ -21,6 +22,7 @@ import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -35,8 +37,9 @@ import java.util.Set;
  * 宿主导入配置项选择卡：在导入向导 UPLOAD 步骤通过 {@code generative_form + SELECT_DEFINITIONS}
  * 挂起平铺多选，提交后保存 task_items 并交给 {@link ImportPrepareForm} 挂起 {@code start_precheck}。
  *
- * <p>默认选中：已有持久选择按持久事实恢复；请求已明确的配置只选已知；未明确时默认全选完整目录。
- * 空目录、不可枚举或候选编码无效时不下发表单（fail-closed）。
+ * <p>默认选中：已有持久选择按持久事实恢复；请求已明确的当前非空候选只选已知（优先于旧草案）；
+ * 未初始化且无非空候选时读取该任务会话草案，有草案按目录精确预选（空/无效草案 fail-closed），
+ * 只有确认无草案才默认全选完整目录。空目录、不可枚举、草案读取或内容损坏、候选编码无效时不下发表单（fail-closed）。
  */
 @Slf4j
 @Component
@@ -44,7 +47,7 @@ public class ImportDefinitionSelectionForm extends HostForm {
 
     public static final String FIELD_KEY = "defCodes";
 
-    public static final String TITLE = "选择要导入的配置项";
+    public static final String TITLE = "选择配置项";
 
     public static final String FIELD_LABEL = "配置项";
 
@@ -58,6 +61,8 @@ public class ImportDefinitionSelectionForm extends HostForm {
 
     private ImportPrepareForm importPrepareForm;
 
+    private CreateTaskDraftStore draftStore;
+
     @Autowired
     public ImportDefinitionSelectionForm(RunStore store, RunRegistry registry, ConfirmGate gate, MessageJsonCodec codec,
                                          AiProperties properties, DefinitionCatalog catalog) {
@@ -68,6 +73,11 @@ public class ImportDefinitionSelectionForm extends HostForm {
     @Autowired
     public void setImportPrepareForm(ImportPrepareForm importPrepareForm) {
         this.importPrepareForm = importPrepareForm;
+    }
+
+    @Autowired
+    public void setDraftStore(CreateTaskDraftStore draftStore) {
+        this.draftStore = draftStore;
     }
 
     public static String toolCallId(String runId, long taskId, boolean reselect) {
@@ -120,7 +130,7 @@ public class ImportDefinitionSelectionForm extends HostForm {
         if (hasIssued(runId, toolCallId(runId, taskId, reselect))) {
             return Optional.empty();
         }
-        return buildArguments(taskId, slots.defCodes(), slots.selectionInitialized() || reselect);
+        return buildArguments(runId, taskId, slots.defCodes(), slots.selectionInitialized() || reselect);
     }
 
     private static boolean isSelectionUpdate(AiContext context) {
@@ -156,17 +166,17 @@ public class ImportDefinitionSelectionForm extends HostForm {
                     || !TaskSteps.UPLOAD.equals(context.getStep())) {
                 return false;
             }
-            Optional<List<String>> submitted = submittedDefinitionCodes(settledBatch);
-            if (submitted.isEmpty()) {
+            List<String> submitted = submittedDefinitionCodes(settledBatch);
+            if (CollectionUtils.isEmpty(submitted)) {
                 return false;
             }
             if (this.importPrepareForm == null) {
                 throw new IllegalStateException("ImportPrepareForm is required after a submitted definition selection");
             }
             log.info("user submitted import definitions; host saves them and parks start_precheck runId={} taskId={} codes={}",
-                    runId, context.getTaskId(), submitted.get());
+                    runId, context.getTaskId(), submitted);
             ImportPrepareForm.ParkResult result = this.importPrepareForm.parkAfterSubmittedSelection(runId, context,
-                    submitted.get(), history);
+                    submitted, history);
             if (result == ImportPrepareForm.ParkResult.PARK_FAILED) {
                 throw new IllegalStateException("Import precheck confirmation could not be parked after definition save");
             }
@@ -177,7 +187,8 @@ public class ImportDefinitionSelectionForm extends HostForm {
         }
     }
 
-    private static Optional<List<String>> submittedDefinitionCodes(List<PendingToolCall> settledBatch) {
+    @NonNull
+    private static List<String> submittedDefinitionCodes(List<PendingToolCall> settledBatch) {
         for (PendingToolCall pending : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
             if (pending == null || !GenerativeFormRules.TOOL_NAME.equals(pending.getName()) || !pending.isResolved()
                     || !PendingToolCall.KIND_FRONTEND.equals(pending.getKind())
@@ -193,20 +204,21 @@ public class ImportDefinitionSelectionForm extends HostForm {
             JsonNode result = parseJson(pending.getResultText());
             JsonNode values = result == null ? null : result.get(FIELD_KEY);
             if (values == null || !values.isArray() || values.isEmpty()) {
-                return Optional.empty();
+                return List.of();
             }
             Set<String> codes = new LinkedHashSet<>();
             for (JsonNode value : values) {
                 if (!value.isTextual() || StringUtils.isBlank(value.asText()) || !codes.add(value.asText())) {
-                    return Optional.empty();
+                    return List.of();
                 }
             }
-            return Optional.of(List.copyOf(codes));
+            return List.copyOf(codes);
         }
-        return Optional.empty();
+        return List.of();
     }
 
-    private Optional<String> buildArguments(Long taskId, List<String> selectedCodes, boolean selectionInitialized) {
+    private Optional<String> buildArguments(@NonNull String runId, @NonNull Long taskId,
+                                            List<String> selectedCodes, boolean selectionInitialized) {
         List<SlotDefinition> definitions;
         try {
             definitions = this.catalog == null ? List.of() : this.catalog.list();
@@ -218,24 +230,26 @@ public class ImportDefinitionSelectionForm extends HostForm {
             log.info("definition catalog is empty; host skips the empty import selection form taskId={}", taskId);
             return Optional.empty();
         }
-        List<Map<String, Object>> options = new ArrayList<>(definitions.size());
         Set<String> seen = new LinkedHashSet<>();
-        for (SlotDefinition definition : definitions) {
-            String value = definition == null ? null : definition.code();
-            if (StringUtils.isBlank(value) || value.length() > GenerativeFormRules.MAX_OPTION_TEXT_CHARS
-                    || !seen.add(value)) {
-                log.warn("definition code cannot be flattened; host skips the truncated import form taskId={} code={}",
-                        taskId, value);
+        List<Map<String, Object>> options = buildOptions(taskId, definitions, seen);
+        if (CollectionUtils.isEmpty(options)) {
+            return Optional.empty();
+        }
+        boolean hasSelection = selectionInitialized || CollectionUtils.isNotEmpty(selectedCodes);
+        List<String> candidateCodes = selectedCodes;
+        if (!hasSelection) {
+            if (this.draftStore == null) {
+                log.warn("CreateTaskDraftStore is unavailable; host skips the import selection form taskId={}", taskId);
                 return Optional.empty();
             }
-            Map<String, Object> option = new LinkedHashMap<>();
-            option.put("value", value);
-            option.put("label", label(definition));
-            options.add(option);
+            CreateTaskDraftStore.Draft draft = this.draftStore.read(runId, taskId);
+            if (draft != null) {
+                candidateCodes = draft.defCodes();
+                hasSelection = true;
+            }
         }
-        List<String> defaults = normalizedDefaults(selectionInitialized || CollectionUtils.isNotEmpty(selectedCodes)
-                ? selectedCodes : new ArrayList<>(seen), seen);
-        if ((selectionInitialized || CollectionUtils.isNotEmpty(selectedCodes)) && defaults.isEmpty()) {
+        List<String> defaults = normalizedDefaults(hasSelection ? candidateCodes : new ArrayList<>(seen), seen);
+        if (hasSelection && defaults.isEmpty()) {
             log.warn("import selection candidates are unknown or empty; host skips the form taskId={}", taskId);
             return Optional.empty();
         }
@@ -251,6 +265,27 @@ public class ImportDefinitionSelectionForm extends HostForm {
         form.put("title", TITLE);
         form.put("fields", List.of(field));
         return formArguments(form);
+    }
+
+    @NonNull
+    private List<Map<String, Object>> buildOptions(@NonNull Long taskId,
+                                                   @NonNull List<SlotDefinition> definitions,
+                                                   @NonNull Set<String> seen) {
+        List<Map<String, Object>> options = new ArrayList<>(definitions.size());
+        for (SlotDefinition definition : definitions) {
+            String value = definition == null ? null : definition.code();
+            if (StringUtils.isBlank(value) || value.length() > GenerativeFormRules.MAX_OPTION_TEXT_CHARS
+                    || !seen.add(value)) {
+                log.warn("definition code cannot be flattened; host skips the truncated import form taskId={} code={}",
+                        taskId, value);
+                return List.of();
+            }
+            Map<String, Object> option = new LinkedHashMap<>();
+            option.put("value", value);
+            option.put("label", label(definition));
+            options.add(option);
+        }
+        return List.copyOf(options);
     }
 
     private static List<String> normalizedDefaults(List<String> codes, Set<String> catalogCodes) {

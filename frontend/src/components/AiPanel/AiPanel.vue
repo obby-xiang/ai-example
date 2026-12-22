@@ -1372,6 +1372,7 @@ import {
   isBlankText,
   isFormAwaitingOutcome,
   isReadOnlyCard,
+  isUndeterminedConfigSummary,
   parsePublishConflicts,
   reasonHeadline,
   MASKED_VALUE,
@@ -4609,13 +4610,10 @@ function gateConsequenceText(part: ToolPart): string | null {
   return !isEmpty(impact) ? impact : null
 }
 
-function isUndeterminedConfigSummary(summary: string): boolean {
-  const zh = t('ai.value.undetermined', {}, {locale: 'zh-CN'})
-  const en = t('ai.value.undetermined', {}, {locale: 'en-US'})
-  return summary === zh
-      || summary === en
-      || summary === `当前：${zh}`
-      || summary === `Current: ${en}`
+function gateVisibleRows(part: ToolPart, rows: FieldRow[]): FieldRow[] {
+  const visible = rows.filter((row) => row.key !== 'title'
+      || (typeof row.value === 'string' && !isEmpty(trim(row.value))))
+  return part.name === 'create_task' ? visible.filter((row) => row.key !== 'title') : visible
 }
 
 /** 门卡卡体展示确认时的参数与 preflight 快照；权威快照覆盖同义参数，避免重复。 */
@@ -4631,7 +4629,7 @@ function gateRows(part: ToolPart): FieldRow[] {
             : [...argRows(part, true)]
         const preflight = part.preflight
         if (!preflight) {
-          return rows.filter((row) => row.key !== 'title' || (typeof row.value === 'string' && !isEmpty(trim(row.value))))
+          return gateVisibleRows(part, rows)
         }
         const target = preflight.target
         const isCreateTask = part.name === 'create_task'
@@ -4678,7 +4676,7 @@ function gateRows(part: ToolPart): FieldRow[] {
             value: localizedCardFieldValue('mode', publishMode) ?? publishMode
           })
         }
-        return rows.filter((row) => row.key !== 'title' || (typeof row.value === 'string' && !isEmpty(trim(row.value))))
+        return gateVisibleRows(part, rows)
       }
   )
 }

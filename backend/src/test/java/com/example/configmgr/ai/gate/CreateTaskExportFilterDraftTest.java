@@ -256,6 +256,22 @@ class CreateTaskExportFilterDraftTest {
     }
 
     @Test
+    void exportCreateWithOmittedOrNullConditionsAndEmptyDefCodesLeavesExportDraftUntouched() {
+        for (String arguments : List.of(
+                "{\"type\":\"EXPORT\"}",
+                "{\"type\":\"EXPORT\",\"defCodes\":null}",
+                "{\"type\":\"EXPORT\",\"defCodes\":[]}",
+                "{\"type\":\"EXPORT\",\"conditions\":null}",
+                "{\"type\":\"EXPORT\",\"defCodes\":null,\"conditions\":null}",
+                "{\"type\":\"EXPORT\",\"defCodes\":[],\"conditions\":null}")) {
+            this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask(arguments));
+        }
+
+        verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
+        verify(this.draftStore, never()).read(anyString(), anyString());
+    }
+
+    @Test
     void createTaskArrayConditionsInitializeAnEmptyDraftWithoutBlocking() {
         assertUnparseableConditionsInitializeEmptyDraft(
                 "{\"type\":\"EXPORT\",\"defCodes\":[\"FILTERS\"],\"conditions\":[]}");

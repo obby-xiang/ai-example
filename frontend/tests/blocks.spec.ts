@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { MessagePart, ReasoningPart, ToolPart, ToolRunStatus } from '@/types/ai'
+import { applyLocale } from '@/locales'
 import { localizedCardFieldValue } from '@/utils/card-content'
 import {
   MASKED_VALUE,
@@ -650,6 +651,77 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
     expect(rows.find((row) => row.key === 'defCodes')?.value).toBe('A（甲）、B（乙）')
     expect(rows.find((row) => row.key === 'conditions')?.value).toBe('taxCalcCommunityCode 包含于 0021')
     expect(rows.some((row) => row.key === 'definitionDisplaySnapshot')).toBe(false)
+  })
+
+  it('固定创建摘要：IMPORT/EXPORT 均不展示任务名称，IMPORT 配置行常驻且不渲染筛选条件', () => {
+    const exportRows = createTaskSummaryRows(makeTool({
+      name: 'create_task',
+      args: '{"type":"EXPORT","title":"月报"}'
+    }))
+    const importRows = createTaskSummaryRows(makeTool({
+      name: 'create_task',
+      args: '{"taskType":"IMPORT","title":"导入任务"}'
+    }))
+
+    expect(exportRows.some((row) => row.key === 'title')).toBe(false)
+    expect(importRows.some((row) => row.key === 'title')).toBe(false)
+    expect(exportRows.find((row) => row.key === 'defCodes')?.value).toBe('暂未确定')
+    expect(exportRows.find((row) => row.key === 'conditions')?.value).toBe('暂未确定')
+    expect(importRows.find((row) => row.key === 'defCodes')?.value).toBe('暂未确定')
+    expect(importRows.some((row) => row.key === 'conditions')).toBe(false)
+    expect(importRows.find((row) => row.key === 'taskType')?.value).toBe('导入配置')
+  })
+
+  it('固定创建摘要：IMPORT 已知配置使用预检 configSummary，未确定不回显旧占位', () => {
+    const known = createTaskSummaryRows(makeTool({
+      name: 'create_task',
+      args: '{"taskType":"IMPORT","title":"导入任务"}',
+      preflight: {
+        target: {type: 'IMPORT', title: '导入任务'},
+        configSummary: 'COUNTRY（国家）'
+      } as unknown as ToolPart['preflight']
+    }))
+    const undetermined = createTaskSummaryRows(makeTool({
+      name: 'create_task',
+      args: '{"taskType":"IMPORT","title":"导入任务"}',
+      preflight: {
+        target: {type: 'IMPORT', title: '导入任务'},
+        configSummary: '当前：暂未确定'
+      } as unknown as ToolPart['preflight']
+    }))
+
+    expect(known.some((row) => row.key === 'title')).toBe(false)
+    expect(known.find((row) => row.key === 'defCodes')?.value).toBe('COUNTRY（国家）')
+    expect(known.some((row) => row.key === 'conditions')).toBe(false)
+    expect(undetermined.find((row) => row.key === 'defCodes')?.value).toBe('暂未确定')
+  })
+
+  it('固定创建摘要：IMPORT 未确定摘要与原始 defCodes 冲突时显示当前语言未确定', () => {
+    const undeterminedSummaries = ['暂未确定', '当前：暂未确定', 'Not determined', 'Current: Not determined']
+    const locales = [
+      {locale: 'zh-CN', expected: '暂未确定'},
+      {locale: 'en-US', expected: 'Not determined'}
+    ] as const
+    for (const locale of locales) {
+      applyLocale(locale.locale)
+      try {
+        for (const configSummary of undeterminedSummaries) {
+          const rows = createTaskSummaryRows(makeTool({
+            name: 'create_task',
+            args: '{"taskType":"IMPORT","title":"导入任务","defCodes":["COUNTRY"]}',
+            preflight: {
+              target: {type: 'IMPORT', title: '导入任务'},
+              configSummary
+            } as unknown as ToolPart['preflight']
+          }))
+          const value = rows.find((row) => row.key === 'defCodes')?.value ?? ''
+          expect(value, `${locale.locale} ${configSummary}`).toBe(locale.expected)
+          expect(value).not.toContain('COUNTRY')
+        }
+      } finally {
+        applyLocale('zh-CN')
+      }
+    }
   })
 
   it('固定创建摘要：preflight 摘要优先于裸参数', () => {

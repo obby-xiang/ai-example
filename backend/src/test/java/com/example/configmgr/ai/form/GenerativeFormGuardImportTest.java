@@ -59,7 +59,7 @@ class GenerativeFormGuardImportTest {
     }
 
     private static String formArguments() {
-        return "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择要导入的配置项\","
+        return "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择配置项\","
                 + "\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\","
                 + "\"required\":true,\"defaultValue\":[\"A\"],"
                 + "\"options\":[{\"value\":\"A\",\"label\":\"配置A\"},{\"value\":\"B\",\"label\":\"配置B\"}]}]}}";

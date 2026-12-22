@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.gate;
 
+import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.slot.TaskSlots;
@@ -18,6 +19,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -38,6 +40,8 @@ class RunContextRefresherImportCreateTest {
 
     private final ExportFilterConditionValidator validator = mock(ExportFilterConditionValidator.class);
 
+    private final CreateTaskDraftStore createTaskDraftStore = mock(CreateTaskDraftStore.class);
+
     private final RunContextRefresher refresher = new RunContextRefresher(this.taskService);
 
     @BeforeEach
@@ -45,6 +49,7 @@ class RunContextRefresherImportCreateTest {
         when(this.runStore.snapshotOwner(RUN_ID)).thenReturn(new RunStore.SnapshotOwner(
                 RunStore.SnapshotOwner.State.ATTRIBUTED, "session-1"));
         this.refresher.setExportFilterDependencies(this.runStore, this.draftStore, this.validator);
+        this.refresher.setDraftStore(this.createTaskDraftStore);
         Task task = new Task();
         task.setId(TASK_ID);
         task.setType(Task.TaskType.IMPORT);
@@ -56,8 +61,7 @@ class RunContextRefresherImportCreateTest {
     @Test
     void importCreateBindsTaskPageAndCandidatesWithoutExportDraft() {
         PendingToolCall settled = settledCreateTask(
-                "{\"taskType\":\"IMPORT\",\"type\":\"IMPORT\",\"defCodes\":[\"A\"],\"openWizard\":true,"
-                        + "\"conditions\":{\"fields\":[]}}");
+                "{\"taskType\":\"IMPORT\",\"type\":\"IMPORT\",\"defCodes\":[\"A\"],\"openWizard\":true}");
 
         AiContext next = this.refresher.next(RUN_ID, AiContext.empty(), settled).orElseThrow();
 
@@ -70,6 +74,7 @@ class RunContextRefresherImportCreateTest {
         verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
         verify(this.draftStore, never()).read(anyString(), anyString());
         verify(this.validator, never()).buildDraftItems(anyList(), any());
+        verify(this.createTaskDraftStore).save(RUN_ID, TASK_ID, java.util.List.of("A"));
     }
 
     @Test
@@ -92,6 +97,7 @@ class RunContextRefresherImportCreateTest {
         }
         assertThat(omittedNext.getExtra()).doesNotContainKey(RunContextRefresher.EXTRA_CREATE_TASK_DEF_CODES);
         verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
+        verify(this.createTaskDraftStore, never()).save(anyString(), anyLong(), anyList());
     }
 
     @Test

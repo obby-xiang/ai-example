@@ -553,6 +553,21 @@ function fixedConditionText(parsed: Record<string, unknown>, preflightSummary: s
     return view === null ? translate('ai.value.undetermined') : conditionSummaryText(view, translate)
 }
 
+/** 预检未确定配置摘要：中英文通用占位，不作为已知配置展示。 */
+export function isUndeterminedConfigSummary(summary: string): boolean {
+    const trimmed = trim(summary)
+    if (trimmed === '') {
+        return false
+    }
+    const current = translate('ai.value.undetermined')
+    return trimmed === current
+        || trimmed === `当前：${current}`
+        || trimmed === '暂未确定'
+        || trimmed === '当前：暂未确定'
+        || trimmed === 'Not determined'
+        || trimmed === 'Current: Not determined'
+}
+
 function upsertSummaryRow(rows: FieldRow[], key: string, value: string): void {
     const index = rows.findIndex((row) => row.key === key)
     if (index >= 0) {
@@ -564,7 +579,8 @@ function upsertSummaryRow(rows: FieldRow[], key: string, value: string): void {
 
 function createTaskBaseRows(parsed: Record<string, unknown>, maskSensitive: boolean): FieldRow[] {
     return Object.entries(parsed)
-        .filter(([key]) => canShowCardField(key) && key !== 'defCodes' && key !== 'codes' && key !== 'conditions')
+        .filter(([key]) => canShowCardField(key) && key !== 'title' && key !== 'defCodes'
+            && key !== 'codes' && key !== 'conditions')
         .map(([key, value]) => ({
             key,
             label: cardFieldLabel(key),
@@ -573,9 +589,8 @@ function createTaskBaseRows(parsed: Record<string, unknown>, maskSensitive: bool
 }
 
 /**
- * AI EXPORT 固定创建摘要的字段行：配置与条件两行**始终存在**，且配置归一为唯一 `defCodes` 行。
- * 任一缺失/null/空值/空数组/不可解析时显示“暂未确定”；明确时显示编码（名称）/条件摘要。
- * IMPORT 创建没有导出筛选 schema：只保留通用参数行（类型/标题），不渲染这两行占位。
+ * 创建任务固定创建摘要的字段行：IMPORT/EXPORT 均不展示任务名称；配置行常驻且归一为唯一 `defCodes` 行，
+ * 未确定时显示“暂未确定”，已知时使用预检 configSummary；EXPORT 额外常驻条件行，IMPORT 不渲染条件行。
  * 只服务于固定创建摘要，通用工具卡继续走 {@link argRows} 的原语义。
  */
 export function createTaskSummaryRows(part: ToolPart, maskSensitive = false): FieldRow[] {
@@ -583,11 +598,16 @@ export function createTaskSummaryRows(part: ToolPart, maskSensitive = false): Fi
     const rows = createTaskBaseRows(parsed, maskSensitive)
     const preflightType = trim(String(part.preflight?.target?.type ?? ''))
     const rawType = preflightType !== '' ? preflightType : trim(String(parsed['taskType'] ?? parsed['type'] ?? ''))
-    if (toUpper(rawType) === 'IMPORT') {
-        return rows
+    const importType = toUpper(rawType) === 'IMPORT'
+    const preflightConfigSummary = part.preflight?.configSummary
+    const configSummary = importType && typeof preflightConfigSummary === 'string'
+        && isUndeterminedConfigSummary(preflightConfigSummary)
+        ? translate('ai.value.undetermined')
+        : preflightConfigSummary
+    upsertSummaryRow(rows, 'defCodes', fixedConfigText(parsed, configSummary))
+    if (!importType) {
+        upsertSummaryRow(rows, 'conditions', fixedConditionText(parsed, part.preflight?.conditionSummary))
     }
-    upsertSummaryRow(rows, 'defCodes', fixedConfigText(parsed, part.preflight?.configSummary))
-    upsertSummaryRow(rows, 'conditions', fixedConditionText(parsed, part.preflight?.conditionSummary))
     return rows
 }
 

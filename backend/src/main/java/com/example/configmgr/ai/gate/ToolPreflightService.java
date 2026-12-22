@@ -656,11 +656,13 @@ public class ToolPreflightService {
      * <li>全部存在 ⇒ 通过，且编码写进 {@code target.defCodes}、{@code CREATE_DEF_CODES.args}、
      *     影响面文案与报告指纹（确认卡上看到的就是被校验过的那一组）；</li>
      * <li>任一不存在/形状非法/校验器缺失 ⇒ <b>预检失败</b>，不进入确认门、不创建（fail-closed）；</li>
-     * <li>NEW EXPORT 未传 {@code defCodes} ⇒ <b>预检失败</b>；NEW IMPORT 省略/null/空数组 ⇒ 通过，
-     *     由创建后的宿主选择卡收集配置（不产生 {@code CREATE_DEF_CODES} 检查）；
-     *     续接缺失/null/空数组且未清空 ⇒ 不修改、不产生检查；
+     * <li>NEW EXPORT 与 NEW IMPORT 省略/null/空数组 {@code defCodes} ⇒ 通过，由创建后的宿主选择卡收集配置
+     *     （不产生 {@code CREATE_DEF_CODES} 检查）；续接缺失/null/空数组且未清空 ⇒ 不修改、不产生检查；
      *     只有 {@code clearDefinitions=true} 才是明确空候选（无候选可校验）。</li>
      * </ul>
+     *
+     * <p>NEW EXPORT 省略或空对象 {@code conditions} 表示无筛选，由后续筛选卡处理；NEW IMPORT 出现
+     * {@code conditions} 或 {@code clearDefinitions} 键（含 null/false/空对象）在写 target 前失败关闭。
      * 执行前复核（{@code verifyApprovedReport}）会重跑本方法：批准与执行之间定义被删 ⇒ 指纹变化 ⇒
      * 要求重新确认，不会带着过期候选创建。
      *
@@ -883,9 +885,7 @@ public class ToolPreflightService {
 
     private void applyCreateDefCodeCheck(DefCodes requested, CreateInputs create,
                                          List<PreflightReport.Check> checks, SchemaSnapshotContext schema) {
-        PreflightReport.Check defCodeCheck = checkCreateDefCodes(requested,
-                create.continuationRequest().present(), Strings.CI.equals("IMPORT", create.type()),
-                create.english(), schema);
+        PreflightReport.Check defCodeCheck = checkCreateDefCodes(requested, create.english(), schema);
         if (defCodeCheck != null) {
             if (CollectionUtils.isNotEmpty(requested.codes()) || requested.invalid()) {
                 create.target().put("defCodes", requested.codes());
@@ -895,11 +895,19 @@ public class ToolPreflightService {
     }
 
     /**
-     * 明确清空只允许续接、且不能与非空 defCodes 同时出现；返回归一后的清空标志。
+     * 明确清空只允许续接、且不能与非空 defCodes 同时出现；NEW IMPORT 出现该键一律拒绝，返回归一后的清空标志。
      */
     private boolean isClearDefinitionsApplied(String argumentsJson, CreateInputs create, DefCodes requested,
                                               List<PreflightReport.Check> checks) {
         ClearDefinitions clearDefinitions = clearDefinitionsOf(argumentsJson);
+        if (isNewImport(create)) {
+            if (hasArgument(argumentsJson, "clearDefinitions")) {
+                checks.add(PreflightReport.check(CheckCode.CREATE_CLEAR_DEFINITIONS, false,
+                        argsOf("clearDefinitions", clearDefinitions.value()),
+                        importUnsupportedParameterDetail(create.english(), "clearDefinitions")));
+            }
+            return false;
+        }
         boolean clear = clearDefinitions.present() && clearDefinitions.value();
         if (clear) {
             create.target().put("clearDefinitions", true);
@@ -931,18 +939,36 @@ public class ToolPreflightService {
 
     private ConditionsRequest applyCreateConditionsCheck(String argumentsJson, CreateInputs create,
                                                          List<PreflightReport.Check> checks) {
+        if (isNewImport(create)) {
+            if (hasArgument(argumentsJson, "conditions")) {
+                checks.add(PreflightReport.check(CheckCode.CREATE_CONDITIONS, false, argsOf(),
+                        importUnsupportedParameterDetail(create.english(), "conditions")));
+            }
+            return new ConditionsRequest(false, null);
+        }
         ConditionsRequest requestedConditions = conditionsOf(argumentsJson);
         if (requestedConditions.present()) {
             create.target().put("conditions", conditionsMap(requestedConditions.node()));
         }
-        if (!create.continuationRequest().present() && Strings.CI.equals("EXPORT", create.type())
-                && !requestedConditions.present()) {
-            checks.add(PreflightReport.check(CheckCode.CREATE_CONDITIONS, false, argsOf(),
-                    create.english()
-                            ? "NEW EXPORT create_task must pass conditions explicitly (use {} when there is no filter)"
-                            : "NEW 导出任务必须显式传 conditions（无筛选传 {}）"));
-        }
         return requestedConditions;
+    }
+
+    private static boolean isNewImport(@NonNull CreateInputs create) {
+        return !create.continuationRequest().present() && Strings.CI.equals("IMPORT", create.type());
+    }
+
+    private static boolean hasArgument(String argumentsJson, @NonNull String name) {
+        JsonNode arguments = parseObject(argumentsJson);
+        return arguments != null && arguments.has(name);
+    }
+
+    @NonNull
+    private static String importUnsupportedParameterDetail(boolean english, @NonNull String parameter) {
+        if (english) {
+            return "IMPORT tasks do not support the " + parameter
+                    + " parameter. Omit it and try again; no task was created.";
+        }
+        return "IMPORT 任务不支持 " + parameter + " 参数；请省略该参数后重试，本次未创建任务。";
     }
 
     private PreflightReport.Check typeMatchCheck(Long taskId, Optional<Task> task,
@@ -1002,17 +1028,13 @@ public class ToolPreflightService {
                 describeFingerprint(precheckBasis, english));
     }
 
-    private PreflightReport.Check checkCreateDefCodes(DefCodes requested, boolean continuationRequested,
-                                                      boolean importType, boolean english,
+    private PreflightReport.Check checkCreateDefCodes(DefCodes requested, boolean english,
                                                       SchemaSnapshotContext schema) {
         // 结构化 defCodes：宿主校验通过后才允许成为"已知配置"候选
         List<String> defCodes = requested.codes();
         if (!requested.present()) {
-            if (continuationRequested || importType) {
-                // 续接省略/null = 不修改配置；IMPORT 新建省略/null = 交给创建后宿主选择卡收集。
-                return null;
-            }
-            return missingCreateDefCodesCheck(english);
+            // NEW EXPORT/IMPORT 省略/null = 交给创建后宿主选择卡收集；续接省略/null = 不修改配置。
+            return null;
         }
         if (!requested.invalid()) {
             if (defCodes.isEmpty()) {
@@ -1025,13 +1047,6 @@ public class ToolPreflightService {
             return invalidCreateDefCodesCheck(defCodes, english);
         }
         return null;
-    }
-
-    private PreflightReport.Check missingCreateDefCodesCheck(boolean english) {
-        return PreflightReport.check(CheckCode.CREATE_DEF_CODES, false, argsOf("defCodes", "missing"),
-                english
-                        ? "NEW create_task must pass defCodes explicitly (use [] when none)"
-                        : "NEW 创建任务必须显式传 defCodes（没有配置时传 []）");
     }
 
     private PreflightReport.Check validateKnownCreateDefCodes(List<String> defCodes, boolean english,

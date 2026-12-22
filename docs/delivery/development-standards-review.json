@@ -1706,6 +1706,81 @@
           "reason": "最终暂存 25 文件（12 生产纳入指纹 + 13 测试按 v4 排除）逐文件逐 hunk 审查，最终同步 origin/main c0d524ef 自动合并无冲突、618 增删行与批准 patch 逐行一致、三份新增 blob 一致；commit-backend-focused-64.log:181,183,188,381,383,385,387,405,679,681,683,687,694,699 为 65/0/0 BUILD SUCCESS rc=0（含上游新增 1 项）；commit-frontend-focused.log:8,9,13 为 7 passed/12 skipped rc=0；commit-frontend-export-filter.log:28,45,57,70,71,75 为 3 既有失败/16 passed rc=1 如实披露；commit-vue-tsc.log:2 与 commit-eslint-production.log:2 均 rc=0；commit-backend-clean-compile-checkstyle-pmd.log:26,42,49,59,64 为 compile 410/Checkstyle 0/PMD 7.29 rc=0；check-d6-sync --standards 与真实 pre-commit 见 commit-logs；全量/真实模型/Redis/服务/浏览器/IDEA Inspect Code 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:bf27c327ebd16e42f6d59ac9a5e13894bdf44f2a3e18b56f17e0cb5bbc28e095",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查最终暂存区 7 个纳管生产文件（15 个测试文件按 v4 排除）：后端 ToolPreflightService 放宽 NEW EXPORT/IMPORT defCodes 与 EXPORT conditions 省略/null/[]/{}，IMPORT conditions/clearDefinitions 在写 target 前失败，AiTools 四段工具描述按定稿更新；RunStore.SnapshotOwner 增 Throwable cause 并透传到 CreateTaskDraftStore 严格读取，ATTRIBUTED 空白 sessionId WARN+失败关闭；导入选择卡读持久化草案/恢复预选、CollectionUtils.isEmpty 与 @NonNull 契约；前端 blocks.ts/AiPanel.vue IMPORT 未确定摘要投影为当前语言、不回退原始 defCodes、gateVisibleRows 统一过滤 create_task title 且 IMPORT 不渲染条件行。已安全同步 origin/main 31e79f03，6 个重叠文件自动合并无冲突并保留上游结构化状态与上传卡修改，实际增删行 1322 行与批准 patch 逐行一致、22 文件 stat 1261/154 未变。DeepSeek 复审 DEEPSEEK-REVIEW-FINAL2.md 与 K3 终审 K31-REVIEW.md 均 APPROVED。IDEA Reformat 5 个后端生产文件调用返回 ok 且与备份字节一致（前端不适用）。最终代码树新证据：commit-backend-focused.log:931,934,950 为 117 tests/2 failures/0 errors rc=1，2 项均为既有 CreateTaskDraftStoreAtomicTtlTest 基线失败（:825,922）；commit-backend-related.log:490,493,509 为 115 tests/1F/1E rc=1（既有 HtaxSeedCatalogTest/CreateTaskReferenceResolverTest :482,488）；commit-backend-observed.log:2928,2931,2947 为 81 tests/8F/1E rc=1（既有 ToolPreflightGateTest/ToolPreflightServiceTest 9 项）；commit-backend-static.log:26,42,49,59,64 为 compile 410/Checkstyle 0/PMD 7.29 rc=0；commit-frontend-focused.log:107,108,112 为 2 failed/79 passed (81) rc=1（既有卡头 2 项 :74,90）；commit-frontend-complete.log:1590,1591,1595 为 5 failed/177 passed (182) rc=1（既有卡头 2 + export-filter 3 项 :1516,1532,1548,1565,1577）；commit-vue-tsc.log:2 与 commit-eslint-production.log:2 均 RC=0；git diff --cached --check RC=0；基线失败维持披露未写成通过；check-d6-sync --standards 与真实 pre-commit 见 commit-logs；全量/真实模型/Redis/服务/浏览器/IDEA Inspect Code 为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T22:49:05+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（施工提交执行者；DeepSeek 复审 DEEPSEEK-REVIEW-FINAL2.md 与 K3 终审 K31-REVIEW.md 已 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ImportDefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 ImportDefinitionSelectionForm.java：标题统一为“选择配置项”；注入既有 CreateTaskDraftStore；argumentsIfDue 传 runId，buildArguments 仅在 selectionInitialized=false 且无非空候选时读取持久化草案，显式空集/reselect/当前非空候选优先，真正无草案才默认全选，有效草案精确预选，空/仅未知/缺 store/读取失败/损坏/空白会话归属均 WARN 且不发卡；新增空列表判断复用 CollectionUtils.isEmpty(options)；submittedDefinitionCodes/buildOptions 返回 List（不再 Optional 包集合），并补 Spring @NonNull 返回与参数契约。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 ToolPreflightService.java：checkCreateDefCodes 使 NEW EXPORT/IMPORT 的 defCodes 省略/null/[] 均通过并交宿主选择卡，续接语义保持、非空未知编码仍 fail-closed；applyCreateConditionsCheck 对 NEW IMPORT 原始 arguments 的 conditions 任意形态在写 target 前返回 CREATE_CONDITIONS，NEW EXPORT 省略/null/{} 通过；isClearDefinitionsApplied/isNewImport 对 NEW IMPORT clearDefinitions 在写 target 前返回 CREATE_CLEAR_DEFINITIONS；补充 isNewImport/hasArgument/importUnsupportedParameterDetail 的 Spring @NonNull 契约，保留既有校验与双语 detail。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 CreateTaskDraftStore.java：read 保持严格读取，sessionIdForRead 对 UNREADABLE 使用 SnapshotOwner.cause() 抛出，对 ATTRIBUTED 但空白 sessionId 记录 WARN 并抛 IllegalStateException（不转 null fail-open），仅 MISSING/ABSENT、哈希缺失或过期返回 null；save 的 sessionIdOf 同样保留 UNREADABLE cause 与空白归属 WARN+失败关闭；redisForRead/sessionIdForRead 补 Spring @NonNull，读写归属口径一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 RunStore.java：SnapshotOwner 增加 Throwable cause 组件与两参兼容构造、unreadable(@NonNull Throwable) 工厂；snapshotOwner 对 Redis RuntimeException 与坏快照 JSON 保留真实 cause，topLevelOwner 对顶层非对象/非字符串非空 sessionId 返回带明确 IllegalStateException cause 的 UNREADABLE；readSnapshotEvidence 结构错误带 cause，readToolResultInContext 将 owner.cause() 传入 AiStateUnavailableException；上游结构化 jobStatus 台账/重放改动保留未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 AiTools.java：仅按 PLAN-REVIEW 定稿原样更新 createTask、defCodes、conditions、clearDefinitions 四段描述（直接建卡、最多一次目录校准、无法唯一匹配 defCodes=[] 交选择卡、公共计税单元条件归入 conditions），taskType 描述与其他参数/描述/schema 结构不变；上游 check_job_status ToolContext/jobStatus 改动保留未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 AiPanel.vue：gateRows 使用 createTaskSummaryRows 保留 IMPORT 当前语言未确定摘要，IMPORT 不渲染条件行、EXPORT 条件行常驻；gateVisibleRows 作为无/有 preflight 与 pending/历史/结局帧（含 failed）的统一出口过滤 create_task title；引入 isUndeterminedConfigSummary 占位过滤；上游导入准备卡/确认卡错误透传与结构化 jobStatus 改动保留未改。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对 blocks.ts：导出 isUndeterminedConfigSummary 识别中英文四种未确定写法；createTaskSummaryRows 对 IMPORT 预检摘要命中未确定时投影为当前语言 translate('ai.value.undetermined')，不转 undefined、不回退原始 defCodes/codes；已知摘要与固定字段投影、敏感掩码、EXPORT 条件摘要语义不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对无 pom.xml/package.json 变更；ImportDefinitionSelectionForm 空列表判断复用既有 Commons CollectionUtils.isEmpty，空值/格式化复用既有 StringUtils/Objects/List，前端复用既有 lodash/translate/字段投影，无新依赖、手写同义判空或第二套状态枚举；@NonNull 使用既有 Spring 注解。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对：集合方法返回非空 List（List.of/List.copyOf），Optional 仅保留单值 Optional<String>；补齐 Spring @NonNull 且未误标可空参数；方法规模/显式大括号/显式 @JsonProperty 合规；IDEA Reformat 覆盖 5 个后端生产文件返回 ok 且与备份 sha256 一致（前端不适用）；Checkstyle 0、PMD 7.29.0 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 RunStore/CreateTaskDraftStore 保留真实 Throwable cause 并透传至 IllegalStateException/AiStateUnavailableException，空白 ATTRIBUTED 记录含 runId 的 WARN 后失败关闭；导入选择卡读取失败/损坏 WARN 且不发卡；未新增吞异常/降级；用户可见 detail 使用定稿双语，异常技术信息不泄露敏感值。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核对创建卡：无任务名称、配置行常驻、IMPORT 未确定摘要显示当前语言暂未确定/Not determined 不回退原始 defCodes、IMPORT 不渲染条件行、EXPORT 条件行常驻，选择卡标题统一“选择配置项”；现有 2 条卡头测试与 3 条 export-filter 失败均为既有基线，不写成通过。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对严格草案读取仅在未初始化且无非空候选时触发，空白归属与读取失败 fail-closed，MISSING/ABSENT/过期才返回 null；未改 Redis 键/TTL/扫描/状态机或并发模型；NEW IMPORT 不适用参数在写 target 前拒绝且不进入确认门，确认门/续接语义保持；上游结构化状态改动保留。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改字节流/SSE 解码/截断/二次转码；选择卡标题为固定 UTF-8 常量，label 继续既有 grapheme 安全截断；展示摘要按当前 locale 键投影，不解析 HTML/不改变协议文本；git diff --cached --check RC=0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 23 文件（22 批准 + ledger 记录）逐文件逐 hunk 审查；同步 31e79f03 后保留上游修改且批准增删行 1322 行一致；commit-backend-focused.log:931,934,950（117/2F 基线 Atomic）、commit-backend-related.log:490,493,509（115/1F1E 基线）、commit-backend-observed.log:2928,2931,2947（81/8F1E 基线）、commit-backend-static.log:26,42,49,59,64（410 源文件/Checkstyle 0/PMD 7.29）、commit-frontend-focused.log:107,108,112（2F/79P 基线卡头）、commit-frontend-complete.log:1590,1591,1595（5F/177P 基线 5 项）、commit-vue-tsc.log:2、commit-eslint-production.log:2 与 git diff --cached --check 均按实际记录；基线失败维持披露；check-d6-sync --standards 与真实 pre-commit 见 commit-logs；全量/真实模型/Redis/服务/浏览器/IDEA Inspect Code 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
