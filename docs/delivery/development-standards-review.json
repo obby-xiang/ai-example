@@ -592,6 +592,57 @@
           "reason": "按最终暂存区逐文件逐 hunk 审查 AGENTS.md 与 docs/delivery/agent-collaboration.md：K31-DRAFT.md 4 个定稿块 Node 逐字比对全部 OK，锚点与标题/表格列数/既有链接目标已核对，git diff --check 返回 0；实际 diff 仅两份文档（52 insertions、1 deletion），无代码/配置变更；文档-only 范围下单元测试、编译、IDEA、服务、真实模型与 E2E 均 NOT_RUN，未写成通过；ledger 指纹与暂存内容一致后执行 standards 门禁与真实 pre-commit。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ed1a68ee067ca6c56ace9c3a248b8b00f5bf1b642b272041153653987805e004",
+      "status": "reviewed",
+      "reason": "本批在 6e189313 上按最终暂存区逐文件逐 hunk 审查 4 个文件：1 个纳管生产文件 ExportFilterConditionValidator.java 新增 MULTI_SELECT 草稿部分过滤、WARN 计数与 Strings.CS.equals；3 个测试文件按 v4 排除（DraftTest 新增 13 用例、CreateEntryHitlProtectionTest 新增 2 个 generic create_task 端到端用例与夹具、ToolPreflightServiceTest 既有 mock 补齐 taxUnits()）。已 ff-only 集成 6e189313，保留上游 2b10e00f 摘要部分事实与新增摘要用例，未改 resolver、ToolPreflightService 生产代码、schema、提示词或启动严格路径。实际验证：集成批量 228 tests/14F/2E（失败名单与 main 基线一致）、定向 16/16、全通过相关类 66/66、clean compile 409 源文件成功、checkstyle 0 violations、pmd BUILD SUCCESS、IDEA Reformat 生产文件前后 SHA-256 均为 6b6723bd8f6f571618dc96f9b84b4bde9ad6e1276215a869eda7e3b12844aa63 无差异、git diff --check 返回 0；未运行全量测试、服务、真实模型或 E2E。",
+      "reviewedAt": "2026-12-22T12:15:24+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "ExportFilterConditionValidator.draftValue/draftMultiSelectValue 对 MULTI_SELECT 草稿改为按 option value/label 或 tax unit code/name/alias 映射并保留合法子集：非法选项只剔除该值，合法值按首次出现顺序去重，全非法才省略字段；对非数组、非文本、空白元素和非法选项输出脱敏 WARN（字段 key 与计数/原因，不打印原始值），空数组保持无 WARN；taxUnitCode 改 Strings.CS.equals 保持大小写敏感精确匹配。",
+          "reason": "用户批准的 multi-select 部分有效选项规格及独立审查 CHANGES_REQUIRED 返修要求：草稿保留同数组合法子集、全非法省略、保留映射/顺序/去重、保留 WARN 可观测性且日志脱敏；dropped 事实继续由既有 CreateTaskReferenceResolver→hasDroppedConditions→ToolPreflightService 链提供，不新增第二套状态或用户文案。",
+          "impact": "仅影响创建阶段/草稿清洗阶段的 MULTI_SELECT 预填值及运维 WARN 日志；generic multi-select 草稿路径新增保序去重（基线严格路径 generic 原返回 List.copyOf 不去重）；启动严格 normalizeLaunchItems/normalizeMultiSelect/assertOptionsAllowed 与摘要文案、schema、提示词、API/SSE 协议不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 ListUtils import；draftValue 对 MULTI_SELECT 分派到 draftMultiSelectValue（:251-262）；draftMultiSelectValue 处理 null/非数组 WARN、空数组静默、非文本/空白计数 WARN、空请求返回 null（:264-296）；draftSelectedOptions 分别以 taxUnits 或 options(provider) 映射并统计 rejectedCount/keptCount 后保序 distinct（:298-324）；taxUnitCode 使用 Strings.CS.equals 精确匹配 code/name/alias 且唯一匹配返回（:326-337）；optionValue/optionMatches 精确优先、大小写不敏感兜底、歧义返回 null（:339-361）；启动严格 normalizeLaunchItems/normalizeMultiSelect/assertOptionsAllowed 未改（:380/:453/:534）。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "新增代码复用既有 Apache Commons Collections ListUtils.emptyIfNull 与 CollectionUtils.isEmpty、Commons Lang3 StringUtils.trim/isBlank 与 Strings.CS.equals/Strings.CI.equals、Jackson JsonNode；未引入新依赖，未改 pom.xml，比较与空列表处理按项目既有公共能力映射实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 draftMultiSelectValue 与 draftSelectedOptions 均在 50 行与复杂度 20 限制内，显式 if/for 大括号，taxUnitCode/optionMatches 链式返回 toList() 不可变且过滤 null；顺序集合使用 getFirst()；字符串相等使用 Strings.CS.equals；无通配/static import、无新可变共享状态，未新增 null 返回值给外部集合契约。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "非数组输入记录 WARN field+reason=NOT_A_LIST；非文本/空白元素记录 WARN field+nonTextCount+blankCount；非法选项剔除记录 WARN field+rejectedCount+keptCount；均只含 definition.key() 与计数/原因，不打印原始选项值，符合脱敏要求；draftValue 既有 RuntimeException catch WARN 保留，不新增异常控制流，空数组不产生 WARN，未改启动严格校验的异常出口。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批生产改动仅在 ExportFilterConditionValidator 草稿过滤与 WARN 日志，未改前端、ToC 卡片、用户可见文案、i18n、静态/静默恢复或滚动交互；部分条件不合法摘要后缀继续由上游 ToolPreflightService 既有常量输出。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批生产改动为同步纯函数式草稿字段过滤与日志，未触及 API/SSE 协议、Redis 键/脚本、取消幂等、锁、状态机、并发、续跑、数据库访问或模型调用资源边界；CreateTaskReferenceResolver 与 ToolPreflightService 上游代码未在本批修改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 解码、SSE 帧解析、代理对/字素簇截断或流式逻辑；新增代码仅处理已解析 JSON 文本与目录选项字符串，中文标签与测试内容按 UTF-8 源文件保留，git diff --cached --check 返回 0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按最终暂存区逐文件逐 hunk 核对 4 个文件：1 个纳管生产文件与 3 个测试文件；集成批量 MULTISELECT-PARTIAL-INTEGRATION-BATCH.log 为 228 tests/14F/2E（与 main 基线既有失败名单一致，新增 19 个测试全部通过），定向 GREEN-TARGETED 16/16、全通过相关类 GREEN 66/66、clean compile 409 源文件 BUILD SUCCESS、checkstyle 0 violations、pmd BUILD SUCCESS、IDEA Reformat 生产文件无差异；全量后端测试、服务启动、真实模型/浏览器/Redis/数据库/E2E 为 NOT_RUN，未把局部证据外推为全绿。"
+        }
+      }
     }
   ]
 }

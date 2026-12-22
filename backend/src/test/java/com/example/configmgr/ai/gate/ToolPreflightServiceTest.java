@@ -1363,7 +1363,7 @@ class ToolPreflightServiceTest {
 	// ── helpers ────────────────────────────────────────────────────────────
 
 	private ToolPreflightService prepareExportService(ExportFilterSchemaService schemas) {
-		return prepareExportService(schemas, mock(ExportFilterOptionService.class), exportTask(List.of("CURRENCY")));
+		return prepareExportService(schemas, mockOptionService(), exportTask(List.of("CURRENCY")));
 	}
 
 	private ToolPreflightService prepareExportService(ExportFilterSchemaService schemas,
@@ -1372,7 +1372,13 @@ class ToolPreflightServiceTest {
 	}
 
 	private ToolPreflightService prepareExportService(ExportFilterSchemaService schemas, Task task) {
-		return prepareExportService(schemas, mock(ExportFilterOptionService.class), task);
+		return prepareExportService(schemas, mockOptionService(), task);
+	}
+
+	private static ExportFilterOptionService mockOptionService() {
+		ExportFilterOptionService options = mock(ExportFilterOptionService.class);
+		when(options.taxUnits()).thenReturn(new TaxUnitCatalog().enabledUnits());
+		return options;
 	}
 
 	private ToolPreflightService prepareExportService(ExportFilterSchemaService schemas,

@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
@@ -249,12 +250,113 @@ public class ExportFilterConditionValidator {
 
     private Object draftValue(ExportFilterDefinition definition, JsonNode node) {
         try {
+            if (definition.control() == ExportFilterControl.MULTI_SELECT) {
+                return draftMultiSelectValue(definition, node);
+            }
             NormalizedField normalized = normalizeValue(definition, createValue(definition.control(), node));
             return normalized == null ? null : normalized.value();
         } catch (RuntimeException ex) {
             log.warn("dropped unusable create-stage filter prefill field={}", definition.key(), ex);
             return null;
         }
+    }
+
+    private Object draftMultiSelectValue(ExportFilterDefinition definition, JsonNode node) {
+        if (node == null || !node.isArray()) {
+            log.warn("dropped unusable create-stage filter prefill field={} reason=NOT_A_LIST", definition.key());
+            return null;
+        }
+        if (node.isEmpty()) {
+            return null;
+        }
+        List<String> requested = new ArrayList<>();
+        int nonTextCount = 0;
+        int blankCount = 0;
+        for (JsonNode element : node) {
+            if (element == null || !element.isTextual()) {
+                nonTextCount++;
+                continue;
+            }
+            String text = textValue(element.asText());
+            if (text == null) {
+                blankCount++;
+            } else {
+                requested.add(text);
+            }
+        }
+        if (nonTextCount > 0 || blankCount > 0) {
+            log.warn("dropped unusable create-stage multi-select elements field={} nonTextCount={} blankCount={}",
+                    definition.key(), nonTextCount, blankCount);
+        }
+        if (CollectionUtils.isEmpty(requested)) {
+            return null;
+        }
+        List<String> selected = draftSelectedOptions(definition, requested);
+        return CollectionUtils.isEmpty(selected) ? null : selected;
+    }
+
+    private List<String> draftSelectedOptions(ExportFilterDefinition definition, List<String> requested) {
+        List<String> mapped = new ArrayList<>(requested.size());
+        if (Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, definition.key())) {
+            List<TaxUnitOption> units = ListUtils.emptyIfNull(this.optionService.taxUnits());
+            for (String reference : requested) {
+                String code = taxUnitCode(reference, units);
+                if (code != null) {
+                    mapped.add(code);
+                }
+            }
+        } else {
+            List<Map<String, String>> options = ListUtils.emptyIfNull(
+                    this.optionService.options(definition.optionProvider()));
+            for (String reference : requested) {
+                String value = optionValue(reference, options);
+                if (value != null) {
+                    mapped.add(value);
+                }
+            }
+        }
+        int rejectedCount = requested.size() - mapped.size();
+        if (rejectedCount > 0) {
+            log.warn("dropped invalid create-stage multi-select options field={} rejectedCount={} keptCount={}",
+                    definition.key(), rejectedCount, mapped.size());
+        }
+        return mapped.stream().distinct().toList();
+    }
+
+    private static String taxUnitCode(String reference, List<TaxUnitOption> units) {
+        String token = StringUtils.trim(reference);
+        if (StringUtils.isBlank(token)) {
+            return null;
+        }
+        List<String> matches = units.stream().filter(Objects::nonNull)
+                .filter(unit -> Strings.CS.equals(token, unit.taxCalcCommunityCode())
+                        || Strings.CS.equals(token, unit.taxCalcCommunityName())
+                        || Strings.CS.equals(token, unit.taxCalcCommunityNameAlias()))
+                .map(TaxUnitOption::taxCalcCommunityCode).filter(Objects::nonNull).distinct().toList();
+        return matches.size() == 1 ? matches.getFirst() : null;
+    }
+
+    private static String optionValue(String reference, List<Map<String, String>> options) {
+        List<String> exact = optionMatches(reference, options, false);
+        if (exact.size() == 1) {
+            return exact.getFirst();
+        }
+        if (exact.size() > 1) {
+            return null;
+        }
+        List<String> ignoreCase = optionMatches(reference, options, true);
+        return ignoreCase.size() == 1 ? ignoreCase.getFirst() : null;
+    }
+
+    private static List<String> optionMatches(String reference, List<Map<String, String>> options,
+                                              boolean ignoreCase) {
+        return options.stream().filter(Objects::nonNull)
+                .filter(option -> ignoreCase
+                        ? Strings.CI.equals(reference, option.get("value"))
+                        || Strings.CI.equals(reference, option.get("label"))
+                        : Strings.CS.equals(reference, option.get("value"))
+                        || Strings.CS.equals(reference, option.get("label")))
+                .map(option -> option.get("value")).filter(Objects::nonNull).distinct().toList();
     }
 
     private static List<String> distinctCodes(List<String> defCodes) {

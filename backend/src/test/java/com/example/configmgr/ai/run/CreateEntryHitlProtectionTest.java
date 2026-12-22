@@ -165,6 +165,8 @@ class CreateEntryHitlProtectionTest {
 
     private final ExportFilterSchemaService exportSchemaService = mock(ExportFilterSchemaService.class);
 
+    private final ExportFilterOptionService exportOptionService = mock(ExportFilterOptionService.class);
+
     private final DefinitionService definitionService = mock(DefinitionService.class);
 
     private final ConfigDataRowRepository dataRows = mock(ConfigDataRowRepository.class);
@@ -203,7 +205,10 @@ class CreateEntryHitlProtectionTest {
                                 new SlotDefinition.SlotOption("WHT", "代扣税")),
                         enumField("enableFlag", "有效标识",
                                 new SlotDefinition.SlotOption("Y", "有效"),
-                                new SlotDefinition.SlotOption("N", "无效")))),
+                                new SlotDefinition.SlotOption("N", "无效")),
+                        enumField("taxType", "税种类型",
+                                new SlotDefinition.SlotOption("VAT", "增值税"),
+                                new SlotDefinition.SlotOption("PURCHASE", "采购")))),
                 new SlotDefinition(DEF_050, "税种配置", List.of(
                         new SlotDefinition.SlotField("taxCategoryCode", "税种编码", true, List.of()),
                         enumField("enableFlag", "有效标识",
@@ -260,7 +265,7 @@ class CreateEntryHitlProtectionTest {
                 mock(TaskFileRepository.class), this.definitionService));
         this.preflight.setExportFilterSchemaService(this.exportSchemaService);
         this.preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
-                this.exportSchemaService, mock(ExportFilterOptionService.class)));
+                this.exportSchemaService, this.exportOptionService));
         when(this.exportSchemaService.schemaFor("CURRENCY")).thenReturn(List.of(
                 new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
         when(this.exportSchemaService.schemaFor(DEF_040)).thenReturn(List.of(
@@ -269,12 +274,17 @@ class CreateEntryHitlProtectionTest {
                 new ExportFilterDefinition("taxSystemType", "税务体系类型", ExportFilterControl.EXACT_TEXT,
                         null, false),
                 new ExportFilterDefinition("enableFlag", "有效标识", ExportFilterControl.EXACT_TEXT,
-                        null, false)));
+                        null, false),
+                new ExportFilterDefinition("taxType", "税种类型", ExportFilterControl.MULTI_SELECT,
+                        "static:MERP_HTAX_SS_040.taxType", false)));
         when(this.exportSchemaService.schemaFor(DEF_050)).thenReturn(List.of(
                 new ExportFilterDefinition("enableFlag", "有效标识", ExportFilterControl.EXACT_TEXT,
                         null, false),
                 new ExportFilterDefinition("taxCategoryType", "税种类型", ExportFilterControl.EXACT_TEXT,
                         null, false)));
+        when(this.exportOptionService.options("static:MERP_HTAX_SS_040.taxType")).thenReturn(List.of(
+                Map.of("value", "VAT", "label", "增值税"),
+                Map.of("value", "PURCHASE", "label", "采购")));
         when(this.exportSchemaService.schemaFor(DEF_140)).thenReturn(List.of(
                 new ExportFilterDefinition("taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT,
                         null, false),
@@ -287,7 +297,7 @@ class CreateEntryHitlProtectionTest {
         this.manager.setExportFilterDraftStore(this.exportDraftStore);
         CreateTaskReferenceResolver referenceResolver = new CreateTaskReferenceResolver(definitionCatalog(),
                 this.definitionService, this.dataRows, new com.example.configmgr.export.filter.TaxUnitCatalog(),
-                new ExportFilterConditionValidator(this.exportSchemaService, mock(ExportFilterOptionService.class)));
+                new ExportFilterConditionValidator(this.exportSchemaService, this.exportOptionService));
         manager.setCreateTaskReferenceResolver(referenceResolver);
         ConfigDefinition currency = new ConfigDefinition();
         currency.setCode("CURRENCY");
@@ -796,6 +806,81 @@ class CreateEntryHitlProtectionTest {
                 .containsEntry("taskId", "42")
                 .containsEntry("conditionSummary", conditionSummary);
         assertThat(modelEnvelope.toJson()).doesNotContain("8848");
+    }
+
+    @Test
+    void genericMultiSelectMixedOptionsKeepsCanonicalSubsetWithPartialSummaryAndDroppedAuditFlag() {
+        useRealChatClient();
+        String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"MERP_HTAX_SS_040\"],"
+                + "\"conditions\":{\"fields\":["
+                + "{\"fieldCode\":\"taxType\",\"operator\":\"IN\","
+                + "\"value\":[\"增值税\",\"BAD\",\"VAT\",\"采购\"]}]}}";
+        ArgumentCaptor<ChatCompletionRequest> requests = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        when(this.api.chatCompletionStream(requests.capture(), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
+                        Flux.just(textChunk("已创建任务")));
+
+        chat();
+
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(pending.getArguments())
+                .contains("\"fieldCode\":\"taxType\"", "\"operator\":\"IN\"",
+                        "\"value\":[\"VAT\",\"PURCHASE\"]")
+                .doesNotContain("BAD", "增值税");
+        assertThat(pending.getConditionPrefillAudit()).containsEntry("hasDroppedConditions", true);
+        assertThat(pending.getConditionPrefillAudit().get("originalConditions")).asString().contains("BAD");
+        assertThat(pending.getConditionPrefillAudit().get("discarded")).asString()
+                .contains("ENUM_VALUE", "BAD");
+        String conditionSummary = "税种类型：VAT、PURCHASE；部分条件不合法，未予采纳";
+        assertThat(pending.getPreflight().get("conditionSummary")).isEqualTo(conditionSummary);
+        assertThat(this.store.archivedTypes(RUN_ID)).contains("confirm_request");
+
+        stubCreatedTask();
+        ConfirmGate.Submission submission = submitDecision(RUN_ID, CALL_ID, true);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        org.mockito.Mockito.verify(this.taskService).createIdempotent(Task.TaskType.EXPORT, "raw title", RUN_ID);
+        ToolResultEnvelope modelEnvelope = modelToolEnvelope(requests, 1, CALL_ID);
+        assertThat(modelEnvelope.target())
+                .containsEntry("taskId", "42")
+                .containsEntry("conditionSummary", conditionSummary);
+        assertThat(modelEnvelope.toJson()).doesNotContain("BAD", "增值税");
+    }
+
+    @Test
+    void genericMultiSelectAllInvalidOptionsOmitsFieldAndReportsNoValidFilters() {
+        useRealChatClient();
+        String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"MERP_HTAX_SS_040\"],"
+                + "\"conditions\":{\"fields\":["
+                + "{\"fieldCode\":\"taxType\",\"operator\":\"IN\",\"value\":[\"BAD\",\"NOPE\"]}]}}";
+        ArgumentCaptor<ChatCompletionRequest> requests = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        when(this.api.chatCompletionStream(requests.capture(), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
+                        Flux.just(textChunk("已创建任务")));
+
+        chat();
+
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(pending.getArguments()).contains("\"conditions\":{}")
+                .doesNotContain("taxType", "BAD", "NOPE");
+        assertThat(pending.getConditionPrefillAudit()).containsEntry("hasDroppedConditions", true);
+        assertThat(pending.getConditionPrefillAudit().get("originalConditions")).asString()
+                .contains("BAD", "NOPE");
+        assertThat(pending.getPreflight().get("conditionSummary")).isEqualTo("未识别到有效的筛选条件");
+        assertThat(this.store.archivedTypes(RUN_ID)).contains("confirm_request");
+
+        stubCreatedTask();
+        ConfirmGate.Submission submission = submitDecision(RUN_ID, CALL_ID, true);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        org.mockito.Mockito.verify(this.taskService).createIdempotent(Task.TaskType.EXPORT, "raw title", RUN_ID);
+        ToolResultEnvelope modelEnvelope = modelToolEnvelope(requests, 1, CALL_ID);
+        assertThat(modelEnvelope.target())
+                .containsEntry("taskId", "42")
+                .containsEntry("conditionSummary", "未识别到有效的筛选条件");
+        assertThat(modelEnvelope.toJson()).doesNotContain("taxType", "BAD", "NOPE");
     }
 
     @Test
