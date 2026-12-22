@@ -7,83 +7,139 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     html, body { margin: 0; }
-    body { background: #f6f7f9; font-family: Inter, "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+    body {
+      background: #f5f7fa;
+      color: #303133;
+      font-family: 'Microsoft YaHei', 'PingFang SC', 'Helvetica Neue', Arial, sans-serif;
+      font-size: 14px;
+    }
     @media (prefers-reduced-motion: reduce) {
       .animate-spin { animation: none !important; }
       * { transition-duration: 0.01ms !important; }
     }
+    #demo-all-scenarios {
+      display: grid;
+      width: 100%;
+      min-width: 0;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      grid-auto-flow: row;
+      align-items: start;
+      gap: 12px;
+    }
+    #demo-all-scenarios-title {
+      grid-column: 1 / -1;
+      min-width: 0;
+    }
+    #demo-all-scenarios-grid {
+      grid-column: 1 / -1;
+      display: grid;
+      width: 100%;
+      min-width: 0;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      grid-auto-flow: row;
+      align-items: start;
+      gap: 12px;
+    }
+    #demo-all-scenarios-grid > [data-flat-scenario] {
+      min-width: 0;
+      max-width: 100%;
+      align-self: start;
+      width: 100%;
+    }
+    @media (max-width: 364px) {
+      #demo-all-scenarios,
+      #demo-all-scenarios-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
   </style>
 </head>
-<body class="min-h-screen bg-[#f6f7f9] text-[#1f2328]">
-  <main class="mx-auto flex w-full max-w-[720px] flex-col px-3 py-3">
-    <!-- Demo-only fixture controller; not part of the product card contract. -->
-    <section id="demo-controller" data-demo-only="true"
-             class="mb-3 flex flex-wrap items-center gap-2 rounded-[8px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] p-[8px]">
-      <label id="demo-scenario-label" for="demo-scenario" class="text-[12.2px] text-[#57606a]"></label>
-      <select id="demo-scenario"
-              class="min-w-0 flex-1 rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[9px] py-[6px] text-[12.6px]"></select>
-      <button type="button" id="demo-reset"></button>
-      <button type="button" id="demo-language"></button>
-    </section>
-    <pre id="demo-mock-log" data-demo-only="true"
-         class="mb-3 m-0 max-w-full overflow-x-auto rounded-[8px] border border-solid border-[#e3e6ea] bg-[#f6f8fa] p-[8px] text-[11px] leading-[1.45] text-[#57606a]"></pre>
+<body class="min-h-screen bg-[#f5f7fa] text-[#303133]">
+  <main class="mx-auto flex w-full flex-col px-3 py-3">
+    <div id="demo-interactive-column" class="mx-auto flex w-full max-w-[420px] flex-col">
+      <!-- Demo-only fixture controller; not part of the product card contract. -->
+      <section id="demo-controller" data-demo-only="true"
+               class="mb-3 flex flex-wrap items-center gap-2 rounded-[8px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] p-[8px]">
+        <label id="demo-scenario-label" for="demo-scenario" class="text-[12.2px] text-[#57606a]"></label>
+        <select id="demo-scenario"
+                class="min-w-0 flex-1 rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[9px] py-[6px] text-[12.6px]"></select>
+        <button type="button" id="demo-reset"></button>
+        <button type="button" id="demo-language"></button>
+      </section>
+      <pre id="demo-mock-log" data-demo-only="true"
+           class="mb-3 m-0 max-w-full overflow-x-auto rounded-[8px] border border-solid border-[#e3e6ea] bg-[#f6f8fa] p-[8px] text-[11px] leading-[1.45] text-[#57606a]"></pre>
 
-    <section id="business-card"
-             class="min-w-0 rounded-[10px] border border-solid border-[#e3e6ea] bg-white shadow-[0_1px_2px_rgba(31,35,40,0.04)]"
-             data-demo-scenario="singleExcel"></section>
+      <article id="business-card"
+               class="block overflow-hidden rounded-[10px] border border-solid border-[#e3e6ea] bg-white"
+               data-demo-scenario="singleExcel"></article>
+    </div>
+
+    <section id="demo-all-scenarios" data-demo-only="true" aria-labelledby="demo-all-scenarios-title"
+             class="mt-3 w-full min-w-0 rounded-[8px] border border-solid border-[#e3e6ea] bg-white p-[10px]">
+      <h2 id="demo-all-scenarios-title" class="m-0 min-w-0 text-[12.2px] font-semibold text-[#57606a]"></h2>
+      <div id="demo-all-scenarios-grid" class="min-w-0"></div>
+    </section>
+
+    <div id="demo-bottom-copy-column" class="mx-auto flex w-full max-w-[420px] flex-col">
+      <section id="demo-error-copy" data-demo-only="true" aria-labelledby="demo-error-copy-title"
+               class="mt-3 rounded-[8px] border border-solid border-[#e3e6ea] bg-white p-[10px]">
+        <h2 id="demo-error-copy-title" class="m-0 mb-[6px] text-[12.2px] font-semibold text-[#57606a]"></h2>
+        <ul id="demo-error-copy-list" class="m-0 flex list-disc flex-col gap-[2px] pl-[18px] text-[11.8px] leading-[1.55] text-[#57606a]"></ul>
+      </section>
+      <section id="demo-file-error-copy" data-demo-only="true" aria-labelledby="demo-file-error-copy-title"
+               class="mt-3 rounded-[8px] border border-solid border-[#e3e6ea] bg-white p-[10px]">
+        <h2 id="demo-file-error-copy-title" class="m-0 mb-[4px] text-[12.2px] font-semibold text-[#57606a]"></h2>
+        <p id="demo-file-error-copy-hint" class="m-0 mb-[6px] text-[11.4px] leading-[1.5] text-[#8b949e]"></p>
+        <ul id="demo-file-error-copy-list" class="m-0 flex list-disc flex-col gap-[2px] pl-[18px] text-[11.8px] leading-[1.55] text-[#57606a]"></ul>
+      </section>
+    </div>
   </main>
+
+  <div id="import-upload-toast" role="status" aria-live="polite"
+       class="pointer-events-none fixed left-1/2 top-[16px] z-[200] flex -translate-x-1/2"></div>
 
   <script>
     const COPY = {
       'zh-CN': {
-        'ai.importPrepare.title': '上传配置并启动预检作业',
-        'ai.importPrepare.template': '下载模板',
+        'ai.importPrepare.title': '上传配置并开始预检',
+        'ai.importPrepare.template': '下载',
+        'ai.importPrepare.templateLabel': '模板',
         'ai.importPrepare.downloading': '正在下载…',
-        'ai.importPrepare.downloadFailed': '模板下载失败，请重试。',
         'ai.importPrepare.modeLabel': '文件类型',
-        'ai.importPrepare.modeExcel': 'Excel',
-        'ai.importPrepare.modeZip': 'ZIP 压缩包',
-        'ai.importPrepare.chooseFile': '选择文件',
+        'ai.importPrepare.modeExcel': '表格文件',
+        'ai.importPrepare.modeZip': '压缩文件',
+        'ai.importPrepare.chooseFile': '文件',
+        'ai.importPrepare.uploadButton': '选择本地文件',
         'ai.importPrepare.fileListLabel': '待上传文件',
-        'ai.importPrepare.selectAll': '全选',
-        'ai.importPrepare.selectAllForDeletion': '全选待删除文件',
-        'ai.importPrepare.selectForDeletion': '选择删除 {name}',
-        'ai.importPrepare.deleteSelected': '删除选中',
-        'ai.importPrepare.selectedCount': '已选 {selected}/{max}；已上传 {uploaded}/{max}',
-        'ai.importPrepare.emptyTable': '尚未选择文件。',
-        'ai.importPrepare.columnCheckbox': '复选框',
-        'ai.importPrepare.columnIndex': '序号',
-        'ai.importPrepare.columnFileName': '文件名',
-        'ai.importPrepare.columnActions': '操作',
+        'ai.importPrepare.selectedCount': '{selected}/{max}',
+        'ai.importPrepare.emptyFiles': '尚未选择文件。',
         'ai.importPrepare.remove': '删除',
-        'ai.importPrepare.retry': '重试',
-        'ai.importPrepare.reconcile': '重新核对',
+        'ai.importPrepare.statusPending': '待上传',
         'ai.importPrepare.statusUploading': '上传中…',
-        'ai.importPrepare.overLimitExcel': 'Excel 文件不能超过配置项数量，请删除多余文件。',
-        'ai.importPrepare.overLimitZip': 'ZIP 只能上传一个文件，请删除多余文件。',
-        'ai.importPrepare.modeMismatchFiles': '以下文件与当前上传方式不匹配：{names}。请删除后重试。',
-        'ai.importPrepare.uploadFailed': '以下文件上传失败：{names}。请重试或删除。',
-        'ai.importPrepare.uploadUnknown': '以下文件的上传结果尚未确认：{names}。请先核对。',
-        'ai.importPrepare.emptyFile': '“{name}”是空文件，请删除后选择包含内容的文件。',
-        'ai.importPrepare.unmatchedFiles': '未匹配文件（未用于预检）：{names}',
-        'ai.importPrepare.reconcileUnknown': '上传结果尚未确认，请先核对再重试。',
+        'ai.importPrepare.statusUploaded': '已上传',
+        'ai.importPrepare.errorChooseFile': '请选择文件。',
+        'ai.importPrepare.errorTooManyFiles': '文件数量超出上限。',
+        'ai.importPrepare.errorModeMismatch': '文件与当前上传方式不匹配，请删除后重新选择。',
+        'ai.importPrepare.errorLocalInvalid': '存在不能上传的文件，请处理后再提交。',
+        'ai.importPrepare.errorUploadFailed': '上传失败，请重试。',
+        'ai.importPrepare.errorPrecheckFailed': '预检启动失败，请重试。',
+        'ai.importPrepare.fileErrorUnsupportedType': '文件类型不支持。',
+        'ai.importPrepare.fileErrorSizeExceeded': '文件大小超过 5MB。',
+        'ai.importPrepare.fileErrorEmptyFile': '空文件，请重新选择。',
+        'ai.importPrepare.fileErrorModeMismatch': '文件与当前上传方式不匹配，请删除后重新选择。',
+        'ai.importPrepare.fileErrorRequirements': '文件不符合上传要求。',
+        'ai.importPrepare.fileErrorUploadFailed': '上传失败，请重试。',
+        'ai.importPrepare.fileErrorContentUnreadable': '文件内容无法读取，请重新上传。',
         'ai.importPrepare.cancel': '取消',
-        'ai.importPrepare.submit': '上传并继续',
-        'ai.importPrepare.submitting': '上传中…',
-        'ai.importPrepare.submitFailed': '上传失败，请重试失败文件。',
-        'ai.importPrepare.taskSwitched': '当前任务已切换，请返回原任务后继续。',
-        'ai.importPrecheckConfirm.title': '是否启动预检作业',
-        'ai.importPrecheckConfirm.body': '将使用这些文件启动预检作业，不会立即开始导入。',
-        'ai.importPrecheckConfirm.cancel': '取消',
-        'ai.importPrecheckConfirm.submit': '启动预检作业',
-        'ai.importPrecheckConfirm.submitting': '启动中…',
-        'ai.importPrecheckConfirm.failed': '预检作业启动失败，请重试。',
-        'ai.importPrecheckPending.title': '预检作业已启动',
-        'ai.importPrecheckPending.body': '预检任务已创建，作业号：{jobId}。',
-        'ai.importPrecheckPending.status': 'PENDING',
+        'ai.importPrepare.submit': '提交',
+        'ai.importPrepare.submitting': '提交中…',
         'demo.importPrepare.label': 'Demo 场景',
         'demo.importPrepare.reset': '重置场景',
         'demo.importPrepare.language': '中文 / EN',
+        'demo.importPrepare.errorsTitle': '全局错误提示',
+        'demo.importPrepare.fileErrorsTitle': '文件级错误提示',
+        'demo.importPrepare.fileErrorsHint': '用于具体文件卡内底部直接展示。',
+        'demo.importPrepare.allScenariosTitle': '全部场景效果',
         'demo.importPrepare.scenario.singleExcel': '单配置：Excel 单文件',
         'demo.importPrepare.scenario.singleZip': '单配置：ZIP 单文件',
         'demo.importPrepare.scenario.multiExcel': '多配置：Excel 多文件',
@@ -101,71 +157,71 @@
         'demo.importPrepare.scenario.uploading': '上传中',
         'demo.importPrepare.scenario.partialFailure': '部分失败保留成功文件',
         'demo.importPrepare.scenario.allFailure': '全部失败',
-        'demo.importPrepare.scenario.retry': '失败重试与未知结果核对',
+        'demo.importPrepare.scenario.retry': '失败重试',
         'demo.importPrepare.scenario.staleGeneration': '重选代次隔离',
         'demo.importPrepare.scenario.unmatched': '后端返回未匹配文件',
         'demo.importPrepare.scenario.ready': '上传完成可提交',
         'demo.importPrepare.scenario.submitting': '提交中防重复',
-        'demo.importPrepare.scenario.confirm': '独立确认预检作业',
         'demo.importPrepare.scenario.cancelPrepare': '上传卡取消',
-        'demo.importPrepare.scenario.cancelConfirm': '确认卡取消',
-        'demo.importPrepare.scenario.pending': 'PENDING 收尾',
         'demo.importPrepare.scenario.singleError': '同类错误仅提示一次',
         'demo.importPrepare.scenario.errorLocation': '错误位于文件选择下方',
-        'demo.importPrepare.scenario.tableFields': '表格字段与列定义',
-        'demo.importPrepare.scenario.tableBulkDelete': '全选与批量删除',
-        'demo.importPrepare.scenario.emptyTable': '空表与计数',
-        'demo.importPrepare.scenario.counts': '已选与已上传计数'
+        'demo.importPrepare.scenario.submitFailure': '配置上传失败',
+        'demo.importPrepare.scenario.precheckFailure': '预检启动失败',
+        'demo.importPrepare.scenario.unsupportedType': '不支持的文件类型',
+        'demo.importPrepare.scenario.over5MB': '超过 5MB',
+        'demo.importPrepare.scenario.fileNameTooLong': '文件名过长',
+        'demo.importPrepare.scenario.longFileName': '长文件名（合法）',
+        'demo.importPrepare.scenario.duplicateFile': '重复文件',
+        'demo.importPrepare.scenario.sameConfigConflict': '同配置多文件冲突',
+        'demo.importPrepare.scenario.emptyZipNoMatch': '空 ZIP 无可匹配条目',
+        'demo.importPrepare.scenario.emptyXlsxParseFailure': '空 XLSX 预检解析失败',
+        'demo.importPrepare.scenario.templateDownloading': '模板下载中',
+        'demo.importPrepare.scenario.missingUploadFiles': '缺少上传文件',
+        'demo.importPrepare.scenario.allUploaded': '全部已上传',
+        'demo.importPrepare.scenario.newestFirst': '后选择在前',
+        'demo.importPrepare.scenario.selectionTruncated': '选择时截断（保留前 N 个）',
+        'demo.importPrepare.scenario.modeOverLimit': '切换模式后超出上限'
       },
       'en-US': {
-        'ai.importPrepare.title': 'Upload configuration and start precheck job',
-        'ai.importPrepare.template': 'Download template',
+        'ai.importPrepare.title': 'Upload configuration and start precheck',
+        'ai.importPrepare.template': 'Download',
+        'ai.importPrepare.templateLabel': 'Template',
         'ai.importPrepare.downloading': 'Downloading…',
-        'ai.importPrepare.downloadFailed': 'Template download failed. Try again.',
         'ai.importPrepare.modeLabel': 'File type',
         'ai.importPrepare.modeExcel': 'Excel',
         'ai.importPrepare.modeZip': 'ZIP archive',
-        'ai.importPrepare.chooseFile': 'Choose files',
+        'ai.importPrepare.chooseFile': 'File',
+        'ai.importPrepare.uploadButton': 'Choose local files',
         'ai.importPrepare.fileListLabel': 'Files to upload',
-        'ai.importPrepare.selectAll': 'Select all',
-        'ai.importPrepare.selectAllForDeletion': 'Select all files for deletion',
-        'ai.importPrepare.selectForDeletion': 'Select {name} for deletion',
-        'ai.importPrepare.deleteSelected': 'Delete selected',
-        'ai.importPrepare.selectedCount': 'Selected {selected}/{max}; uploaded {uploaded}/{max}',
-        'ai.importPrepare.emptyTable': 'No files selected.',
-        'ai.importPrepare.columnCheckbox': 'Checkbox',
-        'ai.importPrepare.columnIndex': '#',
-        'ai.importPrepare.columnFileName': 'File name',
-        'ai.importPrepare.columnActions': 'Actions',
+        'ai.importPrepare.selectedCount': '{selected}/{max}',
+        'ai.importPrepare.emptyFiles': 'No files selected.',
         'ai.importPrepare.remove': 'Remove',
-        'ai.importPrepare.retry': 'Retry',
-        'ai.importPrepare.reconcile': 'Check again',
+        'ai.importPrepare.statusPending': 'Pending upload',
         'ai.importPrepare.statusUploading': 'Uploading…',
-        'ai.importPrepare.overLimitExcel': 'Excel files cannot exceed the number of configuration items. Remove the extra files.',
-        'ai.importPrepare.overLimitZip': 'Only one ZIP archive is allowed. Remove the extra files.',
-        'ai.importPrepare.modeMismatchFiles': 'These files do not match the current upload mode: {names}. Remove them and try again.',
-        'ai.importPrepare.uploadFailed': 'Upload failed for {names}. Retry or remove them.',
-        'ai.importPrepare.uploadUnknown': 'The upload result for {names} is unconfirmed. Check before retrying.',
-        'ai.importPrepare.emptyFile': '“{name}” is empty. Remove it and choose a file with content.',
-        'ai.importPrepare.unmatchedFiles': 'Unmatched files (not used for precheck): {names}',
-        'ai.importPrepare.reconcileUnknown': 'The upload result is unconfirmed. Check before retrying.',
+        'ai.importPrepare.statusUploaded': 'Uploaded',
+        'ai.importPrepare.errorChooseFile': 'Select a file.',
+        'ai.importPrepare.errorTooManyFiles': 'The number of files exceeds the limit.',
+        'ai.importPrepare.errorModeMismatch': 'The files do not match the current upload mode. Remove them and choose again.',
+        'ai.importPrepare.errorLocalInvalid': 'Some files cannot be uploaded. Resolve them before submitting.',
+        'ai.importPrepare.errorUploadFailed': 'Upload failed. Try again.',
+        'ai.importPrepare.errorPrecheckFailed': 'Precheck failed to start. Try again.',
+        'ai.importPrepare.fileErrorUnsupportedType': 'File type is not supported.',
+        'ai.importPrepare.fileErrorSizeExceeded': 'File size exceeds 5 MB.',
+        'ai.importPrepare.fileErrorEmptyFile': 'The file is empty. Choose another file.',
+        'ai.importPrepare.fileErrorModeMismatch': 'The file does not match the current upload mode. Remove it and choose again.',
+        'ai.importPrepare.fileErrorRequirements': 'The file does not meet the upload requirements.',
+        'ai.importPrepare.fileErrorUploadFailed': 'Upload failed. Try again.',
+        'ai.importPrepare.fileErrorContentUnreadable': 'The file content cannot be read. Upload it again.',
         'ai.importPrepare.cancel': 'Cancel',
-        'ai.importPrepare.submit': 'Upload and continue',
-        'ai.importPrepare.submitting': 'Uploading…',
-        'ai.importPrepare.submitFailed': 'Upload failed. Retry the failed files.',
-        'ai.importPrepare.taskSwitched': 'The active task changed. Return to the original task to continue.',
-        'ai.importPrecheckConfirm.title': 'Start precheck job?',
-        'ai.importPrecheckConfirm.body': 'Start precheck with these files. This will not start the import.',
-        'ai.importPrecheckConfirm.cancel': 'Cancel',
-        'ai.importPrecheckConfirm.submit': 'Start precheck job',
-        'ai.importPrecheckConfirm.submitting': 'Starting…',
-        'ai.importPrecheckConfirm.failed': 'Failed to start precheck job. Try again.',
-        'ai.importPrecheckPending.title': 'Precheck job started',
-        'ai.importPrecheckPending.body': 'Precheck job was created. Job ID: {jobId}.',
-        'ai.importPrecheckPending.status': 'PENDING',
+        'ai.importPrepare.submit': 'Submit',
+        'ai.importPrepare.submitting': 'Submitting…',
         'demo.importPrepare.label': 'Demo scenario',
         'demo.importPrepare.reset': 'Reset scenario',
         'demo.importPrepare.language': '中文 / EN',
+        'demo.importPrepare.errorsTitle': 'Global error messages',
+        'demo.importPrepare.fileErrorsTitle': 'File-level error messages',
+        'demo.importPrepare.fileErrorsHint': 'Shown directly at the bottom of a specific file card.',
+        'demo.importPrepare.allScenariosTitle': 'All scenarios',
         'demo.importPrepare.scenario.singleExcel': 'Single definition: one Excel file',
         'demo.importPrepare.scenario.singleZip': 'Single definition: one ZIP archive',
         'demo.importPrepare.scenario.multiExcel': 'Multiple definitions: multiple Excel files',
@@ -183,21 +239,30 @@
         'demo.importPrepare.scenario.uploading': 'Upload in progress',
         'demo.importPrepare.scenario.partialFailure': 'Partial failure with successful files kept',
         'demo.importPrepare.scenario.allFailure': 'All uploads failed',
-        'demo.importPrepare.scenario.retry': 'Retry failure and reconcile unknown result',
+        'demo.importPrepare.scenario.retry': 'Retry failed uploads',
         'demo.importPrepare.scenario.staleGeneration': 'Generation isolation after reselection',
         'demo.importPrepare.scenario.unmatched': 'Backend returns unmatched files',
         'demo.importPrepare.scenario.ready': 'Upload complete and ready to submit',
         'demo.importPrepare.scenario.submitting': 'Prevent duplicate submissions',
-        'demo.importPrepare.scenario.confirm': 'Independent precheck confirmation',
         'demo.importPrepare.scenario.cancelPrepare': 'Cancel upload form',
-        'demo.importPrepare.scenario.cancelConfirm': 'Cancel precheck confirmation',
-        'demo.importPrepare.scenario.pending': 'PENDING completion',
         'demo.importPrepare.scenario.singleError': 'One message per error category',
         'demo.importPrepare.scenario.errorLocation': 'Error below file chooser',
-        'demo.importPrepare.scenario.tableFields': 'Table fields and columns',
-        'demo.importPrepare.scenario.tableBulkDelete': 'Select-all and bulk delete',
-        'demo.importPrepare.scenario.emptyTable': 'Empty table and counters',
-        'demo.importPrepare.scenario.counts': 'Selected and uploaded counters'
+        'demo.importPrepare.scenario.submitFailure': 'Config upload failed',
+        'demo.importPrepare.scenario.precheckFailure': 'Precheck failed to start',
+        'demo.importPrepare.scenario.unsupportedType': 'Unsupported file type',
+        'demo.importPrepare.scenario.over5MB': 'File exceeds 5 MB',
+        'demo.importPrepare.scenario.fileNameTooLong': 'File name too long',
+        'demo.importPrepare.scenario.longFileName': 'Long valid file name',
+        'demo.importPrepare.scenario.duplicateFile': 'Duplicate file',
+        'demo.importPrepare.scenario.sameConfigConflict': 'Multiple files match one configuration',
+        'demo.importPrepare.scenario.emptyZipNoMatch': 'Empty ZIP with no matches',
+        'demo.importPrepare.scenario.emptyXlsxParseFailure': 'Empty XLSX precheck parse failure',
+        'demo.importPrepare.scenario.templateDownloading': 'Template download in progress',
+        'demo.importPrepare.scenario.missingUploadFiles': 'Missing upload files',
+        'demo.importPrepare.scenario.allUploaded': 'All files uploaded',
+        'demo.importPrepare.scenario.newestFirst': 'Newest selection first',
+        'demo.importPrepare.scenario.selectionTruncated': 'Selection truncated to limit',
+        'demo.importPrepare.scenario.modeOverLimit': 'Mode switch exceeds limit'
       }
     };
 
@@ -225,24 +290,92 @@
       ['unmatched', 'demo.importPrepare.scenario.unmatched'],
       ['ready', 'demo.importPrepare.scenario.ready'],
       ['submitting', 'demo.importPrepare.scenario.submitting'],
-      ['confirm', 'demo.importPrepare.scenario.confirm'],
       ['cancelPrepare', 'demo.importPrepare.scenario.cancelPrepare'],
-      ['cancelConfirm', 'demo.importPrepare.scenario.cancelConfirm'],
-      ['pending', 'demo.importPrepare.scenario.pending'],
       ['singleError', 'demo.importPrepare.scenario.singleError'],
       ['errorLocation', 'demo.importPrepare.scenario.errorLocation'],
-      ['tableFields', 'demo.importPrepare.scenario.tableFields'],
-      ['tableBulkDelete', 'demo.importPrepare.scenario.tableBulkDelete'],
-      ['emptyTable', 'demo.importPrepare.scenario.emptyTable'],
-      ['counts', 'demo.importPrepare.scenario.counts'],
-      ['submitFailure', 'ai.importPrepare.submitFailed'],
-      ['confirmFailure', 'ai.importPrecheckConfirm.failed']
+      ['submitFailure', 'demo.importPrepare.scenario.submitFailure'],
+      ['precheckFailure', 'demo.importPrepare.scenario.precheckFailure'],
+      ['unsupportedType', 'demo.importPrepare.scenario.unsupportedType'],
+      ['over5MB', 'demo.importPrepare.scenario.over5MB'],
+      ['fileNameTooLong', 'demo.importPrepare.scenario.fileNameTooLong'],
+      ['longFileName', 'demo.importPrepare.scenario.longFileName'],
+      ['duplicateFile', 'demo.importPrepare.scenario.duplicateFile'],
+      ['sameConfigConflict', 'demo.importPrepare.scenario.sameConfigConflict'],
+      ['emptyZipNoMatch', 'demo.importPrepare.scenario.emptyZipNoMatch'],
+      ['emptyXlsxParseFailure', 'demo.importPrepare.scenario.emptyXlsxParseFailure'],
+      ['templateDownloading', 'demo.importPrepare.scenario.templateDownloading'],
+      ['missingUploadFiles', 'demo.importPrepare.scenario.missingUploadFiles'],
+      ['allUploaded', 'demo.importPrepare.scenario.allUploaded'],
+      ['newestFirst', 'demo.importPrepare.scenario.newestFirst'],
+      ['selectionTruncated', 'demo.importPrepare.scenario.selectionTruncated'],
+      ['modeOverLimit', 'demo.importPrepare.scenario.modeOverLimit']
+    ];
+
+    const ERROR_COPY_KEYS = [
+      'ai.importPrepare.errorChooseFile',
+      'ai.importPrepare.errorTooManyFiles',
+      'ai.importPrepare.errorModeMismatch',
+      'ai.importPrepare.errorLocalInvalid',
+      'ai.importPrepare.errorUploadFailed',
+      'ai.importPrepare.errorPrecheckFailed'
+    ];
+    const ERROR_KEYS = {
+      chooseFile: 'ai.importPrepare.errorChooseFile',
+      tooManyFiles: 'ai.importPrepare.errorTooManyFiles',
+      modeMismatch: 'ai.importPrepare.errorModeMismatch',
+      localInvalid: 'ai.importPrepare.errorLocalInvalid',
+      uploadFailed: 'ai.importPrepare.errorUploadFailed',
+      precheckFailed: 'ai.importPrepare.errorPrecheckFailed'
+    };
+    const FILE_ERROR_COPY_KEYS = [
+      'ai.importPrepare.fileErrorUnsupportedType',
+      'ai.importPrepare.fileErrorSizeExceeded',
+      'ai.importPrepare.fileErrorEmptyFile',
+      'ai.importPrepare.fileErrorModeMismatch',
+      'ai.importPrepare.fileErrorRequirements',
+      'ai.importPrepare.fileErrorUploadFailed',
+      'ai.importPrepare.fileErrorContentUnreadable'
     ];
 
     const GF_FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] motion-reduce:transition-none';
     const GF_CANCEL = `flex-none whitespace-nowrap min-w-[56px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-[#e3e6ea] transition-all duration-[150ms] bg-white text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:opacity-50 disabled:cursor-default ${GF_FOCUS}`;
     const GF_SUBMIT = `flex-none whitespace-nowrap min-w-[56px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-transparent transition-all duration-[150ms] bg-[#2563eb] text-white font-semibold hover:brightness-[1.08] disabled:opacity-50 disabled:cursor-default disabled:bg-[#8b949e] disabled:font-normal ${GF_FOCUS}`;
-    const MOBILE = 'min-h-[44px] md:min-h-0';
+    const GF_COMPACT = `min-h-[24px] rounded-[6px] border border-solid border-[#e3e6ea] bg-white px-[8px] py-[2px] text-[11.8px] text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:cursor-default disabled:opacity-50 ${GF_FOCUS}`;
+    const ICON_BUTTON = `inline-flex h-[24px] w-[24px] items-center justify-center rounded-[6px] border border-solid border-[#e3e6ea] bg-white text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:cursor-default disabled:opacity-50 ${GF_FOCUS}`;
+    const FI_BASE = 'w-full border rounded-[8px] px-[9px] py-[6px] font-[inherit] text-[13px] leading-[normal] text-[#1f2328] [outline:none] transition-colors duration-[150ms] motion-reduce:transition-none focus:border-[#2563eb] focus-visible:ring-2 focus-visible:ring-[#2563eb] focus-visible:ring-offset-1 disabled:cursor-default';
+    const FI_DISABLED = 'disabled:bg-[#f6f7f9] disabled:text-[#8b949e]';
+    const FI_IDLE = 'border-solid border-[#e3e6ea] bg-white';
+    const FILE_INPUT = `${FI_BASE} ${FI_IDLE} ${FI_DISABLED} file:mr-[10px] file:cursor-pointer file:border-0 file:bg-transparent file:p-0 file:font-[inherit] file:text-[13px] file:text-[#1f2328] disabled:file:cursor-default`;
+    const FMSG = 'block text-[11.8px] leading-[1.5] text-[#c0392b] bg-[#fdf1ef] border border-solid border-[#f0d5d0] rounded-[6px] px-[8px] py-[5px]';
+    const FIELD_LABEL = 'mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere] text-[#57606a]';
+    const FORM_FIELDS_SCROLL = 'min-w-0 overflow-visible p-1';
+    const FORM_FIELDS_COLUMN = 'flex flex-col gap-[8px]';
+    const RADIO_GROUP = 'flex flex-wrap gap-[6px]';
+    const RADIO_LABEL = 'inline-flex min-h-[24px] items-center gap-[5px] text-[12.2px] text-[#57606a]';
+    const RADIO_INPUT = 'm-0 accent-[#2563eb]';
+    const TOOLBAR_ROW = 'flex flex-wrap items-center justify-between gap-x-[10px] gap-y-[4px]';
+    const TEMPLATE_LINK = `inline-flex min-h-[24px] w-fit items-center rounded-[3px] border-0 bg-transparent p-0 font-[inherit] text-[12.2px] font-normal leading-[1.55] text-[#2563eb] no-underline shadow-none hover:text-[#1d4ed8] disabled:cursor-default disabled:opacity-50 ${GF_FOCUS}`;
+    const TOAST_CLASS = 'flex max-w-[calc(100vw-32px)] items-center gap-[8px] break-words rounded-[4px] border border-solid border-[#faecd8] bg-[#fdf6ec] px-[12px] py-[8px] text-[12.6px] leading-[1.5] text-[#e6a23c] shadow-[0_2px_12px_rgba(0,0,0,0.08)]';
+    const TOAST_DURATION_MS = 3000;
+    const MAX_FILE_SIZE = 5 * 1024 * 1024;
+    const MAX_FILE_NAME_LENGTH = 255;
+    const SCROLLBAR_CLASS = '[&::-webkit-scrollbar]:w-[6px] [&::-webkit-scrollbar]:h-[6px] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#1f2328]/30 [&::-webkit-scrollbar-thumb:hover]:bg-[#1f2328]/50 [&::-webkit-scrollbar-track]:bg-transparent';
+    const FILE_LIST_SCROLL = `min-w-0 max-h-[min(320px,45vh)] overflow-auto p-1 ${SCROLLBAR_CLASS}`;
+    const FILE_LIST_INNER = 'flex min-w-[260px] flex-col gap-[8px]';
+    const FILE_CARD_CLASS = 'flex min-w-0 flex-col gap-[8px] rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[9px] py-[7px]';
+    const FILE_CARD_MAIN = 'flex min-w-0 items-center gap-[8px]';
+    const FILE_LEFT_ZONE = 'flex min-w-0 flex-1 flex-col gap-[2px]';
+    const FILE_NAME_LINK = `block w-full min-w-0 max-w-full truncate rounded-[3px] text-left text-[12.6px] font-normal leading-[1.55] text-[#2563eb] hover:text-[#1d4ed8] disabled:cursor-default disabled:opacity-50 ${GF_FOCUS}`;
+    const FILE_NAME_TEXT = 'block w-full min-w-0 max-w-full truncate text-[12.6px] font-normal leading-[1.55] text-[#1f2328]';
+    const FILE_CARD_ERROR = 'block w-full min-w-0 break-words text-[11.4px] leading-[1.5] text-[#c0392b] [overflow-wrap:anywhere]';
+    const FILE_SIZE = 'block text-[11.4px] leading-[1.5] text-[#57606a]';
+    const FILE_STATUS_BASE = 'inline-flex flex-none items-center whitespace-nowrap rounded-[5px] border border-solid px-[5px] py-[1px] text-[10.5px] leading-[1.7]';
+    const FILE_STATUS_TONES = {
+      PENDING: 'border-[#e3e6ea] bg-[#f6f7f9] text-[#57606a]',
+      UPLOADING: 'border-[#cddcff] bg-[#eff4ff] text-[#2563eb]',
+      UPLOADED: 'border-[#bfe3cd] bg-[#edf7f0] text-[#1a7f45]'
+    };
+    const FILE_LIST_COUNT = 'flex-none whitespace-nowrap text-[12px] leading-[1.55] text-[#57606a]';
     const SPINNER = 'mr-[6px] inline-block h-[11px] w-[11px] rounded-[50%] border-[1.5px] border-solid border-[rgba(255,255,255,.4)] border-t-white align-[-1px] animate-spin motion-reduce:animate-none';
     const SPINNER_CANCEL = 'mr-[6px] inline-block h-[11px] w-[11px] rounded-[50%] border-[1.5px] border-solid border-[rgba(87,96,106,.35)] border-t-[#57606a] align-[-1px] animate-spin motion-reduce:animate-none';
 
@@ -250,8 +383,9 @@
     let generationCounter = 0;
     let localSeq = 0;
     let opSeq = 0;
-    let jobSeq = 1000;
-    let mockLog = {fileRequests: 0, taskUploadRequests: 0, reconcileRequests: 0, confirmRequests: 0, jobId: null};
+    let toastSeq = 0;
+    let toastTimer = null;
+    let mockLog = {fileRequests: 0, taskUploadRequests: 0, reconcileRequests: 0, precheckRequests: 0};
 
     const businessCard = document.getElementById('business-card');
     const demoScenario = document.getElementById('demo-scenario');
@@ -259,9 +393,17 @@
     const demoLanguage = document.getElementById('demo-language');
     const demoScenarioLabel = document.getElementById('demo-scenario-label');
     const demoMockLog = document.getElementById('demo-mock-log');
+    const demoErrorCopyTitle = document.getElementById('demo-error-copy-title');
+    const demoErrorCopyList = document.getElementById('demo-error-copy-list');
+    const demoFileErrorCopyTitle = document.getElementById('demo-file-error-copy-title');
+    const demoFileErrorCopyHint = document.getElementById('demo-file-error-copy-hint');
+    const demoFileErrorCopyList = document.getElementById('demo-file-error-copy-list');
+    const demoAllScenariosTitle = document.getElementById('demo-all-scenarios-title');
+    const demoAllScenariosGrid = document.getElementById('demo-all-scenarios-grid');
+    const demoToast = document.getElementById('import-upload-toast');
 
-    function t(key, params) {
-      const dict = COPY[state && state.lang ? state.lang : 'zh-CN'] || COPY['zh-CN'];
+    function tFor(lang, key, params) {
+      const dict = COPY[lang] || COPY['zh-CN'];
       let text = Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : key;
       if (params) {
         for (const [name, value] of Object.entries(params)) {
@@ -269,6 +411,10 @@
         }
       }
       return text;
+    }
+
+    function t(key, params) {
+      return tFor(state && state.lang ? state.lang : 'zh-CN', key, params);
     }
 
     function escapeHtml(value) {
@@ -297,7 +443,7 @@
       };
     }
 
-    function buildScenario(id) {
+    function buildScenario(id, preview) {
       switch (id) {
         case 'singleExcel':
           return {configCount: 1, mode: 'EXCEL', files: []};
@@ -336,6 +482,8 @@
           ]};
         case 'modeMismatch':
           return {configCount: 1, mode: 'EXCEL', files: [mkFile('wrong-mode.zip', 8192, 'SELECTED')]};
+        case 'unsupportedType':
+          return {configCount: 1, mode: 'EXCEL', files: [mkFile('legacy-export.csv', 2048, 'SELECTED')]};
         case 'deleteRecovery':
           return {configCount: 2, mode: 'EXCEL', files: [
             mkFile('valid-a.xlsx', 4096, 'SELECTED'),
@@ -344,118 +492,187 @@
         case 'removeReselect':
           return {configCount: 1, mode: 'EXCEL', files: [mkFile('old-local.xlsx', 4096, 'SELECTED')]};
         case 'uploading':
-          return {configCount: 2, mode: 'EXCEL', files: [
-            mkFile('slow-a.xlsx', 10240, 'SELECTED', null, {delayMs: 1600}),
-            mkFile('slow-b.xlsx', 11264, 'SELECTED', null, {delayMs: 1600})
-          ]};
-        case 'partialFailure':
-          return {configCount: 2, mode: 'EXCEL', files: [
+          return {
+            configCount: 2, mode: 'EXCEL', phase: preview ? 'UPLOADING' : 'EDIT', files: [
+              mkFile('slow-a.xlsx', 10240, preview ? 'UPLOADING' : 'SELECTED', null, {delayMs: 1600}),
+              mkFile('slow-b.xlsx', 11264, preview ? 'UPLOADING' : 'SELECTED', null, {delayMs: 1600})
+            ]
+          };
+        case 'partialFailure': {
+          const files = [
             mkFile('config-a.xlsx', 4096, 'SELECTED', null, {outcome: 'success', delayMs: 600}),
             mkFile('config-b.xlsx', 5120, 'SELECTED', null, {outcome: 'failOnce', delayMs: 600})
-          ]};
-        case 'allFailure':
-          return {configCount: 2, mode: 'EXCEL', files: [
+          ];
+          if (preview) {
+            files[0].status = 'UPLOADED';
+            files[1].status = 'FAILED';
+            files[1].errorKey = 'uploadFailed';
+          }
+          return {configCount: 2, mode: 'EXCEL', files: files};
+        }
+        case 'allFailure': {
+          const files = [
             mkFile('config-a.xlsx', 4096, 'SELECTED', null, {outcome: 'failOnce', delayMs: 600}),
             mkFile('config-b.xlsx', 5120, 'SELECTED', null, {outcome: 'failOnce', delayMs: 600})
-          ]};
-        case 'retry':
-          return {configCount: 3, mode: 'EXCEL', files: [
+          ];
+          if (preview) {
+            files.forEach((file) => {
+              file.status = 'FAILED';
+              file.errorKey = 'uploadFailed';
+            });
+          }
+          return {configCount: 2, mode: 'EXCEL', files: files};
+        }
+        case 'retry': {
+          const files = [
             mkFile('retry-failed.xlsx', 4096, 'SELECTED', null, {outcome: 'failOnce', delayMs: 500}),
-            mkFile('unknown-exists.xlsx', 8192, 'SELECTED', null, {outcome: 'unknownExists', reconcile: 'exists', delayMs: 500}),
-            mkFile('unknown-missing.xlsx', 6144, 'SELECTED', null, {outcome: 'unknownMissing', reconcile: 'errorThenMissing', delayMs: 500})
-          ]};
+            mkFile('unknown-exists.xlsx', 8192, 'SELECTED', null, {outcome: 'unknownExists', delayMs: 500}),
+            mkFile('unknown-missing.xlsx', 6144, 'SELECTED', null, {outcome: 'unknownMissing', delayMs: 500})
+          ];
+          if (preview) {
+            files[0].status = 'FAILED';
+            files[0].errorKey = 'uploadFailed';
+            files[1].status = 'UNKNOWN';
+            files[1].errorKey = 'uploadUnknown';
+            files[2].status = 'UNKNOWN';
+            files[2].errorKey = 'uploadUnknown';
+          }
+          return {configCount: 3, mode: 'EXCEL', files: files};
+        }
         case 'staleGeneration':
           return {configCount: 1, mode: 'EXCEL', files: [mkFile('slow-old.xlsx', 4096, 'SELECTED', null, {delayMs: 1800})]};
         case 'unmatched':
           return {configCount: 2, mode: 'ZIP', files: [
-            mkFile('upload.zip', 20480, 'UPLOADED', null, {unmatchedFiles: ['extra-a.xlsx', 'extra-b.xlsx']})
+            mkFile('upload.zip', 20480, 'UPLOADED', 'invalidRequirements', {unmatchedFiles: ['extra-a.xlsx', 'extra-b.xlsx']})
           ], unmatchedFiles: ['extra-a.xlsx', 'extra-b.xlsx']};
         case 'ready':
           return {configCount: 1, mode: 'EXCEL', files: [mkFile('ready-file.xlsx', 8192, 'UPLOADED')]};
         case 'submitting':
-          return {configCount: 2, mode: 'EXCEL', files: [
-            mkFile('ready-a.xlsx', 4096, 'SELECTED', null, {delayMs: 600}),
-            mkFile('ready-b.xlsx', 5120, 'SELECTED', null, {delayMs: 600})
-          ]};
-        case 'confirm':
-          return {configCount: 1, mode: 'EXCEL', files: [mkFile('confirm-file.xlsx', 8192, 'UPLOADED')]};
+          return {
+            configCount: 2, mode: 'EXCEL', phase: preview ? 'UPLOADING' : 'EDIT', files: [
+              mkFile('ready-a.xlsx', 4096, preview ? 'UPLOADING' : 'SELECTED', null, {delayMs: 600}),
+              mkFile('ready-b.xlsx', 5120, preview ? 'UPLOADING' : 'SELECTED', null, {delayMs: 600})
+            ]
+          };
         case 'cancelPrepare':
           return {configCount: 2, mode: 'EXCEL', files: [
             mkFile('slow-cancel-a.xlsx', 4096, 'SELECTED', null, {delayMs: 2200}),
             mkFile('slow-cancel-b.xlsx', 5120, 'SELECTED', null, {delayMs: 2200})
           ]};
-        case 'cancelConfirm':
-          return {configCount: 2, mode: 'ZIP', files: [
-            mkFile('upload.zip', 20480, 'UPLOADED', null, {unmatchedFiles: ['unmatched-extra.xlsx']})
-          ], unmatchedFiles: ['unmatched-extra.xlsx']};
-        case 'pending':
-          return {configCount: 1, mode: 'EXCEL', files: [mkFile('pending-file.xlsx', 8192, 'UPLOADED')]};
         case 'singleError':
-          return {configCount: 1, mode: 'EXCEL', files: [
-            mkFile('extra-a.xlsx', 2048, 'SELECTED'),
-            mkFile('extra-b.xlsx', 3072, 'SELECTED'),
-            mkFile('wrong-mode.zip', 4096, 'SELECTED')
+          return {configCount: 2, mode: 'EXCEL', files: [
+            mkFile('bad-a.csv', 2048, 'SELECTED'),
+            mkFile('bad-b.csv', 3072, 'SELECTED')
           ]};
         case 'errorLocation':
           return {configCount: 1, mode: 'EXCEL', files: [
             mkFile('upload-failed.xlsx', 4096, 'FAILED', 'uploadFailed')
           ]};
-        case 'tableFields':
-          return {configCount: 2, mode: 'EXCEL', files: [
-            mkFile('alpha.xlsx', 4096, 'SELECTED'),
-            mkFile('beta.xlsx', 5120, 'SELECTED')
-          ]};
-        case 'tableBulkDelete':
-          return {configCount: 3, mode: 'EXCEL', files: [
-            mkFile('bulk-a.xlsx', 4096, 'SELECTED'),
-            mkFile('bulk-b.xlsx', 5120, 'SELECTED'),
-            mkFile('bulk-c.xlsx', 6144, 'SELECTED')
-          ]};
-        case 'emptyTable':
-          return {configCount: 2, mode: 'EXCEL', files: []};
-        case 'counts':
-          return {configCount: 2, mode: 'EXCEL', files: [
-            mkFile('uploaded-a.xlsx', 4096, 'UPLOADED'),
-            mkFile('pending-b.xlsx', 5120, 'SELECTED', null, {outcome: 'failOnce', delayMs: 600})
-          ]};
         case 'submitFailure':
+          if (preview) {
+            return {configCount: 2, mode: 'EXCEL', files: [
+              mkFile('ready-a.xlsx', 4096, 'UPLOADED'),
+              mkFile('ready-b.xlsx', 5120, 'UPLOADED')
+            ], submitError: 'submitFailed'};
+          }
           return {configCount: 2, mode: 'EXCEL', files: [
             mkFile('ready-a.xlsx', 4096, 'SELECTED'),
             mkFile('ready-b.xlsx', 5120, 'SELECTED')
           ], failSubmitOnce: true};
-        case 'confirmFailure':
-          return {configCount: 1, mode: 'EXCEL', files: [mkFile('confirm-file.xlsx', 8192, 'UPLOADED')], failConfirmOnce: true};
+        case 'precheckFailure':
+          return {
+            configCount: 1, mode: 'EXCEL',
+            files: [mkFile('precheck-file.xlsx', 8192, 'UPLOADED')],
+            precheckError: preview ? 'precheckFailed' : null,
+            failPrecheckOnce: true
+          };
+        case 'over5MB':
+          return {configCount: 1, mode: 'EXCEL', files: [mkFile('over-limit.xlsx', MAX_FILE_SIZE + 1, 'SELECTED')]};
+        case 'fileNameTooLong':
+          return {configCount: 1, mode: 'EXCEL', files: [mkFile('a'.repeat(251) + '.xlsx', 4096, 'SELECTED')]};
+        case 'longFileName':
+          return {configCount: 1, mode: 'EXCEL', files: [mkFile('a'.repeat(200) + '.xlsx', 4096, 'SELECTED')]};
+        case 'duplicateFile':
+          return {configCount: 2, mode: 'EXCEL', files: [
+            mkFile('duplicate-file.xlsx', 4096, 'SELECTED'),
+            mkFile('duplicate-file.xlsx', 4096, 'SELECTED')
+          ]};
+        case 'sameConfigConflict':
+          return {configCount: 2, mode: 'EXCEL', files: [
+            mkFile('same-config-a.xlsx', 4096, 'SELECTED', null, {matchConfig: 'shared-config'}),
+            mkFile('same-config-b.xlsx', 4096, 'SELECTED', null, {matchConfig: 'shared-config'})
+          ]};
+        case 'emptyZipNoMatch':
+          return {configCount: 1, mode: 'ZIP', files: [
+            mkFile('empty-unmatched.zip', 2048, 'UPLOADED', 'invalidRequirements')
+          ], precheckError: 'emptyZipNoMatch', precheckFailureKey: 'emptyZipNoMatch'};
+        case 'emptyXlsxParseFailure':
+          return {configCount: 1, mode: 'EXCEL', files: [
+            mkFile('empty-workbook.xlsx', 1024, 'UPLOADED', 'contentUnreadable')
+          ], precheckError: 'contentUnreadable', precheckFailureKey: 'contentUnreadable'};
+        case 'templateDownloading':
+          return {configCount: 1, mode: 'EXCEL', files: [mkFile('ready-file.xlsx', 8192, 'SELECTED')], downloading: true};
+        case 'missingUploadFiles':
+          return {configCount: 1, mode: 'EXCEL', files: [], forcedGlobalError: 'chooseFile'};
+        case 'allUploaded':
+          return {configCount: 2, mode: 'EXCEL', files: [
+            mkFile('uploaded-a.xlsx', 4096, 'UPLOADED'),
+            mkFile('uploaded-b.xlsx', 5120, 'UPLOADED')
+          ]};
+        case 'newestFirst':
+          return {configCount: 2, mode: 'EXCEL', files: [
+            mkFile('older-selection.xlsx', 4096, 'SELECTED'),
+            mkFile('newer-selection.xlsx', 5120, 'SELECTED')
+          ]};
+        case 'selectionTruncated':
+          return {configCount: 2, mode: 'EXCEL', files: [
+            mkFile('kept-first.xlsx', 4096, 'SELECTED'),
+            mkFile('kept-second.xlsx', 5120, 'SELECTED')
+          ], countTruncated: true};
+        case 'modeOverLimit':
+          return {configCount: 2, mode: 'ZIP', files: [
+            mkFile('local-a.xlsx', 4096, 'SELECTED'),
+            mkFile('local-b.xlsx', 5120, 'SELECTED')
+          ]};
         default:
           return {configCount: 1, mode: 'EXCEL', files: []};
       }
     }
 
-    function loadScenario(id) {
-      const built = buildScenario(id);
-      state = {
+    function makeState(id, lang, preview) {
+      const built = buildScenario(id, preview);
+      return {
         scenario: id,
-        lang: state ? state.lang : 'zh-CN',
-        phase: 'EDIT',
+        lang: lang || 'zh-CN',
+        phase: built.phase || 'EDIT',
         mode: built.mode,
         configCount: built.configCount,
-        files: built.files,
+        files: built.files || [],
         unmatchedFiles: built.unmatchedFiles ? built.unmatchedFiles.slice() : [],
-        selectedForDeletion: new Set(),
         generation: 0,
-        jobId: null,
-        submitError: null,
-        confirmError: null,
-        reconcileError: null,
-        downloading: false,
-        downloadFailed: false,
-        taskSwitched: false,
+        downloadingFileId: null,
+        submitError: built.submitError || null,
+        precheckError: built.precheckError || null,
+        downloading: Boolean(built.downloading),
         failSubmitOnce: Boolean(built.failSubmitOnce),
-        submitFailedOnce: false,
-        failConfirmOnce: Boolean(built.failConfirmOnce),
-        confirmFailedOnce: false
+        submitFailedOnce: Boolean(built.submitFailedOnce),
+        failPrecheckOnce: Boolean(built.failPrecheckOnce),
+        precheckFailedOnce: Boolean(built.precheckFailedOnce),
+        precheckFailureKey: built.precheckFailureKey || null,
+        forcedGlobalError: built.forcedGlobalError || null,
+        countTruncated: Boolean(built.countTruncated),
+        toast: null
       };
+    }
+
+    function loadScenario(id) {
+      if (toastTimer !== null) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+      }
+      state = makeState(id, state ? state.lang : 'zh-CN', false);
       bumpGeneration();
-      mockLog = {fileRequests: 0, taskUploadRequests: 0, reconcileRequests: 0, confirmRequests: 0, jobId: null};
+      mockLog = {fileRequests: 0, taskUploadRequests: 0, reconcileRequests: 0, precheckRequests: 0};
       renderController();
       renderCard();
       renderDemoLog();
@@ -466,94 +683,223 @@
       return index < 0 ? '' : String(name).slice(index).toLowerCase();
     }
 
-    function isFileModeMatch(file) {
+    function isSupportedFileType(file) {
       const ext = extensionOf(file.name);
-      return state.mode === 'ZIP' ? ext === '.zip' : ext === '.xlsx';
+      return ext === '.xlsx' || ext === '.zip';
     }
 
-    function computeValidation() {
-      const maxFiles = state.mode === 'ZIP' ? 1 : state.configCount;
-      const overLimit = state.files.length > maxFiles;
-      const overLimitKind = overLimit ? (state.mode === 'ZIP' ? 'ZIP_COUNT' : 'EXCEL_COUNT') : null;
-      const mismatched = state.files.filter((file) => !isFileModeMatch(file));
-      const hasUnknown = state.files.some((file) => file.status === 'UNKNOWN');
-      const hasEmptyFile = state.files.some((file) => file.errorKey === 'emptyFile');
-      const anyUploading = state.files.some((file) => file.status === 'UPLOADING');
-      const anyReconciling = state.files.some((file) => file.reconciling);
-      const hasInFlight = anyUploading || anyReconciling || state.downloading
-        || state.phase === 'UPLOADING' || state.phase === 'CONFIRM_SUBMITTING';
-      const allUploaded = state.files.length > 0 && state.files.every((file) => file.status === 'UPLOADED');
-      const canChooseMore = !hasInFlight && !overLimit && mismatched.length === 0 && state.files.length < maxFiles;
-      const canSubmit = state.phase === 'EDIT' && state.files.length > 0 && !overLimit
-        && mismatched.length === 0 && !hasUnknown && !hasEmptyFile && !hasInFlight;
+    function isFileModeMatchFor(s, file) {
+      const ext = extensionOf(file.name);
+      return s.mode === 'ZIP' ? ext === '.zip' : ext === '.xlsx';
+    }
+
+    function isFileModeMatch(file) {
+      return isFileModeMatchFor(state, file);
+    }
+
+    function duplicateFileIds(files) {
+      const seen = new Set();
+      const duplicates = new Set();
+      for (const file of files) {
+        const key = file.name + '\u0000' + file.size;
+        if (seen.has(key)) {
+          duplicates.add(file.localId);
+        } else {
+          seen.add(key);
+        }
+      }
+      return duplicates;
+    }
+
+    function conflictFileIds(files) {
+      const groups = new Map();
+      for (const file of files) {
+        const match = file.demo && file.demo.matchConfig;
+        if (!match) {
+          continue;
+        }
+        if (!groups.has(match)) {
+          groups.set(match, []);
+        }
+        groups.get(match).push(file);
+      }
+      const conflicts = new Set();
+      for (const group of groups.values()) {
+        if (group.length > 1) {
+          group.forEach((file) => conflicts.add(file.localId));
+        }
+      }
+      return conflicts;
+    }
+
+    function computeValidationFor(s) {
+      const maxFiles = s.mode === 'ZIP' ? 1 : s.configCount;
+      const overLimit = s.files.length > maxFiles;
+      const overLimitKind = overLimit ? (s.mode === 'ZIP' ? 'ZIP_COUNT' : 'EXCEL_COUNT') : null;
+      const unsupported = s.files.filter((file) => !isSupportedFileType(file));
+      const mismatched = s.files.filter((file) => isSupportedFileType(file) && !isFileModeMatchFor(s, file));
+      const emptyFiles = s.files.filter((file) => Number(file.size) === 0);
+      const duplicateIds = duplicateFileIds(s.files);
+      const conflictIds = conflictFileIds(s.files);
+      const localInvalid = s.files.filter((file) => (
+        !isSupportedFileType(file)
+        || Number(file.size) > MAX_FILE_SIZE
+        || Number(file.size) === 0
+        || String(file.name).length > MAX_FILE_NAME_LENGTH
+        || duplicateIds.has(file.localId)
+        || conflictIds.has(file.localId)
+      ));
+      const hasUnknown = s.files.some((file) => file.status === 'UNKNOWN');
+      const hasFailed = s.files.some((file) => file.status === 'FAILED');
+      const hasEmptyFile = emptyFiles.length > 0 || s.files.some((file) => file.errorKey === 'emptyFile');
+      const anyUploading = s.files.some((file) => file.status === 'UPLOADING');
+      const hasInFlight = anyUploading || s.downloading || Boolean(s.downloadingFileId)
+        || s.phase === 'UPLOADING';
+      const allUploaded = s.files.length > 0 && s.files.every((file) => file.status === 'UPLOADED');
+      const canChooseMore = s.phase === 'EDIT' && !hasInFlight && !overLimit && s.files.length < maxFiles
+        && unsupported.length === 0 && mismatched.length === 0 && localInvalid.length === 0;
+      const canSubmit = s.phase === 'EDIT' && s.files.length > 0 && !overLimit && unsupported.length === 0
+        && mismatched.length === 0 && localInvalid.length === 0 && !hasEmptyFile && !hasInFlight;
       return {
         maxFiles: maxFiles,
         overLimit: overLimit,
         overLimitKind: overLimitKind,
+        unsupported: unsupported,
         mismatched: mismatched,
+        localInvalid: localInvalid,
+        emptyFiles: emptyFiles,
+        duplicateIds: duplicateIds,
+        conflictIds: conflictIds,
         hasUnknown: hasUnknown,
+        hasFailed: hasFailed,
         hasEmptyFile: hasEmptyFile,
         hasInFlight: hasInFlight,
         allUploaded: allUploaded,
         canChooseMore: canChooseMore,
         canSubmit: canSubmit,
-        uploaded: state.files.filter((file) => file.status === 'UPLOADED').length
+        uploaded: s.files.filter((file) => file.status === 'UPLOADED').length
       };
     }
 
-    function isEditLocked() {
-      if (state.phase === 'UPLOADING' || state.downloading) {
-        return true;
-      }
-      return state.files.some((file) => file.status === 'UPLOADING' || file.reconciling);
+    function computeValidation() {
+      return computeValidationFor(state);
     }
 
-    function namesOf(files) {
-      return files.map((file) => file.name).join(', ');
+    function isEditLocked() {
+      if (state.phase === 'UPLOADING' || state.downloading || state.downloadingFileId) {
+        return true;
+      }
+      return state.files.some((file) => file.status === 'UPLOADING');
+    }
+
+    function formatFileSize(size) {
+      const bytes = Number(size) || 0;
+      if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(bytes % 1048576 === 0 ? 0 : 1)} MB`;
+      if (bytes >= 1024) return `${(bytes / 1024).toFixed(bytes % 1024 === 0 ? 0 : 1)} KB`;
+      return `${bytes} B`;
+    }
+
+    function displayFileStatus(file) {
+      if (!file) {
+        return 'PENDING';
+      }
+      if (file.status === 'UPLOADING') {
+        return 'UPLOADING';
+      }
+      if (file.status === 'UPLOADED') {
+        return 'UPLOADED';
+      }
+      return 'PENDING';
+    }
+
+    function getFileStatusText(status, lang) {
+      const tr = lang ? (key) => tFor(lang, key) : (key) => t(key);
+      if (status === 'UPLOADING') {
+        return tr('ai.importPrepare.statusUploading');
+      }
+      if (status === 'UPLOADED') {
+        return tr('ai.importPrepare.statusUploaded');
+      }
+      return tr('ai.importPrepare.statusPending');
+    }
+
+    function getFileStatusTone(status) {
+      return FILE_STATUS_TONES[status] || FILE_STATUS_TONES.PENDING;
+    }
+
+    function getFileErrorTextFor(s, file, lang) {
+      if (!file) {
+        return null;
+      }
+      const tr = (key) => tFor(lang || s.lang || 'zh-CN', key);
+      if (!isSupportedFileType(file)) {
+        return tr('ai.importPrepare.fileErrorUnsupportedType');
+      }
+      if (Number(file.size) > MAX_FILE_SIZE) {
+        return tr('ai.importPrepare.fileErrorSizeExceeded');
+      }
+      if (Number(file.size) === 0) {
+        return tr('ai.importPrepare.fileErrorEmptyFile');
+      }
+      if (!isFileModeMatchFor(s, file)) {
+        return tr('ai.importPrepare.fileErrorModeMismatch');
+      }
+      if (String(file.name).length > MAX_FILE_NAME_LENGTH
+          || duplicateFileIds(s.files).has(file.localId)
+          || conflictFileIds(s.files).has(file.localId)
+          || file.errorKey === 'invalidRequirements') {
+        return tr('ai.importPrepare.fileErrorRequirements');
+      }
+      if (file.status === 'UNKNOWN' || file.status === 'FAILED'
+          || file.errorKey === 'uploadUnknown' || file.errorKey === 'uploadFailed') {
+        return tr('ai.importPrepare.fileErrorUploadFailed');
+      }
+      if (file.errorKey === 'contentUnreadable') {
+        return tr('ai.importPrepare.fileErrorContentUnreadable');
+      }
+      return null;
+    }
+
+    function getFileErrorText(file) {
+      return getFileErrorTextFor(state, file, state ? state.lang : 'zh-CN');
+    }
+
+    function activeErrorFor(s) {
+      if (!s || s.phase === 'CANCELLED') {
+        return null;
+      }
+      if (s.forcedGlobalError) {
+        return {key: ERROR_KEYS[s.forcedGlobalError] || s.forcedGlobalError};
+      }
+      const v = computeValidationFor(s);
+      if (s.phase === 'EDIT' || s.phase === 'UPLOADING') {
+        if (v.overLimit) {
+          return {key: ERROR_KEYS.tooManyFiles};
+        }
+        if (v.mismatched.length > 0) {
+          return {key: ERROR_KEYS.modeMismatch};
+        }
+        if (v.localInvalid.length > 0) {
+          return {key: ERROR_KEYS.localInvalid};
+        }
+      }
+      if (v.hasFailed || v.hasUnknown || s.submitError === 'submitFailed') {
+        return {key: ERROR_KEYS.uploadFailed};
+      }
+      if (s.unmatchedFiles.length > 0) {
+        return {key: ERROR_KEYS.localInvalid};
+      }
+      if (s.precheckError === 'precheckFailed') {
+        return {key: ERROR_KEYS.precheckFailed};
+      }
+      if (s.precheckError === 'emptyZipNoMatch' || s.precheckError === 'contentUnreadable') {
+        return {key: ERROR_KEYS.localInvalid};
+      }
+      return null;
     }
 
     function activeError() {
-      if (!state || state.phase !== 'EDIT') {
-        return null;
-      }
-      const v = computeValidation();
-      if (v.overLimitKind === 'ZIP_COUNT') {
-        return {key: 'ai.importPrepare.overLimitZip', params: {}, action: null};
-      }
-      if (v.overLimitKind === 'EXCEL_COUNT') {
-        return {key: 'ai.importPrepare.overLimitExcel', params: {}, action: null};
-      }
-      if (v.mismatched.length > 0) {
-        return {key: 'ai.importPrepare.modeMismatchFiles', params: {names: namesOf(v.mismatched)}, action: null};
-      }
-      const emptyFiles = state.files.filter((file) => file.errorKey === 'emptyFile');
-      if (emptyFiles.length > 0) {
-        return {key: 'ai.importPrepare.emptyFile', params: {name: emptyFiles[0].name}, action: null};
-      }
-      const failedFiles = state.files.filter((file) => file.status === 'FAILED');
-      if (failedFiles.length > 0) {
-        return {key: 'ai.importPrepare.uploadFailed', params: {names: namesOf(failedFiles)}, action: 'retry'};
-      }
-      const unknownFiles = state.files.filter((file) => file.status === 'UNKNOWN');
-      if (unknownFiles.length > 0) {
-        return {key: 'ai.importPrepare.uploadUnknown', params: {names: namesOf(unknownFiles)}, action: 'reconcile'};
-      }
-      if (state.reconcileError === 'reconcileUnknown') {
-        return {key: 'ai.importPrepare.reconcileUnknown', params: {}, action: 'reconcile'};
-      }
-      if (state.submitError === 'submitFailed') {
-        return {key: 'ai.importPrepare.submitFailed', params: {}, action: 'retry'};
-      }
-      if (state.downloadFailed) {
-        return {key: 'ai.importPrepare.downloadFailed', params: {}, action: 'downloadTemplate'};
-      }
-      if (state.unmatchedFiles.length > 0) {
-        return {key: 'ai.importPrepare.unmatchedFiles', params: {names: state.unmatchedFiles.join(', ')}, action: null};
-      }
-      if (state.taskSwitched) {
-        return {key: 'ai.importPrepare.taskSwitched', params: {}, action: null};
-      }
-      return null;
+      return activeErrorFor(state);
     }
 
     function mockBackendUpload(file) {
@@ -592,7 +938,44 @@
       file.errorKey = undefined;
       if (Array.isArray(result.unmatchedFiles)) {
         state.unmatchedFiles = result.unmatchedFiles.slice();
+        file.errorKey = 'invalidRequirements';
       }
+    }
+
+    function renderToast() {
+      if (!demoToast) {
+        return;
+      }
+      if (!state || !state.toast) {
+        demoToast.innerHTML = '';
+        return;
+      }
+      const text = tFor(state.lang || 'zh-CN', state.toast.key);
+      demoToast.innerHTML = `<div class="${TOAST_CLASS}" data-toast="tooManyFiles">
+        <svg class="h-[14px] w-[14px] flex-none text-[#e6a23c]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <circle cx="12" cy="12" r="9" /><path d="M12 7v6" /><path d="M12 16.5h.01" />
+        </svg>
+        <span class="min-w-0">${escapeHtml(text)}</span>
+      </div>`;
+    }
+
+    function showTooManyFilesToast() {
+      if (!state) {
+        return;
+      }
+      const id = ++toastSeq;
+      state.toast = {key: 'ai.importPrepare.errorTooManyFiles', id};
+      renderToast();
+      if (toastTimer !== null) {
+        clearTimeout(toastTimer);
+      }
+      toastTimer = setTimeout(() => {
+        toastTimer = null;
+        if (state && state.toast && state.toast.id === id) {
+          state.toast = null;
+          renderToast();
+        }
+      }, TOAST_DURATION_MS);
     }
 
     function renderActiveError() {
@@ -600,97 +983,51 @@
       if (!error) {
         return `<div id="import-upload-errors" tabindex="-1" aria-live="polite"></div>`;
       }
-      const locked = isEditLocked();
-      let actionHtml = '';
-      if (error.action === 'retry') {
-        actionHtml = `<button type="button" data-action="error-retry" class="${GF_CANCEL} ${MOBILE}" ${locked ? 'disabled' : ''}>${escapeHtml(t('ai.importPrepare.retry'))}</button>`;
-      } else if (error.action === 'reconcile') {
-        actionHtml = `<button type="button" data-action="error-reconcile" class="${GF_CANCEL} ${MOBILE}" ${locked ? 'disabled' : ''}>${escapeHtml(t('ai.importPrepare.reconcile'))}</button>`;
-      } else if (error.action === 'downloadTemplate') {
-        actionHtml = `<button type="button" data-action="download-template" class="${GF_CANCEL} ${MOBILE}" ${locked ? 'disabled' : ''}>${escapeHtml(t('ai.importPrepare.template'))}</button>`;
-      }
-      return `<div id="import-upload-errors" tabindex="-1" aria-live="polite" class="flex min-w-0 flex-wrap items-center gap-2">
-        <p role="alert" class="m-0 min-w-0 text-[12.2px] text-[#c0392b]">${escapeHtml(t(error.key, error.params))}</p>
-        ${actionHtml}
+      return `<div id="import-upload-errors" tabindex="-1" aria-live="polite" class="mt-[5px] ${FMSG}">
+        <p role="alert" class="m-0 min-w-0 break-words [overflow-wrap:anywhere]">${escapeHtml(t(error.key))}</p>
       </div>`;
     }
 
-    function modeLabelClass(selected, disabled) {
-      const base = 'inline-flex min-h-[44px] cursor-pointer items-center gap-[6px] rounded-[8px] border border-solid px-[11px] py-[5px] text-[12.6px] md:min-h-0';
-      const tone = selected
-        ? 'border-[#2563eb] bg-[#eff6ff] text-[#1d4ed8]'
-        : 'border-[#e3e6ea] bg-white text-[#57606a]';
-      return `${base} ${tone}${disabled ? ' cursor-default opacity-50' : ''}`;
-    }
-
-    function renderTable() {
-      const v = computeValidation();
+    function renderFileCards() {
+      const readonly = state.phase === 'SUBMITTED';
       const locked = isEditLocked();
-      const selected = state.files.length;
-      const uploaded = v.uploaded;
-      const max = v.maxFiles;
-      const allSelected = selected > 0 && state.selectedForDeletion.size === selected;
-      const someSelected = state.selectedForDeletion.size > 0;
-      const selectAllDisabled = selected === 0 || locked;
-      const deleteSelectedDisabled = state.selectedForDeletion.size === 0 || locked;
-      const countText = t('ai.importPrepare.selectedCount', {selected: selected, max: max, uploaded: uploaded, max2: max});
-      const rows = state.files.length === 0
-        ? `<tr><td colspan="4" class="px-[8px] py-[10px] text-center text-[12.2px] text-[#8b949e]">${escapeHtml(t('ai.importPrepare.emptyTable'))}</td></tr>`
-        : state.files.map((file, index) => {
-          const checked = state.selectedForDeletion.has(file.localId);
-          const uploading = file.status === 'UPLOADING';
-          return `<tr data-file-id="${escapeHtml(file.localId)}" data-file-status="${escapeHtml(file.status)}">
-            <td class="align-top py-[4px]">
-              <input type="checkbox" data-action="toggle-delete" data-file-id="${escapeHtml(file.localId)}"
-                     class="m-0 accent-[#2563eb]"
-                     aria-label="${escapeHtml(t('ai.importPrepare.selectForDeletion', {name: file.name}))}"
-                     ${checked ? 'checked' : ''} ${locked ? 'disabled' : ''}>
-            </td>
-            <td class="align-top py-[4px]">${index + 1}</td>
-            <td class="min-w-0 break-words [overflow-wrap:anywhere] py-[4px] align-top">
-              <span class="block min-w-0 break-words [overflow-wrap:anywhere]">${escapeHtml(file.name)}</span>
-              ${uploading ? `<span class="block text-[11.8px] text-[#8b949e]">${escapeHtml(t('ai.importPrepare.statusUploading'))}</span>` : ''}
-            </td>
-            <td class="align-top py-[4px] text-right">
-              <button type="button" data-action="remove" data-file-id="${escapeHtml(file.localId)}"
-                      class="${GF_CANCEL} ${MOBILE}" ${locked ? 'disabled' : ''}>${escapeHtml(t('ai.importPrepare.remove'))}</button>
-            </td>
-          </tr>`;
-        }).join('');
-      return `<div class="flex min-w-0 flex-col gap-[6px]">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-2">
-            <label class="inline-flex min-h-[44px] items-center gap-[5px] text-[12.2px] text-[#57606a] md:min-h-0">
-              <input id="select-all-delete" type="checkbox" data-action="toggle-all-delete"
-                     class="m-0 accent-[#2563eb]"
-                     aria-label="${escapeHtml(t('ai.importPrepare.selectAllForDeletion'))}"
-                     ${allSelected ? 'checked' : ''} ${selectAllDisabled ? 'disabled' : ''}>
-              <span>${escapeHtml(t('ai.importPrepare.selectAll'))}</span>
-            </label>
-            <button type="button" data-action="delete-selected" class="${GF_CANCEL} ${MOBILE}"
-                    ${deleteSelectedDisabled ? 'disabled' : ''}>${escapeHtml(t('ai.importPrepare.deleteSelected'))}</button>
+      const displayFiles = state.files.slice().reverse();
+      const cards = displayFiles.length === 0
+        ? `<div class="rounded-[8px] border border-solid border-[#eef0f3] bg-[#fbfcfd] px-[9px] py-[10px] text-center text-[12.2px] text-[#8b949e]">${escapeHtml(t('ai.importPrepare.emptyFiles'))}</div>`
+        : displayFiles.map((file) => {
+          const removeLabel = escapeHtml(t('ai.importPrepare.remove'));
+          const fileName = escapeHtml(file.name);
+          const fileErrorText = getFileErrorText(file);
+          const fileError = fileErrorText ? escapeHtml(fileErrorText) : '';
+          const status = displayFileStatus(file);
+          const statusClass = `${FILE_STATUS_BASE} ${getFileStatusTone(status)}`;
+          const downloadDisabled = locked || state.downloadingFileId === file.localId;
+          const fileNameHtml = file.status === 'UPLOADED'
+            ? `<button type="button" data-action="download-file" data-file-id="${escapeHtml(file.localId)}" class="${FILE_NAME_LINK}" title="${fileName}" ${downloadDisabled ? 'disabled' : ''}>${fileName}</button>`
+            : `<span class="${FILE_NAME_TEXT}" title="${fileName}">${fileName}</span>`;
+          const fileErrorHtml = fileErrorText
+            ? `<p class="${FILE_CARD_ERROR}" data-file-error-text>${fileError}</p>`
+            : '';
+          return `<article class="${FILE_CARD_CLASS}" data-file-id="${escapeHtml(file.localId)}" data-file-status="${escapeHtml(status)}">
+        <div class="${FILE_CARD_MAIN}">
+          <div class="${FILE_LEFT_ZONE}">
+            ${fileNameHtml}
+            <span class="${FILE_SIZE}">${escapeHtml(formatFileSize(file.size))}</span>
           </div>
-          <span class="text-[11.8px] text-[#57606a]">${escapeHtml(countText)}</span>
+          <span class="${statusClass}">${escapeHtml(getFileStatusText(status))}</span>
+          <button type="button" data-action="remove" data-file-id="${escapeHtml(file.localId)}" class="flex-none ${ICON_BUTTON}" title="${removeLabel}" aria-label="${removeLabel}" ${(readonly || locked) ? 'disabled' : ''}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /><path d="M10 11v5M14 11v5" />
+            </svg>
+          </button>
         </div>
-        <div class="max-h-[min(280px,42vh)] overflow-y-auto">
-          <table class="w-full table-fixed border-collapse text-[12.2px]" aria-label="${escapeHtml(t('ai.importPrepare.fileListLabel'))}">
-            <caption class="sr-only">${escapeHtml(t('ai.importPrepare.fileListLabel'))}</caption>
-            <colgroup>
-              <col class="w-[36px]" />
-              <col class="w-[44px]" />
-              <col />
-              <col class="w-[72px]" />
-            </colgroup>
-            <thead>
-              <tr class="text-left text-[11.8px] text-[#8b949e]">
-                <th scope="col"><span class="sr-only">${escapeHtml(t('ai.importPrepare.columnCheckbox'))}</span></th>
-                <th scope="col">${escapeHtml(t('ai.importPrepare.columnIndex'))}</th>
-                <th scope="col">${escapeHtml(t('ai.importPrepare.columnFileName'))}</th>
-                <th scope="col" class="text-right">${escapeHtml(t('ai.importPrepare.columnActions'))}</th>
-              </tr>
-            </thead>
-            <tbody>${rows}</tbody>
-          </table>
+        ${fileErrorHtml}
+      </article>`;
+        }).join('');
+      return `<div class="min-w-0">
+        <span id="import-file-list-label" class="sr-only">${escapeHtml(t('ai.importPrepare.fileListLabel'))}</span>
+        <div class="${FILE_LIST_SCROLL}" tabindex="0" role="region" aria-labelledby="import-file-list-label">
+          <div class="${FILE_LIST_INNER}">${cards}</div>
         </div>
       </div>`;
     }
@@ -698,7 +1035,9 @@
     function renderUploadForm() {
       const v = computeValidation();
       const uploading = state.phase === 'UPLOADING';
+      const readonly = state.phase === 'SUBMITTED';
       const locked = isEditLocked();
+      const editLocked = readonly || locked;
       const multiple = state.mode === 'EXCEL' && state.configCount > 1;
       const accept = state.mode === 'ZIP' ? '.zip' : '.xlsx';
       const templateDisabled = locked;
@@ -709,77 +1048,55 @@
         ? `<span class="${SPINNER}" aria-hidden="true"></span>${escapeHtml(t('ai.importPrepare.submitting'))}`
         : escapeHtml(t('ai.importPrepare.submit'));
       const submitDisabled = uploading || !v.canSubmit;
-      return `<form id="import-upload-form" class="flex min-w-0 flex-col gap-[8px]" aria-busy="${(uploading || v.hasInFlight) ? 'true' : 'false'}">
-        <div class="flex flex-wrap items-start gap-2">
-          <button type="button" data-action="download-template" class="${GF_CANCEL} ${MOBILE}"
-                  ${templateDisabled ? 'disabled' : ''}
-                  ${state.downloading ? 'aria-busy="true"' : ''}>${templateInner}</button>
-          <fieldset class="m-0 flex min-w-0 flex-col gap-[4px] border-0 p-0">
-            <legend class="p-0 text-[12.2px] text-[#57606a]">${escapeHtml(t('ai.importPrepare.modeLabel'))}</legend>
-            <div class="flex flex-wrap items-center gap-2">
-              <label class="${modeLabelClass(state.mode === 'EXCEL', locked)}">
-                <input type="radio" name="mode" value="EXCEL" class="m-0 accent-[#2563eb]" ${state.mode === 'EXCEL' ? 'checked' : ''} ${locked ? 'disabled' : ''}>
-                <span>${escapeHtml(t('ai.importPrepare.modeExcel'))}</span>
-              </label>
-              <label class="${modeLabelClass(state.mode === 'ZIP', locked)}">
-                <input type="radio" name="mode" value="ZIP" class="m-0 accent-[#2563eb]" ${state.mode === 'ZIP' ? 'checked' : ''} ${locked ? 'disabled' : ''}>
-                <span>${escapeHtml(t('ai.importPrepare.modeZip'))}</span>
-              </label>
-            </div>
-          </fieldset>
-        </div>
-        <div class="flex min-w-0 flex-col gap-[4px]">
-          <label for="import-upload-file" class="text-[12.2px] text-[#57606a]">${escapeHtml(t('ai.importPrepare.chooseFile'))}</label>
-          <input id="import-upload-file" name="files" type="file" accept="${accept}" ${multiple ? 'multiple' : ''}
-                 class="block w-full min-w-0 rounded-[8px] text-[12.2px] text-[#57606a] file:mr-3 file:rounded-[8px] file:border-0 file:bg-[#eff6ff] file:px-[13px] file:py-[5px] file:text-[12.6px] file:font-semibold file:text-[#1d4ed8] hover:file:brightness-[1.05] disabled:opacity-50"
-                 aria-describedby="import-upload-errors"
-                 ${v.canChooseMore ? '' : 'disabled'}>
-        </div>
-        ${renderActiveError()}
-        ${renderTable()}
-        <div class="mt-[8px] flex flex-wrap items-center justify-end gap-2">
-          <button type="button" data-action="cancel-upload" class="${GF_CANCEL} ${MOBILE}">${escapeHtml(t('ai.importPrepare.cancel'))}</button>
-          <button type="submit" id="upload-submit" class="${GF_SUBMIT} ${MOBILE}"
+      const uploadDisabled = editLocked || !v.canChooseMore;
+      const countText = t('ai.importPrepare.selectedCount', {selected: state.files.length, max: v.maxFiles});
+      const actionsHtml = readonly ? '' : `<div class="mt-[8px] flex flex-wrap items-center justify-end gap-2">
+          <button type="button" data-action="cancel-upload" class="${GF_CANCEL}">${escapeHtml(t('ai.importPrepare.cancel'))}</button>
+          <button type="submit" id="upload-submit" class="${GF_SUBMIT}"
                   ${submitDisabled ? 'disabled' : ''}
                   aria-busy="${uploading ? 'true' : 'false'}">${submitInner}</button>
+        </div>`;
+      return `<form id="import-upload-form" class="min-w-0" aria-busy="${(uploading || v.hasInFlight) ? 'true' : 'false'}">
+        <div class="${FORM_FIELDS_SCROLL}">
+          <div class="${FORM_FIELDS_COLUMN}">
+            <div class="min-w-0">
+              <span class="${FIELD_LABEL}">${escapeHtml(t('ai.importPrepare.templateLabel'))}</span>
+              <button type="button" data-action="download-template" class="${TEMPLATE_LINK}"
+                      ${templateDisabled ? 'disabled' : ''}
+                      ${state.downloading ? 'aria-busy="true"' : ''}>${templateInner}</button>
+            </div>
+            <fieldset class="m-0 min-w-0 border-0 p-0">
+              <legend class="${FIELD_LABEL}">${escapeHtml(t('ai.importPrepare.modeLabel'))}</legend>
+              <span class="${RADIO_GROUP}">
+                <label class="${RADIO_LABEL}">
+                  <input type="radio" name="mode" value="EXCEL" class="${RADIO_INPUT}" ${state.mode === 'EXCEL' ? 'checked' : ''} ${editLocked ? 'disabled' : ''}>
+                  <span>${escapeHtml(t('ai.importPrepare.modeExcel'))}</span>
+                </label>
+                <label class="${RADIO_LABEL}">
+                  <input type="radio" name="mode" value="ZIP" class="${RADIO_INPUT}" ${state.mode === 'ZIP' ? 'checked' : ''} ${editLocked ? 'disabled' : ''}>
+                  <span>${escapeHtml(t('ai.importPrepare.modeZip'))}</span>
+                </label>
+              </span>
+            </fieldset>
+            <div class="min-w-0">
+              <label id="import-file-field-label" for="import-upload-file" class="sr-only">${escapeHtml(t('ai.importPrepare.chooseFile'))}</label>
+              <div class="${TOOLBAR_ROW}">
+                <button type="button" data-action="choose-file" class="${GF_COMPACT}" aria-controls="import-upload-file"
+                        ${uploadDisabled ? 'disabled' : ''}>${escapeHtml(t('ai.importPrepare.uploadButton'))}</button>
+                <span class="${FILE_LIST_COUNT}">${escapeHtml(countText)}</span>
+              </div>
+              <input id="import-upload-file" name="files" type="file" accept="${accept}" ${multiple ? 'multiple' : ''}
+                     class="sr-only" tabindex="-1"
+                     aria-labelledby="import-file-field-label"
+                     aria-describedby="import-upload-errors"
+                     ${uploadDisabled ? 'disabled' : ''}>
+              ${renderActiveError()}
+            </div>
+            ${renderFileCards()}
+          </div>
         </div>
+        ${actionsHtml}
       </form>`;
-    }
-
-    function renderConfirm() {
-      const submitting = state.phase === 'CONFIRM_SUBMITTING';
-      const error = state.confirmError === 'failed'
-        ? `<p id="confirm-error" role="alert" tabindex="-1" class="m-0 text-[12.2px] text-[#c0392b]">${escapeHtml(t('ai.importPrecheckConfirm.failed'))}</p>`
-        : '';
-      const submitInner = submitting
-        ? `<span class="${SPINNER}" aria-hidden="true"></span>${escapeHtml(t('ai.importPrecheckConfirm.submitting'))}`
-        : escapeHtml(t('ai.importPrecheckConfirm.submit'));
-      return `<form id="confirm-form" class="flex min-w-0 flex-col gap-[8px]" aria-busy="${submitting ? 'true' : 'false'}">
-        <p class="m-0 text-[12.6px] text-[#57606a]">${escapeHtml(t('ai.importPrecheckConfirm.body'))}</p>
-        ${error}
-        <div class="mt-[8px] flex flex-wrap items-center justify-end gap-2">
-          <button type="button" data-action="confirm-cancel" class="${GF_CANCEL} ${MOBILE}" ${submitting ? 'disabled' : ''}>${escapeHtml(t('ai.importPrecheckConfirm.cancel'))}</button>
-          <button type="submit" id="confirm-start" class="${GF_SUBMIT} ${MOBILE}" ${submitting ? 'disabled' : ''}
-                  aria-busy="${submitting ? 'true' : 'false'}">${submitInner}</button>
-        </div>
-      </form>`;
-    }
-
-    function renderPending() {
-      return `<div class="flex min-w-0 flex-col gap-[8px]">
-        <p class="m-0 text-[12.6px] text-[#57606a]">${escapeHtml(t('ai.importPrecheckPending.body', {jobId: state.jobId || ''}))}</p>
-        <div><span class="inline-flex items-center rounded-[8px] border border-solid border-[#bfdbfe] bg-[#eff6ff] px-[8px] py-[2px] text-[12.2px] font-semibold text-[#1d4ed8]">${escapeHtml(t('ai.importPrecheckPending.status'))}</span></div>
-      </div>`;
-    }
-
-    function syncSelectAllIndeterminate() {
-      const box = document.getElementById('select-all-delete');
-      if (!box) {
-        return;
-      }
-      const count = state.files.length;
-      const chosen = state.selectedForDeletion.size;
-      box.indeterminate = count > 0 && chosen > 0 && chosen < count;
     }
 
     function renderCard() {
@@ -794,25 +1111,104 @@
         return;
       }
       businessCard.classList.remove('hidden');
-      let titleKey;
-      let body;
-      if (state.phase === 'EDIT' || state.phase === 'UPLOADING') {
-        titleKey = 'ai.importPrepare.title';
-        body = renderUploadForm();
-      } else if (state.phase === 'CONFIRM' || state.phase === 'CONFIRM_SUBMITTING') {
-        titleKey = 'ai.importPrecheckConfirm.title';
-        body = renderConfirm();
-      } else {
-        titleKey = 'ai.importPrecheckPending.title';
-        body = renderPending();
-      }
+      const titleKey = 'ai.importPrepare.title';
+      const body = renderUploadForm();
       businessCard.dataset.phase = state.phase;
       businessCard.dataset.demoScenario = state.scenario;
-      businessCard.innerHTML = `<div class="flex min-w-0 items-center gap-2 border-b border-solid border-[#eef0f3] px-[14px] py-[10px]">
-          <h2 class="m-0 min-w-0 text-[14px] font-semibold text-[#1f2328]">${escapeHtml(t(titleKey))}</h2>
+      businessCard.innerHTML = `<div class="@container flex w-full items-center gap-[6px] whitespace-nowrap border-0 bg-transparent px-[10px] py-[8px] text-left font-[inherit]">
+    <span class="flex h-[24px] w-[24px] flex-none items-center justify-center text-[#57606a]" aria-hidden="true">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+        <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+        <path d="M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z" />
+        <path d="M8 11h8M8 15h5" />
+      </svg>
+    </span>
+    <span class="min-w-0 flex-1 truncate text-[12px] leading-[1.7] [font-weight:650] text-[#1f2328]" title="${escapeHtml(t(titleKey))}">${escapeHtml(t(titleKey))}</span>
+  </div>
+  <div class="flex flex-col px-[10px] pb-[10px]">${body}</div>`;
+    }
+
+    function renderFlatFileCards(s, lang) {
+      const displayFiles = s.files.slice().reverse();
+      if (displayFiles.length === 0) {
+        return `<div class="rounded-[8px] border border-solid border-[#eef0f3] bg-[#fbfcfd] px-[9px] py-[10px] text-center text-[12.2px] text-[#8b949e]">${escapeHtml(tFor(lang, 'ai.importPrepare.emptyFiles'))}</div>`;
+      }
+      return `<div class="${FILE_LIST_SCROLL}">
+        <div class="${FILE_LIST_INNER}">${displayFiles.map((file) => {
+          const status = displayFileStatus(file);
+          const statusClass = `${FILE_STATUS_BASE} ${getFileStatusTone(status)}`;
+          const fileError = getFileErrorTextFor(s, file, lang);
+          const removeLabel = escapeHtml(tFor(lang, 'ai.importPrepare.remove'));
+          return `<article class="${FILE_CARD_CLASS}" data-flat-file-status="${escapeHtml(status)}">
+            <div class="${FILE_CARD_MAIN}">
+              <div class="${FILE_LEFT_ZONE}">
+                <span class="${FILE_NAME_TEXT}">${escapeHtml(file.name)}</span>
+                <span class="${FILE_SIZE}">${escapeHtml(formatFileSize(file.size))}</span>
+              </div>
+              <span class="${statusClass}">${escapeHtml(getFileStatusText(status, lang))}</span>
+              <button type="button" disabled class="flex-none ${ICON_BUTTON}" title="${removeLabel}" aria-label="${removeLabel}">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                  <path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /><path d="M10 11v5M14 11v5" />
+                </svg>
+              </button>
+            </div>${fileError ? `\n            <p class="${FILE_CARD_ERROR}" data-file-error-text>${escapeHtml(fileError)}</p>` : ''}
+          </article>`;
+        }).join('')}</div>
+      </div>`;
+    }
+
+    function renderFlatSnapshot(id, labelKey, lang) {
+      const s = makeState(id, lang, true);
+      const error = activeErrorFor(s);
+      const v = computeValidationFor(s);
+      const errorHtml = error
+        ? `<div id="flat-${id}-error" tabindex="-1" aria-live="polite" class="mt-[5px] ${FMSG}">
+          <p role="alert" class="m-0 min-w-0 break-words [overflow-wrap:anywhere]">${escapeHtml(tFor(lang, error.key))}</p>
+        </div>`
+        : `<div id="flat-${id}-error" tabindex="-1" aria-live="polite"></div>`;
+      const templateInner = s.downloading
+        ? `<span class="${SPINNER_CANCEL}" aria-hidden="true"></span>${escapeHtml(tFor(lang, 'ai.importPrepare.downloading'))}`
+        : escapeHtml(tFor(lang, 'ai.importPrepare.template'));
+      const countText = tFor(lang, 'ai.importPrepare.selectedCount', {selected: s.files.length, max: v.maxFiles});
+      return `<article id="flat-${id}" class="min-w-0 self-start rounded-[8px] border border-solid border-[#e3e6ea] bg-[#fbfcfd] p-[8px]" data-flat-scenario="${id}" aria-labelledby="flat-${id}-title" aria-describedby="flat-${id}-error">
+        <h3 id="flat-${id}-title" class="m-0 mb-[6px] text-[11.8px] font-semibold text-[#57606a]">${escapeHtml(tFor(lang, labelKey))}</h3>
+        <div class="rounded-[10px] border border-solid border-[#e3e6ea] bg-white">
+          <div class="flex w-full items-center gap-[6px] whitespace-nowrap px-[10px] py-[8px]">
+            <span class="min-w-0 flex-1 truncate text-[12px] leading-[1.7] [font-weight:650] text-[#1f2328]">${escapeHtml(tFor(lang, 'ai.importPrepare.title'))}</span>
+          </div>
+          <div class="flex flex-col px-[10px] pb-[10px]">
+            <div class="${FORM_FIELDS_SCROLL}">
+              <div class="${FORM_FIELDS_COLUMN}">
+                <div class="min-w-0">
+                  <span class="${FIELD_LABEL}">${escapeHtml(tFor(lang, 'ai.importPrepare.templateLabel'))}</span>
+                  <span class="${TEMPLATE_LINK} opacity-50">${templateInner}</span>
+                </div>
+                <div class="min-w-0">
+                  <span class="${FIELD_LABEL}">${escapeHtml(tFor(lang, 'ai.importPrepare.modeLabel'))}</span>
+                  <span class="text-[12.2px] text-[#57606a]">${escapeHtml(tFor(lang, s.mode === 'ZIP' ? 'ai.importPrepare.modeZip' : 'ai.importPrepare.modeExcel'))}</span>
+                </div>
+                <div class="min-w-0">
+                  <div class="${TOOLBAR_ROW}">
+                    <button type="button" disabled data-flat-choose class="${GF_COMPACT}">${escapeHtml(tFor(lang, 'ai.importPrepare.uploadButton'))}</button>
+                    <span class="${FILE_LIST_COUNT}">${escapeHtml(countText)}</span>
+                  </div>
+                  ${errorHtml}
+                </div>
+                ${renderFlatFileCards(s, lang)}
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="min-w-0 p-[14px]">${body}</div>`;
-      syncSelectAllIndeterminate();
+      </article>`;
+    }
+
+    function renderAllScenarios() {
+      if (!demoAllScenariosTitle || !demoAllScenariosGrid) {
+        return;
+      }
+      const lang = state ? state.lang : 'zh-CN';
+      demoAllScenariosTitle.textContent = tFor(lang, 'demo.importPrepare.allScenariosTitle');
+      demoAllScenariosGrid.innerHTML = SCENARIOS.map(([id, key]) => renderFlatSnapshot(id, key, lang)).join('');
     }
 
     function renderController() {
@@ -822,9 +1218,16 @@
         `<option value="${id}"${id === state.scenario ? ' selected' : ''}>${escapeHtml(t(key))}</option>`
       )).join('');
       demoReset.textContent = t('demo.importPrepare.reset');
-      demoReset.className = `${GF_CANCEL} ${MOBILE}`;
+      demoReset.className = GF_CANCEL;
       demoLanguage.textContent = t('demo.importPrepare.language');
-      demoLanguage.className = `${GF_CANCEL} ${MOBILE}`;
+      demoLanguage.className = GF_CANCEL;
+      demoErrorCopyTitle.textContent = t('demo.importPrepare.errorsTitle');
+      demoErrorCopyList.innerHTML = ERROR_COPY_KEYS.map((key) => `<li>${escapeHtml(t(key))}</li>`).join('');
+      demoFileErrorCopyTitle.textContent = t('demo.importPrepare.fileErrorsTitle');
+      demoFileErrorCopyHint.textContent = t('demo.importPrepare.fileErrorsHint');
+      demoFileErrorCopyList.innerHTML = FILE_ERROR_COPY_KEYS.map((key) => `<li>${escapeHtml(t(key))}</li>`).join('');
+      renderAllScenarios();
+      renderToast();
       document.documentElement.lang = state.lang;
       document.title = t('ai.importPrepare.title');
     }
@@ -834,34 +1237,13 @@
         'POST /api/files': mockLog.fileRequests,
         'POST /tasks/{taskId}/files/upload': mockLog.taskUploadRequests,
         'GET /api/tasks/{taskId}/files': mockLog.reconcileRequests,
-        confirm: mockLog.confirmRequests,
-        jobId: mockLog.jobId
+        startPrecheck: mockLog.precheckRequests
       }, null, 2);
     }
 
     function focusActiveError() {
       requestAnimationFrame(() => {
-        const action = document.querySelector('#import-upload-errors button, #import-upload-errors [role="alert"]');
-        const fallback = document.getElementById('import-upload-errors');
-        const target = action || fallback;
-        if (target) {
-          target.focus();
-        }
-      });
-    }
-
-    function focusConfirmError() {
-      requestAnimationFrame(() => {
-        const target = document.getElementById('confirm-error');
-        if (target) {
-          target.focus();
-        }
-      });
-    }
-
-    function focusSelector(selector) {
-      requestAnimationFrame(() => {
-        const target = document.querySelector(selector);
+        const target = document.querySelector('#import-upload-errors [role="alert"]');
         if (target) {
           target.focus();
         }
@@ -870,27 +1252,33 @@
 
     function clearTransientErrors() {
       state.submitError = null;
-      state.reconcileError = null;
-      state.downloadFailed = false;
+      state.precheckError = null;
+      state.countTruncated = false;
     }
 
     function selectFiles(fileList) {
-      if (!state || state.phase !== 'EDIT') {
-        return;
-      }
-      const v = computeValidation();
-      if (!v.canChooseMore) {
+      if (!state || state.phase !== 'EDIT' || isEditLocked()) {
         return;
       }
       const chosen = Array.from(fileList || []);
       if (chosen.length === 0) {
         return;
       }
+      const v = computeValidation();
+      if (!v.canChooseMore) {
+        return;
+      }
       bumpGeneration();
       clearTransientErrors();
-      const added = chosen.map((file) => mkFile(file.name, file.size, 'SELECTED', null, {outcome: 'success'}));
-      state.files.push(...added);
+      const maxFiles = state.mode === 'ZIP' ? 1 : state.configCount;
+      const room = Math.max(0, maxFiles - state.files.length);
+      const accepted = chosen.slice(0, room);
+      state.files.push(...accepted.map((file) => mkFile(file.name, file.size, 'SELECTED', null, {outcome: 'success'})));
+      state.countTruncated = chosen.length > accepted.length;
       renderCard();
+      if (state.countTruncated) {
+        showTooManyFilesToast();
+      }
       if (activeError()) {
         focusActiveError();
       }
@@ -902,55 +1290,11 @@
       }
       bumpGeneration();
       state.files = state.files.filter((candidate) => candidate !== file);
-      state.selectedForDeletion.delete(file.localId);
       clearTransientErrors();
       renderCard();
       if (activeError()) {
         focusActiveError();
       }
-    }
-
-    function deleteSelectedFiles() {
-      if (!state || state.phase !== 'EDIT' || isEditLocked() || state.selectedForDeletion.size === 0) {
-        return;
-      }
-      bumpGeneration();
-      const chosen = new Set(state.selectedForDeletion);
-      state.files = state.files.filter((file) => !chosen.has(file.localId));
-      state.selectedForDeletion.clear();
-      clearTransientErrors();
-      renderCard();
-      if (activeError()) {
-        focusActiveError();
-      } else {
-        focusSelector('#select-all-delete');
-      }
-    }
-
-    function toggleSelectAll() {
-      if (!state || state.phase !== 'EDIT' || isEditLocked() || state.files.length === 0) {
-        return;
-      }
-      if (state.selectedForDeletion.size === state.files.length) {
-        state.selectedForDeletion.clear();
-      } else {
-        state.files.forEach((file) => state.selectedForDeletion.add(file.localId));
-      }
-      renderCard();
-      focusSelector('#select-all-delete');
-    }
-
-    function toggleDeleteRow(localId, checked) {
-      if (!state || state.phase !== 'EDIT' || isEditLocked()) {
-        return;
-      }
-      if (checked) {
-        state.selectedForDeletion.add(localId);
-      } else {
-        state.selectedForDeletion.delete(localId);
-      }
-      renderCard();
-      focusSelector(`input[data-action="toggle-delete"][data-file-id="${localId}"]`);
     }
 
     function changeMode(nextMode) {
@@ -966,31 +1310,64 @@
       }
     }
 
+    function downloadUploadedFile(file) {
+      if (!state || (state.phase !== 'EDIT' && state.phase !== 'SUBMITTED') || isEditLocked() || !file || file.status !== 'UPLOADED' || state.downloadingFileId) {
+        return;
+      }
+      const generation = state.generation;
+      state.downloadingFileId = file.localId;
+      clearTransientErrors();
+      renderCard();
+      wait(200).then(() => {
+        if (!state || generation !== state.generation) {
+          return;
+        }
+        state.downloadingFileId = null;
+        renderCard();
+      });
+    }
+
     async function downloadTemplate() {
-      if (!state || state.phase !== 'EDIT' || isEditLocked() || state.downloading) {
+      if (!state || (state.phase !== 'EDIT' && state.phase !== 'SUBMITTED') || isEditLocked() || state.downloading) {
         return;
       }
       const generation = state.generation;
       state.downloading = true;
-      state.downloadFailed = false;
       state.submitError = null;
-      state.reconcileError = null;
+      state.precheckError = null;
       renderCard();
       await wait(500);
       if (generation !== state.generation || !state.downloading) {
         return;
       }
       state.downloading = false;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        state.downloadFailed = true;
+      renderCard();
+    }
+
+    function startPrecheck() {
+      if (!state || (state.phase !== 'EDIT' && state.phase !== 'UPLOADING')
+          || state.files.length === 0 || !state.files.every((file) => file.status === 'UPLOADED')) {
+        return;
+      }
+      bumpGeneration();
+      clearTransientErrors();
+      mockLog.precheckRequests += 1;
+      renderDemoLog();
+      const failureKey = state.precheckFailureKey
+        || (state.failPrecheckOnce ? 'precheckFailed' : null);
+      if (failureKey && !state.precheckFailedOnce) {
+        state.precheckFailedOnce = true;
+        state.precheckError = failureKey;
+        state.phase = 'EDIT';
         renderCard();
         focusActiveError();
         return;
       }
+      state.phase = 'SUBMITTED';
       renderCard();
     }
 
-    async function uploadTargets(targets, autoConfirm) {
+    async function uploadTargets(targets, autoStart) {
       if (!state || state.phase !== 'EDIT' || isEditLocked() || targets.length === 0) {
         return;
       }
@@ -1026,10 +1403,8 @@
         return;
       }
       const allUploaded = state.files.length > 0 && state.files.every((file) => file.status === 'UPLOADED');
-      if (autoConfirm && allUploaded) {
-        state.phase = 'CONFIRM';
-        state.confirmError = null;
-        renderCard();
+      if (autoStart && allUploaded) {
+        startPrecheck();
       } else {
         state.phase = 'EDIT';
         renderCard();
@@ -1065,133 +1440,26 @@
         focusActiveError();
         return;
       }
-      const targets = state.files.filter((file) => file.status === 'SELECTED' || file.status === 'FAILED');
+      const targets = state.files.filter((file) => (
+        file.status === 'SELECTED' || file.status === 'FAILED' || file.status === 'UNKNOWN'
+      ));
       if (targets.length === 0) {
         if (v.allUploaded) {
-          bumpGeneration();
-          clearTransientErrors();
-          state.phase = 'CONFIRM';
-          state.confirmError = null;
-          renderCard();
+          startPrecheck();
         }
         return;
       }
       await uploadTargets(targets, true);
     }
 
-    async function retryActiveError() {
-      if (!state || state.phase !== 'EDIT' || isEditLocked()) {
-        return;
-      }
-      const targets = state.files.filter((file) => (
-        file.status === 'FAILED'
-        || (state.submitError === 'submitFailed' && file.status === 'SELECTED')
-      ));
-      if (targets.length === 0) {
-        return;
-      }
-      state.submitError = null;
-      await uploadTargets(targets, false);
-    }
-
-    async function reconcileUnknownFiles() {
-      if (!state || state.phase !== 'EDIT' || isEditLocked()) {
-        return;
-      }
-      const unknownFiles = state.files.filter((file) => file.status === 'UNKNOWN');
-      if (unknownFiles.length === 0) {
-        return;
-      }
-      const generation = bumpGeneration();
-      state.submitError = null;
-      state.reconcileError = null;
-      unknownFiles.forEach((file) => {
-        file.opToken = ++opSeq;
-        file.reconciling = true;
-      });
-      renderCard();
-      const tasks = unknownFiles.map(async (file) => {
-        const token = file.opToken;
-        mockLog.reconcileRequests += 1;
-        renderDemoLog();
-        await wait(550);
-        if (generation !== state.generation || file.opToken !== token
-            || !state.files.includes(file) || state.phase !== 'EDIT') {
-          return;
-        }
-        file.reconciling = false;
-        const demo = file.demo || {};
-        if (demo.reconcile === 'exists') {
-          file.status = 'UPLOADED';
-          file.errorKey = undefined;
-          renderCard();
-          return;
-        }
-        if (demo.reconcile === 'errorThenMissing') {
-          if (!demo.reconcileFailed) {
-            demo.reconcileFailed = true;
-            state.reconcileError = 'reconcileUnknown';
-            renderCard();
-            return;
-          }
-          file.status = 'FAILED';
-          file.errorKey = 'uploadFailed';
-          renderCard();
-          return;
-        }
-        file.status = 'UPLOADED';
-        file.errorKey = undefined;
-        renderCard();
-      });
-      await Promise.all(tasks);
-      if (generation !== state.generation || state.phase !== 'EDIT') {
-        return;
-      }
-      renderCard();
-      if (activeError()) {
-        focusActiveError();
-      }
-    }
-
     function cancelFlow() {
-      if (!state || !['EDIT', 'UPLOADING', 'CONFIRM'].includes(state.phase)) {
+      if (!state || !['EDIT', 'UPLOADING'].includes(state.phase)) {
         return;
       }
       bumpGeneration();
       state.phase = 'CANCELLED';
-      state.selectedForDeletion.clear();
       state.submitError = null;
-      state.confirmError = null;
-      state.reconcileError = null;
-      renderCard();
-    }
-
-    async function handleConfirmStart() {
-      if (!state || state.phase !== 'CONFIRM') {
-        return;
-      }
-      const generation = bumpGeneration();
-      state.phase = 'CONFIRM_SUBMITTING';
-      state.confirmError = null;
-      mockLog.confirmRequests += 1;
-      renderDemoLog();
-      renderCard();
-      await wait(600);
-      if (generation !== state.generation || state.phase !== 'CONFIRM_SUBMITTING') {
-        return;
-      }
-      if (state.failConfirmOnce && !state.confirmFailedOnce) {
-        state.confirmFailedOnce = true;
-        state.phase = 'CONFIRM';
-        state.confirmError = 'failed';
-        renderCard();
-        focusConfirmError();
-        return;
-      }
-      state.phase = 'PENDING';
-      state.jobId = 'DEMO-' + String(++jobSeq).padStart(4, '0');
-      mockLog.jobId = state.jobId;
-      renderDemoLog();
+      state.precheckError = null;
       renderCard();
     }
 
@@ -1201,28 +1469,30 @@
         return;
       }
       const action = target.getAttribute('data-action');
+      if (action === 'choose-file') {
+        if (!state || state.phase !== 'EDIT' || isEditLocked()) {
+          return;
+        }
+        const input = document.getElementById('import-upload-file');
+        if (input && !input.disabled && typeof input.click === 'function') {
+          input.click();
+        }
+        return;
+      }
       if (action === 'download-template') {
         downloadTemplate();
         return;
       }
-      if (action === 'cancel-upload' || action === 'confirm-cancel') {
+      if (action === 'cancel-upload') {
         cancelFlow();
-        return;
-      }
-      if (action === 'delete-selected') {
-        deleteSelectedFiles();
-        return;
-      }
-      if (action === 'error-retry') {
-        retryActiveError();
-        return;
-      }
-      if (action === 'error-reconcile') {
-        reconcileUnknownFiles();
         return;
       }
       const file = state ? state.files.find((candidate) => candidate.localId === target.getAttribute('data-file-id')) : null;
       if (!file) {
+        return;
+      }
+      if (action === 'download-file') {
+        downloadUploadedFile(file);
         return;
       }
       if (action === 'remove') {
@@ -1241,14 +1511,6 @@
       }
       if (target.name === 'mode') {
         changeMode(target.value);
-        return;
-      }
-      if (target.getAttribute('data-action') === 'toggle-all-delete') {
-        toggleSelectAll();
-        return;
-      }
-      if (target.getAttribute('data-action') === 'toggle-delete') {
-        toggleDeleteRow(target.getAttribute('data-file-id'), target.checked);
       }
     });
 
@@ -1260,9 +1522,6 @@
       if (target.id === 'import-upload-form') {
         event.preventDefault();
         handleMainSubmit();
-      } else if (target.id === 'confirm-form') {
-        event.preventDefault();
-        handleConfirmStart();
       }
     });
 

@@ -1135,6 +1135,56 @@
           "reason": "最终暂存 6 文件（3 生产 + 3 测试按 v4 排除）逐文件逐 hunk 审查并核对原复核证据；FINAL-recovery-test.log:423,427,434 为 14/14 BUILD SUCCESS，FINAL-scope-guard-target.log:67,71,78 为 1/1 BUILD SUCCESS，FINAL-related-batch.log:411,424,440,695,777,782,931,2424,2476,2479 为 80 tests/4F/5E 且既有披露失败逐项可核，FINAL-static-clean-gates.log:26,42,49,59 为 clean compile 409 源文件/0 Checkstyle/PMD/BUILD SUCCESS；全量测试、服务、真实模型/浏览器/Redis/数据库/E2E 与 IDEA Inspect Code 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:98c411f6e55878e6333dd3f1c287a889e09ba2234313ad7cb892d11f63ba4f07",
+      "status": "reviewed",
+      "reason": "提交前对最终暂存区逐文件逐 hunk 审查 2 个纳管文件及本 ledger 追加：docs/demo/import-prepare-card-v3/index.html 为单文件 demo（Tailwind CDN + 原生 JS）样式/交互整改，逐 hunk 覆盖 41 场景、6+7 错误文案、三状态、选择截断 ElMessage toast、达到上限禁用选择按钮/隐藏 input、模式切换超限卡内错误与恢复、模板链接样式、真实 FormRenderer 字段/label/radio/FMSG 类、文件列表内部滚动 SCROLLBAR_CLASS 与 min-w/间距、多列 Grid 平铺与 disabled data-flat-choose；docs/demo/import-prepare-card-v3/DEMO-README.md 全文重写，删除旧表格/tooltip/下一页/PENDING/16+12/第四状态说明，改为当前 41 场景、6+7 错误、三状态、截断 toast、上限禁用、模板链接、Grid 与原卡只读事实。无生产代码、无 API/SSE/Redis/依赖/模型请求变更。实际运行 card-selfcheck.mjs STATIC_RC=0 与 card-interaction-selfcheck.mjs INTERACTION_RC=0，两份 index.html 字节一致，git diff --cached --check RC=0；浏览器视觉验收 NOT_RUN。",
+      "reviewedAt": "2026-12-22T17:56:00+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash（demo 施工与提交执行者；用户已明确 demo通过，提交推送）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/demo/import-prepare-card-v3/DEMO-README.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对 README 重写：删除旧表格字段/全选/批量删除、tooltip、下一页、PENDING、16+12 错误和第四状态等过时说明；新文档逐项描述当前 41 个场景、全局 6 条与文件级 7 条错误、仅三状态、选择截断与顶部居中 ElMessage 风格 toast、达到上限禁用选择按钮/file input、模式切换超限卡内错误与恢复、模板链接样式、多列 CSS Grid 平铺与提交后原卡只读。"
+        },
+        {
+          "path": "docs/demo/import-prepare-card-v3/index.html",
+          "status": "checked",
+          "reason": "逐 hunk 核对 demo 单文件：保留多列 Grid；FORM 字段区复用 FormRenderer min-w-0 overflow-visible p-1、flex flex-col gap-[8px]、FIELD_LABEL、radio 与 FMSG mt-[5px]；模板下载改 TEMPLATE_LINK 蓝色无下划线无边框/背景/阴影；文件列表使用 SCROLLBAR_CLASS 加滚动容器 p-1、min-w-[260px]、文件卡 gap-[8px] 且仅列表滚动；canChooseMore 增加 files.length<maxFiles 并禁用按钮与隐藏 input；单次超限按前 N 截断、activeError 移除 countTruncated、新增顶部居中 toast（3000ms 自动消失、固定文案 errorTooManyFiles）且无新增场景；模式切换 overLimit 保留卡内错误且不弹 toast；平铺静态卡复用列表并渲染 disabled data-flat-choose；41 场景与 6+7 文案/三状态保持。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "改动仅限 docs/demo/import-prepare-card-v3/index.html 与 DEMO-README.md 两个演示/文档文件；未修改 backend/pom.xml、frontend/package.json、锁文件或任何生产依赖。demo 继续使用既有 Tailwind CDN 工具类与原生 JS，没有新增库、自写解析器或第二套皮肤。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java、TypeScript、Vue 生产代码、方法签名、集合/JSON 序列化或格式化变更；仅 demo 单文件与说明文档，未执行 IDEA Reformat/编译，也不涉及后端代码风格门槛。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改生产日志、异常处理、catch 或错误出口；demo 的 toast/卡内错误只是前端演示夹具，所有文案来自既有 6+7 copy key 且不打印敏感信息。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核对交互与呈现：用户可见状态收敛为待上传/上传中…/已上传；模板链接保留 type=button、disabled、focus-visible；达到上限禁用选择按钮与隐藏 file input、删除恢复；单次选择截断只弹一次 3000ms ElMessage 风格 toast 且 activeError 不保留该错误；模式切换超限保留卡内数量错误；平铺静态卡选择/删除按钮均禁用且无事件；6+7 错误与 41 场景文案未增删。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API、SSE 帧、Redis 键/脚本/TTL、锁、幂等、并发、持久化或生产状态机；demo 仅本地 mock 计数与 generation/opToken 隔离演示，不连接真实后端或模型。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "index.html 与 README 为 UTF-8，中文/英文文案与既有 6+7 copy 逐字一致；未引入流式分帧、代理对/字素簇截断或二次转码逻辑；git diff --cached --check 通过，pre-commit 敏感信息扫描通过。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "真实运行当前静态与交互自检：card-selfcheck.mjs STATIC_RC=0（commit-demo-selfcheck.log），card-interaction-selfcheck.mjs INTERACTION_RC=0（commit-demo-interaction-selfcheck.log），覆盖 41 场景、6+7 错误、三状态、截断 toast、上限禁用与删除恢复、模式切换、模板链接、滚动与平铺 Grid；external/worktree/main 三份 index.html 字节一致；逐 hunk 审查并核对无生产代码/测试改动；浏览器视觉验收与真实后端/模型为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

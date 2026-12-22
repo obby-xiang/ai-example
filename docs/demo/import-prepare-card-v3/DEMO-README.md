@@ -11,66 +11,106 @@
 
 直接双击打开 `index.html`，或使用任意静态文件服务器托管本目录后访问 `index.html`。页面需要联网加载 Tailwind CDN（`https://cdn.tailwindcss.com`）。Demo 不调用真实前后端，不上传真实文件到服务器，也不在浏览器解压 ZIP、读取 Excel 内容或按文件名匹配配置编码。
 
-所有场景都在 `Demo 场景` 下拉框切换；`重置场景` 重置当前场景的 phase、文件、删除选择、错误、未匹配、generation、jobId 与 mock 计数；`中文 / EN` 切换全部中英文文案。控制器下方 JSON 为 demo mock 调用计数（`POST /api/files`、`POST /tasks/{taskId}/files/upload`、`GET /api/tasks/{taskId}/files`、`confirm`、`jobId`），用于观察选择/勾选/切换/删除是否零请求、主按钮是否才两段上传、连击是否只产生一次虚拟请求。
+所有场景都在 `Demo 场景` 下拉框切换（共 41 个）；`重置场景` 重置当前场景的 phase、文件、错误、未匹配、generation 与 mock 计数；`中文 / EN` 切换全部中英文文案。控制器下方 JSON 为 demo mock 调用计数（`POST /api/files`、`POST /tasks/{taskId}/files/upload`、`GET /api/tasks/{taskId}/files`、`startPrecheck`），用于观察选择/切换/删除是否零请求、提交才执行上传与预检。
 
-## V3 结构要点
+## 当前卡面与交互
 
-- 全卡同一时刻只有一个 `activeError`，位于 `选择文件` 输入框下方、表格上方；优先级：`overLimitZip` → `overLimitExcel` → `modeMismatchFiles` → `emptyFile` → `uploadFailed` → `uploadUnknown` → `reconcileUnknown` → `submitFailed` → `downloadFailed` → `unmatchedFiles` → `taskSwitched`。重试/核对/下载模板动作按钮放在该错误文字旁。
-- 卡内字段名称齐全：`文件类型`（可见 legend）、`选择文件`（label）、`待上传文件`（表 caption + aria-label）、`全选`、`删除选中`；表格列严格为复选框 / 序号 / 文件名 / 操作，操作列只有 `删除`。
-- 表格右上固定显示 `已选 {selected}/{max}；已上传 {uploaded}/{max}`：`selected` 是本地文件行总数（含超额、不匹配、失败，不是勾选数），`uploaded` 是后端已接受数，`max = ZIP ? 1 : configCount`。
-- 空表保留工具栏和表头，显示 `尚未选择文件。`；全选/删除选中禁用，文件选择可用，主按钮禁用。
-- 复选框与 `selectedForDeletion` 只服务删除：支持全选、半选（indeterminate）、`删除选中` 与单行 `删除`；不参与上传或 `canSubmit`，不影响主按钮上传范围。选择、勾选、全选、删除、切换模式均零上传请求。
-- 模式切换保留全部本地文件与删除选择；超额或模式不匹配保留文件并禁用选择和提交，删除或切回后按统一规则恢复；旧回包由 `generation + localId + opToken` 隔离。
-- 不显示成功横幅、“已上传”标签、取消成功提示；取消只关闭业务卡且不虚假回滚；确认卡批准后才进入 PENDING + jobId。
+- 业务卡为单张上传配置卡：卡头为静态标题 `上传配置并开始预检` 与表单图标；卡体包含模板、文件类型、文件选择与待上传文件列表。
+- 字段与交互：
+  - `模板`：右侧链接样式 `type="button"` 下载按钮（蓝色文本、无下划线、无按钮边框/背景/阴影，保留 `disabled` 与 `focus-visible`）；下载中显示 `正在下载…`，不产生卡内错误。
+  - `文件类型`：`Excel` / `ZIP` 两个原生 radio；`文件类型` 为 legend。
+  - `选择本地文件`：紧凑按钮 + 右上计数 `{selected}/{max}`；隐藏 file input 的 `accept` 随模式变化，`multiple` 仅在多配置 Excel 时开启。
+  - `待上传文件`：文件卡列表；无文件时显示 `尚未选择文件。`。
+- 文件卡（后选择在前）：
+  - 左侧为文件名与大小；文件名仅在 `已上传` 时可作为下载按钮（蓝色文本、无下划线、`type="button"`，保留 disabled/focus-visible），其他状态为纯文本。
+  - 右侧为状态标签与删除图标按钮；删除按钮编辑态可用，只读态禁用。
+  - 文件级错误以纯文本直接显示在文件卡底部，不形成嵌套错误卡。
+- 用户可见状态只有三种：`待上传` / `上传中…` / `已上传`；内部失败/未知结果展示时回到 `待上传`，重试先进入 `上传中…` 再进入 `已上传`。
+- 数量上限：`ZIP` 为 1 个，`Excel` 为所选配置项数。达到上限后 `选择本地文件` 按钮与隐藏 file input 同时 `disabled`；删除文件降到上限以下后两者恢复。
+- 单次选择超过剩余上限时，按选择顺序保留前 N 个，被截断文件不进入文件卡、不形成卡内错误、不阻断提交；仅在本次选择动作后于页面顶部居中弹一次轻量 ElMessage 风格提示（固定文案 `文件数量超出上限。` / `The number of files exceeds the limit.`，约 3 秒自动消失，不阻断操作）。
+- 切换 Excel/ZIP 导致已有文件超过新模式上限时，保留全部文件并继续显示卡内数量错误，禁用选择与提交；删除或切回兼容模式后按统一规则恢复，不弹 toast 替代卡内错误。
+- 选择只暂存，点击 `提交` 才按“文件上传 → 配置上传 → 预检启动”执行；提交后原卡进入只读：提交/取消操作区移除，选择/模式/删除控件禁用，原文件卡与下载入口保留，不追加其他卡片。
+- 取消仅关闭上传卡，不虚假回滚已上传事实；重置/切换场景推进 generation，旧异步回包被 `generation + localId + opToken` 隔离丢弃。
+- 同一时刻卡内只有一个全局错误区，位于文件选择下方、文件列表上方；错误区使用统一错误文案样式，文件级错误在各文件卡底部展示。其他错误（上传失败、预检失败、本地校验、模式不匹配等）不受截断 toast 影响。
 
-## Demo 场景（文案逐字来自 K3 V3）
+## 错误文案（全局 6 条 + 文件级 7 条）
 
-| 场景选项（中文） | Scenario（English） | 演示方式 |
-| --- | --- | --- |
-| 单配置：Excel 单文件 | Single definition: one Excel file | 默认 EXCEL；选择 `.xlsx` 仅本地追加、零请求；点 `上传并继续` 两段上传成功后出现独立确认卡 |
-| 单配置：ZIP 单文件 | Single definition: one ZIP archive | 单配置同样显示 ZIP；选择一个 `.zip`，浏览器不解压，主按钮上传 ZIP 本身 |
-| 多配置：Excel 多文件 | Multiple definitions: multiple Excel files | 多配置 EXCEL `multiple=true`；可一次选择多个文件，全部本地暂存，主按钮逐文件独立上传，全部接受后出确认卡 |
-| 多配置：ZIP 单文件 | Multiple definitions: one ZIP archive | 多配置切 ZIP 后 `multiple=false`、最多一个；后端 mock 返回 matched/unmatched，前端不计算 |
-| 空文件：后端拒绝 | Empty file: rejected by backend | fixture 预置 0 B 本地文件；点主按钮仍由后端拒绝，唯一错误区显示空文件错误并禁用提交，可删除后重选 |
-| 选择后未发请求 | No request after selection | 空选择开始；选择文件、切换模式、删除文件后 mock 文件服务/任务上传计数均保持 0 |
-| 提交才执行上传 | Upload starts only on submit | fixture 预置本地 `.xlsx` 待上传，选择时零请求；点主按钮才出现两段上传请求 |
-| 超过配置项数量 | More files than configuration items | 两配置 EXCEL 预置 3 个本地文件；全部保留，右上如实显示 `已选 3/2`，唯一错误区显示超过配置项数量错误；删除至 2 个恢复提交 |
-| 单配置多选 | Multiple selections for one definition | 单配置预置 2 个 `.xlsx`，不静默取首个；全部保留并判超额，删除到 1 个后提交恢复 |
-| ZIP 多选 | Multiple ZIP archives | ZIP 模式预置 2 个 `.zip`，全部保留并显示 ZIP 最多一个，删除到 1 个后提交恢复 |
-| 模式切换保留本地文件 | Switch mode and keep local files | 预置 2 个本地 `.xlsx`；切换 ZIP 后文件全部保留，按新模式重新判定；切回 EXCEL 恢复合法 |
-| 切换后模式不匹配 | Mode mismatch after switching | 预置本地 `.zip` 在 EXCEL 模式；唯一错误区显示不匹配文件名，禁用选择与提交；删除该行或切到 ZIP 可恢复 |
-| 删除后恢复选择与提交 | Restore selection and submission after removal | 两配置预置 1 个合法 `.xlsx` 与 1 个不匹配 `.zip`；删除不匹配行后选择与提交自动恢复 |
-| 移除后重新选择 | Remove and reselect | 预置本地 `.xlsx`；删除后本地行消失（无删除请求），重新选择新文件产生新 localId 与新代次 |
-| 上传中 | Upload in progress | 两配置预置 2 个慢上传本地文件；点主按钮后文件名格显示上传中…，主按钮 spinner 且禁用，模式/复选框/删除/提交禁用，取消可用 |
-| 部分失败保留成功文件 | Partial failure with successful files kept | 预置一成功一失败；主按钮上传后成功文件保留，唯一错误区聚合显示失败文件名并提供重试动作；不出现确认卡 |
-| 全部失败 | All uploads failed | 预置两个必失败文件；主按钮上传后唯一错误区聚合显示全部失败文件名并提供重试；重试成功后按当前集合恢复可提交 |
-| 失败重试与未知结果核对 | Retry failure and reconcile unknown result | 预置失败行与两个未知行；重试失败文件、重新核对未知文件：存在则完成，不存在才转为失败并可重试 |
-| 重选代次隔离 | Generation isolation after reselection | 预置慢上传本地文件；主按钮上传中点取消/重置/切换场景，旧回包到达被 generation + localId + opToken 丢弃 |
-| 后端返回未匹配文件 | Backend returns unmatched files | fixture 为已接受 ZIP 并携带后端 `unmatchedFiles`；唯一错误区显示后端名称且不宣称用于预检；主按钮直接进入确认卡 |
-| 上传完成可提交 | Upload complete and ready to submit | fixture 文件已全部上传；无成功横幅、无已上传标签；主按钮直接进入独立确认卡，不再发上传请求 |
-| 提交中防重复 | Prevent duplicate submissions | 预置 2 个本地文件；连击主按钮只产生一轮文件服务/任务上传；确认卡连击 `启动预检作业` 只产生一次 confirm 请求和一个 jobId |
-| 独立确认预检作业 | Independent precheck confirmation | 已上传文件点主按钮出现独立确认卡；确认卡点 `启动预检作业` 后才进入 PENDING + jobId |
-| 上传卡取消 | Cancel upload form | 预置慢上传文件；主按钮上传中或编辑态点 `取消`，业务卡关闭，不出现确认卡、不启动作业、无取消成功提示 |
-| 确认卡取消 | Cancel precheck confirmation | 进入独立确认卡后点 `取消`，业务卡关闭、无 jobId、不启动预检，已上传事实保留 |
-| PENDING 收尾 | PENDING completion | 主按钮进入确认卡，确认启动成功后显示 `预检作业已启动`、jobId 与 PENDING，无后续按钮、无轮询 |
-| 同类错误仅提示一次 | One message per error category | 单配置预置 2 个超额 `.xlsx` 与 1 个不匹配 `.zip`；唯一错误区只显示最高优先级超额错误，修复后才显示不匹配错误 |
-| 错误位于文件选择下方 | Error below file chooser | 预置失败文件；唯一错误区位于文件输入下方、表格上方，错误动作 `重试` 也在该区，文件行不重复错误文本 |
-| 表格字段与列定义 | Table fields and columns | fixture 2 个本地文件；查看 `文件类型`、`选择文件`、`待上传文件`、`全选`、`删除选中` 以及复选框/序号/文件名/操作四列 |
-| 全选与批量删除 | Select-all and bulk delete | 预置 3 个本地文件；勾选多行或全选后点 `删除选中`，只删除勾选行，无删除 API，其余文件保留、序号重排、计数与按钮重算 |
-| 空表与计数 | Empty table and counters | 初始空选择：显示 `尚未选择文件。` 与 `已选 0/2；已上传 0/2`；全选/删除选中禁用，文件选择可用，主按钮禁用 |
-| 已选与已上传计数 | Selected and uploaded counters | 预置 1 个已上传 + 1 个待上传；观察 `已选 2/2；已上传 1/2`；主按钮重试待上传文件后计数变化，切换 ZIP 时 max 变 1 且计数如实保留 |
+全局错误（同一时刻仅显示一条）：
 
-## 额外失败夹具（使用 K3 V3 错误文案逐字标识）
+1. `请选择文件。` / `Select a file.`
+2. `文件数量超出上限。` / `The number of files exceeds the limit.`
+3. `文件与当前上传方式不匹配，请删除后重新选择。` / `The files do not match the current upload mode. Remove them and choose again.`
+4. `存在不能上传的文件，请处理后再提交。` / `Some files cannot be uploaded. Resolve them before submitting.`
+5. `上传失败，请重试。` / `Upload failed. Try again.`
+6. `预检启动失败，请重试。` / `Precheck failed to start. Try again.`
 
-| 场景选项 | 说明 |
-| --- | --- |
-| 上传失败，请重试失败文件。 | `ai.importPrepare.submitFailed`；首次点主按钮模拟上传请求失败，保留本地文件并显示唯一错误区错误，错误区 `重试` 或主按钮重试 |
-| 预检作业启动失败，请重试。 | `ai.importPrecheckConfirm.failed`；首次点 `启动预检作业` 失败并留在确认卡正文下方显示唯一失败提示，重试成功后进入 PENDING |
+文件级错误（显示在对应文件卡底部）：
+
+1. `文件类型不支持。` / `File type is not supported.`
+2. `文件大小超过 5MB。` / `File size exceeds 5 MB.`
+3. `空文件，请重新选择。` / `The file is empty. Choose another file.`
+4. `文件与当前上传方式不匹配，请删除后重新选择。` / `The file does not match the current upload mode. Remove it and choose again.`
+5. `文件不符合上传要求。` / `The file does not meet the upload requirements.`
+6. `上传失败，请重试。` / `Upload failed. Try again.`
+7. `文件内容无法读取，请重新上传。` / `The file content cannot be read. Upload it again.`
+
+页面底部固定展示以上全局 6 条与文件级 7 条清单，中英文随语言切换同步重渲染。
+
+## 样式对齐
+
+- 页面背景 `#f5f7fa`，字体栈与交互列宽度沿用现有 demo；业务卡外壳为无阴影 `rounded-[10px] border border-solid border-[#e3e6ea] bg-white`，卡头 `px-[10px] py-[8px]`、标题 `12px/1.7/650`，卡体 `flex flex-col px-[10px] pb-[10px]`。
+- 字段区复用 `FormRenderer` 内联筛选卡骨架：外层 `min-w-0 overflow-visible p-1`，字段列 `flex flex-col gap-[8px]`；模板/文件类型 label 与 legend 使用 `mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere] text-[#57606a]`；原生 radio 组 `flex flex-wrap gap-[6px]`、标签 `inline-flex min-h-[24px] items-center gap-[5px] text-[12.2px] text-[#57606a]`、输入 `m-0 accent-[#2563eb]`。
+- 模板下载按钮复用蓝色链接文本与 `GF_FOCUS` 焦点环，无按钮边框/背景/阴影/下划线；文件卡之间与字段之间使用 `gap-[8px]`；文件列表滚动容器为 `min-w-0 max-h-[min(320px,45vh)] overflow-auto p-1` + `SCROLLBAR_CLASS`，内部 `flex min-w-[260px] flex-col gap-[8px]`，滚动条不遮挡删除按钮或文本；表单本身不设纵向滚动，避免双滚动。
+- 错误区 `FMSG` 逐字复用 `FormRenderer` 样式（红底浅红框、`px-[8px] py-[5px]`、`11.8px/1.5`），字段错误使用 `mt-[5px]`，上下列表间距由字段列 `gap-[8px]` 提供；底部操作区为 `mt-[8px] flex flex-wrap items-center justify-end gap-2`。
+- 全部 41 个场景的只读平铺预览使用显式多列 CSS Grid（`repeat(auto-fit, minmax(320px, 1fr))`、`align-items:start`、`gap:12px`、`min-width:0`），窄屏回落单列；平铺卡复用交互卡的文件列表滚动/字段/错误/链接样式，但无 `<input>/<select>/<textarea>/<form>` 与可操作按钮；静态平铺中的选择按钮统一为 `disabled` 且带 `data-flat-choose`，删除按钮也全部 `disabled` 且无事件，达到上限场景同样显示禁用选择按钮。
+
+## 41 个场景
+
+1. `单配置：Excel 单文件`：EXCEL 单配置空态；选择 1 个 `.xlsx` 进入待上传并禁用选择。
+2. `单配置：ZIP 单文件`：ZIP 单配置空态；上限 1 个 `.zip`。
+3. `多配置：Excel 多文件`：EXCEL 多配置空态；一次可选多个 `.xlsx`，超过剩余上限时按顺序截断并弹 toast。
+4. `多配置：ZIP 单文件`：ZIP 多配置空态；上限仍为 1 个 `.zip`。
+5. `空文件：后端拒绝`：预置 0 B `.xlsx`；显示 `空文件，请重新选择。` 与全局本地不合规错误。
+6. `选择后未发请求`：空选择开始；选择/切换/删除均不产生 mock 请求。
+7. `提交才执行上传`：预置待上传 `.xlsx`；选择阶段零请求，点提交才出现文件→配置上传请求。
+8. `超过配置项数量`：2 配置预置 3 个 `.xlsx`；保留 3 个并显示卡内数量错误，禁用选择/提交；删除到 2 个恢复。
+9. `单配置多选`：单配置预置 2 个 `.xlsx`；超过上限显示卡内数量错误，删除到 1 个恢复。
+10. `ZIP 多选`：ZIP 模式预置 2 个 `.zip`；超过上限显示卡内数量错误，删除到 1 个恢复。
+11. `模式切换保留本地文件`：2 配置预置 2 个 `.xlsx`；切换 ZIP 保留文件并显示卡内数量错误，切回 EXCEL 恢复提交。
+12. `切换后模式不匹配`：EXCEL 模式预置 `.zip`；显示全局/文件级模式不匹配并禁用选择/提交，删除或切换 ZIP 恢复。
+13. `删除后恢复选择与提交`：2 配置预置合法 `.xlsx` 与不匹配 `.zip`；删除不匹配文件后错误清除并恢复提交。
+14. `移除后重新选择`：单配置预置 `.xlsx`；删除后本地文件消失（零请求），重新选择生成新 localId 与新 generation。
+15. `上传中`：预置慢上传文件；提交后显示 `上传中…`、按钮 spinner，选择/模式/删除/提交禁用，取消可用。
+16. `部分失败保留成功文件`：预置一成功一失败；提交后成功文件保留，失败文件回待上传并显示上传失败文案。
+17. `全部失败`：预置两个首次失败文件；提交后均回待上传并显示上传失败文案，重试后可成功。
+18. `失败重试`：预置失败与两个未知结果文件；失败/未知均回待上传并显示上传失败，重试进入 `上传中…` 后变成 `已上传`。
+19. `重选代次隔离`：预置慢上传文件；上传中取消/重置/切换场景后旧回包被 generation 隔离丢弃。
+20. `后端返回未匹配文件`：ZIP 已上传文件带后端 `unmatchedFiles`；显示本地不合规全局错误与文件级上传要求错误。
+21. `上传完成可提交`：单配置预置已上传文件；达到上限选择按钮禁用、提交可用，无卡内错误。
+22. `提交中防重复`：预置待上传文件；提交期间按钮进入 `提交中…` 且防重复提交。
+23. `上传卡取消`：预置慢上传文件；编辑或上传中取消后业务卡关闭，无确认/作业卡，无取消成功提示。
+24. `同类错误仅提示一次`：预置多个不支持类型文件；仅显示一条全局本地不合规错误，文件卡各自显示类型不支持。
+25. `错误位于文件选择下方`：预置失败文件；全局上传失败错误位于文件选择下方、文件列表上方。
+26. `配置上传失败`：预置待上传文件；首次提交模拟配置上传失败并保留文件，重试成功。
+27. `预检启动失败`：预置已上传文件；首次启动预检失败显示 `预检启动失败，请重试。`，重试成功进入只读。
+28. `不支持的文件类型`：预置 `.csv`；显示全局本地不合规与文件级 `文件类型不支持。`。
+29. `超过 5MB`：预置超过 5MB 的 `.xlsx`；显示全局本地不合规与文件级大小超限。
+30. `文件名过长`：预置超过 255 字符的文件名；显示全局本地不合规与文件级上传要求错误。
+31. `长文件名（合法）`：预置合法长文件名（未超 255 字符）；无错误且可提交。
+32. `重复文件`：2 配置预置两个同名同大小 `.xlsx`；两份均显示上传要求错误与全局本地不合规。
+33. `同配置多文件冲突`：2 配置预置两个匹配同一配置的 `.xlsx`；均显示上传要求错误与全局本地不合规。
+34. `空 ZIP 无可匹配条目`：ZIP 已上传文件带 `invalidRequirements` 与预检错误；显示全局本地不合规与文件级上传要求错误。
+35. `空 XLSX 预检解析失败`：已上传文件带 `contentUnreadable`；显示全局本地不合规与文件级内容无法读取。
+36. `模板下载中`：预置文件并处于下载中；模板链接显示 `正在下载…` 且禁用，无卡内错误。
+37. `缺少上传文件`：空文件列表；显示 `请选择文件。`，提交禁用。
+38. `全部已上传`：2 配置预置 2 个已上传文件；文件名可下载，达到上限选择按钮禁用，提交可用。
+39. `后选择在前`：预置两个待上传文件；文件卡按后选择在前展示（`newer-selection.xlsx` 在 `older-selection.xlsx` 之前）。
+40. `选择时截断（保留前 N 个）`：2 配置预置 2 个保留文件；无卡内错误、无 toast，达到上限选择/输入禁用，提交允许。
+41. `切换模式后超出上限`：ZIP 模式预置 2 个文件；保留文件并显示卡内数量错误，选择/输入/提交禁用，删除至空后恢复选择。
 
 ## 边界
 
-- 页面 `Demo 场景` 区域与 mock 计数仅为 demo fixture，不代表生产已存在新协议字段或新接口。
-- 前端只暂存本地候选文件，不解压、不读取 Excel 内容、不做内容匹配；仅做 V3 规定的数量上限、扩展名模式不匹配判定、表格字段/计数/删除选择与唯一错误呈现，具体上传结果由 mock 后端返回。
-- 无成功横幅、无“已上传”状态标签、无取消成功提示；取消只关闭业务卡，不宣称删除或回滚服务端文件。
-- 额外两个失败夹具直接采用 K3 V3 错误文案作为选项标签，未新造产品文案。
-- 该 demo 不修改仓库、不提交、不连接真实后端/模型。
+- 页面 `Demo 场景` 区域、平铺 41 场景与 mock 计数仅为 demo fixture，不代表生产接口或协议字段。
+- 前端只暂存本地候选文件，不解压、不读取 Excel 内容、不做内容匹配；仅做数量上限、扩展名模式匹配、5MB 与 255 字符本地校验及唯一错误呈现，具体上传/预检结果由 mock 后端返回。
+- 状态仅 `待上传` / `上传中…` / `已上传` 三种；无成功横幅、无旧错误文案；取消只关闭业务卡，不宣称删除或回滚服务端文件。
+- Demo 不连接真实后端或模型。
