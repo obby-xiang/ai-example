@@ -1188,6 +1188,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
           name: call.name,
           kind2: call.kind,
           status: 'pending',
+          ...(typeof call.arguments === 'string' ? { args: call.arguments } : {}),
           // H1 预检摘要（可选增量）：同 confirm_request 口径 —— 帧带才落段，缺省不产生键。
           ...(call.preflight ? { preflight: call.preflight } : {}),
           requiresAction: true

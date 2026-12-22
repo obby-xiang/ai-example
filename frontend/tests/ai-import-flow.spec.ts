@@ -18,6 +18,7 @@ import { useAiStore } from '@/stores/ai'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { Job } from '@/types/job'
 import type { Task, TaskFile } from '@/types/task'
+import type { ToolPart } from '@/types/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { resetAiTestState } from './ai-fixtures'
 
@@ -222,10 +223,10 @@ function selectionFormArgs(defaults: string[]): string {
   })
 }
 
-function findToolPartOf(store: ReturnType<typeof useAiStore>, toolCallId: string) {
+function findToolPartOf(store: ReturnType<typeof useAiStore>, toolCallId: string): ToolPart | undefined {
   return store.messages
       .flatMap((message) => message.parts)
-      .find((part) => part.kind === 'tool' && part.toolCallId === toolCallId)
+      .find((part): part is ToolPart => part.kind === 'tool' && part.toolCallId === toolCallId)
 }
 
 function wizardState(wrapper: VueWrapper): { stepIndex: number; checkJob: Job | null } {
@@ -675,5 +676,128 @@ describe('start_precheck 准备卡取消操作', () => {
     expect(api.confirm).not.toHaveBeenCalled()
     expect(tasks.uploadFile).not.toHaveBeenCalled()
     expect(api.frontendToolResult).not.toHaveBeenCalled()
+  })
+})
+
+describe('start_precheck suspended 首帧闪卡修复与普通确认卡负向回归', () => {
+  function suspendedPanel(store: ReturnType<typeof useAiStore>, messageId: string): void {
+    store.historyLoaded = true
+    store.sessionId = `sess-${messageId}`
+    store.activeRunId = 'run-import'
+    store.messages = [{
+      id: messageId,
+      role: 'assistant',
+      content: '',
+      parts: [],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: false
+    }]
+  }
+
+  it('仅 suspended 的 start_precheck 直接 ImportPrepareCard，不出现 hitl-gate/拒绝批准；confirm_request 后不重复、不切回', async () => {
+    const store = useAiStore()
+    const workspace = useWorkspaceStore()
+    workspace.enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: 7})
+    suspendedPanel(store, 'm-import-suspended')
+    const wrapper = mount(AiPanel, {attachTo: document.body, global: {plugins: [ElementPlus]}})
+    await flushPromises()
+    const args = JSON.stringify({taskId: '7'})
+
+    store.handleFrame({
+      type: 'suspended',
+      runId: 'run-import',
+      seq: nextSeq(),
+      toolCalls: [{
+        toolCallId: 'precheck-suspended',
+        name: 'start_precheck',
+        type: 'function',
+        kind: 'CONFIRM',
+        arguments: args,
+        status: 'PENDING',
+        executed: false
+      }]
+    } as never)
+    await waitUntil(() => wrapper.find('[data-testid="import-prepare-card"]').exists())
+
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
+    const title = wrapper.get('[data-testid="card-title-precheck-suspended"]')
+    expect(title.text()).toBe('准备配置并开始预检')
+    const cardText = title.element.closest('article')?.textContent ?? ''
+    expect(cardText).not.toContain('拒绝')
+    expect(cardText).not.toContain('批准')
+    expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(1)
+    const before = findToolPartOf(store, 'precheck-suspended')
+    expect(before?.args).toBe(args)
+
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId: 'precheck-suspended',
+      name: 'start_precheck',
+      args,
+      runId: 'run-import',
+      seq: nextSeq()
+    } as never)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="card-title-precheck-suspended"]').text()).toBe('准备配置并开始预检')
+    const after = store.messages
+      .flatMap((item) => item.parts)
+      .filter((part): part is ToolPart => part.kind === 'tool' && part.toolCallId === 'precheck-suspended')
+    expect(after).toHaveLength(1)
+    expect(after[0]?.seg).toBe(before?.seg)
+    expect(after[0]?.args).toBe(args)
+  })
+
+  it('普通 create_task CONFIRM 首帧仍为 hitl 卡，不误入导入准备卡或导出筛选卡', async () => {
+    const store = useAiStore()
+    suspendedPanel(store, 'm-create-suspended')
+    const wrapper = mount(AiPanel, {attachTo: document.body, global: {plugins: [ElementPlus]}})
+    await flushPromises()
+    const args = JSON.stringify({taskType: 'EXPORT', title: '导出任务', defCodes: []})
+
+    store.handleFrame({
+      type: 'suspended',
+      runId: 'run-import',
+      seq: nextSeq(),
+      toolCalls: [{
+        toolCallId: 'create-suspended',
+        name: 'create_task',
+        type: 'function',
+        kind: 'CONFIRM',
+        arguments: args,
+        status: 'PENDING',
+        executed: false
+      }]
+    } as never)
+    await waitUntil(() => wrapper.find('[data-testid="hitl-gate"]').exists())
+
+    expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="import-prepare-card"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="gate-actions"]').text()).toContain('拒绝')
+    expect(wrapper.get('[data-testid="gate-actions"]').text()).toContain('批准')
+    expect(findToolPartOf(store, 'create-suspended')?.args).toBe(args)
+
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId: 'create-suspended',
+      name: 'create_task',
+      args,
+      runId: 'run-import',
+      seq: nextSeq()
+    } as never)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="import-prepare-card"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(false)
   })
 })

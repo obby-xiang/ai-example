@@ -27,7 +27,7 @@ import {
   submittedValuesFromResult,
   upsertToolPart
 } from '@/utils/parts'
-import { cardStatusOf, readOnlyStateOf } from '@/utils/blocks'
+import { cardStatusOf, cardTypeOf, exportFilterPendingOf, importPreparePendingOf, readOnlyStateOf } from '@/utils/blocks'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 
@@ -98,6 +98,32 @@ function segDigest(parts: MessagePart[]): string {
     seg: part.seg,
     text: part.kind === 'text' || part.kind === 'reasoning' ? part.text : ''
   })))
+}
+
+/** 宿主 start_export 挂起参数的当前完整形状（含筛选 schema/currentValues 等）。 */
+function hostStartExportArgs(fingerprint = 'fp-pending'): string {
+  return JSON.stringify({
+    taskId: '7',
+    items: [{
+      defCode: 'MERP_HTAX_SS_040',
+      conditions: { taxRegimeCode: 'R1', taxCalcCommunityCode: ['TU0001'] }
+    }],
+    currentValues: [{
+      defCode: 'MERP_HTAX_SS_040',
+      conditions: { taxRegimeCode: 'R1', taxCalcCommunityCode: ['TU0001'] }
+    }],
+    schema: [{
+      defCode: 'MERP_HTAX_SS_040',
+      defName: '税制配置',
+      level: 'TAX_UNIT',
+      fields: [
+        { key: 'taxRegimeCode', label: '税制编码', control: 'EXACT_TEXT', required: false },
+        { key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }
+      ]
+    }],
+    revision: '4',
+    fingerprint
+  })
 }
 
 describe('①③④⑤ applyFrameToParts：段写入（纯函数层）', () => {
@@ -264,6 +290,206 @@ describe('①③④⑤ applyFrameToParts：段写入（纯函数层）', () => {
     // 旧帧（无该字段）：段上不产生 preflight 键 —— 旧帧口径逐字不变
     applyFrameToParts(message, { type: 'confirm_request', toolCallId: 'old1', name: 'danger_tool', args: '{}' })
     expect(toolPart(message, 'old1')).not.toHaveProperty('preflight')
+  })
+
+  it('suspended 首帧保留 start_export arguments：exportFilterPendingOf 立即可解析，后续 confirm_request 不覆盖', () => {
+    const message = makeMessage()
+    const fullArgs = hostStartExportArgs()
+    const preflight = {
+      target: { taskId: 7, title: '导出任务', type: 'EXPORT', status: 'ACTIVE' },
+      checks: [{ name: '任务存在', pass: true, detail: '' }],
+      impact: '将导出现有筛选数据',
+      reportHash: 'hash-fp-pending'
+    }
+
+    applyFrameToParts(message, {
+      type: 'suspended',
+      runId: 'run-export',
+      toolCalls: [{
+        toolCallId: 'se-1',
+        name: 'start_export',
+        type: 'function',
+        kind: 'CONFIRM',
+        arguments: fullArgs,
+        status: 'PENDING',
+        executed: false,
+        preflight
+      }]
+    })
+
+    const part = toolPart(message, 'se-1')
+    expect(part.args).toBe(fullArgs)
+    expect(part.preflight).toEqual(preflight)
+    expect(part).toMatchObject({ kind2: 'CONFIRM', status: 'pending', requiresAction: true })
+    expect(exportFilterPendingOf(part)).toMatchObject({
+      taskId: '7',
+      revision: '4',
+      fingerprint: 'fp-pending'
+    })
+    const seg = part.seg
+
+    applyFrameToParts(message, {
+      type: 'confirm_request',
+      toolCallId: 'se-1',
+      name: 'start_export',
+      args: fullArgs
+    })
+
+    expect(message.parts.filter((item) => item.kind === 'tool')).toHaveLength(1)
+    expect(toolPart(message, 'se-1')).toMatchObject({
+      seg,
+      args: fullArgs,
+      preflight,
+      kind2: 'CONFIRM',
+      status: 'pending',
+      requiresAction: true
+    })
+    expect(exportFilterPendingOf(toolPart(message, 'se-1'))).not.toBeNull()
+  })
+
+  it('confirm_request → suspended 逆序：已有 args 不被抹掉（含 suspended 缺 arguments 的异常/旧帧）', () => {
+    const fullArgs = hostStartExportArgs()
+
+    const sameArgs = makeMessage()
+    applyFrameToParts(sameArgs, { type: 'confirm_request', toolCallId: 'se-2', name: 'start_export', args: fullArgs })
+    applyFrameToParts(sameArgs, {
+      type: 'suspended',
+      runId: 'run-1',
+      toolCalls: [{
+        toolCallId: 'se-2',
+        name: 'start_export',
+        type: 'function',
+        kind: 'CONFIRM',
+        arguments: fullArgs,
+        status: 'PENDING',
+        executed: false
+      }]
+    })
+    expect(toolPart(sameArgs, 'se-2').args).toBe(fullArgs)
+    expect(exportFilterPendingOf(toolPart(sameArgs, 'se-2'))).not.toBeNull()
+
+    const missingArgs = makeMessage()
+    applyFrameToParts(missingArgs, { type: 'confirm_request', toolCallId: 'se-3', name: 'start_export', args: fullArgs })
+    applyFrameToParts(missingArgs, {
+      type: 'suspended',
+      runId: 'run-1',
+      toolCalls: [{
+        toolCallId: 'se-3',
+        name: 'start_export',
+        type: 'function',
+        kind: 'CONFIRM',
+        status: 'PENDING',
+        executed: false
+      }]
+    } as never)
+    expect(toolPart(missingArgs, 'se-3').args).toBe(fullArgs)
+    expect(exportFilterPendingOf(toolPart(missingArgs, 'se-3'))).not.toBeNull()
+  })
+
+  it('suspended 的旧 start_export 参数无筛选 schema：args 原样落段，但 exportFilterPendingOf 仍为 null（保持通用确认卡）', () => {
+    const message = makeMessage()
+    const legacyArgs = '{"taskId":"7"}'
+
+    applyFrameToParts(message, {
+      type: 'suspended',
+      runId: 'run-1',
+      toolCalls: [{
+        toolCallId: 'se-legacy',
+        name: 'start_export',
+        type: 'function',
+        kind: 'CONFIRM',
+        arguments: legacyArgs,
+        status: 'PENDING',
+        executed: false
+      }]
+    })
+
+    const part = toolPart(message, 'se-legacy')
+    expect(part.args).toBe(legacyArgs)
+    expect(part).toMatchObject({ kind2: 'CONFIRM', status: 'pending', requiresAction: true })
+    expect(exportFilterPendingOf(part)).toBeNull()
+  })
+
+  it('suspended 首帧保留 start_precheck arguments：importPreparePendingOf 立即可解析，confirm_request 后不重复且不切回', () => {
+    const message = makeMessage()
+    const args = '{"taskId":"7"}'
+    const preflight = {
+      target: { taskId: 7, title: '导入任务', type: 'IMPORT', status: 'ACTIVE' },
+      checks: [{ name: '任务存在', pass: true, detail: '' }],
+      impact: '将准备配置并开始预检',
+      reportHash: 'hash-precheck'
+    }
+
+    applyFrameToParts(message, {
+      type: 'suspended',
+      runId: 'run-import',
+      toolCalls: [{
+        toolCallId: 'sp-1',
+        name: 'start_precheck',
+        type: 'function',
+        kind: 'CONFIRM',
+        arguments: args,
+        status: 'PENDING',
+        executed: false,
+        preflight
+      }]
+    })
+
+    const part = toolPart(message, 'sp-1')
+    expect(part.args).toBe(args)
+    expect(part.preflight).toEqual(preflight)
+    expect(part).toMatchObject({ kind2: 'CONFIRM', status: 'pending', requiresAction: true })
+    expect(importPreparePendingOf(part)).toEqual({ taskId: '7', defCodes: [] })
+    expect(cardTypeOf(part)).toBe('form')
+    expect(exportFilterPendingOf(part)).toBeNull()
+    const seg = part.seg
+
+    applyFrameToParts(message, {
+      type: 'confirm_request',
+      toolCallId: 'sp-1',
+      name: 'start_precheck',
+      args
+    })
+
+    expect(message.parts.filter((item) => item.kind === 'tool')).toHaveLength(1)
+    const after = toolPart(message, 'sp-1')
+    expect(after).toMatchObject({
+      seg,
+      args,
+      preflight,
+      kind2: 'CONFIRM',
+      status: 'pending',
+      requiresAction: true
+    })
+    expect(importPreparePendingOf(after)).toEqual({ taskId: '7', defCodes: [] })
+    expect(cardTypeOf(after)).toBe('form')
+    expect(exportFilterPendingOf(after)).toBeNull()
+  })
+
+  it('suspended 的普通 create_task CONFIRM 仍为 hitl 卡（负向回归）', () => {
+    const message = makeMessage()
+    const args = '{"taskType":"EXPORT","title":"导出任务","defCodes":[]}'
+
+    applyFrameToParts(message, {
+      type: 'suspended',
+      runId: 'run-1',
+      toolCalls: [{
+        toolCallId: 'ct-1',
+        name: 'create_task',
+        type: 'function',
+        kind: 'CONFIRM',
+        arguments: args,
+        status: 'PENDING',
+        executed: false
+      }]
+    })
+
+    const part = toolPart(message, 'ct-1')
+    expect(part.args).toBe(args)
+    expect(part).toMatchObject({ kind2: 'CONFIRM', status: 'pending', requiresAction: true })
+    expect(cardTypeOf(part)).toBe('hitl')
+    expect(exportFilterPendingOf(part)).toBeNull()
+    expect(importPreparePendingOf(part)).toBeNull()
   })
 })
 

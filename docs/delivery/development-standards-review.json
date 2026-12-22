@@ -911,6 +911,57 @@
           "reason": "最终暂存 3 个批准文件（1 生产 + 2 测试按 v4 排除，另本 ledger）逐文件逐 hunk 审查；DEDUP-COMMIT-COMPILE.log:26,39 实际 clean compile 409 源文件 BUILD SUCCESS，DEDUP-COMMIT-CHECKSTYLE.log:11 0 violations，DEDUP-COMMIT-PMD.log:22 BUILD SUCCESS；DEDUP-COMMIT-GREEN-TARGETED.log:554,561 8 tests/0F/0E BUILD SUCCESS；DEDUP-COMMIT-RELATED-BATCH.log:5758,5761 227 tests/14F/2E 失败均为既有基线（14F=ToolPreflightServiceTest 5+CreateEntryHitlProtectionTest 9，2E=CreateTaskReferenceResolverTest 旧反射签名 1+ToolPreflightServiceTest 1）；全量测试、服务、真实模型、E2E 与 IDEA Inspect Code 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c3be62665fc9eeb9050802162b166af071a9d661a29c4cce87ecf87655fd5528",
+      "status": "reviewed",
+      "reason": "本批在 51ce0828 基线上暂存 1 个纳管前端生产文件 frontend/src/utils/parts.ts 与 3 个测试文件（frontend/tests/ai-import-flow.spec.ts、export-filter-ai-panel.spec.ts、parts-reducer.spec.ts，按 v4 测试路径排除，不进入指纹与 files）：逐文件逐 hunk 审查 suspended 等待条目仅在 typeof call.arguments === 'string' 时展开 args，start_export 首帧直接 ExportFilterLaunchDialog、start_precheck 首帧直接 ImportPrepareCard、普通 create_task 保持 hitl、confirm_request→suspended 逆序缺 arguments 不抹既有 args、无 schema 旧参数保持通用卡；前端按规范未执行 IDEA Reformat，使用既有 vitest/vue-tsc/eslint 工具链；最终复跑相关三文件 58 passed/3 failed（3 个失败与主仓基线 BASELINE-export-filter-ai-panel.log 同名）、新增专项 9 passed/52 skipped、vue-tsc 与 eslint src/utils/parts.ts 日志均显式记录 rc=0、git diff --check 返回 0；未运行全量测试、浏览器/E2E、真实模型或服务，未提交前门禁待暂存后执行。",
+      "reviewedAt": "2026-12-22T16:09:00+08:00",
+      "reviewer": "agent-336 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "frontend/src/utils/parts.ts 的 suspended 等待条目补丁新增条件展开 ...(typeof call.arguments === 'string' ? { args: call.arguments } : {})：call.arguments 为原始 string 时原样写入 part.args，非 string（缺失/旧异常帧）不产生 args 键以保留已有 args；preflight 与既有字段不变，未改后端帧、审批、pending、ExportFilterLaunchDialog、ImportPrepareCard、generative_form 或 ui_request_upload。",
+          "reason": "用户批准修复 start_export 与同根 start_precheck 首帧因 suspended reducer 漏存 arguments 导致的通用 hitl 卡闪变；同类审计确认只扩展这两个同根工具的验证，不扩展其他卡型。",
+          "impact": "前端首帧展示与段参数：start_export 带完整筛选 schema 参数时首帧直接 ExportFilterLaunchDialog；start_precheck 带 taskId（如 {\"taskId\":\"7\"}）时首帧直接 ImportPrepareCard；普通 create_task CONFIRM 仍为 hitl；confirm_request→suspended 逆序且缺 arguments 不覆盖既有 args；无 schema 的旧 start_export 参数仍保持既有通用确认卡；后端契约、审批与存储不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存：仅 suspended waiting 分支的 upsertToolPart 补丁在 status 后新增一行 ...(typeof call.arguments === 'string' ? { args: call.arguments } : {})，与既有 preflight 条件落段和 requiresAction 并列；call.arguments 为 string 时原样落 part.args，不是 string 时不产生 args 键（upsertToolPart spread 合并保留已有 args），未改其他分支、组件或后端协议。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅在 parts.ts 使用语言级 typeof 判断原始 string（development-standards §2.2 允许只接受原始 string 时使用 typeof），未新增依赖、未修改 lodash 调用或既有公共工具方法；pom/package/锁文件未改。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "无 Java/Java API 变更；前端复用既有 PendingToolCallSnapshot.arguments: string 与 ToolPartPatch.args?: string 类型，未新增 any/断言或废弃 API；vue-tsc --noEmit 与 eslint src/utils/parts.ts 均返回 rc=0，日志 FINAL-vue-tsc.log/FINAL-eslint-parts.log 含命令、输出与退出码。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批生产改动为 reducer 单行对象展开，未新增或修改日志、catch、异常类型、错误出口或敏感信息输出；测试文件变更不改变生产异常处理。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "首帧卡片呈现修复：start_export 完整参数不再先显示通用拒绝/批准 hitl 卡而直接渲染既有 ExportFilterLaunchDialog，start_precheck 最小 taskId 参数直接渲染既有 ImportPrepareCard；未新增文案、未改 i18n、AiPanel.vue、组件样式或第二套交互状态机，普通 create_task 与无 schema 旧导出参数继续显示通用确认卡。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API/SSE 帧结构、Redis 键/脚本/TTL、锁、状态机、审批确认门、pending 持久化或恢复逻辑；仅消费后端 suspended 帧已存在的 toolCalls[].arguments 字段到前端段，前端无并发或 Redis 变更。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 解码、SSE 分帧、代理对/字素簇截断、字符串截断或流式解析；仅将既有 string 原样写入 part.args，git diff --cached --check 返回 0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 1 个生产文件 + 3 个测试文件逐文件逐 hunk 审查，测试按 v4 排除；FINAL-targeted-tests.log 相关三文件 58 passed/3 failed（3 个失败与主仓基线 BASELINE-export-filter-ai-panel.log 同名，未写成通过），FINAL-vue-tsc.log/FINAL-eslint-parts.log 均记录 rc=0，git diff --cached --check 返回 0；未运行全量测试、浏览器/E2E、真实模型、服务或提交后回归。"
+        }
+      }
     }
   ]
 }

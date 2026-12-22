@@ -426,6 +426,97 @@ describe('AI export filter terminal rendering', () => {
   }, 20_000)
 })
 
+describe('start_export suspended 首帧闪卡修复', () => {
+  it('仅 suspended 首帧直接渲染 ExportFilterLaunchDialog，不出现 hitl-gate/gate-actions/拒绝批准；confirm_request 后不覆盖', async () => {
+    const store = useAiStore()
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    const wrapper = mount(AiPanel)
+
+    store.handleFrame({
+      type: 'suspended',
+      runId: 'run-export',
+      seq: '1',
+      toolCalls: [{
+        toolCallId: 'export-suspended',
+        name: 'start_export',
+        type: 'function',
+        kind: 'CONFIRM',
+        arguments: args(),
+        status: 'PENDING',
+        executed: false
+      }]
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
+    const title = wrapper.get('[data-testid="card-title-export-suspended"]')
+    expect(title.text()).toBe('确认条件并开始导出')
+    const cardText = title.element.closest('article')?.textContent ?? ''
+    expect(cardText).not.toContain('拒绝')
+    expect(cardText).not.toContain('批准')
+    expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(true)
+    const before = store.messages
+      .flatMap((item) => item.parts)
+      .find((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'export-suspended')
+    expect(before?.args).toBe(args())
+
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId: 'export-suspended',
+      name: 'start_export',
+      args: args(),
+      runId: 'run-export',
+      seq: '2'
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(true)
+    const after = store.messages
+      .flatMap((item) => item.parts)
+      .filter((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'export-suspended')
+    expect(after).toHaveLength(1)
+    expect(after[0]?.seg).toBe(before?.seg)
+    expect(after[0]?.args).toBe(args())
+    expect(store.messages.flatMap((item) => item.parts).filter((part) => part.kind === 'tool')).toHaveLength(1)
+  })
+
+  it('无 schema 的旧 start_export 参数保持既有通用确认卡', async () => {
+    const store = useAiStore()
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    const wrapper = mount(AiPanel)
+
+    store.handleFrame({
+      type: 'suspended',
+      runId: 'run-export',
+      seq: '1',
+      toolCalls: [{
+        toolCallId: 'export-legacy',
+        name: 'start_export',
+        type: 'function',
+        kind: 'CONFIRM',
+        arguments: '{"taskId":"7"}',
+        status: 'PENDING',
+        executed: false
+      }]
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(false)
+    const part = store.messages
+      .flatMap((item) => item.parts)
+      .find((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'export-legacy')
+    expect(part?.args).toBe('{"taskId":"7"}')
+  })
+})
+
 describe('筛选中提交态取值（K3 契约）', () => {
   it('提交在途：本端 approved + syncing=false 时只读卡显示 draft 混合条件', async () => {
     const store = useAiStore()
