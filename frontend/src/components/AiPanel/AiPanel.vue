@@ -1390,7 +1390,7 @@ import {
   userTextArgsOf,
   type PartDiagnostic
 } from '@/utils/parts'
-import {projectDisplayText} from '@/utils/display-text'
+import {escapeProtocolTagLiterals, projectToolResultText} from '@/utils/display-text'
 import {isRenderableView} from '@/utils/resultview'
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
@@ -2826,7 +2826,7 @@ function markdownHtml(message: ChatMessage, block: Block): string {
   if (part?.kind !== 'text' && part?.kind !== 'reasoning') {
     return ''
   }
-  const text = part.kind === 'text' ? projectDisplayText(part.text) : part.text
+  const text = part.kind === 'text' ? escapeProtocolTagLiterals(part.text) : part.text
   const blockKey = `${message.id}:${part.seg}`
   const localeKey = currentLocaleKey()
   return part.streaming
@@ -4367,10 +4367,10 @@ function jsonValueText(value: unknown, depth: number, sensitive: boolean): strin
         return jsonValueText(JSON.parse(trimmed) as unknown, depth + 1, false)
       } catch (error) {
         logCaughtError(error, 'components/AiPanel/AiPanel.vue:3012', {dedupe: true})
-        return projectDisplayText(readableValue(value))
+        return projectToolResultText(readableValue(value))
       }
     }
-    return projectDisplayText(readableValue(value))
+    return projectToolResultText(readableValue(value))
   }
   if (isArray(value)) {
     return join(value.map((item) => jsonValueText(item, depth + 1, false)).filter((item) => !isEmpty(item)), '\n')
@@ -4383,7 +4383,8 @@ function jsonValueText(value: unknown, depth: number, sensitive: boolean): strin
 
 function displayToolResult(text: string | null | undefined): string {
   const raw = trim(text ?? '')
-  if (startsWith(raw, '{') || startsWith(raw, '[')) {
+  const projected = projectToolResultText(text) ?? ''
+  if ((startsWith(raw, '{') || startsWith(raw, '[')) && (startsWith(raw, '[') || projected === (text ?? ''))) {
     try {
       return jsonValueText(JSON.parse(raw) as unknown, 0, false)
     } catch (error) {
@@ -4391,7 +4392,7 @@ function displayToolResult(text: string | null | undefined): string {
       // 非完整 JSON 继续走既有文本清理。
     }
   }
-  return projectDisplayText(text) ?? ''
+  return projected
 }
 
 function toolResultText(part: ToolPart): string {

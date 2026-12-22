@@ -1491,6 +1491,61 @@
           "reason": "最终暂存 9 文件（2 生产纳入指纹 + 7 测试按 v4 排除）逐文件逐 hunk 审查，暂存 diff SHA-256 与 IMPLEMENTATION.diff 及生产 diff 与 PRODUCTION.diff 一致；同步 origin/main 2cdff9f1 后 diff 未变化；commit-core-36.log:70,164,1807,1910,1914,1921,1926 为 15+8+6+7=36/0/0 BUILD SUCCESS rc=0；commit-clean-compile-checkstyle-pmd.log:26,42,49,59,64 为 clean compile 409 源文件、0 Checkstyle violations、PMD 7.29.0 BUILD SUCCESS rc=0；IDEA Reformat 生产 2 文件 ok 无 diff；扩展批量失败按原披露保留（203 tests/18F/30E，5 个 SpTool ERROR 不计通过，纯基线 NOT_RUN），未宣称全绿；check-d6-sync --standards 与真实 pre-commit 结果见 commit-logs；全量后端、前端/E2E、服务、真实模型/Redis/多实例与 IDEA Inspect Code 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:654876f953f00c5994d0674818b974aa4a7034b777d6cb590d523832d8eb271e",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查最终暂存区 3 个纳管前端生产文件（3 个前端测试文件按 v4 排除）：AiPanel.vue 将正文 text 改为 escapeProtocolTagLiterals 展示转义、工具结果通道使用 projectToolResultText 并保证 JSON 数组先解析再逐值投影；display-text.ts 删除 PROTOCOL_NOTICE_RE/METADATA_KEYS/plainSegment/projectLine/TAG_PREFIXES/partialTagSuffix 等文案/元数据过滤与尾部裁剪，仅保留严格信封/分页 schema、KbText.wrap 完整包装、协议标签边界、代码区遮蔽与孤立闭标签原样保留（index>=cursor 写入 raw），projectDisplayText 更名 projectToolResultText；parts.ts 的 deriveCopyText 恢复为 parts 文本段原样 join，不再调用投影。已安全同步到 origin/main 43f73034（基线 3cbbb7fe 起上游仅改 AiPanel.vue 的 497/4856 两处，与批准 hunks 不重叠；同步后仅 AiPanel 行号因上游插入偏移，变更内容逐行一致，其余 3 个已跟踪文件 diff SHA-256 与批准 patch 一致，两份新增测试 blob hash 与 diff.patch 一致，无额外冲突）；DeepSeek 复审 DEEPSEEK-REVIEW-FINAL.md APPROVED、K3 终审 K31-REVIEW.md APPROVED。前端门禁实测 commit-frontend-96.log:146,147,151 为 8 文件 96/96 passed rc=0；commit-vue-tsc.log:1-2 为 npx vue-tsc --noEmit rc=0；commit-eslint-production.log:1-2 为生产 3 文件 npx eslint rc=0；git diff --cached --check RC=0。既有失败/flaky 按原披露保留：log-caught-error.spec.ts 10F/25P、ai-panel-parts-render.spec.ts 95F/134P、25 个旧 AI 测试文件批次 55F/155P 及 M-15/session-expiry 单跑 3/3，本轮未重跑，未宣称全绿；全量前端、后端编译/测试、浏览器/E2E、服务、真实模型/Redis/多实例为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T20:52:30+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（施工提交执行者；DeepSeek 复审 DEEPSEEK-REVIEW-FINAL.md 与 K3 终审 K31-REVIEW.md 已 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 AiPanel.vue：导入 escapeProtocolTagLiterals/projectToolResultText；markdownHtml 对 kind=text 使用 escapeProtocolTagLiterals 而非整段投影，user/assistant 正文与 reasoning 保留原文；jsonValueText 字符串值与 displayToolResult 仅工具结果通道调用 projectToolResultText；displayToolResult 对合法 JSON 数组始终先 JSON.parse(raw) 再逐值投影、对象保持信封/分页 schema 优先；未改其他卡片/健康探针/过期路径，上游 497/4856 改动保留。"
+        },
+        {
+          "path": "frontend/src/utils/display-text.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对 display-text.ts：删除自然语言通知正则 PROTOCOL_NOTICE_RE、16 个 METADATA_KEYS、app.ai/api.ai 行过滤与 TAG_PREFIXES/partialTagSuffix 尾部裁剪；保留严格 ToolResultEnvelope/read_tool_result 分页 schema、KbText.wrap 精确完整包装剥离、协议标签定界与代码区遮蔽；非完整/同形包装原样保留，孤立协议闭标签仅在 index>=cursor 时按原文写入 raw；不完整 JSON 不再返回空串；新增 escapeProtocolTagLiterals，projectDisplayText 更名 projectToolResultText，调用语义限定工具结果通道。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对 parts.ts：deriveCopyText 移除 projectDisplayText 调用，恢复为 parts 文本段原样 join('\\n\\n')，复制与编辑回填不再受展示投影影响；多 text 段连接、编辑覆盖确认与只回填不发送等既有规则不变，import 清理仅移除不再使用的投影依赖。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对前端生产 3 文件：继续复用既有 lodash（isEmpty/isBoolean/startsWith/trim 等）与 Markdown 代码区工具，无新增依赖或手写同义工具；删除的是文案/元数据正则过滤与尾部裁剪，保留的严格 schema 解析使用既有常量/集合与通用比较；无新包或锁文件变更。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对前端适用部分：无 Boolean 包装/triple-equals 等新增问题，新增/修改函数保持明确类型与显式大括号，展示函数命名清晰；后端 IDEA Reformat 不适用于本批前端文件（AGENTS 禁止前端 IDEA 格式化），已通过 vue-tsc --noEmit 与生产 3 文件 eslint rc=0。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未新增或修改 catch、日志、异常出口、重试或降级策略；不完整/非法 JSON 与形状不符内容按原文返回而非抛错或吞成空串；既有 logCaughtError 调用点未变，前端错误文案与敏感信息边界不变。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核对用户/assistant 正文不再被协议投影改写，只对三种协议标签字面量做展示层转义以避免被净化器吞掉；复制/编辑回填使用原文；代码块/行内代码与历史回放路径保持一致，未新增前端卡片或文案/i18n 键，范围外遗留项按施工报告 §6 保留未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未改后端、API/SSE 帧、Redis 键/TTL、锁、幂等、状态机或数据库；仅前端展示投影与工具结果渲染通道收敛，严格信封/分页 schema 与协议标签常量保持既有协议契约，不引入新协议字段或跨实例状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未改字节流、SSE 分帧、UTF-8 解码、代理对/字素簇截断或二次转码；协议标签和 KbText.NOTICE 中文常量逐字保留，代码区遮蔽按既有 markdownCodeRanges 处理，中文正文与孤立闭标签精确保留。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 6 文件（3 前端生产纳入指纹 + 3 测试按 v4 排除）逐文件逐 hunk 审查，同步 origin/main 43f73034 后仅 AiPanel 行号因上游非重叠插入偏移、变更内容与批准 patch 一致；commit-frontend-96.log:146,147,151 为 8 files/96 tests passed rc=0，commit-vue-tsc.log:1-2 为 VUE_TSC_RC=0，commit-eslint-production.log:1-2 为生产 3 文件 ESLINT_RC=0，git diff --cached --check RC=0；既有 10F/25P、95F/134P、25 文件批次 55F/155P 及 flaky 归因维持原披露、本轮未重跑；check-d6-sync --standards 与真实 pre-commit 结果见 commit-logs；全量前端、后端测试、浏览器/E2E、服务、真实模型/Redis/多实例为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
