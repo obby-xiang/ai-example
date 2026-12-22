@@ -91,7 +91,7 @@ class ToolResultClearingTest {
 		String placeholder = responseData(plan.messages()).get(0);
 
 		assertThat(placeholder).isEqualTo("[较早的工具结果已清理；当前内容不代表原始结果全文]");
-		assertThat(placeholder).startsWith(ToolResultClearing.PLACEHOLDER_PREFIX)
+		assertThat(placeholder).isEqualTo(ToolResultClearing.PLACEHOLDER_TEXT)
 			.doesNotContain("list_tasks")
 			.doesNotContain("toolCallId")
 			.doesNotContain("tokens")
@@ -127,20 +127,42 @@ class ToolResultClearingTest {
 			.isEmpty();
 	}
 
-	/** 上一版占位符 `[较早的工具结果已清理]` 仍识别为已清除（历史/快照兼容）。 */
+	/** 旧版占位符不再识别（不保留旧数据兼容）：旧文案按普通原文处理。 */
 	@Test
-	void previousPlaceholderIsStillRecognized() {
-		assertThat(ToolResultClearing.isAlreadyCleared("[较早的工具结果已清理]")).isTrue();
+	void legacyPlaceholdersAreNoLongerRecognized() {
+		assertThat(ToolResultClearing.isAlreadyCleared("[较早的工具结果已清理]")).isFalse();
+		assertThat(ToolResultClearing.isAlreadyCleared(
+				"[工具结果已清除：list_tasks · ≈120 tokens · toolCallId=c-1]")).isFalse();
 		assertThat(ToolResultClearing.isAlreadyCleared(ToolResultClearing.PLACEHOLDER_TEXT)).isTrue();
 	}
 
-	/** B5：旧版 `[工具结果已清除：…]` 仍识别为已清除（迁移期历史不重复清除/重复记账）。 */
+	/** 现行占位符仅按精确文本识别：普通文本前缀碰撞不得误判为已清除。 */
 	@Test
-	void legacyClearedPrefixIsStillRecognized() {
-		String legacy = "[工具结果已清除：list_tasks · ≈120 tokens · toolCallId=c-1]";
-
-		assertThat(ToolResultClearing.isAlreadyCleared(legacy)).isTrue();
+	void onlyExactCurrentPlaceholderIsRecognized() {
+		assertThat(ToolResultClearing.isAlreadyCleared(ToolResultClearing.PLACEHOLDER_TEXT + "：补充正文")).isFalse();
+		assertThat(ToolResultClearing.isAlreadyCleared("前缀" + ToolResultClearing.PLACEHOLDER_TEXT)).isFalse();
+		assertThat(ToolResultClearing.isAlreadyCleared(ToolResultClearing.PLACEHOLDER_TEXT + " ")).isFalse();
 		assertThat(ToolResultClearing.isAlreadyCleared(ToolResultClearing.PLACEHOLDER_TEXT)).isTrue();
+	}
+
+	/** 前缀碰撞的普通结果必须按原文照常清除，不能被误当成已清除而跳过。 */
+	@Test
+	void prefixCollisionResultIsStillClearedAsRawText() {
+		String collision = ToolResultClearing.PLACEHOLDER_TEXT + "（原始结果补充）";
+		List<Message> messages = List.of(
+				AssistantMessage.builder()
+					.content("")
+					.toolCalls(List.of(new AssistantMessage.ToolCall("c-x", "function", "list_tasks", "{}")))
+					.build(),
+				ToolResponseMessage.builder()
+					.responses(List.of(new ToolResponseMessage.ToolResponse("c-x", "list_tasks", collision)))
+					.build(),
+				new UserMessage("继续"));
+
+		ToolResultClearing.Plan plan = ToolResultClearing.plan(messages, 0, Set.of());
+
+		assertThat(plan.clearedIds()).containsExactly("c-x");
+		assertThat(responseData(plan.messages()).get(0)).isEqualTo(ToolResultClearing.PLACEHOLDER_TEXT);
 	}
 
 	/** 幂等：已清除的占位符不再重复清除（重复跑压缩不该反复记账）。 */
@@ -256,7 +278,7 @@ class ToolResultClearingTest {
 
 		assertThat(plan.clearedIds()).containsExactly("c-1");
 		List<String> data = responseData(plan.messages());
-		assertThat(data.get(0)).startsWith(ToolResultClearing.PLACEHOLDER_PREFIX);
+		assertThat(data.get(0)).isEqualTo(ToolResultClearing.PLACEHOLDER_TEXT);
 		assertThat(data.get(1)).isEqualTo("第二份".repeat(50));
 	}
 

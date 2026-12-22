@@ -998,7 +998,7 @@ class ContextCompactorTest {
 		}).compact(requestWith(messages, 70000, 25000, Set.of()));
 
 		assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.L2);
-		assertThat(transcript.get()).as("摘要输入不得是 L1 占位符").doesNotContain(ToolResultClearing.PLACEHOLDER_PREFIX)
+		assertThat(transcript.get()).as("摘要输入不得是 L1 占位符").doesNotContain(ToolResultClearing.PLACEHOLDER_TEXT)
 			.contains("原始工具结果");
 	}
 

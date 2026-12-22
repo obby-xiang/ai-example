@@ -202,8 +202,8 @@ class CorrectionPrefixTurnBudgetTest {
 
         List<Message> persisted = persistedHistory();
         assertThat(oldResultText(result.conversationHistory(), "old-1"))
-                .startsWith(ToolResultClearing.PLACEHOLDER_PREFIX);
-        assertThat(oldResultText(persisted, "old-1")).startsWith(ToolResultClearing.PLACEHOLDER_PREFIX);
+                .isEqualTo(ToolResultClearing.PLACEHOLDER_TEXT);
+        assertThat(oldResultText(persisted, "old-1")).isEqualTo(ToolResultClearing.PLACEHOLDER_TEXT);
         assertPrefixOriginalAndNormalized(result, persisted);
     }
 

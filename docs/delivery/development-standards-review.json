@@ -1441,6 +1441,56 @@
           "reason": "最终暂存 7 文件（2 生产纳入指纹 + 5 相关测试按 v4 排除）逐文件逐 hunk 审查并与已批准 IMPLEMENTATION.diff SHA-256 一致；同步 origin/main a85fb149 后仅带入上游提示词/AiTools 与 ledger 文件且与 7 个批准文件无重叠；commit-tests-targeted-8.log:539,546 为 8/0/0、commit-tests-related-batch.log:4730,4733 为 187 tests/6F/1E（既有基线失败逐项列于报告，新增用例均通过）、commit-tests-sync-preserved-36.log:233,240 为 36/0/0、commit-clean-test-compile.log:26,44,66 为 409+952 源文件 BUILD SUCCESS、commit-checkstyle.log:11,13 为 0 violations、commit-pmd.log:12,22 为 PMD 7.29.0 BUILD SUCCESS；rebase 到 a85fb149 后复跑 commit-rebased-tests-targeted-8.log:539,546 为 8/0/0、commit-rebased-tests-related-batch.log:4730,4733 为 187 tests/6F/1E、commit-rebased-clean-test-compile.log:26,44,66 为 409+952 源文件 BUILD SUCCESS、commit-rebased-checkstyle.log:11,13 为 0 violations、commit-rebased-pmd.log:12,22 为 PMD 7.29.0 BUILD SUCCESS；check-d6-sync --standards 与真实 pre-commit 结果见 commit-logs；全量后端、前端/E2E、服务、真实模型/Redis/多实例与 IDEA Inspect Code 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:bc906ea6082ac248974e8454206dcd1c47187a67685ed18dd30f9fbca8634dd7",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查最终暂存区 2 个纳管生产文件（7 个相关测试文件按 v4 排除）：ToolResultClearing.java 删除冗余 PLACEHOLDER_PREFIX 与 LEGACY_PLACEHOLDER_PREFIX 旧兼容常量及 startsWith 分支，isAlreadyCleared 改为 Strings.CS.equals(data, PLACEHOLDER_TEXT) 精确匹配；RunMemoryMerge.java 将 CLEARED_TOOL_RESULT_PREFIX 更名为 CLEARED_TOOL_RESULT_PLACEHOLDER、删除 LEGACY_CLEARED_TOOL_RESULT_PREFIX 与 startsWith 分支，isClearedPlaceholder 改为 Strings.CS.equals 精确匹配；清理预算、pin/HITL/活跃 run 保护、跨 run 单调清除、摘要/裁剪/排序及调用链均未改逻辑。已安全同步到 origin/main 2cdff9f1，上游改动文件与本批 9 文件无重叠，同步后暂存 diff SHA-256 dd82ca979ad136d9ca06b365642e6195a654eeb8853f38b5906c817522a08293 与 IMPLEMENTATION.diff 一致，生产 diff SHA-256 2678073cbdcced80259e97f667248d4629bafb6fc0bdecea94e5df21090be480 与 PRODUCTION.diff 一致。DeepSeek 最终复审 agent-xs8g15di APPROVED、K3 终审 K31-REVIEW.md APPROVED；IDEA Reformat 仅 2 个生产文件返回 ok 且与备份逐字节一致；commit-core-36.log:70,164,1807,1910,1914,1921,1926 为核心 36/0/0 BUILD SUCCESS rc=0；commit-clean-compile-checkstyle-pmd.log:26,42,49,59,64 为 clean compile 409 源文件、0 Checkstyle violations、PMD 7.29.0 BUILD SUCCESS rc=0；git diff --cached --check RC=0。扩展批量维持原披露 GREEN-related-batch.log:4304,4307 为 203 tests/18 failures/30 errors BUILD FAILURE，5 个 SpToolCallingManagerTurnBudgetTest 修改断言所在方法均为 ERROR（:4276,4288,4290,4292,4300），不计入动态通过证据，纯基线运行 NOT_RUN，未宣称全绿；全量后端、前端/E2E、服务、真实模型/Redis/多实例与 IDEA Inspect Code 为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T20:41:45+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（施工提交执行者；DeepSeek 复审 agent-xs8g15di 与 K3 终审 K31-REVIEW.md 已 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolResultClearing.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 ToolResultClearing.java：新增 Apache Commons Strings import；删除 PLACEHOLDER_PREFIX 冗余常量与 LEGACY_PLACEHOLDER_PREFIX 旧兼容常量；Javadoc 同步为仅精确匹配当前占位符；isAlreadyCleared 由 startsWith 双前缀判断收窄为 Strings.CS.equals(data, PLACEHOLDER_TEXT)；预算、pin 窗口、受保护 run/HITL、替换与清理台账逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 RunMemoryMerge.java：CLEARED_TOOL_RESULT_PREFIX 更名为 CLEARED_TOOL_RESULT_PLACEHOLDER 并同步 Javadoc；删除 LEGACY_CLEARED_TOOL_RESULT_PREFIX 旧兼容常量；isClearedPlaceholder 由 startsWith 双前缀判断收窄为 Strings.CS.equals(data, CLEARED_TOOL_RESULT_PLACEHOLDER)；窗口按 run 分块、摘要前缀、裁剪、清除单向覆盖与收敛流程未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对两个生产文件：精确判等复用既有 Apache Commons Lang Strings.CS.equals，ToolResultClearing 新增 Strings import 属于既有依赖；未新增依赖、工具类、常量副本或手写同义判等，删除冗余前缀与旧兼容常量。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对：常量 CLEARED_TOOL_RESULT_PLACEHOLDER 与 PLACEHOLDER_TEXT 命名和 Javadoc 同步精确匹配行为；无废弃 StringUtils 比较调用、无集合/布尔/JSON/方法规模变化；IDEA Reformat 仅 ToolResultClearing.java 与 RunMemoryMerge.java 返回 ok 且与备份逐字节一致；Checkstyle 0 violations、PMD 7.29.0 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "两个生产文件未新增或修改 catch、日志、异常出口、重试或降级路径；仅收窄内部占位符精确判等并删除旧兼容常量/分支，清理与合并正常路径保持不变。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无前端、卡片、用户文案或 i18n 改动；占位符正文逐字保留，仅后端内部清理幂等与合并单调判据从 startsWith 收窄为精确相等。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未改 API、SSE、Redis 键/TTL、锁、幂等键、帧或并发状态机；RunMemoryMerge 仅收窄内部占位符识别，跨 run 单向清除、窗口分块、摘要/裁剪/排序与调用链不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、SSE 分帧、截断、代理对/字素簇或二次转码；占位符中文文本逐字未变，git diff --cached --check RC=0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 9 文件（2 生产纳入指纹 + 7 测试按 v4 排除）逐文件逐 hunk 审查，暂存 diff SHA-256 与 IMPLEMENTATION.diff 及生产 diff 与 PRODUCTION.diff 一致；同步 origin/main 2cdff9f1 后 diff 未变化；commit-core-36.log:70,164,1807,1910,1914,1921,1926 为 15+8+6+7=36/0/0 BUILD SUCCESS rc=0；commit-clean-compile-checkstyle-pmd.log:26,42,49,59,64 为 clean compile 409 源文件、0 Checkstyle violations、PMD 7.29.0 BUILD SUCCESS rc=0；IDEA Reformat 生产 2 文件 ok 无 diff；扩展批量失败按原披露保留（203 tests/18F/30E，5 个 SpTool ERROR 不计通过，纯基线 NOT_RUN），未宣称全绿；check-d6-sync --standards 与真实 pre-commit 结果见 commit-logs；全量后端、前端/E2E、服务、真实模型/Redis/多实例与 IDEA Inspect Code 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

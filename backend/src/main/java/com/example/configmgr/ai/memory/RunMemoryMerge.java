@@ -77,25 +77,19 @@ public final class RunMemoryMerge {
     public static final String COMPACTED_KEY = "compacted";
 
     /**
-     * L1 工具结果占位符前缀（与 {@code ToolResultClearing#PLACEHOLDER_PREFIX} 同值；单测钉住）。
+     * L1 工具结果占位符精确文本（与 {@code ToolResultClearing#PLACEHOLDER_TEXT} 同值；单测钉住）。
      *
      * <p>清除是<b>会话级单调事实</b>：占位符一旦落下，任何写者都不许把同一条结果还原成原文 ——
      * 轮内的工具预算清除只改"本轮请求"的历史副本，被清的多是别的 run 的结果；若收敛时整块保留旧块，
      * 清除就永远丢（窗口原文还在、下一轮再清一次、L3 永远"清一下就够了"，谱系停在 L2）。
      */
-    public static final String CLEARED_TOOL_RESULT_PREFIX = "[较早的工具结果已清理；当前内容不代表原始结果全文]";
+    public static final String CLEARED_TOOL_RESULT_PLACEHOLDER = "[较早的工具结果已清理；当前内容不代表原始结果全文]";
 
     /**
-     * 旧版占位符前缀：历史/快照里的旧占位符仍须识别为已清除。
-     */
-    private static final String LEGACY_CLEARED_TOOL_RESULT_PREFIX = "[较早的工具结果已清理]";
-
-    /**
-     * 占位符命中即"已清除"（会话级单调事实）。
+     * 占位符精确命中即"已清除"（会话级单调事实，不按前缀识别）。
      */
     private static boolean isClearedPlaceholder(String data) {
-        return data != null && (data.startsWith(CLEARED_TOOL_RESULT_PREFIX)
-                || data.startsWith(LEGACY_CLEARED_TOOL_RESULT_PREFIX));
+        return Strings.CS.equals(data, CLEARED_TOOL_RESULT_PLACEHOLDER);
     }
 
     private RunMemoryMerge() {

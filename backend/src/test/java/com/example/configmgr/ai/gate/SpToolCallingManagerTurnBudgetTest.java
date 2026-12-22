@@ -168,8 +168,8 @@ class SpToolCallingManagerTurnBudgetTest {
 
 		List<Message> history = result.conversationHistory();
 		assertThat(history).as("清结果不删消息").hasSize(historyWithOldResults().size() + 2);
-		assertThat(oldResultText(history, "old-1")).startsWith(ToolResultClearing.PLACEHOLDER_PREFIX);
-		assertThat(oldResultText(history, "old-2")).startsWith(ToolResultClearing.PLACEHOLDER_PREFIX);
+		assertThat(oldResultText(history, "old-1")).isEqualTo(ToolResultClearing.PLACEHOLDER_TEXT);
+		assertThat(oldResultText(history, "old-2")).isEqualTo(ToolResultClearing.PLACEHOLDER_TEXT);
 		assertThat(newResultText(history)).as("本批结果在 pin 窗口内，不被清除").contains("执行成功：c-1");
 		assertPairing(history);
 	}
@@ -212,7 +212,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		assertThat(oldResultText(history, "old-1")).as("未决 HITL 条目的结果不清除")
 			.isEqualTo("旧结果一：任务列表 A");
 		assertThat(oldResultText(history, "old-2")).as("其余旧结果照常清除")
-			.startsWith(ToolResultClearing.PLACEHOLDER_PREFIX);
+			.isEqualTo(ToolResultClearing.PLACEHOLDER_TEXT);
 		assertPairing(history);
 	}
 
@@ -400,8 +400,8 @@ class SpToolCallingManagerTurnBudgetTest {
 
 		List<Message> history = result.conversationHistory();
 		assertThat(oldResultText(history, "old-1")).as("可清的旧结果必须先被清除")
-			.startsWith(ToolResultClearing.PLACEHOLDER_PREFIX);
-		assertThat(oldResultText(history, "old-2")).startsWith(ToolResultClearing.PLACEHOLDER_PREFIX);
+			.isEqualTo(ToolResultClearing.PLACEHOLDER_TEXT);
+		assertThat(oldResultText(history, "old-2")).isEqualTo(ToolResultClearing.PLACEHOLDER_TEXT);
 		assertThat(ToolResultEnvelope.fromJson(oldResultText(history, "old-3")).truncated())
 			.as("清除足够时不得先削最新结果").isFalse();
 		// 台账里必须有这条 L1（清了多少、清了谁），而不是只留一条 trace
@@ -596,7 +596,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		assertThat(broken.contextLedger(SESSION_ID)).isEmpty();
 		assertThat(oldResultText(result.conversationHistory(), "old-1")).as("记账失败 ⇒ 清除未落地")
 			.isNotEqualTo(ToolResultClearing.placeholder())
-			.doesNotStartWith(ToolResultClearing.PLACEHOLDER_PREFIX);
+			.isNotEqualTo(ToolResultClearing.PLACEHOLDER_TEXT);
 		assertThat(this.executed).as("工具只执行一次").containsExactly("c-1");
 	}
 
@@ -792,7 +792,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(longHistory), responseWithoutUsage("c-1"));
 
 		assertThat(oldResultText(result.conversationHistory(), "old-1"))
-			.startsWith(ToolResultClearing.PLACEHOLDER_PREFIX);
+			.isEqualTo(ToolResultClearing.PLACEHOLDER_TEXT);
 	}
 
 	/**

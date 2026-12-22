@@ -186,7 +186,7 @@ class ResumeContextCompactionTest {
 		List<String> toolData = new ArrayList<>();
 		history.stream().filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast)
 			.forEach(message -> message.getResponses().forEach(response -> toolData.add(response.responseData())));
-		assertThat(toolData.get(0)).startsWith(ToolResultClearing.PLACEHOLDER_PREFIX);
+		assertThat(toolData.get(0)).isEqualTo(ToolResultClearing.PLACEHOLDER_TEXT);
 		// ② 压缩后的历史已写回快照（否则下一轮 converge 会把原文覆盖回来）
 		assertThat(toolData.stream().filter(ToolResultClearing::isAlreadyCleared).count()).isGreaterThanOrEqualTo(1);
 		// L1 不删消息：重建的 SYSTEM + 1 user + 6×(assistant+tool) + 挂起轮的 assistant + 重建的 tool = 16 条

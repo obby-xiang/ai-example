@@ -37,7 +37,8 @@ class RunMemoryMergeTest {
 
 	private static final int WINDOW = 40;
 
-	private static final String CLEARED_PLACEHOLDER = "[工具结果已清除：get_config_def · ≈12 tokens · toolCallId=c-b]";
+	private static final String CLEARED_PLACEHOLDER =
+			com.example.configmgr.ai.context.ToolResultClearing.PLACEHOLDER_TEXT;
 
 	@Test
 	void earlierRunConvergingAfterTheLaterOneKeepsBothBlocksInStartOrder() {
@@ -236,12 +237,12 @@ class RunMemoryMergeTest {
 		List<Message> after = RunMemoryMerge.merge(window, history, A, true, WINDOW);
 
 		assertThat(toolResponse(after, "c-b")).as("占位符是会话级单调事实，不得被旧块还原成原文")
-			.startsWith("[工具结果已清除：");
+			.isEqualTo(CLEARED_PLACEHOLDER);
 		assertThat(texts(after)).as("原文不得在窗口里留下第二份").doesNotContain("原文结果");
 	}
 
 	@Test
-	void previousClearedPlaceholderIsNeverRestoredToRawText() {
+	void legacyPlaceholderDoesNotOverrideRawWindowResult() {
 		String previous = "[较早的工具结果已清理]";
 		List<Message> window = RunMemoryMerge.merge(List.of(),
 				List.of(user("B问"), toolCall("B1", "c-b"), toolResult("c-b", "原文结果")), B, true, WINDOW);
@@ -251,8 +252,21 @@ class RunMemoryMergeTest {
 
 		List<Message> after = RunMemoryMerge.merge(window, history, A, true, WINDOW);
 
-		assertThat(toolResponse(after, "c-b")).as("上一版占位符仍识别为已清除").isEqualTo(previous);
-		assertThat(texts(after)).doesNotContain("原文结果");
+		assertThat(toolResponse(after, "c-b")).as("旧版占位符不再识别为已清除，不得覆盖原文").isEqualTo("原文结果");
+	}
+
+	@Test
+	void prefixedLookalikeDoesNotOverrideRawWindowResult() {
+		String lookalike = CLEARED_PLACEHOLDER + " 追加正文";
+		List<Message> window = RunMemoryMerge.merge(List.of(),
+				List.of(user("B问"), toolCall("B1", "c-b"), toolResult("c-b", "原文结果")), B, true, WINDOW);
+		List<Message> history = new ArrayList<>(replaceResult(window, "c-b", lookalike));
+		history.add(user("A问"));
+		history.add(assistant("A答"));
+
+		List<Message> after = RunMemoryMerge.merge(window, history, A, true, WINDOW);
+
+		assertThat(toolResponse(after, "c-b")).as("前缀相似文本不得被当作占位符").isEqualTo("原文结果");
 	}
 
 	@Test
@@ -268,7 +282,7 @@ class RunMemoryMergeTest {
 		List<Message> after = RunMemoryMerge.merge(window, staleHistory, A, true, WINDOW);
 
 		assertThat(toolResponse(after, "c-b")).as("迟到的原文不得覆盖已清除的占位符")
-			.startsWith("[工具结果已清除：");
+			.isEqualTo(CLEARED_PLACEHOLDER);
 	}
 
 	@Test
@@ -282,7 +296,7 @@ class RunMemoryMergeTest {
 		List<Message> after = RunMemoryMerge.merge(clearedWindow, staleSameRun, A, true, WINDOW);
 
 		assertThat(toolResponse(after, "c-a")).as("本 run 块被替换时也不得恢复已清除原文")
-			.startsWith("[工具结果已清除：");
+			.isEqualTo(CLEARED_PLACEHOLDER);
 	}
 
 	/**
@@ -329,11 +343,11 @@ class RunMemoryMergeTest {
 		assertThat(texts(after)).containsExactly("旧会话问题", "T1", "", "B问", "B答");
 	}
 
-	/** 占位符前缀与清除生产方（{@code ToolResultClearing#PLACEHOLDER_PREFIX}）必须同源。 */
+	/** 占位符精确文本与清除生产方（{@code ToolResultClearing#PLACEHOLDER_TEXT}）必须同源。 */
 	@Test
-	void clearedPrefixMatchesTheProducerConstant() {
-		assertThat(RunMemoryMerge.CLEARED_TOOL_RESULT_PREFIX)
-			.isEqualTo(com.example.configmgr.ai.context.ToolResultClearing.PLACEHOLDER_PREFIX);
+	void clearedPlaceholderMatchesTheProducerConstant() {
+		assertThat(RunMemoryMerge.CLEARED_TOOL_RESULT_PLACEHOLDER)
+			.isEqualTo(com.example.configmgr.ai.context.ToolResultClearing.PLACEHOLDER_TEXT);
 	}
 
 	/** 摘要的 metadata 键与压缩生产方（{@code ContextEstimator#COMPACTED_KEY}）必须同源。 */

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 
@@ -45,16 +46,6 @@ public final class ToolResultClearing {
      * 占位符正文（模型面/用户面同一份中性文案；不含工具名、token 估算或 toolCallId）。
      */
     public static final String PLACEHOLDER_TEXT = "[较早的工具结果已清理；当前内容不代表原始结果全文]";
-
-    /**
-     * 占位符前缀（= 中性正文；幂等判据：已清除的一条不再重复清除/重复计费）。
-     */
-    public static final String PLACEHOLDER_PREFIX = PLACEHOLDER_TEXT;
-
-    /**
-     * 旧版占位符前缀：历史/快照里已落下的旧占位符仍须识别为已清除，避免被当作原文再次处理。
-     */
-    private static final String LEGACY_PLACEHOLDER_PREFIX = "[较早的工具结果已清理]";
 
     /**
      * 一对被清除的工具结果。
@@ -203,11 +194,10 @@ public final class ToolResultClearing {
     }
 
     /**
-     * 是否已是占位符（幂等判据：当前占位符与旧版占位符均视为已清除）。
+     * 是否已是当前占位符（幂等判据：仅精确匹配当前占位符文本，不按前缀误判普通文本）。
      */
     public static boolean isAlreadyCleared(String data) {
-        return data != null && (data.startsWith(PLACEHOLDER_PREFIX)
-                || data.startsWith(LEGACY_PLACEHOLDER_PREFIX));
+        return Strings.CS.equals(data, PLACEHOLDER_TEXT);
     }
 
     /**
