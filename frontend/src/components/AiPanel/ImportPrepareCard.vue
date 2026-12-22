@@ -33,65 +33,63 @@
       <form class="min-w-0" :aria-busy="submitting ? 'true' : 'false'" @submit.prevent="submit">
         <div :class="FORM_FIELDS_SCROLL">
           <div :class="FORM_FIELDS_COLUMN">
-            <div :class="INLINE_OPTIONS_ROW" data-testid="import-prepare-options-row">
-              <div :class="INLINE_OPTION_GROUP" data-testid="import-prepare-template-field">
-                <span
-                    id="import-prepare-template-label"
-                    :class="INLINE_FIELD_LABEL"
-                    data-testid="import-prepare-template-label"
-                >{{ t('ai.importPrepare.templateLabel') }}</span>
-                <button
-                    type="button"
-                    :class="TEMPLATE_LINK"
-                    :disabled="templateDisabled"
-                    :aria-busy="busy === 'templates' ? 'true' : 'false'"
-                    data-testid="import-prepare-template"
-                    @click="downloadTemplate"
-                >
-                  <span v-if="busy === 'templates'" :class="SPINNER_CANCEL" aria-hidden="true"></span>
-                  {{ busy === 'templates' ? t('ai.importPrepare.downloading') : t('ai.importPrepare.template') }}
-                </button>
-              </div>
-              <div
-                  :class="INLINE_OPTION_GROUP"
-                  role="radiogroup"
-                  aria-labelledby="import-prepare-mode-label"
-                  data-testid="import-prepare-mode-field"
+            <div :class="INLINE_OPTION_GROUP" data-testid="import-prepare-template-field">
+              <span
+                  id="import-prepare-template-label"
+                  :class="INLINE_FIELD_LABEL"
+                  data-testid="import-prepare-template-label"
+              >{{ t('ai.importPrepare.templateLabel') }}</span>
+              <button
+                  type="button"
+                  :class="TEMPLATE_LINK"
+                  :disabled="templateDisabled"
+                  :aria-busy="busy === 'templates' ? 'true' : 'false'"
+                  data-testid="import-prepare-template"
+                  @click="downloadTemplate"
               >
-                <span
-                    id="import-prepare-mode-label"
-                    :class="INLINE_FIELD_LABEL"
-                    data-testid="import-prepare-mode-label"
-                >{{ t('ai.importPrepare.modeLabel') }}</span>
-                <span :class="RADIO_GROUP" data-testid="import-prepare-radio-group">
-                  <label :class="RADIO_LABEL">
-                    <input
-                        type="radio"
-                        name="import-prepare-mode"
-                        value="EXCEL"
-                        :class="RADIO_INPUT"
-                        :checked="mode === 'EXCEL'"
-                        :disabled="modeLocked"
-                        data-testid="import-prepare-mode-EXCEL"
-                        @change="setMode('EXCEL')"
-                    >
-                    <span>{{ t('ai.importPrepare.modeExcel') }}</span>
-                  </label>
-                  <label :class="RADIO_LABEL">
-                    <input
-                        type="radio"
-                        name="import-prepare-mode"
-                        value="ZIP"
-                        :class="RADIO_INPUT"
-                        :checked="mode === 'ZIP'"
-                        :disabled="modeLocked"
-                        data-testid="import-prepare-mode-ZIP"
-                        @change="setMode('ZIP')"
-                    >
-                    <span>{{ t('ai.importPrepare.modeZip') }}</span>
-                  </label>
-                </span>
-              </div>
+                <span v-if="busy === 'templates'" :class="SPINNER_CANCEL" aria-hidden="true"></span>
+                {{ busy === 'templates' ? t('ai.importPrepare.downloading') : t('ai.importPrepare.template') }}
+              </button>
+            </div>
+            <div
+                :class="INLINE_OPTION_GROUP"
+                role="radiogroup"
+                aria-labelledby="import-prepare-mode-label"
+                data-testid="import-prepare-mode-field"
+            >
+              <span
+                  id="import-prepare-mode-label"
+                  :class="INLINE_FIELD_LABEL"
+                  data-testid="import-prepare-mode-label"
+              >{{ t('ai.importPrepare.modeLabel') }}</span>
+              <span :class="RADIO_GROUP" data-testid="import-prepare-radio-group">
+                <label :class="RADIO_LABEL">
+                  <input
+                      type="radio"
+                      name="import-prepare-mode"
+                      value="EXCEL"
+                      :class="RADIO_INPUT"
+                      :checked="mode === 'EXCEL'"
+                      :disabled="modeLocked"
+                      data-testid="import-prepare-mode-EXCEL"
+                      @change="setMode('EXCEL')"
+                  >
+                  <span>{{ t('ai.importPrepare.modeExcel') }}</span>
+                </label>
+                <label :class="RADIO_LABEL">
+                  <input
+                      type="radio"
+                      name="import-prepare-mode"
+                      value="ZIP"
+                      :class="RADIO_INPUT"
+                      :checked="mode === 'ZIP'"
+                      :disabled="modeLocked"
+                      data-testid="import-prepare-mode-ZIP"
+                      @change="setMode('ZIP')"
+                  >
+                  <span>{{ t('ai.importPrepare.modeZip') }}</span>
+                </label>
+              </span>
             </div>
             <div class="min-w-0">
               <label id="import-file-field-label" for="import-upload-file" class="sr-only">{{
@@ -202,6 +200,11 @@
             </div>
           </div>
         </div>
+        <p
+            v-if="!isReadonlyView"
+            class="mt-[8px] text-[12px] leading-[1.55] text-[#57606a]"
+            data-testid="import-prepare-action-hint"
+        >{{ t('ai.importPrepare.actionHint') }}</p>
         <div v-if="!isReadonlyView" class="mt-[8px] flex flex-wrap items-center justify-end gap-2">
           <button
               type="button"
@@ -315,7 +318,6 @@ const GF_SUBMIT = `flex-none whitespace-nowrap min-w-[56px] rounded-[8px] px-[13
 const GF_COMPACT = `min-h-[24px] rounded-[6px] border border-solid border-[#e3e6ea] bg-white px-[8px] py-[2px] text-[11.8px] text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:cursor-default disabled:opacity-50 ${GF_FOCUS}`
 const ICON_BUTTON = `inline-flex h-[24px] w-[24px] items-center justify-center rounded-[6px] border border-solid border-[#e3e6ea] bg-white text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:cursor-default disabled:opacity-50 ${GF_FOCUS}`
 const FMSG = 'block text-[11.8px] leading-[1.5] text-[#c0392b] bg-[#fdf1ef] border border-solid border-[#f0d5d0] rounded-[6px] px-[8px] py-[5px]'
-const INLINE_OPTIONS_ROW = 'flex min-w-0 flex-wrap items-center gap-x-[12px] gap-y-[4px]'
 const INLINE_OPTION_GROUP = 'flex flex-none items-center gap-[6px]'
 const INLINE_FIELD_LABEL = 'flex-none whitespace-nowrap text-[12.2px] text-[#57606a]'
 const FORM_FIELDS_SCROLL = 'min-w-0 overflow-visible p-1'

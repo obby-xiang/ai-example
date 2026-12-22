@@ -401,6 +401,7 @@
       "defsFromTaskRecord": "Configuration items follow the task record",
       "filesFromTaskRecord": "File list follows the task record",
       "noDefs": "No configuration items selected yet",
+      "actionHint": "A precheck job will start after submission.",
       "submit": "Submit",
       "submitting": "Submitting…",
       "cancel": "Cancel"
@@ -1709,6 +1710,7 @@
     "cancel": "Cancel",
     "launch": "Start export",
     "launching": "Starting…",
+    "actionHint": "An export job will start after submission.",
     "launchFailed": "The export could not be started. Your entries are preserved; retry.",
     "schemaLoadFailed": "The filter configuration could not be loaded. Your input was preserved. Please try again."
   },

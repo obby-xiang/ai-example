@@ -257,6 +257,92 @@
           "reason": "逐文件核对 6 份调研文档的官方 URL、观测日期 2026-12-23 与结论边界（Ag-UI spec 1.0/draft、CopilotKit v1/v2、Vercel HTML/.md 差异与旧 cookbook 排除、LangGraph 后端部署限定、当前项目基线 343834a6 范围声明）；K3 最终审查 K31-REVIEW-FINAL2.md APPROVED；已将本机绝对路径替换为占位符且不改结论；完成 2026-12-22 归档并保持逻辑历史前缀。文档任务不运行生产测试/编译/服务，测试与运行时验证为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:2b06c12e01d42cf3560614d6c667bbe31b69f33be80071b22ee9b5eafd565c7d",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 核对提交后果提示与 IMPORT 上传卡两行布局这 8 个路径（6 个非测试生产文件计入 v4 指纹 + 2 个测试文件按 v4 规则排除）：ExportFilterLaunchDialog/ExportFilterForm/FormRenderer 以可选 actionHint prop 只新增一行提示、默认空串且只读不渲染；ImportPrepareCard 把模板与文件类型拆成两个独立行容器并保留提示行；两份 locale 文案与用户规格逐字一致；测试仅追加/改写相关用例，不改变产品断言。已实际复跑相关 5 文件 128/128 通过、npx vue-tsc --noEmit EXIT=0、npx eslint src EXIT=0（FINAL-128.log、FINAL-vue-tsc.log、FINAL-eslint.log）；独立 DeepSeek 审查 DEEPSEEK-REVIEW.md APPROVED、K3.1 Pro 终审 K31-REVIEW.md APPROVED。未夹带其他 workstream。",
+      "reviewedAt": "2026-12-23T01:07:00+08:00",
+      "reviewer": "agent-343 / DeepSeek/deepseek-flash（提交执行者；独立 DeepSeek 审查 DEEPSEEK-REVIEW.md APPROVED、K3.1 Pro 终审 K31-REVIEW.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "AI 导出筛选卡可编辑态底部操作按钮上方新增一行提示「提交后将启动导出作业。」/「An export job will start after submission.」，只读/已提交状态不显示",
+          "reason": "用户最终规格要求明示提交后果，避免用户误以为提交只是确认条件",
+          "impact": "只影响导出筛选卡（AI 内联卡与导出向导启动弹窗）的一行提示文案；按钮、业务逻辑、只读语义与其他卡不变"
+        },
+        {
+          "change": "AI 导入准备卡可编辑态底部操作按钮上方新增一行提示「提交后将启动预检作业。」/「A precheck job will start after submission.」，只读/已提交状态不显示",
+          "reason": "用户最终规格要求明示提交后果，与导出筛选卡提示口径一致",
+          "impact": "只影响导入准备卡可编辑态提示文案与只读隐藏规则；提交、上传、对账等业务逻辑不变"
+        },
+        {
+          "change": "AI 导入准备卡的模板与文件类型由同一行并排改为两个独立表单项各占一行（模板行在前、文件类型行在后），每个表单项 label+控件保持同一行，文件类型 radio 横排",
+          "reason": "用户最终规格明确不得把模板与文件类型并排到同一行",
+          "impact": "只影响导入准备卡模板/文件类型两行的布局容器与顺序；选择文件、文件列表、提示行、按钮与其他布局不变"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "新增 computed actionHintText（readonly 时为空串）并传给内联 ExportFilterForm；非内联弹窗在操作按钮 div 上方新增 export-filter-action-hint 一行 p；未改按钮、提交/取消逻辑或校验。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterForm.vue",
+          "status": "checked",
+          "reason": "新增可选 actionHint prop（默认空串）并原样透传 FormRenderer；本组件仅被 ExportFilterLaunchDialog 使用，未改 plan/初始值/提交映射。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/FormRenderer.vue",
+          "status": "checked",
+          "reason": "新增可选 actionHint prop（默认空串），在底部操作按钮区上方以 v-if=\"!readonly && !isEmpty(actionHint)\" 渲染 gf-action-hint 灰字一行（mt-[8px] text-[12px] text-[#57606a]）；其他卡未传该 prop 故零渲染，未改字段渲染与提交逻辑。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "可编辑态（!isReadonlyView）在按钮上方新增 import-prepare-action-hint 一行；移除 INLINE_OPTIONS_ROW 与 import-prepare-options-row 并排包装，模板表单项与文件类型表单项改为 FORM_FIELDS_COLUMN 下两个独立 flex items-center 行容器（模板在前），radio 仍横排；未改上传/对账/提交逻辑。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "仅在 exportFilter 增加 \"actionHint\": \"提交后将启动导出作业。\"、在 ai.importPrepare 增加 \"actionHint\": \"提交后将启动预检作业。\"；与用户规格逐字一致，未改其他键。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "仅在 exportFilter 增加 \"actionHint\": \"An export job will start after submission.\"、在 ai.importPrepare 增加 \"actionHint\": \"A precheck job will start after submission.\"；与 zh-CN 键集对齐，未改其他键。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "提示行复用现有 Tailwind 灰字类名与 FormRenderer/i18n 能力，未新增依赖、工具库或自写工具函数；vue 模板只读 props/computed。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅改前端 Vue/TS 组件、两份 locale JSON 与两个前端 spec，无 Java 源码或后端 API 改动。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改日志语句、catch、错误码或对外错误文案；提示文案为正常展示，不含异常/内部标识。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "提示文案与用户规格逐字一致（中英四键），只读/已提交不显示，无图标或标题、无技术话术；导入卡两表单项各占一行且 label+控件同一行、radio 横排；其余交互与按钮未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE 帧、Redis 键、状态机、并发或取消/确认语义；仅新增展示用 prop 与布局容器，提交路径仍走既有 confirm/launch 处理。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无字节流、UTF-8 解码、代理对/字素截断改动；新增文案为完整中文/英文短句，不涉及截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终 diff 实测复跑相关 5 文件 128/128 通过（FINAL-128.log），npx vue-tsc --noEmit EXIT=0（FINAL-vue-tsc.log）、npx eslint src EXIT=0（FINAL-eslint.log）；独立 DeepSeek 审查 DEEPSEEK-REVIEW.md APPROVED 与 K3.1 Pro 终审 K31-REVIEW.md APPROVED 已归档；未运行真实模型/真实浏览器回归（本批为静态展示改动，截图证据见 worktree 外 NOTES.md）。"
+        }
+      }
     }
   ]
 }

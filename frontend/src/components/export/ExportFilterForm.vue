@@ -7,6 +7,7 @@
       :business-write-blocked="businessWriteBlocked"
       :read-only-reason="readOnlyReason"
       :read-only-reason-tone="readOnlyReasonTone"
+      :action-hint="actionHint"
       :initial-values="initialValues"
       :option-loader="loadOptions"
       :readonly-options="true"
@@ -48,13 +49,15 @@ const props = withDefaults(defineProps<{
   businessWriteBlocked?: boolean
   readOnlyReason?: string | null
   readOnlyReasonTone?: 'neutral' | 'error'
+  actionHint?: string
 }>(), {
   submitting: false,
   error: null,
   readonly: false,
   businessWriteBlocked: false,
   readOnlyReason: null,
-  readOnlyReasonTone: 'error'
+  readOnlyReasonTone: 'error',
+  actionHint: ''
 })
 
 const emit = defineEmits<{

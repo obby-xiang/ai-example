@@ -401,6 +401,7 @@
       "defsFromTaskRecord": "配置项以任务记录为准",
       "filesFromTaskRecord": "文件清单以任务记录为准",
       "noDefs": "尚未选择配置项",
+      "actionHint": "提交后将启动预检作业。",
       "submit": "提交",
       "submitting": "提交中…",
       "cancel": "取消"
@@ -1709,6 +1710,7 @@
     "cancel": "取消",
     "launch": "启动导出",
     "launching": "正在启动…",
+    "actionHint": "提交后将启动导出作业。",
     "launchFailed": "导出未能启动，已填写的内容保留。请重试。",
     "schemaLoadFailed": "筛选配置未能加载，已填内容保留，请重试。"
   },

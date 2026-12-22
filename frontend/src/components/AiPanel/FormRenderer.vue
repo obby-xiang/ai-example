@@ -271,6 +271,12 @@
 
     <span class="sr-only" role="alert" aria-live="polite" data-testid="gf-live-region">{{ liveSummary }}</span>
 
+    <p
+        v-if="!readonly && !isEmpty(actionHint)"
+        class="mt-[8px] text-[12px] leading-[1.55] text-[#57606a]"
+        data-testid="gf-action-hint"
+    >{{ actionHint }}</p>
+
     <div v-if="!readonly" class="mt-[8px] flex flex-wrap items-center justify-end gap-2">
       <span v-if="!canRetry" class="mr-auto text-[11.8px] text-[#57606a]">{{ t('ai.gf.notRetryable') }}</span>
       <button
@@ -364,6 +370,8 @@ const props = withDefaults(defineProps<{
   fieldErrors?: FormValueIssue[] | null
   /** 固定筛选的本地选项源适配。 */
   optionLoader?: (sourceId: string) => Promise<readonly FormFieldOption[]>
+  /** 操作按钮上方的提交后果提示行（只读态不渲染）。 */
+  actionHint?: string
 }>(), {
   disabled: false,
   businessWriteBlocked: false,
@@ -373,7 +381,8 @@ const props = withDefaults(defineProps<{
   fullTitle: '',
   readOnlyReason: null,
   readOnlyReasonTone: 'error',
-  fieldErrors: null
+  fieldErrors: null,
+  actionHint: ''
 })
 
 const emit = defineEmits<{

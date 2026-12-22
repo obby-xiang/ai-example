@@ -13,6 +13,7 @@ import { ApiError } from '@/api/http'
 import ImportPrepareCard from '@/components/AiPanel/ImportPrepareCard.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { parseImportPrepareSubmission } from '@/utils/import-prepare-submission'
+import { applyLocale } from '@/locales'
 import zhCN from '@/locales/zh-CN.json'
 import enUS from '@/locales/en-US.json'
 import type { Task, TaskFile } from '@/types/task'
@@ -210,22 +211,28 @@ describe('ImportPrepareCard：卡面结构、模板与本地暂存', () => {
     wrapper.unmount()
   })
 
-  it('模板与文件类型在同一行：label 与控件横排，radio 横排且保持其他字段布局', async () => {
+  it('模板行与文件类型行是两个独立表单项：各占一行、顺序正确且标签与控件保持同一行', async () => {
     const wrapper = mountCard()
     await flushPromises()
 
-    const row = cardTestId(wrapper, 'import-prepare-options-row')
-    expect(row.classes()).toContain('flex')
-    expect(row.classes()).toContain('flex-wrap')
-    expect(row.classes()).toContain('items-center')
     const templateField = cardTestId(wrapper, 'import-prepare-template-field')
     const modeField = cardTestId(wrapper, 'import-prepare-mode-field')
-    expect(templateField.element.parentElement).toBe(row.element)
-    expect(modeField.element.parentElement).toBe(row.element)
-    expect(templateField.classes()).toContain('flex')
-    expect(templateField.classes()).toContain('items-center')
-    expect(modeField.classes()).toContain('flex')
-    expect(modeField.classes()).toContain('items-center')
+    // 两个独立容器：互不嵌套，且不再共处同一个横向行容器。
+    expect(wrapper.find('[data-testid="import-prepare-options-row"]').exists()).toBe(false)
+    expect(templateField.element.contains(modeField.element)).toBe(false)
+    expect(modeField.element.contains(templateField.element)).toBe(false)
+    // 顺序：模板在前、文件类型在后；两者同属纵向堆叠列（各占一行）。
+    const column = templateField.element.parentElement
+    expect(column).not.toBeNull()
+    expect(modeField.element.parentElement).toBe(column)
+    expect(column?.classList.contains('flex-col')).toBe(true)
+    expect((templateField.element.compareDocumentPosition(modeField.element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
+
+    // 每个表单项自身 label+控件同一行、不换行；文件类型 radio 横排。
+    expect(templateField.classes()).toEqual(expect.arrayContaining(['flex', 'items-center']))
+    expect(templateField.classes()).not.toContain('flex-wrap')
+    expect(modeField.classes()).toEqual(expect.arrayContaining(['flex', 'items-center']))
+    expect(modeField.classes()).not.toContain('flex-wrap')
     expect(modeField.attributes('role')).toBe('radiogroup')
     expect(modeField.attributes('aria-labelledby')).toBe('import-prepare-mode-label')
 
@@ -243,7 +250,13 @@ describe('ImportPrepareCard：卡面结构、模板与本地暂存', () => {
     expect(modeLabel.classes()).toContain('whitespace-nowrap')
     expect(radioGroup.classes()).toContain('flex')
     expect(radioGroup.classes()).not.toContain('flex-wrap')
-    expect(cardTestId(wrapper, 'import-prepare-radio-group').findAll('input[type="radio"]')).toHaveLength(2)
+    expect(radioGroup.findAll('input[type="radio"]')).toHaveLength(2)
+
+    // 提示行仍在两行之后、底部操作按钮之前。
+    const hint = cardTestId(wrapper, 'import-prepare-action-hint')
+    const submit = cardTestId(wrapper, 'import-prepare-submit')
+    expect((modeField.element.compareDocumentPosition(hint.element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
+    expect((hint.element.compareDocumentPosition(submit.element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
     expect(wrapper.find('[data-testid="import-prepare-choose"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="import-prepare-files"]').exists()).toBe(true)
     wrapper.unmount()
@@ -1791,6 +1804,62 @@ describe('ImportPrepareCard：server-only ZIP 权威组聚合与提交', () => {
     await flushPromises()
     expect(submitHandler).not.toHaveBeenCalled()
     expect(globalError(wrapper)).toBe('预检启动失败，请重试。')
+    wrapper.unmount()
+  })
+})
+
+describe('ImportPrepareCard：提交后果提示行', () => {
+  it('可编辑卡在底部操作按钮上方显示一行中文后果提示', async () => {
+    const wrapper = mountCard()
+    await flushPromises()
+
+    const hint = cardTestId(wrapper, 'import-prepare-action-hint')
+    expect(hint.text().trim()).toBe('提交后将启动预检作业。')
+    expect(hint.classes()).toEqual(expect.arrayContaining(['text-[#57606a]']))
+    const submit = cardTestId(wrapper, 'import-prepare-submit')
+    expect((hint.element.compareDocumentPosition(submit.element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('英文界面显示精确英文后果提示', async () => {
+    applyLocale('en-US')
+    const wrapper = mountCard()
+    await flushPromises()
+
+    expect(cardTestId(wrapper, 'import-prepare-action-hint').text().trim())
+      .toBe('A precheck job will start after submission.')
+    wrapper.unmount()
+  })
+
+  it('只读卡不显示后果提示', async () => {
+    const wrapper = mountCard({ readonly: true })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="import-prepare-action-hint"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('提交成功后转只读，后果提示不再显示', async () => {
+    const uploaded: TaskFile[] = []
+    api.getFiles.mockImplementation(async () => [...uploaded])
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    api.uploadFile.mockImplementation(async () => {
+      uploaded.push(serverRow('COUNTRY', 'COUNTRY.xlsx'))
+      return successResult(file)
+    })
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+    expect(cardTestId(wrapper, 'import-prepare-action-hint').text().trim()).toBe('提交后将启动预检作业。')
+
+    await pickFiles(wrapper, [file])
+    await clickSubmit(wrapper)
+    await flushPromises()
+    await flushPromises()
+
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="import-prepare-action-hint"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

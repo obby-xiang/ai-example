@@ -26,6 +26,7 @@
         :business-write-blocked="businessWriteBlocked"
         :read-only-reason="readOnlyReason"
         :read-only-reason-tone="readOnlyReasonTone"
+        :action-hint="actionHintText"
         @submit="submitInline"
         @cancel="cancel"
     />
@@ -44,6 +45,11 @@
           role="alert"
           data-testid="export-filter-launch-error"
       >{{ visibleLaunchError }}</p>
+      <p
+          v-if="!isEmpty(actionHintText)"
+          class="pt-[10px] text-[12px] leading-[1.55] text-[#57606a]"
+          data-testid="export-filter-action-hint"
+      >{{ actionHintText }}</p>
       <div class="flex justify-end gap-[8px] pt-[14px]">
         <button
             type="button"
@@ -142,6 +148,7 @@ const activeFingerprint = ref(props.fingerprint)
 const launching = ref(false)
 const launchError = ref('')
 const visibleLaunchError = computed(() => launchError.value || props.serverError || '')
+const actionHintText = computed(() => props.readonly ? '' : t('exportFilter.actionHint'))
 let launchOwner: object | null = null
 let schemaLoaded = props.schema !== undefined
 let schemaRequestSeq = 0
