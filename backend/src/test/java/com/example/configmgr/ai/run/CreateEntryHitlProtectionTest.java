@@ -599,7 +599,7 @@ class CreateEntryHitlProtectionTest {
                 .contains("0021税则配置", DEF_140, "EXACT_TAX_UNIT");
         assertThat(pending.getConditionPrefillAudit()).containsEntry("hasDroppedConditions", false);
         assertThat(pending.getPreflight().get("conditionSummary"))
-                .isEqualTo("识别到有效的筛选条件：计税单元：0021");
+                .isEqualTo("计税单元：0021");
         assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
 
         stubCreatedTask();
@@ -633,7 +633,7 @@ class CreateEntryHitlProtectionTest {
                 .allSatisfy(inference -> assertThat(inference).containsEntry("applied", false));
         assertThat(pending.getConditionPrefillAudit()).containsEntry("hasDroppedConditions", false);
         assertThat(pending.getPreflight().get("conditionSummary"))
-                .isEqualTo("识别到有效的筛选条件：税则编码：RULE001");
+                .isEqualTo("税则编码：RULE001");
     }
 
     @Test
@@ -658,7 +658,7 @@ class CreateEntryHitlProtectionTest {
                 .allSatisfy(inference -> assertThat(inference).containsEntry("applied", false));
         assertThat(pending.getConditionPrefillAudit()).containsEntry("hasDroppedConditions", false);
         assertThat(pending.getPreflight().get("conditionSummary"))
-                .isEqualTo("识别到有效的筛选条件：计税单元：0001");
+                .isEqualTo("计税单元：0001");
     }
 
     @Test
@@ -698,7 +698,7 @@ class CreateEntryHitlProtectionTest {
         assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
         assertThat(pending.getConditionPrefillAudit()).isEmpty();
         assertThat(pending.getPreflight().get("conditionSummary"))
-                .isEqualTo("识别到有效的筛选条件：货币代码：CNY");
+                .isEqualTo("货币代码：CNY");
         assertThat(this.store.archivedTypes(RUN_ID)).contains("confirm_request");
         verifyNoInteractions(this.taskService);
 
@@ -712,7 +712,7 @@ class CreateEntryHitlProtectionTest {
         ToolResultEnvelope modelEnvelope = modelToolEnvelope(requests, 1, CALL_ID);
         assertThat(modelEnvelope.target())
                 .containsEntry("taskId", "42")
-                .containsEntry("conditionSummary", "识别到有效的筛选条件：货币代码：CNY");
+                .containsEntry("conditionSummary", "货币代码：CNY");
     }
 
     @Test
@@ -734,7 +734,7 @@ class CreateEntryHitlProtectionTest {
         assertThat(pending.getArguments()).contains("\"fieldCode\":\"taxCalcCommunityCode\"")
                 .contains("\"value\":[\"0021\"]").doesNotContain("taxUnitCode", "TU0001");
         assertThat(pending.getConditionPrefillAudit()).containsEntry("hasDroppedConditions", true);
-        String conditionSummary = "识别到有效的筛选条件：计税单元：0021；部分条件不合法，未予采用";
+        String conditionSummary = "计税单元：0021；部分条件不合法，未予采纳";
         assertThat(pending.getPreflight().get("conditionSummary")).isEqualTo(conditionSummary);
         assertThat(this.store.archivedTypes(RUN_ID)).contains("confirm_request");
 
@@ -753,6 +753,49 @@ class CreateEntryHitlProtectionTest {
         assertThat(modelEnvelope.target().get("conditionSummary").toString())
                 .doesNotContain("taxUnitCode", "TU0001");
         assertThat(modelEnvelope.toJson()).doesNotContain("taxUnitCode", "TU0001");
+    }
+
+    @Test
+    void partialTaxUnitArrayKeepsValidSubsetWithPartialSummaryAndDroppedAuditFlag() {
+        useRealChatClient();
+        String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"MERP_HTAX_SS_040\"],"
+                + "\"conditions\":{\"fields\":["
+                + "{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\","
+                + "\"value\":[\"0021\",\"0031\",\"8848\",\"0041\"]}]}}";
+        ArgumentCaptor<ChatCompletionRequest> requests = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        when(this.api.chatCompletionStream(requests.capture(), any()))
+                .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
+                        Flux.just(textChunk("已创建任务")));
+
+        chat();
+
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(pending.getArguments())
+                .contains("\"fieldCode\":\"taxCalcCommunityCode\"", "\"operator\":\"IN\"",
+                        "\"value\":[\"0021\",\"0031\",\"0041\"]")
+                .doesNotContain("8848");
+        assertThat(pending.getConditionPrefillAudit()).containsEntry("hasDroppedConditions", true);
+        assertThat(pending.getConditionPrefillAudit().get("originalConditions")).asString().contains("8848");
+        assertThat(pending.getConditionPrefillAudit().get("discarded")).asString()
+                .contains("TAX_UNIT_VALUE", "NOT_FOUND", "8848");
+        String conditionSummary = "计税单元：0021、0031、0041；部分条件不合法，未予采纳";
+        assertThat(pending.getPreflight().get("conditionSummary")).isEqualTo(conditionSummary);
+        assertThat(this.store.archivedTypes(RUN_ID)).contains("confirm_request");
+
+        stubCreatedTask();
+        ConfirmGate.Submission submission = submitDecision(RUN_ID, CALL_ID, true);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        org.mockito.Mockito.verify(this.taskService).createIdempotent(Task.TaskType.EXPORT, "raw title", RUN_ID);
+        org.mockito.Mockito.verify(this.preflight, org.mockito.Mockito.times(2))
+                .inspect(org.mockito.ArgumentMatchers.eq(AiToolNames.CREATE_TASK), anyString(),
+                        any(AiContext.class), any(), any(), org.mockito.ArgumentMatchers.eq(true));
+        ToolResultEnvelope modelEnvelope = modelToolEnvelope(requests, 1, CALL_ID);
+        assertThat(modelEnvelope.target())
+                .containsEntry("taskId", "42")
+                .containsEntry("conditionSummary", conditionSummary);
+        assertThat(modelEnvelope.toJson()).doesNotContain("8848");
     }
 
     @Test

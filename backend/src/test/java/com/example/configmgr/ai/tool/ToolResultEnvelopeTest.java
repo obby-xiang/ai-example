@@ -188,7 +188,7 @@ class ToolResultEnvelopeTest {
 		target.put("taskId", "7");
 		ToolResultEnvelope original = new ToolResultEnvelope(true, null, ToolOutcome.OK.wire(), false, target,
 				"已创建导出任务 #7", true, "tail", 12, 5, "截断提示", ToolResultEnvelope.TargetStatus.PRESENT);
-		String summary = "识别到有效的筛选条件：计税单元：0021；部分条件不合法，未予采用";
+		String summary = "计税单元：0021；部分条件不合法，未予采纳";
 
 		ToolResultEnvelope enriched = original.withConditionSummary(summary);
 

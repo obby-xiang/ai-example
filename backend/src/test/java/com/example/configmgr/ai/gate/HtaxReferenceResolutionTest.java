@@ -147,6 +147,88 @@ class HtaxReferenceResolutionTest {
     }
 
     @Test
+    void partialTaxUnitArrayKeepsExactHitsDropsInvalidValuesAndMarksDropped() throws Exception {
+        CreateTaskReferenceResolver.Resolution resolution = this.resolver.resolve("""
+                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"fields":[
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021","0031","8848","0041"]}
+                ]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolution.hasDroppedConditions()).isTrue();
+        JsonNode field = read(resolution.canonicalArguments()).path("conditions").path("fields").get(0);
+        assertThat(field.path("fieldCode").asText()).isEqualTo("taxCalcCommunityCode");
+        assertThat(field.path("operator").asText()).isEqualTo("IN");
+        assertThat(field.path("value")).containsExactly(
+                this.mapper.getNodeFactory().textNode("0021"),
+                this.mapper.getNodeFactory().textNode("0031"),
+                this.mapper.getNodeFactory().textNode("0041"));
+        assertThat(resolution.canonicalArguments()).doesNotContain("8848");
+        assertThat(resolution.originalConditions()).contains("0021", "0031", "8848", "0041");
+        assertThat(resolution.discardedConditions()).singleElement().satisfies(discarded -> {
+            assertThat(discarded.kind()).isEqualTo("TAX_UNIT_VALUE");
+            assertThat(discarded.reason()).isEqualTo("NOT_FOUND");
+            assertThat(discarded.originalCondition()).contains("8848");
+        });
+    }
+
+    @Test
+    void allInvalidTaxUnitArrayStillClearsConditionsAndMarksDropped() throws Exception {
+        CreateTaskReferenceResolver.Resolution resolution = this.resolver.resolve("""
+                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"fields":[
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["8848","Synthetic Tax Unit 000"]}
+                ]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolution.hasDroppedConditions()).isTrue();
+        assertThat(read(resolution.canonicalArguments()).path("conditions").isEmpty()).isTrue();
+        assertThat(resolution.discardedConditions()).singleElement().satisfies(discarded -> {
+            assertThat(discarded.kind()).isEqualTo("TAX_UNIT_VALUE");
+            assertThat(discarded.reason()).isEqualTo("NOT_FOUND");
+        });
+    }
+
+    @Test
+    void partialTaxUnitArrayDeduplicatesResolvedValuesInOriginalOrder() throws Exception {
+        CreateTaskReferenceResolver.Resolution resolution = this.resolver.resolve("""
+                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"fields":[
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0031","8848","0021","0031","0041","0021"]}
+                ]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolution.hasDroppedConditions()).isTrue();
+        JsonNode field = read(resolution.canonicalArguments()).path("conditions").path("fields").get(0);
+        assertThat(field.path("operator").asText()).isEqualTo("IN");
+        assertThat(field.path("value")).containsExactly(
+                this.mapper.getNodeFactory().textNode("0031"),
+                this.mapper.getNodeFactory().textNode("0021"),
+                this.mapper.getNodeFactory().textNode("0041"));
+    }
+
+    @Test
+    void partialTaxUnitArrayDropsAmbiguousValuesButKeepsExactHits() throws Exception {
+        CreateTaskReferenceResolver.Resolution resolution = this.resolver.resolve("""
+                {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040"],"conditions":{"fields":[
+                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021","Synthetic Tax Unit 000","0031"]}
+                ]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolution.hasDroppedConditions()).isTrue();
+        JsonNode field = read(resolution.canonicalArguments()).path("conditions").path("fields").get(0);
+        assertThat(field.path("operator").asText()).isEqualTo("IN");
+        assertThat(field.path("value")).containsExactly(
+                this.mapper.getNodeFactory().textNode("0021"),
+                this.mapper.getNodeFactory().textNode("0031"));
+        assertThat(resolution.discardedConditions()).singleElement().satisfies(discarded -> {
+            assertThat(discarded.kind()).isEqualTo("TAX_UNIT_VALUE");
+            assertThat(discarded.reason()).isEqualTo("AMBIGUOUS");
+        });
+    }
+
+    @Test
     void multiConfigurationNullFieldDefaultsToCommonTaxUnitAndDropsUnknownValue() throws Exception {
         CreateTaskReferenceResolver.Resolution resolution = this.resolver.resolve("""
                 {"type":"EXPORT","defCodes":["MERP_HTAX_SS_040","MERP_HTAX_SS_050"],"conditions":{"fields":[

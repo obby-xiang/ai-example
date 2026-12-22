@@ -1262,7 +1262,7 @@ public class ToolPreflightService {
     /**
      * 创建摘要的条件行：只读 {@code {fields:[{fieldCode,operator,value,defCode?}]}} 的展示解析。
      * 不做 normalize、不新增通过/拒绝结论；IMPORT 没有导出筛选条件时不产生该行，返回 {@code null}；
-     * 可生成摘要时加“识别到有效的筛选条件：”前缀，存在丢弃条件时加部分无效后缀，
+     * 可生成摘要时直接输出摘要，存在丢弃条件时加部分无效后缀，
      * 有丢弃且摘要不可生成时返回“未识别到有效的筛选条件”，无丢弃且不可生成时保持“暂未确定”。
      */
     private String createConditionSummary(ConditionsRequest requested, String type,
@@ -1278,8 +1278,7 @@ public class ToolPreflightService {
         if (Strings.CS.equals(summary, notDetermined(english))) {
             return hasDroppedConditions ? noRecognizedFiltersText(english) : summary;
         }
-        String text = StringUtils.join(validFiltersPrefix(english), summary);
-        return hasDroppedConditions ? StringUtils.join(text, invalidConditionsSuffix(english)) : text;
+        return hasDroppedConditions ? StringUtils.join(summary, invalidConditionsSuffix(english)) : summary;
     }
 
     private String recognizedFilterSummary(JsonNode node, List<String> defCodes, boolean english,
@@ -1299,17 +1298,13 @@ public class ToolPreflightService {
         return StringUtils.join(clauses, english ? "; " : "；");
     }
 
-    private static String validFiltersPrefix(boolean english) {
-        return english ? "Valid filters recognized: " : "识别到有效的筛选条件：";
-    }
-
     private static String noRecognizedFiltersText(boolean english) {
         return english ? "No valid filters recognized" : "未识别到有效的筛选条件";
     }
 
     private static String invalidConditionsSuffix(boolean english) {
         return english ? "; some conditions were invalid and were not applied"
-                : "；部分条件不合法，未予采用";
+                : "；部分条件不合法，未予采纳";
     }
 
     private String conditionSummaryClause(JsonNode entry, List<String> defCodes, boolean english,

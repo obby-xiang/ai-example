@@ -184,6 +184,12 @@ public class CreateTaskReferenceResolver {
                 continue;
             }
             UnresolvedReference issue = issues.getFirst();
+            if (issue.kind() == Kind.TAX_UNIT_VALUE && CollectionUtils.isNotEmpty(issue.resolvedValues())) {
+                retained.add(array.get(index));
+                discarded.add(new DiscardedCondition(index, issue.kind().name(), issue.reason().name(),
+                        issue.reference()));
+                continue;
+            }
             discarded.add(new DiscardedCondition(index, issue.kind().name(), issue.reason().name(),
                     array.get(index).toString()));
         }
@@ -549,6 +555,8 @@ public class CreateTaskReferenceResolver {
         String original = source == null ? "null" : source.toString();
         boolean isArray = "IN".equals(operator);
         List<String> resolved = new ArrayList<>();
+        List<String> candidates = List.of();
+        Reason reason = null;
         for (JsonNode value : values) {
             if (!value.isTextual()) {
                 throw new IllegalArgumentException("Tax unit references must be strings");
@@ -558,14 +566,22 @@ public class CreateTaskReferenceResolver {
                 resolved.add(match.exact().getFirst().taxCalcCommunityCode());
                 continue;
             }
-            List<String> candidates = match.candidates().stream().limit(20)
-                    .map(TaxUnitOption::taxCalcCommunityCode).toList();
+            if (reason == null) {
+                candidates = match.candidates().stream().limit(20)
+                        .map(TaxUnitOption::taxCalcCommunityCode).toList();
+                reason = match.reason();
+            }
+        }
+        List<String> distinctResolved = resolved.stream().distinct().toList();
+        if (reason != null) {
             unresolved.add(new UnresolvedReference(Kind.TAX_UNIT_VALUE, 0, fieldIndex, original, candidates,
-                    match.reason(), isArray, resolved.stream().distinct().toList()));
+                    reason, isArray, distinctResolved));
+        }
+        if (CollectionUtils.isEmpty(distinctResolved)) {
             return;
         }
         ArrayNode canonical = AiJsonUtils.OBJECT_MAPPER.getNodeFactory().arrayNode();
-        resolved.stream().distinct().forEach(canonical::add);
+        distinctResolved.forEach(canonical::add);
         field.put("operator", "IN");
         field.set("value", canonical);
     }

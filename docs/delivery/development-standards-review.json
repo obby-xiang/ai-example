@@ -358,6 +358,67 @@
           "reason": "对当前暂存 2 个 covered 文档逐文件逐 hunk 核对：AGENTS.md 仅追加 ENV-only/禁止 DB provider 密钥配置；docs/delivery/local-real-model.md 移除 AI_SECRET_KEK 并加入 keyRef=ENV、禁止 keyRef=DB 与健康检查 keyRef=ENV 期望；核对两份文档不含 AI_SECRET_KEK 要求；check-d6-sync --standards 指纹匹配，真实 pre-commit 通过；文档无需测试，未运行单元/E2E/构建/服务，真实 commit/push 记录于仓外 ENV-STARTUP-RULE-DELIVERY.md。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:8929ff59cd2cf2121452b612aae7df48954792cfc5c9c24c15eede7d02fca734",
+      "status": "reviewed",
+      "reason": "本批暂存 2 个生产文件与 4 个测试文件（测试按 v4 排除，不进入指纹与 files）：逐文件逐 hunk 审查 CreateTaskReferenceResolver 的 resolveTaxUnitValues 全量扫描、保序去重、有效子集写回与 TAX_UNIT_VALUE discarded 保留分支，以及 ToolPreflightService.createConditionSummary 去除 validFiltersPrefix、部分无效后缀更新与 IMPORT/暂未确定分支保持；测试断言未弱化；已执行 IDEA Reformat Code（返回无差异）、相关类批量测试、实际 javac 编译与 compile/checkstyle/pmd，证据边界和既有基线失败见仓外 PARTIAL-IMPLEMENTATION.md 与 partial-logs/10-13；未运行全量测试/服务/真实模型/E2E；提交门禁在本记录暂存后执行。",
+      "reviewedAt": "2026-12-22T11:32:21+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "CreateTaskReferenceResolver.resolveTaxUnitValues 对 IN 数组保留所有 exact 命中的 enabled 税单元 code，按原顺序去重并在存在有效值时写回 operator=IN；未命中/歧义值只记录首个原因并剔除；部分有效时保留 field 并记录 TAX_UNIT_VALUE discarded 使 hasDroppedConditions=true，全部无效才维持原清空行为。",
+          "reason": "用户批准修复单个 IN 数组中无效税单元值导致整组有效值被丢弃的问题，只保留 enabled exact code，不放宽下游 assertEnabledCodes 硬校验。",
+          "impact": "仅税单元 IN 数组解析与审计；GLOBAL 主键、普通枚举、multi-select、启动硬校验、业务 schema 与提示词不变。"
+        },
+        {
+          "change": "ToolPreflightService.createConditionSummary 全部有效时直接输出条件摘要并删除 validFiltersPrefix 方法；部分有效追加“；部分条件不合法，未予采纳”（英文后缀保持 not applied）；全部无效保持“未识别到有效的筛选条件”；IMPORT、暂未确定及 reportHash 逻辑不变。",
+          "reason": "用户要求全部有效无需额外“筛选条件”标题，部分有效显示指定后缀，全部无效保持原句，并删除不再使用的死代码。",
+          "impact": "仅创建条件摘要展示文案；AI 工具结果与创建卡继续读取同一摘要，reportHash 与确认复核逻辑未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 TAX_UNIT_VALUE 且 resolvedValues 非空的 retained/DiscardedCondition 分支；resolveTaxUnitValues 改为全量遍历、保序去重、存在有效值写回 operator=IN 与有效 code 数组，全部无效用 CollectionUtils.isEmpty(distinctResolved) 后返回并按原路径清空；未改 GLOBAL、普通枚举、multi-select 或下游校验。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 createConditionSummary：删除 validFiltersPrefix 拼接并删除该方法，全部有效直接返回 summary，dropped 时用 StringUtils.join 追加 invalidConditionsSuffix，中文后缀改为“；部分条件不合法，未予采纳”，英文后缀保持 not applied；未改 IMPORT、暂未确定、noRecognizedFiltersText 与 reportHash。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用文件既有 org.apache.commons.collections4.CollectionUtils 判空与 StringUtils.join 拼接，无新增依赖，未改 backend/pom.xml 或锁文件；新代码集合判空采用 CollectionUtils.isEmpty，符合公共能力优先映射。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "两个生产 Java 文件保持 UTF-8 空格缩进；CreateTaskReferenceResolver 使用 CollectionUtils.isNotEmpty/isEmpty 与 stream distinct 的有序列表，新增方法与分支未超 50 行/复杂度 20，record 与 JSON 字段未改；ToolPreflightService 仅改 Javadoc 与方法体，IDEA Reformat Code 返回无差异。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未新增或修改生产日志语句、异常类型、catch 或错误出口；CreateTaskReferenceResolver 与 ToolPreflightService 既有 warn 日志与异常路径未改，没有新的敏感信息输出。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "修改创建任务条件摘要用户可见文案：全部有效直接显示条件本身、部分有效追加“；部分条件不合法，未予采纳”、全部无效保持“未识别到有效的筛选条件”；未改卡片渲染、i18n 或提示词，测试覆盖四态、IMPORT 与 reportHash 稳定。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "仅改创建条件解析与摘要展示，未改 API/SSE 帧、Redis 键或脚本、锁、状态机、并发与续跑协议；canonical 参数仍走同一 pending/预检链路，reportHash 材料未变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "新增与修改文本为 UTF-8 中文及既有标点分隔符，未改 SSE 解析、帧边界、代理对/字素簇截断；git diff --check 与 IDEA Reformat Code 均未发现编码、空白或换行异常。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按最终暂存区逐文件逐 hunk 审查 2 个生产文件与 4 个测试文件，测试代码按 v4 排除；相关类批量测试 201 tests/14F/2E 与既有基线一致，实际 javac 编译 409+949 源文件，compile/checkstyle(0 violations)/pmd 均 BUILD SUCCESS；IDEA Reformat Code 返回无差异；未运行全量/服务/真实模型/E2E。"
+        }
+      }
     }
   ]
 }
