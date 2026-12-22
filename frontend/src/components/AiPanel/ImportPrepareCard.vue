@@ -33,51 +33,66 @@
       <form class="min-w-0" :aria-busy="submitting ? 'true' : 'false'" @submit.prevent="submit">
         <div :class="FORM_FIELDS_SCROLL">
           <div :class="FORM_FIELDS_COLUMN">
-            <div class="min-w-0">
-              <span :class="FIELD_LABEL">{{ t('ai.importPrepare.templateLabel') }}</span>
-              <button
-                  type="button"
-                  :class="TEMPLATE_LINK"
-                  :disabled="templateDisabled"
-                  :aria-busy="busy === 'templates' ? 'true' : 'false'"
-                  data-testid="import-prepare-template"
-                  @click="downloadTemplate"
+            <div :class="INLINE_OPTIONS_ROW" data-testid="import-prepare-options-row">
+              <div :class="INLINE_OPTION_GROUP" data-testid="import-prepare-template-field">
+                <span
+                    id="import-prepare-template-label"
+                    :class="INLINE_FIELD_LABEL"
+                    data-testid="import-prepare-template-label"
+                >{{ t('ai.importPrepare.templateLabel') }}</span>
+                <button
+                    type="button"
+                    :class="TEMPLATE_LINK"
+                    :disabled="templateDisabled"
+                    :aria-busy="busy === 'templates' ? 'true' : 'false'"
+                    data-testid="import-prepare-template"
+                    @click="downloadTemplate"
+                >
+                  <span v-if="busy === 'templates'" :class="SPINNER_CANCEL" aria-hidden="true"></span>
+                  {{ busy === 'templates' ? t('ai.importPrepare.downloading') : t('ai.importPrepare.template') }}
+                </button>
+              </div>
+              <div
+                  :class="INLINE_OPTION_GROUP"
+                  role="radiogroup"
+                  aria-labelledby="import-prepare-mode-label"
+                  data-testid="import-prepare-mode-field"
               >
-                <span v-if="busy === 'templates'" :class="SPINNER_CANCEL" aria-hidden="true"></span>
-                {{ busy === 'templates' ? t('ai.importPrepare.downloading') : t('ai.importPrepare.template') }}
-              </button>
+                <span
+                    id="import-prepare-mode-label"
+                    :class="INLINE_FIELD_LABEL"
+                    data-testid="import-prepare-mode-label"
+                >{{ t('ai.importPrepare.modeLabel') }}</span>
+                <span :class="RADIO_GROUP" data-testid="import-prepare-radio-group">
+                  <label :class="RADIO_LABEL">
+                    <input
+                        type="radio"
+                        name="import-prepare-mode"
+                        value="EXCEL"
+                        :class="RADIO_INPUT"
+                        :checked="mode === 'EXCEL'"
+                        :disabled="modeLocked"
+                        data-testid="import-prepare-mode-EXCEL"
+                        @change="setMode('EXCEL')"
+                    >
+                    <span>{{ t('ai.importPrepare.modeExcel') }}</span>
+                  </label>
+                  <label :class="RADIO_LABEL">
+                    <input
+                        type="radio"
+                        name="import-prepare-mode"
+                        value="ZIP"
+                        :class="RADIO_INPUT"
+                        :checked="mode === 'ZIP'"
+                        :disabled="modeLocked"
+                        data-testid="import-prepare-mode-ZIP"
+                        @change="setMode('ZIP')"
+                    >
+                    <span>{{ t('ai.importPrepare.modeZip') }}</span>
+                  </label>
+                </span>
+              </div>
             </div>
-            <fieldset class="m-0 min-w-0 border-0 p-0">
-              <legend :class="FIELD_LABEL">{{ t('ai.importPrepare.modeLabel') }}</legend>
-              <span :class="RADIO_GROUP">
-                <label :class="RADIO_LABEL">
-                  <input
-                      type="radio"
-                      name="import-prepare-mode"
-                      value="EXCEL"
-                      :class="RADIO_INPUT"
-                      :checked="mode === 'EXCEL'"
-                      :disabled="modeLocked"
-                      data-testid="import-prepare-mode-EXCEL"
-                      @change="setMode('EXCEL')"
-                  >
-                  <span>{{ t('ai.importPrepare.modeExcel') }}</span>
-                </label>
-                <label :class="RADIO_LABEL">
-                  <input
-                      type="radio"
-                      name="import-prepare-mode"
-                      value="ZIP"
-                      :class="RADIO_INPUT"
-                      :checked="mode === 'ZIP'"
-                      :disabled="modeLocked"
-                      data-testid="import-prepare-mode-ZIP"
-                      @change="setMode('ZIP')"
-                  >
-                  <span>{{ t('ai.importPrepare.modeZip') }}</span>
-                </label>
-              </span>
-            </fieldset>
             <div class="min-w-0">
               <label id="import-file-field-label" for="import-upload-file" class="sr-only">{{
                   t('ai.importPrepare.chooseFile')
@@ -221,6 +236,7 @@ interface CachedLocalFile {
   size: number
   status: 'SELECTED' | 'UPLOADING' | 'UPLOADED' | 'FAILED' | 'UNKNOWN'
   errorKey: 'uploadFailed' | 'uploadUnknown' | 'invalidRequirements' | null
+  errorDetail: string | null
   unmatchedFiles: string[]
   coveredDefCodes: string[]
 }
@@ -247,7 +263,7 @@ const cardSnapshots = new Map<string, CachedCardSnapshot>()
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {ElMessage} from 'element-plus'
-import {head, includes, isEmpty, join, size, take, trim, uniq} from 'lodash'
+import {get, head, includes, isEmpty, join, size, take, trim, uniq} from 'lodash'
 import {ApiError} from '@/api/http'
 import {definitionsApi} from '@/api/definitions'
 import {tasksApi} from '@/api/tasks'
@@ -276,6 +292,7 @@ interface LocalFile {
   size: number
   status: LocalStatus
   errorKey: LocalErrorKey | null
+  errorDetail: string | null
   unmatchedFiles: string[]
   coveredDefCodes: string[]
 }
@@ -297,6 +314,7 @@ interface DisplayFile {
   status: LocalStatus
   displayStatus: DisplayStatus
   errorKey: LocalErrorKey | null
+  errorDetail: string | null
   unmatchedFiles: string[]
   downloadDefCode: string | null
 }
@@ -323,21 +341,23 @@ const GF_SUBMIT = `flex-none whitespace-nowrap min-w-[56px] rounded-[8px] px-[13
 const GF_COMPACT = `min-h-[24px] rounded-[6px] border border-solid border-[#e3e6ea] bg-white px-[8px] py-[2px] text-[11.8px] text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:cursor-default disabled:opacity-50 ${GF_FOCUS}`
 const ICON_BUTTON = `inline-flex h-[24px] w-[24px] items-center justify-center rounded-[6px] border border-solid border-[#e3e6ea] bg-white text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:cursor-default disabled:opacity-50 ${GF_FOCUS}`
 const FMSG = 'block text-[11.8px] leading-[1.5] text-[#c0392b] bg-[#fdf1ef] border border-solid border-[#f0d5d0] rounded-[6px] px-[8px] py-[5px]'
-const FIELD_LABEL = 'mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere] text-[#57606a]'
+const INLINE_OPTIONS_ROW = 'flex min-w-0 flex-wrap items-center gap-x-[12px] gap-y-[4px]'
+const INLINE_OPTION_GROUP = 'flex flex-none items-center gap-[6px]'
+const INLINE_FIELD_LABEL = 'flex-none whitespace-nowrap text-[12.2px] text-[#57606a]'
 const FORM_FIELDS_SCROLL = 'min-w-0 overflow-visible p-1'
 const FORM_FIELDS_COLUMN = 'flex flex-col gap-[8px]'
-const RADIO_GROUP = 'flex flex-wrap gap-[6px]'
-const RADIO_LABEL = 'inline-flex min-h-[24px] items-center gap-[5px] text-[12.2px] text-[#57606a]'
+const RADIO_GROUP = 'flex items-center gap-[6px]'
+const RADIO_LABEL = 'inline-flex min-h-[24px] items-center gap-[5px] whitespace-nowrap text-[12.2px] text-[#57606a]'
 const RADIO_INPUT = 'm-0 accent-[#2563eb]'
 const TOOLBAR_ROW = 'flex flex-wrap items-center justify-between gap-x-[10px] gap-y-[4px]'
 const TEMPLATE_LINK = `inline-flex min-h-[24px] w-fit items-center rounded-[3px] border-0 bg-transparent p-0 font-[inherit] text-[12.2px] font-normal leading-[1.55] text-[#2563eb] no-underline shadow-none hover:text-[#1d4ed8] disabled:cursor-default disabled:opacity-50 ${GF_FOCUS}`
 const SCROLLBAR_CLASS = '[&::-webkit-scrollbar]:w-[6px] [&::-webkit-scrollbar]:h-[6px] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#1f2328]/30 [&::-webkit-scrollbar-thumb:hover]:bg-[#1f2328]/50 [&::-webkit-scrollbar-track]:bg-transparent'
 const FILE_LIST_SCROLL = `min-w-0 max-h-[min(320px,45vh)] overflow-auto p-1 ${SCROLLBAR_CLASS}`
 const FILE_LIST_INNER = 'flex min-w-[260px] flex-col gap-[8px]'
-const FILE_CARD_CLASS = 'flex min-w-0 flex-col gap-[8px] rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[9px] py-[7px]'
+const FILE_CARD_CLASS = 'flex min-w-0 flex-col gap-[2px] rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[9px] py-[7px]'
 const FILE_CARD_MAIN = 'flex min-w-0 items-center gap-[8px]'
 const FILE_LEFT_ZONE = 'flex min-w-0 flex-1 flex-col gap-[2px]'
-const FILE_NAME_LINK = `block w-full min-w-0 max-w-full truncate rounded-[3px] text-left text-[12.6px] font-normal leading-[1.55] text-[#2563eb] hover:text-[#1d4ed8] disabled:cursor-default disabled:opacity-50 ${GF_FOCUS}`
+const FILE_NAME_LINK = `block w-full min-w-0 max-w-full truncate appearance-none rounded-[3px] border-0 bg-transparent p-0 text-left font-[inherit] text-[12.6px] font-normal leading-[1.55] text-[#2563eb] no-underline shadow-none hover:text-[#1d4ed8] disabled:cursor-default disabled:opacity-50 ${GF_FOCUS}`
 const FILE_NAME_TEXT = 'block w-full min-w-0 max-w-full truncate text-[12.6px] font-normal leading-[1.55] text-[#1f2328]'
 const FILE_CARD_ERROR = 'block w-full min-w-0 break-words text-[11.4px] leading-[1.5] text-[#c0392b] [overflow-wrap:anywhere]'
 const FILE_SIZE = 'block text-[11.4px] leading-[1.5] text-[#57606a]'
@@ -386,6 +406,7 @@ function snapshotKeyOf(): string {
 function cloneLocalFile(item: LocalFile): LocalFile {
   return {
     ...item,
+    errorDetail: item.errorDetail ?? null,
     unmatchedFiles: [...item.unmatchedFiles],
     coveredDefCodes: [...item.coveredDefCodes]
   }
@@ -416,6 +437,28 @@ function formatFileSize(bytes: number): string {
   return `${bytes} B`
 }
 
+const SAFE_ERROR_DETAIL_FIELDS = ['message', 'error', 'detail'] as const
+
+function backendErrorDetailOf(error: unknown): string | null {
+  if (!(error instanceof ApiError)) {
+    return null
+  }
+  const body = error.bodyAs<Record<string, unknown>>()
+  if (body === null) {
+    return null
+  }
+  for (const field of SAFE_ERROR_DETAIL_FIELDS) {
+    const value = get(body, field)
+    if (typeof value === 'string') {
+      const detail = trim(value)
+      if (!isEmpty(detail)) {
+        return detail
+      }
+    }
+  }
+  return null
+}
+
 const restoredReadonly = props.readonly && cardSnapshots.has(snapshotKeyOf())
 const readonlyWithoutSnapshot = props.readonly && !restoredReadonly
 const initialSnapshot = restoredReadonly ? cardSnapshots.get(snapshotKeyOf()) : undefined
@@ -437,6 +480,7 @@ const localFiles = ref<LocalFile[]>(initialSnapshot ? initialSnapshot.files.map(
 const submitted = ref(false)
 const loadFailed = ref(false)
 const precheckFailed = ref(false)
+const precheckErrorDetail = ref<string | null>(null)
 const emptyPick = ref(false)
 const downloadingFileKey = ref<string | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
@@ -540,6 +584,7 @@ const displayFiles = computed<DisplayFile[]>(() => {
       status: 'UPLOADED',
       displayStatus: 'UPLOADED',
       errorKey: null,
+      errorDetail: null,
       unmatchedFiles: [],
       downloadDefCode: defCode !== '' ? defCode : null
     }
@@ -553,6 +598,7 @@ const displayFiles = computed<DisplayFile[]>(() => {
     status: item.status,
     displayStatus: displayStatusOf(item.status),
     errorKey: item.errorKey,
+    errorDetail: item.errorDetail,
     unmatchedFiles: item.unmatchedFiles,
     downloadDefCode: item.status === 'UPLOADED' ? (item.coveredDefCodes[0] ?? null) : null
   }))
@@ -694,9 +740,37 @@ const activeErrorKey = computed<GlobalErrorKey | null>(() => {
   return null
 })
 
+const uploadFailureDetail = computed(() => {
+  for (const file of displayFiles.value) {
+    if (!file.isLocal || (file.status !== 'FAILED' && file.status !== 'UNKNOWN')) {
+      continue
+    }
+    const detail = trim(file.errorDetail ?? '')
+    if (!isEmpty(detail)) {
+      return detail
+    }
+  }
+  return ''
+})
+
 const activeErrorText = computed(() => {
   const key = activeErrorKey.value
-  return key === null ? '' : t(`ai.importPrepare.${key}`)
+  if (key === null) {
+    return ''
+  }
+  if ((key === 'errorUploadFailed' || key === 'errorLocalInvalid')
+      && !isEmpty(uploadFailureDetail.value)) {
+    return uploadFailureDetail.value
+  }
+  if (key === 'errorPrecheckFailed') {
+    const submitDetail = trim(precheckErrorDetail.value ?? '')
+    const serverDetail = trim(props.serverError ?? '')
+    const detail = isEmpty(submitDetail) ? serverDetail : submitDetail
+    if (!isEmpty(detail)) {
+      return detail
+    }
+  }
+  return t(`ai.importPrepare.${key}`)
 })
 
 const FILE_ERROR_KEY_BY_KIND: Record<FileErrorKey, FileErrorKey> = {
@@ -741,7 +815,17 @@ function fileErrorKeyOf(file: DisplayFile): FileErrorKey | null {
 
 function fileErrorText(file: DisplayFile): string {
   const key = fileErrorKeyOf(file)
-  return key === null ? '' : t(`ai.importPrepare.${key}`)
+  if (key === null) {
+    return ''
+  }
+  const detail = trim(file.errorDetail ?? '')
+  const isUploadError = key === FILE_ERROR_KEY_BY_KIND.fileErrorUploadFailed
+    || (key === FILE_ERROR_KEY_BY_KIND.fileErrorRequirements
+      && (file.errorKey === 'invalidRequirements' || file.status === 'FAILED' || file.status === 'UNKNOWN'))
+  if (isUploadError && !isEmpty(detail)) {
+    return detail
+  }
+  return t(`ai.importPrepare.${key}`)
 }
 
 function statusText(status: DisplayStatus): string {
@@ -805,6 +889,7 @@ function markLocalItemUploaded(item: LocalFile, matched: TaskFile[], usedDefCode
   }
   item.status = 'UPLOADED'
   item.errorKey = null
+  item.errorDetail = null
   item.unmatchedFiles = []
   item.coveredDefCodes = matchedCodes
   for (const code of matchedCodes) {
@@ -977,6 +1062,7 @@ async function onFilesPicked(event: Event): Promise<void> {
     return
   }
   precheckFailed.value = false
+  precheckErrorDetail.value = null
   emptyPick.value = false
   const room = Math.max(0, maxFiles.value - displayFiles.value.length)
   const accepted = take(picked, room)
@@ -988,6 +1074,7 @@ async function onFilesPicked(event: Event): Promise<void> {
       size: file.size,
       status: 'SELECTED',
       errorKey: null,
+      errorDetail: null,
       unmatchedFiles: [],
       coveredDefCodes: []
     })
@@ -1008,6 +1095,7 @@ function removeFile(file: DisplayFile): void {
   }
   localFiles.value = localFiles.value.filter((item) => item.localId !== file.localId)
   precheckFailed.value = false
+  precheckErrorDetail.value = null
   emptyPick.value = false
   persistSnapshot()
 }
@@ -1019,6 +1107,7 @@ function setMode(next: UploadMode): void {
   }
   mode.value = next
   precheckFailed.value = false
+  precheckErrorDetail.value = null
   emptyPick.value = false
   persistSnapshot()
 }
@@ -1095,6 +1184,7 @@ async function uploadPendingTargets(owner: OperationOwner, codes: string[]): Pro
     }
     item.status = 'UPLOADING'
     item.errorKey = null
+    item.errorDetail = null
     item.unmatchedFiles = []
     persistSnapshot()
     try {
@@ -1110,6 +1200,7 @@ async function uploadPendingTargets(owner: OperationOwner, codes: string[]): Pro
         .map((name) => trim(String(name ?? '')))
         .filter((name) => name !== ''))
       item.status = 'UPLOADED'
+      item.errorDetail = null
       item.coveredDefCodes = matchedDefCodes
       if (matchedDefCodes.length === 0 || !isEmpty(unmatched)) {
         item.errorKey = 'invalidRequirements'
@@ -1129,6 +1220,7 @@ async function uploadPendingTargets(owner: OperationOwner, codes: string[]): Pro
       item.errorKey = error instanceof ApiError && error.status === 409
         ? 'invalidRequirements'
         : (state === 'failed' ? 'uploadFailed' : 'uploadUnknown')
+      item.errorDetail = backendErrorDetailOf(error)
       item.unmatchedFiles = []
     }
     persistSnapshot()
@@ -1143,6 +1235,7 @@ async function submit(): Promise<void> {
   const owner = beginOperation()
   const codes = [...defCodes.value]
   precheckFailed.value = false
+  precheckErrorDetail.value = null
   emptyPick.value = false
   busy.value = 'upload'
   try {
@@ -1173,6 +1266,7 @@ async function submit(): Promise<void> {
       }
       submitted.value = true
       precheckFailed.value = false
+      precheckErrorDetail.value = null
       persistSnapshot()
     } catch (error) {
       if (!isCurrent(owner)) {
@@ -1180,6 +1274,7 @@ async function submit(): Promise<void> {
       }
       logCaughtError(error, 'ImportPrepareCard:submit')
       precheckFailed.value = true
+      precheckErrorDetail.value = backendErrorDetailOf(error)
     }
   } finally {
     if (isCurrent(owner)) {
@@ -1220,6 +1315,7 @@ watch(() => props.taskId, () => {
   submitted.value = false
   loadFailed.value = false
   precheckFailed.value = false
+  precheckErrorDetail.value = null
   emptyPick.value = false
   filesState.value = 'loading'
   persistSnapshot()
@@ -1238,6 +1334,7 @@ watch(() => props.toolCallId, () => {
   submitted.value = false
   loadFailed.value = false
   precheckFailed.value = false
+  precheckErrorDetail.value = null
   emptyPick.value = false
   filesState.value = 'loading'
   persistSnapshot()
@@ -1259,6 +1356,7 @@ watch(() => workspace.taskId, (current, previous) => {
     downloadingFileKey.value = null
     loadFailed.value = false
     precheckFailed.value = false
+    precheckErrorDetail.value = null
     emptyPick.value = false
     void loadState()
     return
@@ -1274,6 +1372,7 @@ watch(() => workspace.taskId, (current, previous) => {
   submitted.value = false
   loadFailed.value = false
   precheckFailed.value = false
+  precheckErrorDetail.value = null
   emptyPick.value = false
   filesState.value = 'unknown'
   persistSnapshot()

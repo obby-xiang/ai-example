@@ -120,6 +120,12 @@ export interface ConfirmRequest {
   input?: ExportJobInput
 }
 
+/** 前端确认调用选项（仅本地控制，不进入 POST /api/ai/confirm 请求体）。 */
+export interface ConfirmCallOptions {
+  /** true：完成既有失败恢复、gate reason 与日志后原样重抛错误，供调用卡片展示后端详情。 */
+  propagateError?: boolean
+}
+
 /** 确认结果（POST /api/ai/confirm 的响应体，**裸对象**，不套 ApiResponse）。 */
 export interface ConfirmResult {
   accepted: boolean

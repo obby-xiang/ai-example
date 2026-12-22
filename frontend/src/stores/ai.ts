@@ -14,7 +14,7 @@
 
 import {defineStore, getActivePinia} from 'pinia'
 import {markRaw, watch} from 'vue'
-import {findLast, head, isEmpty, isFinite, isNil, isObjectLike, last, nth, size, uniq} from 'lodash'
+import {findLast, get, head, isEmpty, isFinite, isNil, isObjectLike, last, nth, size, trim, uniq} from 'lodash'
 import {isBlankText} from '@/utils/blocks'
 import {ApiError, FRONTEND_ERROR_CODES} from '@/api/http'
 import {aiApi, type AiHistoryPage} from '@/api/ai'
@@ -129,6 +129,7 @@ import {
     type AiSessionMirror,
     type AuthoritativeTerminalFacts,
     type ChatMessage,
+    type ConfirmCallOptions,
     type ContextUsage,
     type FrontendToolResultAck,
     type GateStaleCode,
@@ -1475,6 +1476,28 @@ function gateReceiptOfStatus(status: unknown): {
  */
 function isUnknownOutcomeError(error: ApiError): boolean {
     return error.status === 0 || error.status >= 500
+}
+
+const SAFE_ERROR_DETAIL_FIELDS = ['message', 'error', 'detail'] as const
+
+function safeErrorDetailOf(error: unknown): string | null {
+    if (!(error instanceof ApiError)) {
+        return null
+    }
+    const body = error.bodyAs<Record<string, unknown>>()
+    if (body === null) {
+        return null
+    }
+    for (const field of SAFE_ERROR_DETAIL_FIELDS) {
+        const value = get(body, field)
+        if (typeof value === 'string') {
+            const detail = trim(value)
+            if (!isEmpty(detail)) {
+                return detail
+            }
+        }
+    }
+    return null
 }
 
 /**
@@ -10235,7 +10258,8 @@ export const useAiStore = defineStore('ai', {
          * 宿主消息与工具段，不得回落到全局单槽 `pendingToolCall`。省略 id 时保留旧单槽兜底
          * （既有调用方的兼容路径）。
          */
-        async confirm(approved: boolean, reason?: string, toolCallId?: string, input?: ExportJobInput): Promise<void> {
+        async confirm(approved: boolean, reason?: string, toolCallId?: string, input?: ExportJobInput,
+                      options?: ConfirmCallOptions): Promise<void> {
             if (this.isBusinessWriteBlocked) {
                 return
             }
@@ -10433,6 +10457,9 @@ export const useAiStore = defineStore('ai', {
                 const mayRevive = livePart !== null
                     && livePart.status !== 'cancelled'
                     && isStillSameRound(roundAtDecision, this.sessionId, this.activeRunId)
+                const failureReason = options?.propagateError === true
+                    ? (safeErrorDetailOf(error) ?? translate('ai.notice.decisionFailed'))
+                    : translate('ai.notice.decisionFailed')
                 this.clearGateSubmission(toolCallId)
                 if (host && mayRevive) {
                     this.upsertToolPart(host, {
@@ -10446,9 +10473,12 @@ export const useAiStore = defineStore('ai', {
                         requiresAction: true
                     })
                     deriveProjections(host)
-                    this.setGateReason(toolCallId, translate('ai.notice.decisionFailed'))
+                    this.setGateReason(toolCallId, failureReason)
                 } else if (!host) {
                     setNotice(this, 'ai.notice.decisionFailed')
+                }
+                if (options?.propagateError === true) {
+                    throw error
                 }
             }
         },

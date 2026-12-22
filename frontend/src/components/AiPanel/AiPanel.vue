@@ -749,7 +749,7 @@
                                       :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId)"
                                       :readonly="isSessionExpiredReadOnly"
                                       :read-only-reason="isSessionExpiredReadOnly ? readOnlyReasonText(part) || null : null"
-                                      :submit-handler="() => decide(true, part.toolCallId)"
+                                      :submit-handler="() => decide(true, part.toolCallId, undefined, {propagateError: true})"
                                       @cancel="decide(false, part.toolCallId)"
                                   />
                                 </template>
@@ -1410,6 +1410,7 @@ import {
   GENERATIVE_FORM_TOOL,
   type AiLoadErrorView,
   type ChatMessage,
+  type ConfirmCallOptions,
   type MessagePart,
   type TextPart,
   type ToolPart
@@ -5130,13 +5131,14 @@ function keepCurrentCardExpanded(toolCallId: string): void {
   }
 }
 
-async function decide(approved: boolean, toolCallId: string, input?: ExportJobInput): Promise<void> {
+async function decide(approved: boolean, toolCallId: string, input?: ExportJobInput,
+                      options?: ConfirmCallOptions): Promise<void> {
   if (ai.isBusinessWriteBlocked) {
     return
   }
   keepCurrentCardExpanded(toolCallId)
   const reason = approved ? undefined : '用户拒绝执行'
-  await ai.confirm(approved, reason, toolCallId, input)
+  await ai.confirm(approved, reason, toolCallId, input, options)
 }
 
 /** GF-B：表单提交（值已由 FormRenderer 按 schema 做过客户端复核）。 */

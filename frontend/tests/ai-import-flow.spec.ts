@@ -14,6 +14,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus from 'element-plus'
 import AiPanel from '@/components/AiPanel/AiPanel.vue'
 import ImportWizardView from '@/views/ImportWizardView.vue'
+import { ApiError } from '@/api/http'
 import { useAiStore } from '@/stores/ai'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { Job } from '@/types/job'
@@ -818,5 +819,75 @@ describe('start_precheck suspended 首帧闪卡修复与普通确认卡负向回
     expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="import-prepare-card"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(false)
+  })
+})
+
+describe('start_precheck 确认失败真实宿主链路（AiPanel → decide → ai.confirm）', () => {
+  const failureCases = [
+    {
+      status: 400,
+      code: 'BAD_REQUEST',
+      body: {success: false, code: 'BAD_REQUEST', message: '预检启动失败：上传文件校验不一致'},
+      detail: '预检启动失败：上传文件校验不一致'
+    },
+    {
+      status: 409,
+      code: 'PRECHECK_STALE',
+      body: {success: false, code: 'PRECHECK_STALE', detail: '预检事实已过期，请刷新后重试'},
+      detail: '预检事实已过期，请刷新后重试'
+    }
+  ] as const
+
+  it.each(failureCases)('确认 API $status 失败：全局错误条展示后端安全详情，卡片仍可编辑且未进入已提交', async (failure) => {
+    const store = useAiStore()
+    const workspace = useWorkspaceStore()
+    const toolCallId = `precheck-fail-${failure.status}`
+    flow.selectedCodes = ['COUNTRY']
+    workspace.enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: 7})
+    store.historyLoaded = true
+    store.sessionId = `sess-confirm-fail-${failure.status}`
+    store.activeRunId = 'run-import'
+    store.messages = [{
+      id: `m-confirm-fail-${failure.status}`,
+      role: 'assistant',
+      content: '',
+      parts: [],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: false
+    }]
+    const wrapper = mount(AiPanel, {attachTo: document.body, global: {plugins: [ElementPlus]}})
+    await flushPromises()
+
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId,
+      name: 'start_precheck',
+      args: JSON.stringify({taskId: '7'}),
+      runId: 'run-import',
+      seq: nextSeq()
+    } as never)
+    await waitUntil(() => wrapper.find('[data-testid="import-prepare-card"]').exists())
+    const input = wrapper.get('[data-testid="import-prepare-file"]')
+    Object.defineProperty(input.element, 'files', {value: [new File(['x'], 'COUNTRY.xlsx')], configurable: true})
+    await input.trigger('change')
+    await flushPromises()
+
+    api.confirm.mockRejectedValueOnce(new ApiError('confirm failed', failure.status, failure.code, failure.body))
+    await wrapper.get('[data-testid="import-prepare-submit"]').trigger('click')
+    await waitUntil(() => api.confirm.mock.calls.length === 1)
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="import-prepare-error"]').text()).toBe(failure.detail)
+    const submit = wrapper.get('[data-testid="import-prepare-submit"]')
+    expect(submit.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-testid="import-prepare-readonly"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="import-prepare-cancel"]').attributes('disabled')).toBeUndefined()
+    expect(findToolPartOf(store, toolCallId)).toMatchObject({status: 'pending', requiresAction: true})
+    expect(store.gateSubmissionOf(toolCallId)).toBeNull()
   })
 })

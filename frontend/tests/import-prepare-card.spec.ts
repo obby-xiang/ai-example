@@ -3,7 +3,7 @@
  *
  * 锁住：选择只暂存本地、提交才按选择顺序上传并 getFiles 对账、全部满足才走唯一 submitHandler；
  * 文件卡三态（待上传/上传中…/已上传）、后选在前、上限禁用与截断提示、模式切换保留本地文件并重算；
- * 全局 6 类错误单区 + 文件级 7 类错误卡内展示；失败/未知/未匹配/对账失败均不得提交；
+ * 全局 6 类错误单区 + 文件级 6 类错误卡内展示；失败/未知/未匹配/对账失败均不得提交；
  * operation 代次在切任务/卸载/取消后作废迟到回包；提交后原卡只读并保留文件与下载入口。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -188,6 +188,83 @@ describe('ImportPrepareCard：卡面结构、模板与本地暂存', () => {
     expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
     expect(cardTestId(wrapper, 'import-prepare-choose').attributes('disabled')).toBeUndefined()
     expect(api.uploadFile).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('模板与文件类型在同一行：label 与控件横排，radio 横排且保持其他字段布局', async () => {
+    const wrapper = mountCard()
+    await flushPromises()
+
+    const row = cardTestId(wrapper, 'import-prepare-options-row')
+    expect(row.classes()).toContain('flex')
+    expect(row.classes()).toContain('flex-wrap')
+    expect(row.classes()).toContain('items-center')
+    const templateField = cardTestId(wrapper, 'import-prepare-template-field')
+    const modeField = cardTestId(wrapper, 'import-prepare-mode-field')
+    expect(templateField.element.parentElement).toBe(row.element)
+    expect(modeField.element.parentElement).toBe(row.element)
+    expect(templateField.classes()).toContain('flex')
+    expect(templateField.classes()).toContain('items-center')
+    expect(modeField.classes()).toContain('flex')
+    expect(modeField.classes()).toContain('items-center')
+    expect(modeField.attributes('role')).toBe('radiogroup')
+    expect(modeField.attributes('aria-labelledby')).toBe('import-prepare-mode-label')
+
+    const templateLabel = cardTestId(wrapper, 'import-prepare-template-label')
+    const templateButton = cardTestId(wrapper, 'import-prepare-template')
+    const modeLabel = cardTestId(wrapper, 'import-prepare-mode-label')
+    const radioGroup = cardTestId(wrapper, 'import-prepare-radio-group')
+    expect(templateLabel.element.parentElement).toBe(templateField.element)
+    expect(templateButton.element.parentElement).toBe(templateField.element)
+    expect(templateLabel.classes()).not.toContain('block')
+    expect(templateLabel.classes()).toContain('whitespace-nowrap')
+    expect(modeLabel.element.parentElement).toBe(modeField.element)
+    expect(radioGroup.element.parentElement).toBe(modeField.element)
+    expect(modeLabel.classes()).not.toContain('block')
+    expect(modeLabel.classes()).toContain('whitespace-nowrap')
+    expect(radioGroup.classes()).toContain('flex')
+    expect(radioGroup.classes()).not.toContain('flex-wrap')
+    expect(cardTestId(wrapper, 'import-prepare-radio-group').findAll('input[type="radio"]')).toHaveLength(2)
+    expect(wrapper.find('[data-testid="import-prepare-choose"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="import-prepare-files"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('文件卡内错误采用紧凑辅助文本间距，全局错误条位置不变', async () => {
+    const wrapper = mountCard()
+    await flushPromises()
+    await pickFiles(wrapper, [new File(['z'], 'wrong.zip')])
+
+    const card = fileCard(wrapper, 'wrong.zip')
+    expect(card.classes()).toContain('gap-[2px]')
+    expect(card.classes()).not.toContain('gap-[8px]')
+    const fileError = card.get('[data-testid="import-prepare-file-error"]')
+    expect(fileError.classes()).toContain('text-[11.4px]')
+    expect(fileError.classes()).toContain('leading-[1.5]')
+    const global = cardTestId(wrapper, 'import-prepare-error')
+    expect(global.classes()).toContain('mt-[5px]')
+    expect(global.element.parentElement?.contains(card.element)).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('已提交文件名是普通蓝色文本按钮：无下划线、无边框背景，保留禁用与 focus-visible', async () => {
+    api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    const link = cardTestId(wrapper, 'import-prepare-download')
+    expect(link.attributes('type')).toBe('button')
+    const classes = link.classes().join(' ')
+    expect(classes).toContain('no-underline')
+    expect(classes).toContain('border-0')
+    expect(classes).toContain('bg-transparent')
+    expect(classes).toContain('shadow-none')
+    expect(classes).toContain('text-[#2563eb]')
+    expect(classes).toContain('disabled:cursor-default')
+    expect(classes).toContain('disabled:opacity-50')
+    expect(classes).toContain('focus-visible:outline')
+    expect(classes).not.toContain('bg-[#')
+    expect(classes).not.toContain('border-[#')
     wrapper.unmount()
   })
 
@@ -725,6 +802,68 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
     wrapper.unmount()
   })
 
+  it('上传失败有后端具体原因：全局错误条与对应文件卡同时优先展示安全字段内容', async () => {
+    const cases = [
+      { body: { message: '后端消息：文件名无法匹配配置编码' }, expected: '后端消息：文件名无法匹配配置编码' },
+      { body: { error: '后端 error 字段原因' }, expected: '后端 error 字段原因' },
+      { body: { detail: '后端 detail 字段原因' }, expected: '后端 detail 字段原因' },
+      { body: { message: 'message 优先', error: 'error 次之', detail: 'detail 最后' }, expected: 'message 优先' }
+    ]
+    for (const item of cases) {
+      api.uploadFile.mockRejectedValueOnce(new ApiError('上传失败', 400, 'BAD_REQUEST', item.body))
+      const wrapper = mountCard()
+      await flushPromises()
+      await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
+      await clickSubmit(wrapper)
+
+      expect(fileErrorOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe(item.expected)
+      expect(globalError(wrapper)).toBe(item.expected)
+      expect(wrapper.text()).not.toContain('"success"')
+      expect(wrapper.text()).not.toContain('"code"')
+      wrapper.unmount()
+    }
+  })
+
+  it('上传失败无安全详情：全局错误条与文件卡同时回退通用文案，不展示 HTML 或完整响应体', async () => {
+    const bodies: unknown[] = [
+      null,
+      '<!doctype html><html><body>502 Bad Gateway</body></html>',
+      { stack: 'secret-stack' },
+      { message: '   ' }
+    ]
+    for (const body of bodies) {
+      api.uploadFile.mockRejectedValueOnce(new ApiError('上传失败', 400, 'BAD_REQUEST', body))
+      const wrapper = mountCard()
+      await flushPromises()
+      await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
+      await clickSubmit(wrapper)
+
+      expect(fileErrorOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('上传失败，请重试。')
+      expect(globalError(wrapper)).toBe('上传失败，请重试。')
+      expect(wrapper.text()).not.toContain('502 Bad Gateway')
+      expect(wrapper.text()).not.toContain('secret-stack')
+      wrapper.unmount()
+    }
+  })
+
+  it('后端 409 上传冲突有具体原因：全局错误条与文件卡同时展示后端原因，无详情保持原通用兜底', async () => {
+    api.uploadFile.mockRejectedValueOnce(new ApiError(
+      'Multiple files match the same configuration code: COUNTRY',
+      409,
+      'BAD_REQUEST',
+      { message: '多个文件匹配同一配置编码：COUNTRY' }
+    ))
+    const wrapper = mountCard()
+    await flushPromises()
+    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
+    await clickSubmit(wrapper)
+
+    expect(fileErrorOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('多个文件匹配同一配置编码：COUNTRY')
+    expect(globalError(wrapper)).toBe('多个文件匹配同一配置编码：COUNTRY')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
   it('上传后 getFiles 对账失败：保持结果未知并禁止提交', async () => {
     const file = new File(['x'], 'COUNTRY.xlsx')
     api.uploadFile.mockResolvedValueOnce(successResult(file))
@@ -829,12 +968,38 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
     wrapper.unmount()
   })
 
-  it('serverError 展示预检启动失败并禁用/锁定提交入口（不可提交时）', async () => {
-    api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
-    const wrapper = mountCard({ serverError: '后端预检失败' })
+  it('预检提交失败：全局错误条优先展示后端具体原因，文件卡不重复文件错误', async () => {
+    const uploaded: TaskFile[] = []
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    api.uploadFile.mockImplementation(async () => {
+      uploaded.push({ id: 1, taskId: 7, defCode: 'COUNTRY', fileType: 'UPLOAD', fileName: file.name })
+      return successResult(file)
+    })
+    api.getFiles.mockImplementation(async () => [...uploaded])
+    const submitHandler = vi.fn().mockRejectedValueOnce(new ApiError(
+      'Precheck failed',
+      400,
+      'PRECHECK_NOT_PASSED',
+      { success: false, code: 'PRECHECK_NOT_PASSED', message: '预检未通过：任务状态已变更' }
+    ))
+    const wrapper = mountCard({ submitHandler })
     await flushPromises()
 
-    expect(globalError(wrapper)).toBe('预检启动失败，请重试。')
+    await pickFiles(wrapper, [file])
+    await clickSubmit(wrapper)
+
+    expect(globalError(wrapper)).toBe('预检未通过：任务状态已变更')
+    expect(fileErrorOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('')
+    expect(wrapper.text()).not.toContain('上传失败，请重试')
+    wrapper.unmount()
+  })
+
+  it('serverError 展示后端具体原因并禁用/锁定提交入口（不可提交时）', async () => {
+    api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
+    const wrapper = mountCard({ serverError: '后端预检失败：任务状态已变更' })
+    await flushPromises()
+
+    expect(globalError(wrapper)).toBe('后端预检失败：任务状态已变更')
     wrapper.unmount()
   })
 

@@ -1546,6 +1546,66 @@
           "reason": "最终暂存 6 文件（3 前端生产纳入指纹 + 3 测试按 v4 排除）逐文件逐 hunk 审查，同步 origin/main 43f73034 后仅 AiPanel 行号因上游非重叠插入偏移、变更内容与批准 patch 一致；commit-frontend-96.log:146,147,151 为 8 files/96 tests passed rc=0，commit-vue-tsc.log:1-2 为 VUE_TSC_RC=0，commit-eslint-production.log:1-2 为生产 3 文件 ESLINT_RC=0，git diff --cached --check RC=0；既有 10F/25P、95F/134P、25 文件批次 55F/155P 及 flaky 归因维持原披露、本轮未重跑；check-d6-sync --standards 与真实 pre-commit 结果见 commit-logs；全量前端、后端测试、浏览器/E2E、服务、真实模型/Redis/多实例为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:808cb87488004a940dc9c63bf2330353eceb4fc45b031e38041b5ea34539b85c",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查最终暂存区 4 个纳管前端生产文件（2 个前端测试文件按 v4 排除）：ImportPrepareCard.vue 将模板与文件类型改为同一行 label+控件/radio 横排、文件卡错误间距由 gap-[8px] 收紧为 gap-[2px]、已提交文件名按钮补齐 appearance-none border-0 bg-transparent p-0 no-underline shadow-none，并新增 errorDetail 与 ApiError object body 安全详情提取（message→error→detail）、全局错误条与对应文件卡同时优先展示详情、无详情回退原通用文案、预检错误详情与 serverError 优先；AiPanel.vue 仅可编辑 ImportPrepareCard 的 submit-handler 传 propagateError=true 并为 decide 增加可选透传；stores/ai.ts 为 ai.confirm 增加可选 ConfirmCallOptions（缺省 false，既有调用行为不变），普通失败在完成 pending 恢复、gate reason 与日志后仅 true 原样重抛，并将同一安全详情写入 gate reason 供乐观重挂卡 serverError 展示；types/ai.ts 新增本地 ConfirmCallOptions。已安全同步到最新 origin/main 29c425314（基线 a85fb149 起上游仅改 AiPanel.vue 的 import 与 displayToolResult 非重叠 hunks 与 ledger；补丁 git apply --check/index 均 EXIT 0，保留上游内容；同步后仅 AiPanel 行号偏移，暂存 stat 6 files 434 insertions/61 deletions 与批准 DIFF.stat 一致）；DeepSeek 复审 agent-293 与 K3 终审 agent-2066 均 APPROVED。实测 logs/commit-ai-import-flow.log 8/8 RC=0、logs/commit-import-prepare-card.log 49/49 RC=0、logs/commit-ai-approved-fixes.log 12/12 RC=0、logs/commit-vue-tsc.log RC=0、logs/commit-eslint-production.log 生产 4 文件 RC=0、git diff --cached --check RC=0。更广 140 项批次维持原披露 44 failed/96 passed RC=1，未宣称全绿；全量前端、后端编译/测试、浏览器/E2E、服务、真实模型/Redis/多实例、IDEA Reformat/Inspect 为 NOT_RUN。",
+      "reviewedAt": "2026-12-22T21:07:06+08:00",
+      "reviewer": "agent-335 / DeepSeek/deepseek-flash（施工提交执行者；DeepSeek 复审 DEEPSEEK-REVIEW-FINAL.md 与 K3 终审 K31-REVIEW.md 已 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 AiPanel.vue 仅 3 处：可编辑 ImportPrepareCard 的 submit-handler 调用 decide 时传 undefined 与 {propagateError:true}；类型 import 增加 ConfirmCallOptions；decide 增加可选 options 并透传给 ai.confirm；其他 HITL/ExportFilter/取消/只读 handler 未传该选项；上游 29c425314 的 escapeProtocolTagLiterals/projectToolResultText 与 displayToolResult 改动保留未覆盖。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 ImportPrepareCard.vue：模板与文件类型合并到 INLINE_OPTIONS_ROW 同一行并保持 radio 横排与 radiogroup/aria-labelledby；文件卡 gap-[8px] 收紧为 gap-[2px]；FILE_NAME_LINK 增加 appearance-none/border-0/bg-transparent/p-0/no-underline/shadow-none 且保留蓝色文本、truncate、disabled 与 focus-visible；新增 errorDetail 快照字段与 backendErrorDetailOf 只读 ApiError object body 的 message/error/detail 非空 trim；activeErrorText/fileErrorText 保持全局错误条与文件卡同时展示、无详情回退原 i18n，预检详情优先且 submitted 仅提交成功置真；既有 6 全局+6 文件级错误分类与选择暂存/提交上传/三态/只读恢复不变。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对 stores/ai.ts：新增本地 ConfirmCallOptions 类型 import、safeErrorDetailOf（仅 ApiError object body 的 message/error/detail 非空 trim）与 confirm 可选第 5 参数；默认/false 分支 failureReason 仍为 translate('ai.notice.decisionFailed')，410/duplicate/stale/unknown 分支未改；普通失败在完成 pending 恢复、gate reason 与 logCaughtError 后仅 propagateError=true 原样重抛，并将安全详情写入 gate reason；请求体未加入 options，成功路径与既有日志/异常语义保持。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对 types/ai.ts 仅新增本地 ConfirmCallOptions {propagateError?: boolean} 接口与 Javadoc，说明不进入 POST /api/ai/confirm 请求体；无其他类型、协议或导出变更。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 4 个前端生产文件：样式改动沿用 Tailwind 工具类，安全详情提取与 store 复用既有 lodash get/trim/isEmpty，无新增依赖、工具库、locale key 或错误码；store 与组件两处提取器字段顺序与 trim/空值语义一致，未引入手写 HTML/响应体解析器。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对前端适用形态：新增 ConfirmCallOptions 为结构化可选本地类型，分支显式使用大括号、2 空格缩进且无 Tab；未新增 Boolean 包装/== 比较或并行状态机；前端不适用 IDEA 格式化，vue-tsc --noEmit 与生产 4 文件 eslint 均 RC=0；无后端改动。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 store catch 保留 logCaughtError、身份/轮次守卫、pending 恢复与 gate reason 原顺序，仅 propagateError=true 后原样重抛；组件与 store 只读取 ApiError object body 的 message/error/detail 非空原始字符串并 trim，不输出完整响应体、stack 或技术异常原文；Vue 插值自动转义，未新增 v-html、空 catch 或降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 ImportPrepareCard 模板与交互：模板/文件类型同一行横向布局、radio 横排不挤压，文件卡错误间距收紧，已提交文件名保持蓝色无下划线无边框按钮，全局错误条与对应文件卡同时优先显示后端详情，无详情回退原 i18n；保持选择仅暂存、提交才上传、三态、删除、数量限制、只读恢复与 6 全局+6 文件级既有分类，未新增文案 key。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未改 API 请求/响应字段、SSE 帧、Redis 键/TTL、锁、幂等、状态机或后端；ConfirmCallOptions 仅作为 ai.confirm 本地第 5 参数，未进入 POST /api/ai/confirm 请求体；仅 IMPORT 提交 handler 传 propagateError=true，其他 confirm 调用缺省行为不变；重挂卡使用既有 part.reason 通道，无新增共享状态或并发路径。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未改字节流、SSE 分帧、UTF-8 解码、代理对/字素簇截断或二次转码；新增展示文本全部经 Vue 插值转义，安全字段提取仅做 trim 与非空判断，不解析 HTML；既有文本与 i18n key 未变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 6 文件（4 前端生产纳入指纹 + 2 前端测试按 v4 排除）逐文件逐 hunk 审查；在最新 origin/main 29c425314 上 git apply --check/index 均 EXIT 0 且保留上游 AiPanel/ledger 非重叠改动，暂存 stat 6 files 434 insertions/61 deletions 与批准 DIFF.stat 一致，git diff --cached --check RC=0；实测 commit-ai-import-flow.log 8/8 RC=0、commit-import-prepare-card.log 49/49 RC=0、commit-ai-approved-fixes.log 12/12 RC=0、commit-vue-tsc.log RC=0、commit-eslint-production.log RC=0；更广 140 项批次维持原披露 44 failed/96 passed RC=1，未宣称全绿；全量前端、后端编译/测试、浏览器/E2E、服务、真实模型/Redis/多实例、IDEA Reformat/Inspect 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
