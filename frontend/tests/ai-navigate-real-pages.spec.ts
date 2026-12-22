@@ -39,7 +39,7 @@ describe('纯页面导航：真实设置/导入页', () => {
       budgetMs: 5_000
     })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe('已打开目标页面')
+    expect(execution.result).toBe('已打开目标页面。')
     expect(push).toHaveBeenCalledWith({ name: 'aiSettings' })
   })
 
@@ -52,7 +52,7 @@ describe('纯页面导航：真实设置/导入页', () => {
       budgetMs: 5_000
     })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe('已打开目标页面')
+    expect(execution.result).toBe('已打开目标页面。')
     expect(push).toHaveBeenCalledWith({ name: 'importWizard' })
     expect(useWorkspaceStore().taskId).toBeNull()
   })
@@ -66,7 +66,7 @@ describe('纯页面导航：真实设置/导入页', () => {
       budgetMs: 5_000
     })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe('已打开目标页面')
+    expect(execution.result).toBe('已打开目标页面。')
     expect(push).toHaveBeenCalledTimes(0)
   })
 
@@ -79,7 +79,7 @@ describe('纯页面导航：真实设置/导入页', () => {
       budgetMs: 5_000
     })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe('已打开目标页面')
+    expect(execution.result).toBe('已打开目标页面。')
     expect(push).toHaveBeenCalledTimes(0)
   })
 })

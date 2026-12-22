@@ -48,7 +48,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * 宿主 start_export 成功结果必须携带确认事实、作业号、配置编码与已应用的字段/算子/值；
- * 空筛明确“不筛选（全部数据）”；拒绝的宿主卡不得出现“经用户确认后/已启动”。
+ * 空筛遵循 §3.10 四态输出“暂未确定”；拒绝的宿主卡不得出现“经用户确认后/已启动”。
  */
 class SpToolCallingManagerLaunchFactsTest {
 
@@ -135,15 +135,15 @@ class SpToolCallingManagerLaunchFactsTest {
     }
 
     @Test
-    void hostApprovedLaunchResultStatesNoFiltersForEmptyConditions() {
+    void hostApprovedLaunchResultStatesNotDeterminedForEmptyConditions() {
         stubConfirmedDraft(new ExportJobInput.Item("MERP_HTAX_SS_140", Map.of()));
-        when(this.preflight.exportAppliedConditionSummary(any())).thenReturn("不筛选（全部数据）");
+        when(this.preflight.exportAppliedConditionSummary(any())).thenReturn("暂未确定");
         PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
 
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
-        assertThat(text).contains("不筛选（全部数据）");
-        assertThat(text).doesNotContain("已设置筛选条件");
+        assertThat(text).contains("暂未确定");
+        assertThat(text).doesNotContain("不筛选（全部数据）", "已设置筛选条件");
     }
 
     @Test
@@ -198,14 +198,14 @@ class SpToolCallingManagerLaunchFactsTest {
             String text = bounded.resolvePending(RUN_ID, prompt(), pending);
 
             assertThat(text).contains("结局未知");
-            assertThat(text).doesNotContain("经用户确认后", "已启动", "不筛选");
+            assertThat(text).doesNotContain("经用户确认后", "已启动", "暂未确定");
         } finally {
             executor.shutdownNow();
         }
     }
 
     @Test
-    void emptyItemsKeepBaselineTextWithoutNoFilterClaim() {
+    void emptyItemsKeepBaselineTextWithoutConditionSummary() {
         stubConfirmedDraft(new ExportJobInput.Item("MERP_HTAX_SS_140", Map.of()));
         PendingToolCall pending = hostPending(PendingToolCall.APPROVED,
                 "{\"taskId\":\"7\",\"items\":[],\"revision\":\"2\",\"fingerprint\":\"sha256:abc\"}");
@@ -213,7 +213,7 @@ class SpToolCallingManagerLaunchFactsTest {
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
         assertThat(text).contains("#" + JOB_ID);
-        assertThat(text).doesNotContain("不筛选", "经用户确认后", "配置项");
+        assertThat(text).doesNotContain("暂未确定", "经用户确认后", "配置项");
     }
 
     private void stubConfirmedDraft(ExportJobInput.Item item) {

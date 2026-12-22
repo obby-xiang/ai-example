@@ -68,7 +68,7 @@ class ContextBuilderTaskSlotsTest {
 
         String text = this.builder.buildContextMessage(context);
 
-        assertThat(text).contains("缺失（需要时按第 26 条收集，不要猜测）: 配置项");
+        assertThat(text).contains("配置项编码集合为空（只表示此槽位没有非空编码；是否初始化、是否显式清空以页面选择状态或 get_workspace_state 为准）");
         assertThat(text).doesNotContain("筛选");
     }
 

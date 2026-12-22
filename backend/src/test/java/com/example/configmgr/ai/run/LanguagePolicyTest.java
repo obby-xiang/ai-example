@@ -35,14 +35,12 @@ class LanguagePolicyTest {
 	@Test
 	void mainPromptDeclaresDefaultChineseAndFollowsUserLanguage() {
 		assertThat(ResilientChatService.SYSTEM_PROMPT)
-			.as("主提示跟随用户语言")
-			.contains("跟随用户语言")
 			.as("回答语言统一由本轮语言段裁决")
-			.contains("回答语言遵循系统「回答语言（本轮）」段的统一规则");
+			.contains("回答语言遵循“回答语言（本轮）”");
 		assertThat(new ReplyLanguage(ReplyLanguage.ZH).directive())
 			.as("语言段声明用户语言优先与默认中文回退")
 			.contains("当前实质请求的主导语言")
-			.contains("用户明确指定回答语言时服从该要求")
+			.contains("用户显式语言要求 > 当前实质请求的主导语言")
 			.contains("最终回退 ZH");
 	}
 
@@ -58,13 +56,12 @@ class LanguagePolicyTest {
 		String prompt = ResilientChatService.SYSTEM_PROMPT;
 		String directive = new ReplyLanguage(ReplyLanguage.ZH).directive();
 
-		assertThat(prompt).contains("保留必要术语和原始标识");
+		assertThat(prompt).contains("必要的任务号、作业号和原始标识可以保留");
 		assertThat(directive).as("必须显式禁止翻译，否则'随用户语言'会把协议标识一起翻掉")
 			.contains("API/工具名")
 			.contains("错误码")
 			.contains("工具参数")
-			.contains("保持原有拼写")
-			.contains("不翻译或改写")
+			.contains("保持原样")
 			.contains("不得本地化");
 	}
 
@@ -84,12 +81,11 @@ class LanguagePolicyTest {
 			.as("不再要求用户给下一步指令：旧口径必须消失")
 			.doesNotContain("允许用户给出下一步指令")
 			.doesNotContain("请回复「继续」")
-			.doesNotContain("引导用户回复继续指令")
-			.contains("不得要求用户再发一轮开始或执行");
+			.doesNotContain("引导用户回复继续指令");
 		assertThat(prompt)
 			.as("续作由模型在同一运行内按批接续，不靠用户补指令")
-			.contains("以最新披露和权威页面/步骤为准")
-			.contains("所有能同轮完成的步骤必须连续推进");
+			.contains("跨批后以最新披露、权威页面和任务步骤为准")
+			.contains("用户本轮完整意图沿当前披露和宿主流程连续推进");
 		assertThat(new ReplyLanguage(ReplyLanguage.ZH).directive())
 			.as("ZH 语言段不得索取继续指令")
 			.doesNotContain("下一步指令")

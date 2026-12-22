@@ -1807,58 +1807,65 @@ public class ToolPreflightService {
 
     /**
      * 已确认导出输入的筛选摘要：字段/算子/值复用 {@link #conditionSummaryClause(JsonNode, List, boolean,
-     * SchemaSnapshotContext)} 的同一口径，不新增第二套渲染。可解析条件逐项输出，不可解析项跳过且不输出；
-     * 只有“非空有效 items 且全部条件项为空”才是“不筛选（全部数据）”；null/空 items 或全部条件无法生成
-     * 摘要时退回“在确认卡中核对筛选条件”，不把未知写成无筛选。
+     * SchemaSnapshotContext)} 的同一口径，不新增第二套渲染。按 §3.10 四态输出：全部有效直接输出条件；
+     * 部分有效且存在实际非法/被丢弃输入时追加既有后缀；未知字段/定义或空 defCode 不冒充非法并跳过，
+     * 不影响其他有效项；全部实际非法输出固定无效句；无有效条件且无实际非法输入输出“暂未确定”。
      */
     public String exportAppliedConditionSummary(ExportJobInput input) {
-        String hint = "在确认卡中核对筛选条件";
         if (input == null || CollectionUtils.isEmpty(input.items())) {
-            return hint;
+            return "暂未确定";
         }
-        List<String> defCodes = input.items().stream().map(ExportJobInput.Item::defCode).toList();
+        List<String> defCodes = input.items().stream()
+                .filter(item -> item != null && StringUtils.isNotBlank(item.defCode()))
+                .map(ExportJobInput.Item::defCode)
+                .toList();
         List<String> clauses = new ArrayList<>();
-        boolean hasConditions = false;
-        boolean hasUnconfirmableItem = false;
+        boolean hasDroppedConditions = false;
         SchemaSnapshotContext schema = newSchemaSnapshotContext();
         for (ExportJobInput.Item item : input.items()) {
-            if (item == null || StringUtils.isBlank(item.defCode())) {
-                hasUnconfirmableItem = true;
-                continue;
-            }
-            if (MapUtils.isEmpty(item.conditions())) {
-                continue;
-            }
-            hasConditions = true;
-            for (Map.Entry<String, Object> condition : item.conditions().entrySet()) {
-                String clause = appliedConditionClause(item, condition, defCodes, schema);
-                if (clause != null) {
-                    clauses.add(clause);
-                }
-            }
+            hasDroppedConditions |= hasDroppedAppliedConditions(item, defCodes, schema, clauses);
         }
-        if (CollectionUtils.isNotEmpty(clauses)) {
-            return StringUtils.join(clauses, "；");
+        if (CollectionUtils.isEmpty(clauses)) {
+            return hasDroppedConditions ? "未识别到有效的筛选条件" : "暂未确定";
         }
-        if (hasConditions || hasUnconfirmableItem) {
-            return hint;
-        }
-        return "不筛选（全部数据）";
+        String summary = StringUtils.join(clauses, "；");
+        return hasDroppedConditions ? StringUtils.join(summary, invalidConditionsSuffix(false)) : summary;
     }
 
-    private String appliedConditionClause(ExportJobInput.Item item, Map.Entry<String, Object> condition,
-                                          List<String> defCodes, SchemaSnapshotContext schema) {
+    private boolean hasDroppedAppliedConditions(ExportJobInput.Item item, List<String> defCodes,
+                                                  SchemaSnapshotContext schema, List<String> clauses) {
+        if (item == null || StringUtils.isBlank(item.defCode()) || MapUtils.isEmpty(item.conditions())) {
+            return false;
+        }
+        boolean hasDroppedConditions = false;
+        for (Map.Entry<String, Object> condition : item.conditions().entrySet()) {
+            if (!(appliedConditionValues(condition) instanceof ConditionValueResult.Values parsed)) {
+                hasDroppedConditions = true;
+                continue;
+            }
+            String clause = appliedConditionClause(item, condition.getKey(), parsed.values(), defCodes, schema);
+            if (clause != null) {
+                clauses.add(clause);
+            }
+        }
+        return hasDroppedConditions;
+    }
+
+    private static ConditionValueResult appliedConditionValues(Map.Entry<String, Object> condition) {
         if (StringUtils.isBlank(condition.getKey())) {
-            return null;
+            return new ConditionValueResult.Invalid();
         }
-        if (!(conditionValues(AiJsonUtils.OBJECT_MAPPER.valueToTree(condition.getValue()))
-                instanceof ConditionValueResult.Values parsed)
-                || CollectionUtils.isEmpty(parsed.values())) {
-            return null;
+        ConditionValueResult parsed = conditionValues(AiJsonUtils.OBJECT_MAPPER.valueToTree(condition.getValue()));
+        if (parsed instanceof ConditionValueResult.Values values && CollectionUtils.isEmpty(values.values())) {
+            return new ConditionValueResult.Invalid();
         }
-        List<String> values = parsed.values();
+        return parsed;
+    }
+
+    private String appliedConditionClause(ExportJobInput.Item item, String fieldCode, List<String> values,
+                                          List<String> defCodes, SchemaSnapshotContext schema) {
         ObjectNode entry = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
-        entry.put("fieldCode", condition.getKey());
+        entry.put("fieldCode", fieldCode);
         entry.put("operator", values.size() > 1 ? "IN" : "EQ");
         entry.put("defCode", item.defCode());
         if (values.size() > 1) {
@@ -2169,9 +2176,8 @@ public class ToolPreflightService {
             boolean english = isEnglish();
             StringBuilder sb = new StringBuilder(english
                     ? "NOT APPROVED · NOT EXECUTED (preflight failed): this call did not enter the confirm gate and did "
-                    + "not execute (the user was not asked to confirm). Failed checks:"
-                    : NOT_APPROVED_NOT_EXECUTED + "（预检未通过）：本次未进入确认门、未执行"
-                    + "（用户未被打扰确认）。未通过项：");
+                    + "not execute. Failed checks:"
+                    : NOT_APPROVED_NOT_EXECUTED + "（预检未通过）：本次未进入确认门、未执行。未通过项：");
             List<Check> failed = failures();
             for (int i = 0; i < failed.size(); i++) {
                 Check check = failed.get(i);
@@ -2179,9 +2185,9 @@ public class ToolPreflightService {
                         .append(check.name()).append(english ? ": " : "：").append(check.detail());
             }
             sb.append(english
-                    ? "\nFix the reasons above and retry (this failure is retryable); if data files changed, "
-                    + "upload again and rerun precheck first."
-                    : "\n请按上述原因修正后重试（该失败可重试）；如涉及数据文件变更，先重新上传并重跑预检查。");
+                    ? "\nFix the reasons above and retry. If data files changed, upload them again and complete a new "
+                    + "precheck first."
+                    : "\n请按上述原因修正后重试；如涉及数据文件变更，先重新上传并完成新的预检。");
             return sb.toString();
         }
 

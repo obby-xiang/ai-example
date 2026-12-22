@@ -511,7 +511,7 @@ describe('RC-3：前端工具参数错误文案人话化（任何路径不内嵌
     const execution = await executeFrontendTool({ name: 'navigate_to', args: {} })
     expectHumanText(
       execution.result,
-      '页面导航的参数不完整：缺少 page（页面标识：tasks / export / definitions / data）'
+      '页面导航参数不完整：缺少有效的 page（tasks/export/import/definitions/data/settings_ai）。'
     )
   })
 

@@ -130,7 +130,7 @@ class SpToolCallingManagerImportPrecheckTest {
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
         assertThat(text).contains("预检作业已启动（作业 #" + JOB_ID + "）")
-                .contains("不要轮询")
+                .contains("本轮收尾，不查询或等待终态")
                 .contains("status=PENDING")
                 .doesNotContain("RUNNING");
         verify(this.jobService, times(1)).createAndStartPrecheck(eq(TASK_ID), eq("h1"), any(LongConsumer.class));

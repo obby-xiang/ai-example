@@ -67,14 +67,14 @@ public class GenerativeFormGuard implements FrontendToolGuard {
             List<FormIssue> issues = List.of(FormIssue.form(FormIssueCodes.ARG_NOT_OBJECT,
                     "工具参数无法解析为 JSON：" + abbreviate(argumentsJson)));
             return Verdict.rejectIssues(GenerativeFormRules.SCHEMA_REJECTED,
-                    "表单 schema 不是合法 JSON，工具未执行（未向前端下发表单）", issues);
+                    "表单不符合固定选择契约，未向前端下发；按当前完整目录重新生成唯一的 defCodes 字段，不添加其他字段。", issues);
         }
         List<FormIssue> issues = GenerativeFormRules.argumentIssues(arguments);
         if (CollectionUtils.isNotEmpty(issues)) {
             log.warn("generative_form schema failed whitelist validation (not parked, not sent to frontend) codes={}",
                     issues.stream().map(FormIssue::code).toList());
             return Verdict.rejectIssues(GenerativeFormRules.SCHEMA_REJECTED,
-                    "表单 schema 未通过白名单校验，工具未执行（未向前端下发表单）", issues);
+                    "表单不符合固定选择契约，未向前端下发；按当前完整目录重新生成唯一的 defCodes 字段，不添加其他字段。", issues);
         }
         TaskSlots slots = TaskSlots.fromExtra(context == null ? null : context.getExtra());
         if (!canSelectModel(context, slots)) {
@@ -111,7 +111,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
         } catch (RuntimeException ex) {
             log.warn("could not read definition catalog for generative_form options; rejecting (fail-closed)", ex);
             return Verdict.reject(ErrorCodes.AI_CONTEXT_UNAVAILABLE,
-                    "配置目录暂不可用，选择表单未下发（零副作用）",
+                    "当前完整配置目录不可确认，本次未下发；恢复目录读取后再试，不生成不完整选项。",
                     List.of("无法读取当次完整配置目录，不能确认选项是否完整", "请稍后重试，不要据此生成新的选择动作"));
         }
         Set<String> provided = providedOptionValues(arguments);
@@ -119,7 +119,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
             log.warn("generative_form options do not match the current catalog (expected={} provided={}; not parked, not sent)",
                     expected.size(), provided.size());
             return Verdict.reject(GenerativeFormRules.SCHEMA_REJECTED,
-                    "表单选项与当前完整配置目录不一致，工具未执行（未向前端下发表单）",
+                    "表单不符合固定选择契约，未向前端下发；按当前完整目录重新生成唯一的 defCodes 字段，不添加其他字段。",
                     List.of("options.value 必须与当次完整配置目录完全一致",
                             "不得缺少、不得多出、不得静默补齐"));
         }
@@ -167,7 +167,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
     private static Verdict rejectSlots(TaskSlots slots) {
         if (slots.isUnavailable()) {
             return new Verdict(false, ErrorCodes.AI_CONTEXT_UNAVAILABLE,
-                    "任务信息暂不可用，配置项选择未下发（零副作用）",
+                    "当前完整配置目录不可确认，本次未下发；恢复目录读取后再试，不生成不完整选项。",
                     List.of("任务信息暂不可用，配置项是未知而不是缺失", "请稍后重试，不要据此生成新的选择动作"),
                     List.of());
         }
@@ -177,7 +177,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
         List<String> reasons = List.of(known,
                 "下一步：继续导航/等待宿主的配置选择卡，不要用表单重复收集");
         return new Verdict(false, ErrorCodes.FORM_SLOTS_ALREADY_KNOWN,
-                "配置选择不由模型表单收集，表单未下发（工具未执行、未向前端下发表单）", reasons, issues);
+                "当前不是可由模型重开选择卡的步骤或选择尚未初始化，本次未下发；由宿主现有流程继续。", reasons, issues);
     }
 
     @Override

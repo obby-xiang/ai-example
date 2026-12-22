@@ -125,7 +125,7 @@ class SpToolCallingManagerScopeGuardTest {
         assertThat(envelope.retryable()).isFalse();
         assertThat(envelope.target()).containsEntry("taskId", 7);
         assertThat(envelope.message()).startsWith(SpToolCallingManager.SCOPE_VIOLATION_CODE)
-                .contains("未执行").contains("page=tasks");
+                .contains("未执行").contains("未在当前页面、任务类型和步骤中披露");
         // ② 副作用为零：既不挂确认门，也不认领、不执行、不记台账
         verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
         verify(this.store, never()).tryClaimExecution(anyString(), anyString(), anyString());

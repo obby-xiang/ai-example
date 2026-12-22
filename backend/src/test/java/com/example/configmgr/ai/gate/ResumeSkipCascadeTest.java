@@ -154,7 +154,7 @@ class ResumeSkipCascadeTest {
             assertThat(skipped.outcome()).isEqualTo(ToolOutcome.SKIPPED.wire());
             assertThat(skipped.code()).isEqualTo(ToolOutcome.CODE_UPSTREAM_FAILED);
             assertThat(skipped.retryable()).isFalse();
-            assertThat(skipped.message()).startsWith("未执行：上游 start_export 失败（TASK_FINALIZED）");
+            assertThat(skipped.message()).startsWith("未执行：上游 start_export 以 TASK_FINALIZED 结束");
         }
         @SuppressWarnings("unchecked")
         List<String> rebuilt = (List<String>) result.body().get("rebuiltTools");

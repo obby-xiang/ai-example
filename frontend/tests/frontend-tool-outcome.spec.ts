@@ -177,7 +177,7 @@ describe('A-04 新规：navigate_to(export) 路由已结算 ⇒ 成功（页面�
     workspace.enterPage({ pageId: 'tasks', page: 'tasks', taskType: null, step: null, taskId: null })
     const execution = await executeFrontendTool({ name: 'navigate_to', args: { page: 'export' }, budgetMs: 30_000 })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe('已打开目标页面')
+    expect(execution.result).toBe('已打开目标页面。')
     expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
   })
 })
@@ -212,7 +212,7 @@ describe('pollUntilReady 终点口径（frontend-tools）：任务身份等待�
 
     const execution = await pending
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe(`已打开任务 #${taskId}`)
+    expect(execution.result).toBe(`已打开任务 #${taskId}。`)
     expect(observesAfterDeadline).toBe(2) // 到点一拍 + 结算后的最后一拍
     // 上界不延长：多花的是"结算一拍"的 1ms，不是一个轮询间隔（50ms），更没有重试
     expect(Date.now() - startedAt).toBeLessThanOrEqual(TIMEOUT_MS + 1)

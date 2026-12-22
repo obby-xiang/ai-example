@@ -224,15 +224,15 @@ public class SpToolCallingManager implements ToolCallingManager {
     /**
      * 执行后失败的 message 追加语（副作用可能已发生，必须人工对账）。
      */
-    public static final String RECONCILIATION_NOTE = "该操作可能已产生部分副作用，需人工对账。";
+    public static final String RECONCILIATION_NOTE = "该操作可能已产生部分副作用；先人工核对真实状态，再决定后续动作。";
 
     /**
      * 步数到顶时的收尾指令（决策看板 {@code :14}）。
      *
      * <p>到顶<b>不判整轮失败</b>：把指令追加到历史末尾，让模型用已有信息收尾（部分完成也要说清缺什么）。
      */
-    public static final String STEP_LIMIT_WRAP_UP = "已达到本轮工具调用步数上限（app.ai.resilience.max-tool-steps）。"
-            + "请不要再次调用工具，直接用已经获得的信息给出结论；如有未完成的部分，如实说明哪些未完成以及原因。";
+    public static final String STEP_LIMIT_WRAP_UP = "本轮工具调用步数已用尽。停止调用工具，用已有事实回答；"
+            + "只列仍未满足的用户意图及对应原因。";
 
     /**
      * 轮内上下文预算达收尾线时的指令（工具轮内上下文预算批）。
@@ -242,8 +242,8 @@ public class SpToolCallingManager implements ToolCallingManager {
      * "不要再次调用工具"同时是给模型的软约束；硬约束由 {@code ToolActivityBeacon#budgetArmed}
      * 承担（armed 后工具一律不执行）。
      */
-    public static final String TURN_BUDGET_WRAP_UP = "本轮上下文预算已接近上限。"
-            + "请不要再次调用工具，直接用已经获得的信息给出结论；如有未完成的部分，如实说明哪些未完成以及原因。";
+    public static final String TURN_BUDGET_WRAP_UP = "本轮上下文预算已接近上限。停止调用工具，用已有事实回答；"
+            + "只列仍未满足的用户意图及对应原因。";
 
     /**
      * 工具执行超时监视线程池。
@@ -1670,8 +1670,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 把"部分完成"变成"整批作废"，与"降级收尾"的裁决相反。
      */
     public ToolResponseMessage.ToolResponse skipAsStepLimit(String runId, PendingToolCall pending, int maxSteps) {
-        String message = "未执行：本轮工具调用步数已达上限（app.ai.resilience.max-tool-steps = " + maxSteps
-                + "）。请用已经获得的信息给出结论，并说明哪些部分未完成。";
+        String message = "未执行：本轮工具调用步数已用尽。使用已有事实收尾，并说明尚未完成的用户意图。";
         pending.setStatus(PendingToolCall.SKIPPED);
         pending.setOutcome(ToolOutcome.SKIPPED.wire());
         pending.setCode(ToolOutcome.CODE_TOOL_STEP_LIMIT);
@@ -1713,17 +1712,17 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 只落"单轮上限"终态（不发帧）：供 park 前检测使用，保证第二笔不会以 PENDING 留在快照里。
      */
     private String markCreateTaskLimit(String runId, PendingToolCall pending, CreateTaskInRun prior) {
-        String detail;
+        String message;
         if (prior.idUnknown()) {
-            detail = "无法确认本轮是否已创建任务；为避免重复创建，本次未创建。"
-                    + "请先用 list_tasks 查看已有任务（如有，用 navigate_to 打开）；需要再建请在新一轮发起。";
+            message = "未创建（CREATE_TASK_TURN_LIMIT）：无法确认本轮是否已创建任务，为避免重复，本次未创建。"
+                    + "先用 list_tasks 核对；确需新建时在下一轮发起。";
         } else if (prior.taskId() != null) {
-            detail = "本轮已创建任务 #" + prior.taskId() + "，本次未创建。请用 navigate_to(page=..., taskId="
-                    + prior.taskId() + ") 打开该任务；需要再建请在新一轮发起。";
+            message = "未创建（CREATE_TASK_TURN_LIMIT）：本轮已创建任务 #" + prior.taskId()
+                    + "，本次未重复创建。打开该任务或继续其现有流程；确需另建时在下一轮发起。";
         } else {
-            detail = "本次调用未创建。请先完成本轮已发起的那一次创建（确认卡）；需要再建请在新一轮发起。";
+            message = "未创建（CREATE_TASK_TURN_LIMIT）：本轮已有一次创建待完成，本次未创建。"
+                    + "先完成该创建的确认流程；确需另建时在下一轮发起。";
         }
-        String message = "未创建（" + ToolOutcome.CODE_CREATE_TASK_TURN_LIMIT + "）：同一轮只允许创建一次任务。" + detail;
         pending.setStatus(PendingToolCall.SKIPPED);
         pending.setOutcome(ToolOutcome.SKIPPED.wire());
         pending.setCode(ToolOutcome.CODE_CREATE_TASK_TURN_LIMIT);
@@ -1815,8 +1814,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * "部分完成收尾"变成"整批作废"。
      */
     public ToolResponseMessage.ToolResponse skipAsBudgetExhausted(String runId, PendingToolCall pending) {
-        String message = "未执行：本轮上下文预算已耗尽（工具轮内上下文预算）。"
-                + "请直接用已经获得的信息给出结论，并说明哪些部分未完成。";
+        String message = "未执行：本轮上下文预算已耗尽。使用已有事实收尾，并说明尚未完成的用户意图。";
         pending.setStatus(PendingToolCall.SKIPPED);
         pending.setOutcome(ToolOutcome.SKIPPED.wire());
         pending.setCode(ToolOutcome.CODE_TOOL_BUDGET_EXHAUSTED);
@@ -2573,7 +2571,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (ReplyLanguage.of(RequestContextUtils.currentLocale()).isEnglish()) {
             return "Not executed: upstream " + upstreamName + " failed (" + code + "), this call was skipped";
         }
-        return "未执行：上游 " + upstreamName + " 失败（" + code + "），本调用已跳过";
+        return "未执行：上游 " + upstreamName + " 以 " + code + " 结束，本调用已跳过；不要重复该依赖调用。";
     }
 
     // ── 三通道 ──────────────────────────────────────────────────────────────
@@ -2776,9 +2774,9 @@ public class SpToolCallingManager implements ToolCallingManager {
      * </ul>
      */
     private String blockOutOfScope(String runId, AiContext context, PendingToolCall pending) {
-        String text = SCOPE_VIOLATION_CODE + "：工具 " + pending.getName() + " 未执行 —— 它不在当前工作区上下文"
-                + "（" + describeContext(context) + "）的披露范围内（FR-5.2 三道防线的执行兜底）。"
-                + "请改用系统当前披露给你的工具；若用户确实要做这件事，请提示其先切换到对应的页面/步骤或任务，再重新发起。";
+        String text = SCOPE_VIOLATION_CODE + "：工具 " + pending.getName()
+                + " 未在当前页面、任务类型和步骤中披露，本次未执行。只能使用当前披露的工具；"
+                + "需要该能力时，请由用户打开对应页面或任务后重新发起。";
         pending.setStatus(PendingToolCall.BLOCKED);
         pending.setOutcome(ToolOutcome.BLOCKED.wire());
         pending.setCode(SCOPE_VIOLATION_CODE);
@@ -2967,15 +2965,13 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 工具被"别人正在做同类动作"挡下时的固定口径（模型/帧/台账三面同文；禁 emoji）。
      */
     public static final String RESOURCE_LOCKED_TEXT = ToolPreflightService.APPROVED_NOT_EXECUTED + "（"
-            + ToolOutcome.CODE_RESOURCE_LOCKED + "）：该任务已有作业在执行，本次未执行。"
-            + "请等待该作业收尾后重新发起（资源锁会随对方收尾释放）。";
+            + ToolOutcome.CODE_RESOURCE_LOCKED + "）：该任务已有作业在执行。等待现有作业收尾后重新发起，不重复启动。";
 
     /**
      * 共享互斥状态不可确认时的失败关闭口径：不执行、不认领，恢复后可重新发起。
      */
     public static final String RESOURCE_LOCK_UNAVAILABLE_TEXT = ToolPreflightService.APPROVED_NOT_EXECUTED + "（"
-            + ToolOutcome.CODE_PRECHECK_UNAVAILABLE + "）：执行前无法确认资源互斥状态，本次未执行。"
-            + "请稍后重新发起该操作并重新确认。";
+            + ToolOutcome.CODE_PRECHECK_UNAVAILABLE + "）：当前无法确认资源互斥状态，本次未执行。稍后重新发起并重新确认。";
 
     /**
      * 错入口批准（{@code APPROVED + FRONTEND}）的固定口径：显式 blocked、未执行。
@@ -2984,8 +2980,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * <b>正确出口</b>（前端结果只能经回灌端点回来）。
      */
     public static final String KIND_MISMATCH_TEXT = ToolOutcome.CODE_TOOL_KIND_MISMATCH
-            + "：该调用是前端通道工具（kind=FRONTEND），后端不执行它的桩体、也不写执行台账；"
-            + "本次未执行（blocked）。前端结果只能经 /api/ai/frontend-tool-result 回灌。";
+            + "：该调用属于前端通道，本次未由后端执行，也未写后端执行台账；结果只能经既有前端回灌返回。";
 
     /**
      * {@code kind=null} 的固定口径：<b>既不批准也不执行</b>。
@@ -2995,16 +2990,14 @@ public class SpToolCallingManager implements ToolCallingManager {
      * {@code blocked}/{@code TOOL_KIND_MISMATCH}，条目<b>不进入</b> APPROVED，也不跑后端桩体。
      */
     public static final String KIND_UNKNOWN_TEXT = ToolOutcome.CODE_TOOL_KIND_MISMATCH
-            + "：该调用的挂起种类缺失（kind=null），无法确认它该走确认门还是前端通道；"
-            + "本次既不批准也不执行（blocked），未认领、未写台账。请让用户重新发起该操作。";
+            + "：调用的执行通道无法确认，本次未批准、未执行。请重新发起，不重复当前调用。";
 
     /**
      * 模型直调（或非宿主）{@code start_export} 的固定口径：该工具已退出模型注册，
      * 只有宿主筛选确认卡的精确条目（host + APPROVED）才能启动；其余一律未执行。
      */
     public static final String NON_HOST_START_EXPORT_TEXT = ToolOutcome.CODE_SCOPE_NOT_DISCLOSED
-            + "：start_export 已不再向模型披露，只允许宿主筛选确认卡在用户批准后执行；"
-            + "本次未执行（blocked），未创建作业。请让用户通过宿主选择卡与筛选卡完成导出。";
+            + "：start_export 只接受宿主筛选确认卡批准后的执行，本次未创建作业。请通过固定选择卡和筛选卡完成导出。";
 
     /**
      * 宿主启动同步返回 null Job / null jobId 的固定口径：不是超时，也不是成功；结局保持
@@ -3015,10 +3008,10 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 只有服务端存储的宿主确认条目（host + APPROVED）才允许启动预检。
      */
     public static final String NON_HOST_START_PRECHECK_TEXT = ToolOutcome.CODE_SCOPE_NOT_DISCLOSED
-            + "：start_precheck 是宿主导入准备卡的内部协议，不向模型披露；本次未执行（blocked），未创建作业。";
+            + "：start_precheck 只接受宿主导入准备卡批准后的执行，本次未创建作业。";
 
-    public static final String HOST_START_UNRECOGNIZABLE_TEXT = "导出启动未返回可识别的作业；"
-            + "是否已创建尚不确定，请先核对任务与页面状态，不要直接重复执行。\n" + RECONCILIATION_NOTE;
+    public static final String HOST_START_UNRECOGNIZABLE_TEXT = "导出启动未返回可识别的作业，是否已创建尚不确定。"
+            + "先核对任务与页面真实状态，不直接重复执行；该操作可能已产生部分副作用，需人工对账。";
 
     /**
      * 批准后执行前复核 {@code reportHash} 不一致的固定口径：<b>不执行、要求重新确认</b>。
@@ -3027,15 +3020,13 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 就必须让用户看新的报告再决定，不能拿旧报告当授权去执行。
      */
     public static final String PRECHECK_STALE_TEXT = ToolPreflightService.APPROVED_NOT_EXECUTED + "（"
-            + ErrorCodes.PRECHECK_STALE + "）：确认卡上的预检报告与执行时的状态不一致，本次未执行。"
-            + "请重新发起该操作并要求用户重新确认（新的确认卡会带上最新预检报告）。";
+            + ErrorCodes.PRECHECK_STALE + "）：确认依据已过期，本次未执行。重新生成预检与确认卡，由用户基于最新事实决定。";
 
     /**
      * 执行前复核预检报告时基础设施不可用：同样不执行（失败关闭），要求重新发起并确认。
      */
     public static final String PRECHECK_REVERIFY_UNAVAILABLE_TEXT = ToolPreflightService.APPROVED_NOT_EXECUTED + "（"
-            + ToolOutcome.CODE_PRECHECK_UNAVAILABLE + "）：执行前无法复核预检报告（预检基础设施异常），"
-            + "本次未执行。请稍后重新发起该操作并重新确认。";
+            + ToolOutcome.CODE_PRECHECK_UNAVAILABLE + "）：执行前无法复核预检，本次未执行。稍后重新发起并重新确认。";
 
     /**
      * 快照/runId 缺失且无可信执行信封时的拒绝口径：危险/前端工具<b>不得直执行</b>。
@@ -3044,9 +3035,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 措辞说清"没弹卡、没执行"，让模型如实告知用户重新发起，而不是宣称已执行。
      */
     public static final String UNRECOVERABLE_EXECUTION_TEXT = ToolOutcome.CODE_TOOL_KIND_MISMATCH
-            + "：本轮执行上下文不可恢复（runId/轮次快照缺失，且没有本实例创建的权威执行信封），"
-            + "该危险/前端工具未执行（未弹确认卡、未认领、未写台账）。请如实告知用户这一步没有执行，"
-            + "并请用户重新发起该操作；不要重复调用同一工具。";
+            + "：本轮执行上下文不可恢复，危险/前端工具未执行，也未生成确认或执行台账。请重新发起，不重复当前调用。";
 
     /**
      * 认领前复核命中取消时的统一文本（与 {@code cancelPendings} / {@code ConfirmGate#cancel} 逐字同源）：
@@ -3061,8 +3050,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         String detail = verdict == null || StringUtils.isBlank(verdict.detail()) ? "目标资源不成立"
                 : verdict.detail();
         return ToolPreflightService.APPROVED_NOT_EXECUTED + "（" + ToolOutcome.CODE_TARGET_INVALID
-                + "）：目标资源不存在或不在当前任务内，本次未执行（" + detail
-                + "）。请核对任务 ID 与当前页面/步骤后重新发起。";
+                + "）：目标不存在或不属于当前任务（" + detail + "）。核对任务与当前步骤后重新发起。";
     }
 
     /**
@@ -3550,7 +3538,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 && (PendingToolCall.APPROVED.equals(pending.getStatus())
                 || PendingToolCall.EXECUTED.equals(pending.getStatus()));
         return (confirmed ? "经用户确认后" : "") + base
-                + "；创建受理快照 status=PENDING；任务已进入预检步骤，进度由页面展示；本轮到此结束，不要轮询作业状态。";
+                + "；创建受理快照 status=PENDING，进度由页面展示。本轮收尾，不查询或等待终态。";
     }
 
     private Job executeHostLaunchBounded(String runId, Prompt prompt, PendingToolCall pending) {
@@ -3607,7 +3595,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
         }
         if (StringUtils.isBlank(filters)) {
-            filters = "筛选条件见确认卡";
+            filters = "暂未确定";
         }
         StringBuilder text = new StringBuilder();
         if (confirmed) {
@@ -3617,7 +3605,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (StringUtils.isNotBlank(codes)) {
             text.append("；配置项：").append(codes);
         }
-        text.append("；筛选：").append(filters).append("；进度由页面展示");
+        text.append("；筛选：").append(filters).append("；进度由页面展示。本轮收尾，不自动查询进度或下载。");
         return text.toString();
     }
 
@@ -4605,7 +4593,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private static final String INVALID_TOOL_CALL_TEXT = ToolOutcome.CODE_ILLEGAL_ARGUMENT
-            + "：工具调用缺少非空的 name 或 toolCallId，本次未执行。";
+            + "：工具调用缺少非空 name 或 toolCallId，本次未执行；后续调用必须同时提供这两个标识。";
 
     /**
      * 挂起种类由基座元数据决定：通道优先（前端工具不可被后端执行），其次风险等级。

@@ -1015,8 +1015,7 @@ function taskTypeUnknown(taskId: number | string): FrontendToolExecution {
     return makeExecution({
         outcome: 'failed',
         availability: 'degraded',
-        result: `无法确认任务 #${taskId} 的类型（任务不存在或读取失败），本次未导航。`
-            + '请用 list_tasks 核对任务号后重试，或提示用户在任务中心打开该任务。'
+        result: `无法确认任务 #${taskId} 的类型，本次未导航；请用 list_tasks 核对任务号，或由用户在任务中心打开。`
     })
 }
 
@@ -1045,10 +1044,10 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
-            result: `任务 #${taskId} 不在当前 AI 可导航的向导范围内，本次未导航。请提示用户在任务中心打开该任务。`
+            result: `任务 #${taskId} 不在当前 AI 可导航的向导范围内，本次未导航；请由用户在任务中心打开。`
         })
     }
-    const {page, label} = target
+    const {page} = target
     const workspace = useWorkspaceStore()
     const context = workspace.snapshot()
     if (context.pageId === page && context.taskId === taskId) {
@@ -1056,7 +1055,7 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
             outcome: 'ok',
             availability: 'available',
             code: 'UI_ALREADY_ON_PAGE',
-            result: `已打开任务 #${taskId}`
+            result: `已打开任务 #${taskId}。`
         })
     }
     const outcome = await dispatchUiEvent({type: 'restore_task', taskId, taskType}, lifetime)
@@ -1064,7 +1063,7 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
-            result: `恢复任务 #${taskId} 的向导未完成（${outcome.message}）。请提示用户在任务中心手动打开该任务。`
+            result: `导航未被页面受理（${outcome.message}），本次未完成；请由用户在界面手动打开目标。`
         })
     }
     // 路由已提交：成功判据只保留任务身份；页面 handler / 详情加载不得把导航改判成失败。
@@ -1072,14 +1071,13 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
-            result: `导航已提交，但任务 #${taskId} 的绑定没有完成（${label}向导未确认该任务）。`
-                + '请核对任务号，或提示用户手动在任务中心打开该任务后重试。'
+            result: `导航已提交，但任务 #${taskId} 的身份绑定未完成；请核对任务是否存在，或由用户手动打开。不要重复提交同一导航。`
         })
     }
     return makeExecution({
         outcome: 'ok',
         availability: 'available',
-        result: `已打开任务 #${taskId}`
+        result: `已打开任务 #${taskId}。`
     })
 }
 
@@ -1102,7 +1100,7 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
         return makeExecution({
             outcome: 'failed',
             availability: 'unavailable',
-            result: `页面导航的参数不完整：${missingArgsHint('navigate_to', WORKSPACE_ACTION_REQUIRED_ARGS)}`
+            result: '页面导航参数不完整：缺少有效的 page（tasks/export/import/definitions/data/settings_ai）。'
         })
     }
     let page = intent.page
@@ -1118,11 +1116,11 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
             return makeExecution({
                 outcome: 'failed',
                 availability: 'degraded',
-                result: `任务 #${intent.taskId} 不在当前 AI 可导航的向导范围内，本次未导航。请提示用户在任务中心打开该任务。`
+                result: `任务 #${intent.taskId} 不在当前 AI 可导航的向导范围内，本次未导航；请由用户在任务中心打开。`
             })
         }
         if (target.page !== page) {
-            correction = `（任务 #${intent.taskId} 是${target.label}任务，已按服务端类型进入${target.label}向导）`
+            correction = `（该任务为 ${taskType}，已按服务端类型进入对应向导）`
             page = target.page
         }
     }
@@ -1135,7 +1133,7 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
             outcome: 'ok',
             availability: 'available',
             code: 'UI_ALREADY_ON_PAGE',
-            result: intent.taskId === null ? '已打开目标页面' : `已打开任务 #${intent.taskId}`
+            result: intent.taskId === null ? '已打开目标页面。' : `已打开任务 #${intent.taskId}。`
         })
     }
     const event: UiEvent = intent.taskId === null
@@ -1146,7 +1144,7 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
-            result: `${outcome.message}。请提示用户在界面上手动完成该动作。`
+            result: `导航未被页面受理（${outcome.message}），本次未完成；请由用户在界面手动打开目标。`
         })
     }
     // 路由已成功 ⇒ 导航这一事实已成立。页面 handler 未注册、详情仍在加载都不得改判失败；
@@ -1155,14 +1153,13 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
-            result: `导航已提交，但任务 #${intent.taskId} 的绑定没有完成（向导页未确认该任务）。`
-                + `请核对任务 #${intent.taskId} 是否存在，或提示用户手动在任务中心打开该任务后重试。`
+            result: `导航已提交，但任务 #${intent.taskId} 的身份绑定未完成；请核对任务是否存在，或由用户手动打开。不要重复提交同一导航。`
         })
     }
     return makeExecution({
         outcome: 'ok',
         availability: 'available',
-        result: (intent.taskId === null ? '已打开目标页面' : `已打开任务 #${intent.taskId}`) + correction
+        result: (intent.taskId === null ? '已打开目标页面。' : `已打开任务 #${intent.taskId}${correction}。`)
     })
 }
 
@@ -1217,7 +1214,6 @@ function findWorkspaceAction(name: string): WorkspaceAction | null {
 
 /** 工作区动作的参数错误提示，不回显原始参数。 */
 const WORKSPACE_ACTION_REQUIRED_ARGS: Readonly<Record<string, string>> = {
-    navigate_to: '缺少 page（页面标识：tasks / export / import / definitions / data / settings_ai）',
     restore_task: '缺少 taskId 或它不是数字'
 }
 
@@ -1284,7 +1280,7 @@ async function runRegisteredTool(
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
-            result: `${descriptor.displayName}执行失败，请提示用户手动重试。`,
+            result: `${descriptor.displayName}执行异常，本次未完成；请查看当前页面状态后手动重试或联系管理员。`,
             userTextCode: 'FRONTEND_EXECUTOR_FAILED'
         })
     }
@@ -1383,9 +1379,7 @@ async function runUiEventAction(
             return makeExecution({
                 outcome: 'failed',
                 availability: 'degraded',
-                result: `导航已提交，但任务 #${wait.taskId} 的绑定没有完成`
-                    + `${wait.label === null ? '（任务向导未确认该任务）' : `（${wait.label}向导未确认该任务）`}。`
-                    + '请核对任务号，或提示用户手动在任务中心打开该任务后重试。'
+                result: `导航已提交，但任务 #${wait.taskId} 的身份绑定未完成；请核对任务是否存在，或由用户手动打开。不要重复提交同一导航。`
             })
         }
         return makeExecution({

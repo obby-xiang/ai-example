@@ -53,7 +53,7 @@ class RunStoreToolResponseEvidenceTest {
         String invalidJsonRun = seed("{not-json", RESULT_TEXT);
         assertThatThrownBy(() -> read(invalidJsonRun))
                 .isInstanceOf(AiStateUnavailableException.class)
-                .hasMessageContaining("Result is temporarily unreadable; retry later")
+                .hasMessageContaining("当前运行状态暂不可确认")
                 .satisfies(ex -> assertRootCause(ex, JsonProcessingException.class, null));
 
         assertMalformed("{\"type\":123}", IllegalStateException.class, "message type must be a string");
@@ -79,7 +79,7 @@ class RunStoreToolResponseEvidenceTest {
 
         assertThatThrownBy(() -> read(runId))
                 .isInstanceOf(ResourceNotFoundException.class)
-                .hasMessageContaining("truncation evidence");
+                .hasMessageContaining("没有模型侧截断证据");
     }
 
     @Test
@@ -108,7 +108,7 @@ class RunStoreToolResponseEvidenceTest {
         String runId = seed(rawMessage, RESULT_TEXT);
         assertThatThrownBy(() -> read(runId))
                 .isInstanceOf(AiStateUnavailableException.class)
-                .hasMessageContaining("Result is temporarily unreadable; retry later")
+                .hasMessageContaining("当前运行状态暂不可确认")
                 .satisfies(ex -> assertRootCause(ex, rootType, rootMessage));
     }
 

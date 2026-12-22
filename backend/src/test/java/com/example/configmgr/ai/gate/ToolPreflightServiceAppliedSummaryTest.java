@@ -14,34 +14,38 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 已确认导出输入的筛选摘要：只有明确有效空条件才是“不筛选”；可解析条件逐项输出，
- * 不可解析项跳过且不掩盖其他有效项；全部不可解析时仍退回确认卡提示，不用 String.valueOf
- * 伪造 Map/嵌套/空白值。
+ * 已确认导出输入的筛选摘要：按 §3.10 四态输出；全部有效直接输出条件本身，部分有效且存在实际非法值/
+ * 被丢弃输入时追加既有后缀；未知字段/定义或空 defCode 不得冒充非法，仅未知或无有效条件且无实际非法输入
+ * 时输出“暂未确定”；全部实际非法输出固定无效句；不用 String.valueOf 伪造 Map/嵌套/空白值。
  */
 class ToolPreflightServiceAppliedSummaryTest {
 
-    private static final String HINT = "在确认卡中核对筛选条件";
+    private static final String NOT_DETERMINED = "暂未确定";
+
+    private static final String NO_VALID_FILTERS = "未识别到有效的筛选条件";
+
+    private static final String PARTIAL_SUFFIX = "；部分条件不合法，未予采纳";
 
     private static final String DEF = "MERP_HTAX_SS_140";
 
     @Test
-    void appliedSummaryRendersFieldOperatorAndValueOrExplicitNoFilter() {
+    void appliedSummaryRendersFieldOperatorAndValueOrNotDetermined() {
         ToolPreflightService service = service();
 
         ExportJobInput filtered = input(Map.of("taxCalcCommunityCode", List.of("0001")));
         assertThat(service.exportAppliedConditionSummary(filtered)).isEqualTo("计税单元：0001");
 
         ExportJobInput empty = input(Map.of());
-        assertThat(service.exportAppliedConditionSummary(empty)).isEqualTo("不筛选（全部数据）");
+        assertThat(service.exportAppliedConditionSummary(empty)).isEqualTo(NOT_DETERMINED);
     }
 
     @Test
-    void nullInputOrEmptyItemsFallBackToConfirmationCard() {
+    void nullInputOrEmptyItemsAreNotDetermined() {
         ToolPreflightService service = service();
 
-        assertThat(service.exportAppliedConditionSummary(null)).isEqualTo(HINT);
+        assertThat(service.exportAppliedConditionSummary(null)).isEqualTo(NOT_DETERMINED);
         assertThat(service.exportAppliedConditionSummary(
-                new ExportJobInput(7L, List.of(), 1L, "sha256:x"))).isEqualTo(HINT);
+                new ExportJobInput(7L, List.of(), 1L, "sha256:x"))).isEqualTo(NOT_DETERMINED);
     }
 
     @Test
@@ -65,15 +69,58 @@ class ToolPreflightServiceAppliedSummaryTest {
     }
 
     @Test
-    void mapNestedOrBlankValuesFallBackToConfirmationCard() {
+    void unknownOnlyConditionIsNotDetermined() {
+        ToolPreflightService service = service();
+
+        ExportJobInput unknownOnly = input(Map.of("unknownField", "x"));
+        assertThat(service.exportAppliedConditionSummary(unknownOnly)).isEqualTo(NOT_DETERMINED);
+    }
+
+    @Test
+    void blankDefCodeOnlyIsNotDetermined() {
+        ToolPreflightService service = service();
+
+        ExportJobInput unknownItemOnly = new ExportJobInput(7L, List.of(
+                new ExportJobInput.Item("", Map.of("unknownField", "x"))), 1L, "sha256:x");
+        assertThat(service.exportAppliedConditionSummary(unknownItemOnly)).isEqualTo(NOT_DETERMINED);
+    }
+
+    @Test
+    void validConditionMixedWithInvalidValueAppendsPartialSuffix() {
+        ToolPreflightService service = service();
+
+        ExportJobInput mixed = new ExportJobInput(7L, List.of(
+                new ExportJobInput.Item(DEF, Map.of("taxCalcCommunityCode", List.of("0001"))),
+                new ExportJobInput.Item(DEF, Map.of("taxCalcCommunityCode", Map.of("code", "0001")))),
+                1L, "sha256:x");
+        assertThat(service.exportAppliedConditionSummary(mixed))
+                .isEqualTo("计税单元：0001" + PARTIAL_SUFFIX);
+    }
+
+    @Test
+    void validConditionWithUnknownAndInvalidKeepsClauseAndPartialSuffix() {
+        ToolPreflightService service = service();
+
+        ExportJobInput mixed = new ExportJobInput(7L, List.of(
+                new ExportJobInput.Item(DEF, Map.of(
+                        "taxCalcCommunityCode", List.of("0001"),
+                        "unknownField", "x")),
+                new ExportJobInput.Item(DEF, Map.of("taxCalcCommunityCode", Map.of("code", "0001"))),
+                new ExportJobInput.Item("", Map.of("unknownField", "x"))), 1L, "sha256:x");
+        assertThat(service.exportAppliedConditionSummary(mixed))
+                .isEqualTo("计税单元：0001" + PARTIAL_SUFFIX);
+    }
+
+    @Test
+    void mapNestedOrBlankValuesAreAllInvalid() {
         ToolPreflightService service = service();
 
         assertThat(service.exportAppliedConditionSummary(
-                input(Map.of("taxCalcCommunityCode", Map.of("code", "0001"))))).isEqualTo(HINT);
+                input(Map.of("taxCalcCommunityCode", Map.of("code", "0001"))))).isEqualTo(NO_VALID_FILTERS);
         assertThat(service.exportAppliedConditionSummary(
-                input(Map.of("taxCalcCommunityCode", List.of(List.of("0001")))))).isEqualTo(HINT);
+                input(Map.of("taxCalcCommunityCode", List.of(List.of("0001")))))).isEqualTo(NO_VALID_FILTERS);
         assertThat(service.exportAppliedConditionSummary(
-                input(Map.of("taxCalcCommunityCode", "")))).isEqualTo(HINT);
+                input(Map.of("taxCalcCommunityCode", "")))).isEqualTo(NO_VALID_FILTERS);
     }
 
     @Test

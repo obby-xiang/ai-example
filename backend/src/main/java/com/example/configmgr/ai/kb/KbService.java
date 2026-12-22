@@ -829,7 +829,7 @@ public class KbService {
         }
         String trimmed = StringUtils.stripToEmpty(query);
         if (trimmed.isEmpty()) {
-            return KbSearchResult.invalid("Search query is required; provide a business term, section name, or question");
+            return KbSearchResult.invalid("ILLEGAL_ARGUMENT：检索词或术语为空，或没有可检索内容；使用包含实际业务语义的非空文本重新发起。");
         }
         Snapshot acquired = acquire();
         if (acquired == null) {
@@ -838,7 +838,7 @@ public class KbService {
         try {
             List<String> terms = analyzeTerms(trimmed);
             if (terms.isEmpty() || terms.stream().allMatch(String::isBlank)) {
-                return KbSearchResult.invalid("Search query has no searchable content because it contains only punctuation or stop words; add business keywords");
+                return KbSearchResult.invalid("ILLEGAL_ARGUMENT：检索词或术语为空，或没有可检索内容；使用包含实际业务语义的非空文本重新发起。");
             }
             int limit = effectiveTopK(topK);
             RankedResult ranked = rankHits(acquired, terms, limit);
@@ -1148,7 +1148,8 @@ public class KbService {
             return KbLookupResult.disabled(StringUtils.defaultString(term), normalized);
         }
         if (normalized.isEmpty()) {
-            return KbLookupResult.error(StringUtils.defaultString(term), normalized, "Term is required; provide a formal or colloquial term");
+            return KbLookupResult.error(StringUtils.defaultString(term), normalized,
+                    "ILLEGAL_ARGUMENT：检索词或术语为空，或没有可检索内容；使用包含实际业务语义的非空文本重新发起。");
         }
         Snapshot acquired = acquire();
         if (acquired == null) {

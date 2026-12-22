@@ -643,6 +643,172 @@
           "reason": "按最终暂存区逐文件逐 hunk 核对 4 个文件：1 个纳管生产文件与 3 个测试文件；集成批量 MULTISELECT-PARTIAL-INTEGRATION-BATCH.log 为 228 tests/14F/2E（与 main 基线既有失败名单一致，新增 19 个测试全部通过），定向 GREEN-TARGETED 16/16、全通过相关类 GREEN 66/66、clean compile 409 源文件 BUILD SUCCESS、checkstyle 0 violations、pmd BUILD SUCCESS、IDEA Reformat 生产文件无差异；全量后端测试、服务启动、真实模型/浏览器/Redis/数据库/E2E 为 NOT_RUN，未把局部证据外推为全绿。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:69db989685c72455009474b05acc9dd11127f94631a9fabfcec8aaf2580288d0",
+      "status": "reviewed",
+      "reason": "本批在最新 main 10014044 上按最终暂存区逐文件逐 hunk 审查 76 个文件：23 个纳管生产文件（19 后端 Java + 4 前端源码）与 53 个测试文件（v4 排除）。同步自 2b10e00f 后与上游 6e189313/10014044 无文件重叠、无冲突，保留 multi-select dropped 链、摘要部分事实与未知/实际非法四态；不含 demo 或其他 workstream。IDEA Reformat Code 已覆盖全部 19 个后端生产文件，格式化前后相对基线 diff 经 cmp 一致（无净差异）。实际验证：gate-backend-static.log:23,41,66,83 编译 409 主源 + 950 测试源、Checkstyle 0 violations、PMD BUILD SUCCESS；gate-backend-specified.log:127,134 五类契约 26/0/0 BUILD SUCCESS；gate-backend-summary-filter.log:231,242,425,427,2835,5031,5397,5411,5468 摘要/筛选批量 222 tests/14F/2E（既有失败名单与 main 基线一致，ExportFilterConditionValidatorDraftTest 13/13、ToolPreflightServiceAppliedSummaryTest 10/10、HtaxReferenceResolutionTest 16/16、SpToolCallingManagerLaunchFactsTest 6/6、ToolResultEnvelopeTest 15/15；CreateEntryHitlProtectionTest 34 tests/9F、ToolPreflightServiceTest 72 tests/5F+1E 为既有失败）；gate-backend-rework.log:843,846 返修批量 121 tests/4F/4E 既有失败；gate-frontend-tests.log:1269-1270 前端 74/76（2 个既有基线失败）；gate-frontend-summary.log:2 vue-tsc_rc=0。未运行全量测试、服务、真实模型或 E2E。",
+      "reviewedAt": "2026-12-22T12:28:30+08:00",
+      "reviewer": "agent-369 / DeepSeek/deepseek-flash",
+      "specChanges": [
+        {
+          "change": "按 FINAL-COPY-K31 §3 定稿替换主提示、规则包、回答语言、KB 可见态、数据声明、工具描述/参数、工具结果、通用回执、预检/启动文案、摘要旁路提示词与前端 navigate/download 模型可见文案。",
+          "reason": "用户明确批准并已通过 DeepSeek/K3 独立审查的模型可见文案定稿；不得改写业务判断、schema 结构/required、工具披露、存储、续跑控制流或模型配置。",
+          "impact": "影响模型可见提示、工具描述/结果与前端模型可见回执；工具 schema 结构、required、业务筛选/执行/预检/导航/盖章/表单判断正常路径保持不变。"
+        },
+        {
+          "change": "统一条件摘要四态并区分未知与实际非法：全部有效直接输出条件，部分有效且存在实际非法/被丢弃时追加既有后缀“；部分条件不合法，未予采纳”，全部实际非法返回固定无效句，null/空 items 或无可解析且无实际非法输入返回“暂未确定”；未知字段/定义/空 defCode 不冒充非法并跳过，IMPORT 仍为 null；ToolResultClearing/RunMemoryMerge 同时识别新占位符与上一版 [较早的工具结果已清理]。",
+          "reason": "执行 FINAL-COPY §3.7/§3.10 四态并与上游 2b10e00f/10014044 保留部分事实修复共存；按 K3 终审将布尔 helper 命名为 hasDroppedAppliedConditions，保留 CollectionUtils 集合判空。",
+          "impact": "影响 create_task target.conditionSummary 与导出启动 appliedConditionSummary 的模型可见摘要及历史清理占位符读取；筛选校验、reportHash、导出判断、存储字段与控制流未变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：SUMMARY_PREFIX、六段标题、分块/合并 system/user prompt 与摘要外壳替换为 FINAL-COPY §3.12～§3.14；分块阈值、排序、失败不改历史与 metadata 写入未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolResultClearing.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：PLACEHOLDER_TEXT 替换为 §3.9 文案，新增上一版占位符前缀识别，isAlreadyCleared 兼容新/旧前缀；清理时机、pin/HITL/活跃 run 保护与写入流程未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolResultShrink.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：仅同步过时注释，无生产行为或文案变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：FORM_SCHEMA_REJECTED、FORM_SLOTS_ALREADY_KNOWN、AI_CONTEXT_UNAVAILABLE 三类固定拒绝句按 §3.7；Verdict 结构化明细、复核判定与 RESULT_REJECTED 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：通用执行、预算收尾、资源锁、预检/启动失败、CREATE_TASK_TURN_LIMIT 与未受理回执按 §3.9/§3.10；launchStartedText 摘要缺失兜底为“暂未确定”；通道/风险/确认门/台账/预算判断未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：failureMessage 中英文定稿；exportAppliedConditionSummary 利用既有 conditionValues/ConditionValueResult 区分未知与实际非法，未知/空 defCode 不触发后缀，部分有效+实际非法复用 invalidConditionsSuffix(false)，全部实际非法固定无效句，null/空 items 或无可解析且无实际非法为“暂未确定”，CollectionUtils.isEmpty(clauses)，helper 为 hasDroppedAppliedConditions；上游 createConditionSummary、筛选校验、reportHash、exportConditionView 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbPromptSection.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：KB 可用态提示按 §3.4 替换；未就绪旧规则路径、知识库披露判断与调用结构未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：搜索空/无检索词与 lookup 空术语的 ILLEGAL_ARGUMENT 中文消息按 §3.8；索引、检索排序、缓存与异常类型未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbText.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：NOTICE 替换为 §3.5 统一数据声明文案，未改其他文本或逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：三工具描述/参数、UNAVAILABLE/INCOMPLETE 中文公共异常、kb_read_doc 未找到下一步与目录标题按 §3.6/§3.8；normalized=、相近术语、next 提示、无命中建议、low_confidence 与分页/检索/未就绪异常行为保持既有。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：CLEARED_TOOL_RESULT_PREFIX 同步新占位符，isClearedPlaceholder 同时匹配上一版前缀；合并顺序、窗口 trimming、去重与摘要 digest 选择未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：按 §3.2 重写任务/导航/事实规则段并删除旧 form/export 规则块；工具披露集合判断、规则拼装结构与调用顺序未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ReplyLanguage.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：directive 文案按 §3.3 替换；语言判定优先级与调用路径未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：SYSTEM_PROMPT 按 §3.1 定稿替换；模型调用、重试、续跑控制流与异常分支未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：read_tool_result 七类失败回执按 §3.7 中文定稿；分页/字素边界、身份归属、台账字段与异常码未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：UNTRUSTED_NOTICE、工作区来源/加载失败/槽位标题/空配置行按 §3.5 替换；额外上下文白名单、页面/任务槽位渲染分支未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：TOOL_RESULT_NOTICE 按 §3.5 替换；tool result envelope 字段与 target 结构未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultLimiter.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：普通/短/极小预算及结构化 JSON 超限说明按 §3.9 替换；截断阈值、行列计算与返回结构未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：10 个工具描述、@ToolParam/record 描述、业务结果与错误回执按 §3.6/§3.7；getConfigDef 中文异常与 Javadoc 同步；工具名、scope/risk/category、参数集合/类型/required、查询/创建/续接/预检判断未改。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：download_export_files 模型可见描述按 §3.11 替换；其他类型与参数契约未改。"
+        },
+        {
+          "path": "frontend/src/utils/display-text.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：PROTOCOL_NOTICE_RE 同时匹配历史数据声明与 §3.5 新声明；仅用户展示过滤，不放宽模型载荷或其他投影。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：navigate_to/runRestoreTask 成功、类型纠正、未知、不可导航、缺 page、未受理与身份绑定文案按 §3.7；runRegisteredTool 通用异常回执按 §3.11；路由/参数校验/UI 事件分发及 B-04 路径未改。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：download_export_files 四类下载结果文案按 §3.7，移除旧字节来源专用 helper；xlsx/zip 分流、并发/在途防重、预检失败/超时处理未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖或 pom/lock 变更；ToolPreflightService 复用既有 ConditionValueResult/conditionValues/CollectionUtils/MapUtils，前端复用既有类型/组件/工具；未手写集合判空或另造解析器。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "19 个纳管后端生产文件已执行 IDEA Reformat Code（仅后端生产），格式化前后相对 10014044 的 diff 经 cmp 一致；布尔 helper 为 hasDroppedAppliedConditions，符合允许前缀；CollectionUtils.isEmpty(clauses) 替代手写判空，方法拆分后 PMD 认知复杂度通过，CollectionUtils.isEmpty 替代手写判空，未改 schema、record 或参数 required。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch、吞异常、日志降级或异常类型/业务码变化；ToolPreflightService 的摘要分类不改变筛选校验/执行异常出口，前端仅通用模型回执按 §3.11；无密钥、个人信息或原始响应体输出。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "前端模型可见导航/下载/异常回执按 §3.7/§3.11，条件摘要未知/实际非法四态及既有后缀按批准规格；未新增卡片/状态机/未改 i18n 文件或用户交互流程。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 API/SSE 字段、Redis 键/脚本/过期、状态机、锁、并发、续跑控制流或数据库访问；multiselect dropped 链与上游 10014044 修复保留，摘要仅本地展示计算。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改 UTF-8 解码、SSE 完整帧解析、代理对/字素簇截断、分页算法或流式逻辑；ToolResultLimiter/KbTools 仅替换文案，既有分页与字素测试保持，git diff --cached --check 通过。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 76 文件（23 生产+53 测试）逐文件逐 hunk 核对；gate-backend-static.log:23,41,66,83 实际编译 409 主源+950 测试源、Checkstyle 0、PMD 成功；gate-backend-specified.log:127,134 五类契约 26/0/0；gate-backend-summary-filter.log:427,5411,5468 摘要/筛选批量 222 tests/14F/2E（既有失败与 main 基线一致，AppliedSummary 10/10、DraftTest 13/13）；gate-backend-rework.log:843,846 121 tests/4F/4E 既有失败；gate-frontend-tests.log:1269-1270 74/76（2 个既有基线失败），gate-frontend-summary.log:2 vue-tsc_rc=0；全量测试/服务/真实模型/E2E 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

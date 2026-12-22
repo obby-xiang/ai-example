@@ -364,7 +364,7 @@ class SpToolCallingManagerTurnBudgetTest {
 			assertThat(envelope.originalChars()).isEqualTo(20_000);
 			assertThat(envelope.message().length()).as("%s 按剩余窗口收缩（不是配置档 20000）", id)
 				.isLessThanOrEqualTo(perResultChars);
-			assertThat(envelope.notice()).contains("完整结果见本轮工具调用记录");
+			assertThat(envelope.notice()).contains("完整结果仍在当前 run 记录中");
 		}
 		assertThat(ContextEstimator.estimateMessages(result.conversationHistory())).as("收缩后整批仍在窗口内")
 			.isLessThan(15_000);

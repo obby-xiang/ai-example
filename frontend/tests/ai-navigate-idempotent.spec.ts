@@ -135,7 +135,7 @@ describe('A-04 新规：路由 push 已结算 ⇒ 导航成功（页面探针不
       budgetMs: 30_000
     })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe('已打开目标页面')
+    expect(execution.result).toBe('已打开目标页面。')
     expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
     expect(push).toHaveBeenCalledTimes(1)
   })
@@ -158,7 +158,7 @@ describe('A-05：同 run 同参去重（第二次回执「本轮已执行过」�
     })
     const first = await call()
     expect(first.outcome).toBe('ok')
-    expect(first.result).toBe('已打开目标页面')
+    expect(first.result).toBe('已打开目标页面。')
 
     const second = await call()
     expect(second.result).toContain('本轮已执行过')
@@ -180,7 +180,7 @@ describe('A-05：同 run 同参去重（第二次回执「本轮已执行过」�
       await vi.advanceTimersByTimeAsync(PAGE_READY_TIMEOUT_MS + 500)
       const firstResult = await first
       expect(firstResult.outcome).toBe('failed')
-      expect(firstResult.result).toContain('绑定没有完成')
+      expect(firstResult.result).toContain('身份绑定未完成')
 
       const second = call()
       await vi.advanceTimersByTimeAsync(PAGE_READY_TIMEOUT_MS + 500)

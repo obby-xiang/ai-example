@@ -143,8 +143,7 @@ describe('R-156 ①：1 码 ⇒ 既有单文件 xlsx 路径（数量分流不改
     await flushPromises()
 
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toContain('已发起下载')
-    expect(execution.result).toContain('DEMO')
+    expect(execution.result).toBe('已发起下载：任务 #7 的 DEMO 导出文件。浏览器负责后续保存，落盘结局尚未确认；本次调用结束，无需重试。')
     // 单码分支不产 zip：zipBlobs 一次都不该被调用，浏览器侧只发生一次下载
     expect(api.zipBlobs).not.toHaveBeenCalled()
     expect(api.downloadBlob).toHaveBeenCalledTimes(1)
@@ -159,7 +158,7 @@ describe('R-156 ②：N 码 ⇒ 逐码取字节 + 单次 zip 下载（issue #9 �
     await flushPromises()
 
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toContain('已发起打包下载')
+    expect(execution.result).toBe('已发起打包下载：任务 #7 的 2 个导出文件将合并为单个 zip（DEMO、CURR）。浏览器负责后续保存，落盘结局尚未确认；本次调用结束，无需重试。')
     // 逐码取字节：两个码各一次（buildXlsx 调两次，本夹具固定走 downloadFile 回落支）
     expect(api.downloadFile).toHaveBeenCalledTimes(2)
     expect(api.downloadFile.mock.calls.map((call) => call[1])).toEqual(['DEMO', 'CURR'])
@@ -217,8 +216,35 @@ describe('R-156 ⑤：同一笔打包重复投递 ⇒ 回灌场景②（不重�
     await flushPromises()
 
     expect(first.result).toContain('已发起打包下载')
-    expect(second.result).toContain('本次未重复发起')
+    expect(second.result).toBe('任务 #7 的 DEMO、CURR 导出文件已在下载中，本次未重复发起；浏览器落盘结局尚未确认，无需重试。')
     expect(api.downloadBlob).not.toHaveBeenCalled()
+  })
+})
+
+describe('§3.7：单文件在途与其他下载在途文案', () => {
+  it('同一单文件重复投递 ⇒ 已在下载中，本次未重复发起', async () => {
+    await mountWizard()
+    api.downloadFile.mockReturnValue(new Promise<Blob>(() => {}))
+
+    const first = await runTool({ taskId: 7, defCodes: ['DEMO'] })
+    const second = await runTool({ taskId: 7, defCodes: ['DEMO'] })
+    await flushPromises()
+
+    expect(first.result).toBe('已发起下载：任务 #7 的 DEMO 导出文件。浏览器负责后续保存，落盘结局尚未确认；本次调用结束，无需重试。')
+    expect(second.result).toBe('任务 #7 的 DEMO 导出文件已在下载中，本次未重复发起；浏览器落盘结局尚未确认，无需重试。')
+  })
+
+  it('页面有其他下载在途 ⇒ 本次未发起，可在该项结束后重试本请求', async () => {
+    await mountWizard()
+    api.downloadFile.mockReturnValue(new Promise<Blob>(() => {}))
+
+    await runTool({ taskId: 7, defCodes: ['DEMO'] })
+    const single = await runTool({ taskId: 7, defCodes: ['CURR'] })
+    const multi = await runTool({ taskId: 7, defCodes: ['DEMO', 'CURR'] })
+    await flushPromises()
+
+    expect(single.result).toBe('任务 #7 的 CURR 导出文件本次未发起，因为页面正有另一项下载在进行；可在该项结束后重试本请求。')
+    expect(multi.result).toBe('任务 #7 的 DEMO、CURR 导出文件本次未发起，因为页面正有另一项下载在进行；可在该项结束后重试本请求。')
   })
 })
 
@@ -258,8 +284,8 @@ describe('L-82：前置校验悬挂 ⇒ 显式超时结局（不能再无结局�
 // 批次 1B：字节来源可区分 / 整批显式失败（不静默出空文件、不产出残缺 zip）
 // ══════════════════════════════════════════════════════════════════════════════
 
-describe('批次1B：回执必须交代字节来源（未载入回落服务端 / 真实 0 行不再混淆）', () => {
-  it('1 码且服务端记录 0 行 ⇒ 回执写明"回落服务端"与既有 0 行文案', async () => {
+describe('批次1B：单码成功回执按 §3.7 定稿（不附字节来源）', () => {
+  it('1 码且服务端记录 0 行 ⇒ 使用定稿成功文案', async () => {
     api.getFiles.mockResolvedValue([
       { fileType: 'EXPORT', defCode: 'DEMO', fileName: 'DEMO.xlsx', rowCount: 0 }
     ])
@@ -269,13 +295,10 @@ describe('批次1B：回执必须交代字节来源（未载入回落服务端 /
     await flushPromises()
 
     expect(execution.outcome).toBe('ok')
-    // 本夹具没有表格组件 ⇒ 字节源是服务端文件（不是在线编辑表格）；0 行是合法空结果
-    expect(execution.result).toContain('回落服务端导出文件字节')
-    expect(execution.result).toContain('没有符合条件的数据（0 行）')
-    expect(execution.result).not.toContain('真实空结果')
+    expect(execution.result).toBe('已发起下载：任务 #7 的 DEMO 导出文件。浏览器负责后续保存，落盘结局尚未确认；本次调用结束，无需重试。')
   })
 
-  it('1 码且服务端记录 3 行 ⇒ 回执保留实际行数', async () => {
+  it('1 码且服务端记录 3 行 ⇒ 使用定稿成功文案', async () => {
     api.getFiles.mockResolvedValue([
       { fileType: 'EXPORT', defCode: 'DEMO', fileName: 'DEMO.xlsx', rowCount: 3 }
     ])
@@ -285,8 +308,7 @@ describe('批次1B：回执必须交代字节来源（未载入回落服务端 /
     await flushPromises()
 
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toContain('服务端记录 3 行')
-    expect(execution.result).not.toContain('没有符合条件的数据（0 行）')
+    expect(execution.result).toBe('已发起下载：任务 #7 的 DEMO 导出文件。浏览器负责后续保存，落盘结局尚未确认；本次调用结束，无需重试。')
   })
 })
 

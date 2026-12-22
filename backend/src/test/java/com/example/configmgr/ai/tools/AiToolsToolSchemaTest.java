@@ -40,15 +40,15 @@ class AiToolsToolSchemaTest {
                 .orElseThrow();
 
         assertThat(createTask.getToolDefinition().description())
-                .contains("返回实际有效条件，部分不合法可能不采用；以创建结果摘要为准。");
+                .contains("结果只返回真实任务事实、下一步和有效条件摘要，不返回被丢弃的原始条件。");
 
         Method createTaskMethod = AiTools.class.getMethod("createTask", String.class, String[].class,
                 AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
                 String.class, ToolContext.class);
         ToolParam conditions = createTaskMethod.getParameters()[2].getAnnotation(ToolParam.class);
         assertThat(conditions.description())
-                .contains("未识别的配置引用交给创建后的选择卡")
-                .contains("返回实际有效条件，部分不合法可能不采用；以创建结果摘要为准。");
+                .contains("结果中的 conditionSummary 直接描述实际识别的有效条件")
+                .contains("部分有效时追加未采用提示，全部无效时明确说明未识别到有效条件");
 
         JsonNode document = AiJsonUtils.OBJECT_MAPPER.readTree(createTask.getToolDefinition().inputSchema());
         JsonNode properties = document.path("properties");

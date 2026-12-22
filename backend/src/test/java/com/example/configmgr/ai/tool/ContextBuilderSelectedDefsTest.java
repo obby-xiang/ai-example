@@ -79,7 +79,7 @@ class ContextBuilderSelectedDefsTest {
         String message = this.builder.buildContextMessage(
                 AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, extra("export", List.of("CURRENCY"))));
 
-        assertThat(message).contains("已选配置项: CURRENCY（来源：页面实时勾选）");
+        assertThat(message).contains("已选配置项: CURRENCY（来源：页面实时勾选；若为空则为已同步的显式空集）");
         assertThat(message).doesNotContain("DOC_TYPE");
     }
 
@@ -92,7 +92,7 @@ class ContextBuilderSelectedDefsTest {
         String message = this.builder.buildContextMessage(
                 AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, extra("export", List.of(), true)));
 
-        assertThat(message).contains("已选配置项: （空）（来源：页面实时勾选）");
+        assertThat(message).contains("已选配置项: （空）（来源：页面实时勾选；若为空则为已同步的显式空集）");
         assertThat(message).doesNotContain("来源：任务条目");
         assertThat(message).doesNotContain("CURRENCY");
     }
@@ -169,7 +169,7 @@ class ContextBuilderSelectedDefsTest {
         String message = this.builder.buildContextMessage(
                 AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, extra("export", List.of(), true)));
 
-        assertThat(message).contains("已选配置项: （空）（来源：页面实时勾选）");
+        assertThat(message).contains("已选配置项: （空）（来源：页面实时勾选；若为空则为已同步的显式空集）");
     }
 
     @Test

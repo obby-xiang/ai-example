@@ -118,7 +118,7 @@ describe('restore_task：类型以服务端为准（IMPORT 任务进导入向导
     expect(api.getTask).toHaveBeenCalledWith('7')
     expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '7' } })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe('已打开任务 #7')
+    expect(execution.result).toBe('已打开任务 #7。')
     expect(useWorkspaceStore().pageId).toBe('import')
     expect(useWorkspaceStore().taskId).toBe('7')
   })
@@ -130,8 +130,7 @@ describe('restore_task：类型以服务端为准（IMPORT 任务进导入向导
 
     expect(push).not.toHaveBeenCalled()
     expect(execution.outcome).toBe('failed')
-    expect(execution.result).toContain('无法确认任务 #8 的类型')
-    expect(execution.result).toContain('list_tasks')
+    expect(execution.result).toBe('无法确认任务 #8 的类型，本次未导航；请用 list_tasks 核对任务号，或由用户在任务中心打开。')
   })
 
   it('restoreWizard：类型未知 ⇒ 返回 null，不生成 EXPORT 路由', async () => {
@@ -167,7 +166,7 @@ describe('navigate_to(page, taskId)：已知任务类型优先于模型写的页
 
     expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '7' } })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toContain('已按服务端类型进入导入向导')
+    expect(execution.result).toBe('已打开任务 #7（该任务为 IMPORT，已按服务端类型进入对应向导）。')
     expect(useWorkspaceStore().pageId).toBe('import')
     expect(useWorkspaceStore().taskId).toBe('7')
   })
@@ -183,7 +182,7 @@ describe('navigate_to(page, taskId)：已知任务类型优先于模型写的页
 
     expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '17' } })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe('已打开任务 #17')
+    expect(execution.result).toBe('已打开任务 #17。')
     expect(useWorkspaceStore().pageId).toBe('import')
     expect(useWorkspaceStore().taskId).toBe('17')
   })
@@ -198,7 +197,7 @@ describe('navigate_to(page, taskId)：已知任务类型优先于模型写的页
     expect(api.getTask).not.toHaveBeenCalled()
     expect(push).toHaveBeenCalledWith({ name: 'importWizard' })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe('已打开目标页面')
+    expect(execution.result).toBe('已打开目标页面。')
   })
 
   it('无 taskId 的纯切页不发类型查询（GET 0 次）', async () => {
@@ -243,7 +242,7 @@ describe('导航后等目标页就绪', () => {
     })
 
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe('已打开目标页面')
+    expect(execution.result).toBe('已打开目标页面。')
     expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
   })
 
@@ -258,7 +257,7 @@ describe('导航后等目标页就绪', () => {
     const execution = await executeFrontendTool({ name: 'restore_task', args: { taskId: 7 }, budgetMs: 10_000 })
 
     expect(execution.outcome).toBe('failed')
-    expect(execution.result).toContain('绑定没有完成')
+    expect(execution.result).toBe('导航已提交，但任务 #7 的身份绑定未完成；请核对任务是否存在，或由用户手动打开。不要重复提交同一导航。')
   }, REAL_WAIT_TEST_TIMEOUT_MS)
 })
 
@@ -275,7 +274,7 @@ describe('冷缓存：类型缓存优先、未命中查一次、查不到不导�
     expect(api.getTask).toHaveBeenCalledTimes(1)
     expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '41' } })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toContain('已按服务端类型进入导入向导')
+    expect(execution.result).toBe('已打开任务 #41（该任务为 IMPORT，已按服务端类型进入对应向导）。')
   })
 
   it('类型查不到 ⇒ navigate_to 也 fail-closed（push 0 次）', async () => {
@@ -289,7 +288,7 @@ describe('冷缓存：类型缓存优先、未命中查一次、查不到不导�
 
     expect(push).not.toHaveBeenCalled()
     expect(execution.outcome).toBe('failed')
-    expect(execution.result).toContain('无法确认任务 #42 的类型')
+    expect(execution.result).toBe('无法确认任务 #42 的类型，本次未导航；请用 list_tasks 核对任务号，或由用户在任务中心打开。')
   })
 
   it('契约层 restore_task 未带 taskType ⇒ 当场用 ensureTaskType 定页（不按列表兜底）', async () => {
@@ -322,7 +321,7 @@ describe('导航成功前等"任务详情已应用"（防页面动作空写）',
       expect(push).toHaveBeenCalledTimes(1)
       expect(useWorkspaceStore().taskId).toBe('55')
       expect(execution.outcome).toBe('ok')
-      expect(execution.result).toBe('已打开任务 #55')
+      expect(execution.result).toBe('已打开任务 #55。')
     } finally {
       unregisterPageHandler('export.taskDetailReady')
     }
@@ -340,7 +339,7 @@ describe('导航成功前等"任务详情已应用"（防页面动作空写）',
 
       expect(execution.outcome).toBe('ok')
       expect(execution.availability).toBe('available')
-      expect(execution.result).toBe('已打开任务 #51')
+      expect(execution.result).toBe('已打开任务 #51。')
       expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
       expect(execution.result).not.toContain('详情')
       expect(execution.result).not.toContain('不要再设置条件或推进步骤')
@@ -365,7 +364,7 @@ describe('导航成功前等"任务详情已应用"（防页面动作空写）',
       expect(useWorkspaceStore().taskId).toBe('54')
       expect(execution.outcome).toBe('ok')
       expect(execution.availability).toBe('available')
-      expect(execution.result).toBe('已打开任务 #54')
+      expect(execution.result).toBe('已打开任务 #54。')
       expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
       expect(execution.result).not.toContain('详情')
       expect(execution.result).not.toContain('未导航')
@@ -406,7 +405,7 @@ describe('导航成功前等"任务详情已应用"（防页面动作空写）',
 
       expect(execution.outcome).toBe('ok')
       expect(execution.code).toBe('UI_ALREADY_ON_PAGE')
-      expect(execution.result).toBe('已打开任务 #53')
+      expect(execution.result).toBe('已打开任务 #53。')
       expect(push).not.toHaveBeenCalled()
     } finally {
       unregisterPageHandler('export.taskDetailReady')
@@ -426,7 +425,7 @@ describe('导航成功前等"任务详情已应用"（防页面动作空写）',
       await vi.advanceTimersByTimeAsync(50)
       const execution = await pending
       expect(execution.outcome).toBe('ok')
-      expect(execution.result).toBe('已打开任务 #72')
+      expect(execution.result).toBe('已打开任务 #72。')
       expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
     } finally {
       vi.useRealTimers()
@@ -446,6 +445,8 @@ describe('路由 push 返回 NavigationFailure：中止/取消是真实失败，
     expect(push).toHaveBeenCalledTimes(1)
     expect(execution.outcome).toBe('failed')
     expect(execution.result).toContain('中止')
+    expect(execution.result).toContain('导航未被页面受理（')
+    expect(execution.result).toContain('请由用户在界面手动打开目标。')
   })
 
   it('navigate_to：push 被中止且 taskId 未变 ⇒ failed', async () => {
@@ -462,6 +463,8 @@ describe('路由 push 返回 NavigationFailure：中止/取消是真实失败，
     expect(push).toHaveBeenCalledTimes(1)
     expect(execution.outcome).toBe('failed')
     expect(execution.result).toContain('中止')
+    expect(execution.result).toContain('导航未被页面受理（')
+    expect(execution.result).toContain('请由用户在界面手动打开目标。')
   })
 
   it('uiEvent open_page：push 被中止且 taskId 未变 ⇒ handled=false', async () => {
@@ -499,7 +502,7 @@ describe('ensureTaskType：有限退避（200ms / 400ms，共 3 次）', () => {
     expect(api.getTask).toHaveBeenCalledTimes(3)
     expect(push).toHaveBeenCalledWith({ name: 'exportWizard', query: { taskId: '61' } })
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe('已打开任务 #61')
+    expect(execution.result).toBe('已打开任务 #61。')
     expect(useTaskStore().knownTaskTypes[61]).toBe('EXPORT')
   })
 
@@ -511,7 +514,7 @@ describe('ensureTaskType：有限退避（200ms / 400ms，共 3 次）', () => {
     expect(api.getTask).toHaveBeenCalledTimes(1)
     expect(push).not.toHaveBeenCalled()
     expect(execution.outcome).toBe('failed')
-    expect(execution.result).toContain('无法确认任务 #62 的类型')
+    expect(execution.result).toBe('无法确认任务 #62 的类型，本次未导航；请用 list_tasks 核对任务号，或由用户在任务中心打开。')
     expect(useTaskStore().knownTaskTypes[62]).toBeUndefined()
   })
 
@@ -533,7 +536,7 @@ describe('navigate_to / open_page(page=import)：纯页面导航', () => {
     const execution = await executeFrontendTool({ name, args, budgetMs: 5_000 })
 
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe('已打开目标页面')
+    expect(execution.result).toBe('已打开目标页面。')
     expect(push).toHaveBeenCalledWith({ name: 'importWizard' })
     expect(api.getTask).not.toHaveBeenCalled()
   })
@@ -547,7 +550,7 @@ describe('navigate_to / open_page(page=import)：纯页面导航', () => {
     const execution = await executeFrontendTool({ name, args, budgetMs: 8_000 })
 
     expect(execution.outcome).toBe('ok')
-    expect(execution.result).toBe('已打开任务 #7')
+    expect(execution.result).toBe('已打开任务 #7。')
     expect(push).toHaveBeenCalledWith({ name: 'importWizard', query: { taskId: '7' } })
     expect(api.getTask).toHaveBeenCalledTimes(1)
   })

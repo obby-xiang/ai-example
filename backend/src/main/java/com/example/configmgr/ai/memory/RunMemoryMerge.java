@@ -83,13 +83,19 @@ public final class RunMemoryMerge {
      * 轮内的工具预算清除只改"本轮请求"的历史副本，被清的多是别的 run 的结果；若收敛时整块保留旧块，
      * 清除就永远丢（窗口原文还在、下一轮再清一次、L3 永远"清一下就够了"，谱系停在 L2）。
      */
-    public static final String CLEARED_TOOL_RESULT_PREFIX = "[较早的工具结果已清理]";
+    public static final String CLEARED_TOOL_RESULT_PREFIX = "[较早的工具结果已清理；当前内容不代表原始结果全文]";
+
+    /**
+     * 旧版占位符前缀：历史/快照里的旧占位符仍须识别为已清除。
+     */
+    private static final String LEGACY_CLEARED_TOOL_RESULT_PREFIX = "[较早的工具结果已清理]";
 
     /**
      * 占位符命中即"已清除"（会话级单调事实）。
      */
     private static boolean isClearedPlaceholder(String data) {
-        return data != null && data.startsWith(CLEARED_TOOL_RESULT_PREFIX);
+        return data != null && (data.startsWith(CLEARED_TOOL_RESULT_PREFIX)
+                || data.startsWith(LEGACY_CLEARED_TOOL_RESULT_PREFIX));
     }
 
     private RunMemoryMerge() {

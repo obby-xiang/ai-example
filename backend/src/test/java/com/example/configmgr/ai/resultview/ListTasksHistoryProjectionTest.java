@@ -145,11 +145,11 @@ class ListTasksHistoryProjectionTest {
 	void producerTextKeepsItsExactShape() {
 		when(this.taskService.findAll()).thenReturn(List.of(currentTask(7L, "出口报关导出")));
 		assertThat(aiTools().listTasks())
-				.isEqualTo("（共 1 条，本次返回 1 条，完整列表）\n- #7 [EXPORT] 出口报关导出 步骤:EXPORT 状态:ACTIVE");
+				.isEqualTo("（共 1 条，本次返回 1 条）\n- #7 [EXPORT] 出口报关导出 步骤:EXPORT 状态:ACTIVE");
 
 		when(this.taskService.findAll()).thenReturn(List.of());
 		assertThat(aiTools().listTasks())
-				.isEqualTo("当前没有任务，可以创建一个新任务");
+				.isEqualTo("当前没有任务。");
 
 		List<Task> many = new java.util.ArrayList<>();
 		for (int i = 0; i < AiTools.LIST_TASKS_MAX_ROWS + 1; i++) {

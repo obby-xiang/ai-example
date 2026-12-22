@@ -39,9 +39,8 @@ class AiToolsListConfigDefsTruncationTest {
 
         assertThat(lines).hasSize(52);
         assertThat(lines.getFirst())
-                .contains("共 51 个")
-                .contains("本次返回 51 个")
-                .contains("完整目录")
+                .contains("目录总数 51 个")
+                .contains("本次工具生成 51 个")
                 .contains("GLOBAL=17")
                 .contains("COUNTRY=17")
                 .contains("TAX_UNIT=17");
@@ -60,9 +59,8 @@ class AiToolsListConfigDefsTruncationTest {
 
         assertThat(lines).hasSize(51);
         assertThat(lines.getFirst())
-                .contains("共 50 个")
-                .contains("本次返回 50 个")
-                .contains("完整目录")
+                .contains("目录总数 50 个")
+                .contains("本次工具生成 50 个")
                 .contains("GLOBAL=16")
                 .contains("COUNTRY=17")
                 .contains("TAX_UNIT=17");

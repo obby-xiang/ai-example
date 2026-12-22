@@ -200,7 +200,8 @@ class ResumeProviderGoneTerminalTest {
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.PROVIDER_GONE);
-		String expectedZhSkipped = "未执行：上游 模型端点 失败（" + ErrorCodes.AI_PROVIDER_GONE + "），本调用已跳过";
+		String expectedZhSkipped = "未执行：上游 模型端点 以 " + ErrorCodes.AI_PROVIDER_GONE
+				+ " 结束，本调用已跳过；不要重复该依赖调用。";
 		assertThat(this.store.pending(RUN_ID, "c-pending").getStatus()).isEqualTo(PendingToolCall.SKIPPED);
 		assertThat(this.store.pending(RUN_ID, "c-approved").getStatus()).isEqualTo(PendingToolCall.SKIPPED);
 		assertThat(this.store.pending(RUN_ID, "c-pending").getResultText()).isEqualTo(expectedZhSkipped);

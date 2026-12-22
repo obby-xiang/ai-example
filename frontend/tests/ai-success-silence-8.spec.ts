@@ -80,7 +80,7 @@ describe('#8 成功静默', () => {
         const execution = await executeFrontendTool({ name: 'restore_task', args: { taskId: 7 }, budgetMs: 8_000 })
 
         expect(execution.outcome).toBe('ok')
-        expect(execution.result).toBe('已打开任务 #7')
+        expect(execution.result).toBe('已打开任务 #7。')
         for (const suffix of BANNED_SUCCESS_SUFFIXES) {
             expect(execution.result).not.toContain(suffix)
         }
@@ -97,7 +97,7 @@ describe('#8 成功静默', () => {
         })
 
         expect(execution.outcome).toBe('ok')
-        expect(execution.result).toBe('已打开任务 #9')
+        expect(execution.result).toBe('已打开任务 #9。')
         expect(push).not.toHaveBeenCalled()
         for (const suffix of BANNED_SUCCESS_SUFFIXES) {
             expect(execution.result).not.toContain(suffix)
@@ -110,7 +110,7 @@ describe('#8 成功静默', () => {
         })
 
         expect(execution.outcome).toBe('ok')
-        expect(execution.result).toBe('已打开目标页面')
+        expect(execution.result).toBe('已打开目标页面。')
         expect(push).toHaveBeenCalledWith({ name: 'dataBrowser' })
         for (const suffix of BANNED_SUCCESS_SUFFIXES) {
             expect(execution.result).not.toContain(suffix)
@@ -126,7 +126,7 @@ describe('#8 成功静默', () => {
         })
 
         expect(execution.outcome).toBe('ok')
-        expect(execution.result).toBe('已打开任务 #51')
+        expect(execution.result).toBe('已打开任务 #51。')
         expect(execution.code).not.toBe('UI_PAGE_NOT_READY')
         for (const suffix of BANNED_SUCCESS_SUFFIXES) {
             expect(execution.result).not.toContain(suffix)

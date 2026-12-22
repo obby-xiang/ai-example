@@ -53,9 +53,9 @@ import java.util.stream.Collectors;
 @Component
 public class KbTools {
 
-    private static final String UNAVAILABLE_TEXT = "Knowledge base is temporarily unavailable; contact the business owner or retry later";
+    private static final String UNAVAILABLE_TEXT = "业务知识库暂不可用；请稍后重试，或联系对应业务负责人。";
 
-    private static final String INCOMPLETE_TEXT = "Knowledge base retrieval did not complete; contact the business owner or retry later";
+    private static final String INCOMPLETE_TEXT = "本次知识库检索未完成；请稍后重试，或联系对应业务负责人。";
 
     /**
      * 渲染开销预留行数（定界/声明/表头/目录框/正文框/尾行 + 目录行余量）。
@@ -116,19 +116,15 @@ public class KbTools {
     // ---------------------------------------------------------------- kb_search
 
     @Tool(name = AiToolNames.KB_SEARCH, description = """
-            用于制度、流程、规范、口径、操作步骤、系统使用说明和 FAQ；不用于配置引用校准、任务参数生成或进度核对。\
-            每条返回 doc_id/title/section/snippet/updated_at/match（high/medium/low）；不返回检索分数。\
-            空结果状态为 no_match（含检索词与近似标题；近似标题只用于换词重查，不是命中，\
-            不得在答复中列举或引用）或 low_confidence（仅 1–2 条，全部标 low）；\
-            拿到片段后如需条款原文，用 kb_read_doc 读取，不要仅凭片段推测。\
+            检索制度、流程、规范、口径、操作步骤、系统使用说明和 FAQ；不用于配置引用校准、任务参数、动作授权或进度。返回 doc_id/title/section/snippet/updated_at/match，不返回检索分数。\
             """,
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
     public String kbSearch(
-            @ToolParam(description = "检索词（原词；必要时把同义词/口头叫法再查一次）") String query,
-            @ToolParam(description = "返回条数 1..10，默认 5（超过上限按 10 截断）", required = false) Integer topK) {
+            @ToolParam(description = "业务检索词，优先使用用户原词。") String query,
+            @ToolParam(description = "返回条数，省略或非正值使用默认 5；正值最多取 10，超过 10 按 10 处理。", required = false) Integer topK) {
         int effectiveTopK = this.kbService.effectiveTopK(topK);
         KbSearchResult result = this.kbService.search(query, effectiveTopK);
         if (result.state() == KbSearchResult.State.INVALID_QUERY) {
@@ -179,22 +175,17 @@ public class KbTools {
     // ---------------------------------------------------------------- kb_read_doc
 
     @Tool(name = AiToolNames.KB_READ_DOC, description = """
-            用于阅读 KB 检索已命中的文档；不作为配置目录或任务状态来源。\
-            省略 section 时先回目录 + 前 1200 字；max_chars 默认 4000、上限 8000，是字符预算而非严格正文长度上限\
-            （预算不足一个完整字素时返回一个完整字素，单页同时受行数预算约束，实际页可能短于 max_chars，\
-            next_offset 才是唯一翻页依据）；\
-            返回 truncated/next_offset —— 还有下一页就用 next_offset 继续读，不要跳读或凭片段推测。\
-            doc_id/section 不存在时返回候选，不会报错中断。\
+            读取已命中文档的目录、章节和正文，不用于配置目录或任务状态。仅当 section 省略且 offset=0 时返回目录及首屏正文；maxChars 是页字符预算，行预算可能使实际页更短。返回 truncated/next_offset，续读只使用上一页 next_offset；docId/section 不存在时返回候选。\
             """,
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
     public String kbReadDoc(
-            @ToolParam(description = "文档 id（来自 kb_search 的 doc_id 或知识目录）") String docId,
-            @ToolParam(description = "章节路径（来自 kb_search 的 section 或目录；省略 = 读整篇）", required = false) String section,
-            @ToolParam(description = "字符偏移（省略 = 0；翻页时用上一页返回的 next_offset）", required = false) Integer offset,
-            @ToolParam(description = "字符预算（默认 4000，上限 8000；预算不足一个完整字素时返回一个完整字素，非严格正文长度上限）", required = false) Integer maxChars) {
+            @ToolParam(description = "kb_search 实际返回的文档 ID。") String docId,
+            @ToolParam(description = "检索命中或目录中的完整章节路径；省略表示从文档首屏开始。", required = false) String section,
+            @ToolParam(description = "字符偏移，省略为 0；翻页必须传上一页 next_offset。", required = false) Integer offset,
+            @ToolParam(description = "单页字符预算，省略或非正值使用默认 4000，正值最多 8000；完整字素和行预算可能影响实际正文长度。", required = false) Integer maxChars) {
         KbReadResult result = this.kbService.readDoc(docId, section, offset, maxChars);
         return switch (result.state()) {
             case NOT_READY -> throw notReady();
@@ -202,11 +193,11 @@ public class KbTools {
             case ERROR -> throw incomplete("KB document read");
             case DOC_NOT_FOUND -> KbText.plain("未找到文档 id=" + docId + "。\n"
                     + candidateLine(result.candidates())
-                    + "建议: 用 kb_search 检索主题获取正确的 doc_id。");
+                    + "下一步：用 kb_search 检索主题获取实际 doc_id。");
             case SECTION_NOT_FOUND -> KbText.plain("文档 " + result.docId() + "（" + result.title()
                     + "）中没有章节“" + section + "”。\n"
                     + candidateLine(result.candidates())
-                    + "建议: 省略 section 读取目录，或改用目录中的完整章节路径。");
+                    + "下一步：省略 section 读取目录，或使用目录中的完整章节路径。");
             default -> readPage(result, docId, section, offset, maxChars);
         };
     }
@@ -287,7 +278,7 @@ public class KbTools {
         }
         sb.append('\n');
         if (CollectionUtils.isNotEmpty(result.toc())) {
-            sb.append("--- 目录 ---\n");
+            sb.append("--- 目录（仅首屏且未指定章节时出现） ---\n");
             for (String line : result.toc()) {
                 sb.append(line).append('\n');
             }
@@ -312,16 +303,14 @@ public class KbTools {
     // ---------------------------------------------------------------- kb_lookup_term
 
     @Tool(name = AiToolNames.KB_LOOKUP_TERM, description = """
-            仅用于业务术语的含义、定义或别名解释；不用于配置目录、字段、层级、defCodes、conditions、任务动作或进度。\
-            命中返回答案与 source_doc/section/updated_at；未命中返回 found=false 与 next=use kb_search，\
-            不做模糊兜底 —— 不要把近似词当成命中，也不要自行补写解释。\
+            仅查询业务术语的预制含义、定义或别名，不用于配置目录、字段、层级、任务参数或进度。命中时返回答案与 source_doc/title/section/updated_at；未命中返回 found=false，近似术语不是命中，不自行补写解释。\
             """,
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
     public String kbLookupTerm(
-            @ToolParam(description = "术语（正式叫法或口头叫法，例如“标准费率”“费率表”）") String term) {
+            @ToolParam(description = "要精确查询的业务术语，可使用正式名称、简称或口头叫法。") String term) {
         KbLookupResult result = this.kbService.lookup(term);
         if (result.notReady()) {
             throw notReady();

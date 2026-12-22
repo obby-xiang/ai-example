@@ -27,7 +27,7 @@ class AiToolsControlFlowTest {
         assertThat(tools.listTasks()).isEqualTo(AiTools.LIST_TASKS_EMPTY_TEXT);
         assertThat(tools.getWorkspaceState(null))
                 .startsWith("页面：任务中心（tasks）\n")
-                .contains("当前未打开任何任务，请先创建或选择一个任务");
+                .contains("当前未打开任何任务；本结果不含任务、作业或文件信息。");
 
         ConfigDefinition definition = new ConfigDefinition();
         definition.setCode("DOC");

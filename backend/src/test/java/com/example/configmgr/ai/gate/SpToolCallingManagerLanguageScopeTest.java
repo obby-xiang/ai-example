@@ -344,7 +344,8 @@ class SpToolCallingManagerLanguageScopeTest {
                      RequestContextUtils.useContext(RECORD_IDENTITY, RequestContext.ZH)) {
             responseZh = this.manager.skipAsUpstreamFailed(RUN_ID, pendingZh, upstreamZh);
         }
-        String expectedZh = "未执行：上游 模型端点 失败（" + ErrorCodes.AI_PROVIDER_GONE + "），本调用已跳过";
+        String expectedZh = "未执行：上游 模型端点 以 " + ErrorCodes.AI_PROVIDER_GONE
+                + " 结束，本调用已跳过；不要重复该依赖调用。";
         assertThat(pendingZh.getStatus()).isEqualTo(PendingToolCall.SKIPPED);
         assertThat(pendingZh.getResultText()).isEqualTo(expectedZh);
         assertThat(ToolResultEnvelope.fromJson(responseZh.responseData()).message()).isEqualTo(expectedZh);

@@ -117,6 +117,7 @@ class KbToolsTest {
         String output = tools.kbSearch("火星殖民政策", 5);
 
         assertThat(output).contains("状态: no_match").contains("查询词:");
+        assertThat(output).contains("未检索到相关知识。");
         assertThat(output).contains("可参考的标题:");
         assertThat(output).contains("建议:");
     }
@@ -135,7 +136,7 @@ class KbToolsTest {
 
         String output = tools.kbSearch("flurbox quota", 5);
 
-        assertThat(output).contains("状态: no_match").contains("可参考的标题:");
+        assertThat(output).contains("状态: no_match").contains("未检索到相关知识。").contains("可参考的标题:");
         assertThat(output)
                 .doesNotContain("region-tariff")
                 .doesNotContain("tariff-boundary")
@@ -161,7 +162,7 @@ class KbToolsTest {
 
         String output = tools.kbReadDoc("region-tariff-long", null, null, null);
 
-        assertThat(output).contains("--- 目录 ---").contains("truncated=true");
+        assertThat(output).contains("--- 目录（仅首屏且未指定章节时出现） ---").contains("truncated=true");
         assertThat(output).contains("next_offset=");
     }
 
@@ -172,6 +173,8 @@ class KbToolsTest {
         String output = tools.kbLookupTerm("标准费用");
 
         assertThat(output).contains("found=false");
+        assertThat(output).contains("未找到该术语的预制解释。");
+        assertThat(output).contains("normalized=");
         assertThat(output).contains("next=use kb_search");
         assertThat(output).doesNotContain("answer:");
     }
@@ -182,7 +185,7 @@ class KbToolsTest {
 
         String output = tools.kbLookupTerm("基准费率");
 
-        assertThat(output).contains("found=true").contains("source_doc=region-tariff");
+        assertThat(output).contains("found=true").contains("normalized=").contains("source_doc=region-tariff");
         assertThat(output).contains("section=").contains("updated_at=2026-09-01");
         assertThat(output).contains("<knowledge>");
     }

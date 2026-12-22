@@ -34,7 +34,7 @@ class Task5KbLogEvidenceTest {
 			Object thrown = incomplete.invoke(tools, "KB search");
 
 			assertThat((Throwable) thrown).isInstanceOf(IllegalStateException.class)
-				.hasMessage("Knowledge base retrieval did not complete; contact the business owner or retry later");
+				.hasMessage("本次知识库检索未完成；请稍后重试，或联系对应业务负责人。");
 			var errors = appender.list.stream()
 				.filter(event -> event.getLevel() == Level.ERROR)
 				.collect(Collectors.toList());

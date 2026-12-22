@@ -152,13 +152,13 @@ class SystemPromptHitlConfirmTest {
 	void systemPromptRequiresToolDrivenConfirmCardForWriteActions() {
 		String systemText = runTurnAndCaptureSystemText();
 
-		assertThat(systemText).as("写类/作业类动作必须走各自确认卡，禁止绕过 DANGER")
-			.contains("需要确认的动作必须走各自确认卡")
-			.contains("禁止绕过 DANGER")
-			.contains("只有确认卡待决时才提示用户批准");
-		assertThat(systemText).as("确认卡待决前不得提前收尾，也不得要求用户另发一轮")
-			.contains("SUSPENDED 不得提前 DONE")
-			.contains("不得要求用户再发一轮");
+		assertThat(systemText).as("需要确认的动作必须走现有确认卡，模型不得代替用户批准")
+			.contains("需要用户确认的动作必须走现有确认卡")
+			.contains("模型不得代替用户批准")
+			.contains("不对已有效的同一裁决重复确认");
+		assertThat(systemText).as("真实待决点前不得提前完成")
+			.contains("SUSPENDED 表示等待外部动作，不得提前宣称 DONE")
+			.contains("不在真实待决点提前完成");
 	}
 
 	@Test
@@ -167,8 +167,8 @@ class SystemPromptHitlConfirmTest {
 
 		assertThat(systemText).as("文字补充只用于真实缺失、冲突或无法确认，而不是把动作确认挪到正文")
 			.contains("信息缺失、冲突或无法确认时")
-			.contains("明确说明已知、未知与不确定性")
-			.contains("禁止编造事实");
+			.contains("说明已知、未知和可核实的下一步")
+			.contains("不编造事实、引用或结果");
 	}
 
 	@Test
@@ -177,20 +177,18 @@ class SystemPromptHitlConfirmTest {
 		String toolRules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.NAVIGATE_TO,
 				AiToolNames.GENERATIVE_FORM, AiToolNames.START_EXPORT, AiToolNames.DOWNLOAD_EXPORT_FILES));
 
-		assertThat(systemText).as("完整导出沿当前披露自动接续，不要求用户另发一轮")
-			.contains("继续按披露推进并等待宿主确认卡")
-			.contains("不得要求用户另发一轮")
-			.contains("不得代替用户确认")
-			.contains("宿主筛选确认卡批准前不得真实执行");
-		assertThat(toolRules).as("配置选择由宿主平铺选择卡完成，模型不得代选")
-			.contains("首次/未初始化选择仍由宿主选择卡负责")
-			.contains("不使用 generative_form 代选");
-		assertThat(toolRules).as("启动导出与下载旧结果严格分离")
-			.contains("只有用户明确提出下载既有导出文件意图时才调用 download_export_files")
-			.contains("查看导出文件不等于下载")
-			.contains("任务或作业完成状态本身不是授权");
-		assertThat(toolRules).as("高危动作由确认卡承接，用户批准后才执行；模型不再直调 start_export")
-			.contains("创建仍走现有确认卡")
+		assertThat(systemText).as("完整导出沿当前披露和宿主流程连续推进")
+			.contains("用户本轮完整意图沿当前披露和宿主流程连续推进")
+			.contains("不在真实待决点提前完成")
+			.contains("模型不得代替用户批准")
+			.contains("用户后续在确认卡上的明确批准是新的授权");
+		assertThat(toolRules).as("配置选择由宿主固定选择卡完成")
+			.contains("再由宿主完成固定配置选择、筛选核对和启动确认");
+		assertThat(toolRules).as("表单与下载细节不再写入规则包")
+			.doesNotContain("generative_form")
+			.doesNotContain("download_export_files");
+		assertThat(toolRules).as("高危动作由确认卡承接，模型不再直调 start_export")
+			.contains("任务流程：")
 			.doesNotContain("start_export");
 		assertThat(ToolPreflightService.NOT_APPROVED_NOT_EXECUTED).as("未批准与已批准但未执行必须可区分")
 			.isEqualTo("未批准·未执行");
@@ -204,24 +202,21 @@ class SystemPromptHitlConfirmTest {
 		String toolRules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.NAVIGATE_TO,
 				AiToolNames.START_EXPORT));
 
-		assertThat(systemText).as("只有确认卡待决时才提示批准；已有有效裁决的同一动作不重复确认")
-			.contains("只有确认卡待决时才提示用户批准")
-			.contains("不得对已有有效裁决的同一动作重复确认");
+		assertThat(systemText).as("已有有效裁决的同一动作不重复确认")
+			.contains("不对已有效的同一裁决重复确认")
+			.contains("需要用户确认的动作必须走现有确认卡");
 		assertThat(toolRules).as("已创建的任务不得重建或重复批准")
-			.contains("已创建的任务不得重建或重复批准")
-			.contains("每轮最多一次");
-		assertThat(toolRules).as("拿到真实 taskId 后同一轮继续导航，且不得与创建并批")
-			.contains("完整执行时继续单独调用 navigate_to 打开对应向导")
-			.contains("禁止与 create_task 并批")
-			.contains("导航前不得勾选或推进");
+			.contains("用户再次明确要求完整导出终态任务时新建任务，不重复启动旧任务")
+			.contains("完整 EXPORT 按依赖顺序推进");
+		assertThat(toolRules).as("拿到真实 taskId 后下一批单独导航，且不得与创建并排")
+			.contains("下一批单独 navigate_to 打开对应向导")
+			.contains("创建或导航不得与同批后续动作并排");
 		assertThat(toolRules).as("批内只做一步，下一批按最新披露继续")
-			.contains("navigate_to 只负责打开目标页面或向导")
-			.contains("不与同批其他动作混用")
-			.contains("完整执行时按最新披露和权威步骤继续")
-			.contains("不要求用户重复原始意图");
-		assertThat(systemText).as("披露不等于授权：启动仍由宿主确认卡承接，页面级失败即停")
-			.contains("宿主筛选确认卡批准前不得真实执行")
-			.contains("页面级或只读调用失败即停");
+			.contains("完整流程在导航成功后的下一批按最新披露继续")
+			.contains("越 scope 被拒绝时说明当前页面或步骤不支持");
+		assertThat(systemText).as("页面级或只读调用失败后停止，零副作用才允许一次纠正")
+			.contains("页面级或只读调用失败后停止")
+			.contains("不绕过确认");
 	}
 
 	// ── 装配与取证 ──────────────────────────────────────────────────────────

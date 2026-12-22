@@ -241,6 +241,21 @@ class RunMemoryMergeTest {
 	}
 
 	@Test
+	void previousClearedPlaceholderIsNeverRestoredToRawText() {
+		String previous = "[较早的工具结果已清理]";
+		List<Message> window = RunMemoryMerge.merge(List.of(),
+				List.of(user("B问"), toolCall("B1", "c-b"), toolResult("c-b", "原文结果")), B, true, WINDOW);
+		List<Message> history = new ArrayList<>(replaceResult(window, "c-b", previous));
+		history.add(user("A问"));
+		history.add(assistant("A答"));
+
+		List<Message> after = RunMemoryMerge.merge(window, history, A, true, WINDOW);
+
+		assertThat(toolResponse(after, "c-b")).as("上一版占位符仍识别为已清除").isEqualTo(previous);
+		assertThat(texts(after)).doesNotContain("原文结果");
+	}
+
+	@Test
 	void aRawCopyInTheWindowNeverOverridesAPlaceholderFromTheIncomingHistory() {
 		// 反序也成立：窗口里已是占位符、迟到的旧轮历史里还是原文 ⇒ 保留占位符
 		List<Message> clearedWindow = RunMemoryMerge.merge(List.of(),

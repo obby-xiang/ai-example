@@ -174,13 +174,13 @@ class LanguageDirectiveWiringTest {
 			.contains("API/工具名")
 			.contains("错误码")
 			.contains("工具参数")
-			.contains("不翻译或改写")
+			.contains("保持原样")
 			.contains("不得本地化");
 		assertThat(runTurnAndCaptureSystemText(RUN_EN, RequestContext.EN))
 			.contains("API/工具名")
 			.contains("错误码")
 			.contains("工具参数")
-			.contains("不翻译或改写")
+			.contains("保持原样")
 			.contains("不得本地化");
 	}
 

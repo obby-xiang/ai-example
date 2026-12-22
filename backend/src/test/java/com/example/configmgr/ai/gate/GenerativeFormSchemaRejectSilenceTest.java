@@ -148,8 +148,8 @@ class GenerativeFormSchemaRejectSilenceTest {
 		ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolResponseData(rejected));
 		assertThat(envelope.outcome()).isEqualTo("rejected");
 		assertThat(envelope.code()).isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
-		assertThat(envelope.message()).contains(GenerativeFormRules.SCHEMA_REJECTED)
-			.contains("未向前端下发表单")
+		assertThat(envelope.message())
+			.startsWith("FORM_SCHEMA_REJECTED：表单不符合固定选择契约，未向前端下发；按当前完整目录重新生成唯一的 defCodes 字段，不添加其他字段。")
 			.contains("purpose")
 			.contains("scenario")
 			.contains("title");
@@ -166,7 +166,7 @@ class GenerativeFormSchemaRejectSilenceTest {
 		ToolResultEnvelope slotEnvelope = ToolResultEnvelope.fromJson(toolResponseData(slotRejected));
 		assertThat(slotEnvelope.outcome()).isEqualTo("rejected");
 		assertThat(slotEnvelope.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
-		assertThat(slotEnvelope.message()).contains("未向前端下发表单").contains("宿主选择卡");
+		assertThat(slotEnvelope.message()).startsWith("FORM_SLOTS_ALREADY_KNOWN：当前不是可由模型重开选择卡的步骤或选择尚未初始化，本次未下发；由宿主现有流程继续。");
 
 		assertThat(this.store.archivedTypes(RUN_ID))
 			.as("模型下发的选择表单同样不得产生卡片帧")

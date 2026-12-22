@@ -11,130 +11,122 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class PromptRulePacksTest {
 
+    private static final String TASK_RULES = """
+            任务流程：
+            - 用户再次明确要求完整导出终态任务时新建任务，不重复启动旧任务；已有成功 EXPORT 作业不得重复导出，其他合法启动不能只凭任务 status 拒绝。
+            - 完整 EXPORT 按依赖顺序推进：create_task 成功后，下一批单独 navigate_to 打开对应向导，再由宿主完成固定配置选择、筛选核对和启动确认。创建或导航不得与同批后续动作并排；用户限定创建后停止时不自动导航。
+            - IMPORT 使用现有导入向导、配置与文件准备、预检和确认流程，不进入 EXPORT 筛选，不自动复核或发布；预检 PENDING 与真实作业号只按工具实际结果陈述。
+            """;
+
+    private static final String NAVIGATION_RULES =
+            "完整流程在导航成功后的下一批按最新披露继续。越 scope 被拒绝时说明当前页面或步骤不支持，不自行借导航换页。";
+
+    private static final String FACT_RULES =
+            "事实归因：配置项、筛选条件及具体值、用户是否批准，只能复述当前工具结果或真实确认记录明确返回的事实；没有依据时说明未知并指向当前确认卡或结果卡，不推断或补写。用户批准是用户决定，不描述为执行偏差；需要归因时引用实际 decision。";
+
+    private static final String SNAPSHOT_RULES =
+            "任务已保存选择、步骤、最近作业、导出文件数量与编码以 get_workspace_state 为快照来源；页面实时未提交选择以当前同步的工作区为准，单个作业详情以 check_job_status 的真实 jobId 为来源。不得凭历史、旧快照或任务 status 推断，也不得把任务 ID 当 jobId。FAILED/COMPLETED 只表示相应任务或作业状态，不单独证明文件数量、可下载性或下载授权。";
+
     @Test
-    void createTaskRulesKeepOnlyActionPriorityAndKnownInformation() {
+    void createTaskRulesOwnOnlyCrossToolWorkflow() {
         String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK));
 
-        assertThat(rules).contains("创建任务：默认 NEW")
-                .contains("配置定义编码仅来自用户或可信上下文的明确事实")
-                .contains("名称、简称、别名使用 list_config_defs 校准")
-                .contains("唯一匹配后传权威编码，不能唯一匹配则传 defCodes=[] 交选择卡")
-                .contains("完全未指定配置且未指定层级时直接创建并传 []")
-                .contains("不使用目录或 KB 摸底")
-                .contains("IMPORT 不使用 conditions/clearDefinitions；defCodes 仅传已知配置编码或 []，后续沿用现有导入导航与向导规则。")
-                .contains("不得把 NEW EXPORT 的 conditions.fields 数据筛选文案套用于 IMPORT。")
-                .contains("NEW EXPORT 必须显式传 defCodes 和 conditions；无筛选时 conditions={}。")
-                .contains("待校准引用唯一匹配后使用权威编码，不能唯一匹配传 []")
-                .contains("只有裸公共计税单元编码与泛称配置时")
-                .contains("同时给出配置限定与数据限定时分别填写 defCodes 和 conditions.fields")
-                .contains("先按用户语义选择字段，再规范化值")
-                .contains("有效性、类型、状态等描述不得放入编码或名称字段")
-                .contains("字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析")
-                .contains("配置简称、多配置、未识别的配置引用照样创建，由创建后的选择卡兜底")
-                .contains("多配置专属条件必须带目标 defCode")
-                .contains("公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode")
-                .contains("公共字段也接受 EQ+单个字符串并确定性归一为 IN 数组")
-                .contains("完整英文名或完整中文别名")
-                .contains("层级名不是 fieldCode，裸公共计税单元编码在 NEW EXPORT 中只进入 taxCalcCommunityCode。")
-                .contains("国家/国家地区=COUNTRY、计税单元层级=TAX_UNIT、全局=GLOBAL")
-                .contains("已创建的任务不得重建或重复批准")
-                .doesNotContain("只有用户明确询问定义本身时")
-                .doesNotContain("本批允许创建前一次 list_config_defs 校准")
-                .doesNotContain("set_conditions")
-                .doesNotContain("QUERY_COND");
+        assertThat(rules).contains(TASK_RULES, FACT_RULES);
+        assertThat(rules).doesNotContain(NAVIGATION_RULES)
+                .doesNotContain("defCodes=").doesNotContain("conditions=")
+                .doesNotContain("clearDefinitions").doesNotContain("openWizard")
+                .doesNotContain("continuationOfTaskId").doesNotContain("fieldCode")
+                .doesNotContain("levels/level").doesNotContain("list_config_defs")
+                .doesNotContain("不自我辩论").doesNotContain("不写冗长分析");
     }
 
     @Test
-    void formRulesDescribeTheSelectionOnlyContract() {
-        String rules = PromptRulePacks.render(Set.of(AiToolNames.GENERATIVE_FORM));
+    void createTaskAndNavigationDoNotEmitDuplicateNavigationAddendum() {
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.NAVIGATE_TO));
 
-        assertThat(rules).contains("form.purpose 固定 SELECT_DEFINITIONS")
-                .contains("恰好一个 defCodes 字段")
-                .contains("工具参数只允许 form 一个顶层键")
-                .contains("defaultValue 为其非重复子集")
-                .contains("先调用 get_workspace_state")
-                .contains("REPLACE")
-                .contains("ADD")
-                .contains("REMOVE")
-                .contains("不得开卡")
-                .doesNotContain("scenario")
-                .doesNotContain("GENERAL_CLARIFY");
+        assertThat(rules).contains(TASK_RULES, NAVIGATION_RULES, FACT_RULES);
+        assertThat(rules.split("navigate_to", -1)).hasSize(2);
+        assertThat(rules).doesNotContain("完整执行时继续单独调用 navigate_to")
+                .doesNotContain("禁止与 create_task 并批");
     }
 
     @Test
-    void formRulesDoNotDiscloseLegacyConditionPurpose() {
-        String rules = PromptRulePacks.render(Set.of(AiToolNames.GENERATIVE_FORM));
+    void formAndExportRulesBlocksAreDeleted() {
+        String formRules = PromptRulePacks.render(Set.of(AiToolNames.GENERATIVE_FORM));
+        String exportRules = PromptRulePacks.render(Set.of(AiToolNames.DOWNLOAD_EXPORT_FILES));
 
-        assertThat(rules).contains("导出筛选值在启动确认卡中核对和修改")
-                .doesNotContain("SET_CONDITIONS")
-                .doesNotContain("conditionMode")
-                .doesNotContain("QUERY_COND");
+        assertThat(formRules).isEqualTo(PromptRulePacks.SECTION_OPEN + FACT_RULES + "\n"
+                + PromptRulePacks.SECTION_CLOSE);
+        assertThat(exportRules).isEqualTo(formRules);
+        assertThat(formRules).doesNotContain("generative_form")
+                .doesNotContain("SELECT_DEFINITIONS")
+                .doesNotContain("defaultValue")
+                .doesNotContain("REPLACE")
+                .doesNotContain("download_export_files")
+                .doesNotContain("FAILED 任务");
     }
 
     @Test
-    void toolDescriptionsUseFixedFilterLaunchWorkflow() throws NoSuchMethodException {
+    void factRulesUseSnapshotSupplementOnlyForWorkspaceOrJobTools() {
+        String workspaceRules = PromptRulePacks.render(Set.of(AiToolNames.GET_WORKSPACE_STATE));
+        String jobRules = PromptRulePacks.render(Set.of(AiToolNames.CHECK_JOB_STATUS));
+        String baseRules = PromptRulePacks.render(Set.of(AiToolNames.NAVIGATE_TO));
+
+        assertThat(workspaceRules).isEqualTo(jobRules)
+                .isEqualTo(PromptRulePacks.SECTION_OPEN + FACT_RULES + "\n" + SNAPSHOT_RULES + "\n"
+                        + PromptRulePacks.SECTION_CLOSE);
+        assertThat(baseRules).doesNotContain(SNAPSHOT_RULES);
+    }
+
+    @Test
+    void navigationRulesKeepOnlyCrossBatchAndScopeBoundary() {
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.NAVIGATE_TO));
+
+        assertThat(rules).contains(NAVIGATION_RULES);
+        assertThat(rules).doesNotContain("打开/恢复成功后即收尾")
+                .doesNotContain("不描述页面、绑定、详情或恢复过程")
+                .doesNotContain("最多一句“已打开任务 #N”")
+                .doesNotContain("navigate_to 只负责打开目标页面或向导");
+    }
+
+    @Test
+    void toolDescriptionsUseFixedFilterLaunchWorkflowOnlyInParameters() throws NoSuchMethodException {
         Tool annotation = AiTools.class.getMethod("createTask", String.class, String[].class,
                         AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
                         String.class, org.springframework.ai.chat.model.ToolContext.class).getAnnotation(Tool.class);
 
-        assertThat(annotation.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS")
-                .contains("NEW EXPORT 必须显式传 defCodes 和 conditions，无筛选传 {}。")
-                .contains("本工具没有 levels/level。")
-                .contains("NEW EXPORT 的公共计税单元数据编码放 conditions.fields.taxCalcCommunityCode，operator=IN、value=字符串数组，不作为 defCodes。")
-                .contains("IMPORT 不使用 conditions/clearDefinitions；defCodes 仅传已知配置编码或 []，后续沿用现有导入导航与向导规则。")
-                .contains("多配置专属条件必须带属于所选 defCodes 的 defCode")
-                .contains("公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode")
-                .contains("也接受 EQ+单个字符串并由宿主归一为 IN 数组")
-                .contains("完整英文名/完整中文别名")
-                .doesNotContain("非空 conditions 只允许一个 defCode")
-                .doesNotContain("准确配置编码直接调用 create_task")
-                .doesNotContain("用户点到明确配置名称或简称时，必须先调用 list_config_defs 校准权威编码与名称，再以编码 create_task");
+        assertThat(annotation.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS",
+                        "NEW EXPORT 必须显式传 defCodes 和 conditions", "taxCalcCommunityCode",
+                        "conditions.fields", "openWizard", "fieldCode", "level/levels")
+                .contains("创建 NEW 任务，或按用户明确要求续接当前导出任务。")
+                .contains("不用于下载既有文件。")
+                .contains("创建只产生任务，不启动作业。");
     }
 
     @Test
-    void systemPromptForbidsRestatingToolProcessInFinalReply() {
+    void systemPromptNoLongerContainsToolSpecificProcessCopy() {
         assertThat(ResilientChatService.SYSTEM_PROMPT)
-                .contains("工具收尾时不主动复述")
-                .contains("用户明确询问进度或详情时")
-                .contains("直接回答所问")
-                .doesNotContain("用户明确询问时只给必要的任务号");
+                .contains("行动原则：")
+                .contains("事实与安全：")
+                .contains("输出要求：")
+                .contains("回答语言遵循“回答语言（本轮）”")
+                .doesNotContain("工具收尾时不主动复述")
+                .doesNotContain("已创建的任务不得重建或重复批准")
+                .doesNotContain("defCodes=[]")
+                .doesNotContain("taxCalcCommunityCode")
+                .doesNotContain("NEW EXPORT 必须显式传");
     }
 
     @Test
-    void navigationSuccessRulesKeepQuietAndAllowOnlyOpenedTask() {
-        String rules = PromptRulePacks.render(Set.of(AiToolNames.NAVIGATE_TO));
-
-        assertThat(rules).contains("打开/恢复成功后即收尾")
-                .contains("不描述页面、绑定、详情或恢复过程")
-                .contains("最多一句“已打开任务 #N”")
-                .doesNotContain("页面、任务绑定与详情就绪后即可收尾");
-    }
-
-    @Test
-    void factFirstRulesCoverJobsFilesAttributionAndScopeNavigation() {
-        String rules = PromptRulePacks.render(Set.of(AiToolNames.GET_WORKSPACE_STATE,
-                AiToolNames.CHECK_JOB_STATUS, AiToolNames.DOWNLOAD_EXPORT_FILES,
-                AiToolNames.NAVIGATE_TO, AiToolNames.GENERATIVE_FORM));
-
-        assertThat(rules).contains("先调用 get_workspace_state")
-                .contains("不得仅凭历史、旧快照或任务状态推断")
-                .contains("FAILED/COMPLETED 只表示任务或作业状态")
-                .contains("不等于文件数量、可下载性或下载授权")
-                .contains("FAILED 任务已生成的部分导出文件仍可能可下载")
-                .contains("用户批准启动的作业属于用户决定，不得描述为“执行偏差”")
-                .contains("继续这个任务、让我选择、重新选择配置，均视为明确选择请求")
-                .contains("scope 拒绝时先说明当前页不支持，不得自行 navigate_to 换页");
-    }
-
-    @Test
-    void navigateToAllowsPureSettingsAndImportPageTargets() throws NoSuchMethodException {
+    void navigateToDescriptionKeepsPurePageAndTypeCorrectionBoundaries() throws NoSuchMethodException {
         Tool annotation = AiTools.class.getMethod("navigateTo", String.class, Long.class)
                 .getAnnotation(Tool.class);
 
         assertThat(annotation.description()).contains("settings_ai")
+                .contains("tasks/export/import/definitions/data/settings_ai")
+                .contains("纯页面导航")
+                .contains("带 taskId 时以服务端任务类型决定实际向导")
                 .doesNotContain("settings_ai_feedback")
-                .contains("import")
-                .contains("纯页面")
-                .contains("不绑定任务");
+                .doesNotContain("页面、任务绑定与详情就绪后即可收尾");
     }
 }

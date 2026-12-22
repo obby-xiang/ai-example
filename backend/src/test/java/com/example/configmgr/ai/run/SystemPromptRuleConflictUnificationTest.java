@@ -22,73 +22,56 @@ class SystemPromptRuleConflictUnificationTest {
 	void pageActionStopRetainsTheRule29ZeroSideEffectCorrectionException() {
 		String prompt = ResilientChatService.SYSTEM_PROMPT;
 
-		assertThat(prompt).as("规则 10 的失败即停仍然存在（不放宽）")
-			.contains("页面级动作失败即停")
-			.contains("不要重试推进、跳步或反复导航");
-		assertThat(prompt).as("规则 10 明确保留规则 29 的零副作用一次纠正例外")
-			.contains("第 29 条的零副作用一次纠正例外");
-		assertThat(prompt).as("例外只放宽\u201C一次不同的纠正动作\u201D，同参数重试仍在禁止之列")
-			.contains("同参数重试推进仍在禁止之列");
-		assertThat(prompt).as("规则 29 本体未被改写")
-			.contains("29. 失败恢复的窄例外")
-			.contains("下一批可以执行一次不同的纠正动作");
+		assertThat(prompt).as("页面级或只读调用失败后停止（不放宽）")
+			.contains("页面级或只读调用失败后停止");
+		assertThat(prompt).as("保留零副作用且回执明确纠正指引时的一次不同纠正例外")
+			.contains("仅在零副作用且回执给出明确纠正指引时，允许一次不同纠正")
+			.contains("不重复同参数或同目标调用")
+			.contains("不绕过确认");
 	}
 
 	@Test
 	void parkedManualStepChangeSyncsToAuthoritativeStepWithoutNewHitl() {
 		String prompt = ResilientChatService.SYSTEM_PROMPT;
 
-		assertThat(prompt).as("挂起期间用户在向导里手动改步骤是已知场景")
-			.contains("挂起期间用户在向导里手动改了步骤");
-		assertThat(prompt).as("后续跑按任务权威步骤同步，而不是沿用历史里的旧步骤")
-			.contains("按任务的权威步骤同步");
-		assertThat(prompt).as("步骤同步不新增 HITL：不新发起确认卡、不追问")
-			.contains("不为此新增确认卡")
-			.contains("不追问用户");
+		assertThat(prompt).as("跨批后以最新披露、权威页面和任务步骤为准")
+			.contains("跨批后以最新披露、权威页面和任务步骤为准");
+		assertThat(prompt).as("当前事实只认当前权威上下文、真实确认记录和工具结果")
+			.contains("只认当前权威上下文、真实确认记录和工具结果");
 	}
 
 	@Test
 	void navigationFailureAlsoKeepsTheRule29CorrectionException() {
 		String prompt = ResilientChatService.SYSTEM_PROMPT;
 
-		assertThat(prompt).as("规则 24 的导航失败即停仍然存在").contains("导航失败即停");
-		assertThat(prompt).as("导航同为页面级动作 ⇒ 第 29 条窄例外同样适用")
-			.contains("第 29 条窄例外同样适用");
+		assertThat(prompt).as("导航失败属于页面级失败，按页面级停止与一次纠正口径处理")
+			.contains("页面级或只读调用失败后停止")
+			.contains("允许一次不同纠正");
 	}
 
 	@Test
 	void completedTaskAloneIsNotDownloadOrEditorAuthorization() {
 		String prompt = ResilientChatService.SYSTEM_PROMPT;
 
-		assertThat(prompt).as("已完成状态本身不是授权")
-			.contains("任务已完成（COMPLETED）本身不构成下载或打开编辑器的授权");
-		assertThat(prompt).as("下载仍需用户明确意图（原有口径保留）")
-			.contains("只有用户明确提出下载/获取文件意图");
-		assertThat(prompt).as("打开编辑器同样需要用户查看意图")
-			.contains("查看编辑器也需用户有查看意图");
+		assertThat(prompt).as("任务 status 不能单独证明作业已完成或文件已保存")
+			.contains("任务 status 不能单独证明特定类型作业已完成")
+			.contains("不宣称作业已完成或文件已保存");
 	}
 
 	/**
 	 * Task 1 第 4/5 项：条件与收尾口径只有一套。
-	 * <ul>
-	 * <li>「用户没提出就不要展开询问条件」与第 26 条「EXPORT 给一次非必填条件框」互相矛盾，删除；</li>
-	 * <li>禁止 {@code SELECT_DEFS} 直接跳 {@code EXPORT}；</li>
-	 * <li>导出收尾前必须发起 {@code start_export} 确认卡，且不得自动执行。</li>
-	 * </ul>
 	 */
 	@Test
 	void conditionAndWrapUpRulesNoLongerContradict() {
 		String prompt = ResilientChatService.SYSTEM_PROMPT;
 
-		assertThat(prompt).as("旧的'用户没提出就不要展开询问条件'与第 26 条冲突，必须删除")
+		assertThat(prompt).as("旧的'用户没提出就不要展开询问条件'必须删除")
 			.doesNotContain("用户没提出就不要展开询问条件");
-		assertThat(prompt).as("禁止从 SELECT_DEFS 直接跳到 EXPORT")
-			.contains("禁止从 SELECT_DEFS 直接跳到 EXPORT");
-		assertThat(prompt).as("进入 EXPORT 且 start_export 已披露时先发起确认卡")
-			.contains("start_export 已披露")
-			.contains("发起 start_export 确认卡");
-		assertThat(prompt).as("确认卡只承接发起，不得自动执行")
-			.contains("不得自动执行");
+		assertThat(prompt).as("旧 start_export 确认卡细则不再写入主提示")
+			.doesNotContain("start_export");
+		assertThat(prompt).as("需要确认的动作必须走现有确认卡")
+			.contains("需要用户确认的动作必须走现有确认卡")
+			.contains("模型不得代替用户批准");
 	}
 
 }

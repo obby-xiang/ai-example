@@ -75,10 +75,10 @@ class RunStoreToolResultGraphemeTest {
     void parameterBoundsEmptyTailAndOwnerEvidenceStayUnchanged() throws Exception {
         seed("abc");
 
-        assertIllegalArgument(offset -> read(offset, 10), -1, "Invalid page cursor");
-        assertIllegalArgument(offset -> read(offset, 1), 0, "Invalid page cursor");
-        assertIllegalArgument(offset -> read(offset, 8001), 0, "Invalid page cursor");
-        assertIllegalArgument(offset -> read(offset, 2), 4, "grapheme cluster");
+        assertIllegalArgument(offset -> read(offset, 10), -1, "offset/maxChars");
+        assertIllegalArgument(offset -> read(offset, 1), 0, "offset/maxChars");
+        assertIllegalArgument(offset -> read(offset, 8001), 0, "offset/maxChars");
+        assertIllegalArgument(offset -> read(offset, 2), 4, "offset/maxChars");
 
         JsonNode full = readPage(0, 2);
         assertPage(full, "abc", 0, 2, "ab", 2);
@@ -88,7 +88,7 @@ class RunStoreToolResultGraphemeTest {
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_ID, USER_ID)) {
             assertThatThrownBy(() -> this.store.readToolResult(this.runId, "other-session", TOOL_CALL_ID, 0, 2))
                     .isInstanceOf(ResourceNotFoundException.class)
-                    .hasMessageContaining("does not exist");
+                    .hasMessageContaining("不存在或不可读");
         }
     }
 
@@ -99,7 +99,7 @@ class RunStoreToolResultGraphemeTest {
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_ID, USER_ID)) {
             assertThatThrownBy(() -> this.store.readToolResult(this.runId, SESSION_ID, TOOL_CALL_ID, 0, 2))
                     .isInstanceOf(ResourceNotFoundException.class)
-                    .hasMessageContaining("truncation evidence");
+                    .hasMessageContaining("没有模型侧截断证据");
         }
     }
 
@@ -113,7 +113,7 @@ class RunStoreToolResultGraphemeTest {
                 assertThatThrownBy(() -> read(candidate, 2))
                         .as("%s offset=%d 必须被拒绝", cluster.name(), candidate)
                         .isInstanceOf(ConflictException.class)
-                        .hasMessageContaining("grapheme cluster")
+                        .hasMessageContaining("offset/maxChars")
                         .satisfies(ex -> assertThat(((ConflictException) ex).getCode())
                                 .isEqualTo(ToolOutcome.CODE_ILLEGAL_ARGUMENT));
             }
@@ -145,8 +145,8 @@ class RunStoreToolResultGraphemeTest {
             assertThatThrownBy(() -> read(0, 2))
                     .as("%s 的首字素超过 maxChars=2 必须明确失败", cluster.name())
                     .isInstanceOf(ConflictException.class)
-                    .hasMessageContaining("grapheme")
-                    .hasMessageContaining("maxChars")
+                    .hasMessageContaining("offset/maxChars")
+                    .hasMessageContaining("分页边界")
                     .satisfies(ex -> assertThat(((ConflictException) ex).getCode())
                             .isEqualTo(ToolOutcome.CODE_ILLEGAL_ARGUMENT));
         }
@@ -154,14 +154,14 @@ class RunStoreToolResultGraphemeTest {
         seed(extendedCombining);
         assertThatThrownBy(() -> read(0, 2))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("grapheme")
-                .hasMessageContaining("maxChars");
+                .hasMessageContaining("offset/maxChars")
+                .hasMessageContaining("分页边界");
         String longCombining = "e" + "\u0301".repeat(256);
         seed(longCombining);
         assertThatThrownBy(() -> read(0, 2))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("grapheme")
-                .hasMessageContaining("maxChars");
+                .hasMessageContaining("offset/maxChars")
+                .hasMessageContaining("分页边界");
     }
 
     @Test

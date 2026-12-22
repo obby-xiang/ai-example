@@ -102,7 +102,7 @@ class ToolResultLimiterTest {
         assertThat(truncation.text()).startsWith(rows(200));
         assertThat(truncation.text()).contains(ToolResultLimiter.TRUNCATION_MARKER)
             .contains("原 250 行")
-            .contains("仅前 200 行");
+            .contains("仅保留前 200 行");
         assertThat(this.limiter.isTruncated(truncation.text())).isTrue();
     }
 
@@ -119,7 +119,7 @@ class ToolResultLimiterTest {
         String limited = this.limiter.forModel(TOOL, escaped).text();
 
         assertThat(limited).startsWith("- A\\n- B\\n- C\\n");
-        assertThat(limited).contains("原 5 行").contains("仅前 3 行");
+        assertThat(limited).contains("原 5 行").contains("仅保留前 3 行");
         assertThat(limited).doesNotContain("- D");
     }
 
@@ -249,7 +249,7 @@ class ToolResultLimiterTest {
         ToolResultLimiter.Truncation structured = this.limiter.forModel(TOOL, json);
         assertThat(structured.returnedChars()).isEqualTo(structured.text().length());
         // 结构化退让档不写"返回 N 字符"（returnedChars 是唯一口径）—— 不许出现互相矛盾的数字
-        assertThat(structured.notice()).contains("原 " + json.length() + " 字符").doesNotContain("返回 ");
+        assertThat(structured.notice()).isEqualTo("结果已截断；非 KB 结果可用 read_tool_result 续读。").doesNotContain("返回 ");
     }
 
     // ── ④ 结构化结果：绝不字符截断 ──────────────────────────────────────
@@ -270,7 +270,7 @@ class ToolResultLimiterTest {
         assertThat(marker.path("strategy").asText()).isEqualTo("head");
         assertThat(marker.path("originalChars").asInt()).isEqualTo(json.length());
         assertThat(marker.path("returnedChars").asInt()).isEqualTo(truncation.text().length());
-        assertThat(marker.path("notice").asText()).contains("结构化结果").contains("未做字符截断");
+        assertThat(marker.path("notice").asText()).contains("结构化结果").contains("未直接切断 JSON");
         assertThat(marker.path("preview").asText()).as("保留头部预览供模型判读").isNotEmpty();
         assertThat(truncation.text()).as("原文没有被按字符切开后直接塞回").doesNotContain("C-4000");
     }

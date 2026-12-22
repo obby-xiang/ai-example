@@ -149,7 +149,7 @@ class ToolTargetResolverGateTest {
 			.containsEntry("retryable", false)
 			.containsEntry("status", PendingToolCall.BLOCKED)
 			.containsEntry("executed", false);
-		assertThat(text).contains("目标资源不存在或不在当前任务内，本次未执行")
+		assertThat(text).contains("目标不存在或不属于当前任务")
 			.contains("任务 #7 不存在");
 
 		// 副作用为零：没有执行、没有认领、没有台账
@@ -233,7 +233,7 @@ class ToolTargetResolverGateTest {
 			.containsEntry("retryable", false)
 			.containsEntry("status", PendingToolCall.BLOCKED)
 			.containsEntry("executed", false);
-		assertThat(text).contains("目标资源不存在或不在当前任务内，本次未执行")
+		assertThat(text).contains("目标不存在或不属于当前任务")
 			.contains("与当前工作区任务 #7 不一致");
 		assertThat(this.exportTool.invocations.get()).isZero();
 		assertThat(this.store.claimedBy(RUN_ID, hostCallId)).isNull();
@@ -298,7 +298,7 @@ class ToolTargetResolverGateTest {
 			.containsEntry("retryable", false)
 			.containsEntry("status", PendingToolCall.BLOCKED)
 			.containsEntry("executed", false);
-		assertThat(text).contains("目标资源不存在或不在当前任务内，本次未执行").contains("任务 #7 不存在");
+		assertThat(text).contains("目标不存在或不属于当前任务").contains("任务 #7 不存在");
 
 		// 安全判据：不执行、不占认领、不记台账
 		assertThat(this.exportTool.invocations.get()).isZero();

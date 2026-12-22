@@ -199,7 +199,7 @@ class AiToolsInvocationTest {
         assertThatThrownBy(() -> aiTools.createTask("导出任务", null, null, null, other.getId(), null, null,
                 ctx("run-continuation-mismatch", bound.getId())))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("not the task bound");
+                .hasMessageContaining("不是当前绑定的可续接任务");
     }
 
     @Test

@@ -109,7 +109,7 @@ class GenerativeFormContractTest {
 				VALID_ARGS, context(List.of()));
 
 		assertRejected(verdict, ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
-		assertThat(verdict.render()).contains("宿主").contains("未向前端下发表单");
+		assertThat(verdict.render()).startsWith("FORM_SLOTS_ALREADY_KNOWN：当前不是可由模型重开选择卡的步骤或选择尚未初始化，本次未下发；由宿主现有流程继续。");
 	}
 
 	@Test
@@ -121,7 +121,7 @@ class GenerativeFormContractTest {
 				VALID_ARGS, context(slots));
 
 		assertRejected(verdict, ErrorCodes.AI_CONTEXT_UNAVAILABLE);
-		assertThat(verdict.render()).contains("暂不可用");
+		assertThat(verdict.render()).startsWith("AI_CONTEXT_UNAVAILABLE：当前完整配置目录不可确认，本次未下发；恢复目录读取后再试，不生成不完整选项。");
 	}
 
 	@Test

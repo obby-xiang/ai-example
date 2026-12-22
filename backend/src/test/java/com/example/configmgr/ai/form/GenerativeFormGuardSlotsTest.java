@@ -44,7 +44,7 @@ class GenerativeFormGuardSlotsTest {
 
 		assertThat(verdict.accepted()).isFalse();
 		assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
-		assertThat(verdict.render()).contains("宿主选择卡");
+		assertThat(verdict.render()).startsWith("FORM_SLOTS_ALREADY_KNOWN：当前不是可由模型重开选择卡的步骤或选择尚未初始化，本次未下发；由宿主现有流程继续。");
 	}
 
 	@Test
@@ -82,7 +82,7 @@ class GenerativeFormGuardSlotsTest {
 
 		assertThat(verdict.accepted()).isFalse();
 		assertThat(verdict.code()).isEqualTo(ErrorCodes.AI_CONTEXT_UNAVAILABLE);
-		assertThat(verdict.render()).contains("暂不可用");
+		assertThat(verdict.render()).startsWith("AI_CONTEXT_UNAVAILABLE：当前完整配置目录不可确认，本次未下发；恢复目录读取后再试，不生成不完整选项。");
 	}
 
 	@Test
@@ -92,7 +92,7 @@ class GenerativeFormGuardSlotsTest {
 
 		assertThat(verdict.accepted()).isFalse();
 		assertThat(verdict.code()).isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
-		assertThat(verdict.render()).contains("完整配置目录");
+		assertThat(verdict.render()).startsWith("FORM_SCHEMA_REJECTED：表单不符合固定选择契约，未向前端下发；按当前完整目录重新生成唯一的 defCodes 字段，不添加其他字段。");
 	}
 
 	@Test
@@ -102,7 +102,7 @@ class GenerativeFormGuardSlotsTest {
 
 		assertThat(verdict.accepted()).isFalse();
 		assertThat(verdict.code()).isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
-		assertThat(verdict.render()).contains("完整配置目录");
+		assertThat(verdict.render()).startsWith("FORM_SCHEMA_REJECTED：表单不符合固定选择契约，未向前端下发；按当前完整目录重新生成唯一的 defCodes 字段，不添加其他字段。");
 	}
 
 	@Test

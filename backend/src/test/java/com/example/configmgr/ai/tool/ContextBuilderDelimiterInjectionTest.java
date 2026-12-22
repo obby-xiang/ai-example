@@ -102,7 +102,7 @@ class ContextBuilderDelimiterInjectionTest {
                 extra("export", List.of("CUR\u0000RENCY\u200B", longDef))));
 
         // 单项硬上限 64（含截断标记）：63 个 D + "…" = 64，正好不越界
-        assertThat(message).contains("已选配置项: CURRENCY, " + "D".repeat(63) + "…（来源：页面实时勾选）");
+        assertThat(message).contains("已选配置项: CURRENCY, " + "D".repeat(63) + "…（来源：页面实时勾选；若为空则为已同步的显式空集）");
         assertThat(message).doesNotContain("\u0000").doesNotContain("\u200B");
         // extra 段会把同一个列表按 JSON 再渲染一次（另有 300 字符预算），故只对「已选配置项」这一行断言单项上限
         String defLine = message.lines().filter(line -> line.startsWith("已选配置项: ")).findFirst().orElseThrow();
@@ -233,7 +233,7 @@ class ContextBuilderDelimiterInjectionTest {
         // 单行上限 2000 字符（ContextBuilder.SELECTED_DEFS_MAX_CHARS），加截断标记的余量
         assertThat(message).contains("（已截断）");
         int start = message.indexOf("已选配置项: ") + "已选配置项: ".length();
-        int end = message.indexOf("（来源：页面实时勾选）");
+        int end = message.indexOf("（来源：页面实时勾选；若为空则为已同步的显式空集）");
         assertThat(end - start).isLessThan(2000 + 16);
     }
 

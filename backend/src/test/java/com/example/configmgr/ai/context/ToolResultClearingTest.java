@@ -90,7 +90,7 @@ class ToolResultClearingTest {
 		ToolResultClearing.Plan plan = ToolResultClearing.plan(messages, 5, Set.of());
 		String placeholder = responseData(plan.messages()).get(0);
 
-		assertThat(placeholder).isEqualTo("[较早的工具结果已清理]");
+		assertThat(placeholder).isEqualTo("[较早的工具结果已清理；当前内容不代表原始结果全文]");
 		assertThat(placeholder).startsWith(ToolResultClearing.PLACEHOLDER_PREFIX)
 			.doesNotContain("list_tasks")
 			.doesNotContain("toolCallId")
@@ -125,6 +125,13 @@ class ToolResultClearingTest {
 
 		assertThat(ToolResultClearing.plan(first.messages(), 0, Set.of()).cleared()).as("改写只发生一次")
 			.isEmpty();
+	}
+
+	/** 上一版占位符 `[较早的工具结果已清理]` 仍识别为已清除（历史/快照兼容）。 */
+	@Test
+	void previousPlaceholderIsStillRecognized() {
+		assertThat(ToolResultClearing.isAlreadyCleared("[较早的工具结果已清理]")).isTrue();
+		assertThat(ToolResultClearing.isAlreadyCleared(ToolResultClearing.PLACEHOLDER_TEXT)).isTrue();
 	}
 
 	/** B5：旧版 `[工具结果已清除：…]` 仍识别为已清除（迁移期历史不重复清除/重复记账）。 */

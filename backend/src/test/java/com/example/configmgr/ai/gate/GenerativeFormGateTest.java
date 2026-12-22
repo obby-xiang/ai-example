@@ -156,7 +156,7 @@ class GenerativeFormGateTest {
 			ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
 			assertThat(envelope.outcome()).isEqualTo(ToolOutcome.REJECTED.wire());
 			assertThat(envelope.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
-			assertThat(envelope.message()).contains("宿主选择卡").contains("未向前端下发表单");
+			assertThat(envelope.message()).startsWith("FORM_SLOTS_ALREADY_KNOWN：当前不是可由模型重开选择卡的步骤或选择尚未初始化，本次未下发；由宿主现有流程继续。");
 
 			// 选择卡只由宿主下发：一次都不等前端，模型调用也没有任何副作用认领
 			verify(GenerativeFormGateTest.this.gateForSuspension, never()).awaitFrontendResult(anyString(),
@@ -183,7 +183,8 @@ class GenerativeFormGateTest {
 			assertThat(envelope.outcome()).isEqualTo(ToolOutcome.REJECTED.wire());
 			assertThat(envelope.code()).isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
 			assertThat(envelope.message()).startsWith(GenerativeFormRules.SCHEMA_REJECTED)
-					.contains("未向前端下发表单").contains("type 必须是 multi_select").contains("1. ");
+					.contains("表单不符合固定选择契约，未向前端下发；按当前完整目录重新生成唯一的 defCodes 字段，不添加其他字段。")
+					.contains("type 必须是 multi_select").contains("1. ");
 
 			// ② 一次都没挂起（前端从未被要求渲染这张非法表单），也没有任何副作用认领
 			verify(GenerativeFormGateTest.this.gateForSuspension, never()).awaitFrontendResult(anyString(),

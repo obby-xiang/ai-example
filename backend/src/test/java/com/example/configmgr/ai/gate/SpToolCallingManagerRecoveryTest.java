@@ -283,7 +283,7 @@ class SpToolCallingManagerRecoveryTest {
 		this.store.putPending(RUN_ID, unknownApproved);
 		String unknownText = this.manager.resolvePending(RUN_ID, promptWithTools(List.of("runId")),
 				unknownApproved);
-		assertThat(unknownText).contains(ToolOutcome.CODE_TOOL_KIND_MISMATCH).contains("kind=null");
+		assertThat(unknownText).contains(ToolOutcome.CODE_TOOL_KIND_MISMATCH).contains("调用的执行通道无法确认");
 		assertThat(this.store.pending(RUN_ID, UNKNOWN_APPROVED_CALL_ID).getStatus())
 			.isEqualTo(PendingToolCall.BLOCKED);
 		assertThat(this.createTaskTool.invocations.get()).as("kind 缺失绝不执行").isZero();

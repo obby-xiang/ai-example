@@ -26,7 +26,7 @@ class AiToolsCheckJobStatusTest {
         assertThatThrownBy(() -> this.aiTools.checkJobStatus(null))
                 .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
                         ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.ILLEGAL_ARGUMENT))
-                .hasMessageContaining("jobId is required");
+                .hasMessageContaining("ILLEGAL_ARGUMENT：jobId 必填");
         verifyNoInteractions(this.jobService);
     }
 

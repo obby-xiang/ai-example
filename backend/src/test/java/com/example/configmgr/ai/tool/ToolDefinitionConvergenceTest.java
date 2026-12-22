@@ -40,19 +40,19 @@ import static org.mockito.Mockito.when;
 class ToolDefinitionConvergenceTest {
 
     private static final String EXPECTED_BASELINE = """
-            check_job_status|desc=e4038249fc0da2a12e57c2148b4684590fa952f40dcfff011d9c289d837c8470|schema=99cec103f997610b0eee820401c3a02427db39694649e9cbdccf05248a4d882a|scope=[page:tasks, task:*]|risk=READ|channel=BACKEND|category=R
-            create_task|desc=95b2ee4d192c900b3ec990e2004d2e9226b6a4a94308a7547689c02fcbf07f19|schema=47219ce8f667f4317c9df93183a70792d3b6808e55e85c1476f02c175aa9d17e|scope=[*]|risk=DANGER|channel=BACKEND|category=W
-            download_export_files|desc=3cb7a2227668e26825663ebec1bbbfbcd5f52753ce632ab4d46ef23adf57b518|schema=2278e4727bd7483fe114024df35e7cba85116e53a6136976cc4e08005431c0a6|scope=[task:EXPORT/EXPORT]|risk=READ|channel=FRONTEND|category=F
-            generative_form|desc=7eebbb2888a43393e5bcff6e8c1e44e3f4e3bd9ae662e670db08850e166aef52|schema=d8b847ce16fa3ed08ee9bc36b71c7b4230894db276f9ecc5e41242cf5f137aa8|scope=[*]|risk=READ|channel=FRONTEND|category=H
-            get_config_def|desc=efcb4d4c0c864c229bfdd87bb095e7ed0822aa5d019faa1f13af23ba18342882|schema=9bd41ee9211d3887d9bc9f1b9bae1d96af5daa1fd907cc4a0bdb980260f7afbb|scope=[*]|risk=READ|channel=BACKEND|category=R
-            get_workspace_state|desc=982be0dee15ab9d09770e5563bdc6e454e057cfbeb0192dfa214df4bd4687106|schema=04b163ded9760f36e7955f7af4aa298ca088e4c3baaae8f47771a5b65d3f399e|scope=[*]|risk=READ|channel=BACKEND|category=R
-            kb_lookup_term|desc=263b2666146b3a9d2420f60f7633017c221eb1537169fc2ca625e8190afbdc3a|schema=e5297bacbe60e3bef7aa0917ca8e876d450f30cd38dbfad3cf460a17ace5b52a|scope=[*]|risk=READ|channel=BACKEND|category=R
-            kb_read_doc|desc=283bf705d8b4762793928d52e0cbb387c6d8617228db7fb21d6d5dea9dbef682|schema=a627155d3a572b732e6e814b01d43ccb63861f825ba6771959e3a2e4754cae1e|scope=[*]|risk=READ|channel=BACKEND|category=R
-            kb_search|desc=5e5eeccb31afeaba912e1d5980d06bffda79c7979210c438eb4ae0400e33b5ae|schema=fa5786b4f4c27f256baa27468961026d78fda3f23f7c63977dfab1a7b177acee|scope=[*]|risk=READ|channel=BACKEND|category=R
-            list_config_defs|desc=ec2878198f0a8dfd8cbe7dd24f1d22baab25d2ebab56c5977d5666c8369bf68f|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[*]|risk=READ|channel=BACKEND|category=R
-            list_tasks|desc=13976c288bd014605738fe9f2ef4e2444f93f3ba4f049383edf4c8430ef775a0|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[*]|risk=READ|channel=BACKEND|category=R
-            navigate_to|desc=de5f7a52da97a663796c68f4cb85d49a8680acc4ddb48d8c49a2375ec78e37dd|schema=a967fc09369b75e5ad4982ed668ec35e61476c2b98ea7f57fb81b87faf1a1c2d|scope=[*]|risk=READ|channel=FRONTEND|category=U
-            read_tool_result|desc=fff45cfe874b16b602e111195abf24c80da3dff3c6ccbd3b47764441821e1a00|schema=b45cb881f0ee87b66101f52e8d4c69c186cd5d7b7081f0901a2264c889a3bcc9|scope=[*]|risk=READ|channel=BACKEND|category=R""";
+            check_job_status|desc=e205dfe08fa95c6910c31abd80448791fd292d6a289d7d2a6d10e7feb39e8373|schema=10e43a4ceac450daad0cd36316bad276785844b8d4088a1fd16f26cfaa9028b8|scope=[page:tasks, task:*]|risk=READ|channel=BACKEND|category=R
+            create_task|desc=c3994043c88b3c10c71f8c3c5cc719b05fc3e1e4b5cb4d90372e7a0d68a7431f|schema=437ddc40c3ae8a8af46a94bd39c71aa8872fb6e1741895b1ff53cafd3ac54662|scope=[*]|risk=DANGER|channel=BACKEND|category=W
+            download_export_files|desc=709bbcb9a2dff154783e5854c9124ab609b0cdf2663d00185b58adf197286169|schema=f2fe1b15731d20f9aafdadc38494ec407c5083f35dbc87d16d72788d6174b3bc|scope=[task:EXPORT/EXPORT]|risk=READ|channel=FRONTEND|category=F
+            generative_form|desc=05581b857098548e556e75a60de384cc8ef664af5665e4330ab5df814a0d2a73|schema=9a258b5afe01e472ca1b239d08c11db1ac3c3499ed4ee2b546615d564605a385|scope=[*]|risk=READ|channel=FRONTEND|category=H
+            get_config_def|desc=41577888584210c50c84641f21b30135b501b524e18025ad4b33510a2fbbc69c|schema=533b2ca143c6aa16411762199519e01790766597b16a6dcab17f9a9bce57e3dd|scope=[*]|risk=READ|channel=BACKEND|category=R
+            get_workspace_state|desc=8464840fac3b55daf0cd01a92351cc484df3933dabeb8f025cf8cf5d04ae5ded|schema=58213a5aeb86afdb7321b5b06d734c4391041070873212e07b82d95bdb3b0693|scope=[*]|risk=READ|channel=BACKEND|category=R
+            kb_lookup_term|desc=7d78a7fad3599dc7d92f33020a21b6546a25b04bc34f4b9ed456ddacd494196f|schema=95d0b9f2fb3f10c1b116a7cafd3a9d41a0e741d3b722462912aef430f7ec5c52|scope=[*]|risk=READ|channel=BACKEND|category=R
+            kb_read_doc|desc=4ac7dd90af2c09d612b7b28193820646acee9779403edf58a25473f398318078|schema=921a100656c2e43ccec23bd63ff898d5497f61c6720b1c2a3cd5c878d64f757b|scope=[*]|risk=READ|channel=BACKEND|category=R
+            kb_search|desc=dc2b2e08a7a65797f45051cbb9316a1ef895b06a7454b54a813b6b0ceb662a0e|schema=8c759b6aacc7157d9c1c81e5b336acc561a584cfe6f130a8d53d73a6188a92c8|scope=[*]|risk=READ|channel=BACKEND|category=R
+            list_config_defs|desc=e7a26047498aad2c0115761cb368ca39f1c6906768f88035991cea22b03f9dd9|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[*]|risk=READ|channel=BACKEND|category=R
+            list_tasks|desc=afc841bfedbf1cce89ee3c5f836e58c76d971a07193645ddd52db6c652c2619c|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[*]|risk=READ|channel=BACKEND|category=R
+            navigate_to|desc=e3f5637ac9d3468cd01e6cf05ce74aae2860b0d1b17d698fc59f8f91d53232b5|schema=d477114c30b15e4df36868d9782e8db3f69d3e169c7a22e5a53e15111865ec60|scope=[*]|risk=READ|channel=FRONTEND|category=U
+            read_tool_result|desc=3db43c21ba4e618942f6590c09f3fd6697e4df81e5dc2d090f307676249a9193|schema=fd8944d3df8ce517ef52de333d49e95fa8eb8797997a64c8f84cff73d5efa357|scope=[*]|risk=READ|channel=BACKEND|category=R""";
 
     @Test
     void thirteenToolsKeepExactDefinitionsAcrossAnnotationOnlySource() {

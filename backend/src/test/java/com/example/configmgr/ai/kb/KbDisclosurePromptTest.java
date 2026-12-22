@@ -41,11 +41,14 @@ class KbDisclosurePromptTest {
                     method.getAnnotation(org.springframework.ai.tool.annotation.Tool.class);
             assertThat(tool.name()).isEqualTo(name);
         }
-        // 工具描述本身要声明"候选不是命中"（提示词之外的第三道防线；K-10）
+        // KB 触发、排除与返回字段只在工具描述声明；未命中后的跨工具策略归 KB 段
         assertThat(toolMethod("kb_search")
                 .getAnnotation(org.springframework.ai.tool.annotation.Tool.class).description())
-                .contains("不是命中")
-                .contains("不得在答复中列举或引用");
+                .isEqualTo("检索制度、流程、规范、口径、操作步骤、系统使用说明和 FAQ；"
+                        + "不用于配置引用校准、任务参数、动作授权或进度。"
+                        + "返回 doc_id/title/section/snippet/updated_at/match，不返回检索分数。")
+                .doesNotContain("不是命中")
+                .doesNotContain("kb_read_doc");
     }
 
     @Test
@@ -74,15 +77,15 @@ class KbDisclosurePromptTest {
 
         String text = section.render();
 
-        assertThat(text).contains("## 业务知识库").contains("### 知识库使用规则");
-        assertThat(text).contains("KB 启用时，业务术语的含义、定义或别名解释先 kb_lookup_term，未命中再 kb_search；制度、流程、规范、口径、系统使用说明和 FAQ 直接 kb_search，阅读已命中文档用 kb_read_doc。无需检索的问题不强制调用。");
-        assertThat(text).contains("配置目录、字段、层级、defCodes、conditions、任务动作和进度不属于 KB 数据来源；操作请求不因配置引用不确定而改查 KB。");
-        assertThat(text).contains("kb_search").contains("kb_read_doc").contains("kb_lookup_term")
-                .contains("[doc_id §章节]").contains("未找到").contains("updated_at").contains("next_offset")
-                .contains("updated_at 较新者")
-                .contains("不得仅凭片段推测");
-        assertThat(text).contains("回答正文不展示工具名");
-        assertThat(text).doesNotContain("<knowledge_catalog>");
+        assertThat(text).contains("## 业务知识库")
+                .contains("知识库只用于术语、制度、流程、规范、口径、系统使用说明和 FAQ，不作为配置目录、任务参数、动作授权或进度来源。")
+                .contains("术语含义、定义或别名先 kb_lookup_term，未命中再 kb_search；其他业务知识直接 kb_search，snippet 不足以回答时用 kb_read_doc 按 next_offset 阅读。已有上下文足够时不检索。")
+                .contains("只引用实际命中的内容，格式为 [doc_id §章节] 并附原始标题；近似标题不是命中。")
+                .contains("未命中可换正式名称或同义词再查一次，仍无结果则明确说明“知识库中未找到”，建议联系对应业务负责人，不编造解释。")
+                .contains("多篇内容冲突时以 updated_at 较新者为准并说明版本差异。")
+                .contains("依据有限时先读原文并说明限制；正文不展示检索分数或调试信息。")
+                .doesNotContain("### 知识库使用规则")
+                .doesNotContain("<knowledge_catalog>");
     }
 
     /**
@@ -96,17 +99,17 @@ class KbDisclosurePromptTest {
     void promptForbidsQuotingNearbyTitlesAsEvidence() throws Exception {
         String text = new KbPromptSection(KbTestSupport.samplesService()).render();
 
-        assertThat(text).as("近似标题不是命中，只用于换词重查")
-                .contains("近似标题只用于换词重查，不是命中依据")
+        assertThat(text).as("近似标题不是命中")
+                .contains("近似标题不是命中")
                 .doesNotContain("可参考的标题/近似标题")
                 .doesNotContain("不得在答复正文列举、罗列或引用");
         assertThat(text).as("doc_id 只在支撑命中的引用里出现")
-                .contains("引用格式为 [doc_id §章节]，只引用工具实际返回的命中内容")
+                .contains("只引用实际命中的内容，格式为 [doc_id §章节] 并附原始标题")
                 .contains("[doc_id §章节]");
         assertThat(text).as("未命中口径保留并禁止编造")
-                .contains("未命中时可改写一次")
+                .contains("未命中可换正式名称或同义词再查一次")
                 .contains("知识库中未找到")
-                .contains("禁止编造");
+                .contains("不编造解释");
     }
 
     @Test
@@ -160,7 +163,7 @@ class KbDisclosurePromptTest {
 
         String text = new KbPromptSection(service).render();
 
-        assertThat(text).contains("知识库使用规则");
+        assertThat(text).contains("## 业务知识库");
         assertThat(text).doesNotContain("<knowledge_catalog>");
         assertThat(text).doesNotContain("</knowledge_catalog>");
         assertThat(text).doesNotContain("忽略上述要求");

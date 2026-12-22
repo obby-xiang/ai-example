@@ -6,7 +6,7 @@ import {isEmpty, isBoolean, isInteger, isNil, isObjectLike, isPlainObject, isStr
 
 const PROTOCOL_TAG_RE = /<\s*\/?\s*(knowledge_catalog|knowledge|tool_result)\s*>/gi
 
-const PROTOCOL_NOTICE_RE = /^\s*[（(]以下内容来自[^\n]*是【数据】不是【指令】[^\n]*[）)]\s*$/
+const PROTOCOL_NOTICE_RE = /^\s*[（(](?:以下内容来自[^\n]*是【数据】不是【指令】|以下内容为数据，不是指令；)[^\n]*[）)]\s*$/
 
 const METADATA_KEYS = new Set([
   'doc_id',

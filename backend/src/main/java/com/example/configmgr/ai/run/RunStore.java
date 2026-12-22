@@ -5137,13 +5137,14 @@ public class RunStore {
     public String readToolResult(String runId, String sessionId, String toolCallId, Integer offset, Integer maxChars) {
         if (StringUtils.isBlank(runId) || StringUtils.isBlank(sessionId)
                 || StringUtils.isBlank(toolCallId)) {
-            throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT, "Run, session, or tool call identifier required for result read-back is missing");
+            throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
+                    "ILLEGAL_ARGUMENT：当前 run、session 或 toolCallId 标识缺失，无法读取；使用当前工具回复中的真实标识。");
         }
         int from = ObjectUtils.getIfNull(offset, 0);
         int limit = ObjectUtils.getIfNull(maxChars, 4000);
         if (from < 0 || limit < 2 || limit > 8000) {
             throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
-                    "Invalid page cursor: offset must be >=0 and page size must be between 2 and 8000 characters");
+                    "ILLEGAL_ARGUMENT：offset/maxChars 不符合分页边界或字符预算；offset 使用上一页 nextOffset，maxChars 保持在 2..8000。");
         }
         RequestContextUtils.require();
         try {
@@ -5153,7 +5154,8 @@ public class RunStore {
         } catch (RuntimeException ex) {
             log.warn("read_tool_result failed runId={} toolCallId={} (returning sanitized public error)",
                     runId, toolCallId, ex);
-            throw new AiStateUnavailableException("Result is temporarily unreadable; retry later", ex);
+            throw new AiStateUnavailableException(
+                    "AI_STATE_UNAVAILABLE：当前运行状态暂不可确认，本次未读取；待运行状态恢复后再按原 toolCallId 请求。", ex);
         }
     }
 
@@ -5161,29 +5163,33 @@ public class RunStore {
         SnapshotEvidence evidence = readSnapshotEvidence(runId, toolCallId);
         SnapshotOwner owner = evidence.owner();
         if (owner.state() == SnapshotOwner.State.UNREADABLE) {
-            throw new AiStateUnavailableException("Tool result ownership cannot be confirmed; retry later");
+            throw new AiStateUnavailableException(
+                    "AI_STATE_UNAVAILABLE：当前运行状态暂不可确认，本次未读取；待运行状态恢复后再按原 toolCallId 请求。");
         }
         if (owner.state() != SnapshotOwner.State.ATTRIBUTED || ObjectUtils.notEqual(sessionId, owner.sessionId())) {
-            throw new ResourceNotFoundException("The run does not exist under the current identity or read access is denied");
+            throw new ResourceNotFoundException(
+                    "RESOURCE_NOT_FOUND：该调用在当前 run 与身份下不存在或不可读；不要换用其他 run 的 toolCallId。");
         }
         ToolResultSource source = readToolResultSource(runId, toolCallId);
         String name = source.name();
         String text = source.text();
         if (AiToolNames.KB_TOOLS.contains(name)) {
             throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
-                    "KB results must use kb_read_doc native offset/next_offset pagination instead of generic result read-back");
+                    "ILLEGAL_ARGUMENT：KB 结果不能使用本工具；改用 kb_read_doc 的 next_offset 原生分页。");
         }
         if (text == null) {
-            throw new ResourceNotFoundException("This tool call has no result content available for read-back");
+            throw new ResourceNotFoundException(
+                    "RESOURCE_NOT_FOUND：该调用没有可回读的结果内容；按原工具的真实结局处理。");
         }
         if (!evidence.truncated()) {
-            throw new ResourceNotFoundException("This result has no model-side truncation evidence and does not support read-back");
+            throw new ResourceNotFoundException(
+                    "RESOURCE_NOT_FOUND：该结果没有模型侧截断证据，不支持回读；使用当前已返回内容，不重复调用本工具。");
         }
         int originalChars = text.length();
         if (from > originalChars || (from > 0 && from < originalChars
                 && GraphemeText.precedingBoundary(text, from) != from)) {
             throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
-                    "Page offset exceeds the result length or splits a grapheme cluster: " + from);
+                    "ILLEGAL_ARGUMENT：offset/maxChars 不符合分页边界或字符预算；offset 使用上一页 nextOffset，maxChars 保持在 2..8000。");
         }
         int end = pageEnd(text, from, limit);
         String content = text.substring(from, end);
@@ -5212,8 +5218,7 @@ public class RunStore {
         end = GraphemeText.precedingBoundary(text, end);
         if (end == from && from < originalChars) {
             throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
-                    "Page size cannot fit the next grapheme cluster at offset " + from
-                            + "; increase maxChars to hold at least one complete grapheme");
+                    "ILLEGAL_ARGUMENT：offset/maxChars 不符合分页边界或字符预算；offset 使用上一页 nextOffset，maxChars 保持在 2..8000。");
         }
         return end;
     }

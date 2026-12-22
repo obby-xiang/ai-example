@@ -142,7 +142,8 @@ class SpToolCallingManagerBatchStopTest {
         assertThat(skipped.code()).isEqualTo(ToolOutcome.CODE_UPSTREAM_FAILED);
         assertThat(skipped.ok()).isFalse();
         assertThat(skipped.retryable()).isFalse();
-        assertThat(skipped.message()).isEqualTo("未执行：上游 " + failingTool + " 失败（TASK_FINALIZED），本调用已跳过");
+        assertThat(skipped.message()).isEqualTo("未执行：上游 " + failingTool
+                + " 以 TASK_FINALIZED 结束，本调用已跳过；不要重复该依赖调用。");
         // 跳过项落库为 SKIPPED，且没有执行任何副作用
         PendingToolCall skippedEntry = this.store.pending(RUN_ID, "c-2");
         assertThat(skippedEntry.getStatus()).isEqualTo(PendingToolCall.SKIPPED);
@@ -257,7 +258,7 @@ class SpToolCallingManagerBatchStopTest {
             ToolResultEnvelope skipped = envelope(responses.get(i));
             assertThat(skipped.outcome()).isEqualTo(ToolOutcome.SKIPPED.wire());
             assertThat(skipped.code()).isEqualTo(ToolOutcome.CODE_UPSTREAM_FAILED);
-            assertThat(skipped.message()).startsWith("未执行：上游 start_export 失败");
+            assertThat(skipped.message()).startsWith("未执行：上游 start_export 以 ");
             // target 仍从原参数提取（不是 null）
             assertThat(skipped.target()).containsOnlyKeys("taskId");
         }

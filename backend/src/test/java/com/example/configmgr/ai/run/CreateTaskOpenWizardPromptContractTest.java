@@ -23,65 +23,65 @@ class CreateTaskOpenWizardPromptContractTest {
             "只有用户明确把本次意图限定为创建后停止（不继续配置、不打开向导、不启动后续流程）时，才传 openWizard=false";
 
     @Test
-    void capabilityRulesLeaveDetailedOpenWizardBranchesToTheTool() {
-        String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK));
+    void capabilityRulesOwnTheCreateThenNavigateWorkflowWithoutParameters() {
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.NAVIGATE_TO));
 
-        assertThat(rules).contains("创建任务：默认 NEW")
-                .contains("NEW EXPORT 必须显式传 defCodes 和 conditions；无筛选时 conditions={}。")
-                .contains("续接未明确修改配置时 defCodes 可省略/null/[]")
-                .contains("只有用户明确清空全部配置时才传 clearDefinitions=true")
-                .contains("续接未明确修改条件时必须整个省略 conditions")
+        assertThat(rules).contains("任务流程：")
+                .contains("完整 EXPORT 按依赖顺序推进：create_task 成功后，下一批单独 navigate_to 打开对应向导")
+                .contains("创建或导航不得与同批后续动作并排")
                 .doesNotContain(CREATION_IS_NOT_CREATE_ONLY)
                 .doesNotContain(DEFAULT_CONTINUATION)
                 .doesNotContain(EXPLICIT_CREATE_ONLY)
-                .doesNotContain("宿主不得自动导航、代选或发配置表单");
+                .doesNotContain("defCodes").doesNotContain("conditions")
+                .doesNotContain("clearDefinitions").doesNotContain("openWizard")
+                .doesNotContain("完整执行时继续单独调用 navigate_to");
     }
 
     @Test
-    void toolDefinitionsShareTheDefaultAndParameterOnlyDescribesItsShape() throws NoSuchMethodException {
+    void toolDescriptionAndParametersKeepFinalDefaultAndOpenWizardSemantics() throws NoSuchMethodException {
         Method method = AiTools.class.getMethod("createTask", String.class, String[].class,
                 AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
                 String.class, ToolContext.class);
         Tool tool = method.getAnnotation(Tool.class);
 
-        assertThat(tool.description()).contains("默认新建")
-                .contains("NEW EXPORT 必须显式传 defCodes 和 conditions，无筛选传 {}。")
-                .contains("NEW EXPORT 的公共计税单元数据编码放 conditions.fields.taxCalcCommunityCode，operator=IN、value=字符串数组，不作为 defCodes。")
-                .contains("IMPORT 不使用 conditions/clearDefinitions；defCodes 仅传已知配置编码或 []，后续沿用现有导入导航与向导规则。")
-                .contains("只有用户明确要求继续当前导出任务时才传 continuationOfTaskId")
-                .contains("标题不是续接身份")
-                .contains(DEFAULT_CONTINUATION);
+        assertThat(tool.description())
+                .contains("创建 NEW 任务，或按用户明确要求续接当前导出任务。")
+                .contains("默认 NEW，不以当前页任务或标题推断续接；标题缺省生成，无需追问。")
+                .contains("创建经现有确认卡批准，每轮最多一次；创建只产生任务，不启动作业。")
+                .contains("结果只返回真实任务事实、下一步和有效条件摘要，不返回被丢弃的原始条件。")
+                .doesNotContain("NEW EXPORT 必须显式传 defCodes 和 conditions")
+                .doesNotContain(DEFAULT_CONTINUATION)
+                .doesNotContain("openWizard 省略或传 true");
 
         Parameter continuation = method.getParameters()[4];
         ToolParam continuationParam = continuation.getAnnotation(ToolParam.class);
         assertThat(continuationParam.required()).isFalse();
-        assertThat(continuationParam.description()).contains("续接当前导出任务时")
-                .contains("当前任务号")
-                .contains("不传=新建");
+        assertThat(continuationParam.description())
+                .isEqualTo("仅用户明确续接当前导出任务时传当前绑定的任务号；省略表示 NEW。目标必须是同类型未完成 EXPORT。");
 
         Parameter defCodes = method.getParameters()[1];
         assertThat(defCodes.getAnnotation(ToolParam.class).description())
-                .contains("用户点名或引用的配置必须包含且不得为空")
-                .contains("续接未明确修改配置时可省略/null/[]")
-                .contains("clearDefinitions=true")
-                .doesNotContain("不得传 null");
+                .contains("Schema 允许省略以支持续接；NEW 运行时必须显式提供，未确定配置时提供 []")
+                .contains("续接未修改时可省略、传 null 或 []")
+                .contains("明确清空使用 clearDefinitions=true")
+                .doesNotContain("用户点名或引用的配置必须包含且不得为空");
 
         Parameter clearDefinitions = method.getParameters()[3];
         ToolParam clearParam = clearDefinitions.getAnnotation(ToolParam.class);
         assertThat(clearParam.required()).isFalse();
-        assertThat(clearParam.description()).contains("明确清空全部配置才传 true")
-                .contains("defCodes 必须缺失/null/[]");
+        assertThat(clearParam.description())
+                .isEqualTo("仅续接且用户明确清空全部配置时传 true；此时 defCodes 必须省略、为 null 或 []。NEW 省略或传 false；省略/false 且 defCodes 缺失、null 或 [] 表示不修改。");
 
         Parameter conditions = method.getParameters()[2];
         assertThat(conditions.getAnnotation(ToolParam.class).description())
-                .contains("续接未明确修改条件时整个省略")
-                .doesNotContain("省略或 null");
+                .contains("续接未修改时整个省略，不传 null，也不以 {} 表示不修改")
+                .contains("结果中的 conditionSummary 直接描述实际识别的有效条件")
+                .doesNotContain("返回实际有效条件，部分不合法可能不采用");
 
         Parameter openWizard = method.getParameters()[5];
         ToolParam param = openWizard.getAnnotation(ToolParam.class);
         assertThat(param.required()).isFalse();
-        assertThat(param.description()).contains("是否打开向导")
-                .contains("省略或 true 表示打开")
-                .contains("明确限定创建后停止时传 false");
+        assertThat(param.description())
+                .isEqualTo("省略或 true 表示创建后打开对应向导；仅用户明确限定创建后停止时传 false。");
     }
 }

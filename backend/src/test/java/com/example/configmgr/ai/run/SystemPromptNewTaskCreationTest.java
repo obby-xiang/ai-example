@@ -13,18 +13,12 @@ class SystemPromptNewTaskCreationTest {
     void creationPromptKeepsActionPriorityWithoutReadOnlyPrerequisites() {
         String prompt = ResilientChatService.SYSTEM_PROMPT;
 
-        assertThat(prompt).contains("行动与输出：已知信息直接行动，沿单一必要路径推进")
-                .contains("无信息增益不调用工具")
-                .contains("配置引用不能唯一匹配时不猜测，传 defCodes=[] 交现有选择卡")
-                .contains("只输出必要工具调用和简短结果，不写冗长分析")
-                .contains("任务边界：创建、续接、导出、筛选和下载是操作请求")
-                .contains("只有用户或现有可信上下文已经明确某值是配置定义编码时，才把它作为准确编码直接复用")
-                .contains("不得仅凭数字位数或字符串形态认定")
-                .contains("名称、简称或别名按待校准配置引用使用 list_config_defs")
-                .contains("完全未指定配置且未指定层级时直接创建并传 defCodes=[]，不做目录或 KB 摸底")
-                .contains("NEW EXPORT 必须显式传 conditions，无筛选传 {}。")
-                .contains("IMPORT 不使用 conditions/clearDefinitions；defCodes 仅传已知配置编码或 []，后续沿用现有导入导航与向导规则。")
-                .contains("定义层级通过 list_config_defs 的现有元数据选择，不虚构 levels/level，也不写入 conditions.fields。")
+        assertThat(prompt).contains("已知信息足够时直接行动")
+                .contains("操作请求使用当前披露的工具")
+                .contains("不把创建、续接、导出、筛选、下载转成知识问答")
+                .contains("不猜测参数、编码、状态或结果")
+                .contains("不展示自我辩论或冗长核验过程")
+                .contains("必要的任务号、作业号和原始标识可以保留")
                 .doesNotContain("用户点到明确配置名称或简称时，必须先调用 list_config_defs")
                 .doesNotContain("不得用知识库或 get_config_def 作为创建前置");
     }
@@ -33,19 +27,20 @@ class SystemPromptNewTaskCreationTest {
     void creationPromptKeepsZeroKnownInformationSemantics() {
         String prompt = ResilientChatService.SYSTEM_PROMPT;
 
-        assertThat(prompt).contains("已知信息直接行动")
-                .contains("只有用户或现有可信上下文已经明确某值是配置定义编码时")
-                .contains("完全未指定配置且未指定层级时直接创建并传 defCodes=[]")
-                .contains("不做目录或 KB 摸底");
+        assertThat(prompt).contains("已知信息足够时直接行动")
+                .contains("操作请求使用当前披露的工具")
+                .contains("不猜测参数、编码、状态或结果")
+                .contains("没有所需事实时，使用现有选择卡或说明可核实的下一步");
     }
 
     @Test
     void detailedCreateSlotRulesLeaveSystemPromptAndRulePack() {
+        String prompt = ResilientChatService.SYSTEM_PROMPT;
         String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK));
 
-        for (String prompt : java.util.List.of(ResilientChatService.SYSTEM_PROMPT, rules)) {
-            assertThat(prompt).contains("直接")
-                    .doesNotContain("defCodes 与 conditions 独立判断")
+        assertThat(prompt).contains("直接行动");
+        for (String text : java.util.List.of(prompt, rules)) {
+            assertThat(text).doesNotContain("defCodes 与 conditions 独立判断")
                     .doesNotContain("单配置且条件已知")
                     .doesNotContain("多配置且条件已知")
                     .doesNotContain("用户提及的配置编码、名称或别名能唯一映射")

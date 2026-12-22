@@ -360,7 +360,7 @@ const inFlightDownloads = new Set<string>()
  * AI 批量打包的下载槽（`download_export_files` ≥2 码）。
  *
  * 与用户侧两个打包槽（`{kind:'checked'}` / `{kind:'all'}`）同域：`kind` 已经区分了"AI 发起的一笔
- * 多文件打包"与"哪一批用户勾选"，`downloadingLabel` 各给文案；与配置编码（`{kind:'def'}`）
+ * 多文件打包"与"哪一批用户勾选"；与配置编码（`{kind:'def'}`）
  * 天然不同域，不会互相冒充。
  */
 const AI_BATCH_DOWNLOAD_SLOT: DownloadSlot = {kind: 'ai-batch'}
@@ -2139,21 +2139,6 @@ async function buildXlsx(code: string): Promise<XlsxSource> {
   return {blob, fileName, source: 'server', rowCount}
 }
 
-/** 逐码的字节来源说明（AI 回执用：发起时即可区分"在线编辑内容 / 回落服务端 / 0 行"）。 */
-function describeDownloadSource(code: string): string {
-  const item = find(exportResults.value, (entry) => entry.defCode === code)
-  const rows = item === undefined
-      ? '服务端行数未知'
-      : item.rowCount === 0
-          ? t('views.export.msg.serverRowsZero')
-          : t('views.export.msg.serverRows', {count: item.rowCount})
-  return gridRefs[code] && loadedGrids.has(code) ? `${code} = 在线编辑后的当前表格（${rows}）` : `${code} = 标签未载入，回落服务端导出文件字节（${rows}）`
-}
-
-function describeDownloadSources(codes: readonly string[]): string {
-  return join(codes.map(describeDownloadSource), '；')
-}
-
 /** 下载成功 toast 的成文（含字节来源与真实行数 —— 三态可区分，文案全部走 locale）。 */
 function downloadedText(info: XlsxSource): string {
   return t('views.export.msg.downloadedWithNote', {
@@ -2624,26 +2609,6 @@ function filesLoadFailedMessage(taskId: string): string {
 
 /** 目标任务里没有该配置的导出结果时的可区分文案（带上究竟是哪个任务、现有结果有哪些）。 */
 /**
- * 下载槽的中文口径（**送模型**的回执文本用；C5：不随 UI 语言变）。
- *
- * <p>按 `kind` 分档，配置编码只在 `def` 档参与 —— 因此不会出现"编码叫 all 就被说成全部打包"。
- */
-function downloadingLabel(slot: DownloadSlot): string {
-  switch (slot.kind) {
-    case 'checked':
-      return '勾选项打包下载'
-    case 'all':
-      return '全部打包下载'
-    case 'ai-batch':
-      return 'AI 批量打包下载'
-    case 'def':
-      return `${slot.defCode} 的下载`
-    default:
-      return ''
-  }
-}
-
-/**
  * `download_export_files` 的前置校验（方案 A 的"AI 真正该等的那一段"，**逐码**）：参数 →
  * 任务绑定闸门 → 结果存在性，外加切页（让用户看到下载发生的位置；统一走零写的 `viewStep`，
  * 不推进权威步骤、不 PUT 步骤 —— 见 §S3e）。
@@ -2896,26 +2861,18 @@ function registerHandlers(): void {
       throw new Error(preflight.message)
     }
     const {defCodes} = preflight
-    // 内容来源在**发起时**就如实交代（"在线编辑内容 / 标签未载入回落服务端 / 0 行"三态可区分）；
-    // 失败只能落在异步侧（toast 点名"表格未载入 + 回落失败"），回执不预设成败。
-    const sources = describeDownloadSources(defCodes)
     const busy = downloading.value
     if (size(defCodes) === 1) {
       const defCode = head(defCodes) ?? ''
       const requestedInFlight = inFlightDownloads.has(defCode)
       if (requestedInFlight || isDownloadingDef(defCode)) {
-        return `任务 #${taskId.value} 的 ${defCode} 导出文件：页面上已有一次下载在进行中`
-            + `（${downloadingLabel(busy ?? defSlot(defCode))}），本次未重复发起。`
-            + '下载由浏览器执行，文件落盘以浏览器下载目录为准；本次调用到此结束，无需重试。'
+        return `任务 #${taskId.value} 的 ${defCode} 导出文件已在下载中，本次未重复发起；浏览器落盘结局尚未确认，无需重试。`
       }
       if (busy !== null) {
-        return `任务 #${taskId.value} 的 ${defCode} 导出文件：本次未发起 ${defCode} 的下载`
-            + `（页面正有 ${downloadingLabel(busy)}在进行中），可稍后重试本项。`
+        return `任务 #${taskId.value} 的 ${defCode} 导出文件本次未发起，因为页面正有另一项下载在进行；可在该项结束后重试本请求。`
       }
       startDownloadInBackground(defCode)
-      return `已发起下载：任务 #${taskId.value} 的 ${defCode} 导出文件（${sources}）。`
-          + '下载由浏览器执行 —— 若弹出保存位置选择框或提示被拦截，请让用户在浏览器侧放行并确认；'
-          + '文件落盘以浏览器下载目录为准。本次调用到此结束，无需重试。'
+      return `已发起下载：任务 #${taskId.value} 的 ${defCode} 导出文件。浏览器负责后续保存，落盘结局尚未确认；本次调用结束，无需重试。`
     }
     const codeList = join(defCodes, '、')
     // 场景②的判据：**本次请求的每个码都已在途**才算"重复投递"（同一笔打包被投递两次）。
@@ -2923,19 +2880,13 @@ function registerHandlers(): void {
     // "已在下载"，模型随即不再补发，而用户实际拿不到它们（复核 N-1 的同型失真）。
     const requestedInFlight = defCodes.every((code) => inFlightDownloads.has(code))
     if (requestedInFlight) {
-      return `任务 #${taskId.value} 的 ${codeList} 导出文件（共 ${size(defCodes)} 个）：页面上已有一次下载在进行中`
-          + `（${downloadingLabel(busy ?? defSlot(head(defCodes) ?? ''))}），本次未重复发起。`
-          + '下载由浏览器执行，文件落盘以浏览器下载目录为准；本次调用到此结束，无需重试。'
+      return `任务 #${taskId.value} 的 ${codeList} 导出文件已在下载中，本次未重复发起；浏览器落盘结局尚未确认，无需重试。`
     }
     if (busy !== null) {
-      return `任务 #${taskId.value} 的 ${codeList} 导出文件（共 ${size(defCodes)} 个）：本次未发起这笔打包下载`
-          + `（页面正有 ${downloadingLabel(busy)}在进行中），可稍后重试本项。`
+      return `任务 #${taskId.value} 的 ${codeList} 导出文件本次未发起，因为页面正有另一项下载在进行；可在该项结束后重试本请求。`
     }
     startBatchDownloadInBackground(defCodes)
-    return `已发起打包下载：任务 #${taskId.value} 的 ${size(defCodes)} 个导出文件（${codeList}）`
-        + `将合并为单个 zip（内容来源：${sources}）。`
-        + '下载由浏览器执行 —— 若弹出保存位置选择框或提示被拦截，请让用户在浏览器侧放行并确认；'
-        + '文件落盘以浏览器下载目录为准。本次调用到此结束，无需重试。'
+    return `已发起打包下载：任务 #${taskId.value} 的 ${size(defCodes)} 个导出文件将合并为单个 zip（${codeList}）。浏览器负责后续保存，落盘结局尚未确认；本次调用结束，无需重试。`
   })
 }
 

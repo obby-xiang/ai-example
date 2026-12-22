@@ -80,9 +80,9 @@ export const FRONTEND_TOOLS: readonly FrontendToolDescriptor[] = [
     {
         name: 'download_export_files',
         displayName: '下载导出文件',
-        description: '下载指定配置项的既有导出文件（前端执行）：1 个编码直出单文件 xlsx，2 个及以上编码打包为单个 zip；不打开在线编辑器，也不启动新的导出。'
-            + '前置：EXPORT 任务已有成功导出作业/导出文件。只在用户明确提出下载/获取文件意图时调用。'
-            + '任务已完成（COMPLETED）本身不是新导出或下载授权，也不要仅凭状态自动下载。浏览器下载结局未确认时如实说明，不把已发起当作已保存。',
+        description: '下载当前 EXPORT 任务已有导出文件：1 个编码生成单文件 xlsx，2 个及以上编码打包为一个 zip，不启动新导出。'
+            + '可用性以当前文件清单和预检回执为准；FAILED 任务的部分文件可能可下载，当前有作业运行时预检会拒绝并说明原因。'
+            + '仅在用户明确下载既有文件时调用；浏览器已发起不等于已保存。',
         channel: 'FRONTEND',
         riskLevel: 'READ',
         scopePatterns: ['task:EXPORT/EXPORT'],
