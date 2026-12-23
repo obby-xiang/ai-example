@@ -156,8 +156,8 @@ public class AiTools {
      * 不把截断清单当完整目录。
      */
     @Tool(name = AiToolNames.LIST_CONFIG_DEFS, description = """
-            读取配置定义目录，用于配置定义问答、名称/简称/别名的唯一校准，以及按定义层级选择编码。完全未指定配置且未指定层级时不调用；公共计税单元等裸数据编码和“配置”泛称不构成调用理由，KB 与 get_config_def 不代替本目录。
-            具体引用只有唯一匹配时才采用目录权威编码；不能唯一匹配时交创建后的选择卡。仅指定层级时选择该层级全部编码，多个层级取并集去重；同时存在具体定义引用时取交集。国家/国家地区=COUNTRY、计税单元层级=TAX_UNIT、全局=GLOBAL。结果提供 code/name/level/description 与层级分布；本工具无 level/levels 入参。\
+            读取配置定义目录，用于配置定义问答、创建前的配置校准，以及按定义层级选择编码。明确或疑似配置引用包括配置名称、简称、别名、可能指向配置的业务名词，以及配置泛称后接单个编码；有这些引用时必须先且仅调用一次本工具。完全没有配置引用，或只有数据编码列表和单独“配置”泛称时不用目录摸底。KB 与 get_config_def 不代替本目录。
+            先分离数据编码与配置引用。用户明确按名称包含、关键词或相关语义筛选配置时，从目录中选择所有符合的配置并去重；点名单个配置时，结合目录登记的全称、简称、别名和描述理解用户意图并按目录现有项校准。目录名称去掉末尾通用类型后缀“配置”后的完整业务术语也是通用简称；可对名称做 Unicode NFKC、英文统一小写、常见连字符及下划线与空白差异归一，错字、重复、拼音、谐音或部分名等常见表达可结合目录语义理解，但不得编造目录外配置。NEW 中确实无法识别时交创建后的选择卡，不反复查询、不追加 KB/get_config_def/目录调用。仅指定层级时选择该层级全部编码，多个层级取并集去重；同时存在具体定义引用时取交集。国家/国家地区=COUNTRY、计税单元层级=TAX_UNIT、全局=GLOBAL。结果提供 code/name/level/description 与层级分布；本工具无 level/levels 入参。\
             """,
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
@@ -499,9 +499,10 @@ public class AiTools {
      * @param toolContext 宿主上下文（含 {@code runId}，单轮上限/幂等的作用域）；直调测试可为 null
      */
     @Tool(name = AiToolNames.CREATE_TASK, description = """
-            创建 NEW 任务，或按用户明确要求续接当前导出任务。用于创建 EXPORT 或 IMPORT 任务；不用于下载既有文件。
-            默认 NEW，不以当前页任务或标题推断续接；标题缺省生成，无需追问。直接调用本工具进入现有确认卡，批准后才创建，每轮最多一次；创建只产生任务，不启动作业。配置或筛选尚未确定时不要追问，不要为此读取 KB 或 get_config_def。
-            NEW 省略 defCodes 时交创建后的宿主选择卡；NEW EXPORT 省略 conditions 或传 {} 表示无筛选，交后续筛选卡。NEW IMPORT 不支持 conditions 或 clearDefinitions，出现任一参数即拒绝创建。结果只返回真实任务事实、下一步和有效条件摘要，不返回被丢弃的原始条件。\
+            创建 NEW 任务，或按用户明确要求续接当前导出任务。用于导出、筛选、准备导出配置和创建 EXPORT 或 IMPORT 任务；不用于下载既有文件。
+            准确配置编码可直接调用本工具；其他明确或疑似配置引用必须先且仅调用一次 list_config_defs，校准后只使用目录权威编码。匹配出的配置必须全部包含并去重，NEW 确实无法识别时才省略 defCodes 交选择卡，完全没有配置引用时可省略且不摸底。EXPORT 中原始数据编码与配置名称同现时分别写入 conditions 和 defCodes，不得把限定词拼入 defCodes；EXPORT 中多配置公共计税单元合并为一个公共条件并取值并集。未识别/不完整的配置与条件由创建后的选择卡、筛选卡兜底，不用文字追问或说明代替创建。
+            默认 NEW，不以当前页任务或标题推断续接；标题缺省生成，无需追问。直接调用本工具进入现有确认卡，批准后才创建，每轮最多一次；创建只产生任务，不启动作业；配置或筛选尚未确定时不要追问。
+            NEW 省略 defCodes 时交创建后的宿主选择卡；NEW EXPORT 确实无筛选时省略 conditions 或传 {}，交后续筛选卡。NEW IMPORT 不支持 conditions 或 clearDefinitions，出现任一参数即拒绝创建。结果只返回真实任务事实、下一步和有效条件摘要，不返回被丢弃的原始条件。\
             """,
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
@@ -510,15 +511,14 @@ public class AiTools {
     public String createTask(
             @ToolParam(description = "任务标题；省略时按 taskType 生成默认标题。标题不作为续接身份。", required = false) String title,
             @ToolParam(description = """
-                    配置定义编码数组。NEW 已知配置时传完整编码数组；省略、传 null 或 [] 表示暂未确定，交创建后的宿主选择卡，不要因此追问。每个编码单独一个元素，只使用用户或可信上下文已明确的编码，或 list_config_defs 按唯一匹配/层级规则返回的权威编码；不得按数字位数或字符串形态推断。
-                    仅在用户明确给出配置名称/简称/别名或指定定义层级时，最多调用一次 list_config_defs；泛称“配置”和裸编码不触发。无法唯一匹配时省略 defCodes，不查 KB，不读 get_config_def。
-                    续接未修改时省略、传 null 或 []；明确修改时传最终完整集合；明确清空使用 clearDefinitions=true。仅作宿主选择候选，不在创建时隐式落库。\
+                    配置定义编码数组，每个配置一个元素，去重保序，只放目录权威编码。NEW 已知准确编码时传完整编码数组；其他配置引用先且仅调用一次 list_config_defs。匹配出的点名配置必须全部包含且不得无故遗漏；NEW 确实无法识别时才省略、传 null 或 [] 交选择卡，完全没有配置引用时也可省略、传 null 或 []，不先用目录摸底。数据编码和限定词不得写入本字段，公共计税单元条件写入 conditions。
+                    续接未修改时省略、传 null 或 [] 表示不修改；明确修改时传最终完整集合；明确清空使用 clearDefinitions=true。仅作宿主选择候选，不在创建时隐式落库。\
                     """, required = false) String[] defCodes,
             @ToolParam(description = """
-                    EXPORT 固定筛选条件对象。NEW EXPORT 省略或传 {} 表示无筛选，由后续筛选卡处理，不要因此追问。NEW IMPORT 不支持本参数，出现即拒绝创建。
-                    续接未修改时整个省略，不传 null，也不以 {} 表示不修改；明确清空全部条件才传 {}；非清空修改传最终完整条件。非空条件只整体替换所点名 defCode 的条件，未点名配置保留，省略字段视为删除。
-                    编码列表与配置名同现，或用户只说“导出若干编码的配置”时，编码列表是公共计税单元条件，不是配置项；未指定配置时省略 defCodes。在 fields 中写 fieldCode=taxCalcCommunityCode、operator=IN，value 为逐项保留的原始编码字符串数组；公共条件不写 defCode，不得因配置层级省略，只应用于 TAX_UNIT 配置。上述句法已明确条件角色，不适用“无法确定时省略该条件”；值的有效性由工具预检和筛选卡处理，不预删。
-                    fields 仅承载固定导出筛选 schema 中的业务条件，不承载定义层级或独立范围键。EXACT_TEXT/SINGLE_SELECT 使用等值，FUZZY_TEXT 使用包含，MULTI_SELECT 使用多值。结果中的 conditionSummary 直接描述实际识别的有效条件；部分有效时追加未采用提示，全部无效时明确说明未识别到有效条件，不是完整结构化条件回读。\
+                    EXPORT 固定筛选条件对象。NEW EXPORT 确实无筛选时省略或传 {}，由后续筛选卡处理，不要因此追问；用户已给出公共条件时不得按无筛选省略。NEW IMPORT 不支持本参数，出现即拒绝创建。
+                    续接未修改时整个省略，不传 null，也不以 {} 表示不修改；明确清空全部条件才传 {}；非空修改传最终完整条件。非空条件只整体替换所点名 defCode 的条件，未点名配置保留，省略字段视为删除。
+                    用户给出的原始数据编码列表与配置名称同时出现，或用户只说“导出若干编码的配置”时，数据编码列表是公共计税单元条件，配置名称仍须按配置引用校准，不得把编码当作配置名称的前缀或异常字符；NEW 完全没有配置引用时 defCodes 省略、传 null 或 [] 交选择卡。公共计税单元在单配置和多配置下都不写 defCode，只作用于 TAX_UNIT；多配置分别给出不同值时也合并为一个公共条件，value 取并集去重保序，非法值由预检过滤并保留审计。其他多配置专属字段必须带目标 defCode，同配置同字段不得重复。在 fields 中写 fieldCode=taxCalcCommunityCode、operator=IN，value 为逐项保留的原始输入字符串数组（编码或完整别名）；不得因配置层级、配置项未确定或值有效性待判定而省略，值的有效性由工具预检和筛选卡处理，不预删。
+                    fields 仅承载固定导出筛选 schema 中的业务条件，不承载定义层级或独立范围键；公共计税单元条件的 fieldCode 可省略或传 null，由宿主按公共计税单元解析，其他字段取目标配置固定导出筛选 schema。EXACT_TEXT/SINGLE_SELECT 使用等值，FUZZY_TEXT 使用包含，MULTI_SELECT 使用多值。结果中的 conditionSummary 直接描述实际识别的有效条件；部分有效时追加未采用提示，全部无效时明确说明未识别到有效条件，不是完整结构化条件回读。\
                     """, required = false) CreateTaskFieldQueryCondition conditions,
             @ToolParam(description = "仅续接且用户明确清空全部配置时传 true；此时 defCodes 必须省略、为 null 或 []。NEW EXPORT 省略或传 false；NEW IMPORT 不支持本参数，出现（包括 null、false）即拒绝创建。续接省略/false 且 defCodes 缺失、null 或 [] 表示不修改。", required = false) Boolean clearDefinitions,
             @ToolParam(description = "仅用户明确续接当前导出任务时传当前绑定的任务号；省略表示 NEW。目标必须是同类型未完成 EXPORT。", required = false) Long continuationOfTaskId,
@@ -586,42 +586,42 @@ public class AiTools {
         if (task.getType() == Task.TaskType.IMPORT) {
             return shouldOpenWizard
                     ? String.format("已创建导入任务 #%d（标题：%s，当前步骤：%s）。尚未启动作业；"
-                                    + "配置与文件准备由现有导入向导和准备卡继续。"
-                                    + "下一步：单独调用 navigate_to(page=\"import\", taskId=%d)。",
-                            task.getId(), task.getTitle(), task.getCurrentStep(), task.getId())
+                            + "配置与文件准备由现有导入向导和准备卡继续。"
+                            + "下一步：单独调用 navigate_to(page=\"import\", taskId=%d)。",
+                    task.getId(), task.getTitle(), task.getCurrentStep(), task.getId())
                     : String.format("已创建导入任务 #%d（标题：%s，当前步骤：%s）。尚未启动作业；"
-                                    + "本次仅创建，不自动打开导入向导或生成后续卡片。",
-                            task.getId(), task.getTitle(), task.getCurrentStep());
+                            + "本次仅创建，不自动打开导入向导或生成后续卡片。",
+                    task.getId(), task.getTitle(), task.getCurrentStep());
         }
         return shouldOpenWizard
                 ? String.format("已创建导出任务 #%d（标题：%s，当前步骤：%s）。尚未启动作业；"
-                                + "配置候选与筛选草案仍需宿主卡确认。"
-                                + "下一步：单独调用 navigate_to(page=\"export\", taskId=%d)，由宿主继续固定选择与筛选流程。",
-                        task.getId(), task.getTitle(), task.getCurrentStep(), task.getId())
+                        + "配置候选与筛选草案仍需宿主卡确认。"
+                        + "下一步：单独调用 navigate_to(page=\"export\", taskId=%d)，由宿主继续固定选择与筛选流程。",
+                task.getId(), task.getTitle(), task.getCurrentStep(), task.getId())
                 : String.format("已创建导出任务 #%d（标题：%s，当前步骤：%s）。尚未启动作业；"
-                                + "本次仅创建，不自动打开向导、代选或生成后续卡片。",
-                        task.getId(), task.getTitle(), task.getCurrentStep());
+                        + "本次仅创建，不自动打开向导、代选或生成后续卡片。",
+                task.getId(), task.getTitle(), task.getCurrentStep());
     }
 
     private static String reusedTaskOutcomeText(Task task, boolean shouldOpenWizard) {
         if (task.getType() == Task.TaskType.IMPORT) {
             return shouldOpenWizard
                     ? String.format("该任务已创建，本次复用导入任务 #%d（标题：%s，当前步骤：%s）；尚未启动作业。"
-                                    + "配置与文件准备由现有导入向导和准备卡继续。"
-                                    + "下一步：单独调用 navigate_to(page=\"import\", taskId=%d)。",
-                            task.getId(), task.getTitle(), task.getCurrentStep(), task.getId())
+                            + "配置与文件准备由现有导入向导和准备卡继续。"
+                            + "下一步：单独调用 navigate_to(page=\"import\", taskId=%d)。",
+                    task.getId(), task.getTitle(), task.getCurrentStep(), task.getId())
                     : String.format("该任务已创建，本次复用导入任务 #%d（标题：%s，当前步骤：%s）；尚未启动作业。"
-                                    + "本次仅创建，不自动打开导入向导或生成后续卡片。",
-                            task.getId(), task.getTitle(), task.getCurrentStep());
+                            + "本次仅创建，不自动打开导入向导或生成后续卡片。",
+                    task.getId(), task.getTitle(), task.getCurrentStep());
         }
         return shouldOpenWizard
                 ? String.format("该任务已创建，本次复用导出任务 #%d（标题：%s，当前步骤：%s）；尚未启动作业。"
-                                + "配置候选与筛选草案仍需宿主卡确认。"
-                                + "下一步：单独调用 navigate_to(page=\"export\", taskId=%d)，由宿主继续固定选择与筛选流程。",
-                        task.getId(), task.getTitle(), task.getCurrentStep(), task.getId())
+                        + "配置候选与筛选草案仍需宿主卡确认。"
+                        + "下一步：单独调用 navigate_to(page=\"export\", taskId=%d)，由宿主继续固定选择与筛选流程。",
+                task.getId(), task.getTitle(), task.getCurrentStep(), task.getId())
                 : String.format("该任务已创建，本次复用导出任务 #%d（标题：%s，当前步骤：%s）；尚未启动作业。"
-                                + "本次仅创建，不自动打开向导、代选或生成后续卡片。",
-                        task.getId(), task.getTitle(), task.getCurrentStep());
+                        + "本次仅创建，不自动打开向导、代选或生成后续卡片。",
+                task.getId(), task.getTitle(), task.getCurrentStep());
     }
 
     // ==================== 前端指令（副作用在浏览器，后端桩体永不执行） ====================
@@ -681,7 +681,7 @@ public class AiTools {
      * create_task 的导出创建条件；只暴露执行器支持的 fields 契约。
      */
     public record CreateTaskFieldQueryCondition(
-            @JsonProperty("fields") @ToolParam(description = "固定导出筛选条件数组。单配置条件可省略 defCode；多配置专属条件必须带目标 defCode，同配置同字段不得重复。公共条件可省略 defCode，以共享到所有支持的已选配置。", required = false) List<FieldCondition> fields) {
+            @JsonProperty("fields") @ToolParam(description = "固定导出筛选条件数组（多条之间 AND）。公共计税单元使用 fieldCode=taxCalcCommunityCode、operator=IN，value 为原始输入字符串数组（编码或完整别名）；也接受 EQ+单个字符串并由宿主归一为 IN 数组。公共计税单元在单配置和多配置下都不写 defCode，只共享到 TAX_UNIT 配置；多配置分别给出不同值时也合并为一个公共条件并取值并集，去重保序。其他单配置条件可省略 defCode，其他多配置专属字段必须带目标 defCode，同配置同字段不得重复。仅承载固定导出筛选 schema 的业务条件，不承载定义层级或独立范围键。", required = false) List<FieldCondition> fields) {
     }
 
     /**
@@ -689,9 +689,9 @@ public class AiTools {
      */
     public record FieldCondition(
             @JsonProperty("defCode") @ToolParam(description = "该条件所属的配置定义编码；仅多配置专属条件必填。不得把层级名或公共计税单元数据编码写入此字段。", required = false) String defCode,
-            @JsonProperty("fieldCode") @ToolParam(description = "Schema 必填的筛选字段编码，取目标配置固定导出筛选 schema 中的字段。公共计税单元数据条件使用 taxCalcCommunityCode；裸公共计税单元编码、完整英文名或完整中文别名放在 value，不放入 defCode。COUNTRY/TAX_UNIT/GLOBAL 是定义层级，不是 fieldCode。") String fieldCode,
+            @JsonProperty("fieldCode") @ToolParam(description = "筛选字段编码。公共计税单元数据条件使用 taxCalcCommunityCode，可省略或传 null 由宿主按公共计税单元解析；裸公共计税单元编码、完整英文名或完整中文别名放在 value，不放入 defCode。COUNTRY/TAX_UNIT/GLOBAL 是定义层级，不是 fieldCode。其他字段取目标配置固定导出筛选 schema 中的字段。") String fieldCode,
             @JsonProperty("operator") @ToolParam(description = "必填操作符，仅限 EQ/NE/CONTAINS/LIKE/STARTS_WITH/IN/EMPTY/NOT_EMPTY/GT/GTE/LT/LTE。公共计税单元标准使用 IN；EQ 单值由宿主归一为 IN 数组。") String operator,
-            @JsonProperty("value") @ToolParam(description = "条件值，可为文本或数字；IN 传字符串数组，EMPTY/NOT_EMPTY 省略。公共计税单元只接受可明确识别的编码、完整英文名或完整中文别名；无法确定时省略该条件并交筛选卡，不把原值转移到 defCode 或其他字段。", required = false) Object value) {
+            @JsonProperty("value") @ToolParam(description = "条件值，可为文本或数字；IN 传字符串数组，EMPTY/NOT_EMPTY 省略。原始输入必须交预检，不编造、不预删。明确列表句法按常见中英文列表分隔符及其全角形式拆分，逐项保留原始字符串；显式字段赋值默认为单个原始值，只有用户明确表达列表时才拆分，单值中的符号不得解释为范围或多项。创建阶段目录别名可由预检归一为权威编码，非法值由预检和筛选卡处理并保留审计，不把原始输入、规范值与审计值混为一谈。仅在用户未提供可保留值时省略该条件并交筛选卡；不因配置项、字段或值有效性未确定而省略，不把原值转移到 defCode 或其他字段。", required = false) Object value) {
     }
 
     // ==================== 生成式表单（DC-15：限定形态生成式 UI 的后端工具） ====================

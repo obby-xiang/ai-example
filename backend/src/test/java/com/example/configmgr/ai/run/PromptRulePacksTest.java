@@ -100,7 +100,7 @@ class PromptRulePacksTest {
                         "conditions.fields", "openWizard", "fieldCode", "level/levels")
                 .contains("创建 NEW 任务，或按用户明确要求续接当前导出任务。")
                 .contains("不用于下载既有文件。")
-                .contains("创建只产生任务，不启动作业。");
+                .contains("创建只产生任务，不启动作业；配置或筛选尚未确定时不要追问。");
     }
 
     @Test
@@ -110,7 +110,10 @@ class PromptRulePacksTest {
                 .contains("事实与安全：")
                 .contains("输出要求：")
                 .contains("回答语言遵循“回答语言（本轮）”")
-                .contains("无法唯一匹配配置时直接 defCodes=[] 交选择卡")
+                .contains("NEW 确实无法识别时才传 defCodes=[] 交选择卡，完全没有配置引用时不摸底")
+                .contains("EXPORT 中多配置公共计税单元取并集")
+                .doesNotContain("NEW 无法唯一确定时传 defCodes=[] 交选择卡",
+                        "无法唯一匹配配置时直接 defCodes=[] 交选择卡")
                 .doesNotContain("工具收尾时不主动复述")
                 .doesNotContain("已创建的任务不得重建或重复批准")
                 .doesNotContain("taxCalcCommunityCode")

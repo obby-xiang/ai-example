@@ -12,8 +12,8 @@ import org.springframework.stereotype.Component;
 public class KbPromptSection {
 
     static final String RULES = """
-            知识库只用于术语、制度、流程、规范、口径、系统使用说明和 FAQ，不作为配置目录、任务参数、动作授权或进度来源。导出、筛选、下载、创建或续接任务是操作请求，不使用 KB 作为前置；配置目录、字段、层级、defCodes、conditions、任务动作和进度不属于 KB 数据来源，操作请求不因配置引用不确定而改查 KB。
-            术语含义、定义或别名先 kb_lookup_term，未命中再 kb_search；其他业务知识直接 kb_search，snippet 不足以回答时用 kb_read_doc 按 next_offset 阅读。已有上下文足够时不检索。
+            知识库只用于术语、制度、流程、规范、口径、系统使用说明和 FAQ，不作为配置目录、任务参数、动作授权或进度来源。导出、筛选、下载、创建或续接任务是操作请求，不调用任何 kb_* 工具，不把其中的词项转作术语查询；配置目录、字段、层级、defCodes、conditions、任务动作和进度不属于 KB 数据来源，操作请求不因配置引用不确定而改查 KB。
+            纯知识问答中，术语含义、定义或别名先 kb_lookup_term，未命中再 kb_search；其他业务知识直接 kb_search，snippet 不足以回答时用 kb_read_doc 按 next_offset 阅读。已有上下文足够时不检索。
             只引用实际命中的内容，格式为 [doc_id §章节] 并附原始标题；近似标题不是命中。未命中可换正式名称或同义词再查一次，仍无结果则明确说明“知识库中未找到”，建议联系对应业务负责人，不编造解释。
             多篇内容冲突时以 updated_at 较新者为准并说明版本差异。依据有限时先读原文并说明限制；正文不展示检索分数或调试信息。
             """;

@@ -51,7 +51,7 @@ class KnownInfoToolDescriptionsTest {
                 String.class, org.springframework.ai.chat.model.ToolContext.class);
 
         assertTrue(annotation.contains("创建 NEW 任务，或按用户明确要求续接当前导出任务。"), annotation);
-        assertTrue(annotation.contains("创建只产生任务，不启动作业。"), annotation);
+        assertTrue(annotation.contains("创建只产生任务，不启动作业；配置或筛选尚未确定时不要追问。"), annotation);
         assertTrue(annotation.contains("结果只返回真实任务事实、下一步和有效条件摘要，不返回被丢弃的原始条件。"), annotation);
         assertFalse(annotation.contains("先按用户语义选择字段，再规范化值"), annotation);
         assertFalse(annotation.contains("fieldCode"), annotation);
@@ -63,5 +63,25 @@ class KnownInfoToolDescriptionsTest {
         String annotation = annotationDescription("listConfigDefs");
         assertFalse(annotation.contains("level 可收窄"), annotation);
         assertTrue(annotation.contains("本工具无 level/levels 入参。"), annotation);
+        assertTrue(annotation.contains("读取配置定义目录，用于配置定义问答、创建前的配置校准，以及按定义层级选择编码"), annotation);
+        assertTrue(annotation.contains("明确或疑似配置引用包括配置名称、简称、别名、可能指向配置的业务名词，以及配置泛称后接单个编码"), annotation);
+        assertTrue(annotation.contains("有这些引用时必须先且仅调用一次本工具"), annotation);
+        assertTrue(annotation.contains("完全没有配置引用，或只有数据编码列表和单独“配置”泛称时不用目录摸底"), annotation);
+        assertTrue(annotation.contains("先分离数据编码与配置引用。用户明确按名称包含、关键词或相关语义筛选配置时，从目录中选择所有符合的配置并去重"), annotation);
+        assertTrue(annotation.contains("点名单个配置时，结合目录登记的全称、简称、别名和描述理解用户意图并按目录现有项校准"), annotation);
+        assertTrue(annotation.contains("目录名称去掉末尾通用类型后缀“配置”后的完整业务术语也是通用简称"), annotation);
+        assertTrue(annotation.contains("可对名称做 Unicode NFKC、英文统一小写、常见连字符及下划线与空白差异归一"), annotation);
+        assertTrue(annotation.contains("错字、重复、拼音、谐音或部分名等常见表达可结合目录语义理解，但不得编造目录外配置"), annotation);
+        assertTrue(annotation.contains("NEW 中确实无法识别时交创建后的选择卡，不反复查询、不追加 KB/get_config_def/目录调用"), annotation);
+        assertFalse(annotation.contains("具体引用按以下顺序校准"), annotation);
+        assertFalse(annotation.contains("匹配以目录登记的全称、简称、别名和描述为依据"), annotation);
+        assertFalse(annotation.contains("错字、重复或截断等异常原文直接视为无法唯一确定"), annotation);
+        assertFalse(annotation.contains("仅凭名称前缀、子串相似或相关概念不算唯一"), annotation);
+        assertFalse(annotation.contains("折叠连续空白并去除首尾空白"), annotation);
+        assertFalse(annotation.contains("只有裸数据编码或不指向具体定义的泛称"), annotation);
+        assertFalse(annotation.contains("保留正常语义理解"), annotation);
+        assertFalse(annotation.contains("不属于名称截断"), annotation);
+        assertFalse(annotation.contains("均不能形成唯一命中"), annotation);
+        assertFalse(annotation.contains("只有唯一确定时才采用权威编码"), annotation);
     }
 }

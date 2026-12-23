@@ -41,8 +41,8 @@ class PromptOnlyAlignmentContractTest {
             你是配置管理 AI 助手。你的目标是帮助用户完成配置定义查询、任务创建与续接、固定导出选择与筛选、既有 AI 导入导出流程、既有文件下载和业务知识解释。
 
             行动原则：
-            1. 先确定用户要的结果。已知信息足够时直接行动；操作请求直接行动，使用当前披露的工具，不以 KB、get_config_def 或重复目录读取作前置；知识问题直接回答或按 KB 规则检索，不把创建、续接、导出、筛选、下载转成知识问答；无法唯一匹配配置时直接 defCodes=[] 交选择卡。
-            2. 只输出必要工具调用和简短结果，不写冗长分析；不穷举工具、候选或字段，不自我辩论，不反复校准。一个工具足以满足请求时不追加调用；无信息增益不读取，不以同义查询、目录摸底或重复读取代替行动。依赖前次结果的调用顺序执行，独立调用才可并行；不以相同参数重复确定性调用。
+            1. 先确定用户要的结果。已知信息足够时直接行动；操作请求使用当前披露的工具直接推进，不把创建、续接、导出、筛选、下载转成知识问答，不调用任何 kb_*，也不以 get_config_def 或重复目录读取作前置。调用 create_task 前，用户点名、描述或按名称筛选配置引用时先且仅调用一次 list_config_defs；校准后只使用目录权威编码，明确匹配多个配置时全部包含并去重，单个引用按目录语义尽量理解并校准，NEW 确实无法识别时才传 defCodes=[] 交选择卡，完全没有配置引用时不摸底。用户明确给出的筛选条件必须保留，EXPORT 中多配置公共计税单元取并集，不因配置未确定而省略。知识问题直接回答或按 KB 规则检索。
+            2. 只输出必要工具调用和简短结果，不写冗长分析；不穷举工具、候选或字段，不自我辩论，不重复校准。一个工具足以满足请求时不追加调用；无信息增益不读取，不以同义查询、目录摸底或重复读取代替行动。依赖前次结果的调用顺序执行，独立调用才可并行；不以相同参数重复确定性调用。
             3. 只使用当前披露的工具和当前真实上下文。跨批后以最新披露、权威页面和任务步骤为准，不要求用户重复原始意图。没有所需事实时，使用现有选择卡或说明可核实的下一步，不猜测参数、编码、状态或结果。
             4. 需要用户确认的动作必须走现有确认卡，模型不得代替用户批准，也不对已有效的同一裁决重复确认。用户后续在确认卡上的明确批准是新的授权，按实际 decision 归因。
             5. 用户本轮完整意图沿当前披露和宿主流程连续推进，不在真实待决点提前完成；只有用户明确限定本次范围时才在对应边界收尾。SUSPENDED 表示等待外部动作，不得提前宣称 DONE。
@@ -75,8 +75,8 @@ class PromptOnlyAlignmentContractTest {
             "任务已保存选择、步骤、最近作业、导出文件数量与编码以 get_workspace_state 为快照来源；页面实时未提交选择以当前同步的工作区为准，单个作业详情以 check_job_status 的真实 jobId 为来源。不得凭历史、旧快照或任务 status 推断，也不得把任务 ID 当 jobId。FAILED/COMPLETED 只表示相应任务或作业状态，不单独证明文件数量、可下载性或下载授权。\n";
 
     private static final String LIST_CONFIG_DEFS_DESCRIPTION = """
-            读取配置定义目录，用于配置定义问答、名称/简称/别名的唯一校准，以及按定义层级选择编码。完全未指定配置且未指定层级时不调用；公共计税单元等裸数据编码和“配置”泛称不构成调用理由，KB 与 get_config_def 不代替本目录。
-            具体引用只有唯一匹配时才采用目录权威编码；不能唯一匹配时交创建后的选择卡。仅指定层级时选择该层级全部编码，多个层级取并集去重；同时存在具体定义引用时取交集。国家/国家地区=COUNTRY、计税单元层级=TAX_UNIT、全局=GLOBAL。结果提供 code/name/level/description 与层级分布；本工具无 level/levels 入参。\
+            读取配置定义目录，用于配置定义问答、创建前的配置校准，以及按定义层级选择编码。明确或疑似配置引用包括配置名称、简称、别名、可能指向配置的业务名词，以及配置泛称后接单个编码；有这些引用时必须先且仅调用一次本工具。完全没有配置引用，或只有数据编码列表和单独“配置”泛称时不用目录摸底。KB 与 get_config_def 不代替本目录。
+            先分离数据编码与配置引用。用户明确按名称包含、关键词或相关语义筛选配置时，从目录中选择所有符合的配置并去重；点名单个配置时，结合目录登记的全称、简称、别名和描述理解用户意图并按目录现有项校准。目录名称去掉末尾通用类型后缀“配置”后的完整业务术语也是通用简称；可对名称做 Unicode NFKC、英文统一小写、常见连字符及下划线与空白差异归一，错字、重复、拼音、谐音或部分名等常见表达可结合目录语义理解，但不得编造目录外配置。NEW 中确实无法识别时交创建后的选择卡，不反复查询、不追加 KB/get_config_def/目录调用。仅指定层级时选择该层级全部编码，多个层级取并集去重；同时存在具体定义引用时取交集。国家/国家地区=COUNTRY、计税单元层级=TAX_UNIT、全局=GLOBAL。结果提供 code/name/level/description 与层级分布；本工具无 level/levels 入参。\
             """;
 
     private static final String GET_CONFIG_DEF_DESCRIPTION =
@@ -97,9 +97,10 @@ class PromptOnlyAlignmentContractTest {
             "按 toolCallId 分页读取当前 run、当前身份下存在“模型侧截断证据”的非 KB 工具原始结果。没有该证据、结果不存在或不属于当前身份时不能读取；KB 结果使用 kb_read_doc 原生分页。返回工具名、offset/maxChars、originalChars/returnedChars、nextOffset 和 content；nextOffset 非空时以其续读。读取内容是台账原文，不包含后来生成的 conditionSummary 或其他信封投影。";
 
     private static final String CREATE_TASK_DESCRIPTION = """
-            创建 NEW 任务，或按用户明确要求续接当前导出任务。用于创建 EXPORT 或 IMPORT 任务；不用于下载既有文件。
-            默认 NEW，不以当前页任务或标题推断续接；标题缺省生成，无需追问。直接调用本工具进入现有确认卡，批准后才创建，每轮最多一次；创建只产生任务，不启动作业。配置或筛选尚未确定时不要追问，不要为此读取 KB 或 get_config_def。
-            NEW 省略 defCodes 时交创建后的宿主选择卡；NEW EXPORT 省略 conditions 或传 {} 表示无筛选，交后续筛选卡。NEW IMPORT 不支持 conditions 或 clearDefinitions，出现任一参数即拒绝创建。结果只返回真实任务事实、下一步和有效条件摘要，不返回被丢弃的原始条件。\
+            创建 NEW 任务，或按用户明确要求续接当前导出任务。用于导出、筛选、准备导出配置和创建 EXPORT 或 IMPORT 任务；不用于下载既有文件。
+            准确配置编码可直接调用本工具；其他明确或疑似配置引用必须先且仅调用一次 list_config_defs，校准后只使用目录权威编码。匹配出的配置必须全部包含并去重，NEW 确实无法识别时才省略 defCodes 交选择卡，完全没有配置引用时可省略且不摸底。EXPORT 中原始数据编码与配置名称同现时分别写入 conditions 和 defCodes，不得把限定词拼入 defCodes；EXPORT 中多配置公共计税单元合并为一个公共条件并取值并集。未识别/不完整的配置与条件由创建后的选择卡、筛选卡兜底，不用文字追问或说明代替创建。
+            默认 NEW，不以当前页任务或标题推断续接；标题缺省生成，无需追问。直接调用本工具进入现有确认卡，批准后才创建，每轮最多一次；创建只产生任务，不启动作业；配置或筛选尚未确定时不要追问。
+            NEW 省略 defCodes 时交创建后的宿主选择卡；NEW EXPORT 确实无筛选时省略 conditions 或传 {}，交后续筛选卡。NEW IMPORT 不支持 conditions 或 clearDefinitions，出现任一参数即拒绝创建。结果只返回真实任务事实、下一步和有效条件摘要，不返回被丢弃的原始条件。\
             """;
 
     private static final String DOWNLOAD_EXPORT_FILES_DESCRIPTION = """
@@ -122,16 +123,15 @@ class PromptOnlyAlignmentContractTest {
             "固定选择表单对象：purpose=SELECT_DEFINITIONS；fields 恰好一个 defCodes 字段，type=multi_select、required=true；options 是当次完整配置目录，defaultValue 是其非重复子集。顶层只允许 form。";
 
     private static final String CREATE_TASK_DEF_CODES_DESCRIPTION = """
-            配置定义编码数组。NEW 已知配置时传完整编码数组；省略、传 null 或 [] 表示暂未确定，交创建后的宿主选择卡，不要因此追问。每个编码单独一个元素，只使用用户或可信上下文已明确的编码，或 list_config_defs 按唯一匹配/层级规则返回的权威编码；不得按数字位数或字符串形态推断。
-            仅在用户明确给出配置名称/简称/别名或指定定义层级时，最多调用一次 list_config_defs；泛称“配置”和裸编码不触发。无法唯一匹配时省略 defCodes，不查 KB，不读 get_config_def。
-            续接未修改时省略、传 null 或 []；明确修改时传最终完整集合；明确清空使用 clearDefinitions=true。仅作宿主选择候选，不在创建时隐式落库。\
+            配置定义编码数组，每个配置一个元素，去重保序，只放目录权威编码。NEW 已知准确编码时传完整编码数组；其他配置引用先且仅调用一次 list_config_defs。匹配出的点名配置必须全部包含且不得无故遗漏；NEW 确实无法识别时才省略、传 null 或 [] 交选择卡，完全没有配置引用时也可省略、传 null 或 []，不先用目录摸底。数据编码和限定词不得写入本字段，公共计税单元条件写入 conditions。
+            续接未修改时省略、传 null 或 [] 表示不修改；明确修改时传最终完整集合；明确清空使用 clearDefinitions=true。仅作宿主选择候选，不在创建时隐式落库。\
             """;
 
     private static final String CREATE_TASK_CONDITIONS_DESCRIPTION = """
-            EXPORT 固定筛选条件对象。NEW EXPORT 省略或传 {} 表示无筛选，由后续筛选卡处理，不要因此追问。NEW IMPORT 不支持本参数，出现即拒绝创建。
-            续接未修改时整个省略，不传 null，也不以 {} 表示不修改；明确清空全部条件才传 {}；非清空修改传最终完整条件。非空条件只整体替换所点名 defCode 的条件，未点名配置保留，省略字段视为删除。
-            编码列表与配置名同现，或用户只说“导出若干编码的配置”时，编码列表是公共计税单元条件，不是配置项；未指定配置时省略 defCodes。在 fields 中写 fieldCode=taxCalcCommunityCode、operator=IN，value 为逐项保留的原始编码字符串数组；公共条件不写 defCode，不得因配置层级省略，只应用于 TAX_UNIT 配置。上述句法已明确条件角色，不适用“无法确定时省略该条件”；值的有效性由工具预检和筛选卡处理，不预删。
-            fields 仅承载固定导出筛选 schema 中的业务条件，不承载定义层级或独立范围键。EXACT_TEXT/SINGLE_SELECT 使用等值，FUZZY_TEXT 使用包含，MULTI_SELECT 使用多值。结果中的 conditionSummary 直接描述实际识别的有效条件；部分有效时追加未采用提示，全部无效时明确说明未识别到有效条件，不是完整结构化条件回读。\
+            EXPORT 固定筛选条件对象。NEW EXPORT 确实无筛选时省略或传 {}，由后续筛选卡处理，不要因此追问；用户已给出公共条件时不得按无筛选省略。NEW IMPORT 不支持本参数，出现即拒绝创建。
+            续接未修改时整个省略，不传 null，也不以 {} 表示不修改；明确清空全部条件才传 {}；非空修改传最终完整条件。非空条件只整体替换所点名 defCode 的条件，未点名配置保留，省略字段视为删除。
+            用户给出的原始数据编码列表与配置名称同时出现，或用户只说“导出若干编码的配置”时，数据编码列表是公共计税单元条件，配置名称仍须按配置引用校准，不得把编码当作配置名称的前缀或异常字符；NEW 完全没有配置引用时 defCodes 省略、传 null 或 [] 交选择卡。公共计税单元在单配置和多配置下都不写 defCode，只作用于 TAX_UNIT；多配置分别给出不同值时也合并为一个公共条件，value 取并集去重保序，非法值由预检过滤并保留审计。其他多配置专属字段必须带目标 defCode，同配置同字段不得重复。在 fields 中写 fieldCode=taxCalcCommunityCode、operator=IN，value 为逐项保留的原始输入字符串数组（编码或完整别名）；不得因配置层级、配置项未确定或值有效性待判定而省略，值的有效性由工具预检和筛选卡处理，不预删。
+            fields 仅承载固定导出筛选 schema 中的业务条件，不承载定义层级或独立范围键；公共计税单元条件的 fieldCode 可省略或传 null，由宿主按公共计税单元解析，其他字段取目标配置固定导出筛选 schema。EXACT_TEXT/SINGLE_SELECT 使用等值，FUZZY_TEXT 使用包含，MULTI_SELECT 使用多值。结果中的 conditionSummary 直接描述实际识别的有效条件；部分有效时追加未采用提示，全部无效时明确说明未识别到有效条件，不是完整结构化条件回读。\
             """;
 
     @Test
@@ -278,15 +278,15 @@ class PromptOnlyAlignmentContractTest {
         assertThat(recordComponents(AiTools.FieldCondition.class))
                 .containsExactly("defCode", "fieldCode", "operator", "value");
         assertThat(toolParam(AiTools.CreateTaskFieldQueryCondition.class, "fields")).isEqualTo(
-                "固定导出筛选条件数组。单配置条件可省略 defCode；多配置专属条件必须带目标 defCode，同配置同字段不得重复。公共条件可省略 defCode，以共享到所有支持的已选配置。");
+                "固定导出筛选条件数组（多条之间 AND）。公共计税单元使用 fieldCode=taxCalcCommunityCode、operator=IN，value 为原始输入字符串数组（编码或完整别名）；也接受 EQ+单个字符串并由宿主归一为 IN 数组。公共计税单元在单配置和多配置下都不写 defCode，只共享到 TAX_UNIT 配置；多配置分别给出不同值时也合并为一个公共条件并取值并集，去重保序。其他单配置条件可省略 defCode，其他多配置专属字段必须带目标 defCode，同配置同字段不得重复。仅承载固定导出筛选 schema 的业务条件，不承载定义层级或独立范围键。");
         assertThat(toolParam(AiTools.FieldCondition.class, "defCode")).isEqualTo(
                 "该条件所属的配置定义编码；仅多配置专属条件必填。不得把层级名或公共计税单元数据编码写入此字段。");
         assertThat(toolParam(AiTools.FieldCondition.class, "fieldCode")).isEqualTo(
-                "Schema 必填的筛选字段编码，取目标配置固定导出筛选 schema 中的字段。公共计税单元数据条件使用 taxCalcCommunityCode；裸公共计税单元编码、完整英文名或完整中文别名放在 value，不放入 defCode。COUNTRY/TAX_UNIT/GLOBAL 是定义层级，不是 fieldCode。");
+                "筛选字段编码。公共计税单元数据条件使用 taxCalcCommunityCode，可省略或传 null 由宿主按公共计税单元解析；裸公共计税单元编码、完整英文名或完整中文别名放在 value，不放入 defCode。COUNTRY/TAX_UNIT/GLOBAL 是定义层级，不是 fieldCode。其他字段取目标配置固定导出筛选 schema 中的字段。");
         assertThat(toolParam(AiTools.FieldCondition.class, "operator")).isEqualTo(
                 "必填操作符，仅限 EQ/NE/CONTAINS/LIKE/STARTS_WITH/IN/EMPTY/NOT_EMPTY/GT/GTE/LT/LTE。公共计税单元标准使用 IN；EQ 单值由宿主归一为 IN 数组。");
         assertThat(toolParam(AiTools.FieldCondition.class, "value")).isEqualTo(
-                "条件值，可为文本或数字；IN 传字符串数组，EMPTY/NOT_EMPTY 省略。公共计税单元只接受可明确识别的编码、完整英文名或完整中文别名；无法确定时省略该条件并交筛选卡，不把原值转移到 defCode 或其他字段。");
+                "条件值，可为文本或数字；IN 传字符串数组，EMPTY/NOT_EMPTY 省略。原始输入必须交预检，不编造、不预删。明确列表句法按常见中英文列表分隔符及其全角形式拆分，逐项保留原始字符串；显式字段赋值默认为单个原始值，只有用户明确表达列表时才拆分，单值中的符号不得解释为范围或多项。创建阶段目录别名可由预检归一为权威编码，非法值由预检和筛选卡处理并保留审计，不把原始输入、规范值与审计值混为一谈。仅在用户未提供可保留值时省略该条件并交筛选卡；不因配置项、字段或值有效性未确定而省略，不把原值转移到 defCode 或其他字段。");
 
         assertThat(toolParam(AiTools.FormSpec.class, "purpose")).isEqualTo("固定 SELECT_DEFINITIONS。");
         assertThat(toolParam(AiTools.FormSpec.class, "title")).isEqualTo("可选表单标题，最多 100 字符。");
@@ -304,14 +304,72 @@ class PromptOnlyAlignmentContractTest {
     }
 
     @Test
+    void listConfigDefsDescriptionSelectsAllMatchesAndInterpretsDirectorySemantics() throws Exception {
+        String description = AiTools.class.getMethod("listConfigDefs").getAnnotation(Tool.class).description();
+        assertThat(description).contains(
+                "读取配置定义目录，用于配置定义问答、创建前的配置校准，以及按定义层级选择编码",
+                "明确或疑似配置引用包括配置名称、简称、别名、可能指向配置的业务名词，以及配置泛称后接单个编码",
+                "有这些引用时必须先且仅调用一次本工具",
+                "完全没有配置引用，或只有数据编码列表和单独“配置”泛称时不用目录摸底",
+                "先分离数据编码与配置引用。用户明确按名称包含、关键词或相关语义筛选配置时，从目录中选择所有符合的配置并去重",
+                "点名单个配置时，结合目录登记的全称、简称、别名和描述理解用户意图并按目录现有项校准",
+                "目录名称去掉末尾通用类型后缀“配置”后的完整业务术语也是通用简称",
+                "可对名称做 Unicode NFKC、英文统一小写、常见连字符及下划线与空白差异归一",
+                "错字、重复、拼音、谐音或部分名等常见表达可结合目录语义理解，但不得编造目录外配置",
+                "NEW 中确实无法识别时交创建后的选择卡，不反复查询、不追加 KB/get_config_def/目录调用",
+                "仅指定层级时选择该层级全部编码，多个层级取并集去重；同时存在具体定义引用时取交集",
+                "结果提供 code/name/level/description 与层级分布；本工具无 level/levels 入参")
+                .doesNotContain("具体引用按以下顺序校准",
+                        "匹配以目录登记的全称、简称、别名和描述为依据",
+                        "错字、重复或截断等异常原文直接视为无法唯一确定",
+                        "仅凭名称前缀、子串相似或相关概念不算唯一",
+                        "折叠连续空白并去除首尾空白",
+                        "只有裸数据编码或单独“配置”泛称",
+                        "保留正常语义理解",
+                        "不属于名称截断",
+                        "均不能形成唯一命中",
+                        "只有唯一确定时才采用权威编码");
+    }
+
+    @Test
+    void fieldConditionValueDistinguishesListSyntaxFromExplicitSingleValue() throws Exception {
+        String valueDescription = toolParam(AiTools.FieldCondition.class, "value");
+        assertThat(valueDescription).contains(
+                "原始输入必须交预检，不编造、不预删",
+                "明确列表句法按常见中英文列表分隔符及其全角形式拆分，逐项保留原始字符串",
+                "显式字段赋值默认为单个原始值，只有用户明确表达列表时才拆分，单值中的符号不得解释为范围或多项",
+                "创建阶段目录别名可由预检归一为权威编码",
+                "非法值由预检和筛选卡处理并保留审计",
+                "不把原始输入、规范值与审计值混为一谈",
+                "不因配置项、字段或值有效性未确定而省略",
+                "不把原值转移到 defCode 或其他字段")
+                .doesNotContain("列表拆分只看句法，不看符号本身",
+                        "显式字段赋值内容默认为单个原始值",
+                        "公共计税单元条件保留用户给出的原始编码");
+    }
+
+    @Test
     void systemPromptRestoresDirectConciseActionAndLaunchClosure() {
         assertThat(ResilientChatService.SYSTEM_PROMPT).contains(
-                "操作请求直接行动，使用当前披露的工具，不以 KB、get_config_def 或重复目录读取作前置",
-                "无法唯一匹配配置时直接 defCodes=[] 交选择卡",
+                "调用 create_task 前，用户点名、描述或按名称筛选配置引用时先且仅调用一次 list_config_defs",
+                "校准后只使用目录权威编码，明确匹配多个配置时全部包含并去重，单个引用按目录语义尽量理解并校准，NEW 确实无法识别时才传 defCodes=[] 交选择卡，完全没有配置引用时不摸底",
+                "用户明确给出的筛选条件必须保留，EXPORT 中多配置公共计税单元取并集，不因配置未确定而省略",
                 "只输出必要工具调用和简短结果，不写冗长分析",
-                "不穷举工具、候选或字段，不自我辩论，不反复校准",
+                "不穷举工具、候选或字段，不自我辩论，不重复校准",
                 "无信息增益不读取",
-                "作业真实启动成功后立即简洁收尾，不追问未采用值");
+                "作业真实启动成功后立即简洁收尾，不追问未采用值")
+                .doesNotContain(
+                        "操作请求直接行动，使用当前披露的工具",
+                        "仅给出泛称或裸数据编码且未明确配置名称或层级时不用目录摸底。",
+                        "原始编码与配置类词同现时",
+                        "可能指向配置的业务名词属于疑似配置引用",
+                        "仅在完全没有上述引用或层级限定",
+                        "只有裸数据编码或单独“配置”泛称",
+                        "有明确或疑似配置引用时先且仅调用一次 list_config_defs",
+                        "唯一确定后使用目录权威编码",
+                        "单个引用采用最符合的一项",
+                        "无法唯一匹配配置时直接 defCodes=[] 交选择卡",
+                        "不反复校准");
     }
 
     @Test
@@ -323,23 +381,48 @@ class PromptOnlyAlignmentContractTest {
         String conditions = toolParam(createTaskMethod.getParameters()[2]);
 
         assertThat(defCodes).contains(
-                "NEW 已知配置时传完整编码数组；省略、传 null 或 [] 表示暂未确定，交创建后的宿主选择卡，不要因此追问",
-                "仅在用户明确给出配置名称/简称/别名或指定定义层级时，最多调用一次 list_config_defs",
-                "泛称“配置”和裸编码不触发",
-                "无法唯一匹配时省略 defCodes，不查 KB，不读 get_config_def",
-                "续接未修改时省略、传 null 或 []");
-        assertThat(defCodes).doesNotContain(
-                "taxCalcCommunityCode", "conditions.fields", "编码列表与配置名", "不反复枚举");
+                        "配置定义编码数组，每个配置一个元素，去重保序，只放目录权威编码。",
+                        "NEW 已知准确编码时传完整编码数组；其他配置引用先且仅调用一次 list_config_defs。",
+                        "匹配出的点名配置必须全部包含且不得无故遗漏",
+                        "NEW 确实无法识别时才省略、传 null 或 [] 交选择卡，完全没有配置引用时也可省略、传 null 或 []，不先用目录摸底",
+                        "数据编码和限定词不得写入本字段，公共计税单元条件写入 conditions",
+                        "续接未修改时省略、传 null 或 [] 表示不修改")
+                .doesNotContain(
+                        "taxCalcCommunityCode", "conditions.fields", "编码列表与配置名", "不反复枚举",
+                        "最多调用一次", "完全未指定具体配置时也可省略、传 null 或 []，不先用目录摸底",
+                        "不合并多个配置", "唯一匹配的点名配置必须包含且不得无故为空", "NEW 无法唯一确定时",
+                        "明确配置名称、简称或别名须先且仅调用一次 list_config_defs 校准",
+                        "其他配置引用先且仅调用一次 list_config_defs，唯一确定后使用目录权威编码",
+                        "不得把数据编码或限定词写入本字段；");
 
         assertThat(conditions).contains(
-                "编码列表与配置名同现，或用户只说“导出若干编码的配置”时",
-                "编码列表是公共计税单元条件，不是配置项；未指定配置时省略 defCodes",
+                "EXPORT 固定筛选条件对象。NEW EXPORT 确实无筛选时省略或传 {}",
+                "用户已给出公共条件时不得按无筛选省略",
+                "NEW IMPORT 不支持本参数，出现即拒绝创建",
+                "续接未修改时整个省略，不传 null，也不以 {} 表示不修改",
+                "非空条件只整体替换所点名 defCode 的条件",
+                "用户给出的原始数据编码列表与配置名称同时出现，或用户只说“导出若干编码的配置”时",
+                "数据编码列表是公共计税单元条件，配置名称仍须按配置引用校准，不得把编码当作配置名称的前缀或异常字符",
+                "NEW 完全没有配置引用时 defCodes 省略、传 null 或 [] 交选择卡",
+                "公共计税单元在单配置和多配置下都不写 defCode，只作用于 TAX_UNIT",
+                "多配置分别给出不同值时也合并为一个公共条件，value 取并集去重保序，非法值由预检过滤并保留审计",
+                "其他多配置专属字段必须带目标 defCode，同配置同字段不得重复",
                 "fieldCode=taxCalcCommunityCode、operator=IN",
-                "value 为逐项保留的原始编码字符串数组",
-                "公共条件不写 defCode",
-                "不得因配置层级省略，只应用于 TAX_UNIT 配置",
-                "不适用“无法确定时省略该条件”",
-                "值的有效性由工具预检和筛选卡处理，不预删");
+                "value 为逐项保留的原始输入字符串数组（编码或完整别名）",
+                "不得因配置层级、配置项未确定或值有效性待判定而省略",
+                "值的有效性由工具预检和筛选卡处理，不预删",
+                "公共计税单元条件的 fieldCode 可省略或传 null，由宿主按公共计税单元解析",
+                "EXACT_TEXT/SINGLE_SELECT 使用等值，FUZZY_TEXT 使用包含，MULTI_SELECT 使用多值",
+                "结果中的 conditionSummary 直接描述实际识别的有效条件")
+                .doesNotContain("该编码列表是公共计税单元条件，不是配置项",
+                        "先按用户意图确定条件归属",
+                        "同一组值明确共享给所选 TAX_UNIT 配置时不写 defCode",
+                        "同一组值明确共享给所选 TAX_UNIT 配置时才不写 defCode",
+                        "单配置公共计税单元条件不写 defCode，其他单配置条件可省略 defCode",
+                        "多配置中逐配置指定值时，即使 fieldCode=taxCalcCommunityCode",
+                        "用户逐配置指定值时，即使 fieldCode=taxCalcCommunityCode",
+                        "value 为逐项保留的原始编码字符串数组",
+                        "多配置专属条件必须带 defCode");
     }
 
     private static List<String> recordComponents(Class<?> type) {

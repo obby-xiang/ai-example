@@ -56,8 +56,21 @@ class ToolSchemaRefIntegrityTest {
 
         assertThat(document.toString()).doesNotContain("scopeKeys");
         assertThat(document.at("/properties/conditions/properties/fields").isObject()).isTrue();
+        assertThat(document.toString())
+                .contains("原始输入必须交预检，不编造、不预删")
+                .contains("明确列表句法按常见中英文列表分隔符及其全角形式拆分")
+                .contains("创建阶段目录别名可由预检归一为权威编码");
         assertThat(document.at("/properties/conditions/description").asText())
-                .contains("taxCalcCommunityCode").contains("IN").contains("多配置专属条件必须带 defCode");
+                .contains("taxCalcCommunityCode").contains("IN")
+                .contains("公共计税单元在单配置和多配置下都不写 defCode，只作用于 TAX_UNIT")
+                .contains("多配置分别给出不同值时也合并为一个公共条件，value 取并集去重保序，非法值由预检过滤并保留审计")
+                .contains("其他多配置专属字段必须带目标 defCode")
+                .contains("用户已给出公共条件时不得按无筛选省略")
+                .contains("公共计税单元条件的 fieldCode 可省略或传 null，由宿主按公共计税单元解析")
+                .doesNotContain("先按用户意图确定条件归属",
+                        "同一组值明确共享给所选 TAX_UNIT 配置时不写 defCode",
+                        "单配置公共计税单元条件不写 defCode，其他单配置条件可省略 defCode",
+                        "多配置中逐配置指定值时，即使 fieldCode=taxCalcCommunityCode，也必须分别写对应 defCode");
     }
 
     @Test
