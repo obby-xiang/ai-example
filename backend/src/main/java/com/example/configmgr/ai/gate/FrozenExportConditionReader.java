@@ -16,8 +16,7 @@ import java.util.Set;
 
 /**
  * 严格读取冻结导出输入的 {@code conditions={fields:[...]}}；任何畸形都抛
- * {@link IllegalArgumentException}，由启动/最终事实调用链按边界失败关闭；最终统一
- * UNKNOWN 由 Task 2 finalFact 负责（当前超时精确对账路径直接转 UNKNOWN）。
+ * {@link IllegalArgumentException}，由启动/最终事实调用链按边界失败关闭并统一投影为 UNKNOWN。
  */
 public final class FrozenExportConditionReader {
 

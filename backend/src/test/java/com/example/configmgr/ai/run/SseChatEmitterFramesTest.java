@@ -232,7 +232,9 @@ class SseChatEmitterFramesTest {
         SseChatEmitter out = newEmitter(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER);
         FrameWire wire = FrameWire.attachTo(out);
 
-        out.toolResult(executed("call-x"), false, "查看中");
+        PendingToolCall generic = executed("call-x");
+        generic.setName("list_tasks");
+        out.toolResult(generic, false, "查看中");
 
         @SuppressWarnings("unchecked")
         Map<String, Object> payload = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readValue(wire.payloads().get(0), Map.class);
@@ -248,7 +250,9 @@ class SseChatEmitterFramesTest {
     void frontendToolResultCarriesSameOutcomeFieldsAsToolResult() {
         // I1：回灌帧与 tool_result 同契约 —— outcome 是唯一结局来源，帧面不再携带 ok 布尔。
         PendingToolCall ok = frontendResult("call-8");
+        ok.setName("generative_form");
         PendingToolCall cancelled = pending("call-9");
+        cancelled.setName("generative_form");
         cancelled.setStatus(PendingToolCall.FRONTEND_CANCELLED);
         cancelled.setOutcome("cancelled");
         cancelled.setCode("FRONTEND_CANCELLED");
@@ -411,6 +415,7 @@ class SseChatEmitterFramesTest {
     @Test
     void toolResultTargetCarriesPersistedJobIdWithoutReadingReceiptText() {
         PendingToolCall pending = executed("call-structured-job");
+        pending.setName("start_import");
         assertThat(PendingToolCall.class.getDeclaredFields())
                 .as("实时帧只能来自持久化 createdJobId")
                 .anyMatch(field -> "createdJobId".equals(field.getName()));
@@ -432,18 +437,44 @@ class SseChatEmitterFramesTest {
     }
 
     @Test
-    void startPrecheckToolResultTargetCarriesPendingAcceptanceSnapshot() {
+    void startPrecheckToolResultTargetCarriesPersistedFinalFactAndStatus() {
         PendingToolCall pending = executed("call-precheck-job");
         pending.setName(com.example.configmgr.ai.tool.AiToolNames.START_PRECHECK);
+        pending.setCreatedTaskId(7L);
         pending.setCreatedJobId(601L);
+        pending.setJobStatus("RUNNING");
+        String message = "经用户确认，预检作业已创建（作业 #601），启动返回时状态：RUNNING。";
+        pending.setResultText(message);
+        Map<String, Object> target = new java.util.LinkedHashMap<>();
+        target.put("taskId", "7");
+        target.put("jobId", "601");
+        target.put("mode", "EXCEL");
+        target.put("defCodes", List.of("COUNTRY"));
+        target.put("configSummary", "COUNTRY（配置甲）");
+        Map<String, Object> file = new java.util.LinkedHashMap<>();
+        file.put("uploadFileId", "upload-1");
+        file.put("fileName", "COUNTRY.xlsx");
+        file.put("size", 12);
+        file.put("type", "xlsx");
+        file.put("coveredDefCodes", List.of("COUNTRY"));
+        target.put("files", List.of(file));
+        target.put("serverFiles", List.of(Map.of("defCode", "COUNTRY", "fileName", "COUNTRY.xlsx",
+                "fileType", "UPLOAD")));
+        pending.setPreflight(Map.of("reportHash", "approved-hash",
+                "finalFact", Map.of("target", target, "message", message)));
 
-        this.emitter.toolResult(pending, false, "预检作业已启动（作业 #601）；创建受理快照 status=PENDING");
+        this.emitter.toolResult(pending, false, message);
 
         Map<String, Object> frame = archivedFrames().getFirst();
         assertThat(frame.get("target")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.MAP)
                 .containsEntry("taskId", "7")
                 .containsEntry("jobId", "601")
-                .containsEntry("status", "PENDING");
+                .containsEntry("mode", "EXCEL")
+                .containsEntry("defCodes", List.of("COUNTRY"))
+                .containsEntry("configSummary", "COUNTRY（配置甲）")
+                .containsEntry("status", "RUNNING");
+        assertThat(frame.get("outcome")).isEqualTo("ok");
+        assertThat(frame.get("result")).isEqualTo(message);
     }
 
     // ── 辅助 ────────────────────────────────────────────────────────────────
@@ -524,6 +555,7 @@ class SseChatEmitterFramesTest {
     @Test
     void frontendToolResultKeepsIdempotentSuccessAsSuccess() {
         PendingToolCall ok = frontendOutcome("call-ok", "UI_ALREADY_ON_PAGE", ToolOutcome.OK, "已打开任务 #7");
+        ok.setName("generative_form");
 
         this.emitter.frontendToolResult(ok, "已打开任务 #7");
 

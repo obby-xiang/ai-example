@@ -3,6 +3,7 @@ package com.example.configmgr.ai.gate;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.form.ImportPrepareForm;
+import com.example.configmgr.ai.form.ImportPrepareSubmission;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -124,25 +125,36 @@ class SpToolCallingManagerImportPrecheckTest {
     }
 
     @Test
-    void hostApprovedStartPrecheckCreatesJobAndRecordsCreatedJobId() throws Exception {
+    void hostApprovedStartPrecheckCreatesJobAndRecordsFinalFact() throws Exception {
         PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
 
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
-        assertThat(text).contains("预检作业已启动（作业 #" + JOB_ID + "）")
+        assertThat(text).contains("经用户确认，预检作业已创建（作业 #" + JOB_ID + "），启动返回时状态：RUNNING。")
                 .contains("本轮收尾，不查询或等待终态")
-                .contains("status=PENDING")
-                .doesNotContain("RUNNING");
+                .contains("COUNTRY（配置）")
+                .doesNotContain("对账时状态");
         verify(this.jobService, times(1)).createAndStartPrecheck(eq(TASK_ID), eq("h1"), any(LongConsumer.class));
         PendingToolCall settled = this.store.pending(RUN_ID, pending.getToolCallId());
         assertThat(settled.isExecuted()).isTrue();
         assertThat(settled.getCreatedJobId()).isEqualTo(JOB_ID);
+        assertThat(settled.getJobStatus()).isEqualTo("RUNNING");
         assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+        assertThat(settled.getResultText()).isEqualTo(text);
+        HostLaunchFinalFact fact = HostLaunchFinalFact.fromMap(settled.getPreflight().get("finalFact"));
+        assertThat(fact.message()).isEqualTo(text);
+        assertThat(fact.target()).containsEntry("mode", "EXCEL")
+                .containsEntry("configSummary", "COUNTRY（配置）")
+                .containsEntry("defCodes", List.of("COUNTRY"))
+                .containsOnlyKeys("taskId", "jobId", "mode", "defCodes", "configSummary", "files",
+                        "serverFiles");
         assertThat(this.store.idemFor(RUN_ID, pending.getToolCallId())).isNotNull();
         JsonNode envelope = modelEnvelope(settled, text);
         assertThat(envelope.path("target").path("taskId").asText()).isEqualTo(String.valueOf(TASK_ID));
         assertThat(envelope.path("target").path("jobId").asText()).isEqualTo(String.valueOf(JOB_ID));
-        assertThat(envelope.path("target").path("status").asText()).isEqualTo("PENDING");
+        assertThat(envelope.path("target").path("status").asText()).isEqualTo("RUNNING");
+        assertThat(envelope.path("target").path("mode").asText()).isEqualTo("EXCEL");
+        assertThat(envelope.path("target").path("serverFiles").get(0).has("storageKey")).isFalse();
     }
 
     @Test
@@ -185,19 +197,63 @@ class SpToolCallingManagerImportPrecheckTest {
     }
 
     @Test
-    void ledgerHitDoesNotCreateAgain() {
+    void ledgerHitDoesNotCreateAgainAndPreservesFinalFact() {
         PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
         PendingToolCall recorded = hostPending(PendingToolCall.APPROVED);
+        String message = "经用户确认，预检作业已创建（作业 #900），启动返回时状态：RUNNING。";
+        Map<String, Object> target = new LinkedHashMap<>();
+        target.put("taskId", String.valueOf(TASK_ID));
+        target.put("jobId", "900");
+        target.put("mode", "EXCEL");
+        target.put("defCodes", List.of("COUNTRY"));
+        target.put("configSummary", "COUNTRY（配置）");
+        Map<String, Object> file = new LinkedHashMap<>();
+        file.put("uploadFileId", "upload-1");
+        file.put("fileName", "COUNTRY.xlsx");
+        file.put("size", 12);
+        file.put("type", "xlsx");
+        file.put("coveredDefCodes", List.of("COUNTRY"));
+        target.put("files", List.of(file));
+        target.put("serverFiles", List.of(Map.of("defCode", "COUNTRY", "fileName", "COUNTRY.xlsx",
+                "fileType", "UPLOAD")));
+        Map<String, Object> finalFact = Map.of("target", target, "message", message);
         recorded.setOutcome(ToolOutcome.OK.wire());
         recorded.setCreatedJobId(900L);
+        recorded.setJobStatus("RUNNING");
         recorded.setExecutedBy("instance-a");
-        this.store.appendLedger(RUN_ID, recorded, "预检作业已启动（作业 #900）");
+        Map<String, Object> preflight = new LinkedHashMap<>(recorded.getPreflight());
+        preflight.put("finalFact", finalFact);
+        recorded.setPreflight(preflight);
+        this.store.appendLedger(RUN_ID, recorded, message);
 
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
-        assertThat(text).contains("#900");
+        assertThat(text).isEqualTo(message);
         verify(this.jobService, never()).createAndStartPrecheck(any(Long.class), anyString(), any(LongConsumer.class));
         assertThat(this.store.pending(RUN_ID, pending.getToolCallId()).getCreatedJobId()).isEqualTo(900L);
+        assertThat(this.store.pending(RUN_ID, pending.getToolCallId()).getPreflight())
+                .containsEntry("finalFact", finalFact);
+    }
+
+    @Test
+    void hostApprovedStartPrecheckMapsFailedJobWithoutFinalFact() {
+        when(this.jobService.createAndStartPrecheck(eq(TASK_ID), anyString(), any(LongConsumer.class)))
+                .thenAnswer(invocation -> {
+                    Job job = job(JOB_ID, TASK_ID, Job.JobType.PRECHECK);
+                    job.setStatus(Job.JobStatus.FAILED);
+                    invocation.getArgument(2, LongConsumer.class).accept(job.getId());
+                    return job;
+                });
+        PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+        String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
+
+        PendingToolCall settled = this.store.pending(RUN_ID, pending.getToolCallId());
+        assertThat(text).contains("预检作业启动失败（作业 #" + JOB_ID + "），状态：FAILED。");
+        assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.FAILED);
+        assertThat(settled.effectiveCode()).isEqualTo(ToolOutcome.CODE_TOOL_EXECUTION_FAILED);
+        assertThat(settled.getJobStatus()).isEqualTo("FAILED");
+        assertThat(settled.getPreflight()).doesNotContainKey("finalFact");
     }
 
     @Test
@@ -215,7 +271,7 @@ class SpToolCallingManagerImportPrecheckTest {
 
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
-        assertThat(text).contains("预检作业已启动（作业 #" + JOB_ID + "）");
+        assertThat(text).contains("经用户确认，预检作业已创建（作业 #" + JOB_ID + "），启动返回时状态：RUNNING。");
         PendingToolCall settled = this.store.pending(RUN_ID, pending.getToolCallId());
         assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
         assertThat(settled.getCreatedJobId()).isEqualTo(JOB_ID);
@@ -234,17 +290,22 @@ class SpToolCallingManagerImportPrecheckTest {
 
         String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
 
-        assertThat(text).contains("预检作业已启动（作业 #" + JOB_ID + "）")
-                .contains("status=PENDING")
-                .doesNotContain("RUNNING");
+        assertThat(text).contains("经用户确认，预检作业已创建（作业 #" + JOB_ID + "），对账时状态：RUNNING。")
+                .doesNotContain("启动返回时状态");
         PendingToolCall settled = this.store.pending(RUN_ID, pending.getToolCallId());
         assertThat(settled.getCreatedJobId()).isEqualTo(JOB_ID);
+        assertThat(settled.getJobStatus()).isEqualTo("RUNNING");
         assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+        assertThat(settled.getResultText()).isEqualTo(text);
         assertThat(observed.get()).isNull();
+        HostLaunchFinalFact fact = HostLaunchFinalFact.fromMap(settled.getPreflight().get("finalFact"));
+        assertThat(fact.message()).isEqualTo(text);
+        assertThat(fact.target()).containsEntry("mode", "EXCEL")
+                .containsEntry("configSummary", "COUNTRY（配置）");
         JsonNode envelope = modelEnvelope(settled, text);
         assertThat(envelope.path("target").path("taskId").asText()).isEqualTo(String.valueOf(TASK_ID));
         assertThat(envelope.path("target").path("jobId").asText()).isEqualTo(String.valueOf(JOB_ID));
-        assertThat(envelope.path("target").path("status").asText()).isEqualTo("PENDING");
+        assertThat(envelope.path("target").path("status").asText()).isEqualTo("RUNNING");
     }
 
     @Test
@@ -296,7 +357,7 @@ class SpToolCallingManagerImportPrecheckTest {
         PendingToolCall pending = pending(ImportPrepareForm.toolCallId(RUN_ID, TASK_ID),
                 PendingToolCall.KIND_CONFIRM, status);
         pending.setHostIssued(true);
-        pending.setPreflight(report("h1").asMap());
+        pending.setPreflight(launchPreflight());
         this.store.putPending(RUN_ID, pending);
         return pending;
     }
@@ -309,13 +370,25 @@ class SpToolCallingManagerImportPrecheckTest {
         pending.setArguments(ARGS);
         pending.setKind(kind);
         pending.setStatus(status);
-        pending.setPreflight(report("h1").asMap());
+        pending.setPreflight(launchPreflight());
         return pending;
+    }
+
+    private static Map<String, Object> launchPreflight() {
+        ImportPrepareSubmission submission = new ImportPrepareSubmission("EXCEL", List.of("COUNTRY"),
+                List.of(new ImportPrepareSubmission.File("upload-1", "COUNTRY.xlsx", 12345L, "xlsx",
+                        List.of("COUNTRY"))),
+                List.of(new ImportPrepareSubmission.ServerFile("COUNTRY", "COUNTRY.xlsx", "UPLOAD",
+                        "secret/storage")));
+        Map<String, Object> preflight = new LinkedHashMap<>(report("h1").asMap());
+        preflight.put("configSummary", "COUNTRY（配置）");
+        preflight.put("submission", submission.toWhitelistMap());
+        return preflight;
     }
 
     private static ToolPreflightService.PreflightReport report(String hash) {
         return new ToolPreflightService.PreflightReport(true, Map.of("taskId", String.valueOf(TASK_ID)),
-                List.of(), "将启动预检", "A", null, null, hash);
+                List.of(), "将启动预检", "COUNTRY（配置）", null, null, hash);
     }
 
     private static Job job(long id, long taskId, Job.JobType type) {

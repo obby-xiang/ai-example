@@ -538,6 +538,7 @@ class TranscriptEntriesTest {
 		pending.setStatus(PendingToolCall.APPROVED);
 		pending.setExecuted(true);
 		pending.setOutcome(ToolOutcome.OK.wire());
+		attachLaunchFinalFact(pending, "610", "经用户确认，导出作业已创建（作业 #501），启动返回时状态：RUNNING。");
 
 		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.EXECUTED);
 
@@ -648,6 +649,7 @@ class TranscriptEntriesTest {
 		pending.setStatus(PendingToolCall.APPROVED);
 		pending.setExecuted(true);
 		pending.setOutcome(ToolOutcome.OK.wire());
+		attachLaunchFinalFact(pending, "7", "经用户确认，预检作业已创建（作业 #601），启动返回时状态：RUNNING。");
 
 		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.EXECUTED);
 
@@ -728,6 +730,70 @@ class TranscriptEntriesTest {
 	}
 
 	@Test
+	void startLaunchHistoryReadsPersistedFinalFactTargetAndStatus() {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("host-start-export-run-7-7");
+		pending.setName(AiToolNames.START_EXPORT);
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setArguments("{\"taskId\":\"7\"}");
+		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setOutcome(ToolOutcome.OK.wire());
+		pending.setCreatedTaskId(7L);
+		pending.setCreatedJobId(501L);
+		pending.setJobStatus("RUNNING");
+		String message = "经用户确认，导出作业已创建（作业 #501），启动返回时状态：RUNNING。";
+		pending.setResultText(message);
+		Map<String, Object> target = new java.util.LinkedHashMap<>();
+		target.put("taskId", "7");
+		target.put("jobId", "501");
+		target.put("defCodes", List.of("MERP_HTAX_SS_140"));
+		target.put("configSummary", "MERP_HTAX_SS_140（配置甲）");
+		target.put("conditions", Map.of("fields", List.of(Map.of("fieldCode", "taxCalcCommunityCode",
+				"operator", "IN", "value", List.of("0031")))));
+		target.put("conditionSummary", "计税单元：0031");
+		pending.setPreflight(Map.of("reportHash", "approved-hash",
+				"finalFact", Map.of("target", target, "message", message)));
+
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.EXECUTED);
+
+		assertThat(state).containsEntry("outcome", ToolOutcome.OK.wire());
+		Map<String, Object> projectedTarget = castMap(state.get("target"));
+		assertThat(projectedTarget)
+				.containsEntry("taskId", "7")
+				.containsEntry("jobId", "501")
+				.containsEntry("conditionSummary", "计税单元：0031")
+				.containsEntry("status", "RUNNING");
+		assertThat(state).doesNotContainKey("submission");
+	}
+
+	@Test
+	void startLaunchHistoryMarksOkWithoutFinalFactAsUnknown() {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("host-start-export-run-7-7");
+		pending.setName(AiToolNames.START_EXPORT);
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setArguments("{\"taskId\":\"7\"}");
+		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setOutcome(ToolOutcome.OK.wire());
+		pending.setCreatedTaskId(7L);
+		pending.setCreatedJobId(501L);
+		pending.setJobStatus("RUNNING");
+		pending.setResultText("看似成功但缺少最终事实");
+
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.EXECUTED);
+
+		assertThat(state).containsEntry("outcome", ToolOutcome.UNKNOWN.wire());
+		Map<String, Object> projectedTarget = castMap(state.get("target"));
+		assertThat(projectedTarget).containsEntry("jobId", "501").containsEntry("status", "RUNNING")
+				.doesNotContainKey("conditionSummary");
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> castMap(Object value) {
+		return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+	}
+
+	@Test
 	void startPrecheckProjectsSubmissionFileWithoutSizeField() throws Exception {
 		Map<String, Object> submission = importSubmission();
 		@SuppressWarnings("unchecked")
@@ -742,6 +808,37 @@ class TranscriptEntriesTest {
 
 		assertThat(projected.get("files").get(0).has("size")).as("size 缺省允许（不补 0）").isFalse();
 		assertThat(projected.get("files").get(0).get("uploadFileId").asText()).isEqualTo("upload-1");
+	}
+
+	private static void attachLaunchFinalFact(PendingToolCall pending, String taskId, String message) {
+		Map<String, Object> preflight = new java.util.LinkedHashMap<>(pending.getPreflight());
+		Map<String, Object> target = new java.util.LinkedHashMap<>();
+		target.put("taskId", taskId);
+		target.put("jobId", "501");
+		if (AiToolNames.START_PRECHECK.equals(pending.getName())) {
+			target.put("mode", "EXCEL");
+			target.put("defCodes", List.of("COUNTRY"));
+			target.put("configSummary", "COUNTRY（配置）");
+			Map<String, Object> file = new java.util.LinkedHashMap<>();
+			file.put("uploadFileId", "upload-1");
+			file.put("fileName", "COUNTRY.xlsx");
+			file.put("size", 12);
+			file.put("type", "xlsx");
+			file.put("coveredDefCodes", List.of("COUNTRY"));
+			target.put("files", List.of(file));
+			target.put("serverFiles", List.of(Map.of("defCode", "COUNTRY", "fileName", "COUNTRY.xlsx",
+					"fileType", "UPLOAD")));
+		} else {
+			target.put("defCodes", List.of("MERP_HTAX_SS_140"));
+			target.put("configSummary", "MERP_HTAX_SS_140（配置甲）");
+			target.put("conditions", Map.of("fields", List.of()));
+			target.put("conditionSummary", "不筛选（全部数据）");
+		}
+		preflight.put("finalFact", Map.of("target", target, "message", message));
+		pending.setPreflight(preflight);
+		pending.setCreatedJobId(501L);
+		pending.setJobStatus("RUNNING");
+		pending.setResultText(message);
 	}
 
 	private static PendingToolCall importConfirmation(Map<String, Object> submission) {

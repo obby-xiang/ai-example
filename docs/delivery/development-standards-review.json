@@ -1269,6 +1269,106 @@
           "reason": "暂存区 24 文件逐文件逐 hunk 审查，17 个纳管非测试文件进入 v4 指纹、7 个测试文件按规则排除；IDEA Reformat 5 个生产 Java 返回 ok 且无格式化差异；Round2 日志 excel-state 16/16、相关 7 文件 60/60、vue-tsc/build rc=0、后端定向 15/15 BUILD SUCCESS、git diff --check rc=0；独立 DeepSeek 与 K3 终审 APPROVED；真实 SpreadJS/浏览器/全量测试 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:4a4ebcf5f87aa0c4050c1b6c0309a401613f42794a555f3bdf4040ef3cc9664d",
+      "status": "reviewed",
+      "reason": "Task 2 最终事实、状态、原子持久化与 replay 投影提交：暂存 28 个 Task2 后端文件（12 个纳管生产 Java 进入 v4 指纹、16 个测试文件按规则排除），逐文件逐 hunk 核对 HostLaunchFinalFact/Factory 精确 schema、SpToolCallingManager 正常与超时结算、PendingToolCall/fresh/ledger 原子写、ToolUnknownReconciler/ToolResultEnvelope/Resume/Transcript/SSE/Resilient 终态配对只读投影及 K3 要求的 CollectionUtils/MapUtils/ListUtils/is* 前缀整改；Task3 提示词 hunk 与 Task4 前端文件均未进入暂存。",
+      "reviewedAt": "2026-12-23T17:56:00Z",
+      "reviewer": "agent-301 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek agent-293 与 K3.1 Pro agent-2088 均 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/FrozenExportConditionReader.java",
+          "status": "checked",
+          "reason": "仅同步 Javadoc：Task 2 已承接 finalFact 统一 UNKNOWN 映射；读取与异常语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/HostLaunchFinalFact.java",
+          "status": "checked",
+          "reason": "新增严格最终事实 record：根字段、EXPORT/IMPORT 业务键与嵌套 conditions/files/serverFiles 白名单、敏感键拒绝、深层不可变与完整身份校验；布尔方法使用 isIdentityMatched/isTargetIdMatched，集合调用改用 CollectionUtils。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/HostLaunchFinalFactFactory.java",
+          "status": "checked",
+          "reason": "新增唯一构造入口，仅在正常返回与超时精确对账调用；生成 EXPORT/IMPORT 安全 target 与时间语义消息，mode 统一 trim、coveredDefCodes 重复拒绝，集合/Map/空 List 使用 CollectionUtils/MapUtils/ListUtils。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "正常/超时路径接入 factory；FAILED/CANCELLED 不构造成功 DTO，不匹配清候选 id，精确匹配状态不可读保留真实 jobId 并以非超时 UNKNOWN 原子写 ledger；fresh 保留批准 preflight 仅附加 finalFact，replay/modelData 汇入 fromPending。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolUnknownReconciler.java",
+          "status": "checked",
+          "reason": "UNKNOWN 台账命中时校验并恢复 finalFact、真实 taskId/jobId、jobStatus 与文案；身份缺失或畸形保持 UNKNOWN，采用后写回 finalFact 且保留批准 preflight。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "toolCallState 统一通过 ToolResultEnvelope.fromPending 读取持久化 target/outcome/code，host launch 只读 finalFact 与 jobStatus 投影；submittedValues 与 preflight 展示白名单逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "jobStatus 作为唯一作业状态存储，新增启动状态读取与 finalFact 合并/移除方法；attach/remove 只改 finalFact 键并保留批准 preflight 其他字段。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "仅暂存终态配对 hunk：hasSettledLaunchOutcome 识别已结算 UNKNOWN（含无 jobId），terminalToolResponse 使用 fromPending 保留真实结局；Task3 SYSTEM_PROMPT hunk 未进入暂存，其他续跑/空回复/用量逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "resumeToolResponse 与 providerGoneFailureHistory 改用 ToolResultEnvelope.fromPending 只读持久化 finalFact/jobStatus/target；续跑准入、provider、压缩、empty-reply 与 DONE 语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "ledgerWrite 仅在既有记录内保存 pending.preflight.finalFact 与 effectiveStructuredJobStatus，不新增 key/TTL/脚本；既有 isExecutionCompletedWithLedger 原子写 pending+ledger 语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "tool_result/frontend_tool_result 改用 fromPending 只读 finalFact/target/status/code/outcome；同步 Javadoc 说明 host launch target.status 与 check_job_status target.jobStatus 分工，帧类型与预检展示口径未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "新增 fromPending 统一出口与完整身份校验，使用 ObjectUtils.notEqual/Objects.equals/isBaseIdentityMatched/isKeyMatched；删除旧 acceptedJobStatus 固定合成投影，保留 check_job_status 的 target.jobStatus 与其他工具条件摘要。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；生产使用既有 AiJsonUtils.OBJECT_MAPPER、ObjectUtils.notEqual、Objects.equals 与 Commons CollectionUtils/MapUtils/ListUtils；未新增 mapper、工具类或第二套库，未修改 AiJsonUtils/ObjectMapperCustomizers。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "HostLaunchFinalFact 使用 record 与不可变 Map/List，布尔方法统一 is* 前缀；集合/Map 判空与大小统一 CollectionUtils/MapUtils，空 List 使用 ListUtils.emptyIfNull；方法拆分满足规模限制，Checkstyle 0 与 PMD 7.29.0 通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "factory/账本/超时对账与 schema 校验的 catch 保留 WARN+ 与 Throwable；畸形/不匹配/状态不可读统一 UNKNOWN 且不包装成功，异常路径不打印敏感 storageKey 或完整 Prompt。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批无前端改动；finalFact.message 与启动返回时/对账时状态文案、SSE/Transcript 字段保持既有中文交互语义；真实浏览器、复制与流式显示 Task4/5 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "pending+ledger 继续经既有 COMPLETE_EXECUTION_WITH_LEDGER Lua 原子写，未新增 Redis key/TTL/脚本；正常不匹配、状态不可读与超时精确对账状态语义区分；真实 Redis Cluster/多实例/滚动 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未新增或修改 Unicode 截断、代理对、字素簇或 SSE 流式解析路径；条件、defCodes 与消息文本沿用既有字符串处理，无二次转码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "暂存 28 文件逐文件逐 hunk 核对：12 个生产 Java 纳入指纹、16 个测试文件排除；ff-only 合入 origin/main 后 Task2 scoped diff 与已批准 Round3 逐字一致；IDEA Reformat 12 个生产 Java 返回 ok 且 diff 未变；brief 167/167、周边 61/61、compile/Checkstyle/PMD 与 git diff --check 日志通过；真实模型/浏览器/Cluster 与提交后归档回归待后续执行。"
+        }
+      }
     }
   ]
 }

@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.gate.HostLaunchFinalFact;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.job.entity.Job;
@@ -242,7 +243,8 @@ public class PendingToolCall {
     private Long createdJobId;
 
     /**
-     * check_job_status 成功执行时读取到的真实作业状态（结构化执行事实；不从 resultText 反解）。
+     * 唯一结构化作业状态存储：check_job_status 成功执行时的真实状态，以及宿主启动工具已确认的
+     * 作业状态（不从 resultText 反解）。
      */
     @JsonProperty("jobStatus")
     private String jobStatus;
@@ -411,6 +413,51 @@ public class PendingToolCall {
     }
 
     /**
+     * 启动工具的结构化作业状态：允许成功与非成功结局读取已确认状态，但值必须属于真实枚举；不猜。
+     */
+    @JsonIgnore
+    public String effectiveLaunchJobStatus() {
+        if (!HostLaunchFinalFact.isHostLaunchTool(this.name) || StringUtils.isBlank(this.jobStatus)) {
+            return null;
+        }
+        Job.JobStatus status = EnumUtils.getEnum(Job.JobStatus.class, this.jobStatus);
+        return status == null ? null : status.name();
+    }
+
+    /**
+     * 启动工具投影 {@code target.status}，check_job_status 继续投影 {@code target.jobStatus}。
+     */
+    @JsonIgnore
+    public String effectiveStructuredJobStatus() {
+        return HostLaunchFinalFact.isHostLaunchTool(this.name)
+                ? effectiveLaunchJobStatus() : effectiveJobStatus();
+    }
+
+    /**
+     * 仅把最终事实附加到已有 preflight，保留批准时的 reportHash/checks/target/submission 等字段。
+     */
+    public void attachFinalFact(HostLaunchFinalFact fact) {
+        if (fact == null) {
+            throw new IllegalArgumentException("Host launch final fact is required");
+        }
+        Map<String, Object> merged = new LinkedHashMap<>(getPreflight());
+        merged.put(HostLaunchFinalFact.PREFLIGHT_KEY, fact.toMap());
+        setPreflight(merged);
+    }
+
+    /**
+     * 移除旧 finalFact，保留批准 preflight 其他字段。
+     */
+    public void removeFinalFact() {
+        if (!getPreflight().containsKey(HostLaunchFinalFact.PREFLIGHT_KEY)) {
+            return;
+        }
+        Map<String, Object> merged = new LinkedHashMap<>(getPreflight());
+        merged.remove(HostLaunchFinalFact.PREFLIGHT_KEY);
+        setPreflight(merged);
+    }
+
+    /**
      * 该条目是否带挂起种类。
      *
      * <p>{@code kind} 是服务端写入的通道事实：缺失时无法证明该走确认门还是前端回灌 ⇒
@@ -445,7 +492,7 @@ public class PendingToolCall {
         out.put("resultText", this.resultText);
         out.put(CREATED_TASK_ID, this.createdTaskId == null ? null : String.valueOf(this.createdTaskId));
         out.put(CREATED_JOB_ID, this.createdJobId == null ? null : String.valueOf(this.createdJobId));
-        out.put(JOB_STATUS, effectiveJobStatus());
+        out.put(JOB_STATUS, effectiveStructuredJobStatus());
         out.put("executed", this.executed);
         out.put("executedBy", this.executedBy);
         out.put("claimedAtMs", Long.toString(this.claimedAtMs));

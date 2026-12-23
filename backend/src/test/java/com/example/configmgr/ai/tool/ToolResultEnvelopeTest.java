@@ -1,10 +1,12 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.run.PendingToolCall;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -88,19 +90,165 @@ class ToolResultEnvelopeTest {
 	}
 
 	@Test
-	void acceptedJobStatusTargetCarriesPendingOnlyForStartPrecheckOk() {
-		String pendingStatus = ToolResultEnvelope.acceptedJobStatus("start_precheck", ToolOutcome.OK, 601L);
-		ToolResultEnvelope precheck = ToolResultEnvelope.of(ToolOutcome.OK, null, "预检作业已启动",
-				"{\"taskId\":7}", null, 601L, pendingStatus);
+	void startLaunchEnvelopeProjectsFinalFactTargetAndPendingJobStatus() {
+		PendingToolCall pending = launchPending(PendingToolCall.EXECUTED, ToolOutcome.OK, "RUNNING");
+		String message = "经用户确认，导出作业已创建（作业 #601），启动返回时状态：RUNNING。";
+		attachFinalFact(pending, exportTarget("7", "601"), message);
+		pending.setResultText(message);
 
-		assertThat(pendingStatus).isEqualTo("PENDING");
-		assertThat(precheck.target()).containsEntry("taskId", "7")
+		ToolResultEnvelope envelope = ToolResultEnvelope.fromPending(pending, pending.getArguments(), message);
+
+		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
+		assertThat(envelope.message()).isEqualTo(message);
+		assertThat(envelope.target()).containsEntry("taskId", "7")
 				.containsEntry("jobId", "601")
-				.containsEntry("status", "PENDING");
-		assertThat(ToolResultEnvelope.acceptedJobStatus("start_export", ToolOutcome.OK, 601L)).isNull();
-		assertThat(ToolResultEnvelope.acceptedJobStatus("start_precheck", ToolOutcome.FAILED, 601L)).isNull();
-		assertThat(ToolResultEnvelope.targetOf("{\"taskId\":7}", null, 601L, pendingStatus))
-				.containsEntry("status", "PENDING");
+				.containsEntry("defCodes", List.of("MERP_HTAX_SS_140"))
+				.containsEntry("configSummary", "MERP_HTAX_SS_140（配置甲）")
+				.containsEntry("conditionSummary", "不筛选（全部数据）")
+				.containsEntry("status", "RUNNING");
+	}
+
+	@Test
+	void okStartLaunchWithoutValidFinalFactBecomesUnknown() throws Exception {
+		PendingToolCall missing = launchPending(PendingToolCall.EXECUTED, ToolOutcome.OK, "RUNNING");
+		missing.setResultText("启动成功");
+
+		ToolResultEnvelope missingEnvelope = ToolResultEnvelope.fromPending(missing, missing.getArguments(),
+				"启动成功");
+		assertThat(missingEnvelope.outcome()).isEqualTo(ToolOutcome.UNKNOWN.wire());
+		assertThat(missingEnvelope.message()).isEqualTo(
+				com.example.configmgr.ai.gate.HostLaunchFinalFact.HOST_FINAL_FACT_INVALID_TEXT);
+
+		PendingToolCall mismatched = launchPending(PendingToolCall.EXECUTED, ToolOutcome.OK, "RUNNING");
+		attachFinalFact(mismatched, exportTarget("7", "601"),
+				"经用户确认，启动返回时状态：RUNNING。");
+		mismatched.setResultText("不同的结果文本");
+		assertThat(ToolResultEnvelope.fromPending(mismatched, mismatched.getArguments(),
+				mismatched.getResultText()).outcome()).isEqualTo(ToolOutcome.UNKNOWN.wire());
+
+		PendingToolCall unreadableStatus = launchPending(PendingToolCall.EXECUTED, ToolOutcome.OK, "NOT_A_STATUS");
+		String message = "经用户确认，启动返回时状态：RUNNING。";
+		attachFinalFact(unreadableStatus, exportTarget("7", "601"), message);
+		unreadableStatus.setResultText(message);
+		assertThat(ToolResultEnvelope.fromPending(unreadableStatus, unreadableStatus.getArguments(), message).outcome())
+				.isEqualTo(ToolOutcome.UNKNOWN.wire());
+
+		PendingToolCall failedStatusWithOkOutcome = launchPending(PendingToolCall.EXECUTED, ToolOutcome.OK,
+				"FAILED");
+		attachFinalFact(failedStatusWithOkOutcome, exportTarget("7", "601"), message);
+		failedStatusWithOkOutcome.setResultText(message);
+		assertThat(ToolResultEnvelope.fromPending(failedStatusWithOkOutcome,
+				failedStatusWithOkOutcome.getArguments(), message).outcome()).isEqualTo(ToolOutcome.UNKNOWN.wire());
+	}
+
+	@Test
+	void okStartLaunchRequiresCompleteRealIdentityAndMatchingTarget() {
+		String message = "经用户确认，导出作业已创建（作业 #601），启动返回时状态：RUNNING。";
+
+		PendingToolCall missingJobId = launchPending(PendingToolCall.EXECUTED, ToolOutcome.OK, "RUNNING");
+		missingJobId.setCreatedJobId(null);
+		attachFinalFact(missingJobId, exportTarget("7", "601"), message);
+		missingJobId.setResultText(message);
+		assertThat(ToolResultEnvelope.fromPending(missingJobId, missingJobId.getArguments(), message).outcome())
+				.isEqualTo(ToolOutcome.UNKNOWN.wire());
+
+		PendingToolCall forgedArgumentJobId = launchPending(PendingToolCall.EXECUTED, ToolOutcome.OK, "RUNNING");
+		forgedArgumentJobId.setCreatedJobId(null);
+		forgedArgumentJobId.setArguments("{\"taskId\":\"7\",\"jobId\":\"601\"}");
+		attachFinalFact(forgedArgumentJobId, exportTarget("7", "601"), message);
+		forgedArgumentJobId.setResultText(message);
+		assertThat(ToolResultEnvelope.fromPending(forgedArgumentJobId, forgedArgumentJobId.getArguments(), message)
+				.outcome()).isEqualTo(ToolOutcome.UNKNOWN.wire());
+
+		PendingToolCall mismatchedJobId = launchPending(PendingToolCall.EXECUTED, ToolOutcome.OK, "RUNNING");
+		attachFinalFact(mismatchedJobId, exportTarget("7", "999"), message);
+		mismatchedJobId.setResultText(message);
+		assertThat(ToolResultEnvelope.fromPending(mismatchedJobId, mismatchedJobId.getArguments(), message).outcome())
+				.isEqualTo(ToolOutcome.UNKNOWN.wire());
+
+		PendingToolCall missingTaskId = launchPending(PendingToolCall.EXECUTED, ToolOutcome.OK, "RUNNING");
+		missingTaskId.setCreatedTaskId(null);
+		missingTaskId.setArguments("{}");
+		attachFinalFact(missingTaskId, exportTarget("7", "601"), message);
+		missingTaskId.setResultText(message);
+		assertThat(ToolResultEnvelope.fromPending(missingTaskId, missingTaskId.getArguments(), message).outcome())
+				.isEqualTo(ToolOutcome.UNKNOWN.wire());
+	}
+
+	@Test
+	void startLaunchNonOkEnvelopeKeepsRealJobIdAndStatusWithoutUsingFinalFact() {
+		PendingToolCall failed = launchPending(PendingToolCall.EXECUTED, ToolOutcome.FAILED, "FAILED");
+		failed.setCode(ToolOutcome.CODE_TOOL_EXECUTION_FAILED);
+		failed.setResultText("导出作业启动失败（作业 #601），状态：FAILED。");
+		failed.setCreatedJobId(601L);
+		attachFinalFact(failed, Map.of("taskId", "7", "jobId", "601", "configSummary", "stale"),
+				"stale success");
+
+		ToolResultEnvelope envelope = ToolResultEnvelope.fromPending(failed, failed.getArguments(),
+				failed.getResultText());
+
+		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.FAILED.wire());
+		assertThat(envelope.code()).isEqualTo(ToolOutcome.CODE_TOOL_EXECUTION_FAILED);
+		assertThat(envelope.target()).containsEntry("taskId", "7")
+				.containsEntry("jobId", "601")
+				.containsEntry("status", "FAILED")
+				.doesNotContainKeys("configSummary", "conditions");
+	}
+
+	@Test
+	void checkJobStatusStillProjectsJobStatusInsteadOfStartStatus() throws Exception {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("call-check");
+		pending.setName(AiToolNames.CHECK_JOB_STATUS);
+		pending.setArguments("{\"jobId\":41}");
+		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setOutcome(ToolOutcome.OK.wire());
+		pending.setResultText("作业 #41 状态:RUNNING");
+		com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readerForUpdating(pending)
+				.readValue("{\"jobStatus\":\"RUNNING\"}");
+
+		ToolResultEnvelope envelope = ToolResultEnvelope.fromPending(pending, pending.getArguments(),
+				pending.getResultText());
+
+		assertThat(envelope.target()).containsEntry("jobId", "41")
+				.containsEntry("jobStatus", "RUNNING")
+				.doesNotContainKey("status");
+	}
+
+	private static PendingToolCall launchPending(String status, ToolOutcome outcome, String jobStatus) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("host-start-export-run-7");
+		pending.setName(AiToolNames.START_EXPORT);
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setArguments("{\"taskId\":\"7\"}");
+		pending.setStatus(status);
+		pending.setOutcome(outcome.wire());
+		pending.setJobStatus(jobStatus);
+		pending.setCreatedTaskId(7L);
+		pending.setCreatedJobId(601L);
+		return pending;
+	}
+
+	private static Map<String, Object> exportTarget(String taskId, String jobId) {
+		Map<String, Object> target = new LinkedHashMap<>();
+		target.put("taskId", taskId);
+		target.put("jobId", jobId);
+		target.put("defCodes", List.of("MERP_HTAX_SS_140"));
+		target.put("configSummary", "MERP_HTAX_SS_140（配置甲）");
+		Map<String, Object> conditions = new LinkedHashMap<>();
+		conditions.put("fields", List.of());
+		target.put("conditions", conditions);
+		target.put("conditionSummary", "不筛选（全部数据）");
+		return target;
+	}
+
+	private static void attachFinalFact(PendingToolCall pending, Map<String, Object> target, String message) {
+		Map<String, Object> preflight = new LinkedHashMap<>(pending.getPreflight());
+		Map<String, Object> finalFact = new LinkedHashMap<>();
+		finalFact.put("target", target);
+		finalFact.put("message", message);
+		preflight.put("finalFact", finalFact);
+		pending.setPreflight(preflight);
 	}
 
 	@Test

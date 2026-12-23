@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -139,6 +140,32 @@ class RunStoreTerminalGuardTest {
 		RunSnapshot after = this.store.get(ORDINARY);
 		assertThat(after.getStatus()).isEqualTo(RunSnapshot.FAILED);
 		assertThat(after.getError()).contains("EMPTY_REPLY");
+	}
+
+	@Test
+	void cancelledTerminalGuardPreservesExecutionLedgerFinalFact() {
+		this.store.save(snapshot(PLAIN, RunSnapshot.CANCELLED, true, "AI_RUN_CANCELLED：本轮由用户取消"));
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("call-terminal-final-fact");
+		pending.setName("start_export");
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.OK.wire());
+		pending.setCreatedJobId(501L);
+		pending.setJobStatus("RUNNING");
+		Map<String, Object> target = new java.util.LinkedHashMap<>();
+		target.put("taskId", "7");
+		target.put("jobId", "501");
+		Map<String, Object> finalFact = Map.of("target", target, "message", "导出作业已创建");
+		pending.setPreflight(Map.of("reportHash", "approved-hash", "finalFact", finalFact));
+
+		this.store.appendLedger(PLAIN, pending, "导出作业已创建");
+		this.store.save(snapshot(PLAIN, RunSnapshot.FAILED, false, "UPSTREAM_CONNECTION_BROKEN：连接中断"));
+
+		assertThat(this.store.get(PLAIN).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+		assertThat(this.store.ledger(PLAIN)).singleElement().satisfies(record -> assertThat(record)
+				.containsEntry("preflightHash", "approved-hash")
+				.containsEntry("jobStatus", "RUNNING")
+				.containsEntry("finalFact", finalFact));
 	}
 
 	/**

@@ -3559,11 +3559,13 @@ public class SseChatEmitter {
      * 工具结局帧（统一信封的帧面）：{@code outcome/result/status/code/retryable/target} 同帧下发。
      *
      * <p>
-     * {@code outcome} 是结局的<b>唯一事实源</b>，{@code outcome}/{@code code} 取自待决条目的持久化信封；
-     * {@code target} 从工具参数 JSON 提取任务等目标，并合入待决条目持久化的 {@code createdTaskId}/
-     * {@code createdJobId} 与 {@code check_job_status} 执行时捕获的结构化 {@code jobStatus}；
-     * 条目没有结构化事实时保持缺失，不从结果文本反解，非 {@code ok} 结局不暴露 {@code jobStatus}。
-     * {@code result} 仍是<b>全文</b>（人读通道，不受模型侧裁剪影响）。
+     * {@code outcome} 是结局的<b>唯一事实源</b>；host launch 的 {@code outcome}/{@code code}/{@code target}/
+     * {@code result} 统一经 {@link ToolResultEnvelope#fromPending} 只读持久化 {@code preflight.finalFact}，
+     * 由待决条目唯一 {@code jobStatus} 投影 {@code target.status}，OK 缺 DTO、DTO 畸形、文案或身份不一致时
+     * 投影为 UNKNOWN；其他工具仍从参数 JSON 合并 {@code createdTaskId}/{@code createdJobId}，其中
+     * {@code check_job_status} 成功时投影结构化 {@code target.jobStatus}。条目没有结构化事实时保持缺失，
+     * 不从结果文本反解，非 {@code ok} 结局不暴露 {@code jobStatus}。{@code result} 仍是<b>全文</b>
+     *（人读通道，不受模型侧裁剪影响）。
      *
      * <p>
      * <b>resultView（S6 批 2）</b>：{@code tool_result} 的 <b>可选键</b>（帧类型集仍是 16，
@@ -3599,8 +3601,10 @@ public class SseChatEmitter {
 
     public boolean isToolResultArchived(PendingToolCall pending, boolean reused, String result,
                                         ResultView resultView, java.util.Map<String, Object> userTextArgs) {
-        ToolOutcome outcome = pending.effectiveOutcome();
-        String code = pending.effectiveCode();
+        ToolResultEnvelope projected = ToolResultEnvelope.fromPending(pending, pending.getArguments(), result);
+        ToolOutcome outcome = ObjectUtils.getIfNull(ToolOutcome.fromWire(projected.outcome()), ToolOutcome.UNKNOWN);
+        String code = projected.code();
+        String resultText = projected.message();
         Map<String, Object> frame = frame("tool_result");
         frame.put("toolCallId", pending.getToolCallId());
         frame.put("name", pending.getName());
@@ -3612,10 +3616,7 @@ public class SseChatEmitter {
         frame.put("outcome", outcome.wire());
         frame.put("code", code);
         frame.put("retryable", outcome.isRetryable(code));
-        String jobStatus = pending.effectiveJobStatus();
-        Map<String, Object> target = ToolResultEnvelope.targetOf(pending.getArguments(), pending.getCreatedTaskId(),
-                pending.getCreatedJobId(), ToolResultEnvelope.acceptedJobStatus(pending.getName(), outcome,
-                        pending.getCreatedJobId()), jobStatus);
+        Map<String, Object> target = projected.target();
         if (MapUtils.isNotEmpty(target)) {
             frame.put("target", target);
         }
@@ -3631,7 +3632,7 @@ public class SseChatEmitter {
         displayArgs.putAll(effectiveUserTextArgs);
         // {@code result} 保留中文用户摘要回退，{@code userTextCode} 供前端本地化；
         // 创建任务只读结构化任务号与 openWizard，不反解模型原文。
-        frame.put("result", ToolResultUserText.forUser(outcome, pending.getName(), code, result, displayArgs));
+        frame.put("result", ToolResultUserText.forUser(outcome, pending.getName(), code, resultText, displayArgs));
         frame.put("userTextCode", ToolResultUserText.userTextCode(outcome, pending.getName(), code, displayArgs));
         if (MapUtils.isNotEmpty(effectiveUserTextArgs)) {
             frame.put("userTextArgs", effectiveUserTextArgs);
@@ -3646,7 +3647,7 @@ public class SseChatEmitter {
         if (MapUtils.isNotEmpty(preflight)) {
             frame.put("preflight", preflight);
         }
-        markModelView(frame, pending.getName(), result);
+        markModelView(frame, pending.getName(), resultText);
         return isFrameArchived(frame);
     }
 
@@ -3708,8 +3709,11 @@ public class SseChatEmitter {
      * {@code outcome} 是结局的唯一事实源。
      */
     public void frontendToolResult(PendingToolCall pending, String result) {
-        ToolOutcome outcome = pending.effectiveOutcome();
-        String code = pending.effectiveCode();
+        ToolResultEnvelope projected = ToolResultEnvelope.fromPending(pending, pending.getArguments(), result);
+        ToolOutcome outcome = ObjectUtils.getIfNull(ToolOutcome.fromWire(projected.outcome()), ToolOutcome.UNKNOWN);
+        String code = projected.code();
+        String resultText = projected.message();
+        Map<String, Object> target = projected.target();
         Map<String, Object> frame = frame("frontend_tool_result");
         frame.put("toolCallId", pending.getToolCallId());
         frame.put("name", pending.getName());
@@ -3718,17 +3722,14 @@ public class SseChatEmitter {
         frame.put("outcome", outcome.wire());
         frame.put("code", code);
         frame.put("retryable", outcome.isRetryable(code));
-        Map<String, Object> target = ToolResultEnvelope.targetOf(pending.getArguments(), pending.getCreatedTaskId(),
-                pending.getCreatedJobId(), ToolResultEnvelope.acceptedJobStatus(pending.getName(), outcome,
-                        pending.getCreatedJobId()));
         if (MapUtils.isNotEmpty(target)) {
             frame.put("target", target);
         }
         frame.put("messageId", toolMessageId(pending));
         // 与 tool_result 同口径：内部码换用户摘要（回灌成功/取消的原文不受影响）。
-        frame.put("result", ToolResultUserText.forUser(outcome, pending.getName(), code, result, target));
+        frame.put("result", ToolResultUserText.forUser(outcome, pending.getName(), code, resultText, target));
         frame.put("userTextCode", ToolResultUserText.userTextCode(outcome, pending.getName(), code, target));
-        markModelView(frame, pending.getName(), result);
+        markModelView(frame, pending.getName(), resultText);
         emit(frame);
     }
 

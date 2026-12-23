@@ -1052,11 +1052,6 @@ public class SpToolCallingManager implements ToolCallingManager {
         return BooleanUtils.isTrue(MapUtils.getBoolean(pending.getConditionPrefillAudit(), "hasDroppedConditions"));
     }
 
-    public static ToolResultEnvelope withConditionSummary(ToolResultEnvelope envelope, PendingToolCall pending) {
-        Object summary = pending.getPreflight().get("conditionSummary");
-        return summary instanceof String text ? envelope.withConditionSummary(text) : envelope;
-    }
-
     private static boolean isCreateTaskReferenceBlocked(PendingToolCall pending) {
         return CreateTaskReferenceResolver.FAILED_CODE.equals(pending.getCode());
     }
@@ -3051,6 +3046,12 @@ public class SpToolCallingManager implements ToolCallingManager {
     public static final String HOST_START_UNRECOGNIZABLE_TEXT = "导出启动未返回可识别的作业，是否已创建尚不确定。"
             + "先核对任务与页面真实状态，不直接重复执行；该操作可能已产生部分副作用，需人工对账。";
 
+    public static final String HOST_START_UNMATCHED_TEXT = "宿主启动返回的作业与本次确认目标不匹配，"
+            + "无法确认本次启动结果，结局未知，需人工核对。";
+
+    public static final String HOST_START_STATUS_UNREADABLE_TEXT = "宿主启动返回的作业状态不可读或不受支持，"
+            + "无法确认本次启动结果，结局未知，需人工核对。";
+
     /**
      * 批准后执行前复核 {@code reportHash} 不一致的固定口径：<b>不执行、要求重新确认</b>。
      *
@@ -3382,8 +3383,10 @@ public class SpToolCallingManager implements ToolCallingManager {
             return settleToolTimeout(runId, pending, execution.text(), settleObservation, claimedEpoch, claimedBy);
         }
         if (execution.settleAsUnknown()) {
-            jobScope.takeCreatedJobId();
-            return settleToolUnknown(runId, pending, execution.text(), settleObservation, claimedEpoch, claimedBy);
+            if (execution.clearCandidateJobId()) {
+                jobScope.takeCreatedJobId();
+            }
+            return settleToolUnknown(runId, pending, execution, settleObservation, claimedEpoch, claimedBy);
         }
         PendingToolCall fresh = freshForSettlement(runId, jobScope.prompt(), pending, execution, jobScope);
         // start_export 已退出工具注册：riskOf 对未登记工具回落 READ，必须显式排除宿主启动，
@@ -3488,25 +3491,38 @@ public class SpToolCallingManager implements ToolCallingManager {
             LaunchResult launched = executeHostLaunchBounded(runId, prompt, pending);
             Job job = launched == null ? null : launched.job();
             if (job == null || job.getId() == null) {
-                // 同步返回不可识别的结果：不是超时。工具已执行（调用返回了），但作业是否创建不可知；
-                // 用既有 RESULT_MISSING + UNKNOWN 表达，写台账防止重放时再次启动。
                 log.warn("host start_export returned no identifiable job; outcome stays unknown runId={} toolCallId={}",
                         runId, pending.getToolCallId());
-                pending.setStatus(PendingToolCall.EXECUTED);
-                pending.setOutcome(ToolOutcome.UNKNOWN.wire());
-                pending.setCode(ToolOutcome.CODE_TOOL_RESULT_MISSING);
-                return new ToolExecution(HOST_START_UNRECOGNIZABLE_TEXT, false, false);
+                return hostStartUnrecognized(prompt, pending);
+            }
+            if (!isMatchedLaunchJob(pending, job, Job.JobType.EXPORT, launched.frozenInput())) {
+                log.warn("host start_export returned an unmatched job; outcome stays unknown runId={} jobId={}",
+                        runId, job.getId());
+                return hostStartUnmatched(prompt, pending);
             }
             recordCreatedJobId(prompt, job.getId());
-            pending.setOutcome(ToolOutcome.OK.wire());
-            pending.setCode(null);
-            return new ToolExecution(launchStartedText(launched, pending), true, false);
+            pending.setCreatedJobId(job.getId());
+            ToolExecution lifecycle = finishHostStartLifecycle(pending, job, true);
+            if (lifecycle != null) {
+                return lifecycle;
+            }
+            try {
+                HostLaunchFinalFact fact = HostLaunchFinalFactFactory.export(job, launched.frozenInput(),
+                        launched.conditionsDropped(), conditionSummaryOf(launched.frozenInput(),
+                                launched.conditionsDropped()), pending.getArguments(), false);
+                return hostLaunchSuccess(pending, fact, job);
+            } catch (RuntimeException ex) {
+                log.warn("host start_export final fact construction failed (stays unknown) runId={} jobId={}",
+                        runId, job.getId(), ex);
+                return hostLaunchInvalidMatched(pending, job);
+            }
         } catch (ToolExecutionTimeoutException ex) {
             return reconcileHostStartTimeout(runId, prompt, pending, claimedAtMs, ex);
         } catch (ToolExecutorSaturatedException ex) {
-            return toolSaturatedResult(runId, pending, ex);
+            return toolSaturatedResult(runId, pending, ex).withClearCandidateJobId();
         } catch (Exception ex) {
-            return toolFailureResult(runId, pending, ex);
+            clearCandidateJobId(prompt, pending);
+            return toolFailureResult(runId, pending, ex).withClearCandidateJobId();
         }
     }
 
@@ -3523,7 +3539,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (taskId == null) {
             pending.setOutcome(ToolOutcome.UNKNOWN.wire());
             pending.setCode(ToolOutcome.CODE_TARGET_INVALID);
-            return new ToolExecution(HOST_START_UNRECOGNIZABLE_TEXT, false, false);
+            return new ToolExecution(HOST_START_UNRECOGNIZABLE_TEXT, false, false, false, null, null, true);
         }
         try {
             String approvedLaunchFactsHash = approvedLaunchFactsHash(pending);
@@ -3531,22 +3547,118 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (job == null || job.getId() == null) {
                 log.warn("host start_precheck returned no identifiable job; outcome stays unknown runId={} toolCallId={}",
                         runId, pending.getToolCallId());
-                pending.setStatus(PendingToolCall.EXECUTED);
-                pending.setOutcome(ToolOutcome.UNKNOWN.wire());
-                pending.setCode(ToolOutcome.CODE_TOOL_RESULT_MISSING);
-                return new ToolExecution(HOST_START_UNRECOGNIZABLE_TEXT, false, false);
+                return hostStartUnrecognized(prompt, pending);
             }
-            recordCreatedJobId(prompt, job.getId());
-            pending.setOutcome(ToolOutcome.OK.wire());
-            pending.setCode(null);
-            return new ToolExecution(precheckStartedText(job, pending), true, false);
+            if (!isMatchedLaunchJob(pending, job, Job.JobType.PRECHECK, null)) {
+                log.warn("host start_precheck returned an unmatched job; outcome stays unknown runId={} jobId={}",
+                        runId, job.getId());
+                return hostStartUnmatched(prompt, pending);
+            }
+            return finishHostStartPrecheck(runId, prompt, pending, job);
         } catch (ToolExecutionTimeoutException ex) {
             return reconcileHostStartTimeout(runId, prompt, pending, claimedAtMs, ex);
         } catch (ToolExecutorSaturatedException ex) {
-            return toolSaturatedResult(runId, pending, ex);
+            return toolSaturatedResult(runId, pending, ex).withClearCandidateJobId();
         } catch (Exception ex) {
-            return toolFailureResult(runId, pending, ex);
+            clearCandidateJobId(prompt, pending);
+            return toolFailureResult(runId, pending, ex).withClearCandidateJobId();
         }
+    }
+
+    private ToolExecution finishHostStartPrecheck(String runId, Prompt prompt, PendingToolCall pending, Job job) {
+        recordCreatedJobId(prompt, job.getId());
+        pending.setCreatedJobId(job.getId());
+        ToolExecution lifecycle = finishHostStartLifecycle(pending, job, false);
+        if (lifecycle != null) {
+            return lifecycle;
+        }
+        try {
+            HostLaunchFinalFact fact = HostLaunchFinalFactFactory.precheck(job, pending.getPreflight(),
+                    pending.getArguments(), false);
+            return hostLaunchSuccess(pending, fact, job);
+        } catch (RuntimeException ex) {
+            log.warn("host start_precheck final fact construction failed (stays unknown) runId={} jobId={}",
+                    runId, job.getId(), ex);
+            return hostLaunchInvalidMatched(pending, job);
+        }
+    }
+
+    private ToolExecution finishHostStartLifecycle(PendingToolCall pending, Job job, boolean export) {
+        String status = jobStatusName(job);
+        pending.setJobStatus(status);
+        if (isFailedOrCancelled(job)) {
+            return hostLaunchFinished(pending, job, export ? "导出" : "预检");
+        }
+        if (!HostLaunchFinalFact.isSuccessStatus(status)) {
+            return hostStartStatusUnreadable(pending, status);
+        }
+        return null;
+    }
+
+    private boolean isMatchedLaunchJob(PendingToolCall pending, Job job, Job.JobType expectedType,
+                                       ExportJobInput frozenInput) {
+        Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
+        if (job.getJobType() != expectedType || taskId == null
+                || ObjectUtils.notEqual(taskId, job.getTaskId())) {
+            return false;
+        }
+        return expectedType != Job.JobType.EXPORT
+                || frozenInput != null && frozenInput.taskId() == job.getTaskId();
+    }
+
+    private static String jobStatusName(Job job) {
+        return job == null || job.getStatus() == null ? null : job.getStatus().name();
+    }
+
+    private static boolean isFailedOrCancelled(Job job) {
+        return job.getStatus() == Job.JobStatus.FAILED || job.getStatus() == Job.JobStatus.CANCELLED;
+    }
+
+    private ToolExecution hostStartUnrecognized(Prompt prompt, PendingToolCall pending) {
+        clearCandidateJobId(prompt, pending);
+        return hostStartReturnedUnknown(pending, HOST_START_UNRECOGNIZABLE_TEXT, null, true);
+    }
+
+    private ToolExecution hostStartUnmatched(Prompt prompt, PendingToolCall pending) {
+        clearCandidateJobId(prompt, pending);
+        return hostStartReturnedUnknown(pending, HOST_START_UNMATCHED_TEXT, null, true);
+    }
+
+    private ToolExecution hostStartStatusUnreadable(PendingToolCall pending, String jobStatus) {
+        pending.removeFinalFact();
+        return hostStartReturnedUnknown(pending, HOST_START_STATUS_UNREADABLE_TEXT, jobStatus, false);
+    }
+
+    private ToolExecution hostStartReturnedUnknown(PendingToolCall pending, String text, String jobStatus,
+                                                   boolean clearCandidate) {
+        pending.setStatus(PendingToolCall.EXECUTED);
+        pending.setOutcome(ToolOutcome.UNKNOWN.wire());
+        pending.setCode(ToolOutcome.CODE_TOOL_RESULT_MISSING);
+        return new ToolExecution(text, false, false, false, null, jobStatus, clearCandidate);
+    }
+
+    private ToolExecution hostLaunchFinished(PendingToolCall pending, Job job, String label) {
+        boolean failed = job.getStatus() == Job.JobStatus.FAILED;
+        ToolOutcome outcome = failed ? ToolOutcome.FAILED : ToolOutcome.CANCELLED;
+        String code = failed ? ToolOutcome.CODE_TOOL_EXECUTION_FAILED : ToolOutcome.CODE_RUN_CANCELLED;
+        pending.setOutcome(outcome.wire());
+        pending.setCode(code);
+        String text = failed
+                ? label + "作业启动失败（作业 #" + job.getId() + "），状态：FAILED。"
+                : label + "作业已取消（作业 #" + job.getId() + "），状态：CANCELLED。";
+        return new ToolExecution(text, false, false, false, null, jobStatusName(job), false);
+    }
+
+    private ToolExecution hostLaunchSuccess(PendingToolCall pending, HostLaunchFinalFact fact, Job job) {
+        pending.setOutcome(ToolOutcome.OK.wire());
+        pending.setCode(null);
+        return new ToolExecution(fact.message(), true, false, false, fact, jobStatusName(job), false);
+    }
+
+    private ToolExecution hostLaunchInvalidMatched(PendingToolCall pending, Job job) {
+        pending.removeFinalFact();
+        return hostStartReturnedUnknown(pending, HostLaunchFinalFact.HOST_FINAL_FACT_INVALID_TEXT,
+                jobStatusName(job), false);
     }
 
     private static String approvedLaunchFactsHash(PendingToolCall pending) {
@@ -3575,16 +3687,6 @@ public class SpToolCallingManager implements ToolCallingManager {
         return executeBounded(call, timeout, pending.getName(), pending.getToolCallId());
     }
 
-    private String precheckStartedText(Job job, PendingToolCall pending) {
-        String base = job == null || job.getId() == null ? "预检作业已启动"
-                : "预检作业已启动（作业 #" + job.getId() + "）";
-        boolean confirmed = pending != null && PendingToolCall.KIND_CONFIRM.equals(pending.getKind())
-                && (PendingToolCall.APPROVED.equals(pending.getStatus())
-                || PendingToolCall.EXECUTED.equals(pending.getStatus()));
-        return (confirmed ? "经用户确认后" : "") + base
-                + "；创建受理快照 status=PENDING，进度由页面展示。本轮收尾，不查询或等待终态。";
-    }
-
     private LaunchResult executeHostLaunchBounded(String runId, Prompt prompt, PendingToolCall pending) {
         Callable<LaunchResult> call = () -> this.exportLaunchService.launch(
                 ToolPreflightService.readExportInput(pending.getArguments()),
@@ -3600,49 +3702,6 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
         }
         return executeBounded(call, timeout, pending.getName(), pending.getToolCallId());
-    }
-
-    private String launchStartedText(LaunchResult launched, PendingToolCall pending) {
-        Job job = launched == null ? null : launched.job();
-        if (job == null || job.getId() == null) {
-            return "导出作业已启动";
-        }
-        String base = "导出作业已启动（作业 #" + job.getId() + "）";
-        if (pending == null) {
-            return base;
-        }
-        ExportJobInput input = launched.frozenInput();
-        if (input == null || CollectionUtils.isEmpty(input.items())) {
-            return base;
-        }
-        return launchStartedText(job, pending, input, launched.conditionsDropped());
-    }
-
-    private String launchStartedText(Job job, PendingToolCall pending, ExportJobInput input,
-                                     boolean conditionsDropped) {
-        String base = "导出作业已启动（作业 #" + job.getId() + "）";
-        boolean confirmed = PendingToolCall.KIND_CONFIRM.equals(pending.getKind())
-                && (PendingToolCall.APPROVED.equals(pending.getStatus())
-                || PendingToolCall.EXECUTED.equals(pending.getStatus()));
-        String codes = StringUtils.join(input.items().stream()
-                .map(ExportJobInput.Item::defCode)
-                .filter(StringUtils::isNotBlank)
-                .toList(), "、");
-        String filters = this.preflight == null ? null
-                : this.preflight.exportAppliedConditionSummary(input, conditionsDropped);
-        if (StringUtils.isBlank(filters)) {
-            filters = "筛选条件以本次启动确认卡为准";
-        }
-        StringBuilder text = new StringBuilder();
-        if (confirmed) {
-            text.append("经用户确认后");
-        }
-        text.append(base);
-        if (StringUtils.isNotBlank(codes)) {
-            text.append("；配置项：").append(codes);
-        }
-        text.append("；筛选：").append(filters).append("；配置项取最终任务条目，筛选取最终确认条目的结构化汇总；进度由页面展示。本轮收尾，不自动查询进度或下载，不就预检和启动确认已处理的筛选条件追问或再次请求确认，也不追问或建议补回未采用值。");
-        return text.toString();
     }
 
     private static void recordCreatedJobId(Prompt prompt, Long jobId) {
@@ -3685,6 +3744,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return exactJob;
         }
         logUnprovenFreshJobs(runId, pending, claimedAtMs);
+        clearCandidateJobId(prompt, pending);
         return hostStartUnknown(pending);
     }
 
@@ -3698,6 +3758,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         } catch (RuntimeException ledgerError) {
             log.warn("host start_export timeout reconciliation could not read ledger (stays unknown) runId={} toolCallId={}",
                     runId, pending.getToolCallId(), ledgerError);
+            clearCandidateJobId(prompt, pending);
             return hostStartUnknown(pending);
         }
         if (MapUtils.isEmpty(ledger)) {
@@ -3712,10 +3773,26 @@ public class SpToolCallingManager implements ToolCallingManager {
             recordCreatedJobId(prompt, ledgerJobId);
             pending.setCreatedJobId(ledgerJobId);
         }
+        String resultText = ObjectUtils.toString(ledger.get("resultText"), "");
+        String ledgerStatus = ObjectUtils.toString(ledger.get(PendingToolCall.JOB_STATUS), (String) null);
+        pending.setJobStatus(ledgerStatus);
         pending.setOutcome(recorded.wire());
         pending.setCode(ObjectUtils.toString(ledger.get("code"), (String) null));
-        return new ToolExecution(String.valueOf(ledger.getOrDefault("resultText", "")),
-                recorded == ToolOutcome.OK, false);
+        pending.setResultText(resultText);
+        if (HostLaunchFinalFact.isHostLaunchTool(pending.getName()) && recorded == ToolOutcome.OK) {
+            HostLaunchFinalFact fact = resolveLedgerFinalFact(pending, ledger, resultText);
+            if (fact == null) {
+                markLedgerFinalFactInvalid(pending);
+                return new ToolExecution(pending.getResultText(), false, false, false, null,
+                        pending.effectiveLaunchJobStatus(), false);
+            }
+            pending.attachFinalFact(fact);
+            return new ToolExecution(resultText, true, false, false, fact, pending.effectiveLaunchJobStatus(), false);
+        }
+        if (HostLaunchFinalFact.isHostLaunchTool(pending.getName())) {
+            pending.removeFinalFact();
+        }
+        return new ToolExecution(resultText, recorded == ToolOutcome.OK, false, false, null, ledgerStatus, false);
     }
 
     /**
@@ -3732,6 +3809,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         } catch (RuntimeException queryError) {
             log.warn("host start_export timeout reconciliation could not read exact job (stays unknown) runId={} jobId={}",
                     runId, exactJobId, queryError);
+            clearCandidateJobId(prompt, pending);
             return hostStartUnknown(pending);
         }
         Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
@@ -3741,34 +3819,59 @@ public class SpToolCallingManager implements ToolCallingManager {
                 && taskId != null && taskId.equals(job.getTaskId())) {
             recordCreatedJobId(prompt, job.getId());
             pending.setCreatedJobId(job.getId());
-            if (ObjectUtils.notEqual(AiToolNames.START_EXPORT, pending.getName())) {
-                pending.setOutcome(ToolOutcome.OK.wire());
-                pending.setCode(null);
+            String status = jobStatusName(job);
+            if (status != null) {
+                pending.setJobStatus(status);
+            }
+            if (isFailedOrCancelled(job)) {
+                log.info("host start timeout reconciled to exact finished job runId={} tool={} taskId={} jobId={} status={}",
+                        runId, pending.getName(), taskId, job.getId(), status);
+                return hostLaunchFinished(pending, job,
+                        AiToolNames.START_EXPORT.equals(pending.getName()) ? "导出" : "预检");
+            }
+            if (!HostLaunchFinalFact.isSuccessStatus(status)) {
+                return hostStartUnknown(pending, status, false);
+            }
+            ToolExecution reconciled = reconcileExactLaunchFact(runId, pending, job, taskId);
+            if (reconciled != null) {
                 log.info("host start timeout reconciled by exact created job runId={} tool={} taskId={} jobId={}",
                         runId, pending.getName(), taskId, job.getId());
-                return new ToolExecution(precheckStartedText(job, pending), true, false);
+                return reconciled;
             }
-            FrozenLaunch frozen = reconcileTimeoutFrozenInput(runId, pending, taskId, job.getId());
-            if (frozen == null) {
-                return hostStartUnknown(pending);
-            }
-            String text;
-            try {
-                text = launchStartedText(job, pending, frozen.input(), frozen.conditionsDropped());
-            } catch (RuntimeException ex) {
-                log.warn("host start_export timeout frozen input summary failed (stays unknown) runId={} jobId={}",
-                        runId, job.getId(), ex);
-                return hostStartUnknown(pending);
-            }
-            pending.setOutcome(ToolOutcome.OK.wire());
-            pending.setCode(null);
-            log.info("host start timeout reconciled by exact created job runId={} tool={} taskId={} jobId={}",
-                    runId, pending.getName(), taskId, job.getId());
-            return new ToolExecution(text, true, false);
+            return hostStartUnknown(pending, status, false);
         }
         log.warn("host start_export timeout found created job id but could not confirm it; outcome stays unknown runId={} jobId={}",
                 runId, exactJobId);
+        clearCandidateJobId(prompt, pending);
         return hostStartUnknown(pending);
+    }
+
+    private ToolExecution reconcileExactLaunchFact(String runId, PendingToolCall pending, Job job, long taskId) {
+        try {
+            if (AiToolNames.START_EXPORT.equals(pending.getName())) {
+                FrozenLaunch frozen = reconcileTimeoutFrozenInput(runId, pending, taskId, job.getId());
+                if (frozen == null) {
+                    return null;
+                }
+                HostLaunchFinalFact fact = HostLaunchFinalFactFactory.export(job, frozen.input(),
+                        frozen.conditionsDropped(),
+                        conditionSummaryOf(frozen.input(), frozen.conditionsDropped()),
+                        pending.getArguments(), true);
+                return hostLaunchSuccess(pending, fact, job);
+            }
+            HostLaunchFinalFact fact = HostLaunchFinalFactFactory.precheck(job, pending.getPreflight(),
+                    pending.getArguments(), true);
+            return hostLaunchSuccess(pending, fact, job);
+        } catch (RuntimeException ex) {
+            log.warn("host start timeout exact final fact construction failed (stays unknown) runId={} jobId={}",
+                    runId, job.getId(), ex);
+            return null;
+        }
+    }
+
+    private String conditionSummaryOf(ExportJobInput input, boolean conditionsDropped) {
+        return this.preflight == null ? null
+                : this.preflight.exportAppliedConditionSummary(input, conditionsDropped);
     }
 
     private FrozenLaunch reconcileTimeoutFrozenInput(String runId, PendingToolCall pending, long taskId, long jobId) {
@@ -3905,10 +4008,38 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private ToolExecution hostStartUnknown(PendingToolCall pending) {
+        return hostStartUnknown(pending, null, true);
+    }
+
+    private ToolExecution hostStartUnknown(PendingToolCall pending, String jobStatus,
+                                           boolean clearCandidateJobId) {
         pending.setOutcome(ToolOutcome.UNKNOWN.wire());
         pending.setCode(ToolOutcome.CODE_TOOL_TIMEOUT);
+        pending.removeFinalFact();
+        if (clearCandidateJobId) {
+            pending.setCreatedJobId(null);
+            pending.setJobStatus(null);
+        }
         return new ToolExecution("工具执行超时（TOOL_TIMEOUT），台账/认领/作业尚未完成权威对账，"
-                + "本次结局未知，需人工核对后再决定。\n" + RECONCILIATION_NOTE, false, false, true);
+                + "本次结局未知，需人工核对后再决定。\n" + RECONCILIATION_NOTE, false, false, true, null,
+                jobStatus, clearCandidateJobId);
+    }
+
+    private void clearCandidateJobId(Prompt prompt, PendingToolCall pending) {
+        clearCreatedJobId(prompt);
+        pending.setCreatedJobId(null);
+        pending.setJobStatus(null);
+        pending.removeFinalFact();
+    }
+
+    private static void clearCreatedJobId(Prompt prompt) {
+        if (prompt == null || !(prompt.getOptions() instanceof ToolCallingChatOptions options)) {
+            return;
+        }
+        Map<String, Object> context = options.getToolContext();
+        if (context != null && context.get(PendingToolCall.CREATED_JOB_ID) instanceof AtomicReference<?> holder) {
+            ((AtomicReference<Long>) holder).set(null);
+        }
     }
 
     private ToolExecution toolTimeoutResult(String runId, PendingToolCall pending,
@@ -3956,16 +4087,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             fresh.setCreatedTaskId(createdTaskIdOf(((ToolCallingChatOptions) prompt.getOptions()).getToolContext()
                     .get(PendingToolCall.CREATED_TASK_ID)));
         }
-        Long createdJobId = ObjectUtils.getIfNull(jobScope.takeCreatedJobId(), pending.getCreatedJobId());
-        if (createdJobId != null) {
-            fresh.setCreatedJobId(createdJobId);
-        }
-        if (execution.ok()) {
-            Job.JobStatus jobStatus = jobScope.takeJobStatus();
-            if (jobStatus != null) {
-                fresh.setJobStatus(jobStatus.name());
-            }
-        }
+        applySettledJobFacts(fresh, pending, execution, jobScope);
+        applySettledFinalFact(fresh, pending, execution);
         fresh.setResultText(execution.text());
         fresh.setExecuted(true);
         fresh.setExecutedBy(this.store.instanceId());
@@ -3982,6 +4105,38 @@ public class SpToolCallingManager implements ToolCallingManager {
             fresh.setResolvedAtMs(fresh.getExecutedAtMs());
         }
         return fresh;
+    }
+
+    private void applySettledJobFacts(PendingToolCall fresh, PendingToolCall pending, ToolExecution execution,
+                                      JobExecutionScope jobScope) {
+        if (execution.clearCandidateJobId()) {
+            jobScope.takeCreatedJobId();
+            pending.setCreatedJobId(null);
+            pending.setJobStatus(null);
+            fresh.setCreatedJobId(null);
+            fresh.setJobStatus(null);
+        } else {
+            Long createdJobId = ObjectUtils.getIfNull(jobScope.takeCreatedJobId(), pending.getCreatedJobId());
+            if (createdJobId != null) {
+                fresh.setCreatedJobId(createdJobId);
+            }
+        }
+        if (StringUtils.isNotBlank(execution.jobStatus())) {
+            fresh.setJobStatus(execution.jobStatus());
+        } else if (execution.ok() && !execution.clearCandidateJobId()) {
+            Job.JobStatus jobStatus = jobScope.takeJobStatus();
+            if (jobStatus != null) {
+                fresh.setJobStatus(jobStatus.name());
+            }
+        }
+    }
+
+    private void applySettledFinalFact(PendingToolCall fresh, PendingToolCall pending, ToolExecution execution) {
+        if (execution.finalFact() != null) {
+            fresh.attachFinalFact(execution.finalFact());
+        } else if (HostLaunchFinalFact.isHostLaunchTool(pending.getName())) {
+            fresh.removeFinalFact();
+        }
     }
 
     private void emitClaimedResult(String runId, PendingToolCall pending, PendingToolCall fresh,
@@ -4046,10 +4201,20 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     }
 
-    private record ToolExecution(String text, boolean ok, boolean settleAsUnexecuted, boolean settleAsUnknown) {
+    private record ToolExecution(String text, boolean ok, boolean settleAsUnexecuted, boolean settleAsUnknown,
+                                 HostLaunchFinalFact finalFact, String jobStatus, boolean clearCandidateJobId) {
+
+        private ToolExecution(String text, boolean ok, boolean settleAsUnexecuted, boolean settleAsUnknown) {
+            this(text, ok, settleAsUnexecuted, settleAsUnknown, null, null, false);
+        }
 
         private ToolExecution(String text, boolean ok, boolean settleAsUnexecuted) {
             this(text, ok, settleAsUnexecuted, false);
+        }
+
+        private ToolExecution withClearCandidateJobId() {
+            return new ToolExecution(this.text, this.ok, this.settleAsUnexecuted, this.settleAsUnknown,
+                    this.finalFact, this.jobStatus, true);
         }
 
     }
@@ -4282,9 +4447,22 @@ public class SpToolCallingManager implements ToolCallingManager {
     /**
      * 超时对账未能确认结局时的收口：保留 {@code UNKNOWN}（不写未执行、不伪造成功）。
      */
-    private String settleToolUnknown(String runId, PendingToolCall pending, String text, boolean settleObservation,
-                                     long claimedEpoch, String claimedBy) {
+    private String settleToolUnknown(String runId, PendingToolCall pending, ToolExecution execution,
+                                     boolean settleObservation, long claimedEpoch, String claimedBy) {
+        String text = execution.text();
         PendingToolCall fresh = pendingLenient(runId, pending);
+        if (execution.clearCandidateJobId()) {
+            fresh.setCreatedJobId(null);
+            fresh.setJobStatus(null);
+            fresh.removeFinalFact();
+        } else {
+            if (pending.getCreatedJobId() != null) {
+                fresh.setCreatedJobId(pending.getCreatedJobId());
+            }
+            if (StringUtils.isNotBlank(execution.jobStatus())) {
+                fresh.setJobStatus(execution.jobStatus());
+            }
+        }
         fresh.setOutcome(ToolOutcome.UNKNOWN.wire());
         fresh.setCode(ToolOutcome.CODE_TOOL_TIMEOUT);
         fresh.setReason(ToolOutcome.CODE_TOOL_TIMEOUT);
@@ -4374,36 +4552,98 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 变成"执行成功"，前端的失败/对账提示随之消失）。
      */
     private String replayLedger(String runId, PendingToolCall pending, Map<String, Object> ledger) {
-        String reusedText = String.valueOf(ledger.getOrDefault("resultText", ""));
-        Object rawOutcome = ledger.get("outcome");
-        ToolOutcome replayed = ToolOutcome.fromWire(ObjectUtils.toString(rawOutcome, (String) null));
+        String reusedText = ObjectUtils.toString(ledger.get("resultText"), "");
+        ToolOutcome replayed = ToolOutcome.fromWire(ObjectUtils.toString(ledger.get("outcome"), (String) null));
         if (replayed == null) {
             // 缺 outcome = 未判定，绝不推断成成功。
             replayed = ToolOutcome.UNKNOWN;
         }
-        pending.setOutcome(replayed.wire());
-        pending.setCode(ObjectUtils.toString(ledger.get("code"), (String) null));
-        pending.setExecuted(true);
-        Object executedBy = ledger.get("executedBy");
-        pending.setExecutedBy(ObjectUtils.toString(ObjectUtils.getIfNull(executedBy, this.store::instanceId), (String) null));
-        pending.setCreatedTaskId(createdTaskIdOf(ledger.get(PendingToolCall.CREATED_TASK_ID)));
-        pending.setCreatedJobId(createdTaskIdOf(ledger.get(PendingToolCall.CREATED_JOB_ID)));
-        pending.setJobStatus(ObjectUtils.toString(ledger.get(PendingToolCall.JOB_STATUS), (String) null));
-        pending.setResultText(reusedText);
-        this.store.putPending(runId, pending);
+        PendingToolCall fresh = latestPendingForReplay(runId, pending);
+        applyLedgerFields(fresh, ledger, replayed, reusedText);
+        String effectiveText = reusedText;
+        if (HostLaunchFinalFact.isHostLaunchTool(fresh.getName()) && replayed == ToolOutcome.OK) {
+            HostLaunchFinalFact fact = resolveLedgerFinalFact(fresh, ledger, reusedText);
+            if (fact == null) {
+                markLedgerFinalFactInvalid(fresh);
+                effectiveText = HostLaunchFinalFact.HOST_FINAL_FACT_INVALID_TEXT;
+            } else {
+                fresh.attachFinalFact(fact);
+            }
+        } else if (HostLaunchFinalFact.isHostLaunchTool(fresh.getName())) {
+            fresh.removeFinalFact();
+        }
+        this.store.putPending(runId, fresh);
         // 重放不重新执行：帧的结局由条目持久化的 outcome 决定，调用方不再传布尔结局。
         try {
-            if (BooleanUtils.isFalse(emitHistoricalResultView(runId, pending, reusedText))) {
+            if (BooleanUtils.isFalse(emitHistoricalResultView(runId, fresh, effectiveText))) {
                 log.warn("ledger replay tool_result not confirmed archived runId={} tool={} toolCallId={} outcome={}",
-                        runId, pending.getName(), pending.getToolCallId(), replayed.wire());
+                        runId, fresh.getName(), fresh.getToolCallId(), fresh.effectiveOutcome().wire());
             }
         } catch (RuntimeException ex) {
             log.warn("ledger replay failed to archive tool_result (replay continues) runId={} tool={} toolCallId={}",
-                    runId, pending.getName(), pending.getToolCallId(), ex);
+                    runId, fresh.getName(), fresh.getToolCallId(), ex);
         }
         log.info("tool call hit the ledger; replaying the recorded result (no lock, no claim, no execution) runId={} tool={} toolCallId={} outcome={}",
-                runId, pending.getName(), pending.getToolCallId(), replayed.wire());
-        return reusedText;
+                runId, fresh.getName(), fresh.getToolCallId(), fresh.effectiveOutcome().wire());
+        return effectiveText;
+    }
+
+    private PendingToolCall latestPendingForReplay(String runId, PendingToolCall fallback) {
+        try {
+            PendingToolCall latest = this.store.pendingLenient(runId, fallback.getToolCallId());
+            return latest == null ? fallback : latest;
+        } catch (RuntimeException ex) {
+            log.warn("ledger replay could not read latest pending; preserving fallback preflight runId={} toolCallId={}",
+                    runId, fallback.getToolCallId(), ex);
+            return fallback;
+        }
+    }
+
+    private void applyLedgerFields(PendingToolCall pending, Map<String, Object> ledger, ToolOutcome replayed,
+                                   String resultText) {
+        pending.setOutcome(replayed.wire());
+        pending.setCode(ObjectUtils.toString(ledger.get("code"), (String) null));
+        pending.setExecuted(true);
+        pending.setExecutedBy(ObjectUtils.toString(ledger.get("executedBy"), this.store.instanceId()));
+        pending.setCreatedTaskId(createdTaskIdOf(ledger.get(PendingToolCall.CREATED_TASK_ID)));
+        pending.setCreatedJobId(createdTaskIdOf(ledger.get(PendingToolCall.CREATED_JOB_ID)));
+        pending.setJobStatus(ObjectUtils.toString(ledger.get(PendingToolCall.JOB_STATUS), (String) null));
+        pending.setResultText(resultText);
+    }
+
+    private HostLaunchFinalFact resolveLedgerFinalFact(PendingToolCall pending, Map<String, Object> ledger,
+                                                       String resultText) {
+        try {
+            Object raw = ledger.get(HostLaunchFinalFact.PREFLIGHT_KEY);
+            HostLaunchFinalFact fact = raw != null ? HostLaunchFinalFact.fromMap(raw)
+                    : HostLaunchFinalFact.fromPreflight(pending.getPreflight());
+            if (fact == null) {
+                throw new IllegalArgumentException("Host launch final fact is missing from ledger/pending");
+            }
+            if (!HostLaunchFinalFact.isSuccessStatus(pending.effectiveLaunchJobStatus())) {
+                throw new IllegalArgumentException("Host launch job status is missing or invalid");
+            }
+            if (ObjectUtils.notEqual(fact.message(), StringUtils.defaultString(resultText))) {
+                throw new IllegalArgumentException("Host launch final fact message does not match ledger resultText");
+            }
+            Long taskId = ObjectUtils.getIfNull(pending.getCreatedTaskId(),
+                    ToolTargetResolver.taskIdOf(pending.getArguments()));
+            if (!HostLaunchFinalFact.isIdentityMatched(fact.target(), taskId, pending.getCreatedJobId())) {
+                throw new IllegalArgumentException("Host launch final fact identity does not match ledger");
+            }
+            return fact;
+        } catch (RuntimeException ex) {
+            log.warn("Ledger replay final fact is missing or invalid; settling UNKNOWN toolCallId={}",
+                    pending.getToolCallId(), ex);
+            return null;
+        }
+    }
+
+    private void markLedgerFinalFactInvalid(PendingToolCall pending) {
+        pending.setOutcome(ToolOutcome.UNKNOWN.wire());
+        pending.setCode(ToolOutcome.CODE_TOOL_RESULT_MISSING);
+        pending.setResultText(HostLaunchFinalFact.HOST_FINAL_FACT_INVALID_TEXT);
+        pending.removeFinalFact();
     }
 
     /**
@@ -4525,13 +4765,8 @@ public class SpToolCallingManager implements ToolCallingManager {
      * @param budget 本批剩余窗口（{@code unlimited()} = 不按窗口收缩）
      */
     private String modelData(PendingToolCall pending, String text, ModelWriteBudget budget) {
-        ToolResultEnvelope envelope = withConditionSummary(ToolResultEnvelope
-                .of(pending.effectiveOutcome(), pending.effectiveCode(), text, pending.getArguments(),
-                        pending.getCreatedTaskId(), pending.getCreatedJobId(),
-                        ToolResultEnvelope.acceptedJobStatus(pending.getName(), pending.effectiveOutcome(),
-                                pending.getCreatedJobId())), pending);
-        String modelJson = envelope.withJobStatus(pending.effectiveJobStatus())
-                .toModelJson(this.limiter, pending.getName(), budget.nextCapChars());
+        ToolResultEnvelope envelope = ToolResultEnvelope.fromPending(pending, pending.getArguments(), text);
+        String modelJson = envelope.toModelJson(this.limiter, pending.getName(), budget.nextCapChars());
         budget.consume(modelJson);
         return modelJson;
     }
@@ -4616,11 +4851,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private String modelData(PendingToolCall pending, String text) {
-        return withConditionSummary(ToolResultEnvelope.of(pending.effectiveOutcome(), pending.effectiveCode(), text,
-                pending.getArguments(), pending.getCreatedTaskId(), pending.getCreatedJobId(),
-                ToolResultEnvelope.acceptedJobStatus(pending.getName(), pending.effectiveOutcome(),
-                        pending.getCreatedJobId())), pending)
-                .withJobStatus(pending.effectiveJobStatus())
+        return ToolResultEnvelope.fromPending(pending, pending.getArguments(), text)
                 .toModelJson(this.limiter, pending.getName());
     }
 
@@ -4801,6 +5032,17 @@ public class SpToolCallingManager implements ToolCallingManager {
             pending.setCode(reconciliation.code());
             pending.setJobStatus(reconciliation.jobStatus());
             pending.setExecuted(true);
+            if (reconciliation.createdTaskId() != null) {
+                pending.setCreatedTaskId(reconciliation.createdTaskId());
+            }
+            if (reconciliation.createdJobId() != null) {
+                pending.setCreatedJobId(reconciliation.createdJobId());
+            }
+            if (reconciliation.finalFact() != null) {
+                pending.attachFinalFact(reconciliation.finalFact());
+            } else if (HostLaunchFinalFact.isHostLaunchTool(pending.getName())) {
+                pending.removeFinalFact();
+            }
             if (reconciliation.executedBy() != null) {
                 pending.setExecutedBy(reconciliation.executedBy());
             }

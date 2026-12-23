@@ -153,6 +153,41 @@ class CheckJobStatusStructuredStatusTest {
     }
 
     @Test
+    void startLaunchProjectsStatusWhileCheckJobStatusKeepsJobStatusKey() {
+        PendingToolCall launch = new PendingToolCall();
+        launch.setToolCallId("host-start-export-run-7-7");
+        launch.setName("start_export");
+        launch.setKind(PendingToolCall.KIND_CONFIRM);
+        launch.setArguments("{\"taskId\":\"7\"}");
+        launch.setStatus(PendingToolCall.EXECUTED);
+        launch.setOutcome(ToolOutcome.OK.wire());
+        launch.setCreatedTaskId(7L);
+        launch.setCreatedJobId(501L);
+        launch.setJobStatus("RUNNING");
+        String message = "经用户确认，导出作业已创建（作业 #501），启动返回时状态：RUNNING。";
+        launch.setResultText(message);
+        Map<String, Object> target = new java.util.LinkedHashMap<>();
+        target.put("taskId", "7");
+        target.put("jobId", "501");
+        target.put("defCodes", List.of("MERP_HTAX_SS_140"));
+        target.put("configSummary", "MERP_HTAX_SS_140（配置甲）");
+        target.put("conditions", Map.of("fields", List.of()));
+        target.put("conditionSummary", "不筛选（全部数据）");
+        launch.setPreflight(Map.of("finalFact", Map.of("target", target, "message", message)));
+
+        ToolResultEnvelope launchEnvelope = ToolResultEnvelope.fromPending(launch, launch.getArguments(), message);
+        assertThat(launchEnvelope.target()).containsEntry("status", "RUNNING")
+                .doesNotContainKey("jobStatus");
+
+        PendingToolCall check = checkJobPending("ok");
+        check.setJobStatus("FAILED");
+        ToolResultEnvelope checkEnvelope = ToolResultEnvelope.fromPending(check, check.getArguments(),
+                check.getResultText());
+        assertThat(checkEnvelope.target()).containsEntry("jobStatus", "FAILED")
+                .doesNotContainKey("status");
+    }
+
+    @Test
     void pendingJsonRoundTripPersistsStructuredJobStatus() throws Exception {
         PendingToolCall pending = checkJobPending("ok");
         pending.setResultText(canonicalText(Job.JobStatus.RUNNING, 1, 4, 0));

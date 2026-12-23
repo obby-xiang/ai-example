@@ -1,6 +1,8 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.gate.HostLaunchFinalFact;
+import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
@@ -21,6 +23,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
@@ -35,8 +38,9 @@ import java.util.regex.Pattern;
  * <li>{@code code}：机器可读错误码（成功为 null）；</li>
  * <li>{@code outcome}：{@link ToolOutcome} 的线上字面量；</li>
  * <li>{@code retryable}：由 outcome + code 推导（见 {@link ToolOutcome#isRetryable(String)}）；</li>
- * <li>{@code target}：工具参数目标与真实执行产生的可选 {@code taskId}/{@code jobId}/{@code jobStatus}；
- * {@code jobStatus} 来自执行时捕获并持久化的结构化作业状态，非 {@code ok} 结局不暴露，不从 message 反解标识符；</li>
+ * <li>{@code target}：工具参数目标与真实执行产生的可选 {@code taskId}/{@code jobId}；启动工具只读
+ * {@code preflight.finalFact} 并由 {@link PendingToolCall#effectiveLaunchJobStatus()} 投影 {@code status}，
+ * {@code check_job_status} 投影 {@code jobStatus}；不从 message 反解标识符；</li>
  * <li>{@code message}：原有的人读文本（越 scope/拒绝/超时文案一字不改）；</li>
  * <li>{@code truncated/strategy/originalChars/returnedChars/notice}：<b>统一截断字段契约</b>
  * （G5；定义见 {@link TruncationContract}）—— 与 SSE 帧侧同名字段同源，模型因此能看见
@@ -158,20 +162,10 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
 
     public static ToolResultEnvelope of(ToolOutcome outcome, String code, String message, String argumentsJson,
                                         Long createdTaskId, Long createdJobId) {
-        return of(outcome, code, message, argumentsJson, createdTaskId, createdJobId, null);
-    }
-
-    /**
-     * 统一工厂（带创建受理状态快照）：{@code jobAcceptanceStatus} 只表达创建受理时点的事实
-     * （例如 {@code start_precheck} 创建成功时的 {@code PENDING}），不得读取异步后的当前作业状态。
-     */
-    public static ToolResultEnvelope of(ToolOutcome outcome, String code, String message, String argumentsJson,
-                                        Long createdTaskId, Long createdJobId, String jobAcceptanceStatus) {
         ToolOutcome effective = ObjectUtils.getIfNull(outcome, ToolOutcome.UNKNOWN);
         String text = StringUtils.defaultString(message);
         TargetRead target = readTarget(argumentsJson);
-        Map<String, Object> effectiveTarget = withCreatedIds(target.value(), createdTaskId, createdJobId,
-                jobAcceptanceStatus);
+        Map<String, Object> effectiveTarget = withCreatedIds(target.value(), createdTaskId, createdJobId);
         ToolResultEnvelope.TargetStatus effectiveStatus = MapUtils.isNotEmpty(effectiveTarget)
                 ? ToolResultEnvelope.TargetStatus.PRESENT : target.status();
         return new ToolResultEnvelope(effective.isOk(), code, effective.wire(), effective.isRetryable(code),
@@ -179,56 +173,91 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
     }
 
     /**
-     * {@code start_precheck} 创建受理成功时的固定状态快照；不读取异步执行后的当前作业状态。
+     * 从持久化待决条目构造三面同源信封：启动工具只读 finalFact 与 PendingToolCall.jobStatus；
+     * 其它工具保持 preflight 条件摘要与 check_job_status 的结构化状态投影。
      */
-    public static String acceptedJobStatus(String toolName, ToolOutcome outcome, Long createdJobId) {
-        if (!AiToolNames.START_PRECHECK.equals(toolName) || outcome != ToolOutcome.OK
-                || createdJobId == null || createdJobId <= 0L) {
-            return null;
+    public static ToolResultEnvelope fromPending(PendingToolCall pending, String argumentsJson, String message) {
+        String args = argumentsJson == null ? pending.getArguments() : argumentsJson;
+        String text = message == null ? StringUtils.defaultString(pending.getResultText()) : message;
+        if (HostLaunchFinalFact.isHostLaunchTool(pending.getName())) {
+            return hostLaunchEnvelope(pending, args, text);
         }
-        return "PENDING";
+        ToolResultEnvelope envelope = of(pending.effectiveOutcome(), pending.effectiveCode(), text, args,
+                pending.getCreatedTaskId(), pending.getCreatedJobId());
+        Object summary = pending.getPreflight().get("conditionSummary");
+        if (summary instanceof String conditionSummary) {
+            envelope = envelope.withConditionSummary(conditionSummary);
+        }
+        return envelope.withJobStatus(pending.effectiveJobStatus());
+    }
+
+    private static ToolResultEnvelope hostLaunchEnvelope(PendingToolCall pending, String argumentsJson, String text) {
+        ToolOutcome outcome = pending.effectiveOutcome();
+        String status = pending.effectiveLaunchJobStatus();
+        Map<String, Object> baseTarget = withStatus(targetOf(argumentsJson, pending.getCreatedTaskId(),
+                pending.getCreatedJobId()), status);
+        if (outcome != ToolOutcome.OK) {
+            String code = pending.effectiveCode();
+            return envelope(outcome.isOk(), code, outcome.wire(), outcome.isRetryable(code), baseTarget, text);
+        }
+        try {
+            HostLaunchFinalFact fact = HostLaunchFinalFact.fromPreflight(pending.getPreflight());
+            if (fact == null) {
+                throw new IllegalArgumentException("Host launch final fact is missing");
+            }
+            if (!HostLaunchFinalFact.isSuccessStatus(status)) {
+                throw new IllegalArgumentException("Host launch job status is unreadable");
+            }
+            if (ObjectUtils.notEqual(fact.message(), StringUtils.defaultString(pending.getResultText()))) {
+                throw new IllegalArgumentException("Host launch final fact message does not match resultText");
+            }
+            Long createdJobId = pending.getCreatedJobId();
+            if (createdJobId == null || createdJobId <= 0L
+                    || ObjectUtils.notEqual(String.valueOf(createdJobId), String.valueOf(fact.target().get("jobId")))
+                    || !isBaseIdentityMatched(fact.target(), baseTarget)) {
+                throw new IllegalArgumentException("Host launch final fact identity does not match");
+            }
+            Map<String, Object> target = new LinkedHashMap<>(fact.target());
+            target.put("status", status);
+            return envelope(true, null, ToolOutcome.OK.wire(), false, target, fact.message());
+        } catch (RuntimeException ex) {
+            log.warn("Host launch final fact is missing or invalid; projecting UNKNOWN toolCallId={}",
+                    pending.getToolCallId(), ex);
+            return envelope(false, ToolOutcome.CODE_TOOL_RESULT_MISSING, ToolOutcome.UNKNOWN.wire(), false,
+                    baseTarget, HostLaunchFinalFact.HOST_FINAL_FACT_INVALID_TEXT);
+        }
+    }
+
+    private static ToolResultEnvelope envelope(boolean ok, String code, String outcome, boolean retryable,
+                                               Map<String, Object> target, String message) {
+        String text = StringUtils.defaultString(message);
+        ToolResultEnvelope.TargetStatus targetStatus = MapUtils.isNotEmpty(target)
+                ? ToolResultEnvelope.TargetStatus.PRESENT : ToolResultEnvelope.TargetStatus.MISSING;
+        return new ToolResultEnvelope(ok, code, outcome, retryable, target, text, false, null, text.length(),
+                text.length(), null, targetStatus);
     }
 
     /**
      * 从参数 JSON 提取目标资源；读取不到目标时返回不可变空 Map。
      */
     public static Map<String, Object> targetOf(String argumentsJson) {
-        return targetOf(argumentsJson, null, null, null);
+        return targetOf(argumentsJson, null, null);
     }
 
     public static Map<String, Object> targetOf(String argumentsJson, Long createdJobId) {
-        return targetOf(argumentsJson, null, createdJobId, null);
+        return targetOf(argumentsJson, null, createdJobId);
     }
 
     /**
      * 从参数目标与执行事实组成投影；缺失或非法任务号/作业号保持缺失。
      */
     public static Map<String, Object> targetOf(String argumentsJson, Long createdTaskId, Long createdJobId) {
-        return targetOf(argumentsJson, createdTaskId, createdJobId, null);
-    }
-
-    /**
-     * 带创建受理状态快照的目标投影（同槽/同信封三面共用：模型信封、SSE 帧、历史投影）。
-     */
-    public static Map<String, Object> targetOf(String argumentsJson, Long createdTaskId, Long createdJobId,
-                                               String jobAcceptanceStatus) {
-        return targetOf(argumentsJson, createdTaskId, createdJobId, jobAcceptanceStatus, null);
-    }
-
-    /**
-     * 带作业状态的结构化目标投影：{@code jobStatus} 为 null/空白时不写键，未知不猜。
-     */
-    public static Map<String, Object> targetOf(String argumentsJson, Long createdTaskId, Long createdJobId,
-                                               String jobAcceptanceStatus, String jobStatus) {
-        Map<String, Object> target = withCreatedIds(readTarget(argumentsJson).value(), createdTaskId, createdJobId,
-                jobAcceptanceStatus);
-        return withJobStatus(target, jobStatus);
+        return withCreatedIds(readTarget(argumentsJson).value(), createdTaskId, createdJobId);
     }
 
     private static Map<String, Object> withCreatedIds(Map<String, Object> target, Long createdTaskId,
-                                                      Long createdJobId, String jobAcceptanceStatus) {
-        if ((createdTaskId == null || createdTaskId <= 0L) && (createdJobId == null || createdJobId <= 0L)
-                && StringUtils.isBlank(jobAcceptanceStatus)) {
+                                                      Long createdJobId) {
+        if ((createdTaskId == null || createdTaskId <= 0L) && (createdJobId == null || createdJobId <= 0L)) {
             return target;
         }
         Map<String, Object> copy = new LinkedHashMap<>(MapUtils.emptyIfNull(target));
@@ -238,9 +267,28 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         if (createdJobId != null && createdJobId > 0L) {
             copy.put("jobId", String.valueOf(createdJobId));
         }
-        if (StringUtils.isNotBlank(jobAcceptanceStatus)) {
-            copy.put("status", jobAcceptanceStatus);
+        return Collections.unmodifiableMap(copy);
+    }
+
+    private static boolean isBaseIdentityMatched(Map<String, Object> target, Map<String, Object> baseTarget) {
+        return isKeyMatched(target, baseTarget, "taskId") && isKeyMatched(target, baseTarget, "jobId");
+    }
+
+    private static boolean isKeyMatched(Map<String, Object> target, Map<String, Object> baseTarget, String key) {
+        Object base = baseTarget == null ? null : baseTarget.get(key);
+        if (base == null) {
+            return false;
         }
+        Object actual = target == null ? null : target.get(key);
+        return actual != null && Objects.equals(String.valueOf(base), String.valueOf(actual));
+    }
+
+    private static Map<String, Object> withStatus(Map<String, Object> target, String status) {
+        if (StringUtils.isBlank(status)) {
+            return target;
+        }
+        Map<String, Object> copy = new LinkedHashMap<>(MapUtils.emptyIfNull(target));
+        copy.put("status", status);
         return Collections.unmodifiableMap(copy);
     }
 

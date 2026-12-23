@@ -78,22 +78,7 @@ public class ToolUnknownReconciler {
         // ① 台账：唯一能给出确定结局的一跳（空表 = 没查到，不是"命中一条空记录"）
         Map<String, Object> ledger = this.store.idemFor(runId, toolCallId);
         if (MapUtils.isNotEmpty(ledger)) {
-            String executedBy = ObjectUtils.toString(ledger.get("executedBy"), (String) null);
-            ToolOutcome outcome = ToolOutcome.fromWire(ObjectUtils.toString(ledger.get("outcome"), (String) null));
-            String resultText = ObjectUtils.toString(ledger.get("resultText"), (String) null);
-            if (outcome != null && outcome != ToolOutcome.UNKNOWN) {
-                log.info("UNKNOWN reconciliation hit the ledger runId={} toolCallId={} outcome={}", runId, toolCallId,
-                        outcome.wire());
-                return new Reconciliation(true, outcome, ObjectUtils.toString(ledger.get("code"), (String) null),
-                        StringUtils.defaultString(resultText), executedBy,
-                        ObjectUtils.toString(ledger.get(PendingToolCall.JOB_STATUS), (String) null));
-            }
-            // 台账命中但结局本身就是 unknown：保持 UNKNOWN（不能把"没判定出来"写成成功）
-            String text = StringUtils.defaultIfBlank(resultText,
-                    "台账记录存在但结局为 UNKNOWN：无法判定该调用是否已执行，需人工对账。");
-            log.warn("UNKNOWN reconciliation hit the ledger but the outcome is still unknown (stays UNKNOWN) runId={} toolCallId={}", runId,
-                    toolCallId);
-            return new Reconciliation(true, ToolOutcome.UNKNOWN, null, text, executedBy, null);
+            return reconcileLedgerHit(runId, pending, ledger);
         }
 
         // ② 认领：有人拿了执行权、尚未交付
@@ -120,22 +105,102 @@ public class ToolUnknownReconciler {
         return unknown("台账与认领记录里都没有该调用的执行痕迹，无法判定，需人工对账。");
     }
 
+    private Reconciliation reconcileLedgerHit(String runId, PendingToolCall pending, Map<String, Object> ledger) {
+        String toolCallId = pending.getToolCallId();
+        String executedBy = ObjectUtils.toString(ledger.get("executedBy"), (String) null);
+        ToolOutcome outcome = ToolOutcome.fromWire(ObjectUtils.toString(ledger.get("outcome"), (String) null));
+        String resultText = ObjectUtils.toString(ledger.get("resultText"), (String) null);
+        String jobStatus = ObjectUtils.toString(ledger.get(PendingToolCall.JOB_STATUS), (String) null);
+        Long createdTaskId = longValueOf(ledger.get(PendingToolCall.CREATED_TASK_ID));
+        Long createdJobId = longValueOf(ledger.get(PendingToolCall.CREATED_JOB_ID));
+        if (outcome == null || outcome == ToolOutcome.UNKNOWN) {
+            String text = StringUtils.defaultIfBlank(resultText,
+                    "台账记录存在但结局为 UNKNOWN：无法判定该调用是否已执行，需人工对账。");
+            log.warn("UNKNOWN reconciliation hit the ledger but the outcome is still unknown (stays UNKNOWN) runId={} toolCallId={}",
+                    runId, toolCallId);
+            return new Reconciliation(true, ToolOutcome.UNKNOWN, null, text, executedBy, null, null, null, null);
+        }
+        if (HostLaunchFinalFact.isHostLaunchTool(pending.getName()) && outcome == ToolOutcome.OK) {
+            HostLaunchFinalFact finalFact = reconcileFinalFact(runId, pending, ledger, resultText, jobStatus,
+                    createdTaskId, createdJobId);
+            if (finalFact == null) {
+                return new Reconciliation(true, ToolOutcome.UNKNOWN, null,
+                        "台账记录存在但最终事实缺失或无效：无法判定该调用是否已成功，需人工对账。",
+                        executedBy, jobStatus, createdTaskId, createdJobId, null);
+            }
+            return new Reconciliation(true, outcome, ObjectUtils.toString(ledger.get("code"), (String) null),
+                    StringUtils.defaultString(resultText), executedBy, jobStatus, createdTaskId, createdJobId,
+                    finalFact);
+        }
+        log.info("UNKNOWN reconciliation hit the ledger runId={} toolCallId={} outcome={}", runId, toolCallId,
+                outcome.wire());
+        return new Reconciliation(true, outcome, ObjectUtils.toString(ledger.get("code"), (String) null),
+                StringUtils.defaultString(resultText), executedBy, jobStatus, createdTaskId, createdJobId, null);
+    }
+
     private static Reconciliation unknown(String text) {
-        return new Reconciliation(false, ToolOutcome.UNKNOWN, null, text, null, null);
+        return new Reconciliation(false, ToolOutcome.UNKNOWN, null, text, null, null, null, null, null);
+    }
+
+    private static HostLaunchFinalFact reconcileFinalFact(String runId, PendingToolCall pending,
+                                                          Map<String, Object> ledger, String resultText,
+                                                          String jobStatus, Long createdTaskId, Long createdJobId) {
+        try {
+            Object raw = ledger.get(HostLaunchFinalFact.PREFLIGHT_KEY);
+            HostLaunchFinalFact fact = raw == null ? null : HostLaunchFinalFact.fromMap(raw);
+            if (fact == null) {
+                throw new IllegalArgumentException("Ledger finalFact is missing");
+            }
+            if (ObjectUtils.notEqual(fact.message(), StringUtils.defaultString(resultText))) {
+                throw new IllegalArgumentException("Ledger finalFact message does not match resultText");
+            }
+            if (!HostLaunchFinalFact.isSuccessStatus(jobStatus)) {
+                throw new IllegalArgumentException("Ledger jobStatus is missing or invalid");
+            }
+            Long taskId = createdTaskId != null ? createdTaskId
+                    : ToolTargetResolver.taskIdOf(pending.getArguments());
+            if (!HostLaunchFinalFact.isIdentityMatched(fact.target(), taskId, createdJobId)) {
+                throw new IllegalArgumentException("Ledger finalFact identity does not match ledger ids");
+            }
+            return fact;
+        } catch (RuntimeException ex) {
+            log.warn("UNKNOWN reconciliation ledger finalFact is invalid; stays UNKNOWN runId={} toolCallId={}",
+                    runId, pending.getToolCallId(), ex);
+            return null;
+        }
+    }
+
+    private static Long longValueOf(Object raw) {
+        if (raw instanceof Number number) {
+            return number.longValue();
+        }
+        if (raw instanceof String text && StringUtils.isNotBlank(text)) {
+            try {
+                return Long.valueOf(text);
+            } catch (NumberFormatException ex) {
+                log.warn("Ignoring non-numeric ledger id during UNKNOWN reconciliation", ex);
+                return null;
+            }
+        }
+        return null;
     }
 
     /**
      * 对账结论。
      *
-     * @param ledgerHit  是否命中台账（唯一可能"收敛为确定结局"的一跳）
-     * @param outcome    结论结局（只有 {@code ledgerHit && outcome != UNKNOWN} 时才可写回条目）
-     * @param code       结论码（取自台账，可空）
-     * @param text       人读文案（台账原文，或"保持 UNKNOWN + 为什么"的如实措辞）
-     * @param executedBy 台账里的执行者（未命中为空）
-     * @param jobStatus  台账里的结构化作业状态（未命中为空；由 effectiveJobStatus 校验）
+     * @param ledgerHit    是否命中台账（唯一可能"收敛为确定结局"的一跳）
+     * @param outcome      结论结局（只有 {@code ledgerHit && outcome != UNKNOWN} 时才可写回条目）
+     * @param code         结论码（取自台账，可空）
+     * @param text         人读文案（台账原文，或"保持 UNKNOWN + 为什么"的如实措辞）
+     * @param executedBy   台账里的执行者（未命中为空）
+     * @param jobStatus    台账里的结构化作业状态（未命中为空；由 effectiveJobStatus 校验）
+     * @param createdTaskId 台账里的任务号（未命中为空）
+     * @param createdJobId  台账里的作业号（未命中为空）
+     * @param finalFact     台账里的宿主启动最终事实（非成功启动或畸形为空）
      */
     public record Reconciliation(boolean ledgerHit, ToolOutcome outcome, String code, String text,
-                                 String executedBy, String jobStatus) {
+                                 String executedBy, String jobStatus, Long createdTaskId, Long createdJobId,
+                                 HostLaunchFinalFact finalFact) {
 
         /**
          * 是否收敛为确定结局（只有这一种情况允许覆盖条目的 outcome）。

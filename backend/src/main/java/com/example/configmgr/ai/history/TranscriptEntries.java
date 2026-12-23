@@ -352,11 +352,18 @@ public final class TranscriptEntries {
         state.put("status", status);
         state.put("transcriptSegmentRequired", pending.isTranscriptSegmentRequired());
         state.put("transcriptReasoningVisible", pending.isTranscriptReasoningVisible());
-        if (!PendingToolCall.PENDING.equals(status) && !PendingToolCall.APPROVED.equals(status)) {
-            ToolOutcome persisted = ToolOutcome.fromWire(pending.getOutcome());
-            state.put("outcome", (persisted == null ? ToolOutcome.UNKNOWN : persisted).wire());
+        boolean terminal = ObjectUtils.notEqual(PendingToolCall.PENDING, status)
+                && ObjectUtils.notEqual(PendingToolCall.APPROVED, status);
+        ToolResultEnvelope projected = ToolResultEnvelope.fromPending(pending, pending.getArguments(),
+                pending.getResultText());
+        ToolOutcome outcome = terminal ? ToolOutcome.fromWire(projected.outcome()) : pending.effectiveOutcome();
+        if (outcome == null) {
+            outcome = ToolOutcome.UNKNOWN;
         }
-        String code = pending.effectiveCode();
+        if (terminal) {
+            state.put("outcome", outcome.wire());
+        }
+        String code = terminal ? projected.code() : pending.effectiveCode();
         if (code != null) {
             state.put("code", code);
         }
@@ -377,26 +384,23 @@ public final class TranscriptEntries {
         }
         putConfirmedExportValues(state, pending, kind, status);
         putConfirmedImportValues(state, pending, kind, status);
-        String jobStatus = pending.effectiveJobStatus();
-        Map<String, Object> target = ToolResultEnvelope.targetOf(pending.getArguments(), pending.getCreatedTaskId(),
-                pending.getCreatedJobId(), ToolResultEnvelope.acceptedJobStatus(pending.getName(),
-                        pending.effectiveOutcome(), pending.getCreatedJobId()), jobStatus);
+        Map<String, Object> target = projected.target();
         if (MapUtils.isNotEmpty(target)) {
             state.put("target", target);
         }
-        putUserTextAndPreflight(state, pending, code, target);
+        putUserTextAndPreflight(state, pending, outcome, code, target);
         return state;
     }
 
-    private static void putUserTextAndPreflight(Map<String, Object> state, PendingToolCall pending, String code,
-                                                Map<String, Object> target) {
+    private static void putUserTextAndPreflight(Map<String, Object> state, PendingToolCall pending,
+                                                ToolOutcome outcome, String code, Map<String, Object> target) {
         Map<String, Object> userTextArgs = new LinkedHashMap<>();
         if (ErrorCodes.PRECHECK_FAILED.equals(code)) {
             userTextArgs.putAll(ToolResultUserText.preflightUserTextArgs(pending.getPreflight()));
         }
         Map<String, Object> displayArgs = new LinkedHashMap<>(target);
         displayArgs.putAll(userTextArgs);
-        String userTextCode = ToolResultUserText.userTextCode(pending.effectiveOutcome(), pending.getName(), code, displayArgs);
+        String userTextCode = ToolResultUserText.userTextCode(outcome, pending.getName(), code, displayArgs);
         if (userTextCode != null) {
             state.put("userTextCode", userTextCode);
         }

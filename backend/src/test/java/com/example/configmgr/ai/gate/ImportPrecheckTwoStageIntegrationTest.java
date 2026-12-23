@@ -336,7 +336,7 @@ class ImportPrecheckTwoStageIntegrationTest {
         String text = this.manager.resolvePending(this.runId, prompt(),
                 this.store.pending(this.runId, pendingToolCallId()));
 
-        assertThat(text).contains("预检作业已启动");
+        assertThat(text).contains("预检作业已创建");
         assertThat(digestCountsInsideLock).containsExactly(List.of(1L, 1L));
         for (String key : keys) {
             verify(this.fileStorage, times(2)).digest(key);

@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,6 +34,39 @@ class RunStoreJobFactTest {
 
             assertThat(this.store.ledger("run-job-status-ledger")).singleElement().satisfies(record ->
                     assertThat(record).containsEntry("jobStatus", "FAILED"));
+        }
+    }
+
+    @Test
+    void executionLedgerRoundTripPreservesFinalFactAndStartJobStatus() {
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId("call-host-start");
+        pending.setName("start_export");
+        pending.setKind(PendingToolCall.KIND_CONFIRM);
+        pending.setArguments("{\"taskId\":7}");
+        pending.setOutcome(ToolOutcome.OK.wire());
+        pending.setExecuted(true);
+        pending.setCreatedJobId(501L);
+        pending.setJobStatus("RUNNING");
+        Map<String, Object> target = new java.util.LinkedHashMap<>();
+        target.put("taskId", "7");
+        target.put("jobId", "501");
+        target.put("conditionSummary", "不筛选（全部数据）");
+        Map<String, Object> preflight = new java.util.LinkedHashMap<>();
+        preflight.put("reportHash", "approved-hash");
+        preflight.put("finalFact", Map.of("target", target, "message", "导出作业已创建"));
+        pending.setPreflight(preflight);
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 7L)) {
+            this.store.appendLedger("run-final-fact-ledger", pending, "导出作业已创建");
+
+            assertThat(this.store.ledger("run-final-fact-ledger")).singleElement().satisfies(record -> {
+                assertThat(record)
+                        .containsEntry("preflightHash", "approved-hash")
+                        .containsEntry("jobStatus", "RUNNING")
+                        .containsEntry("finalFact", Map.of("target", target, "message", "导出作业已创建"));
+                assertThat(record).doesNotContainKey("preflight");
+            });
         }
     }
 

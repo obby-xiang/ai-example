@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.gate.HostLaunchFinalFact;
 import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.tool.AiContext;
@@ -5091,7 +5092,11 @@ public class RunStore {
         if (pending.getCreatedJobId() != null) {
             record.put(PendingToolCall.CREATED_JOB_ID, String.valueOf(pending.getCreatedJobId()));
         }
-        String jobStatus = pending.effectiveJobStatus();
+        Object finalFact = pending.getPreflight().get(HostLaunchFinalFact.PREFLIGHT_KEY);
+        if (finalFact != null) {
+            record.put(HostLaunchFinalFact.PREFLIGHT_KEY, finalFact);
+        }
+        String jobStatus = pending.effectiveStructuredJobStatus();
         if (jobStatus != null) {
             record.put(PendingToolCall.JOB_STATUS, jobStatus);
         }

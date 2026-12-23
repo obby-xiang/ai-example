@@ -19,6 +19,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -209,6 +210,99 @@ class TerminalToolPairingTest {
 		ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(paired.getResponses().getFirst().responseData());
 		assertThat(envelope.message()).isEqualTo("作业 #41 [EXPORT] 状态:RUNNING 进度:1/4 错误:0");
 		assertThat(envelope.target()).containsEntry("jobId", "41").containsEntry("jobStatus", "FAILED");
+	}
+
+	@Test
+	void failureHistoryCarriesSettledStartLaunchFinalFactWithoutLosingTarget() {
+		ResilientChatService service = service();
+		String message = "经用户确认，导出作业已创建（作业 #501），启动返回时状态：RUNNING。";
+		PendingToolCall launch = pending(CALL_A);
+		launch.setName("start_export");
+		launch.setArguments("{\"taskId\":\"7\"}");
+		launch.setStatus(PendingToolCall.EXECUTED);
+		launch.setExecuted(true);
+		launch.setOutcome(ToolOutcome.OK.wire());
+		launch.setResultText(message);
+		launch.setCreatedTaskId(7L);
+		launch.setCreatedJobId(501L);
+		launch.setJobStatus("RUNNING");
+		Map<String, Object> target = new java.util.LinkedHashMap<>();
+		target.put("taskId", "7");
+		target.put("jobId", "501");
+		target.put("defCodes", List.of("MERP_HTAX_SS_140"));
+		target.put("configSummary", "MERP_HTAX_SS_140（配置甲）");
+		target.put("conditions", Map.of("fields", List.of()));
+		target.put("conditionSummary", "不筛选（全部数据）");
+		launch.setPreflight(Map.of("finalFact", Map.of("target", target, "message", message)));
+		when(this.store.pending(RUN_ID, CALL_A)).thenReturn(launch);
+		List<Message> history = List.of(new UserMessage("请启动导出"), assistantWithCalls(CALL_A));
+		RunSnapshot snapshot = snapshot(history, launch);
+
+		List<Message> result = service.failureHistory(snapshot, "", "", "AI_UPSTREAM_TIMEOUT", "上游超时");
+
+		ToolResponseMessage paired = result.stream()
+				.filter(ToolResponseMessage.class::isInstance)
+				.map(ToolResponseMessage.class::cast)
+				.findFirst()
+				.orElseThrow(() -> new AssertionError("历史缺少工具响应配对"));
+		ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(paired.getResponses().getFirst().responseData());
+		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
+		assertThat(envelope.message()).isEqualTo(message);
+		assertThat(envelope.target()).containsEntry("taskId", "7")
+				.containsEntry("jobId", "501")
+				.containsEntry("conditionSummary", "不筛选（全部数据）")
+				.containsEntry("status", "RUNNING");
+	}
+
+	@Test
+	void cancelledRoundPreservesSettledUnknownHostLaunchWithoutJobId() {
+		ResilientChatService service = service();
+		PendingToolCall unknown = pending(CALL_A);
+		unknown.setName("start_export");
+		unknown.setArguments("{\"taskId\":\"7\"}");
+		unknown.setStatus(PendingToolCall.EXECUTED);
+		unknown.setExecuted(true);
+		unknown.setOutcome(ToolOutcome.UNKNOWN.wire());
+		unknown.setCode(ToolOutcome.CODE_TOOL_RESULT_MISSING);
+		unknown.setResultText("导出启动未返回可识别的作业，是否已创建尚不确定。");
+		when(this.store.pending(RUN_ID, CALL_A)).thenReturn(unknown);
+		List<Message> history = List.of(new UserMessage("请启动导出"), assistantWithCalls(CALL_A));
+		RunSnapshot snapshot = snapshot(history, unknown);
+
+		List<Message> out = cancelled(service, new ArrayList<>(history), snapshot, "", "");
+
+		ToolResponseMessage responses = out.stream()
+				.filter(ToolResponseMessage.class::isInstance)
+				.map(ToolResponseMessage.class::cast)
+				.findFirst()
+				.orElseThrow(() -> new AssertionError("历史缺少工具响应配对"));
+		ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(responses.getResponses().getFirst().responseData());
+		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.UNKNOWN.wire());
+		assertThat(envelope.code()).isEqualTo(ToolOutcome.CODE_TOOL_RESULT_MISSING);
+		assertThat(envelope.message()).isEqualTo("导出启动未返回可识别的作业，是否已创建尚不确定。");
+		assertThat(envelope.target()).containsEntry("taskId", "7").doesNotContainKey("jobId");
+	}
+
+	@Test
+	void cancelledRoundStillUsesCancelledFamilyForUnsettledHostLaunch() {
+		ResilientChatService service = service();
+		PendingToolCall approved = pending(CALL_A);
+		approved.setName("start_export");
+		approved.setArguments("{\"taskId\":\"7\"}");
+		approved.setStatus(PendingToolCall.APPROVED);
+		List<Message> history = List.of(new UserMessage("请启动导出"), assistantWithCalls(CALL_A));
+		RunSnapshot snapshot = snapshot(history, approved);
+
+		List<Message> out = cancelled(service, new ArrayList<>(history), snapshot, "", "");
+
+		ToolResponseMessage responses = out.stream()
+				.filter(ToolResponseMessage.class::isInstance)
+				.map(ToolResponseMessage.class::cast)
+				.findFirst()
+				.orElseThrow(() -> new AssertionError("历史缺少工具响应配对"));
+		ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(responses.getResponses().getFirst().responseData());
+		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.CANCELLED.wire());
+		assertThat(envelope.code()).isEqualTo(ToolOutcome.CODE_RUN_CANCELLED);
 	}
 
 	private ResilientChatService service() {

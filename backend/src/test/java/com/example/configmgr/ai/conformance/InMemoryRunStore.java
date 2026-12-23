@@ -1131,7 +1131,11 @@ public class InMemoryRunStore extends RunStore {
 		if (pending.getCreatedJobId() != null) {
 			record.put(PendingToolCall.CREATED_JOB_ID, String.valueOf(pending.getCreatedJobId()));
 		}
-		String jobStatus = pending.effectiveJobStatus();
+		Object finalFact = pending.getPreflight().get(com.example.configmgr.ai.gate.HostLaunchFinalFact.PREFLIGHT_KEY);
+		if (finalFact != null) {
+			record.put(com.example.configmgr.ai.gate.HostLaunchFinalFact.PREFLIGHT_KEY, finalFact);
+		}
+		String jobStatus = pending.effectiveStructuredJobStatus();
 		if (jobStatus != null) {
 			record.put(PendingToolCall.JOB_STATUS, jobStatus);
 		}

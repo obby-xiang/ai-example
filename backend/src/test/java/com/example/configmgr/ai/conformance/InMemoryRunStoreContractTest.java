@@ -5,7 +5,6 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -109,6 +108,38 @@ class InMemoryRunStoreContractTest {
 	}
 
 	@Test
+	void atomicSettlementWritesFinalFactAndJobStatusToPendingAndLedger() {
+		PendingToolCall seeded = this.store.pendingRaw(RUN_ID, CALL_ID);
+		seeded.setName("start_export");
+		seeded.setArguments("{\"taskId\":7}");
+		seeded.setCreatedJobId(501L);
+		seeded.setJobStatus("RUNNING");
+		Map<String, Object> target = new java.util.LinkedHashMap<>();
+		target.put("taskId", "7");
+		target.put("jobId", "501");
+		Map<String, Object> finalFact = Map.of("target", target, "message", "导出作业已创建");
+		seeded.setPreflight(Map.of("reportHash", "approved-hash", "finalFact", finalFact));
+		this.store.putPending(RUN_ID, seeded);
+		RunStore.ClaimResult claim = this.store.tryClaimExecution(RUN_ID, CALL_ID, INSTANCE);
+		assertThat(claim.isWon()).isTrue();
+		PendingToolCall settlement = this.store.pendingRaw(RUN_ID, CALL_ID);
+		settlement.setStatus(PendingToolCall.EXECUTED);
+		settlement.setOutcome("ok");
+		settlement.setResultText("导出作业已创建");
+
+		boolean written = this.store.isExecutionCompletedWithLedger(RUN_ID, settlement, "导出作业已创建",
+				claim.epoch(), INSTANCE, false);
+
+		assertThat(written).isTrue();
+		assertThat(this.store.pendingRaw(RUN_ID, CALL_ID).getPreflight())
+				.containsEntry("reportHash", "approved-hash")
+				.containsEntry("finalFact", finalFact);
+		assertThat(this.store.ledger(RUN_ID)).singleElement().satisfies(record -> assertThat(record)
+				.containsEntry("jobStatus", "RUNNING")
+				.containsEntry("finalFact", finalFact));
+	}
+
+	@Test
 	void claimMismatchIsRefusedAsTypedInfrastructureError() {
 		PendingToolCall settlement = this.store.pendingRaw(RUN_ID, CALL_ID);
 		settlement.setStatus(PendingToolCall.EXECUTED);
@@ -152,7 +183,7 @@ class InMemoryRunStoreContractTest {
 		seedDue("run-due-c", dueC - zombieAgeMs);
 
 		long now = 10_000_000L;
-		String memberA = RunKeyScope.indexMember(1L, 101L, "run-due-a");
+		String memberA = "run-due-a";
 		List<RunStore.RecoveryCandidate> page = this.store.recoveryDueRecordsAfter(now, dueA, memberA, 10);
 
 		assertThat(page).as("游标模式不得把更高 score 的候选提前带出")

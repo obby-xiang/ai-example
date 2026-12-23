@@ -13,8 +13,10 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -85,8 +87,11 @@ class ToolUnknownReconcilerTest {
 			this.toolRegistry, this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties),
 			List.of(), null, null, null, this.reconciler);
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf(anyString())).thenReturn(ToolMeta.Channel.BACKEND);
@@ -95,6 +100,13 @@ class ToolUnknownReconcilerTest {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setContext(AiContext.of("export", "EXPORT", "EXPORT", 7L, null).toMap());
 		this.store.save(snapshot);
+	}
+
+	@AfterEach
+	void tearDown() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	// ── U1：台账命中非 unknown ⇒ 采用台账结局 ───────────────────────────────
@@ -175,7 +187,10 @@ class ToolUnknownReconcilerTest {
 
 	@Test
 	void resolvePendingAdoptsLedgerOutcomeForUnknownEntry() {
-		seedLedger(ToolOutcome.OK, null, "台账结局：作业已启动（作业 #4221）", "instance-other");
+		Map<String, Object> finalFact = Map.of("target", exportTarget("7", "4221"),
+				"message", "台账结局：作业已启动（作业 #4221）");
+		seedLedger(ToolOutcome.OK, null, "台账结局：作业已启动（作业 #4221）", "instance-other", "RUNNING",
+				4221L, finalFact);
 		PendingToolCall pending = pendingBackend();
 		pending.setStatus(PendingToolCall.EXECUTED);
 		pending.setOutcome(ToolOutcome.UNKNOWN.wire());
@@ -189,6 +204,37 @@ class ToolUnknownReconcilerTest {
 		PendingToolCall stored = this.store.pending(RUN_ID, CALL_ID);
 		assertThat(stored.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
 		assertThat(stored.getExecutedBy()).isEqualTo("instance-other");
+		assertThat(stored.getCreatedJobId()).isEqualTo(4221L);
+		assertThat(stored.getPreflight()).containsEntry("finalFact", finalFact);
+		assertThat(stored.asMap()).containsEntry("jobStatus", "RUNNING");
+	}
+
+	@Test
+	void ledgerOkStartLaunchWithoutValidFinalFactStaysUnknown() {
+		seedLedger(ToolOutcome.OK, null, "看似成功的旧文案", "instance-other", "RUNNING", 4221L, null);
+		PendingToolCall pending = pendingBackend();
+		pending.setOutcome(ToolOutcome.UNKNOWN.wire());
+
+		ToolUnknownReconciler.Reconciliation result = this.reconciler.reconcile(RUN_ID, pending);
+
+		assertThat(result.isAdopted()).isFalse();
+		assertThat(result.outcome()).isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(result.text()).contains("最终事实").contains("需人工对账");
+	}
+
+	@Test
+	void ledgerOkStartLaunchWithoutRealJobIdStaysUnknownEvenWithWellFormedFinalFact() {
+		Map<String, Object> finalFact = Map.of("target", exportTarget("7", "4221"),
+				"message", "看似成功但无真实 jobId");
+		seedLedger(ToolOutcome.OK, null, "看似成功但无真实 jobId", "instance-other", "RUNNING", null,
+				finalFact);
+		PendingToolCall pending = pendingBackend();
+
+		ToolUnknownReconciler.Reconciliation result = this.reconciler.reconcile(RUN_ID, pending);
+
+		assertThat(result.isAdopted()).isFalse();
+		assertThat(result.outcome()).isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(result.text()).contains("最终事实").contains("需人工对账");
 	}
 
 	@Test
@@ -207,6 +253,17 @@ class ToolUnknownReconcilerTest {
 
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────
 
+	private static Map<String, Object> exportTarget(String taskId, String jobId) {
+		Map<String, Object> target = new java.util.LinkedHashMap<>();
+		target.put("taskId", taskId);
+		target.put("jobId", jobId);
+		target.put("defCodes", List.of("MERP_HTAX_SS_140"));
+		target.put("configSummary", "MERP_HTAX_SS_140（配置甲）");
+		target.put("conditions", Map.of("fields", List.of()));
+		target.put("conditionSummary", "不筛选（全部数据）");
+		return target;
+	}
+
 	private PendingToolCall pendingBackend() {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(CALL_ID);
@@ -220,6 +277,11 @@ class ToolUnknownReconcilerTest {
 	}
 
 	private void seedLedger(ToolOutcome outcome, String code, String resultText, String executedBy) {
+		seedLedger(outcome, code, resultText, executedBy, null, null, null);
+	}
+
+	private void seedLedger(ToolOutcome outcome, String code, String resultText, String executedBy,
+							String jobStatus, Long createdJobId, Map<String, Object> finalFact) {
 		PendingToolCall seeded = new PendingToolCall();
 		seeded.setToolCallId(CALL_ID);
 		seeded.setName("start_export");
@@ -229,6 +291,11 @@ class ToolUnknownReconcilerTest {
 		seeded.setCode(code);
 		seeded.setExecuted(true);
 		seeded.setExecutedBy(executedBy);
+		seeded.setCreatedJobId(createdJobId);
+		seeded.setJobStatus(jobStatus);
+		if (finalFact != null) {
+			seeded.setPreflight(Map.of("finalFact", finalFact));
+		}
 		this.store.appendLedger(RUN_ID, seeded, resultText);
 	}
 

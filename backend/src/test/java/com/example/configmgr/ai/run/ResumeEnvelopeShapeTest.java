@@ -163,6 +163,92 @@ class ResumeEnvelopeShapeTest {
 		assertThat(envelope.target()).containsEntry("jobId", "41").containsEntry("jobStatus", "FAILED");
 	}
 
+	@Test
+	void resumedStartLaunchEnvelopeReadsFinalFactTargetAndStatus() {
+		String message = "经用户确认，导出作业已创建（作业 #501），启动返回时状态：RUNNING。";
+		PendingToolCall inFlight = startLaunchEntry(message);
+		PendingToolCall stored = startLaunchEntry(message);
+		seedSuspendedRun(inFlight, stored);
+		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
+			.thenReturn(new Prompt(List.of()));
+		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
+			.thenReturn(message);
+		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
+		doAnswer(invocation -> {
+			invocation.getArgument(0, Runnable.class).run();
+			return null;
+		}).when(this.executor).execute(any(Runnable.class));
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		ToolResponseMessage toolMessage = toolMessage(this.codec.deserializeAll(snapshot.getMessageJson()));
+		ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolMessage.getResponses().get(0).responseData());
+		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
+		assertThat(envelope.message()).isEqualTo(message);
+		assertThat(envelope.target()).containsEntry("taskId", "7")
+				.containsEntry("jobId", "501")
+				.containsEntry("conditionSummary", "不筛选（全部数据）")
+				.containsEntry("status", "RUNNING");
+	}
+
+	@Test
+	void resumedStartLaunchEnvelopeWithMalformedFinalFactBecomesUnknown() {
+		String message = "看似成功的旧结果";
+		PendingToolCall inFlight = startLaunchEntry(message);
+		PendingToolCall stored = startLaunchEntry(message);
+		stored.setPreflight(Map.of("finalFact", Map.of("target", Map.of("taskId", "7"), "message", "不一致")));
+		seedSuspendedRun(inFlight, stored);
+		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
+			.thenReturn(new Prompt(List.of()));
+		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
+			.thenReturn(message);
+		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
+		doAnswer(invocation -> {
+			invocation.getArgument(0, Runnable.class).run();
+			return null;
+		}).when(this.executor).execute(any(Runnable.class));
+
+		this.service.resume(RUN_ID);
+
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		ToolResponseMessage toolMessage = toolMessage(this.codec.deserializeAll(snapshot.getMessageJson()));
+		ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolMessage.getResponses().get(0).responseData());
+		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.UNKNOWN.wire());
+		assertThat(envelope.target()).containsEntry("jobId", "501").containsEntry("status", "RUNNING")
+				.doesNotContainKey("conditionSummary");
+	}
+
+	private PendingToolCall startLaunchEntry(String message) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(CALL_ID);
+		pending.setName("start_export");
+		pending.setType("function");
+		pending.setArguments("{\"taskId\":\"7\"}");
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setOutcome(ToolOutcome.OK.wire());
+		pending.setResultText(message);
+		pending.setExecuted(true);
+		pending.setExecutedBy("instance-old");
+		pending.setCreatedTaskId(7L);
+		pending.setCreatedJobId(501L);
+		pending.setJobStatus("RUNNING");
+		Map<String, Object> target = new java.util.LinkedHashMap<>();
+		target.put("taskId", "7");
+		target.put("jobId", "501");
+		target.put("defCodes", List.of("MERP_HTAX_SS_140"));
+		target.put("configSummary", "MERP_HTAX_SS_140");
+		target.put("conditions", Map.of("fields", List.of()));
+		target.put("conditionSummary", "不筛选（全部数据）");
+		pending.setPreflight(Map.of("reportHash", "approved-hash",
+				"finalFact", Map.of("target", target, "message", message)));
+		return pending;
+	}
+
 	private void seedSuspendedRun(PendingToolCall inFlight, PendingToolCall stored) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(1L);

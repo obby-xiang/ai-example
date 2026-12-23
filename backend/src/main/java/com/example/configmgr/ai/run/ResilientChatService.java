@@ -11,6 +11,7 @@ import com.example.configmgr.ai.context.ContextMeter;
 import com.example.configmgr.ai.context.ContextState;
 import com.example.configmgr.ai.context.MemoryWindow;
 import com.example.configmgr.ai.gate.ConfirmGate;
+import com.example.configmgr.ai.gate.HostLaunchFinalFact;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.SyntheticMessages;
@@ -2995,17 +2996,31 @@ public class ResilientChatService {
         String resultText = StringUtils.isNotBlank(source.getResultText()) ? source.getResultText()
                 : StringUtils.isNotBlank(item.getResultText()) ? item.getResultText() : fallback;
         ToolOutcome outcome = source.effectiveOutcome();
+        if (HostLaunchFinalFact.isHostLaunchTool(item.getName()) && hasSettledLaunchOutcome(source)) {
+            return new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
+                    ToolResultEnvelope.fromPending(source, source.getArguments(), resultText).toJson());
+        }
         if (outcome != ToolOutcome.UNKNOWN) {
             return new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
                     ToolResultEnvelope.of(outcome, source.effectiveCode(), resultText, source.getArguments(),
-                                    source.getCreatedTaskId(), source.getCreatedJobId(),
-                                    ToolResultEnvelope.acceptedJobStatus(item.getName(), outcome,
-                                            source.getCreatedJobId()))
+                                    source.getCreatedTaskId(), source.getCreatedJobId())
                             .withJobStatus(source.effectiveJobStatus())
                             .toJson());
         }
         return new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
                 cancelledRoundToolResult(source, resultText).toJson());
+    }
+
+    private static boolean hasSettledLaunchOutcome(PendingToolCall source) {
+        ToolOutcome persisted = ToolOutcome.fromWire(source.getOutcome());
+        if (persisted == null) {
+            return false;
+        }
+        if (persisted != ToolOutcome.UNKNOWN) {
+            return true;
+        }
+        return source.isExecuted() || PendingToolCall.EXECUTED.equals(source.getStatus())
+                || PendingToolCall.TIMEOUT.equals(source.getStatus());
     }
 
     private record TerminalToolCall(PendingToolCall item, PendingToolCall settled) {

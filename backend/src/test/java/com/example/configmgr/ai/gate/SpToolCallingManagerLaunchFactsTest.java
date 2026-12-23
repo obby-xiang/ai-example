@@ -141,13 +141,25 @@ class SpToolCallingManagerLaunchFactsTest {
         stubConfirmedDraft(new ExportJobInput.Item("MERP_HTAX_SS_140",
                 Map.of("taxCalcCommunityCode", List.of("0001"))));
         when(this.preflight.exportAppliedConditionSummary(any(), anyBoolean())).thenReturn("计税单元：0001");
-        PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+        PendingToolCall pending = hostPending(PendingToolCall.APPROVED,
+                argumentsWithFields("{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\","
+                        + "\"value\":[\"0001\"]}"));
 
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
-        assertThat(text).contains("经用户确认后", "#" + JOB_ID, "MERP_HTAX_SS_140", "计税单元：0001");
-        assertThat(settled(pending).effectiveOutcome()).isEqualTo(ToolOutcome.OK);
-        assertThat(settled(pending).isExecuted()).isTrue();
+        PendingToolCall settled = settled(pending);
+        assertThat(text).contains("经用户确认，导出作业已创建（作业 #" + JOB_ID + "），启动返回时状态：RUNNING。")
+                .contains("MERP_HTAX_SS_140", "计税单元：0001");
+        assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+        assertThat(settled.isExecuted()).isTrue();
+        assertThat(settled.getJobStatus()).isEqualTo("RUNNING");
+        assertThat(settled.getResultText()).isEqualTo(text);
+        HostLaunchFinalFact fact = HostLaunchFinalFact.fromMap(settled.getPreflight().get("finalFact"));
+        assertThat(fact.message()).isEqualTo(text);
+        assertThat(fact.target()).containsEntry("taskId", "7")
+                .containsEntry("jobId", String.valueOf(JOB_ID))
+                .containsEntry("defCodes", List.of("MERP_HTAX_SS_140"))
+                .containsEntry("conditionSummary", "计税单元：0001");
     }
 
     @Test
@@ -158,8 +170,11 @@ class SpToolCallingManagerLaunchFactsTest {
 
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
-        assertThat(text).contains("；筛选：筛选条件以本次启动确认卡为准；配置项取最终任务条目，筛选取最终确认条目的结构化汇总；进度由页面展示。本轮收尾，不自动查询进度或下载，不就预检和启动确认已处理的筛选条件追问或再次请求确认，也不追问或建议补回未采用值。");
-        assertThat(text).doesNotContain("暂未确定", "不筛选（全部数据）", "已设置筛选条件");
+        assertThat(text).contains("；筛选：不筛选（全部数据）；进度由页面展示。本轮收尾，不自动查询进度或下载，不就预检和启动确认已处理的筛选条件追问或再次请求确认，也不追问或建议补回未采用值。");
+        assertThat(text).doesNotContain("暂未确定", "已设置筛选条件");
+        HostLaunchFinalFact fact = HostLaunchFinalFact.fromMap(settled(pending).getPreflight().get("finalFact"));
+        assertThat(fact.target()).containsEntry("conditionSummary", "不筛选（全部数据）")
+                .containsEntry("conditions", Map.of("fields", List.of()));
     }
 
     @Test
@@ -238,15 +253,29 @@ class SpToolCallingManagerLaunchFactsTest {
                 String timeoutText = timeoutManager.resolvePending(timeoutRun, localPrompt(timeoutRun),
                         timeoutPending);
 
-                assertThat(normalText).as(summaryCase.expectedSummary()).contains("；筛选：" + summaryCase.expectedSummary());
-                assertThat(timeoutText).as(summaryCase.expectedSummary())
-                        .contains("；筛选：" + summaryCase.expectedSummary());
-                assertThat(timeoutText).as("normal and timeout summary must be verbatim equal")
-                        .isEqualTo(normalText);
-                assertThat(runStore.pending(normalRun, normalPending.getToolCallId()).effectiveOutcome())
-                        .isEqualTo(ToolOutcome.OK);
+                PendingToolCall settledNormal = runStore.pending(normalRun, normalPending.getToolCallId());
                 PendingToolCall settledTimeout = runStore.pending(timeoutRun, timeoutPending.getToolCallId());
+                HostLaunchFinalFact normalFact = HostLaunchFinalFact.fromMap(
+                        settledNormal.getPreflight().get("finalFact"));
+                HostLaunchFinalFact timeoutFact = HostLaunchFinalFact.fromMap(
+                        settledTimeout.getPreflight().get("finalFact"));
+                assertThat(normalText).as(summaryCase.expectedSummary())
+                        .contains("；筛选：" + summaryCase.expectedSummary())
+                        .contains("启动返回时状态：RUNNING")
+                        .doesNotContain("对账时状态");
+                assertThat(timeoutText).as(summaryCase.expectedSummary())
+                        .contains("；筛选：" + summaryCase.expectedSummary())
+                        .contains("对账时状态：RUNNING")
+                        .doesNotContain("启动返回时状态");
+                assertThat(normalFact.target().get("conditionSummary")).isEqualTo(summaryCase.expectedSummary());
+                assertThat(timeoutFact.target().get("conditionSummary")).isEqualTo(summaryCase.expectedSummary());
+                assertThat(timeoutFact.target()).as("normal and timeout DTO targets must be verbatim equal")
+                        .isEqualTo(normalFact.target());
+                assertThat(timeoutFact.target().get("conditions")).isEqualTo(normalFact.target().get("conditions"));
+                assertThat(settledNormal.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
                 assertThat(settledTimeout.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+                assertThat(settledNormal.getResultText()).isEqualTo(normalFact.message());
+                assertThat(settledTimeout.getResultText()).isEqualTo(timeoutFact.message());
                 assertThat(summaryCase.expectedDropped()).isEqualTo(timeoutText.contains("部分条件不合法")
                         || timeoutText.contains("未识别到有效的筛选条件"));
             }
@@ -271,22 +300,53 @@ class SpToolCallingManagerLaunchFactsTest {
             String text = bounded.resolvePending(RUN_ID, prompt(), pending);
 
             assertThat(text).contains("结局未知");
-            assertThat(text).doesNotContain("经用户确认后", "已启动", "暂未确定");
+            assertThat(text).doesNotContain("经用户确认", "已启动", "暂未确定");
+            PendingToolCall settled = settled(pending);
+            assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.UNKNOWN);
+            assertThat(settled.getPreflight()).doesNotContainKey("finalFact");
+            assertThat(settled.getCreatedJobId()).isNull();
         } finally {
             executor.shutdownNow();
         }
     }
 
     @Test
-    void emptyItemsKeepBaselineTextWithoutConditionSummary() {
+    void ordinaryLaunchExceptionClearsCandidateJobIdFromPendingFreshAndLedger() {
+        stubConfirmedDraft(new ExportJobInput.Item("MERP_HTAX_SS_140", Map.of()));
+        when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
+            invocation.getArgument(1, LongConsumer.class).accept(JOB_ID);
+            throw new IllegalStateException("launch callback failed after job row creation");
+        });
+        PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+        this.manager.resolvePending(RUN_ID, prompt(), pending);
+
+        PendingToolCall settled = settled(pending);
+        assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.FAILED);
+        assertThat(settled.effectiveCode()).isEqualTo(ToolOutcome.CODE_TOOL_EXECUTION_FAILED);
+        assertThat(settled.getCreatedJobId()).isNull();
+        assertThat(settled.getPreflight()).doesNotContainKey("finalFact");
+        assertThat(settled.getJobStatus()).isNull();
+        assertThat(this.store.idemFor(RUN_ID, pending.getToolCallId()))
+                .containsEntry("outcome", ToolOutcome.FAILED.wire())
+                .doesNotContainKey("createdJobId")
+                .doesNotContainKey("jobStatus");
+    }
+
+    @Test
+    void emptyItemsCreateFinalFactWithExplicitNoFilterSummary() {
         stubConfirmedDraft(new ExportJobInput.Item("MERP_HTAX_SS_140", Map.of()));
         PendingToolCall pending = hostPending(PendingToolCall.APPROVED,
                 "{\"taskId\":\"7\",\"items\":[],\"revision\":\"2\",\"fingerprint\":\"sha256:abc\"}");
 
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
-        assertThat(text).contains("#" + JOB_ID);
-        assertThat(text).doesNotContain("暂未确定", "经用户确认后", "配置项");
+        assertThat(text).contains("#" + JOB_ID).contains("不筛选（全部数据）");
+        assertThat(text).doesNotContain("经用户确认后", "已设置筛选条件");
+        HostLaunchFinalFact fact = HostLaunchFinalFact.fromMap(settled(pending).getPreflight().get("finalFact"));
+        assertThat(fact.target()).containsEntry("defCodes", List.of())
+                .containsEntry("conditionSummary", "不筛选（全部数据）")
+                .containsEntry("conditions", Map.of("fields", List.of()));
     }
 
     private void stubConfirmedDraft(ExportJobInput.Item item) {
@@ -312,10 +372,14 @@ class SpToolCallingManagerLaunchFactsTest {
     }
 
     private static String arguments(String status) {
-        String conditions = PendingToolCall.REJECTED.equals(status)
-                ? "{}" : "{\"taxCalcCommunityCode\":[\"0001\"]}";
+        String conditions = PendingToolCall.REJECTED.equals(status) ? "{}" : "{\"fields\":[]}";
         return "{\"taskId\":\"7\",\"items\":[{\"defCode\":\"MERP_HTAX_SS_140\",\"conditions\":" + conditions + "}],"
                 + "\"revision\":\"2\",\"fingerprint\":\"sha256:abc\"}";
+    }
+
+    private static String argumentsWithFields(String fields) {
+        return "{\"taskId\":\"7\",\"items\":[{\"defCode\":\"MERP_HTAX_SS_140\",\"conditions\":{\"fields\":["
+                + fields + "]}}],\"revision\":\"2\",\"fingerprint\":\"sha256:abc\"}";
     }
 
     private PendingToolCall settled(PendingToolCall pending) {
