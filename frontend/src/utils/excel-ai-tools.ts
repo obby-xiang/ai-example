@@ -12,7 +12,11 @@ import type {
     ExcelFindConditions,
     ExcelRange,
     ExcelSpanRect,
+    ExcelWorksheetCellKind,
+    ExcelWorksheetCellUpdate,
     ExcelWorksheetRange,
+    ExcelWorksheetRowsOutcome,
+    ExcelWorksheetWriteOutcome,
     SheetCellUpdate,
     SheetWriteOutcome,
     TrustedHeaderMetadata,
@@ -21,6 +25,7 @@ import type {
     WorkbookStructure
 } from '@/types/excel-ai'
 import { runExcelState } from '@/utils/excel-state'
+import { executeExcelEditHistoryPlans, runExcelEdit } from '@/utils/excel-edit'
 import {
     EXCEL_FIND_PAGE_LIMIT_EXCEEDED,
     EXCEL_REPLACE_CELL_LIMIT_EXCEEDED,
@@ -29,6 +34,7 @@ import {
     FIND_DEFAULT_PAGE_SIZE,
     FIND_MAX_PAGE_SIZE,
     REPLACE_MAX_PLAN_CELLS,
+    type LocalEditPlan,
     type QueryIdentity,
     type QueryListener
 } from '@/utils/excel-ai-plans'
@@ -91,6 +97,14 @@ export interface ExcelAiHost {
         range: ExcelWorksheetRange,
         target: 'VALUE' | 'TEXT' | 'FORMULA'
     ): string[][] | null
+    /** excel_edit 有界只读单元格类型（仅 PAD/UPPER/LOWER 所需 Range）。 */
+    worksheetCellKinds?(sheet: ActiveSheetRef, range: ExcelWorksheetRange): ExcelWorksheetCellKind[][] | null
+    /** excel_edit 独立真实坐标写入（包含表头，0 基），不复用含 row+1 的 writeCells。 */
+    writeWorksheetCells?(sheet: ActiveSheetRef,
+                         updates: readonly ExcelWorksheetCellUpdate[]): ExcelWorksheetWriteOutcome | null
+    /** excel_edit 插删数据行；真实行坐标在宿主适配器单一转换。 */
+    applyWorksheetRows?(sheet: ActiveSheetRef, action: 'INSERT_ROWS' | 'DELETE_ROWS',
+                        row: number, count: number): ExcelWorksheetRowsOutcome | null
     /** 直接投影 ExcelEditorView 现有只读/锁定/保存/加载/切换/上传状态；true = 禁止写入。 */
     writeGuard?(): boolean
 }
@@ -131,6 +145,7 @@ export function registerExcelAiTools(host: ExcelAiHost): ExcelAiSession {
     const executors: Record<string, (call: FrontendToolCall, lifetime?: UiEventLifetime) => Promise<unknown>> = {
         excel_navigate: (call, lifetime) => runNavigate(host, store, call.args, lifetime, isActive),
         excel_state: (call, lifetime) => runExcelState(host, call.args, lifetime, isActive),
+        excel_edit: (call, lifetime) => runExcelEdit(host, store, call.args, lifetime, isActive),
         excel_find: (call, lifetime) => runFind(host, store, call.args, lifetime, isActive),
         excel_replace: (call, lifetime) => runReplace(host, store, call.args, lifetime, isActive),
         excel_history: (call, lifetime) => runHistory(host, store, call.args, lifetime, isActive)
@@ -877,6 +892,69 @@ function planCellKey(sheetIndex: number, row: number, col: number): string {
     return `${sheetIndex}:${row}:${col}`
 }
 
+type ReplaceHistoryOutcome = 'done' | 'partial' | 'rejected' | 'stale'
+
+async function executeReplaceHistoryPlan(
+    host: ExcelAiHost,
+    store: ExcelAiLocalStore,
+    plan: LocalEditPlan,
+    action: 'UNDO' | 'REDO',
+    aliveFn: () => boolean
+): Promise<ReplaceHistoryOutcome> {
+    if (!aliveFn()) {
+        return 'stale'
+    }
+    if (host.writeGuard && host.writeGuard()) {
+        return 'rejected'
+    }
+    const activeData = activeDataEntry(host)
+    if (!activeData || activeData.sheet.sheetName !== plan.sheetName
+        || activeData.sheet.sheetIndex !== plan.sheetIndex) {
+        return 'rejected'
+    }
+    const activeScanSheet = scanSheetOf(activeData.entry)
+    const source = action === 'UNDO' ? plan.after : plan.before
+    const target = action === 'UNDO' ? plan.before : plan.after
+    const live = readRangeBlocks(host as RangeReadSource, activeScanSheet, plan.range, 'VALUE')
+    if (!live || !matricesEqual(live, source)) {
+        return 'rejected'
+    }
+    const updates: SheetCellUpdate[] = []
+    source.forEach((row, r) => row.forEach((value, c) => {
+        if (target[r]?.[c] !== value) {
+            updates.push({row: plan.range.row + r, col: plan.range.col + c, value: target[r]?.[c] ?? ''})
+        }
+    }))
+    if (updates.length > 0) {
+        const outcome = host.writeCells(updates)
+        const table = readRangeBlocks(host as RangeReadSource, activeScanSheet, plan.range, 'VALUE')
+        const verified = outcome.applied.length === updates.length && outcome.error === undefined
+            && matricesEqual(table, target)
+        if (!verified) {
+            const wrote = outcome.applied.length > 0
+                || (table !== null && !matricesEqual(table, source))
+            return wrote ? 'partial' : 'rejected'
+        }
+    }
+    const afterVersion = host.contentVersion()
+    if (action === 'UNDO') {
+        store.markUndone(plan.planId)
+        plan.beforeContentVersion = afterVersion
+        const next = store.peekUndo()
+        if (next) {
+            next.afterContentVersion = afterVersion
+        }
+    } else {
+        store.markRedone(plan.planId)
+        plan.afterContentVersion = afterVersion
+        const next = store.peekRedo()
+        if (next) {
+            next.beforeContentVersion = afterVersion
+        }
+    }
+    return 'done'
+}
+
 function overlayCellValue(
     overlay: Map<string, string>,
     sheetIndex: number,
@@ -940,7 +1018,7 @@ async function runHistory(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
         && plan.loadGeneration === identity.loadGeneration
         && plan.sheetName === active.sheetName && plan.sheetIndex === active.sheetIndex
         && plan.sheetName === activeEntry.sheetName && plan.sheetIndex === activeEntry.sheetIndex
-        && rangeFitsStructure(activeEntry, plan.range))
+        && (plan.planKind === 'edit' || rangeFitsStructure(activeEntry, plan.range)))
     if (!aligned) {
         return base('rejected', 0)
     }
@@ -953,6 +1031,56 @@ async function runHistory(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
                 || plan.beforeContentVersion === plans[index - 1].afterContentVersion)
     if (!versionChainOk) {
         return base('rejected', 0)
+    }
+    if (plans.some((plan) => plan.planKind === 'edit')) {
+        if (plans.every((plan) => plan.planKind === 'edit')) {
+            const outcome = await executeExcelEditHistoryPlans(host, store, action, plans,
+                () => alive(lifetime, isActive))
+            return resultText({
+                status: outcome.status,
+                appliedSteps: outcome.appliedSteps,
+                contentVersion: host.contentVersion(),
+                canUndo: store.canUndo(),
+                canRedo: store.canRedo()
+            })
+        }
+        let mixedApplied = 0
+        const mixedResult = (status: string): string => resultText({
+            status,
+            appliedSteps: mixedApplied,
+            contentVersion: host.contentVersion(),
+            canUndo: store.canUndo(),
+            canRedo: store.canRedo()
+        })
+        for (const plan of plans) {
+            if (!alive(lifetime, isActive)) {
+                return mixedResult(mixedApplied > 0 ? 'partially_applied' : 'stale')
+            }
+            if (plan.planKind === 'edit') {
+                const outcome = await executeExcelEditHistoryPlans(host, store, action, [plan],
+                    () => alive(lifetime, isActive))
+                if (outcome.status === 'undone' || outcome.status === 'redone') {
+                    mixedApplied += outcome.appliedSteps
+                    continue
+                }
+                mixedApplied += outcome.appliedSteps
+                if (outcome.status === 'partially_applied' || mixedApplied > 0) {
+                    return mixedResult('partially_applied')
+                }
+                return mixedResult(outcome.status === 'stale' ? 'stale' : 'rejected')
+            }
+            const outcome = await executeReplaceHistoryPlan(host, store, plan, action,
+                () => alive(lifetime, isActive))
+            if (outcome === 'done') {
+                mixedApplied += 1
+                continue
+            }
+            if (outcome === 'partial' || mixedApplied > 0) {
+                return mixedResult('partially_applied')
+            }
+            return mixedResult(outcome === 'stale' ? 'stale' : 'rejected')
+        }
+        return mixedResult(action === 'UNDO' ? 'undone' : 'redone')
     }
     // 链式稀疏中间态预检：UNDO 以较新计划 before、REDO 以较旧计划 after 组成中间态，
     // 再核对目标计划 after/before；Range 外值以 live Range 读取保持不变。
@@ -990,14 +1118,14 @@ async function runHistory(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
     let appliedSteps = 0
     for (const plan of plans) {
         if (!alive(lifetime, isActive)) {
-            return base(appliedSteps === 0 ? 'stale' : 'rejected', appliedSteps)
+            return base(appliedSteps === 0 ? 'stale' : 'partially_applied', appliedSteps)
         }
         if (host.writeGuard && host.writeGuard()) {
-            return base('rejected', appliedSteps)
+            return base(appliedSteps === 0 ? 'rejected' : 'partially_applied', appliedSteps)
         }
         const entryNow = activeDataEntry(host)
         if (!entryNow || entryNow.sheet.sheetName !== plan.sheetName || entryNow.sheet.sheetIndex !== plan.sheetIndex) {
-            return base('rejected', appliedSteps)
+            return base(appliedSteps === 0 ? 'rejected' : 'partially_applied', appliedSteps)
         }
         const source = action === 'UNDO' ? plan.after : plan.before
         const target = action === 'UNDO' ? plan.before : plan.after
@@ -1013,6 +1141,11 @@ async function runHistory(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
             const verified = outcome.applied.length === updates.length && outcome.error === undefined
                 && matricesEqual(table, target)
             if (!verified) {
+                const wrote = outcome.applied.length > 0
+                    || (table !== null && !matricesEqual(table, source))
+                if (wrote) {
+                    return base('partially_applied', appliedSteps)
+                }
                 break
             }
         }
@@ -1034,7 +1167,9 @@ async function runHistory(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
             }
         }
     }
-    const status = appliedSteps === steps ? (action === 'UNDO' ? 'undone' : 'redone') : 'rejected'
+    const status = appliedSteps === steps
+        ? (action === 'UNDO' ? 'undone' : 'redone')
+        : (appliedSteps > 0 ? 'partially_applied' : 'rejected')
     return resultText({
         status,
         appliedSteps,

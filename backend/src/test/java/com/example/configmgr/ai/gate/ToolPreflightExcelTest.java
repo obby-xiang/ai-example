@@ -58,6 +58,30 @@ class ToolPreflightExcelTest {
     }
 
     @Test
+    void editPreflightCarriesOnlyOperationTypesRangesAndImpact() {
+        String args = "{\"workbookId\":\"7:DEMO\",\"sheetName\":\"Sheet1\",\"sheetIndex\":0,\"operations\":["
+                + "{\"action\":\"SET_VALUES\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":2,\"colCount\":2},\"values\":[[\"secret-cell\"]]},"
+                + "{\"action\":\"COPY_RANGE\",\"sourceRange\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1},\"targetRange\":{\"row\":2,\"col\":1,\"rowCount\":1,\"colCount\":1}},"
+                + "{\"action\":\"INSERT_ROWS\",\"row\":2,\"count\":3}]}";
+        ToolPreflightService.PreflightReport report = this.service.inspect(AiToolNames.EXCEL_EDIT, args,
+                excelContext());
+        assertThat(report.pass()).isTrue();
+        assertThat(report.target()).containsEntry("workbookId", "7:DEMO")
+                .containsEntry("workbookName", "演示配置")
+                .containsEntry("sheetName", "Sheet1")
+                .containsEntry("sheetIndex", 0)
+                .containsEntry("operationCount", 3)
+                .containsEntry("impactCells", 8L);
+        assertThat(report.target().toString()).doesNotContain("secret-cell")
+                .doesNotContain("values").doesNotContain("before").doesNotContain("after")
+                .doesNotContain("contentVersion");
+        assertThat(report.reportHash()).isNotBlank();
+        assertThat(this.service.inspect(AiToolNames.EXCEL_EDIT, args, excelContext()).reportHash())
+                .isEqualTo(report.reportHash());
+        assertThat(ToolPreflightService.isSupported(AiToolNames.EXCEL_EDIT)).isTrue();
+    }
+
+    @Test
     void historyPreflightUsesCurrentWorkbookActionAndSteps() {
         ToolPreflightService.PreflightReport report = this.service.inspect(AiToolNames.EXCEL_HISTORY,
                 "{\"action\":\"UNDO\",\"steps\":2}", excelContext());

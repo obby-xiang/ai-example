@@ -352,6 +352,141 @@
           "reason": "暂存文件逐 hunk 核对：Batch A 47 tracked 中 43 个与批准 batch-a-round3 diff 逐字节一致，4 个重叠文件经 stash→ff-only→pop 自动合并且双向 diff 证明 upstream 与 Batch A 并集（LaunchResult/launched.job、JOB_TYPE_RETIRED、excel_state、导入文案均保留）；IDEA Reformat Code 覆盖 12 个纳管后端生产 Java 返回 ok 无改动；独立 archive 回归真实统计见 BATCH-A-DELIVERY.md；DeepSeek agent-294 与 K3.1 Pro agent-2091 均 APPROVED；真实浏览器/模型/Cluster 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:5a0f8137303088b67a1d6bbc843d8f2f879888e23d2cbf3945ea8f32ba1e66be",
+      "status": "reviewed",
+      "reason": "Excel Task 2 excel_edit 提交门禁逐文件逐 hunk 自检：暂存 30 文件（27 tracked 修改含 5 个后端生产 Java、14 个前端生产文件、11 个测试文件；3 新增：ExcelEditConfirmGateIntegrationTest.java、excel-edit.ts、excel-edit.spec.ts）。按主控裁决以临时 stash→ff-only→stash pop 合入 origin/main 0e66c730：仅 en-US/zh-CN 与 card-content.ts 重叠，自动合并后经 diff 确认同时保留 upstream 导入文案/字段与本次 excel_edit 文案/字段，无冲突；纳管后端生产 Java 5 文件执行 IDEA Reformat Code 返回 ok 且无格式差异；暂存 diff 与已批准 TASK-EDIT-ROUND3.diff 去除 index 行后仅 card-content.ts hunk 上下文行号因基线差 4 行不同，内容一致；独立 git archive 回归真实统计与 NOT_RUN 见未提交交付报告 TASK-EDIT-DELIVERY.md；DeepSeek 复审 agent-294 与 K3.1 Pro 终审 agent-2093 均 APPROVED。",
+      "reviewedAt": "2026-12-24T03:54:00+08:00",
+      "reviewer": "agent-297 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek 复审 agent-294 与 K3.1 Pro 终审 agent-2093 均 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/excel/ExcelToolGuard.java",
+          "status": "checked",
+          "reason": "新增 excel_edit 入参白名单/字段类型/文本与 PAD 前缀 = 拒绝、FILL_DOWN 参数及结果状态校验，复用既有 inspectArguments 框架与错误返回；未改其他工具 guard 分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "新增 excel_edit 最小投影 preflight：仅 action/Range/row/count/操作数与影响规模，不投影 values/affix/前后值/版本；沿用既有中英文 impact 与 workbook/sheet 校验，未扩大投影。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "新增 EXCEL_EDIT 工具名常量并加入 ALL/Excel 工具集合，供注册、披露、guard 与 preflight 共用；未改既有工具名。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "仅将 excel_edit 元数据注册为 page:excel-editor、DANGER、WRITE、FRONTEND、category W，并复用既有 Excel 写入工具确认链说明；无其他注册变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "新增 @Tool excelEdit 声明与参数描述（真实 0 基 Range、9 种 action 约束、上限与真实落笔 partial 语义）；excel_history 描述收窄为纯计划整组/混合计划逐计划核对并同步失败 partial；未改其他工具方法。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "新增 excel_edit 确认卡白名单投影（workbookId/sheet/action/impact）并使用 ai.hitl.excel 参数化 i18n 键，展示操作类型、真实 Range 与影响规模，不展示 values/affix/前后值/DECOY 字段；复用既有 gate 按钮与 decide 流程。"
+        },
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "新增只读 worksheetCellKinds（按 getValue 分类空白/字符串/有限数值/布尔/日期/错误/其他）、真实工作表坐标 worksheetDimensions/readWorksheetRange、writeWorksheetCells 与 applyWorksheetRows，包含成功/部分 applied 与异常返回及 paint 恢复；未复用旧 writeCells 含表头偏移路径。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "新增 ai.hitl.excel 的 actionSeparator/appendRow/operationCount/impactCells 参数文案、ai.fields.impact 标签与 tool.excel_edit 标题摘要；保留 upstream 导入文案并保持与 zh-CN 同步。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "新增 ai.hitl.excel 的 actionSeparator/appendRow/operationCount/impactCells 中文文案、ai.fields.impact 与 tool.excel_edit 标题摘要；中文展示保持等价并保留 upstream 导入文案。"
+        },
+        {
+          "path": "frontend/src/types/excel-ai.ts",
+          "status": "checked",
+          "reason": "新增 ExcelWorksheetCellKind 联合类型、ExcelWorksheetCellUpdate 等 excel_edit 宿主与结果类型及工具名联合；与既有 ExcelWorksheetRange/ExcelSpanRect 复用。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "在工具定义联合与元数据数组新增 excel_edit（参数 workbookId/sheetName/sheetIndex/operations），并将 excel_history 描述统一为 AI 编辑计划；未改其他工具 schema。"
+        },
+        {
+          "path": "frontend/src/utils/card-content.ts",
+          "status": "checked",
+          "reason": "新增 FIELD_LABEL_KEYS.impact 映射到 ai.fields.impact，供 Excel 确认卡影响标签中英文显示；保留 upstream 导入字段映射。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-plans.ts",
+          "status": "checked",
+          "reason": "新增 ExcelEditCellChange/EditCellStep/EditRowsStep/EditPlanStep 与 editSteps/snapshotCells 字段及计划存储读取辅助，供 excel_edit 计划与历史恢复使用；未改既有 replace 计划语义。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-tools.ts",
+          "status": "checked",
+          "reason": "在 ExcelAiHost 新增 worksheetCellKinds 可选只读接口；runHistory 支持纯 edit/纯 replace 与 mixed 按计划顺序执行（抽取 executeReplaceHistoryPlan），partial 聚合为 partially_applied，excel_history 披露描述统一 AI 编辑计划；未改其他工具。"
+        },
+        {
+          "path": "frontend/src/utils/excel-edit.ts",
+          "status": "checked",
+          "reason": "新增 excel_edit 执行器（输入解析/上限/真实坐标/9 种 action/公式合并检查/顺序 VirtualSheet 影子含类型 overlay 与插删行映射/COPY 源类型/真实落笔 applied 与首次回读矩阵优先/连续 null 保底/行 missing after fail-closed/历史恢复），按设计实现有界与失败关闭。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "仅注册 excel_edit 前端工具到执行器映射，复用既有注册与预算机制；未改其他工具。"
+        },
+        {
+          "path": "frontend/src/utils/sheet-tools.ts",
+          "status": "checked",
+          "reason": "在 SheetAdapter 新增 excel_edit 所需只读/写入适配接口（worksheetCellKinds 等）并桥接真实坐标方法；旧工具适配保持不变。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "新增 excel_edit 摘要映射到 tool.excel_edit.summary；未改其他工具摘要。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "在 Excel 编辑器宿主装配 worksheetCellKinds 适配并透传现有 Excel 工具宿主能力；仅新增 excel_edit 所需绑定，未改视图交互结构。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；后端沿用 Spring AI @Tool 注解与既有 Jackson/工具注册能力，前端沿用既有 Vue/vue-i18n/lodash/Element Plus 体系，执行器仅使用现有公共能力与手写有界算法，无新工具库或重复实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "后端 5 个生产 Java 文件新增 guard/preflight/@Tool 声明保持既有命名、显式花括号、文本块与方法拆分；IDEA Reformat Code 返回 ok 无差异，Checkstyle 0 violations 与 PMD 7.29.0 通过，未引入新的工具类或包装类型比较。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "前端 SpreadGrid/AiPanel 新宿主与确认卡 catch 使用既有 logCaughtError 记录上下文并失败关闭（返回 null/空 applied 或 rejected），无吞异常；执行器仅按真实 applied/实时回读判定 partial/rejected，未用异常作正常控制流或降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "excel_edit 复用既有 CONFIRM 卡与拒绝/批准流程，仅展示操作类型、真实 Range 与影响规模，文案全部走 ai.hitl.excel 中英文参数键且中英文同步；无新增技术话术、重复确认或绕过确认的写路径。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改模型 HTTP/SSE 协议、Redis 键、锁、线程池或并发路径；excel_edit 为 page:excel-editor 的 FRONTEND/DANGER 工具，confirm 仍使用既有后端确认链，本地计划仅保存在既有 ExcelAiLocalStore 且遵循版本链与受限快照。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "PAD/UPPER/LOWER 仅做 ASCII A-Z/a-z 转换，文本/affix 长度按 UTF-16 code unit 上限校验且不截断输出；未新增字节流/完整帧解析或转码逻辑，JSON 文案与 Java/TS 文件保持 UTF-8。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "暂存 30 文件与批准 TASK-EDIT-ROUND3.diff 去除 index 行后除 card-content.ts 上下文行号外逐行一致；stash→ff-only→pop 自动合并保留双方 locales/card-content 内容；IDEA Reformat 5 个生产 Java 无差异；独立 archive 回归 92 前端/38 后端与 compile/Checkstyle/PMD 真实统计见 TASK-EDIT-DELIVERY.md；DeepSeek agent-294 与 K3.1 Pro agent-2093 APPROVED；真实 SpreadJS/浏览器/模型/Redis 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

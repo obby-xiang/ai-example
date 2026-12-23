@@ -367,7 +367,11 @@
       },
       "excel": {
         "defaultSheet": "Current registered data sheet",
-        "defaultRange": "Current data range"
+        "defaultRange": "Current data range",
+        "actionSeparator": "; ",
+        "appendRow": "append",
+        "operationCount": "{count} operations",
+        "impactCells": "{cells} cells affected"
       }
     },
     "importPrepare": {
@@ -761,7 +765,8 @@
       "wholeCell": "Whole cell match",
       "useWildcard": "Use wildcard",
       "action": "Action",
-      "steps": "Steps"
+      "steps": "Steps",
+      "impact": "Impact"
     },
     "values": {
       "level": {
@@ -932,6 +937,10 @@
     "excel_state": {
       "title": "Read Excel structure",
       "summary": "Read structure and small samples"
+    },
+    "excel_edit": {
+      "title": "Edit in Excel",
+      "summary": "Edit plain data in sequence"
     },
     "excel_history": {
       "title": "Excel edit history",

@@ -4658,6 +4658,45 @@ function excelConfirmRows(part: ToolPart): FieldRow[] {
   const workbookName = pick('workbookName')
   add('workbookId', workbookName !== undefined && workbookName !== null && String(workbookName) !== ''
       ? `${String(workbookName)} (${workbookId})` : workbookId)
+  if (part.name === 'excel_edit') {
+    const sheetName = pick('sheetName')
+    const sheetIndex = pick('sheetIndex')
+    add('sheet', sheetName !== undefined && sheetName !== null
+        && sheetIndex !== undefined && sheetIndex !== null
+        ? `${String(sheetName)} (${String(sheetIndex)})` : t('ai.hitl.excel.defaultSheet'))
+    const rangeText = (value: unknown): string => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return ''
+      }
+      const r = value as Record<string, unknown>
+      return `row=${String(r.row ?? '')}, col=${String(r.col ?? '')}, `
+          + `rowCount=${String(r.rowCount ?? '')}, colCount=${String(r.colCount ?? '')}`
+    }
+    const rawOperations = pick('operations')
+    const operations = Array.isArray(rawOperations)
+        ? rawOperations.filter((item): item is Record<string, unknown> =>
+            item !== null && typeof item === 'object' && !Array.isArray(item))
+        : []
+    const summaries = operations.map((op) => {
+      const action = String(op.action ?? '')
+      if (action === 'COPY_RANGE') {
+        return `COPY_RANGE(${rangeText(op.sourceRange)} → ${rangeText(op.targetRange)})`
+      }
+      if (action === 'INSERT_ROWS' || action === 'DELETE_ROWS') {
+        return `${action}(row=${String(op.row ?? t('ai.hitl.excel.appendRow'))}, count=${String(op.count ?? 1)})`
+      }
+      return `${action}(${rangeText(op.range)})`
+    })
+    add('action', summaries.join(t('ai.hitl.excel.actionSeparator')))
+    const count = pick('operationCount')
+    const impact = pick('impactCells')
+    const countText = t('ai.hitl.excel.operationCount', {count: String(count ?? operations.length)})
+    const impactText = impact === undefined || impact === null
+        ? ''
+        : ` · ${t('ai.hitl.excel.impactCells', {cells: String(impact)})}`
+    add('impact', `${countText}${impactText}`)
+    return rows
+  }
   if (part.name === 'excel_replace') {
     const sheetName = pick('sheetName')
     const sheetIndex = pick('sheetIndex')
@@ -4695,7 +4734,7 @@ function gateRows(part: ToolPart): FieldRow[] {
       'gateRows',
       [part.args, part.preflight],
       () => {
-        if (part.name === 'excel_replace' || part.name === 'excel_history') {
+        if (part.name === 'excel_replace' || part.name === 'excel_history' || part.name === 'excel_edit') {
           return excelConfirmRows(part)
         }
         let rows = part.name === 'create_task'

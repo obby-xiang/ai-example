@@ -71,6 +71,7 @@ import {
 import type { ConfigField } from '@/types/definition'
 import { parseRowData } from '@/types/data'
 import type {
+  ExcelWorksheetCellKind,
   ExcelWorksheetRange,
   WorkbookStructure
 } from '@/types/excel-ai'
@@ -927,6 +928,190 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
       } catch (error) {
         logCaughtError(error, 'components/SpreadGrid.vue:readWorksheetRange')
         return null
+      }
+    },
+    worksheetCellKinds: (sheetName, sheetIndex, range) => {
+      const instance = workbook.value
+      if (!instance) {
+        return null
+      }
+      try {
+        if (sheetIndex < 0 || sheetIndex >= instance.getSheetCount()) {
+          return null
+        }
+        const sheet = instance.getSheet(sheetIndex)
+        if (!sheet || sheet.name() !== sheetName
+            || !isRegisteredDataSheetEntry({sheetName, visible: worksheetVisible(sheet)})) {
+          return null
+        }
+        const rowCount = sheet.getRowCount()
+        const colCount = sheet.getColumnCount()
+        if (range.row < 0 || range.col < 0 || range.rowCount < 1 || range.colCount < 1
+            || range.row + range.rowCount > rowCount || range.col + range.colCount > colCount) {
+          return null
+        }
+        const kinds: ExcelWorksheetCellKind[][] = []
+        for (let r = 0; r < range.rowCount; r += 1) {
+          const line: ExcelWorksheetCellKind[] = []
+          for (let c = 0; c < range.colCount; c += 1) {
+            const value = sheet.getValue(range.row + r, range.col + c)
+            if (value === null || value === undefined || value === '') {
+              line.push('blank')
+            } else if (typeof value === 'string') {
+              line.push('string')
+            } else if (typeof value === 'number') {
+              line.push(Number.isFinite(value) ? 'number' : 'other')
+            } else if (typeof value === 'boolean') {
+              line.push('boolean')
+            } else if (value instanceof Date) {
+              line.push('date')
+            } else if (value instanceof Error) {
+              line.push('error')
+            } else {
+              line.push('other')
+            }
+          }
+          kinds.push(line)
+        }
+        return kinds
+      } catch (error) {
+        logCaughtError(error, 'components/SpreadGrid.vue:worksheetCellKinds')
+        return null
+      }
+    },
+    writeWorksheetCells: (sheetName, sheetIndex, updates) => {
+      const instance = workbook.value
+      if (!instance) {
+        return null
+      }
+      try {
+        if (sheetIndex < 0 || sheetIndex >= instance.getSheetCount()) {
+          return null
+        }
+        const sheet = instance.getSheet(sheetIndex)
+        if (!sheet || sheet.name() !== sheetName
+            || !isRegisteredDataSheetEntry({sheetName, visible: worksheetVisible(sheet)})) {
+          return null
+        }
+        const maxRow = sheet.getRowCount()
+        const maxCol = sheet.getColumnCount()
+        const list = updates.filter((update) =>
+          update.row >= 0 && update.row < maxRow && update.col >= 0 && update.col < maxCol)
+        if (isEmpty(list)) {
+          return {applied: []}
+        }
+        const applied: Array<{row: number; col: number; value: string}> = []
+        let failed = false
+        let failure: unknown
+        restoring = true
+        let suspended = false
+        try {
+          sheet.suspendPaint()
+          suspended = true
+          const byColumn = new Map<number, typeof list>()
+          for (const update of list) {
+            const bucket = byColumn.get(update.col) ?? []
+            bucket.push(update)
+            byColumn.set(update.col, bucket)
+          }
+          for (const [col, updatesForColumn] of byColumn) {
+            const bucket = sortBy(updatesForColumn, 'row')
+            let runStart = 0
+            for (let index = 1; index <= size(bucket); index += 1) {
+              const prev = bucket[index - 1]
+              const next = bucket[index]
+              if (next && prev && next.row === prev.row + 1) {
+                continue
+              }
+              const run = bucket.slice(runStart, index)
+              const first = head(run)
+              if (first) {
+                try {
+                  sheet.setArray(first.row, col, run.map((item) => [item.value]))
+                  applied.push(...run)
+                } catch (error) {
+                  logCaughtError(error, 'components/SpreadGrid.vue:writeWorksheetCells')
+                  failed = true
+                  failure = error
+                  break
+                }
+              }
+              runStart = index
+            }
+            if (failed) {
+              break
+            }
+          }
+        } catch (error) {
+          logCaughtError(error, 'components/SpreadGrid.vue:writeWorksheetCells')
+          failed = true
+          failure = error
+        } finally {
+          restoring = false
+          if (suspended) {
+            try {
+              sheet.resumePaint()
+            } catch (error) {
+              logCaughtError(error, 'components/SpreadGrid.vue:writeWorksheetCells')
+            }
+          }
+        }
+        if (!isEmpty(applied)) {
+          sheetContentVersion += 1
+          emit('data-changed', 'ai')
+        }
+        return failed ? {applied, error: failure} : {applied}
+      } catch (error) {
+        logCaughtError(error, 'components/SpreadGrid.vue:writeWorksheetCells')
+        return {applied: [], error}
+      }
+    },
+    applyWorksheetRows: (sheetName, sheetIndex, action, row, count) => {
+      const instance = workbook.value
+      if (!instance) {
+        return null
+      }
+      try {
+        if (sheetIndex < 0 || sheetIndex >= instance.getSheetCount()) {
+          return null
+        }
+        const sheet = instance.getSheet(sheetIndex)
+        if (!sheet || sheet.name() !== sheetName
+            || !isRegisteredDataSheetEntry({sheetName, visible: worksheetVisible(sheet)})) {
+          return null
+        }
+        const rows = sheet.getRowCount()
+        if (!Number.isInteger(row) || row < 0 || !Number.isInteger(count) || count < 1
+            || (action === 'INSERT_ROWS' && row > rows)
+            || (action === 'DELETE_ROWS' && row + count > rows)) {
+          return {applied: false, error: new Error('Invalid worksheet row range')}
+        }
+        let suspended = false
+        restoring = true
+        try {
+          sheet.suspendPaint()
+          suspended = true
+          if (action === 'INSERT_ROWS') {
+            sheet.addRows(row, count)
+          } else {
+            sheet.deleteRows(row, count)
+          }
+        } finally {
+          restoring = false
+          if (suspended) {
+            try {
+              sheet.resumePaint()
+            } catch (error) {
+              logCaughtError(error, 'components/SpreadGrid.vue:applyWorksheetRows')
+            }
+          }
+        }
+        sheetContentVersion += 1
+        emit('data-changed', 'ai')
+        return {applied: true}
+      } catch (error) {
+        logCaughtError(error, 'components/SpreadGrid.vue:applyWorksheetRows')
+        return {applied: false, error}
       }
     },
     selectSheet: (sheetName: string, sheetIndex: number): boolean => {

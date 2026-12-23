@@ -741,12 +741,13 @@ describe('AI Excel 导航与 D0 上下文', () => {
         const {FRONTEND_TOOLS} = await import('@/types/tools')
         const excel = FRONTEND_TOOLS.filter((tool) => tool.name.startsWith('excel_'))
         expect(excel.map((tool) => tool.name).sort()).toEqual([
-            'excel_find', 'excel_history', 'excel_navigate', 'excel_replace', 'excel_state'
+            'excel_edit', 'excel_find', 'excel_history', 'excel_navigate', 'excel_replace', 'excel_state'
         ])
         for (const tool of excel) {
             expect(tool.scopePatterns).toEqual(['page:excel-editor'])
             expect(tool.channel).toBe('FRONTEND')
-            expect(tool.riskLevel).toBe(tool.name === 'excel_replace' || tool.name === 'excel_history' ? 'WRITE' : 'READ')
+            expect(tool.riskLevel).toBe(tool.name === 'excel_replace'
+                || tool.name === 'excel_edit' || tool.name === 'excel_history' ? 'WRITE' : 'READ')
         }
     })
 })

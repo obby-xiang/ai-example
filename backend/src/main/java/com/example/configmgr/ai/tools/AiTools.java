@@ -782,6 +782,24 @@ public class AiTools {
             @JsonProperty("colCount") @ToolParam(description = "区域列数，必须为正整数；col + colCount 不得超出工作表真实列数。") Integer colCount) {
     }
 
+    /**
+     * excel_edit 的单项编辑操作；按 action 使用对应字段，真实工作表 0 基坐标。
+     */
+    public record ExcelEditOperation(
+            @JsonProperty("action") @ToolParam(description = "必填操作：SET_VALUES、CLEAR_VALUES、INSERT_ROWS、DELETE_ROWS、PAD、UPPER、LOWER、FILL_DOWN 或 COPY_RANGE。") String action,
+            @JsonProperty("range") @ToolParam(description = "目标真实工作表范围（ExcelWorksheetRange，0 基含表头）；SET_VALUES/CLEAR_VALUES/PAD/UPPER/LOWER/FILL_DOWN 使用。", required = false) ExcelWorksheetRange range,
+            @JsonProperty("sourceRange") @ToolParam(description = "COPY_RANGE 源范围；与 targetRange 行数列数一致。", required = false) ExcelWorksheetRange sourceRange,
+            @JsonProperty("targetRange") @ToolParam(description = "COPY_RANGE 目标范围；与 sourceRange 行数列数一致。", required = false) ExcelWorksheetRange targetRange,
+            @JsonProperty("values") @ToolParam(description = "SET_VALUES 的字符串二维数组，形状必须与 range 一致；禁止公式值（以 = 开头）。", required = false) List<List<String>> values,
+            @JsonProperty("row") @ToolParam(description = "INSERT_ROWS 指定真实插入行（在该行前插入；省略时追加到数据末行）；DELETE_ROWS 必填起始数据行。", required = false) Integer row,
+            @JsonProperty("count") @ToolParam(description = "INSERT_ROWS/DELETE_ROWS 行数，默认 1，范围 1..5000。", required = false) Integer count,
+            @JsonProperty("mode") @ToolParam(description = "PAD 使用 ADD/REMOVE；FILL_DOWN 使用 COPY_VALUE/NUMBER_SEQUENCE。", required = false) String mode,
+            @JsonProperty("prefix") @ToolParam(description = "PAD 可选前缀；省略/null/空串表示无前缀；最多 10000 UTF-16 code unit。", required = false) String prefix,
+            @JsonProperty("suffix") @ToolParam(description = "PAD 可选后缀；省略/null/空串表示无后缀；最多 10000 UTF-16 code unit。", required = false) String suffix,
+            @JsonProperty("start") @ToolParam(description = "FILL_DOWN NUMBER_SEQUENCE 的种子数值；同列种子必须等于该值。", required = false) Double start,
+            @JsonProperty("step") @ToolParam(description = "FILL_DOWN NUMBER_SEQUENCE 的固定步长（有限数值）。", required = false) Double step) {
+    }
+
     @Tool(name = AiToolNames.EXCEL_NAVIGATE, description = """
             仅在 excel-editor 页面切换当前任务条目内的 Excel 工作簿、工作表或选区。workbookId 必须取自页面上下文当前 workbookId 或任务条目 workbookId/defCode/name 列表，格式为 <taskId>:<defCode>；只允许切换到列表中的目标，不得读取或修改未挂载 Workbook。切换后 find/replace/history 绑定新的活动 Workbook，旧实例执行器、查询快照和恢复资格失效。导航不修改单元格、不进入数据撤销栈；成功返回新的 workbookId、workbookInstanceId、loadGeneration 和 activeSheet。\
             """)
@@ -814,8 +832,23 @@ public class AiTools {
         return FRONTEND_STUB;
     }
 
+    @Tool(name = AiToolNames.EXCEL_EDIT, description = """
+            仅在 excel-editor 页面按真实工作表 0 基坐标（含表头）顺序编辑当前活动 Workbook 注册数据 sheet 的普通数据。workbookId 必须等于页面上下文当前活动 workbookId；sheetName 与 sheetIndex 可选且必须同时提供、共同匹配当前活动注册数据 sheet。operations 最多 50 个，先在内存影子状态顺序预检，再按同序执行；支持 SET_VALUES/CLEAR_VALUES/INSERT_ROWS/DELETE_ROWS/PAD/UPPER/LOWER/FILL_DOWN/COPY_RANGE，不支持公式、样式、插删列、合并拆分、排序筛选或数字格式。任一越界、超限、公式单元格或合并区域相交整组 rejected；整组真实落笔后未完整成功返回 partially_applied，完整写入并回读核对才返回 succeeded；本工具使用 AI 对话内确认卡，用户拒绝或批准后才在已挂载的 Excel 页执行。\
+            """)
+    @ToolScope("page:excel-editor")
+    @ToolRisk(ToolMeta.RiskLevel.DANGER)
+    @ToolCategory(ToolMeta.Category.W)
+    @ToolChannel(ToolMeta.Channel.FRONTEND)
+    public String excelEdit(
+            @ToolParam(description = "目标 Workbook ID，必填；必须等于页面上下文当前活动 workbookId，格式为 <taskId>:<defCode>，不得访问其他 Workbook。") String workbookId,
+            @ToolParam(description = "可选目标工作表名称；必须与 sheetIndex 同时提供且共同匹配当前活动注册数据 sheet，二者均省略时使用当前活动注册数据 sheet。", required = false) String sheetName,
+            @ToolParam(description = "可选目标工作表索引，0 基；必须与 sheetName 同时提供且共同匹配当前活动注册数据 sheet，二者均省略时使用当前活动注册数据 sheet。", required = false) Integer sheetIndex,
+            @ToolParam(description = "必填编辑操作数组，最多 50 个；按顺序执行，单项字段取决于 action 且坐标均为真实工作表 0 基（含表头）。") List<ExcelEditOperation> operations) {
+        return FRONTEND_STUB;
+    }
+
     @Tool(name = AiToolNames.EXCEL_HISTORY, description = """
-            仅在 excel-editor 页面撤销或恢复当前活动 Workbook 中已确认的 AI 替换计划。steps 是 AI 编辑计划数，不是单元格修改数；UNDO 按计划逆序、REDO 按计划正序，默认 1 步。本工具使用 AI 对话内确认卡，用户拒绝或批准，批准后才在已挂载的 Excel 页执行。每个计划必须具有本地 before/after、前后内容版本和逆操作；UNDO 仅当前值匹配 after 时恢复 before，REDO 仅当前值匹配 before 时恢复 after。执行前整组校验；步数不足、后续发生其他编辑、Workbook/实例/版本失效均不得强行执行，不得使用全局 undoManager 代替计划级恢复。\
+            仅在 excel-editor 页面撤销或恢复当前活动 Workbook 中已确认的 AI 编辑计划。steps 是 AI 编辑计划数，不是单元格修改数；UNDO 按计划逆序、REDO 按计划正序，默认 1 步。本工具使用 AI 对话内确认卡，用户拒绝或批准，批准后才在已挂载的 Excel 页执行。每个计划必须具有本地 before/after、前后内容版本和逆操作；UNDO 仅当前值匹配 after 时恢复 before，REDO 仅当前值匹配 before 时恢复 after。执行前核对步骤数、计划身份和版本链；纯 replace/edit 计划先整组核对当前值，混合计划按顺序逐计划核对当前值与逆操作，任一计划核对或写入失败时已完成的计划保持不变并返回 partially_applied；步数不足、后续发生其他编辑、Workbook/实例/版本失效均不得强行执行，不得使用全局 undoManager 代替计划级恢复。\
             """)
     @ToolScope("page:excel-editor")
     @ToolRisk(ToolMeta.RiskLevel.DANGER)

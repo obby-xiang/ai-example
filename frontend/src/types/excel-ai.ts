@@ -1,10 +1,11 @@
 /** AI Excel 工具的共享类型（仅浏览器本地使用，不进入模型结果或持久化状态）。 */
 
-export type ExcelAiToolName = 'excel_navigate' | 'excel_state' | 'excel_history' | 'excel_find' | 'excel_replace'
+export type ExcelAiToolName = 'excel_navigate' | 'excel_state' | 'excel_edit' | 'excel_history' | 'excel_find' | 'excel_replace'
 
 export const EXCEL_AI_TOOL_NAMES: readonly ExcelAiToolName[] = [
     'excel_navigate',
     'excel_state',
+    'excel_edit',
     'excel_history',
     'excel_find',
     'excel_replace'
@@ -23,6 +24,50 @@ export interface ExcelWorksheetRange {
     col: number
     rowCount: number
     colCount: number
+}
+
+export type ExcelEditAction =
+    | 'SET_VALUES'
+    | 'CLEAR_VALUES'
+    | 'INSERT_ROWS'
+    | 'DELETE_ROWS'
+    | 'PAD'
+    | 'UPPER'
+    | 'LOWER'
+    | 'FILL_DOWN'
+    | 'COPY_RANGE'
+
+export interface ExcelEditOperation {
+    action: ExcelEditAction
+    range?: ExcelWorksheetRange
+    sourceRange?: ExcelWorksheetRange
+    targetRange?: ExcelWorksheetRange
+    values?: string[][]
+    row?: number
+    count?: number
+    mode?: 'ADD' | 'REMOVE' | 'COPY_VALUE' | 'NUMBER_SEQUENCE'
+    prefix?: string | null
+    suffix?: string | null
+    start?: number
+    step?: number
+}
+
+export interface ExcelWorksheetCellUpdate {
+    row: number
+    col: number
+    value: string
+}
+
+export type ExcelWorksheetCellKind = 'blank' | 'string' | 'number' | 'boolean' | 'date' | 'error' | 'other'
+
+export interface ExcelWorksheetWriteOutcome {
+    applied: ExcelWorksheetCellUpdate[]
+    error?: unknown
+}
+
+export interface ExcelWorksheetRowsOutcome {
+    applied: boolean
+    error?: unknown
 }
 
 export interface ExcelSpanRect {

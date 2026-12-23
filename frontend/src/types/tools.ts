@@ -71,6 +71,7 @@ export type FrontendToolName =
     | 'download_export_files'
     | 'excel_navigate'
     | 'excel_state'
+    | 'excel_edit'
     | 'excel_history'
     | 'excel_find'
     | 'excel_replace'
@@ -153,9 +154,23 @@ export const FRONTEND_TOOLS: readonly FrontendToolDescriptor[] = [
         ]
     },
     {
+        name: 'excel_edit',
+        displayName: '编辑 Excel 内容',
+        description: '仅在 excel-editor 页面按真实工作表坐标顺序编辑普通数据。',
+        channel: 'FRONTEND',
+        riskLevel: 'WRITE',
+        scopePatterns: ['page:excel-editor'],
+        args: [
+            {name: 'workbookId', type: 'string', required: true, description: '目标 Workbook ID（<taskId>:<defCode>），必须等于当前活动 workbookId'},
+            {name: 'sheetName', type: 'string', required: false, description: '可选目标工作表名称；与 sheetIndex 必须同时提供并匹配当前活动注册数据 sheet'},
+            {name: 'sheetIndex', type: 'number', required: false, description: '可选目标工作表索引，0 基；与 sheetName 必须同时提供并匹配当前活动注册数据 sheet'},
+            {name: 'operations', type: 'object[]', required: true, description: '编辑操作数组（最多 50 个）；支持 SET_VALUES/CLEAR_VALUES/INSERT_ROWS/DELETE_ROWS/PAD/UPPER/LOWER/FILL_DOWN/COPY_RANGE'}
+        ]
+    },
+    {
         name: 'excel_history',
         displayName: 'Excel 编辑历史',
-        description: '仅在 excel-editor 页面撤销或恢复当前活动 Workbook 中已确认的 AI 替换计划。',
+        description: '仅在 excel-editor 页面撤销或恢复当前活动 Workbook 中已确认的 AI 编辑计划。',
         channel: 'FRONTEND',
         riskLevel: 'WRITE',
         scopePatterns: ['page:excel-editor'],

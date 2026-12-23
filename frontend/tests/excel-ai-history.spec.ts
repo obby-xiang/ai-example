@@ -169,14 +169,14 @@ describe('excel_history 多步历史', () => {
         }
     })
 
-    it('部分引擎失败返回 rejected 与真实 appliedSteps，不得返回 undone/redone', async () => {
+    it('部分引擎失败返回 partially_applied 与真实 appliedSteps，不得返回 undone/redone', async () => {
         const {host, state} = makeHost()
         const session = registerExcelAiTools(host)
         try {
             await createTwoPlans(host)
             state.failWriteAt = state.writeCalls + 2
             const partial = await run('excel_history', {action: 'UNDO', steps: 2})
-            expect(partial.parsed.status).toBe('rejected')
+            expect(partial.parsed.status).toBe('partially_applied')
             expect(partial.parsed.appliedSteps).toBe(1)
             expect(partial.parsed.canUndo).toBe(true)
             expect(partial.parsed.canRedo).toBe(true)

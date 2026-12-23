@@ -344,8 +344,8 @@ class ToolRegistryDisclosureTest {
 
     @Test
     void excelStateToolsAreDisclosedOnlyOnExcelEditorPage() {
-        List<String> excelTools = List.of("excel_navigate", "excel_state", "excel_history", "excel_find",
-                "excel_replace");
+        List<String> excelTools = List.of("excel_navigate", "excel_state", "excel_edit", "excel_history",
+                "excel_find", "excel_replace");
         AiContext editor = AiContext.of("excel-editor", "EXPORT", "EXPORT", 1L, Map.of());
         assertThat(namesFor(editor)).containsAll(excelTools);
         assertThat(namesFor(editor)).as("页面外不披露").contains("navigate_to");
@@ -360,7 +360,8 @@ class ToolRegistryDisclosureTest {
         }
         for (String tool : excelTools) {
             assertThat(toolRegistry.channelOf(tool)).isEqualTo(ToolMeta.Channel.FRONTEND);
-            ToolMeta.RiskLevel expected = tool.equals("excel_replace") || tool.equals("excel_history")
+            ToolMeta.RiskLevel expected = tool.equals("excel_replace") || tool.equals("excel_edit")
+                    || tool.equals("excel_history")
                     ? ToolMeta.RiskLevel.DANGER
                     : ToolMeta.RiskLevel.READ;
             assertThat(toolRegistry.riskOf(tool)).as(tool + " 风险等级").isEqualTo(expected);

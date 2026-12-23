@@ -367,7 +367,11 @@
       },
       "excel": {
         "defaultSheet": "当前活动注册数据表",
-        "defaultRange": "当前活动数据范围"
+        "defaultRange": "当前活动数据范围",
+        "actionSeparator": "；",
+        "appendRow": "追加",
+        "operationCount": "{count} 个操作",
+        "impactCells": "影响 {cells} 个单元格"
       }
     },
     "importPrepare": {
@@ -761,7 +765,8 @@
       "wholeCell": "整格匹配",
       "useWildcard": "使用通配符",
       "action": "操作",
-      "steps": "步数"
+      "steps": "步数",
+      "impact": "影响规模"
     },
     "values": {
       "level": {
@@ -932,6 +937,10 @@
     "excel_state": {
       "title": "读取 Excel 结构",
       "summary": "读取结构与少量样本"
+    },
+    "excel_edit": {
+      "title": "编辑 Excel 内容",
+      "summary": "按操作顺序编辑普通数据"
     },
     "excel_history": {
       "title": "Excel 编辑历史",

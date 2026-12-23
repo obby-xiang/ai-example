@@ -30,6 +30,7 @@ class ExcelToolGuardTest {
     void supportsOnlyTheExcelTools() {
         assertThat(guard.canSupport("excel_navigate")).isTrue();
         assertThat(guard.canSupport("excel_state")).isTrue();
+        assertThat(guard.canSupport("excel_edit")).isTrue();
         assertThat(guard.canSupport("excel_history")).isTrue();
         assertThat(guard.canSupport("excel_find")).isTrue();
         assertThat(guard.canSupport("excel_replace")).isTrue();
@@ -72,7 +73,7 @@ class ExcelToolGuardTest {
         assertToolDescription("excel_navigate",
                 "仅在 excel-editor 页面切换当前任务条目内的 Excel 工作簿、工作表或选区。workbookId 必须取自页面上下文当前 workbookId 或任务条目 workbookId/defCode/name 列表，格式为 <taskId>:<defCode>；只允许切换到列表中的目标，不得读取或修改未挂载 Workbook。切换后 find/replace/history 绑定新的活动 Workbook，旧实例执行器、查询快照和恢复资格失效。导航不修改单元格、不进入数据撤销栈；成功返回新的 workbookId、workbookInstanceId、loadGeneration 和 activeSheet。");
         assertToolDescription("excel_history",
-                "仅在 excel-editor 页面撤销或恢复当前活动 Workbook 中已确认的 AI 替换计划。steps 是 AI 编辑计划数，不是单元格修改数；UNDO 按计划逆序、REDO 按计划正序，默认 1 步。本工具使用 AI 对话内确认卡，用户拒绝或批准，批准后才在已挂载的 Excel 页执行。每个计划必须具有本地 before/after、前后内容版本和逆操作；UNDO 仅当前值匹配 after 时恢复 before，REDO 仅当前值匹配 before 时恢复 after。执行前整组校验；步数不足、后续发生其他编辑、Workbook/实例/版本失效均不得强行执行，不得使用全局 undoManager 代替计划级恢复。");
+                "仅在 excel-editor 页面撤销或恢复当前活动 Workbook 中已确认的 AI 编辑计划。steps 是 AI 编辑计划数，不是单元格修改数；UNDO 按计划逆序、REDO 按计划正序，默认 1 步。本工具使用 AI 对话内确认卡，用户拒绝或批准，批准后才在已挂载的 Excel 页执行。每个计划必须具有本地 before/after、前后内容版本和逆操作；UNDO 仅当前值匹配 after 时恢复 before，REDO 仅当前值匹配 before 时恢复 after。执行前核对步骤数、计划身份和版本链；纯 replace/edit 计划先整组核对当前值，混合计划按顺序逐计划核对当前值与逆操作，任一计划核对或写入失败时已完成的计划保持不变并返回 partially_applied；步数不足、后续发生其他编辑、Workbook/实例/版本失效均不得强行执行，不得使用全局 undoManager 代替计划级恢复。");
         assertToolDescription("excel_find",
                 "仅在 excel-editor 页面的当前挂载 Workbook 内查找。workbookId 必须等于页面上下文当前 workbookId；可限定同一 Workbook 的工作表或 Range，不得跨 Workbook 查找。匹配文本、坐标、数量、0 匹配和分页结果只在本地展示；成功结果仅包含 completed 和 localQueryId，失败仅返回 rejected 或 stale，不向模型返回任何内容依赖布尔答案。");
         assertToolDescription("excel_replace",
@@ -319,6 +320,45 @@ class ExcelToolGuardTest {
         assertThat(guard.inspectResult(null, null, navigateArgs, "{\"status\":\"stale\"}").accepted()).isFalse();
         assertThat(guard.inspectResult(null, null, findArgs, "{\"status\":\"succeeded\",\"localQueryId\":\"q-1\"}")
                 .accepted()).isFalse();
+    }
+
+    @Test
+    void excelEditArgumentsAndResultsUseExactWhitelists() {
+        String valid = """
+                {"workbookId":"7:DEMO","operations":[
+                  {"action":"SET_VALUES","range":{"row":1,"col":1,"rowCount":1,"colCount":1},"values":[["A"]]},
+                  {"action":"CLEAR_VALUES","range":{"row":1,"col":1,"rowCount":1,"colCount":1}},
+                  {"action":"INSERT_ROWS","row":2,"count":2},
+                  {"action":"DELETE_ROWS","row":2,"count":1},
+                  {"action":"PAD","range":{"row":1,"col":1,"rowCount":1,"colCount":1},"mode":"ADD","prefix":"x","suffix":"y"},
+                  {"action":"UPPER","range":{"row":1,"col":1,"rowCount":1,"colCount":1}},
+                  {"action":"LOWER","range":{"row":1,"col":1,"rowCount":1,"colCount":1}},
+                  {"action":"FILL_DOWN","range":{"row":1,"col":1,"rowCount":2,"colCount":1},"mode":"NUMBER_SEQUENCE","start":1,"step":1},
+                  {"action":"COPY_RANGE","sourceRange":{"row":1,"col":1,"rowCount":1,"colCount":1},"targetRange":{"row":2,"col":1,"rowCount":1,"colCount":1}}
+                ]}""";
+        assertThat(guard.inspectArguments("excel_edit", valid).accepted()).isTrue();
+        assertThat(guard.inspectArguments("excel_edit", "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"TRIM\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1}}]}").accepted()).isFalse();
+        assertThat(guard.inspectArguments("excel_edit", "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"SET_VALUES\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1},\"values\":[[\"=1+1\"]]}]}").accepted()).isFalse();
+        assertThat(guard.inspectArguments("excel_edit", "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"PAD\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1},\"mode\":\"ADD\",\"prefix\":\"\",\"suffix\":\"\"}]}").accepted()).isFalse();
+        assertThat(guard.inspectArguments("excel_edit", "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"PAD\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1},\"mode\":\"ADD\",\"prefix\":\"=\"}]}").accepted()).isFalse();
+        assertThat(guard.inspectArguments("excel_edit", "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"FILL_DOWN\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":2,\"colCount\":1},\"mode\":\"COPY_VALUE\",\"start\":1,\"step\":1}]}").accepted()).isFalse();
+        assertThat(guard.inspectArguments("excel_edit", "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"FILL_DOWN\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":2,\"colCount\":1},\"mode\":\"NUMBER_SEQUENCE\"}]}").accepted()).isFalse();
+        assertThat(guard.inspectArguments("excel_edit", "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"COPY_RANGE\",\"sourceRange\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1},\"targetRange\":{\"row\":2,\"col\":1,\"rowCount\":2,\"colCount\":1}}]}").accepted()).isFalse();
+        assertThat(guard.inspectArguments("excel_edit", "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"INSERT_ROWS\",\"count\":5001}]}").accepted()).isFalse();
+        String tooMany = "{\"workbookId\":\"7:DEMO\",\"operations\":[" + "{\"action\":\"CLEAR_VALUES\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1}},".repeat(50) + "{\"action\":\"CLEAR_VALUES\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1}}]}";
+        assertThat(guard.inspectArguments("excel_edit", tooMany).accepted()).isFalse();
+        String tooLong = "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"SET_VALUES\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1},\"values\":[[\"" + "x".repeat(10001) + "\"]]}]}";
+        assertThat(guard.inspectArguments("excel_edit", tooLong).accepted()).isFalse();
+        assertThat(guard.inspectResult("r", "c", "excel_edit", "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"CLEAR_VALUES\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1}}]}",
+                "{\"status\":\"succeeded\",\"planId\":\"p-1\",\"contentVersion\":2}", "ok", false).accepted()).isTrue();
+        assertThat(guard.inspectResult("r", "c", "excel_edit", "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"CLEAR_VALUES\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1}}]}",
+                "{\"status\":\"partially_applied\",\"planId\":\"p-1\",\"contentVersion\":2}", "ok", false).accepted()).isTrue();
+        assertThat(guard.inspectResult("r", "c", "excel_edit", "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"CLEAR_VALUES\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1}}]}",
+                "{\"status\":\"stale\"}", "ok", false).accepted()).isTrue();
+        assertThat(guard.inspectResult("r", "c", "excel_edit", "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"CLEAR_VALUES\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1}}]}",
+                "{\"status\":\"rejected\",\"code\":\"EXCEL_EDIT_LIMIT_EXCEEDED\"}", "ok", false).accepted()).isTrue();
+        assertThat(guard.inspectResult("r", "c", "excel_edit", "{\"workbookId\":\"7:DEMO\",\"operations\":[{\"action\":\"CLEAR_VALUES\",\"range\":{\"row\":1,\"col\":1,\"rowCount\":1,\"colCount\":1}}]}",
+                "{\"status\":\"succeeded\",\"planId\":\"p-1\",\"contentVersion\":2,\"values\":[[\"secret\"]]}", "ok", false).accepted()).isFalse();
     }
 
     @Test

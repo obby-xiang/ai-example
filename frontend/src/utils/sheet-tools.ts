@@ -6,7 +6,13 @@
  *
  * 行列口径：适配器行 = **数据行下标（0 基）**，对外文案统一 Excel 行号；列 = 适配器列下标（0 基）。
  */
-import type { WorkbookStructure } from '@/types/excel-ai'
+import type {
+    ExcelWorksheetCellKind,
+    ExcelWorksheetCellUpdate,
+    ExcelWorksheetRowsOutcome,
+    ExcelWorksheetWriteOutcome,
+    WorkbookStructure
+} from '@/types/excel-ai'
 
 /** 适配器批量写单位（`writeCells` 一条 = 一次 suspendPaint 内的批量落值）。 */
 export interface SheetCellUpdate {
@@ -119,6 +125,26 @@ export interface SheetAdapter {
         range: { row: number; col: number; rowCount: number; colCount: number },
         target: 'VALUE' | 'TEXT' | 'FORMULA'
     ): string[][] | null
+    /** excel_edit 有界只读单元格类型（仅 PAD/UPPER/LOWER 所需 Range）。 */
+    worksheetCellKinds?(
+        sheetName: string,
+        sheetIndex: number,
+        range: { row: number; col: number; rowCount: number; colCount: number }
+    ): ExcelWorksheetCellKind[][] | null
+    /** excel_edit 独立真实坐标写入（含表头，0 基），不复用 writeCells。 */
+    writeWorksheetCells?(
+        sheetName: string,
+        sheetIndex: number,
+        updates: readonly ExcelWorksheetCellUpdate[]
+    ): ExcelWorksheetWriteOutcome | null
+    /** excel_edit 插删数据行；真实行坐标在适配器单一转换。 */
+    applyWorksheetRows?(
+        sheetName: string,
+        sheetIndex: number,
+        action: 'INSERT_ROWS' | 'DELETE_ROWS',
+        row: number,
+        count: number
+    ): ExcelWorksheetRowsOutcome | null
     selectSheet?(sheetName: string, sheetIndex: number): boolean
     selectRange?(range: { row: number; col: number; rowCount: number; colCount: number }): boolean
     whenLoaded?(): Promise<void>

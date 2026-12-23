@@ -427,3 +427,102 @@ describe('excel_replace 英文默认值日志与失败关闭', () => {
     wrapper.unmount()
   })
 })
+
+describe('excel_edit 确认卡：只展示操作类型、真实 Range 与影响规模', () => {
+  it('不序列化 operations/values/prefix 等参数', async () => {
+    const part: ToolPart = {
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'c-excel-edit',
+      name: 'excel_edit',
+      kind2: 'CONFIRM',
+      status: 'pending',
+      args: JSON.stringify({
+        workbookId: '7:DEMO',
+        operations: [
+          {action: 'SET_VALUES', range: {row: 1, col: 1, rowCount: 2, colCount: 2}, values: [['SECRET-VALUE']]},
+          {action: 'COPY_RANGE', sourceRange: {row: 1, col: 1, rowCount: 1, colCount: 1}, targetRange: {row: 2, col: 1, rowCount: 1, colCount: 1}},
+          {action: 'INSERT_ROWS', row: 2, count: 3}
+        ],
+        ...D3_D4_DECOYS
+      }),
+      timeoutSeconds: 120,
+      requiresAction: true,
+      preflight: preflight({
+        workbookId: '7:DEMO',
+        workbookName: '演示配置',
+        sheetName: 'Sheet1',
+        sheetIndex: 0,
+        operationCount: 3,
+        impactCells: 8,
+        operations: [
+          {action: 'SET_VALUES', range: {row: 1, col: 1, rowCount: 2, colCount: 2}},
+          {action: 'COPY_RANGE', sourceRange: {row: 1, col: 1, rowCount: 1, colCount: 1}, targetRange: {row: 2, col: 1, rowCount: 1, colCount: 1}},
+          {action: 'INSERT_ROWS', row: 2, count: 3}
+        ],
+        ...D3_D4_DECOYS
+      })
+    }
+    const wrapper = await mountPanel([excelMessage(part)])
+
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(true)
+    expect(gateRows(wrapper)).toEqual([
+      {label: '工作簿', value: '演示配置 (7:DEMO)'},
+      {label: '工作表', value: 'Sheet1 (0)'},
+      {label: '操作', value: 'SET_VALUES(row=1, col=1, rowCount=2, colCount=2)；COPY_RANGE(row=1, col=1, rowCount=1, colCount=1 → row=2, col=1, rowCount=1, colCount=1)；INSERT_ROWS(row=2, count=3)'},
+      {label: '影响规模', value: '3 个操作 · 影响 8 个单元格'}
+    ])
+    const gateHtml = wrapper.get('[data-testid="hitl-gate"]').html()
+    for (const forbidden of ['SECRET-VALUE', 'values', 'DECOY-', 'before', 'after', 'contentVersion', 'planId']) {
+      expect(gateHtml).not.toContain(forbidden)
+    }
+    expect(confirmBoxMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('英文 locale 下操作数/影响规模/append 使用英文 i18n 且不含中文', async () => {
+    applyLocale('en-US')
+    const part: ToolPart = {
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'c-excel-edit-en',
+      name: 'excel_edit',
+      kind2: 'CONFIRM',
+      status: 'pending',
+      args: JSON.stringify({
+        workbookId: '7:DEMO',
+        operations: [
+          {action: 'SET_VALUES', range: {row: 1, col: 1, rowCount: 1, colCount: 1}, values: [['SECRET-VALUE']]},
+          {action: 'INSERT_ROWS', count: 2}
+        ]
+      }),
+      timeoutSeconds: 120,
+      requiresAction: true,
+      preflight: preflight({
+        workbookId: '7:DEMO',
+        workbookName: '演示配置',
+        sheetName: 'Sheet1',
+        sheetIndex: 0,
+        operationCount: 2,
+        impactCells: 8,
+        operations: [
+          {action: 'SET_VALUES', range: {row: 1, col: 1, rowCount: 1, colCount: 1}},
+          {action: 'INSERT_ROWS', count: 2}
+        ]
+      }, {impact: 'Approved impact'})
+    }
+    const wrapper = await mountPanel([excelMessage(part)])
+
+    expect(gateRows(wrapper)).toEqual([
+      {label: 'Workbook', value: '演示配置 (7:DEMO)'},
+      {label: 'Sheet', value: 'Sheet1 (0)'},
+      {label: 'Action', value: 'SET_VALUES(row=1, col=1, rowCount=1, colCount=1); INSERT_ROWS(row=append, count=2)'},
+      {label: 'Impact', value: '2 operations · 8 cells affected'}
+    ])
+    const gateText = wrapper.get('[data-testid="hitl-gate"]').text()
+    for (const chinese of ['个操作', '影响', '个单元格', '追加', '；', 'SECRET-VALUE']) {
+      expect(gateText).not.toContain(chinese)
+    }
+    wrapper.unmount()
+  })
+})

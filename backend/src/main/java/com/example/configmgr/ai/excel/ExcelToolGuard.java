@@ -29,12 +29,17 @@ public class ExcelToolGuard implements FrontendToolGuard {
     public static final String RESULT_REJECTED = "EXCEL_TOOL_RESULT_REJECTED";
 
     private static final Set<String> EXCEL_TOOLS = Set.of(AiToolNames.EXCEL_NAVIGATE, AiToolNames.EXCEL_STATE,
-            AiToolNames.EXCEL_HISTORY, AiToolNames.EXCEL_FIND, AiToolNames.EXCEL_REPLACE);
+            AiToolNames.EXCEL_EDIT, AiToolNames.EXCEL_HISTORY, AiToolNames.EXCEL_FIND, AiToolNames.EXCEL_REPLACE);
 
     private static final Set<String> NAVIGATE_ARGS = Set.of("workbookId", "sheetName", "sheetIndex", "range");
 
     private static final Set<String> STATE_ARGS = Set.of("workbookId", "sheetName", "sheetIndex", "range", "target",
             "maxRows");
+
+    private static final Set<String> EDIT_ARGS = Set.of("workbookId", "sheetName", "sheetIndex", "operations");
+
+    private static final Set<String> EDIT_ACTIONS = Set.of("SET_VALUES", "CLEAR_VALUES", "INSERT_ROWS",
+            "DELETE_ROWS", "PAD", "UPPER", "LOWER", "FILL_DOWN", "COPY_RANGE");
 
     private static final Set<String> HISTORY_ARGS = Set.of("action", "steps");
 
@@ -52,7 +57,7 @@ public class ExcelToolGuard implements FrontendToolGuard {
 
     private static final Set<String> REJECTED_CODES = Set.of("EXCEL_FIND_PAGE_LIMIT_EXCEEDED",
             "EXCEL_REPLACE_CELL_LIMIT_EXCEEDED", "EXCEL_REPLACE_UPDATE_LIMIT_EXCEEDED",
-            "EXCEL_HISTORY_CAPACITY_EXHAUSTED", "EXCEL_STATE_LIMIT_EXCEEDED");
+            "EXCEL_HISTORY_CAPACITY_EXHAUSTED", "EXCEL_STATE_LIMIT_EXCEEDED", "EXCEL_EDIT_LIMIT_EXCEEDED");
 
     private static final Set<String> STATE_RESULT_KEYS = Set.of("status", "workbookId", "activeSheet", "sheets",
             "headerRows", "dataStartRow", "columns", "mergedRegions", "dataRowCount", "colCount", "headerStatus",
@@ -99,6 +104,7 @@ public class ExcelToolGuard implements FrontendToolGuard {
         switch (toolName) {
             case AiToolNames.EXCEL_NAVIGATE -> validateNavigate(args, issues);
             case AiToolNames.EXCEL_STATE -> validateState(args, issues);
+            case AiToolNames.EXCEL_EDIT -> validateEdit(args, issues);
             case AiToolNames.EXCEL_HISTORY -> validateHistory(args, issues);
             case AiToolNames.EXCEL_FIND -> validateFindLike(args, issues, false);
             case AiToolNames.EXCEL_REPLACE -> validateFindLike(args, issues, true);
@@ -111,6 +117,7 @@ public class ExcelToolGuard implements FrontendToolGuard {
         return switch (toolName) {
             case AiToolNames.EXCEL_NAVIGATE -> NAVIGATE_ARGS;
             case AiToolNames.EXCEL_STATE -> STATE_ARGS;
+            case AiToolNames.EXCEL_EDIT -> EDIT_ARGS;
             case AiToolNames.EXCEL_HISTORY -> HISTORY_ARGS;
             case AiToolNames.EXCEL_FIND -> FIND_ARGS;
             case AiToolNames.EXCEL_REPLACE -> REPLACE_ARGS;
@@ -323,6 +330,7 @@ public class ExcelToolGuard implements FrontendToolGuard {
         switch (toolName) {
             case AiToolNames.EXCEL_NAVIGATE -> validateNavigateResult(result, status, issues);
             case AiToolNames.EXCEL_STATE -> validateStateResult(result, status, issues);
+            case AiToolNames.EXCEL_EDIT -> validateEditResult(result, status, issues);
             case AiToolNames.EXCEL_HISTORY -> validateHistoryResult(result, status, issues);
             case AiToolNames.EXCEL_FIND -> validateFindResult(result, status, issues);
             case AiToolNames.EXCEL_REPLACE -> validateReplaceResult(result, status, issues);
@@ -348,6 +356,9 @@ public class ExcelToolGuard implements FrontendToolGuard {
         if (args.has("searchString")) {
             return AiToolNames.EXCEL_FIND;
         }
+        if (args.has("operations")) {
+            return AiToolNames.EXCEL_EDIT;
+        }
         if (args.has("target") || args.has("maxRows")) {
             return AiToolNames.EXCEL_STATE;
         }
@@ -359,6 +370,240 @@ public class ExcelToolGuard implements FrontendToolGuard {
             return AiToolNames.EXCEL_NAVIGATE;
         }
         return null;
+    }
+
+    private static void validateEdit(JsonNode args, List<String> issues) {
+        requireText(args, "workbookId", issues);
+        boolean hasName = hasNonNull(args, "sheetName");
+        boolean hasIndex = hasNonNull(args, "sheetIndex");
+        if (hasName != hasIndex) {
+            issues.add("sheetName 与 sheetIndex 必须同时提供或同时省略");
+        }
+        if (hasName || hasIndex) {
+            validateSheet(args, issues);
+        }
+        JsonNode operations = args.get("operations");
+        if (operations == null || !operations.isArray() || operations.isEmpty() || operations.size() > 50) {
+            issues.add("operations 必须为 1 到 50 个操作的数组");
+            return;
+        }
+        for (JsonNode operation : operations) {
+            validateEditOperation(operation, issues);
+        }
+    }
+
+    private static void validateEditOperation(JsonNode operation, List<String> issues) {
+        if (operation == null || !operation.isObject()) {
+            issues.add("operations 元素必须为对象");
+            return;
+        }
+        JsonNode actionNode = operation.get("action");
+        if (actionNode == null || !actionNode.isTextual()) {
+            issues.add("operation.action 必填且必须为字符串");
+            return;
+        }
+        String action = actionNode.asText();
+        Set<String> allowed = editOperationKeys(action);
+        if (allowed.isEmpty()) {
+            issues.add("operation.action 仅允许支持的编辑操作");
+            return;
+        }
+        requireKnownKeys(operation, allowed, issues);
+        switch (action) {
+            case "SET_VALUES" -> validateEditSetValues(operation, issues);
+            case "CLEAR_VALUES", "UPPER", "LOWER" -> requireEditRange(operation, "range", issues);
+            case "INSERT_ROWS", "DELETE_ROWS" -> validateEditRows(operation, action, issues);
+            case "PAD" -> validateEditPad(operation, issues);
+            case "FILL_DOWN" -> validateEditFillDown(operation, issues);
+            case "COPY_RANGE" -> validateEditCopyRange(operation, issues);
+            default -> issues.add("未知的编辑操作");
+        }
+    }
+
+    private static Set<String> editOperationKeys(String action) {
+        return switch (action) {
+            case "SET_VALUES" -> Set.of("action", "range", "values");
+            case "CLEAR_VALUES", "UPPER", "LOWER" -> Set.of("action", "range");
+            case "INSERT_ROWS", "DELETE_ROWS" -> Set.of("action", "row", "count");
+            case "PAD" -> Set.of("action", "range", "mode", "prefix", "suffix");
+            case "FILL_DOWN" -> Set.of("action", "range", "mode", "start", "step");
+            case "COPY_RANGE" -> Set.of("action", "sourceRange", "targetRange");
+            default -> Set.of();
+        };
+    }
+
+    private static JsonNode requireEditRange(JsonNode operation, String key, List<String> issues) {
+        JsonNode range = operation.get(key);
+        if (range == null || !range.isObject()) {
+            issues.add(key + " 必须为对象");
+            return null;
+        }
+        requireKnownKeys(range, RANGE_KEYS, issues);
+        requireIntegerAtLeast(range, "row", 0, issues);
+        requireIntegerAtLeast(range, "col", 0, issues);
+        requireIntegerAtLeast(range, "rowCount", 1, issues);
+        requireIntegerAtLeast(range, "colCount", 1, issues);
+        return range;
+    }
+
+    private static void validateEditSetValues(JsonNode operation, List<String> issues) {
+        JsonNode range = requireEditRange(operation, "range", issues);
+        JsonNode values = operation.get("values");
+        if (values == null || !values.isArray() || values.isEmpty()) {
+            issues.add("values 必须为非空字符串二维数组");
+            return;
+        }
+        validateEditValuesRows(range, values, issues);
+    }
+
+    private static void validateEditValuesRows(JsonNode range, JsonNode values, List<String> issues) {
+        int expectedRows = editRangeDimension(range, "rowCount");
+        int expectedCols = editRangeDimension(range, "colCount");
+        if (expectedRows >= 0 && values.size() != expectedRows) {
+            issues.add("values 行数必须与 range.rowCount 一致");
+        }
+        for (JsonNode row : values) {
+            validateEditValuesRow(row, expectedCols, issues);
+        }
+    }
+
+    private static int editRangeDimension(JsonNode range, String field) {
+        return range != null && range.path(field).isIntegralNumber() ? range.path(field).asInt() : -1;
+    }
+
+    private static void validateEditValuesRow(JsonNode row, int expectedCols, List<String> issues) {
+        if (row == null || !row.isArray() || row.isEmpty()) {
+            issues.add("values 每行必须为非空字符串数组");
+            return;
+        }
+        if (expectedCols >= 0 && row.size() != expectedCols) {
+            issues.add("values 列数必须与 range.colCount 一致");
+        }
+        for (JsonNode cell : row) {
+            if (!isValidEditText(cell)) {
+                issues.add("values 单元格必须为不超过 10000 字符的非公式字符串");
+            }
+        }
+    }
+
+    private static boolean isValidEditText(JsonNode cell) {
+        return cell != null && cell.isTextual() && cell.asText().length() <= 10000
+                && !cell.asText().startsWith("=");
+    }
+
+    private static void validateEditRows(JsonNode operation, String action, List<String> issues) {
+        JsonNode row = operation.get("row");
+        boolean hasRow = row != null && !row.isNull();
+        if (hasRow && (!isIntegerValue(row) || row.asInt() < 0)) {
+            issues.add("row 必须为非负整数");
+        }
+        if ("DELETE_ROWS".equals(action) && !hasRow) {
+            issues.add("DELETE_ROWS 的 row 必填");
+        }
+        JsonNode count = operation.get("count");
+        if (count != null && !count.isNull()
+                && (!isIntegerValue(count) || count.asInt() < 1 || count.asInt() > 5000)) {
+            issues.add("count 必须为 1 到 5000 的整数");
+        }
+    }
+
+    private static String editAffix(JsonNode operation, String key, List<String> issues) {
+        JsonNode value = operation.get(key);
+        if (value == null || value.isNull()) {
+            return "";
+        }
+        if (!value.isTextual()) {
+            issues.add(key + " 必须为字符串");
+            return "";
+        }
+        String text = value.asText();
+        if (text.length() > 10000) {
+            issues.add(key + " 长度不得超过 10000");
+            return "";
+        }
+        return text;
+    }
+
+    private static void validateEditPad(JsonNode operation, List<String> issues) {
+        requireEditRange(operation, "range", issues);
+        JsonNode mode = operation.get("mode");
+        if (mode == null || !mode.isTextual() || (!"ADD".equals(mode.asText()) && !"REMOVE".equals(mode.asText()))) {
+            issues.add("PAD mode 仅允许 ADD 或 REMOVE");
+        }
+        String prefix = editAffix(operation, "prefix", issues);
+        String suffix = editAffix(operation, "suffix", issues);
+        if (prefix.isEmpty() && suffix.isEmpty()) {
+            issues.add("PAD prefix 与 suffix 至少一个非空");
+        }
+        if (prefix.startsWith("=")) {
+            issues.add("PAD prefix 不得以 = 开头");
+        }
+    }
+
+    private static void validateEditFillDown(JsonNode operation, List<String> issues) {
+        JsonNode range = requireEditRange(operation, "range", issues);
+        if (range != null && range.path("rowCount").isIntegralNumber() && range.path("rowCount").asInt() < 2) {
+            issues.add("FILL_DOWN range.rowCount 必须至少为 2");
+        }
+        JsonNode mode = operation.get("mode");
+        boolean copyValue = isEditMode(mode, "COPY_VALUE");
+        boolean sequence = isEditMode(mode, "NUMBER_SEQUENCE");
+        if (!copyValue && !sequence) {
+            issues.add("FILL_DOWN mode 仅允许 COPY_VALUE 或 NUMBER_SEQUENCE");
+            return;
+        }
+        if (copyValue) {
+            if (operation.hasNonNull("start") || operation.hasNonNull("step")) {
+                issues.add("FILL_DOWN COPY_VALUE 不得携带 start 或 step");
+            }
+            return;
+        }
+        validateEditFillDownSequence(operation, issues);
+    }
+
+    private static boolean isEditMode(JsonNode mode, String expected) {
+        return mode != null && mode.isTextual() && expected.equals(mode.asText());
+    }
+
+    private static void validateEditFillDownSequence(JsonNode operation, List<String> issues) {
+        JsonNode start = operation.get("start");
+        JsonNode step = operation.get("step");
+        if (start == null || !start.isNumber() || !Double.isFinite(start.asDouble())) {
+            issues.add("NUMBER_SEQUENCE 的 start 必须为有限数值");
+        }
+        if (step == null || !step.isNumber() || !Double.isFinite(step.asDouble())) {
+            issues.add("NUMBER_SEQUENCE 的 step 必须为有限数值");
+        }
+    }
+
+    private static void validateEditCopyRange(JsonNode operation, List<String> issues) {
+        JsonNode source = requireEditRange(operation, "sourceRange", issues);
+        JsonNode target = requireEditRange(operation, "targetRange", issues);
+        if (source != null && target != null
+                && source.path("rowCount").isIntegralNumber() && source.path("colCount").isIntegralNumber()
+                && target.path("rowCount").isIntegralNumber() && target.path("colCount").isIntegralNumber()
+                && (source.path("rowCount").asInt() != target.path("rowCount").asInt()
+                || source.path("colCount").asInt() != target.path("colCount").asInt())) {
+            issues.add("COPY_RANGE sourceRange 与 targetRange 行列数必须一致");
+        }
+    }
+
+    private static void validateEditResult(JsonNode result, String status, List<String> issues) {
+        if ("rejected".equals(status)) {
+            requireRejectedOrCode(result, issues);
+            return;
+        }
+        if ("stale".equals(status)) {
+            requireExactKeys(result, Set.of("status"), issues);
+            return;
+        }
+        if (!"succeeded".equals(status) && !"partially_applied".equals(status)) {
+            issues.add("edit 结果 status 仅允许 succeeded、partially_applied、stale 或 rejected");
+            return;
+        }
+        requireExactKeys(result, Set.of("status", "planId", "contentVersion"), issues);
+        requireResultText(result, "planId", issues);
+        requireResultInteger(result, "contentVersion", 1, issues);
     }
 
     private static void validateNavigateResult(JsonNode result, String status, List<String> issues) {
@@ -564,8 +809,8 @@ public class ExcelToolGuard implements FrontendToolGuard {
     }
 
     private static void validateHistoryResult(JsonNode result, String status, List<String> issues) {
-        if (!Set.of("undone", "redone", "stale", "rejected").contains(status)) {
-            issues.add("history 结果 status 仅允许 undone、redone、stale 或 rejected");
+        if (!Set.of("undone", "redone", "stale", "rejected", "partially_applied").contains(status)) {
+            issues.add("history 结果 status 仅允许 undone、redone、partially_applied、stale 或 rejected");
             return;
         }
         Set<String> keys = "rejected".equals(status) && result.has("code")

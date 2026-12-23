@@ -26,7 +26,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 工具定义收敛基线：注解迁移后与加载器删除前后，18 个工具在真实注册、schema 归一化和披露路径上的
+ * 工具定义收敛基线：注解迁移后与加载器删除前后，19 个工具在真实注册、schema 归一化和披露路径上的
  * 名称集合（按名称排序后的逐项定义）、模型侧 description、inputSchema 及
  * scope/risk/channel/category 必须逐字不变。
  *
@@ -43,8 +43,9 @@ class ToolDefinitionConvergenceTest {
             check_job_status|desc=e205dfe08fa95c6910c31abd80448791fd292d6a289d7d2a6d10e7feb39e8373|schema=10e43a4ceac450daad0cd36316bad276785844b8d4088a1fd16f26cfaa9028b8|scope=[page:tasks, task:*]|risk=READ|channel=BACKEND|category=R
             create_task|desc=dcfc7d59d86ecef2fb1129625e85fc1cb3adf57dba103811f164a9fec2b58316|schema=69681e40e797c1361a94d706e7ce3cf0a51455735b0fca20c906ef0608634e1c|scope=[*]|risk=DANGER|channel=BACKEND|category=W
             download_export_files|desc=709bbcb9a2dff154783e5854c9124ab609b0cdf2663d00185b58adf197286169|schema=f2fe1b15731d20f9aafdadc38494ec407c5083f35dbc87d16d72788d6174b3bc|scope=[task:EXPORT/EXPORT]|risk=READ|channel=FRONTEND|category=F
+            excel_edit|desc=adc17adf96cae02e92a1de80ebf9790d597a05eae36f6841d86df43de33c15e2|schema=e67acb359e8f5c54e95a7b910b77dffc758440219bd9d3e9a4d7a8de6650e2c6|scope=[page:excel-editor]|risk=DANGER|channel=FRONTEND|category=W
             excel_find|desc=37a47d9c79f84340c4e1c671eabffab0f4a168f5ac6070472fc5980f29da6da8|schema=3f68f7f17a4aced9202db278a460bac5ebd45bd3225ee18dd69840c7dfb02bc1|scope=[page:excel-editor]|risk=READ|channel=FRONTEND|category=R
-            excel_history|desc=e14ea49cc65eef5c37e671d817d207bd95da4d27c8adc49a66a97a84b24a7741|schema=a21eee130614e01cc38959d71504e5ca73843ab0353d04b2b0a7d0e0bd7b443a|scope=[page:excel-editor]|risk=DANGER|channel=FRONTEND|category=U
+            excel_history|desc=6acba7a71abe4255d66460215a49026d9a962cc623af92a9eeee6c6abb8b65f8|schema=a21eee130614e01cc38959d71504e5ca73843ab0353d04b2b0a7d0e0bd7b443a|scope=[page:excel-editor]|risk=DANGER|channel=FRONTEND|category=U
             excel_navigate|desc=d27b8f2a2e17c87688d9d407f27f3485f8f6b15a4dd584b47dccb9e72b9c1b88|schema=83941180721f654ec261c812fe6134e7aba5c1f763e00a94da1f93a77dcaad5c|scope=[page:excel-editor]|risk=READ|channel=FRONTEND|category=U
             excel_replace|desc=727179266d0d4864db9b6b2269f691bf4cfd29b206dcd99d1670211bad166b4d|schema=8d2716980eea1551b57104f76001040cbfbb123f6fa5bdc28df387f0751772e8|scope=[page:excel-editor]|risk=DANGER|channel=FRONTEND|category=W
             excel_state|desc=944dca3390531434da1f300014b326726bc8af2258267b8e1449ea0c4243b6e4|schema=23c4e32842d691d7818c7a457c0bac356010341982d544c148f638b74341ee1f|scope=[page:excel-editor]|risk=READ|channel=FRONTEND|category=R
@@ -60,7 +61,7 @@ class ToolDefinitionConvergenceTest {
             read_tool_result|desc=3db43c21ba4e618942f6590c09f3fd6697e4df81e5dc2d090f307676249a9193|schema=fd8944d3df8ce517ef52de333d49e95fa8eb8797997a64c8f84cff73d5efa357|scope=[*]|risk=READ|channel=BACKEND|category=R""";
 
     @Test
-    void eighteenToolsKeepExactDefinitionsAcrossAnnotationOnlySource() {
+    void nineteenToolsKeepExactDefinitionsAcrossAnnotationOnlySource() {
         String baseline = renderedBaseline();
         System.out.println("TOOL_BASELINE_BEGIN\n" + baseline + "\nTOOL_BASELINE_END");
         assertThat(baseline).isEqualTo(EXPECTED_BASELINE);
@@ -93,7 +94,7 @@ class ToolDefinitionConvergenceTest {
             }
             List<ToolCallback> disclosed = new ArrayList<>(byName.values());
             List<String> names = disclosed.stream().map(callback -> callback.getToolDefinition().name()).sorted().toList();
-            assertThat(names).hasSize(18).containsExactlyInAnyOrderElementsOf(AiToolNames.ALL);
+            assertThat(names).hasSize(19).containsExactlyInAnyOrderElementsOf(AiToolNames.ALL);
             List<String> lines = new ArrayList<>();
             for (ToolCallback callback : disclosed) {
                 String name = callback.getToolDefinition().name();

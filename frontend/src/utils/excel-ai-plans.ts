@@ -5,7 +5,7 @@
  * localStorage/sessionStorage、Redis、日志或模型结果；Workbook 切换/卸载时整体清空。
  * 查询每个 Workbook 只保留 1 个快照（当前页 + 游标 + 计数），历史计划/总容量按定稿上限约束。
  */
-import type { ActiveSheetRef, ExcelFindConditions, ExcelRange } from '@/types/excel-ai'
+import type { ActiveSheetRef, ExcelFindConditions, ExcelRange, ExcelWorksheetRange } from '@/types/excel-ai'
 
 export const FIND_DEFAULT_PAGE_SIZE = 50
 export const FIND_MAX_PAGE_SIZE = 100
@@ -81,12 +81,41 @@ export interface LocalEditPlan {
     afterContentVersion: number
     /** applied = 当前生效；undone = 已撤销可重做；partially_applied = 部分落笔后的恢复现场。 */
     status: 'applied' | 'undone' | 'partially_applied'
+    /** replace（缺省）或 excel_edit 的独立真实坐标计划。 */
+    planKind?: 'replace' | 'edit'
+    worksheetRange?: ExcelWorksheetRange
+    editSteps?: ExcelEditPlanStep[]
+    snapshotCells?: number
 }
+
+export interface ExcelEditCellChange {
+    row: number
+    col: number
+    before: string
+    after: string
+}
+
+export interface ExcelEditCellStep {
+    kind: 'cells'
+    range: ExcelWorksheetRange
+    changes: ExcelEditCellChange[]
+}
+
+export interface ExcelEditRowsStep {
+    kind: 'rows'
+    action: 'INSERT_ROWS' | 'DELETE_ROWS'
+    row: number
+    count: number
+    beforeRows: string[][]
+    afterRows?: string[][]
+}
+
+export type ExcelEditPlanStep = ExcelEditCellStep | ExcelEditRowsStep
 
 export type HistoryReserveResult = { ok: true } | { ok: false; code: string }
 
-function planCells(plan: Pick<LocalEditPlan, 'range'>): number {
-    return plan.range.rowCount * plan.range.colCount
+function planCells(plan: Pick<LocalEditPlan, 'range' | 'snapshotCells'>): number {
+    return plan.snapshotCells ?? plan.range.rowCount * plan.range.colCount
 }
 
 export class ExcelAiLocalStore {

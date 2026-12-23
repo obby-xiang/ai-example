@@ -238,6 +238,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
             ToolMeta.RiskLevel risk = meta.getRiskLevel();
             ToolMeta.Channel channel = meta.getChannel();
             boolean excelWriteHandoff = AiToolNames.EXCEL_REPLACE.equals(meta.getName())
+                    || AiToolNames.EXCEL_EDIT.equals(meta.getName())
                     || AiToolNames.EXCEL_HISTORY.equals(meta.getName());
             if (risk == ToolMeta.RiskLevel.DANGER && channel != ToolMeta.Channel.BACKEND && !excelWriteHandoff) {
                 dangerousFrontend.add(meta.getName());

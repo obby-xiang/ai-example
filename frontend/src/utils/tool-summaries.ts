@@ -141,6 +141,7 @@ function summaryFor(name: string, args: ToolArgs): string | null {
     }
     case 'excel_navigate':
     case 'excel_state':
+    case 'excel_edit':
     case 'excel_history':
     case 'excel_find':
     case 'excel_replace':

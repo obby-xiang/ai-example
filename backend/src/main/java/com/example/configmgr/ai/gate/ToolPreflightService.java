@@ -256,7 +256,7 @@ public class ToolPreflightService {
             return true;
         }
         return TOOL_CREATE_TASK.equals(toolName) || AiToolNames.EXCEL_REPLACE.equals(toolName)
-                || AiToolNames.EXCEL_HISTORY.equals(toolName);
+                || AiToolNames.EXCEL_EDIT.equals(toolName) || AiToolNames.EXCEL_HISTORY.equals(toolName);
     }
 
     public String prepareExport(String sessionId, String runId, String argumentsJson, AiContext context) {
@@ -660,7 +660,8 @@ public class ToolPreflightService {
         if (AiToolNames.START_PRECHECK.equals(toolName)) {
             return inspectStartPrecheckLaunch(argumentsJson, context);
         }
-        if (AiToolNames.EXCEL_REPLACE.equals(toolName) || AiToolNames.EXCEL_HISTORY.equals(toolName)) {
+        if (AiToolNames.EXCEL_REPLACE.equals(toolName) || AiToolNames.EXCEL_EDIT.equals(toolName)
+                || AiToolNames.EXCEL_HISTORY.equals(toolName)) {
             return inspectExcelWrite(toolName, argumentsJson, context);
         }
         return null;
@@ -675,21 +676,24 @@ public class ToolPreflightService {
         Map<String, Object> target = new LinkedHashMap<>();
         String currentWorkbookId = excelCurrentWorkbookId(context);
         boolean replace = AiToolNames.EXCEL_REPLACE.equals(toolName);
+        boolean edit = AiToolNames.EXCEL_EDIT.equals(toolName);
         JsonNode args = parseExcelWriteArguments(toolName, argumentsJson);
-        String requestedWorkbook = replace && args != null && args.hasNonNull("workbookId")
+        String requestedWorkbook = (replace || edit) && args != null && args.hasNonNull("workbookId")
                 ? args.get("workbookId").asText() : currentWorkbookId;
         String workbookName = resolveExcelWorkbookName(context, requestedWorkbook);
         target.put("workbookId", requestedWorkbook);
         target.put("workbookName", workbookName);
         if (replace) {
             putExcelReplaceTarget(target, args);
+        } else if (edit) {
+            putExcelEditTarget(target, args);
         } else {
             putExcelHistoryTarget(target, args);
         }
         List<PreflightReport.Check> checks = excelWriteChecks(context, args != null, requestedWorkbook,
                 currentWorkbookId, workbookName, english);
         boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
-        String impact = excelWriteImpact(replace, english);
+        String impact = excelWriteImpact(toolName, english);
         String hash = reportHash(toolName, target, checks, impact, null, null);
         return new PreflightReport(pass, target, checks, impact, null, null, null, hash);
     }
@@ -744,6 +748,74 @@ public class ToolPreflightService {
         target.put("steps", args != null && args.hasNonNull("steps") ? args.get("steps").asInt() : 1);
     }
 
+    private static void putExcelEditTarget(Map<String, Object> target, JsonNode args) {
+        if (args == null) {
+            target.put("operationCount", 0);
+            target.put("impactCells", 0);
+            return;
+        }
+        if (args.hasNonNull("sheetName")) {
+            target.put("sheetName", args.get("sheetName").asText());
+        }
+        if (args.hasNonNull("sheetIndex")) {
+            target.put("sheetIndex", args.get("sheetIndex").asInt());
+        }
+        JsonNode operations = args.get("operations");
+        List<Map<String, Object>> sanitized = new ArrayList<>();
+        long impactCells = 0;
+        if (operations != null && operations.isArray()) {
+            for (JsonNode operation : operations) {
+                if (operation == null || !operation.isObject()) {
+                    continue;
+                }
+                Map<String, Object> one = new LinkedHashMap<>();
+                String action = operation.hasNonNull("action") ? operation.get("action").asText() : null;
+                one.put("action", action);
+                copyExcelRange(one, "range", operation.get("range"));
+                copyExcelRange(one, "sourceRange", operation.get("sourceRange"));
+                copyExcelRange(one, "targetRange", operation.get("targetRange"));
+                if (operation.hasNonNull("row")) {
+                    one.put("row", operation.get("row").asInt());
+                }
+                if (operation.hasNonNull("count")) {
+                    one.put("count", operation.get("count").asInt());
+                }
+                impactCells += excelEditOperationImpact(action, operation);
+                sanitized.add(one);
+            }
+        }
+        target.put("operations", sanitized);
+        target.put("operationCount", sanitized.size());
+        target.put("impactCells", impactCells);
+    }
+
+    private static void copyExcelRange(Map<String, Object> target, String key, JsonNode range) {
+        if (range == null || !range.isObject()) {
+            return;
+        }
+        Map<String, Object> copied = new LinkedHashMap<>();
+        for (String field : List.of("row", "col", "rowCount", "colCount")) {
+            if (range.hasNonNull(field)) {
+                copied.put(field, range.get(field).asInt());
+            }
+        }
+        target.put(key, copied);
+    }
+
+    private static long excelEditOperationImpact(String action, JsonNode operation) {
+        if ("INSERT_ROWS".equals(action) || "DELETE_ROWS".equals(action)) {
+            return operation.hasNonNull("count") ? Math.max(0, operation.get("count").asInt()) : 1;
+        }
+        JsonNode range = "COPY_RANGE".equals(action) ? operation.get("targetRange") : operation.get("range");
+        if (range == null || !range.isObject() || !range.hasNonNull("rowCount")
+                || !range.hasNonNull("colCount")) {
+            return 0;
+        }
+        long rows = Math.max(0, range.get("rowCount").asInt());
+        long cols = Math.max(0, range.get("colCount").asInt());
+        return rows * cols;
+    }
+
     private static List<PreflightReport.Check> excelWriteChecks(AiContext context, boolean argsParsed,
             String requestedWorkbook, String currentWorkbookId, String workbookName, boolean english) {
         boolean pageOk = context != null && "excel-editor".equals(context.getPage());
@@ -774,11 +846,16 @@ public class ToolPreflightService {
                 : "目标 Workbook 与当前活动 Workbook 不一致";
     }
 
-    private static String excelWriteImpact(boolean replace, boolean english) {
-        if (replace) {
+    private static String excelWriteImpact(String toolName, boolean english) {
+        if (AiToolNames.EXCEL_REPLACE.equals(toolName)) {
             return english
                     ? "Approved: replace matching values in the current workbook; records and versions are still verified before writing"
                     : "批准后将在当前 Workbook 按上述条件执行替换；执行前仍会复核记录与版本。";
+        }
+        if (AiToolNames.EXCEL_EDIT.equals(toolName)) {
+            return english
+                    ? "Approved: apply the listed edit operations in order in the current workbook; formula, merge, instance and version checks still run before writing"
+                    : "批准后将在当前 Workbook 按上述操作顺序编辑普通数据；执行前仍会复核公式、合并、实例与版本。";
         }
         return english
                 ? "Approved: undo or redo the selected AI edit plans in the current workbook; plan state is still verified before writing"

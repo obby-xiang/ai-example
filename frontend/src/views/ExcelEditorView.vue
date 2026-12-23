@@ -403,6 +403,12 @@ function buildExcelHost(): ExcelAiHost {
       excelAdapter()?.worksheetDimensions?.(sheet.sheetName, sheet.sheetIndex) ?? null,
     readWorksheetRange: (sheet, range, target) =>
       excelAdapter()?.readWorksheetRange?.(sheet.sheetName, sheet.sheetIndex, range, target) ?? null,
+    worksheetCellKinds: (sheet, range) =>
+      excelAdapter()?.worksheetCellKinds?.(sheet.sheetName, sheet.sheetIndex, range) ?? null,
+    writeWorksheetCells: (sheet, updates) =>
+      excelAdapter()?.writeWorksheetCells?.(sheet.sheetName, sheet.sheetIndex, updates) ?? null,
+    applyWorksheetRows: (sheet, action, row, count) =>
+      excelAdapter()?.applyWorksheetRows?.(sheet.sheetName, sheet.sheetIndex, action, row, count) ?? null,
     navigateToWorkbook: async (defCode) => {
       const switched = await switchTo(defCode)
       if (!switched) {

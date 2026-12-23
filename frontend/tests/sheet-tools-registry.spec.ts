@@ -41,7 +41,7 @@ beforeEach(() => {
 
 describe('Task 3 十个工具退场', () => {
   it('前端工具注册表只剩人工下载，十个工具均无描述', () => {
-    expect(FRONTEND_TOOLS.map((tool) => tool.name)).toEqual(['download_export_files', 'excel_navigate', 'excel_state', 'excel_history', 'excel_find', 'excel_replace'])
+    expect(FRONTEND_TOOLS.map((tool) => tool.name)).toEqual(['download_export_files', 'excel_navigate', 'excel_state', 'excel_edit', 'excel_history', 'excel_find', 'excel_replace'])
     expect(RETIRED_AI_EXPORT_TOOLS.map((name) => findFrontendTool(name)))
         .toEqual(RETIRED_AI_EXPORT_TOOLS.map(() => null))
   })

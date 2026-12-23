@@ -193,7 +193,8 @@ const FIELD_LABEL_KEYS: Record<string, string> = {
     wholeCell: 'ai.fields.wholeCell',
     useWildcard: 'ai.fields.useWildcard',
     action: 'ai.fields.action',
-    steps: 'ai.fields.steps'
+    steps: 'ai.fields.steps',
+    impact: 'ai.fields.impact'
 }
 
 const INTERNAL_FIELDS = new Set([
