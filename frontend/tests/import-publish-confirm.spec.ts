@@ -562,11 +562,11 @@ describe('作业清单三态：读取中也不得创建作业', () => {
     }))
     const view = await mountView()
 
-    const labels = ['启动预检查', '启动导入']
+    const labels = ['启动预检查']
     const startButtons = view.findAll('button').filter((button) =>
         labels.some((label) => button.text().includes(label))
     )
-    expect(startButtons).toHaveLength(2)
+    expect(startButtons).toHaveLength(1)
     expect(startButtons.every((button) => button.attributes('disabled') !== undefined)).toBe(true)
     expect(view.find('[data-testid="import-jobs-unknown"]').exists()).toBe(false)
 
@@ -578,11 +578,11 @@ describe('作业清单三态：读取中也不得创建作业', () => {
 })
 
 describe('AI 导入能力已移除', () => {
-  it('ImportWizardView 不再注册 import.* / sheet.current 页面能力', async () => {
+  it('ImportWizardView 只保留 import.syncJob 宿主同步能力，不再注册其他旧 import.* / sheet.current 页面能力', async () => {
     await mountView(importTask({currentStep: 'UPLOAD'}))
+    expect(getPageHandler('import.syncJob')).not.toBeNull()
     for (const name of [
       'import.taskDetailReady',
-      'import.syncJob',
       'import.selectDefs',
       'import.nextStep',
       'import.startPrecheck',

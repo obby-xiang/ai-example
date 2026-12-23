@@ -249,7 +249,7 @@ final class StartupRunnerActiveScenario implements ProductionScenario {
 
 					@Override
 					public Job.JobType getJobType() {
-						return Job.JobType.IMPORT;
+						return Job.JobType.PRECHECK;
 					}
 				});
 			}

@@ -4,6 +4,7 @@ import com.example.configmgr.ai.gate.LaunchResult;
 import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
@@ -72,6 +73,10 @@ public class JobController {
             throw new IllegalArgumentException("A job type is required");
         }
         Job.JobType jobType = Job.JobType.valueOf(body.jobType());
+        if (jobType == Job.JobType.IMPORT) {
+            throw new ConflictException(ErrorCodes.JOB_TYPE_RETIRED,
+                    "Standalone IMPORT jobs are retired; precheck consumes staging silently");
+        }
         if (jobType == Job.JobType.EXPORT) {
             if (body.input() == null) {
                 throw new IllegalArgumentException("A complete export input is required");

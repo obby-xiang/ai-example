@@ -401,7 +401,7 @@ public class ExportJobRunner {
     /**
      * 写一条 ERROR 级 {@link ValidationIssue}。
      *
-     * <p>模板与 {@link ImportJobRunner} 的项级 catch 同款：只落 {@code jobId/defCode/severity/message}，
+     * <p>模板与 {@link PrecheckStagingConsumer} 的项级 catch 同款：只落 {@code jobId/defCode/severity/message}，
      * {@code rowKey}/{@code fieldCode} 留空（导出失败不是"某行某字段"的问题）。
      *
      * @param defCode 配置项编码；作业级失败用 {@link #JOB_LEVEL_DEF_CODE} 哨兵

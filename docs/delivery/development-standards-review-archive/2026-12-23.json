@@ -1,0 +1,1318 @@
+{
+  "version": 1,
+  "date": "2026-12-23",
+  "reviews": [
+    {
+      "fingerprint": "sha256:bfa76f561b04ad804ad0ae783935f4eedc1fceb19cc469fb2a2ea79e67bca57b",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 核对 docs/research/workspace-state-ai-tools-2026-12-23/ 下 README、summary 与 4 份 raw 文档及 2026-12-22 每日归档：逐份核对官方 URL、2026-12-23 观测日期、版本口径（AG-UI spec 1.0 与 draft 边界、CopilotKit v1/v2、Vercel AI SDK 当前文档与旧 cookbook 排除、LangGraph/OpenAI/Microsoft 官方页面）与结论边界；仅将本机绝对路径替换为 <WORKTREE>/<PARALLEL-WORKTREE-ai-excel-four-tools> 占位符以满足路径扫描，不改变任何调研结论或引用。保留既有 ledger 历史并按 §9.6 完成 2026-12-22 归档（26 条原样迁入 archive，current archiveIndex 追加 count=26）；不夹带其他 workstream。K3 最终审查 K31-REVIEW-FINAL2.md APPROVED。纯文档任务不运行生产测试/编译，测试与运行时验收为 NOT_RUN；未修改生产代码、测试或配置。",
+      "reviewedAt": "2026-12-23T00:32:30+08:00",
+      "reviewer": "agent-337 / DeepSeek/deepseek-flash（提交执行者；独立 K3.1 Pro 最终审查 K31-REVIEW-FINAL2.md APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/delivery/development-standards-review-archive/2026-12-22.json",
+          "status": "checked",
+          "reason": "每日归档文件：将原 current ledger 的 2026-12-22 全部 26 条 reviews 原样迁入（记录内容、顺序与 fingerprint 不变），archiveIndex 仅在尾部追加 {date:2026-12-22,path,count:26}；current ledger 仅保留 2026-12-23 新记录。"
+        },
+        {
+          "path": "docs/research/workspace-state-ai-tools-2026-12-23/README.md",
+          "status": "checked",
+          "reason": "入口索引：列出 summary.md 与四份 raw-*.md 的用途及核心结论（后端权威业务事实、前端工具按调用读取浏览器瞬时状态、按 run/请求边界同步最小上下文）；无本机绝对路径、密钥或版本误写。"
+        },
+        {
+          "path": "docs/research/workspace-state-ai-tools-2026-12-23/raw-agui-copilotkit.md",
+          "status": "checked",
+          "reason": "核对 AG-UI spec 1.0 与 CopilotKit 官方证据：观测日期 2026-12-23；URL 表覆盖 docs.ag-ui.com/spec/1.0 与 concepts、docs.copilotkit.ai、unpkg 版本（@ag-ui/core 1.0.6、react-core 1.93.1）；结论区分 spec 1.0 与 draft，注明客户端结果需服务端校验、run 中途无 consumer→agent 通道等边界；绝对路径已改 <WORKTREE> 占位符。"
+        },
+        {
+          "path": "docs/research/workspace-state-ai-tools-2026-12-23/raw-current-project.md",
+          "status": "checked",
+          "reason": "核对当前项目基线 343834a6 只读源码/测试证据：get_workspace_state 后端权威字段、上下文中转、Redis 恢复与浏览器瞬时状态分类；观测日期 2026-12-23；保留并行 worktree 尚无 Excel 四工具实现的范围声明（以 <PARALLEL-WORKTREE-ai-excel-four-tools> 占位符指代）；未改生产代码。"
+        },
+        {
+          "path": "docs/research/workspace-state-ai-tools-2026-12-23/raw-langgraph-openai.md",
+          "status": "checked",
+          "reason": "核对 LangGraph/LangChain、OpenAI、Microsoft 官方证据：观测日期 2026-12-23；URL 覆盖 docs.langchain.com/persistence、interrupts、headless-tools、platform.openai.com/conversation-state 与 function-calling、learn.microsoft.com copilot/plugins/orchestrator；结论限定为所引后端部署/Agent Server 架构与样本内文档口径，未将样本缺口写成普遍否定。"
+        },
+        {
+          "path": "docs/research/workspace-state-ai-tools-2026-12-23/raw-vercel-ai-sdk.md",
+          "status": "checked",
+          "reason": "核对 Vercel AI SDK 当前文档与版本口径：观测日期 2026-12-23，记录 npm 版本证据、HTML 与 .md 选项差异以及旧 cookbook API 排除；覆盖服务端/客户端工具、onToolCall/addToolOutput/sendAutomaticallyWhen、useChat 状态、请求体/消息历史/SSE data parts/message metadata 与审批边界；绝对路径已改 <WORKTREE> 占位符。"
+        },
+        {
+          "path": "docs/research/workspace-state-ai-tools-2026-12-23/summary.md",
+          "status": "checked",
+          "reason": "汇总五类官方方案对比与共同边界：日期 2026-12-23；核对 AG-UI/CopilotKit/Vercel/LangGraph-OpenAI/Microsoft 对照、当前项目权威域/浏览器瞬时域划分与推荐架构；LangGraph checkpointer 结论限定为所引后端部署/Agent Server 架构；未把基线未实现的 Excel 四工具当最终设计。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅新增 docs/research/workspace-state-ai-tools-2026-12-23/ 调研 Markdown 与 ledger 归档，未改 pom.xml/package.json/锁文件或任何生产源码；文档中仅记录官方 SDK 版本观测，不引入依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "纯文档提交，无 Java/TypeScript/JSON 生产代码改动；未新增或修改任何 API、DTO、record 或前端类型。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "纯调研文档，无日志、异常处理或错误文案生产代码变更；文档内容不包含密钥、令牌或敏感配置值。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "提交内容仅为调研文档与审查 ledger 归档，未修改产品 UI 文案、i18n 键或前端交互实现；报告中的架构建议只是后续研究结论。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改任何协议、SSE、Redis、并发或状态机生产代码；本次仅以文档记录各方案状态同步/工具执行位置及当前项目只读现状。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "纯 Markdown 文档，无字节流/SSE 解码、截断或二次转码生产代码改动；引用官方协议与工具名保持原文。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件核对 6 份调研文档的官方 URL、观测日期 2026-12-23 与结论边界（Ag-UI spec 1.0/draft、CopilotKit v1/v2、Vercel HTML/.md 差异与旧 cookbook 排除、LangGraph 后端部署限定、当前项目基线 343834a6 范围声明）；K3 最终审查 K31-REVIEW-FINAL2.md APPROVED；已将本机绝对路径替换为占位符且不改结论；完成 2026-12-22 归档并保持逻辑历史前缀。文档任务不运行生产测试/编译/服务，测试与运行时验证为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:2b06c12e01d42cf3560614d6c667bbe31b69f33be80071b22ee9b5eafd565c7d",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 核对提交后果提示与 IMPORT 上传卡两行布局这 8 个路径（6 个非测试生产文件计入 v4 指纹 + 2 个测试文件按 v4 规则排除）：ExportFilterLaunchDialog/ExportFilterForm/FormRenderer 以可选 actionHint prop 只新增一行提示、默认空串且只读不渲染；ImportPrepareCard 把模板与文件类型拆成两个独立行容器并保留提示行；两份 locale 文案与用户规格逐字一致；测试仅追加/改写相关用例，不改变产品断言。已实际复跑相关 5 文件 128/128 通过、npx vue-tsc --noEmit EXIT=0、npx eslint src EXIT=0（FINAL-128.log、FINAL-vue-tsc.log、FINAL-eslint.log）；独立 DeepSeek 审查 DEEPSEEK-REVIEW.md APPROVED、K3.1 Pro 终审 K31-REVIEW.md APPROVED。未夹带其他 workstream。",
+      "reviewedAt": "2026-12-23T01:07:00+08:00",
+      "reviewer": "agent-343 / DeepSeek/deepseek-flash（提交执行者；独立 DeepSeek 审查 DEEPSEEK-REVIEW.md APPROVED、K3.1 Pro 终审 K31-REVIEW.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "AI 导出筛选卡可编辑态底部操作按钮上方新增一行提示「提交后将启动导出作业。」/「An export job will start after submission.」，只读/已提交状态不显示",
+          "reason": "用户最终规格要求明示提交后果，避免用户误以为提交只是确认条件",
+          "impact": "只影响导出筛选卡（AI 内联卡与导出向导启动弹窗）的一行提示文案；按钮、业务逻辑、只读语义与其他卡不变"
+        },
+        {
+          "change": "AI 导入准备卡可编辑态底部操作按钮上方新增一行提示「提交后将启动预检作业。」/「A precheck job will start after submission.」，只读/已提交状态不显示",
+          "reason": "用户最终规格要求明示提交后果，与导出筛选卡提示口径一致",
+          "impact": "只影响导入准备卡可编辑态提示文案与只读隐藏规则；提交、上传、对账等业务逻辑不变"
+        },
+        {
+          "change": "AI 导入准备卡的模板与文件类型由同一行并排改为两个独立表单项各占一行（模板行在前、文件类型行在后），每个表单项 label+控件保持同一行，文件类型 radio 横排",
+          "reason": "用户最终规格明确不得把模板与文件类型并排到同一行",
+          "impact": "只影响导入准备卡模板/文件类型两行的布局容器与顺序；选择文件、文件列表、提示行、按钮与其他布局不变"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "新增 computed actionHintText（readonly 时为空串）并传给内联 ExportFilterForm；非内联弹窗在操作按钮 div 上方新增 export-filter-action-hint 一行 p；未改按钮、提交/取消逻辑或校验。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterForm.vue",
+          "status": "checked",
+          "reason": "新增可选 actionHint prop（默认空串）并原样透传 FormRenderer；本组件仅被 ExportFilterLaunchDialog 使用，未改 plan/初始值/提交映射。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/FormRenderer.vue",
+          "status": "checked",
+          "reason": "新增可选 actionHint prop（默认空串），在底部操作按钮区上方以 v-if=\"!readonly && !isEmpty(actionHint)\" 渲染 gf-action-hint 灰字一行（mt-[8px] text-[12px] text-[#57606a]）；其他卡未传该 prop 故零渲染，未改字段渲染与提交逻辑。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "可编辑态（!isReadonlyView）在按钮上方新增 import-prepare-action-hint 一行；移除 INLINE_OPTIONS_ROW 与 import-prepare-options-row 并排包装，模板表单项与文件类型表单项改为 FORM_FIELDS_COLUMN 下两个独立 flex items-center 行容器（模板在前），radio 仍横排；未改上传/对账/提交逻辑。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "仅在 exportFilter 增加 \"actionHint\": \"提交后将启动导出作业。\"、在 ai.importPrepare 增加 \"actionHint\": \"提交后将启动预检作业。\"；与用户规格逐字一致，未改其他键。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "仅在 exportFilter 增加 \"actionHint\": \"An export job will start after submission.\"、在 ai.importPrepare 增加 \"actionHint\": \"A precheck job will start after submission.\"；与 zh-CN 键集对齐，未改其他键。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "提示行复用现有 Tailwind 灰字类名与 FormRenderer/i18n 能力，未新增依赖、工具库或自写工具函数；vue 模板只读 props/computed。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅改前端 Vue/TS 组件、两份 locale JSON 与两个前端 spec，无 Java 源码或后端 API 改动。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改日志语句、catch、错误码或对外错误文案；提示文案为正常展示，不含异常/内部标识。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "提示文案与用户规格逐字一致（中英四键），只读/已提交不显示，无图标或标题、无技术话术；导入卡两表单项各占一行且 label+控件同一行、radio 横排；其余交互与按钮未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE 帧、Redis 键、状态机、并发或取消/确认语义；仅新增展示用 prop 与布局容器，提交路径仍走既有 confirm/launch 处理。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无字节流、UTF-8 解码、代理对/字素截断改动；新增文案为完整中文/英文短句，不涉及截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终 diff 实测复跑相关 5 文件 128/128 通过（FINAL-128.log），npx vue-tsc --noEmit EXIT=0（FINAL-vue-tsc.log）、npx eslint src EXIT=0（FINAL-eslint.log）；独立 DeepSeek 审查 DEEPSEEK-REVIEW.md APPROVED 与 K3.1 Pro 终审 K31-REVIEW.md APPROVED 已归档；未运行真实模型/真实浏览器回归（本批为静态展示改动，截图证据见 worktree 外 NOTES.md）。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:fa4e6a11b311b8dc778ef64ad5182126efd1d98cc14ee89672a7a056a30ab92c",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 核对 Excel 四工具与确认卡合入（51 文件，含 20 个新增文件；v4 覆盖 29 个非测试文件，22 个测试路径按规则排除）：后端 DANGER+FRONTEND 确认门、D0/D2 预检与 workbookName 失败关闭、原子交接 Lua 清 req/decided、JSON catch 英文 WARN；前端确认卡白名单投影/中英 i18n/logCaughtError、四工具执行器与模态删除；已同步 origin/main 4a68b0c1 并保留上游导入/提示改动。同步后复跑后端 75/75（含真实 Redis 1/1 与上游新增 14 项）、compile、Checkstyle 0、PMD 0；前端相关 51 pass/1 既有基线 R2 fail；vue-tsc RC0、生产 eslint RC0；IDEA Reformat 已执行；独立 DeepSeek FINAL2 APPROVED、K3.1 Pro K31 APPROVED；真实浏览器/模型 NOT_RUN。",
+      "reviewedAt": "2026-12-23T02:21:51+08:00",
+      "reviewer": "agent-337 / DeepSeek/deepseek-flash（提交执行者；独立 DeepSeek 审查 DEEPSEEK-CONFIRM-CARD-REVIEW-FINAL2.md APPROVED、K3.1 Pro 终审 K31-CONFIRM-CARD-REVIEW.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "excel_replace/excel_history 由本地 ElMessageBox 模态预览确认改为 AI 对话内现有 CONFIRM 卡（拒绝/批准）；批准后在报告复核通过前提下原子交接 CONFIRM+APPROVED→FRONTEND+PENDING 并复用 frontend_tool_request/frontend_tool_result",
+          "reason": "用户纠偏规格要求统一确认协议、禁止模态预览与平行按钮",
+          "impact": "影响 Excel 两写工具的确认交互与执行前置状态机；不改变 create_task/start_export/start_precheck 既有确认卡行为与帧协议类型"
+        },
+        {
+          "change": "Excel 写入预检新增 D0/D2 白名单 target（含来自 D0 workbooks 的 workbookName，缺失/空名称失败关闭）、EXCEL_PAGE/EXCEL_WORKBOOK 检查与 reportHash；默认 sheet/range 文案走 ai.hitl.excel 中英文 i18n，空 replacement 原样保留",
+          "reason": "批准方案与 K3 阻断要求卡面展示 Workbook 名称+ID、默认文案国际化且不泄漏 D3/D4",
+          "impact": "影响 Excel 预检载荷/指纹与确认卡展示；不进模型单元格内容、匹配、before/after 或版本字段"
+        },
+        {
+          "change": "新增 Excel 四工具浏览器执行器与本地计划/历史 Store；replace/history 在批准后执行本地查找、非空记录/公式/身份版本/部分落笔/恢复校验，结果走既有 frontend_tool_result 白名单；navigate/find 保持 READ+FRONTEND",
+          "reason": "实现已批准的 AI Excel 四工具规格与 D3/D4 仅留本地原则",
+          "impact": "新增四工具披露与浏览器执行能力及本地内存状态；不改数据库/Redis 业务表与旧工具语义"
+        },
+        {
+          "change": "ToolPreflightService JSON 解析 catch 增加英文 WARN+Throwable/toolName/context 并失败关闭，AiPanel excelConfirmRows catch 改用 logCaughtError；ToolRegistry 精确豁免两写工具 DANGER+FRONTEND 并补充注释",
+          "reason": "K3 终审 B1/B2 与开发规范要求异常可追踪、豁免语义清晰",
+          "impact": "仅影响错误日志/失败关闭与注释；不改变正常路径、协议字段或既有卡交互"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/excel/ExcelToolGuard.java",
+          "status": "checked",
+          "reason": "新增 Excel 四工具入参/结果白名单守卫（覆盖 navigate/history/find/replace 允许字段、range 子键及成功/部分/拒绝/过期结果白名单，拒绝 D3/D4 额外字段）；本次移除未用 Map 导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "退出/清理导出上下文时同时移除 workbookId/workbooks 两个 Excel D0 键，避免旧 Workbook 上下文泄漏到后续轮次；未改其他键清理。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "新增 shouldHandoffApprovedFrontend 判定与 awaitApprovedFrontend 交接分支：CONFIRM+APPROVED 且 FRONTEND 通道条目在报告复核后改为 FRONTEND+PENDING 并复用 awaitFrontend，禁止进入资源锁/认领/FRONTEND_STUB；并保持 executeOnce 原顺序。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "新增 inspectExcelWrite 及拆分辅助方法：参数解析 catch 记录英文 WARN+Throwable 并失败关闭；从 D0 workbooks 解析 workbookName（缺失/空名称失败）；投影 D0/D2 白名单目标与 EXCEL_PAGE/EXCEL_WORKBOOK 检查、impact、reportHash；拆分后满足行数/复杂度门禁。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "新增 HANDOFF_CONFIRM_TO_FRONTEND_SCRIPT 与 handoffConfirmedToFrontend：原子校验 CONFIRM+APPROVED/未执行/参数/reportHash，写 FRONTEND+PENDING、清 req/decided、保留参数/preflight/TTL，重复返回 ALREADY_FRONTEND；并整理 markRequestEmitted 注释位置。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "新增 Excel 四工具名称常量与 ALL 注册表成员（excel_navigate/excel_history/excel_find/excel_replace），不新增其他工具。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "扩展 D0 workbooks 白名单渲染及 workbookId/workbooks 预算处理：workbooks 按完整对象逐条纳入总预算、超限整项省略并注明数量；提取 renderExtraWorkbooks 后方法行数/复杂度满足 Checkstyle/PMD。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "两 Excel 写工具以 DANGER+FRONTEND 注册并在风险/通道不变量中按工具名精确豁免，补充豁免注释；披露与风险查询路径未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "新增 excel_navigate/excel_history/excel_find/excel_replace @Tool 定义与 DANGER/READ FRONTEND 元数据，替换/历史改为 AI 对话确认卡描述；保留上游 create_task 定义改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "确认调用入口在 importSubmission 为空时保持上游原 input 分支，有 importSubmission 时传新重载；Excel 确认仍走既有 /confirm 路径无新增端点。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-22-ai-excel-four-tools.md",
+          "status": "checked",
+          "reason": "新增 Excel 四工具与确认卡施工计划，记录 DANGER+FRONTEND、预检、原子交接、确认卡/i18n/测试与回滚范围；实现与该计划一致。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-22-ai-excel-four-tools-design.md",
+          "status": "checked",
+          "reason": "新增 Excel 四工具与确认卡设计规格，定义 D0/D2 白名单、原子交接状态机、前端执行器本地计划与恢复/部分落笔语义；与实现及审查一致。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "新增 excelConfirmRows 白名单投影（workbookName+ID、sheet/range 默认走 ai.hitl.excel i18n、空 replacement 保留、action/steps），catch 使用 logCaughtError；复用 CONFIRM 卡拒绝/批准按钮并保持 D3/D4 不显示及上游导入卡逻辑。"
+        },
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "扩展 Excel 网格适配能力（activitySheet/selectSheet/selectRange/writeCells、workbook 版本与实例标识、表格快照读取等）供 Excel 四工具宿主调用；未改既有渲染/编辑主路径。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "新增 ai.fields Excel 字段英文 label 映射与 ai.hitl.excel.defaultSheet/defaultRange 英文默认文案，并保留上游 actionHint 文案。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "新增 ai.fields Excel 字段中文 label 映射与 ai.hitl.excel.defaultSheet/defaultRange 中文默认文案，并保留上游 actionHint 文案。"
+        },
+        {
+          "path": "frontend/src/stores/workspace.ts",
+          "status": "checked",
+          "reason": "扩展工作区 D0 上下文上报 workbookId/workbooks（迁移/进入页面/快照与 reset 清理），供 AI 上下文与确认卡使用；未改任务/导出导入流程。"
+        },
+        {
+          "path": "frontend/src/types/excel-ai.ts",
+          "status": "checked",
+          "reason": "新增 Excel AI 本地类型（WorkbookRef/ActiveSheetRef/ExcelRange/SheetTable/LocalEditPlan/匹配与计划结构），仅类型声明无运行时逻辑。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "扩展 ToolPreflightTarget 与确认帧相关类型（Excel workbookId/workbookName/sheetName/sheetIndex/range/D2 字段及 action/steps），保持既有帧字段兼容。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "新增 excel_navigate/excel_history/excel_find/excel_replace 前端工具描述、scope page:excel-editor、参数定义及风险元数据，保持既有前端工具描述不变。"
+        },
+        {
+          "path": "frontend/src/types/workspace.ts",
+          "status": "checked",
+          "reason": "扩展工作区上下文类型增加 excel-editor 页面及 workbookId/workbooks D0 字段。"
+        },
+        {
+          "path": "frontend/src/utils/card-content.ts",
+          "status": "checked",
+          "reason": "为 Excel 确认卡字段新增 FIELD_LABEL_KEYS 中文/英文映射（workbookId/sheet/range/searchString/replacement/searchTarget/searchOrder/matchCase/wholeCell/useWildcard/action/steps），未改既有字段值渲染。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-plans.ts",
+          "status": "checked",
+          "reason": "新增本地 Excel 编辑计划/查询 Store（计划前后矩阵、版本、撤销/重做栈、查询快照与清理），供 replace/history/find 执行器使用；仅内存态。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-tools.ts",
+          "status": "checked",
+          "reason": "新增四个 Excel 浏览器执行器 registerExcelAiTools 与 leaveExcelEditor：replace 本地查找/公式与非空记录校验/身份版本复核/writeCells/部分落笔恢复；history 逐步撤销恢复与后置核对；find/navigate 本地能力；删除模态确认，执行器即批准后执行。"
+        },
+        {
+          "path": "frontend/src/utils/excel.ts",
+          "status": "checked",
+          "reason": "新增 Excel 注册数据 sheet 判定与范围/结构辅助（isRegisteredDataSheet 等），供 AI 工具复用既有 Excel 逻辑。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "扩展前端工具参数校验允许 excel_replace 空 replacement 且拒绝未知字段，补充 excel-editor 页面就绪探针与四工具描述接入；未改超时/去重/权限框架。"
+        },
+        {
+          "path": "frontend/src/utils/sheet-tools.ts",
+          "status": "checked",
+          "reason": "为 sheet 工具适配器新增活动数据表/表格读取等 Excel 所需可选能力，保持旧页面工具路径兼容。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "新增 Excel 四工具摘要展示文案与参数摘要格式（navigate/find/replace/history），兼容旧摘要回退。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "接入 Excel AI 会话与执行器注册/离页 dispose/工作区 D0 同步；删除 ElMessageBox 模态预览与 host.confirm，保留保存/上传/版本/上下文逻辑；仅替换确认入口。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 Apache Commons/StringUtils、Jackson、Spring Data Redis Lua/RedisTemplate、Vue/Pinia/lodash/Tailwind 与项目 i18n/组件；未新增依赖或自写通用工具函数。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "后端新增常量/集合/空值判断复用 StringUtils/CollectionUtils/MapUtils/Objects 与 Lombok；inspectExcelWrite/renderExtra/executeOnce 经拆分满足不超过 50 行、圈复杂度不超过 20，Checkstyle 0、PMD 0；返回不可变空集合。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ToolPreflightService JSON catch 使用英文参数化 WARN 保留 Throwable/toolName/context 并失败关闭；AiPanel catch 走 logCaughtError；未打印单元格/模型原文/D3-D4，错误码沿用既有契约。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "复用现有 CONFIRM 卡拒绝/批准按钮与现有卡头；Excel 字段中文/英文 label 与默认 sheet/range 走 i18n，空 replacement 原样显示，不新增模态/技术话术，D3/D4 不进入卡片。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "HANDOFF_CONFIRM_TO_FRONTEND_SCRIPT 在单 Lua 原子校验并写 FRONTEND+PENDING、清 req/decided、保留 TTL，重复交接幂等；真实 127.0.0.1:6379 验证通过；未新增 Redis 键或 SSE 帧类型，继续复用既有确认/回灌协议。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "实现不新增字节流或 SSE 分片逻辑；新增 i18n 文案为完整中英文，workbookId/name/range/文本值按字符串处理，无截断或代理对/字素切割；JSON 解析失败显式记录并失败关闭。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "同步 origin/main 4a68b0c1 后复跑后端相关 75/75（真实 Redis 1/1、上游新增 14 项）、compile、Checkstyle 0、PMD 0；前端相关 51 pass/1 既有基线 R2 fail；vue-tsc RC0、生产 eslint RC0；IDEA Reformat 10 个后端生产文件；独立 DeepSeek FINAL2 APPROVED 与 K3.1 Pro K31 APPROVED；真实浏览器/模型 NOT_RUN 未写成通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:f1e881536fdf551e5eb8b896a8e25c71c7c8655ae5adeec953138bd075e8b3cc",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 核对 Excel 四工具可用性、生命周期与性能整改 33 文件（18 个 v4 覆盖非测试文件、15 个测试文件按规则排除）：统一数据表 helper 与 visible 0/1/2 枚举、未挂载目标 OOXML 结构-only 预检、Workbook 专用 workspace patch/离页清键、writeGuard 投影、稀疏历史版本链与容量 50/5000/100000/淘汰/partially_applied 保护、find 50/100 分页游标/500 行块/内联定位、replace 5000 cells/500 行/1000 updates、移除整表物化与自写 wildcardRegex、SearchCondition 原生语义共用、AiController 非 Excel 页/缺 workbook 键清服务端旧两键、ExcelToolGuard rejected 封闭容量 code 白名单、三处生产 catch 改用 logCaughtError；复跑前端 110、回归 89、后端 31、compile、Checkstyle 0、PMD 0、vue-tsc/eslint/build RC0，受影响旧测试 22 失败与基线一致，IDEA Reformat 已执行；独立 DeepSeek FINAL2 APPROVED 与 K3 APPROVED；真实 Vue 整页/真实模型 NOT_RUN 未写成通过。",
+      "reviewedAt": "2026-12-23T04:03:00+08:00",
+      "reviewer": "agent-341 / DeepSeek/deepseek-flash（提交执行者；独立 DeepSeek 复审 DEEPSEEK-REMEDIATION-REVIEW-FINAL2.md APPROVED、K3.1 Pro 终审 K31-REMEDIATION-REVIEW.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "按批准方案落地统一数据表 helper、未挂载目标 OOXML 结构-only 预检、find 50/100 分页与内联展示、replace/history 容量定稿、writeGuard、稀疏历史版本链与 Range 块读取",
+          "reason": "EXCEL-REMEDIATION-PLAN/ADDENDUM 与 PERFORMANCE-CAPACITY-REVIEW 定稿要求完整整改 Excel 四工具可用性、生命周期与性能",
+          "impact": "影响 excel-editor 页面、四工具执行器、SpreadGrid 适配器、本地查询/历史 Store 与页面 i18n；不改变其他向导与既有确认状态机"
+        },
+        {
+          "change": "find/replace 共用 SpreadJS 17.1.5 原生 SearchCondition 通配符/大小写/整格语义并删除自定义 wildcardRegex 与替换正则",
+          "reason": "计划要求统一原生语义并通过真实宿主差分验证 find/replace 一致",
+          "impact": "仅影响 Excel 查找/替换匹配与替换结果；真实宿主 2268 次差分一致"
+        },
+        {
+          "change": "ExcelToolGuard 仅对 rejected 结果允许封闭集合容量错误码（EXCEL_FIND_PAGE_LIMIT_EXCEEDED/EXCEL_REPLACE_CELL_LIMIT_EXCEEDED/EXCEL_REPLACE_UPDATE_LIMIT_EXCEEDED/EXCEL_HISTORY_CAPACITY_EXHAUSTED）",
+          "reason": "容量定稿要求超限写前 structured rejected，且仅使用既有 status/outcome/code 通道且不含 D3/D4",
+          "impact": "影响四工具 rejected 结果白名单；不改确认状态机、SSE 帧或其他工具结果"
+        },
+        {
+          "change": "AiController.mergeWorkspaceFacts 在 client.page 非 excel-editor 或 client extra 缺 workbookId/workbooks 时删除服务端旧两键",
+          "reason": "同任务离页或缺失 D0 workbook 事实时避免旧 workbookId/workbooks 残留到后续轮次",
+          "impact": "仅影响挂起续跑前工作区上下文合并的 D0 两键清理；其他 page facts 合并保持不变"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/excel/ExcelToolGuard.java",
+          "status": "checked",
+          "reason": "rejected 结果白名单新增封闭集合容量 code 校验并保留其他精确字段校验；不新增 SSE 字段或其他工具通道。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "mergeWorkspaceFacts 在非 excel-editor 或 client extra 缺 workbookId/workbooks 时移除服务端旧两键，保持其他 PAGE_FACT_EXTRA_KEYS 合并逻辑。"
+        },
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "删除 readSheetTable/sheetTables/activeDataTable 整表物化入口，改用共享结构描述与注册数据表 500 行块读取、注册表范围选择与 showCell 滚动、active-sheet-changed 事件；无合法数据表时加载 fail-closed。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "新增 Excel 页查找内联面板与无数据表英文文案；未改其他工具/确认卡既有 key。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "新增 Excel 页查找内联面板与无数据表中文文案；未改其他工具/确认卡既有 key。"
+        },
+        {
+          "path": "frontend/src/stores/workspace.ts",
+          "status": "checked",
+          "reason": "新增 setExcelWorkbookContext/clearExcelWorkbookContext 两个 Workbook 专用 D0 patch/清理 action，只改 workbookId/workbooks，不触发 recentActions。"
+        },
+        {
+          "path": "frontend/src/types/excel-ai.ts",
+          "status": "checked",
+          "reason": "新增 SheetStructure/WorkbookStructure 结构类型并移除整表 SheetTable 类型。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-plans.ts",
+          "status": "checked",
+          "reason": "查询 Store 改为每 Workbook 仅 1 个快照（当前页+游标+计数+订阅通知），增加容量常量、reserveHistoryCapacity 确定淘汰与 partially_applied 保护，删除无调用 markPartiallyApplied。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-tools.ts",
+          "status": "checked",
+          "reason": "移除 tables/activeDataTable/整表比较/旧通配符，改为 Range 块读、writeGuard、稀疏历史版本链与容量结构化拒绝、查找分页/定位 API 及三处日志修复调用链。"
+        },
+        {
+          "path": "frontend/src/utils/excel-data-sheets.ts",
+          "status": "checked",
+          "reason": "新增统一注册数据表身份 helper（排除 Evaluation Version/_meta/_dict/下划线/不可见表）与结构预检函数，无整表内容。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ooxml-structure.ts",
+          "status": "checked",
+          "reason": "新增 OOXML 结构-only 读取（workbook/rels/dimension 流式头部，256KB 上限），stream.pause catch 改用 logCaughtError 固定英文上下文并保持原 resolve 语义。"
+        },
+        {
+          "path": "frontend/src/utils/excel-range-reader.ts",
+          "status": "checked",
+          "reason": "新增 500 行块 Range 读取、find 分页扫描与 replace 限额/公式冲突扫描，不保存完整匹配集合。"
+        },
+        {
+          "path": "frontend/src/utils/excel-search.ts",
+          "status": "checked",
+          "reason": "新增 SpreadJS 原生 SearchCondition 通配符/大小写/整格语义的 find/replace 共用实现；compile 与 replace 正则失败 catch 均改用 logCaughtError 固定英文上下文并保持 false/原值降级。"
+        },
+        {
+          "path": "frontend/src/utils/excel-workbook-preflight.ts",
+          "status": "checked",
+          "reason": "新增未挂载目标结构加载：复用上传/模板获取链，缺文件/解析失败/代次变化均 fail-closed，不创建隐藏 Workbook。"
+        },
+        {
+          "path": "frontend/src/utils/excel-worksheet-read.ts",
+          "status": "checked",
+          "reason": "新增真实 SpreadJS 结构描述与注册数据表 Range 块读取共享工具，正确处理 visible() 0/1/2 枚举与 TEXT/FORMULA 读取。"
+        },
+        {
+          "path": "frontend/src/utils/excel.ts",
+          "status": "checked",
+          "reason": "findDataSheet 改用统一 helper 并正确处理 visible 枚举且不回退水印表；自产 xlsx 增加 dimension；删除无生产调用 isRegisteredDataSheet。"
+        },
+        {
+          "path": "frontend/src/utils/sheet-tools.ts",
+          "status": "checked",
+          "reason": "适配器接口删除 sheetTables/activeDataTable 整表入口，新增 sheetStructure/readRange 结构/块读类型。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "接入结构/Range host、未挂载 OOXML 导航预检、writeGuard 投影、Workbook 专用 patch/离页清键、手动切换/重载/上传回读/实例重建清理、查询即时失效与内联查找面板。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；复用项目现有 JSZip、SpreadJS 17.1.5、lodash、Tailwind、Vue i18n、logCaughtError 与既有 workspace store，未自写替代通用库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "AiController/ExcelToolGuard 延续项目 MapUtils/StringUtils/Objects/Set/List 写法，未改变方法空返回与不可变边界；后端 compile、Checkstyle 0 与 PMD 0 通过，IDEA Reformat 已执行。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "excel-ooxml-structure stream.pause、excel-search compile 与 replaceSpreadValue 三处 catch 均用 logCaughtError 保留 Throwable 与固定英文上下文，不含单元格/匹配/文件内容；stream error 原样 reject、正则失败仍 false/原值，测试覆盖日志与透传。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "查找结果仅 Excel 页内联显示计数/坐标/分页/零匹配并复用 selectRange/showCell 定位，不新增模态或 ElMessageBox，文案走中英 i18n，结果不进入模型/日志/持久状态。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "不新增 SSE 帧/Redis 键/数据库状态或第二套确认协议；ExcelToolGuard 仅允许 rejected 封闭容量 code；AiController 仅合并 D0 workbook 键清理，确认状态机及其他 page facts 不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "OOXML 仅流式读取头部到 dimension/sheetData 标记且有 256KB 上限，不展开单元格 XML；工作表名与搜索文本按现有 JS/SpreadJS 字符串处理，未新增编码转换、代理对或字素截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对最终 33 文件（18 covered）；复跑前端 110、回归 89、后端定向 31、compile、Checkstyle 0、PMD 0、vue-tsc/eslint/build RC0；受影响旧测试 22 失败与基线一致，整类后端 3 既有失败与基线一致；独立 DeepSeek FINAL2 APPROVED 与 K3 APPROVED；真实 Vue 整页/真实模型 NOT_RUN 未写成通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:ffca2bb84aac627a781b052aa2a86cd96807c324667e1af1e639cf49e8d8f118",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 核对 Excel 显示/导航/Range 修复 19 文件（10 个 v4 覆盖非测试文件、9 个测试文件按规则排除）：excel_navigate 的 range 参数说明明确表头与 rowCount 数据行语义；显式 sheet 导航要求注册表命中并在 selectSheet 后复核 active 名称与索引；Range 读取统一按真实数据行 worksheetDataRowCount 计算边界并透传可选 dataRowCount；补全 tool.status 的 undone/redone/stale/partially_applied 中英文映射；replace/history 共用 ScanSheet 数据行边界并删除未使用参数；AiTools.java 执行 IDEA Reformat Code 返回 ok 且 diff 未变化；独立 DeepSeek 复审 TASK-1-DEEPSEEK-REREVIEW.md 与 TASK-2-DEEPSEEK-REVIEW.md APPROVED、K3.1 Pro 终审 K31-FINAL-REVIEW.md APPROVED；真实浏览器验收 REAL-BROWSER-REPORT.md F1 3/3、F2 6/6、F3 18/18、隔离 1/1，选区跨刷新不保留为既有观察项，park 修复不在本批；提交后归档回归结果单独记录于 COMMIT-REPORT.md。",
+      "reviewedAt": "2026-12-23T11:08:19+08:00",
+      "reviewer": "agent-371 / DeepSeek/deepseek-flash（提交执行者；独立 DeepSeek 复审 TASK-1-DEEPSEEK-REREVIEW.md/TASK-2-DEEPSEEK-REVIEW.md APPROVED、K3.1 Pro 终审 K31-FINAL-REVIEW.md APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "excel_navigate 的 range @ToolParam description 追加 Excel 含表头 A1:D2 示例及 rowCount=2 表示两行数据不包含表头；仅工具说明文本变化，未改方法签名、参数校验或 SSE 协议；IDEA Reformat Code 返回 ok 未改变 diff。"
+        },
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "selectSheet 在切表前校验注册表命中并在切表后复核最终 active sheet 名称与索引；readRange 透传可选 dataRowCount；selectRange 使用 worksheetDataRowCount(sheet) 按真实数据行计算 RegExp 范围边界。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "tool.status 新增 undone/redone/stale/partially_applied 四个英文状态映射，未改其他既有工具与确认卡 key。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "tool.status 新增 undone/redone/stale/partially_applied 四个中文状态映射，与 en-US.json 保持同 key 对称，未改其他既有 key。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-tools.ts",
+          "status": "checked",
+          "reason": "readRange 调用透传可选 dataRowCount；runNavigate 对显式 sheet 检查 hit.registered 并在 selectSheet 后复核 active 名称与索引；replace/history 的 readRangeBlocks 改用 ScanSheet 数据行边界；buildReplacePlan 删除未使用的 sheet 参数。"
+        },
+        {
+          "path": "frontend/src/utils/excel-data-sheets.ts",
+          "status": "checked",
+          "reason": "显式 sheet 解析必须满足 hit != null && hit.registered，未注册表 fail-closed 不落入默认表或整本表。"
+        },
+        {
+          "path": "frontend/src/utils/excel-range-reader.ts",
+          "status": "checked",
+          "reason": "RangeReadSource.readRange 增加可选 dataRowCount；readRangeBlocks 参数改为 ScanSheet 并使用真实数据行；scanFindPage 与 scanReplaceMatches 传递 sheet.dataRowCount 保持查找/替换扫描边界一致。"
+        },
+        {
+          "path": "frontend/src/utils/excel-worksheet-read.ts",
+          "status": "checked",
+          "reason": "新增 hasDataValue/lastNonEmptyRow/worksheetDataRowCount 识别真实数据行；structureOfWorkbook 与 readRegisteredRange 改用真实数据行计数，readRegisteredRange 接收可选 knownDataRowCount 避免重复扫描。"
+        },
+        {
+          "path": "frontend/src/utils/sheet-tools.ts",
+          "status": "checked",
+          "reason": "SheetAdapter.readRange 增加可选 dataRowCount 参数，与 Range 读取链保持一致且不改变既有调用契约。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "host readRange 仅透传可选 dataRowCount 给 sheet adapter，未改页面状态、滚动行为或工作区事实键。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增任何依赖；复用既有 Vue/SpreadJS/lodash/SheetAdapter 与 vue-i18n 机制，未自写替代通用实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅 AiTools.java 的 @ToolParam description 文本变化，未改 Java 方法签名、空值边界或注解结构；IDEA Reformat Code 已对纳管后端文件执行且返回 ok、diff 未变；前端未使用 IDEA 格式化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增或修改日志与 catch 分支；显式 sheet 未注册与 active 复核不通过均以结构化返回值 fail-closed，未吞异常或引入静默降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "仅补全既有状态文案四键并收紧导航/Range 行为，无新增模态、ElMessageBox 或阻塞交互；中英文案同步且不进入模型或持久状态。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "不新增 SSE 帧、Redis 键、数据库字段或确认状态机变更；excel_navigate 参数语义说明与 Range 数据行边界不改变结构化协议字段。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "新增中英文 status 文案与工具参数说明均为完整 UTF-8 字符串，无新增编码转换、截断或代理对/字素切割逻辑；工作表名与单元格文本按既有字符串处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 19 文件（10 covered、9 测试按 v4 排除）；IDEA Reformat 对 AiTools.java 返回 ok 未改变 diff；git diff --cached --check RC0；独立 DeepSeek 复审 TASK-1-DEEPSEEK-REREVIEW.md 与 TASK-2-DEEPSEEK-REVIEW.md APPROVED、K3.1 Pro 终审 K31-FINAL-REVIEW.md APPROVED；真实浏览器验收 REAL-BROWSER-REPORT.md F1 3/3、F2 6/6、F3 18/18、隔离 1/1；选区跨刷新不保留为既有观察项，park 修复不在本批；提交后归档回归结果记录于 COMMIT-REPORT.md。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:eec885ce0cb3ea0ca6924a7adfb27dc30a60f2b8acf9040ce36ef5563b2f0c28",
+      "status": "reviewed",
+      "reason": "逐 hunk 核对 AGENTS.md 单独文档批次：在“工具与编辑”节“纳管后端代码提交前必须执行 IDEA Reformat Code...”条目后新增一条机械格式化差异免复审规则，明确仅空格、缩进、换行等机械格式化差异且经 diff 确认不改变运行语义和文案内容的直接继续既有提交流程、不追加复审，并保留不得借此跳过行为差异审查的限制；本批仅 AGENTS.md 1 个文档文件 1 处追加，未混入 park、提示词或其他批次；纯文档变更按规范执行文档测试 NOT_RUN，未运行代码测试/构建。",
+      "reviewedAt": "2026-12-23T12:21:19+08:00",
+      "reviewer": "agent-371 / DeepSeek/deepseek-flash（提交执行者；用户明确要求将机械格式化差异免复审规则写入 AGENTS.md 并单独提交推送）",
+      "specChanges": [
+        {
+          "change": "在 AGENTS.md“工具与编辑”节 IDEA Reformat Code 条目后新增机械格式化差异免复审规则",
+          "reason": "用户明确要求将仅空格、缩进、换行等机械格式化差异且经 diff 确认不改变运行语义和文案内容的直接继续既有提交流程、不追加复审写入 AGENTS.md",
+          "impact": "仅影响后续提交流程中机械格式化差异的复审要求；不改变 IDEA Reformat Code 前置门禁、行为差异审查、standards ledger/pre-commit 或任何业务代码/测试"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "在“工具与编辑”节 IDEA Reformat Code 条目后仅追加一条机械格式化差异免复审规则，明确经 diff 确认不改变运行语义和文案内容才适用且不得跳过行为差异审查；其余行未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅追加 AGENTS.md 文档规则，未新增或升级依赖，未调整 Apache Commons/Guava/Spring、Tailwind/lodash 或工具方法复用边界。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未修改任何 Java 代码、空值/命名/复杂度规则或 IDEA Reformat Code 前置要求；新增规则仅说明机械格式化差异的复审豁免并保留行为差异审查。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批仅 AGENTS.md 文档单行追加，不涉及日志、catch、异常安全、限流或脱敏实现。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改用户文案、i18n、卡片或前端交互；新增规则属于提交流程文档，不改变 ToC 行为。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API/SSE、Redis、并发、锁、取消幂等或模型调用资源边界；本批仅为提交流程文档规则。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "AGENTS.md 新增规则为完整 UTF-8 中文字符串，未涉及编码转换、代理对、字素簇或流解析实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 AGENTS.md 单行追加：仅新增机械格式化差异免复审规则且保留不得跳过行为差异审查；git diff --check rc0；文档适用 standards ledger 与真实 pre-commit 门禁；按规范纯文档批次不运行无意义代码测试，测试为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:67bb1da2cacb5b636499ef39dbbdc5aeb1ad73a9a34910b0c545e52b4e2b94cd",
+      "status": "reviewed",
+      "reason": "逐 hunk 核对最终暂存内容仅 5 个文件（2 个 covered 生产文件 + 3 个 v4 排除测试文件，157 insertions(+), 32 deletions(-)）：ConfirmGate.runResume 在 AiStateUnavailableException 与通用 Exception 之前新增 RunParkedException catch，仅记录 INFO dead-card resume parked（runId/toolCallId/kind/outcome=PARKED，不传 Throwable）并 stopCycle(cycle, PARKED) 后返回，不调用 releaseLeaseQuietly/handleResumeFailure/retryDispatch；ResilientChatService.parkTurn 上方 Javadoc 更新为模型执行链内人工等待收尾并说明 dead-card resume 只结束 dispatch cycle，无运行逻辑变化，另含用户明确接受且定向复审 TASK-1-FORMAT-REVIEW.md APPROVED 的 IDEA Reformat Code 6 行机械格式漂移（SYSTEM_PROMPT 三处空行 12 空格、三行实参缩进 36/36/44 空格），Java 文本块 stripIndent 不改变运行时文案；测试文件增强正常 park/租约/Excel 帧链断言与 ResumeDispatchRetryTest 快照 tenantId/userId；原批准 diff TASK-1-approved-pre-idea-format.diff 151+/26- 到当前 TASK-1.diff 157+/32- 恰增 6+/6- 且无其他文件变化；任务 3 类 72/72 GREEN、相关恢复/帧回归 66 run 中 63 通过且 3 个 ParkSettlement 既有失败单列、test-compile/Checkstyle/PMD 成功（task1-static.log）；真实浏览器验收 REAL-BROWSER-REPORT.md 9/9 批准、拒绝 2/2、取消 2/2、遗弃 2/2 且无 dead-card ERROR/LOST；独立 DeepSeek 定向复审 TASK-1-FORMAT-REVIEW.md APPROVED、K3 终审 K31-FINAL-REVIEW.md APPROVED；主仓干净、仅暂存 5 个跟踪文件且未加入 .superpowers。",
+      "reviewedAt": "2026-12-23T12:32:30+08:00",
+      "reviewer": "agent-369 / DeepSeek/deepseek-flash（提交执行者；独立 DeepSeek 定向复审 TASK-1-FORMAT-REVIEW.md APPROVED、K3 终审 K31-FINAL-REVIEW.md APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "runResume 在 AiStateUnavailableException 与通用 Exception 前新增 catch (RunParkedException parked)，INFO 记录 runId/toolCallId/kind/outcome=PARKED 且不打印堆栈，随后 stopCycle(cycle, PARKED) 并 return；不调用 releaseLeaseQuietly/handleResumeFailure/retryDispatch，不写 snapshot/pending 或发帧；AiStateUnavailableException、通用 Exception 与 runDispatchWorker 保持原样。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "parkTurn 上方 Javadoc 将 RunParkedException 唯一处理点改为模型执行链内人工等待收尾，并说明 ConfirmGate dead-card resume 对同一正常 park 只结束 dispatch cycle、不写轮次状态；另按用户接受且 TASK-1-FORMAT-REVIEW.md 批准的 IDEA Reformat Code 结果，仅应用 SYSTEM_PROMPT 三处空行 12 空格与三行实参续行缩进重排，共 6 insertions/6 deletions；无业务逻辑变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅调整 ConfirmGate 异常分类与 ResilientChatService 注释/文本块空白，未新增依赖，未改变 Apache Commons/Guava/Spring、String/Collection/Map 工具方法复用或前端 lodash/Tailwind 使用。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ConfirmGate 新增 catch 遵循现有异常分支与显式大括号结构，未改集合空返回、判空工具、BooleanUtils、JSON 字段或 Lombok；ResilientChatService 仅 Javadoc 与 IDEA 机械化空白/缩进，未改方法参数或返回语义。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "正常人工等待 park 按批准方案以 INFO 记录 outcome=PARKED、不带 Throwable 与堆栈，不计 WARN/ERROR；真实异常与 AiStateUnavailableException 仍走既有 WARN/ERROR 与上下文异常记录，未引入空 catch 或吞异常；日志为参数化英文技术消息。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改用户可见文案、i18n、确认卡、前端交互或页面渲染；改动仅限确认门异常分类、后端注释与文本块空白格式。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "正常 park 仅通过 stopCycle 结算当前 dispatch cycle 后返回，避免对已由 parkAwait 释放的租约做第二次 release 及无效 retry；未修改 LeaseService、RunStore、SseChatEmitter、Lua、Redis 键、TTL、重试预算或协议帧结构。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "ResilientChatService 的 SYSTEM_PROMPT 三处空行尾随空格属于 IDEA 文本块机械格式化，编译期 stripIndent 裁剪，不改变运行时中文文案；未新增编码转换、字节解码、字素/代理对截断或流解析逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存 5 文件（2 covered 生产 + 3 测试排除）；IDEA Reformat Code 已执行且 6 行机械漂移经用户明确接受与 TASK-1-FORMAT-REVIEW.md 复审；task1-green.log 目标 72/72、task1-green-regression.log 66 run/3 个范围外 ParkSettlement 既有失败单列、task1-static.log compile/Checkstyle/PMD 成功；REAL-BROWSER-REPORT.md 9/9 批准及拒绝/取消/遗弃通过；全量测试、真实 Redis Cluster/多实例与真实导入导出作业 NOT_RUN 未写成通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:6735785e25b81a64839cb99109ca866242cb4c7a419ecf4195a107b4a016957f",
+      "status": "reviewed",
+      "reason": "逐 hunk 核对 docs/merge/04-测试用例文档.md 第 6 节 AI 对话全节更新：按当前 main 基线重构为 6.1 当前主仓基线用例、6.2 未提交提示词修复的验证中/待验收用例、6.3 NOT_RUN 与既有观察项；同步当前 17 个模型工具与 start_export/start_precheck 宿主卡区分、Redis 非 DB 恢复、确认卡无固定超时 expiresAt=null、reasoning 仅真实非空白且同 provider+model 回放、max-tool-steps=25、Excel 四工具/隐藏表/Range/状态显示、正常 park 与结果帧恢复、页面工具披露隔离、工具展示规则、结构化 jobStatus、list_tasks 恢复、配置选择/上传/筛选卡提交与刷新、提交后果提示及公共计税单元严格匹配等用例；按 K31-REVIEW.md 三项返修 TC-AI-37 续接空值语义、TC-AI-30 rowCount 范围限定、§6.2 系统提示/KB 段与独立代码审查，K31-REREVIEW.md APPROVED；未批准单事实源 V7 未写成当前规格，未提交提示词修复未写成已通过；仅该文档 1 文件 82+/28-，其他章节与其他文件未改；文档测试按规范 NOT_RUN。",
+      "reviewedAt": "2026-12-23T13:30:33+08:00",
+      "reviewer": "agent-371 / DeepSeek/deepseek-flash（提交执行者；独立 K3.1 Pro 审查 K31-REVIEW.md 三项返修并经 K31-REREVIEW.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "重写 docs/merge/04-测试用例文档.md 第 6 节 AI 对话用例，区分当前主仓基线、验证中/待验收与 NOT_RUN 三层并同步当前实现口径",
+          "reason": "旧文档工具名/DB 恢复/固定超时/旧循环上限/旧提示词口径与当前代码不符，且需纳入近期真实测试场景与边界",
+          "impact": "仅影响测试用例文档第 6 节与后续 AI 对话验收口径；不修改任何代码、业务逻辑或部署配置"
+        },
+        {
+          "change": "补充未提交提示词修复对应的配置名称 NFKC/相似/错字/不存在/多分隔符等验证中/待验收用例及 MATCH-TEST-MATRIX NOT_RUN 边界",
+          "reason": "提示词修复尚未合入主仓且独立代码审查与真实浏览器矩阵尚未完成，需避免宣称当前已通过",
+          "impact": "仅限测试用例文档第 6.2/6.3 节，不将未批准方案或未合并行为写成当前主仓规格"
+        },
+        {
+          "change": "按 K31-REVIEW.md 修正 TC-AI-37 续接 conditions/defCodes 空值语义、TC-AI-30 rowCount=2 的单行验收表范围及 §6.2 未提交修复范围措辞",
+          "reason": "K31-REVIEW.md NEEDS_CHANGES 三项必须修改且返修经 K31-REREVIEW.md APPROVED",
+          "impact": "仅涉及对应三条用例/说明，其他用例章节与非 AI 章节保持不变"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/merge/04-测试用例文档.md",
+          "status": "checked",
+          "reason": "仅第 6 节 AI 对话（原 84-120 行区域）改为 6.1/6.2/6.3 三层用例，其他章节逐字未改；K31-REVIEW 三项返修已落地；git diff --check 通过；文档测试 NOT_RUN。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改测试用例文档，未新增或升级依赖，也未调整 Commons/Guava/Spring/Tailwind/lodash 或工具复用边界。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未修改任何 Java 代码、接口签名、空值/集合/布尔或格式化规则；文档仅描述既有工具契约与测试用例。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改生产日志、catch、异常出口或脱敏逻辑；文档仅引用当前日志/异常边界作为测试预期。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "第 6 节更新确认卡、选择卡、上传卡、提交后果提示、工具卡展示状态与中英文状态词等测试口径，与当前前端 i18n/组件行为和既有测试对齐；未修改前端代码或文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "文档更新 Redis 会话/运行恢复、确认卡无固定超时、SSE 帧/终帧恢复、正常 park、max-tool-steps=25、单实例/Cluster 边界与结构化 jobStatus 等验证口径；仅文档，无 Redis/协议代码改动。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "文档更新配置名称 NFKC/大小写/分隔符归一（列验证中）、工具结果截断与完整 UTF-8 展示、reasoning 回放等测试边界；未修改编码、代理对或流解析实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 docs/merge/04-测试用例文档.md 与 REPORT.md；K31-REVIEW.md 三项返修、K31-REREVIEW.md APPROVED；仅第 6 节修改、其他章节未改；git diff --cached --check 与 standards gate 通过；本批为文档变更，代码/构建/浏览器测试按规范 NOT_RUN 且未写成通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:60d71eb8f02d94467262788f7196491e180dca3c3a55e0a2840e0cea05d730c4",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查 main 集成后的 15 个最终暂存文件（5 个纳管覆盖文件 + 10 个按 v4 排除的后端测试）：在保留主仓 ExcelRange 说明、ConfirmGate park 注释、excel_navigate schema 哈希与 AGENTS 机械格式化规则的前提下，合入 KbPromptSection KB 规则、ResilientChatService.SYSTEM_PROMPT 第 1 条、AiTools 六处模型可见文案（listConfigDefs 第二段、createTask 顶层第二段、defCodes 第一段、conditions 第三段、CreateTaskFieldQueryCondition.fields）及 IDEA Formatter 对 AiTools 的机械缩进差异；AGENTS.md 同时保留主仓机械格式化免复审规则并新增 AI 对话测试用例固定维护路径规则；新增 docs/test-cases/ai-conversation-create-task.md 覆盖 21 轮原场景、16 名称、13 场景、34 分隔符、2 非枚举值、重复引用去重与 TAX_UNIT 草稿边界，税则推导条件配置层级为 GLOBAL；无 schema 结构、预检、状态机或业务逻辑变化。主仓 ledger 保留既有 reviews 并仅追加本记录。",
+      "reviewedAt": "2026-12-23T20:24:46+08:00",
+      "reviewer": "agent-371 / DeepSeek/deepseek-flash（逐 hunk 自检；独立 DeepSeek agent-301 APPROVED；K3 终审 agent-2083 APPROVED）",
+      "specChanges": [
+        {
+          "change": "更新 KB 规则、SYSTEM_PROMPT 第 1 条与 AiTools 工具/参数模型可见文案（listConfigDefs、createTask、defCodes、conditions、fields）：名称包含多选并去重、目录语义理解与归一、NEW 确实无法识别才交选择卡、EXPORT 多配置公共计税单元合并并集去重且非法值预检审计、其他多配置专属字段带目标 defCode。",
+          "reason": "Task 11 已批准方案与 K3 最终复审：统一语义理解、多选去重与公共条件并集口径，消除旧唯一匹配与多配置公共字段逐配置规则竞争。",
+          "impact": "仅影响模型可见提示与工具描述，不改变 schema 结构、预检实现、确认状态机或业务逻辑；模型应选择目录权威编码并在 EXPORT 合并公共计税单元条件。"
+        },
+        {
+          "change": "新增 docs/test-cases/ai-conversation-create-task.md 作为 AI 对话固定测试用例文档，并在 AGENTS.md 规定后续 AI 对话测试用例只在该文件维护、旧测试文档不再更新。",
+          "reason": "沉淀 Task 11 语义理解、多选、公共条件并集、续接与分隔符的真实浏览器验收用例和验证方法，固定唯一维护入口。",
+          "impact": "仅文档与协作约定变化，不改变运行时行为；后续回归按该文档的会话隔离、原始尝试、性能统计与 PENDING 边界执行。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "保留主仓既有机械格式化免复审规则，仅在“验证、提交与协同”段新增 1 行固定测试用例路径与维护规则，既有规则未改写。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbPromptSection.java",
+          "status": "checked",
+          "reason": "仅两行模型可见 KB 规则文本：操作请求不调用任何 kb_* 且不转术语查询，纯知识问答才走 kb_lookup_term/kb_search；无逻辑或方法签名变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "保留主仓 ConfirmGate 注释与既有 IDEA 空白格式，仅更新 SYSTEM_PROMPT 第 1 条模型可见文案；测试精确镜像通过，运行文案与语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "保留主仓 ExcelRange 说明，仅更新 listConfigDefs、createTask 顶层、defCodes、conditions、CreateTaskFieldQueryCondition.fields 的注解文本及 IDEA Formatter 机械缩进；FieldCondition.value/defCode/operator 文案未改，schema 字段、record 组件和 required 不变。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "新增 216 行测试用例文档，覆盖 21 轮原场景、15+1 名称、13 场景、34 分隔符、2 非枚举值、重复引用去重、TAX_UNIT 创建确认与草稿边界、验证方法及 NOT_RUN；税则推导条件配置层级为 GLOBAL，已移除本机绝对路径。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "无新增依赖、无新增 import；仅复用既有 Java 文本块/注解字符串与项目测试工具链，未自写通用工具或替换公共库能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "生产 Java 仅字符串字面量与 IDEA 机械缩进变化，无集合/Map/数组返回、空值、BooleanUtils、方法规模/复杂度、命名、import 或 record 结构变化；FieldCondition record 组件顺序与 required 未变。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增或修改 catch、日志、异常出口或敏感信息输出；本次变更不触及日志与异常处理路径。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "无 ToC 页面、卡片结构、滚动或 i18n 模板变化；工具描述只约定模型参数口径，测试文档仅记录浏览器验收预期与确认卡展示。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未修改 API/SSE 帧、Redis 键/TTL、确认状态机、并发或恢复逻辑；仅模型可见文案变化，schema 结构与参数协议保持原样。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未修改流式解析、UTF-8 解码、代理对或字素截断代码；文档包含中文与 Unicode 文本且未引入运行时解析逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "集成后主仓暂存区逐 hunk 审查；IDEA Formatter 2026.3.1 在工作树对 3 个生产 Java 文件执行 Reformat 且仅机械空白差异；主仓复跑契约/收敛 GREEN 41/41、Schema 目标 1/1、compile 413 文件、Checkstyle 0、PMD 7.29.0；独立 DeepSeek 与 K3 终审 APPROVED；真实浏览器复测按既有验收报告 NOT_RUN 于本提交步骤。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:ddcaa99eb52abb5f7159a6135f36021710b363219754311bb3042082703c2d95",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查 Task 1 暂存的 28 个文件（11 个生产 Java、16 个测试 Java、1 个计划 Markdown）：新增严格冻结条件 reader、LaunchNormalization 与 LaunchResult；ExportFilterConditionValidator 共享归一化按 TAX_UNIT 层级归并公共条件并记录 dropped；ExportJobInputStore 在原冻结记录顶层保存 conditionsDropped 并保持 canonical 指纹与 null 保真；ToolPreflightService/SpToolCallingManager/ExportLaunchService/JobController 消费冻结输入与四态摘要；RunContextRefresher/ExportStartForm 修复 D3。测试与计划文档按范围同步；计划 Markdown 第 11 行本机绝对路径按 pre-commit 敏感扫描要求改为 `<logic-items>/...` 占位符，仅文档路径文本变化无代码行为变化；IDEA Reformat 11 个生产 Java 无行为差异；187 项相关测试与 compile/Checkstyle/PMD 通过；独立 DeepSeek agent-371 与 K3 agent-2085 终审 APPROVED。",
+      "reviewedAt": "2026-12-23T23:43:13+08:00",
+      "reviewer": "agent-301 / DeepSeek/deepseek-flash（暂存区逐文件逐 hunk 审查与提交；独立 DeepSeek agent-371 APPROVED；K3 终审 agent-2085 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java",
+          "status": "checked",
+          "reason": "D3 修复：不再在 prepareExport 前删除 EXTRA_CREATE_TASK_CONDITIONS，预检通过后持久化清理后的上下文，挂起后清理原上下文；不改变任务/配置选择保存逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/FrozenExportConditionReader.java",
+          "status": "checked",
+          "reason": "新增严格冻结 conditions={fields:[...]} reader：空 Map 合法、元素仅 fieldCode/operator/value、operator 限 EQ/IN/CONTAINS、重复 defCode/额外键/类型错误抛 IllegalArgumentException 失败关闭；使用 CollectionUtils/MapUtils/ObjectUtils.notEqual 与 Strings.CS.equals。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/LaunchNormalization.java",
+          "status": "checked",
+          "reason": "新增不可变 record 承载归一化 items 与 conditionsDropped，供确认预检、启动与超时对账共享同一入口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/LaunchResult.java",
+          "status": "checked",
+          "reason": "新增启动结果 record，携带真实 Job、冻结 ExportJobInput 与 persisted conditionsDropped，替代旧 Job 单一返回。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "D3 修复：最终 defCodes 为空且非 clear 时不写空 draft 并保留创建条件；clearDefinitions 仍写显式空；已有 draft 条目（含显式空条件）在未点名时优先于创建候选。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "LaunchResult 消费者适配；正常启动文案使用冻结 input/dropped；超时精确对账新增 ExportJobInputStore.readFrozen 与共享归一化一致性校验，失败/不匹配/读取异常转 UNKNOWN；布尔方法命名为 isFrozenInputMatched，比较使用 ObjectUtils.notEqual/Objects.equals。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "冻结 fields 四态摘要 exportAppliedConditionSummary(input, dropped) 复用 conditionSummaryClause；prepareExport 写 draft 成功后清理创建条件 extra；新增 normalizeExportLaunchItems 供超时对账共享归一化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java",
+          "status": "checked",
+          "reason": "共享 LaunchNormalization 归一化：空白/null/空数组显式空、部分空白 dropped、全空白不计 dropped、IN 去重、非 TAX_UNIT 公共条件丢弃、TAX_UNIT 层级公共条件冲突/部分缺失 fail-closed；集合/Map 使用 CollectionUtils/MapUtils，相等使用 Objects.equals/ObjectUtils.notEqual，无 !Objects.equals/!Strings.CS.equals。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportJobInputStore.java",
+          "status": "checked",
+          "reason": "冻结记录顶层新增 conditionsDropped，readFrozen 严格校验缺失/非布尔；指纹复用 canonical ObjectWriter 与 ToolPreflightService.exportFingerprint 同口径；内容写保留嵌套 null 值/数组 null，叶子经 mapper.valueToTree，null Map key 显式拒绝；不新增 key/TTL。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportLaunchService.java",
+          "status": "checked",
+          "reason": "launch 返回 LaunchResult；validate 共用 normalizeLaunchItems；作业创建回调冻结 normalized items 与 dropped 并返回 frozenInput；行锁与作业事务边界未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "createJob 显式取 LaunchResult.job()，REST ApiResponse<Job> 返回结构保持原样。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-23-ai-launch-final-fact-single-source.md",
+          "status": "checked",
+          "reason": "Task 1 实施计划文档纳入提交边界，记录任务分解、文件清单、验证命令与归档步骤；第 11 行本机绝对路径按 pre-commit 敏感扫描改为占位符，仅文档文本变化，不引入运行时逻辑。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；复用既有 Jackson AiJsonUtils reader/writer、Apache Commons CollectionUtils/MapUtils/ObjectUtils、Spring @NonNull；无手写第二套 JSON mapper 或通用工具，plan/设计边界保持不变。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增载体使用 record 与 Spring @NonNull；布尔方法按 is 前缀；集合/Map 判空、size 与相等统一使用 CollectionUtils/MapUtils/Objects.equals/Strings.CS.equals/ObjectUtils.notEqual；方法拆分满足 50 行/复杂度 20，Checkstyle 0 与 PMD 7.29.0 通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增严格 reader 与 readFrozen 失败抛 IllegalArgumentException/IllegalStateException；超时冻结异常/不匹配/摘要异常记录 WARN 并返回 UNKNOWN；无空 catch、原始请求体或敏感信息日志，异常保留 cause。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批无前端、卡片、路由或 i18n 模板改动；后端四态摘要文案与 DESIGN-V7 一致，确认卡 schema 与交互协议未变；真实浏览器验收 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "保持 job:export:input 单 key、Lua 脚本与 TTL 不变，仅在原值顶层增 conditionsDropped 并严格读取；LaunchResult 与超时冻结对账保证 dropped 来源一致；无新 Redis key、跨槽或并发状态机改动，真实 Cluster/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未修改 UTF-8 解码、流式解析、代理对或字素截断逻辑；仅复用现有 StringUtils/中文字符串常量，摘要四态文案与既有标点保持原样。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "暂存区 28 个文件逐文件逐 hunk 审查；IDEA Reformat 11 个生产 Java 返回 ok 且无格式化差异；round4-green-final.log 为 187 tests 0 failure/error/skipped，round4-static-final.log 编译 416 源文件且 Checkstyle 0/PMD 通过，git diff --check 退出码 0；独立 DeepSeek 与 K3 终审 APPROVED；补充既有失败与 Cluster/浏览器 NOT_RUN 见 task-1-report.md。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:8e24cf86835246e63bca424476d1c025553a74b17be885189f676218ec9987d8",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 审查暂存区 24 个文件：17 个纳管非测试文件（5 个后端生产 Java、10 个前端生产文件、1 个新增 excel-state.ts、1 个计划 Markdown）与 7 个按 v4 规则排除的测试文件。本批新增 excel_state 工具披露/前端执行/宿主接线/结果守卫，Round1 关闭嵌套白名单与 toolName 歧义，Round2 关闭完整 requestedRange 在裁剪及 maxRows=0 前按真实 worksheet 维度 fail-closed；计划 Markdown 仅将本机绝对路径改为 <logic-items>/... 占位符；IDEA Reformat 5 个生产 Java 返回 ok 且 diff 与 Round2 一致；独立 DeepSeek agent-294 复审 APPROVED、K3.1 Pro agent-2089 终审 APPROVED；真实 SpreadJS/浏览器与全量测试 NOT_RUN。",
+      "reviewedAt": "2026-12-23T17:44:00Z",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（暂存区逐文件逐 hunk 审查与提交执行；独立 DeepSeek agent-294 APPROVED；K3.1 Pro 终审 agent-2089 APPROVED）",
+      "specChanges": [
+        {
+          "change": "新增仅 page:excel-editor 披露的 excel_state 工具（READ/FRONTEND），并扩展状态/摘要/中英文案与页面宿主接线",
+          "reason": "Task 1 按已批准设计新增可信结构读取与只读样本工具，不实现 excel_edit、历史扩展或单事实源",
+          "impact": "后端工具注册表/披露与 guard、前端工具注册表/摘要/i18n、excel-editor 页面 host 与执行器；其他页面与工具保持不变"
+        },
+        {
+          "change": "新增 ExcelWorksheetRange 真实 0 基含表头坐标与 excel_state 结构/样本输出契约，固定 sheets/columns/headerRows/mergedRegions/sample 及 600 单元格/16000 字符/maxRows 0..20 等上限",
+          "reason": "避免复用不含表头的 ExcelRange 或猜测表头列名，确保只读、有界且无法解析时返回 UNRESOLVED",
+          "impact": "新增 excel-state.ts 与 SpreadGrid 只读宿主适配；ExcelToolGuard 对 state 结果执行精确嵌套白名单；Sample 总单元格按有效行数计算"
+        },
+        {
+          "change": "excel_state 完整 requestedRange 必须在裁剪与 maxRows=0 前按当前活动真实 worksheet 的 getRowCount/getColumnCount 校验，维度缺失或越界 fail-closed",
+          "reason": "K3 终审 Important-1 指出旧实现让行尾/列尾越界请求经裁剪或空样本分支返回 succeeded",
+          "impact": "excel-state.ts 与 ExcelAiHost/SheetAdapter/SpreadGrid/ExcelEditorView 新增只读 worksheetDimensions；不改变正常裁剪、600/650 上限、rowCount=0 输出与只读语义"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/excel/ExcelToolGuard.java",
+          "status": "checked",
+          "reason": "新增 excel_state 入参/结果精确嵌套白名单（activeSheet、sheets、headerRows、columns、mergedRegions、sample/range/rows/truncated）；补 7 参 toolName 复核分支并使旧无 toolName 路径在 state/navigate 无法消歧时返回 null fail-closed；既有四工具校验不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "前端结果复核调用改为传入 pending.getName() 的 7 参 guard 重载，使 excel_state 与 excel_navigate 按真实工具名分支；决策提交、取消和恢复语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "新增 EXCEL_STATE=\"excel_state\" 并加入 ALL 工具集合，既有工具名与顺序语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/FrontendToolGuard.java",
+          "status": "checked",
+          "reason": "新增带 toolName 的 7 参 inspectResult 默认重载并回退既有带结局版本；其他 guard 默认行为与取消放行语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "新增独立 ExcelWorksheetRange record 与 excelState @Tool 声明（page:excel-editor、READ、FRONTEND、FRONTEND_STUB，参数描述与定稿一致）；既有 ExcelRange 与四工具定义不变。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-24-excel-ai-tools.md",
+          "status": "checked",
+          "reason": "批准实施计划纳入提交边界；仅将第 7 行本机绝对路径改为 <logic-items>/... 占位符以满足 pre-commit 敏感扫描，任务分解与约束文本未改变，无运行时代码。"
+        },
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "适配器新增只读 worksheetHeaderMetadata（委托 trustedTemplateHeaderMetadata 校验 _meta 结构/列数/字段编码/表头）、worksheetSpans（有界 getSpans）、readWorksheetRange（绝对 0 基读取）与 worksheetDimensions（仅 getRowCount/getColumnCount）；既有读写与坐标转换不变。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "新增 excel_state 工具标题/摘要英文文案键，既有文案键未修改。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "新增 excel_state 工具标题/摘要中文文案键，既有文案键未修改。"
+        },
+        {
+          "path": "frontend/src/types/excel-ai.ts",
+          "status": "checked",
+          "reason": "新增 ExcelWorksheetRange、ExcelSpanRect、TrustedHeaderMetadata、ExcelStateColumn/MergedRegion/Sample/Sheet 类型，ExcelAiToolName 增补 excel_state；既有 ExcelRange 等类型不变。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "前端工具注册表新增 excel_state 描述（page:excel-editor、READ、参数 schema），未修改既有工具描述。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-tools.ts",
+          "status": "checked",
+          "reason": "ExcelAiHost 新增可选 headerMetadata/worksheetSpans/worksheetDimensions/readWorksheetRange 只读接口，并注册 excel_state 执行器；执行器集合与页面代次/取消/注销语义保持。"
+        },
+        {
+          "path": "frontend/src/utils/excel-state.ts",
+          "status": "checked",
+          "reason": "新增 excel_state 纯函数实现：requestedRange 解析后在 activeEntry 校验后、表头与样本/裁剪前按真实 worksheet 维度 fail-closed；trustedTemplateHeaderMetadata 仅可信匹配返回单行 [0]；表头 trim 判空、grapheme 截断、合并/样本上限与结果 guard；不读取整表、无写路径。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "仅将顶部注释中的 AI Excel 四工具同步为五工具并补 excel_state，无运行逻辑变化。"
+        },
+        {
+          "path": "frontend/src/utils/sheet-tools.ts",
+          "status": "checked",
+          "reason": "SheetAdapter 新增可选 worksheetHeaderMetadata、worksheetSpans、worksheetDimensions、readWorksheetRange 窄接口声明，既有适配器方法不变。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "新增 excel_state 参数摘要分支及回退处理，既有工具摘要逻辑不变。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "buildExcelHost 透传 worksheetHeaderMetadata/worksheetSpans/worksheetDimensions/readWorksheetRange，均绑定当前活动 sheet 名称与索引；既有 host 方法不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；前端复用既有 grapheme 工具、Vue 类型与 SpreadJS 宿主，后端复用既有 Jackson AiJsonUtils、StringUtils 与 Set.of；未手写第二套 JSON mapper 或通用工具，计划文档不引入构建依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 ExcelWorksheetRange 使用 record；ExcelToolGuard 使用 isIntegerValue/requireExactKeys 等既有原语与显式块、不可变 Set.of，无新 Lombok/JSON 隐式字段；Checkstyle 0、PMD 7.29.0 通过，既有方法保持约定。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ExcelToolGuard JSON 解析失败保留 WARN 与 Throwable；SpreadGrid 新 catch 使用 logCaughtError 记录上下文且返回 null fail-closed；新工具结果不打印原始单元格/敏感值，前端文案走 i18n，无空 catch。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "仅新增 excel_state 工具卡标题/摘要中英文键与注册表描述，不改既有卡片布局、滚动、路由或确认交互；excel_state 为 READ，不新增确认卡；真实浏览器验收 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "excel_state 复用既有 frontend_tool_request/frontend_tool_result 回灌协议、页面代次/取消与超时语义；ConfirmGate 仅传 pending.getName() 不改变决策原子性；未新增 Redis key/TTL、SSE 帧或并发状态机；真实 Redis/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "表头与样本字符串截断复用 takeGraphemePrefix 按 grapheme 边界处理并显式 truncated，不截断序列化 JSON；工作表名与 UTF-8 流式解析逻辑未改，计划文档无编码行为变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "暂存区 24 文件逐文件逐 hunk 审查，17 个纳管非测试文件进入 v4 指纹、7 个测试文件按规则排除；IDEA Reformat 5 个生产 Java 返回 ok 且无格式化差异；Round2 日志 excel-state 16/16、相关 7 文件 60/60、vue-tsc/build rc=0、后端定向 15/15 BUILD SUCCESS、git diff --check rc=0；独立 DeepSeek 与 K3 终审 APPROVED；真实 SpreadJS/浏览器/全量测试 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:4a4ebcf5f87aa0c4050c1b6c0309a401613f42794a555f3bdf4040ef3cc9664d",
+      "status": "reviewed",
+      "reason": "Task 2 最终事实、状态、原子持久化与 replay 投影提交：暂存 28 个 Task2 后端文件（12 个纳管生产 Java 进入 v4 指纹、16 个测试文件按规则排除），逐文件逐 hunk 核对 HostLaunchFinalFact/Factory 精确 schema、SpToolCallingManager 正常与超时结算、PendingToolCall/fresh/ledger 原子写、ToolUnknownReconciler/ToolResultEnvelope/Resume/Transcript/SSE/Resilient 终态配对只读投影及 K3 要求的 CollectionUtils/MapUtils/ListUtils/is* 前缀整改；Task3 提示词 hunk 与 Task4 前端文件均未进入暂存。",
+      "reviewedAt": "2026-12-23T17:56:00Z",
+      "reviewer": "agent-301 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek agent-293 与 K3.1 Pro agent-2088 均 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/FrozenExportConditionReader.java",
+          "status": "checked",
+          "reason": "仅同步 Javadoc：Task 2 已承接 finalFact 统一 UNKNOWN 映射；读取与异常语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/HostLaunchFinalFact.java",
+          "status": "checked",
+          "reason": "新增严格最终事实 record：根字段、EXPORT/IMPORT 业务键与嵌套 conditions/files/serverFiles 白名单、敏感键拒绝、深层不可变与完整身份校验；布尔方法使用 isIdentityMatched/isTargetIdMatched，集合调用改用 CollectionUtils。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/HostLaunchFinalFactFactory.java",
+          "status": "checked",
+          "reason": "新增唯一构造入口，仅在正常返回与超时精确对账调用；生成 EXPORT/IMPORT 安全 target 与时间语义消息，mode 统一 trim、coveredDefCodes 重复拒绝，集合/Map/空 List 使用 CollectionUtils/MapUtils/ListUtils。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "正常/超时路径接入 factory；FAILED/CANCELLED 不构造成功 DTO，不匹配清候选 id，精确匹配状态不可读保留真实 jobId 并以非超时 UNKNOWN 原子写 ledger；fresh 保留批准 preflight 仅附加 finalFact，replay/modelData 汇入 fromPending。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolUnknownReconciler.java",
+          "status": "checked",
+          "reason": "UNKNOWN 台账命中时校验并恢复 finalFact、真实 taskId/jobId、jobStatus 与文案；身份缺失或畸形保持 UNKNOWN，采用后写回 finalFact 且保留批准 preflight。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "toolCallState 统一通过 ToolResultEnvelope.fromPending 读取持久化 target/outcome/code，host launch 只读 finalFact 与 jobStatus 投影；submittedValues 与 preflight 展示白名单逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "jobStatus 作为唯一作业状态存储，新增启动状态读取与 finalFact 合并/移除方法；attach/remove 只改 finalFact 键并保留批准 preflight 其他字段。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "仅暂存终态配对 hunk：hasSettledLaunchOutcome 识别已结算 UNKNOWN（含无 jobId），terminalToolResponse 使用 fromPending 保留真实结局；Task3 SYSTEM_PROMPT hunk 未进入暂存，其他续跑/空回复/用量逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "resumeToolResponse 与 providerGoneFailureHistory 改用 ToolResultEnvelope.fromPending 只读持久化 finalFact/jobStatus/target；续跑准入、provider、压缩、empty-reply 与 DONE 语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "ledgerWrite 仅在既有记录内保存 pending.preflight.finalFact 与 effectiveStructuredJobStatus，不新增 key/TTL/脚本；既有 isExecutionCompletedWithLedger 原子写 pending+ledger 语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "tool_result/frontend_tool_result 改用 fromPending 只读 finalFact/target/status/code/outcome；同步 Javadoc 说明 host launch target.status 与 check_job_status target.jobStatus 分工，帧类型与预检展示口径未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "新增 fromPending 统一出口与完整身份校验，使用 ObjectUtils.notEqual/Objects.equals/isBaseIdentityMatched/isKeyMatched；删除旧 acceptedJobStatus 固定合成投影，保留 check_job_status 的 target.jobStatus 与其他工具条件摘要。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；生产使用既有 AiJsonUtils.OBJECT_MAPPER、ObjectUtils.notEqual、Objects.equals 与 Commons CollectionUtils/MapUtils/ListUtils；未新增 mapper、工具类或第二套库，未修改 AiJsonUtils/ObjectMapperCustomizers。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "HostLaunchFinalFact 使用 record 与不可变 Map/List，布尔方法统一 is* 前缀；集合/Map 判空与大小统一 CollectionUtils/MapUtils，空 List 使用 ListUtils.emptyIfNull；方法拆分满足规模限制，Checkstyle 0 与 PMD 7.29.0 通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "factory/账本/超时对账与 schema 校验的 catch 保留 WARN+ 与 Throwable；畸形/不匹配/状态不可读统一 UNKNOWN 且不包装成功，异常路径不打印敏感 storageKey 或完整 Prompt。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批无前端改动；finalFact.message 与启动返回时/对账时状态文案、SSE/Transcript 字段保持既有中文交互语义；真实浏览器、复制与流式显示 Task4/5 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "pending+ledger 继续经既有 COMPLETE_EXECUTION_WITH_LEDGER Lua 原子写，未新增 Redis key/TTL/脚本；正常不匹配、状态不可读与超时精确对账状态语义区分；真实 Redis Cluster/多实例/滚动 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未新增或修改 Unicode 截断、代理对、字素簇或 SSE 流式解析路径；条件、defCodes 与消息文本沿用既有字符串处理，无二次转码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "暂存 28 文件逐文件逐 hunk 核对：12 个生产 Java 纳入指纹、16 个测试文件排除；ff-only 合入 origin/main 后 Task2 scoped diff 与已批准 Round3 逐字一致；IDEA Reformat 12 个生产 Java 返回 ok 且 diff 未变；brief 167/167、周边 61/61、compile/Checkstyle/PMD 与 git diff --check 日志通过；真实模型/浏览器/Cluster 与提交后归档回归待后续执行。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:cf17e732946fe960996c753451415880e0f110e60ae46a5d50e38c402200be7b",
+      "status": "reviewed",
+      "reason": "Task 3 单次总结提示规则提交：暂存仅 6 个 Task3 后端文件（2 个纳管生产 Java 进入 v4 指纹、4 个测试文件按规则排除），逐文件逐 hunk 核对 SYSTEM_PROMPT 规则 6/8 将 finalFact 定为唯一最终事实并明确初始候选与卡片覆盖关系、PromptRulePacks 无条件追加最终事实规则块且不引入 start_export/参数直调字面量；测试仅更新/新增提示契约断言与 ResumeHandoffIdentityTest 入口身份夹具。Task4 前端 15 文件与 Task2 已入库内容均未进入本批暂存。",
+      "reviewedAt": "2026-12-23T18:03:00Z",
+      "reviewer": "agent-301 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek agent-vurepr74 与 K3.1 Pro agent-upsbj7c1 均 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "新增 appendFinalFactRules 无条件追加最终事实规则块：finalFact 唯一最终事实、初始候选与选择卡/筛选卡覆盖、启动总结只陈述 finalFact 配置/条件/文件/jobId/status 及返回或对账语义、后续问答优先最新工具结果；沿用既有提示拼接顺序，未复写 start_export/defCodes/conditions 字面量，未改披露工具条件与规则包结构。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "仅修改 SYSTEM_PROMPT 规则 6 与规则 8 两段文本，明确 finalFact 单次总结边界与初始候选覆盖关系；未改续跑、空回复、工具终态配对、用量、attempts 或任何 Java 控制流，Task2 已提交 hunk 不在本批 diff。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖或工具类；仅沿用既有 PromptRulePacks 字符串拼接与提示段追加方式，未修改 AiJsonUtils/ObjectMapperCustomizers/mapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅新增短小的 appendFinalFactRules 方法并追加中文提示文本，沿用既有格式与 UTF-8 空格缩进；IDEA Reformat 2 个生产 Java 返回 ok 且 diff 无变化，Checkstyle 0 与 PMD 7.29.0 通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "本批无新增或修改异常处理、日志、外部调用或敏感字段；提示文本只约束启动成功后的总结，不改变失败、取消、拒绝、超时或未知结局输出路径。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批无前端改动；提示规定只输出一段简洁总结、不重复确认、不补回未采用值、不自动查询或下载；真实浏览器显示与复制由 Task4/5 后续验收，当前 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 API、SSE 帧、Redis key/TTL/脚本、工具 schema、并发状态机或续跑协议；ResumeHandoffIdentityTest 仅更新入口身份夹具；真实 Redis Cluster/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "仅新增/替换中文提示文案，保持 UTF-8 与既有标点格式；未修改 Unicode 截断、代理对、字素簇或 SSE 流式解析路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "暂存 6 文件逐文件逐 hunk 核对：2 个生产 Java 纳入指纹、4 个测试文件排除；git diff --cached --check rc=0，Task3 scoped diff 与已批准 task3.diff 除 Task2 已入库 hunk 外逐字一致；IDEA Reformat 2 文件 ok 且 diff 未变；task3-logs 记录 brief 89/89、周边 20/20、Checkstyle 0/PMD 7.29.0/BUILD SUCCESS；独立 DeepSeek agent-vurepr74 与 K3 agent-upsbj7c1 均 APPROVED；真实模型/浏览器/Cluster 与提交后归档回归待后续执行。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:0d6f730b83d92b3234d03d95084ee3f5b2c6f0c5597291d781bf8df26121731d",
+      "status": "reviewed",
+      "reason": "Task 4 前端提交恢复、总结展示与复制：暂存仅前端 15 文件（生产 7 个纳入 v4 指纹、测试 8 个按规则排除），逐文件逐 hunk 核对与已批准 task4-frontend.diff 字节级一致；实现 DESIGN-V7 §4.1/§4.2 的提交三态、runs/current/history/rebuild 快照恢复、仅两个启动工具 history outcome、段级总结显示与复制判据、非 OK 不兜底与成功工具诊断豁免、只读卡 finalFact 与提交中组件防重；Round 1 报告证据补齐、Round 2 按 K3 恢复 deriveCopyText 既有复制结果并同步两处注释；未改后端、Task 2/3、导入复核或 Excel 其他工具。",
+      "reviewedAt": "2026-12-23T18:12:00Z",
+      "reviewer": "agent-370 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek 复审 agent-296 与 K3.1 Pro 终审 agent-2092 均 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "messageCopyText 初始 sections 恢复为 [deriveCopyText(message)] 并按 shouldShowToolPart 循环追加 startLaunchCopyContribution/toolSummary、空 section 收口，顶部复制注释同步为 deriveCopyText 正文与启动工具最终事实/可见工具摘要按段级规则；只读分支透传 readOnlyFinalFactMessage 给导出/导入卡，提交中原组件保持挂载并禁用，partMemo 纳入 followingAiSummaryText 依赖，importPrepareSubmissionOf 增加完整 preflight submission 兜底；未改工具卡常规输出/诊断路径与 deriveCopyText 本体。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "新增可选 finalFactMessage prop 并在只读视图渲染一次 import-prepare-final-fact，空白值不渲染；未改 submission schema、上传对账、提交处理或只读快照恢复逻辑，非只读实例不受该 prop 影响。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "新增可选 finalFactMessage prop 仅在 readonly 时渲染一次 export-filter-final-fact；submit 增加 businessWriteBlocked 守卫、非 inline 提交按钮在 businessWriteBlocked 时禁用；未改导出筛选 schema、taxUnit 合并、草稿水合或 launch API 契约。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "confirm POST 前仅写 gateSubmissions，受理后先写 EXPORT/IMPORT 快照再落 running/approved 或 rejected 且不覆盖终态；删除 reconcileEarlyFilterSubmission 及调用；applyGateReceipt 透传 preflight、保留有效快照并从确认参数/完整 preflight submission 恢复；materializeRestoredDecidedCard 与 rebuildPendingCard 恢复快照；buildHistoryMessages 仅 start_export/start_precheck 补 outcome；markGateSyncing 注释同步为保持未决段、不写乐观裁决或提交快照。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "仅在完整 ToolPreflight 增加可选 submission?: unknown 注释与字段，ToolPreflightSummary 未增加 submission；未改 SSE 帧类型常量、ToolOutcome 或其他载荷字段。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "新增 isStartLaunchTool、importPreflightSubmission、startLaunchSubmissionOf、hasStartSubmissionSnapshot、isStartToolSubmitting；importPreflightSubmission 用 'submission' in preflight 区分摘要并交既有严格解析器，非法返回 null；isReadOnlyCard 在 CONFIRM 判定前加入启动工具 approved+running+无快照窄分支并识别成功快照只读；未改 GF/通用 HITL 判定与卡片类型状态口径。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "新增 followingAiSummaryText（按 toolCallId 仅取后续 TextPart 以 \\n\\n 连接）、isOkStartLaunchPart、startLaunchResultMessage、shouldShowStartLaunchFinalFact、startLaunchCopyContribution；非 OK 不兜底、后文非空隐藏并跳过模板摘要、后文空白仅追加一次；partDiagnosticOf/isPartResultInternal 对 succeeded 工具跳过内部诊断正则误判；deriveCopyText 本体未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖或包；复用既有 isBlankText、parseImportPrepareSubmission、deriveCopyText、lodash trim/join 与 writeSubmittedValues 唯一写口；总结/复制判据集中 parts.ts，提交快照解析集中 blocks.ts，未新增第二套状态机或重复工具。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批 7 个纳管文件均为前端 Vue/TypeScript，未改 Java 记录、方法、Javadoc、BooleanUtils、集合返回或 JDK 21 首尾访问；前端不设 Java 行数/复杂度门槛，前端代码由 vue-tsc 与既有工具链覆盖。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch、日志、异常吞没或重试降级；invalid preflight submission 与空结果按既有 null 边界处理，非 OK 启动工具不展示 finalFact；未新增敏感字段，真实错误与 NOT_RUN 边界在任务报告和日志中真实记录。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "只读启动卡在工具后无 AI 正文时展示 finalFact.message 一次、后文非空隐藏且不双显；提交中原组件保持挂载并防重、受理后只读；消息复制保留 deriveCopyText 既有结果并跳过成功启动工具 args 摘要；非 OK 保持结果卡，真实浏览器/剪贴板权限 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "本批仅前端消费既有 SSE tool_result/preflight/submittedValues，不新增 API、SSE 帧或 Redis key/TTL/脚本；提交三态与 runs/current、history、rebuild 快照恢复按 DESIGN-V7 §4.1 对齐，未改后端并发/重连/取消语义；真实后端与 Redis Cluster 属后续验收 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未新增截断、代理对或字节流解析；消息复制直接保留 deriveCopyText 的原始 TextPart 与空行语义，finalFact 字符串按原样展示/复制；流式切换依赖 followingAiSummaryText 与 partMemo 依赖，不改变既有 SSE 帧解码链路。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "暂存 15 文件逐文件逐 hunk 核对：生产 7 文件纳入 v4 指纹、测试 8 文件按规则排除，git diff --cached --check rc=0，当前 diff 与已批准 task4-frontend.diff 字节级一致；Round2 定向 7 文件 27/27、精确复制用例 1/1、yarn build 成功（vue-tsc --noEmit && build），日志在 task4-round2-*.log；独立 DeepSeek agent-296 与 K3.1 Pro agent-2092 均 APPROVED；基线 103 failed+2 errors 历史边界未写成九 spec 全绿，真实浏览器/后端/Cluster 与提交后归档回归按任务交付继续执行。"
+        }
+      }
+    }
+  ]
+}

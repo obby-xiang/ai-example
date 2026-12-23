@@ -70,7 +70,8 @@ class TaskFinalizedGuardTest {
         long before = jobRepository.count();
         assertThatThrownBy(() -> jobService.createAndStart(importId, Job.JobType.IMPORT))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("TASK_FINALIZED");
+                .satisfies(error -> assertThat(((ConflictException) error).getCode())
+                        .isEqualTo("JOB_TYPE_RETIRED"));
         assertThat(jobRepository.count()).as("被拒请求不得留作业行").isEqualTo(before);
     }
 
@@ -105,14 +106,18 @@ class TaskFinalizedGuardTest {
      * 本任务无条目/无文件：指纹守卫对空条目集不设障，作业应成功创建。
      */
     @Test
-    void completedImportWithoutPublishJobNotRejectedAsFinalized() {
+    void completedImportWithoutPublishJobAcceptsPrecheckRerunButNotRetiredImport() {
         long taskId = task(Task.TaskType.IMPORT, "R137-预检查后继续导入", Task.TaskStatus.COMPLETED);
         Job precheck = jobRow(taskId, Job.JobType.PRECHECK, Job.JobStatus.COMPLETED);
         precheck.setErrorCount(0);
         jobRepository.save(precheck);
 
-        Job job = jobService.createAndStart(taskId, Job.JobType.IMPORT);
+        Job job = jobService.createAndStart(taskId, Job.JobType.PRECHECK);
         assertThat(job.getStatus()).isEqualTo(Job.JobStatus.PENDING);
+        assertThatThrownBy(() -> jobService.createAndStart(taskId, Job.JobType.IMPORT))
+                .isInstanceOf(ConflictException.class)
+                .satisfies(error -> assertThat(((ConflictException) error).getCode())
+                        .isEqualTo("JOB_TYPE_RETIRED"));
     }
 
     /** 回归锁①：FAILED 放行正向（僵尸恢复语义）。 */

@@ -162,8 +162,7 @@ function makeJob(id: number, jobType: Job['jobType'], status: Job['status'] = 'R
 
 function completedRoundJobs(): Job[] {
   return [
-    makeJob(11, 'PRECHECK', 'COMPLETED', {resultJson: precheckResult(), createdAt: '2026-12-20T02:01:00'}),
-    makeJob(12, 'IMPORT', 'COMPLETED', {createdAt: '2026-12-20T02:02:00'})
+    makeJob(11, 'PRECHECK', 'COMPLETED', {resultJson: precheckResult(), createdAt: '2026-12-20T02:01:00'})
   ]
 }
 
@@ -171,16 +170,13 @@ interface WizardState extends Record<string, unknown> {
   stepIndex: number
   task: Task | null
   checkJob: Job | null
-  importJob: Job | null
   precheckBindingState: string
   precheckBindingReason: string | null
   isPrecheckBindingFresh: boolean
   canEnterReviewStage: boolean
-  canStartImport: boolean
   reviewDialogVisible: boolean
   goStep: (next: number) => Promise<{ok: boolean; reason?: string}>
   startCheck: () => Promise<void>
-  startImport: () => Promise<void>
   uploadOne: (file: File) => Promise<string>
 }
 
@@ -250,9 +246,7 @@ beforeEach(() => {
   api.setImportMode.mockResolvedValue(importTask())
   api.selectDefs.mockResolvedValue(importTask())
   api.goToStep.mockImplementation((_id: number | string, step: string) => Promise.resolve(importTask({currentStep: step})))
-  api.createJob.mockImplementation((_id: number | string, jobType: Job['jobType']) => Promise.resolve(
-    jobType === 'PRECHECK' ? makeJob(21, 'PRECHECK', 'RUNNING') : makeJob(22, 'IMPORT', 'RUNNING')
-  ))
+  api.createJob.mockResolvedValue(makeJob(21, 'PRECHECK', 'RUNNING'))
   api.cancelJob.mockResolvedValue({})
   api.getJob.mockResolvedValue(makeJob(21, 'PRECHECK', 'RUNNING'))
   api.listReviewers.mockResolvedValue([])
@@ -358,7 +352,6 @@ describe('窗口聚焦/可见刷新：版本、存储键、任务项、刷新失
     expect(state.precheckBindingReason).toBe('version-mismatch')
     expect(state.isPrecheckBindingFresh).toBe(false)
     expect(state.canEnterReviewStage).toBe(false)
-    expect(state.canStartImport).toBe(false)
     expect(taskWizardNextDisabled(view)).toBe(true)
     expect(view.find('[data-testid="precheck-binding-stale"]').exists()).toBe(true)
 
@@ -409,7 +402,6 @@ describe('窗口聚焦/可见刷新：版本、存储键、任务项、刷新失
     expect(state.precheckBindingState).toBe('stale')
     expect(state.precheckBindingReason).toBe('files-refresh-failed')
     expect(state.canEnterReviewStage).toBe(false)
-    expect(state.canStartImport).toBe(false)
   })
 
   it('聚焦时最新作业刷新失败 ⇒ fail-closed stale', async () => {
@@ -474,7 +466,7 @@ describe('作业刷新时重拉文件与最新作业；预检期间编辑被捕�
     expect(state.precheckBindingState).toBe('stale')
   })
 
-  it('预检运行期间文件版本变化：final 后 stale、禁用下一步且不自动启动 IMPORT；重检通过后恢复 fresh', async () => {
+  it('预检运行期间文件版本变化：final 后 stale、禁用下一步且不挂复核卡；重检通过后恢复 fresh 并直接打开复核弹窗', async () => {
     api.listJobs.mockResolvedValue([
       makeJob(11, 'PRECHECK', 'RUNNING', {createdAt: '2026-12-20T02:01:00'})
     ])
@@ -495,8 +487,7 @@ describe('作业刷新时重拉文件与最新作业；预检期间编辑被捕�
     expect(state.precheckBindingState).toBe('stale')
     expect(state.precheckBindingReason).toBe('version-mismatch')
     expect(state.canEnterReviewStage).toBe(false)
-    expect(state.canStartImport).toBe(false)
-    expect(api.createJob.mock.calls.some((call) => call[1] === 'IMPORT')).toBe(false)
+    expect(state.reviewDialogVisible).toBe(false)
     expect(view.find('[data-testid="precheck-binding-stale"]').exists()).toBe(true)
 
     await state.startCheck()
@@ -514,24 +505,22 @@ describe('作业刷新时重拉文件与最新作业；预检期间编辑被捕�
     expect(state.precheckBindingState).toBe('fresh')
     expect(state.precheckBindingReason).toBeNull()
     expect(state.isPrecheckBindingFresh).toBe(true)
-    expect(api.createJob.mock.calls.some((call) => call[1] === 'IMPORT')).toBe(true)
+    expect(api.createJob.mock.calls.map((call) => call[1])).toEqual(['PRECHECK'])
   })
 
-  it('绑定 stale 时直接 startImport 被拒绝，不创建导入作业', async () => {
-    api.listJobs.mockResolvedValue([
-      makeJob(11, 'PRECHECK', 'COMPLETED', {errorCount: 0, resultJson: precheckResult(), createdAt: '2026-12-20T02:01:00'}),
-      makeJob(12, 'IMPORT', 'FAILED', {errorCount: 1, createdAt: '2026-12-20T02:02:00'})
-    ])
+  it('绑定 stale 时禁止进入复核且不打开复核弹窗', async () => {
     const view = await mountWizard()
     const state = stateOf(view)
     expect(state.precheckBindingState).toBe('fresh')
+    api.listJobs.mockResolvedValue([
+      makeJob(11, 'PRECHECK', 'COMPLETED', {errorCount: 0, resultJson: precheckResult(), createdAt: '2026-12-20T02:01:00'})
+    ])
     api.getFiles.mockResolvedValue([file({version: '2', storageKey: STORAGE_KEY_V2})])
     await focusWindow()
     expect(state.precheckBindingState).toBe('stale')
-
-    await state.startImport()
-    await flushMany()
-    expect(api.createJob).not.toHaveBeenCalled()
+    expect(state.canEnterReviewStage).toBe(false)
+    expect(state.reviewDialogVisible).toBe(false)
+    expect(api.createJob).not.toHaveBeenCalledWith('3', 'IMPORT', expect.anything())
   })
 })
 

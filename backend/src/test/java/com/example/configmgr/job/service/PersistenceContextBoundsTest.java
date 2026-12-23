@@ -76,7 +76,8 @@ class PersistenceContextBoundsTest {
     @Autowired private ExcelWriter excelWriter;
     @Autowired private FileStorageService fileStorage;
     @Autowired private PrecheckJobRunner precheckJobRunner;
-    @Autowired private ImportJobRunner importJobRunner;
+    @Autowired private PrecheckStagingConsumer precheckStagingConsumer;
+    @Autowired private JobProgressService progressService;
     @Autowired private PublishJobRunner publishJobRunner;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private PlatformTransactionManager transactionManager;
@@ -179,7 +180,8 @@ class PersistenceContextBoundsTest {
                 .isEqualTo(Job.JobStatus.COMPLETED);
         List<Integer> stagedSizes = detachedSizesOf(recorder, ConfigStagingRow.class);
         assertThat(stagedSizes).containsExactly(
-                20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 100, 100, 60);
+                20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 100, 100, 60,
+                20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20);
         long singleDataRows = recorder.singleDetached.stream()
                 .filter(ConfigDataRow.class::isInstance).count();
         assertThat(singleDataRows).isEqualTo(260);
@@ -199,13 +201,15 @@ class PersistenceContextBoundsTest {
             staging.add(stagingRow(task.getId(), "BOUND_IMPORT_DEF", "I" + i, "{\"code\":\"I" + i + "\"}"));
         }
         this.stagingRowRepository.saveAllAndFlush(staging);
-        Job job = saveJob(task.getId(), Job.JobType.IMPORT, Job.JobStatus.PENDING);
+        Job job = saveJob(task.getId(), Job.JobType.PRECHECK, Job.JobStatus.PENDING);
+        Long itemId = this.progressService.startItem(job.getId(), "BOUND_IMPORT_DEF");
         DetachRecorder recorder = recordReleaser();
+        PrecheckStagingConsumer.ConsumeResult[] resultHolder = new PrecheckStagingConsumer.ConsumeResult[1];
+        new TransactionTemplate(this.transactionManager).executeWithoutResult(status ->
+                resultHolder[0] = this.precheckStagingConsumer.consume(job,
+                        List.of(new PrecheckStagingConsumer.PrecheckItemRef("BOUND_IMPORT_DEF", itemId)), 0, 150));
 
-        this.importJobRunner.run(job);
-
-        assertThat(this.jobRepository.findById(job.getId()).orElseThrow().getStatus())
-                .isEqualTo(Job.JobStatus.COMPLETED);
+        assertThat(resultHolder[0].outcome()).isEqualTo(PrecheckStagingConsumer.Outcome.COMPLETED);
         assertThat(detachedSizesOf(recorder, ConfigStagingRow.class))
                 .containsExactly(20, 20, 20, 20, 20, 20, 20, 10);
         assertThat(recorder.beforePeak.get()).isPositive().isLessThanOrEqualTo(25);

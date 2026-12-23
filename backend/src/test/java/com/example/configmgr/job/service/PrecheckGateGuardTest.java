@@ -82,12 +82,12 @@ class PrecheckGateGuardTest {
     // ── 反例：无 PRECHECK 记录（从严口径）──
 
     @Test
-    void importRejectedWhenNoPrecheckRecordExists() throws Exception {
+    void retiredImportRejectedAndPublishPrecheckMissing() throws Exception {
         long taskId = importTask("S5F-守卫-无预检查");
 
-        expectRejected(taskId, "IMPORT");
-        expectRejected(taskId, "PUBLISH");
-
+        expectRetiredImport(taskId);
+        assertThat(jobService.precheckConflict(taskId, Job.JobType.PUBLISH).getCode())
+                .isEqualTo("PRECHECK_NOT_PASSED");
         assertThat(jobRepository.findByTaskId(taskId))
                 .as("被拒的请求不得留下任何作业行（否则互斥守卫会被自己钉死）").isEmpty();
     }
@@ -100,8 +100,9 @@ class PrecheckGateGuardTest {
         Job precheck = precheckJob(taskId, Job.JobStatus.FAILED, 3);
         long before = jobRepository.count();
 
-        expectRejected(taskId, "IMPORT");
-        expectRejected(taskId, "PUBLISH");
+        expectRetiredImport(taskId);
+        assertThat(jobService.precheckConflict(taskId, Job.JobType.PUBLISH).getCode())
+                .isEqualTo("PRECHECK_NOT_PASSED");
 
         assertThat(jobRepository.count()).as("作业表不新增行").isEqualTo(before);
         assertThat(jobRepository.findById(precheck.getId())).isPresent();
@@ -111,18 +112,21 @@ class PrecheckGateGuardTest {
     void rejectedWhenLatestPrecheckStillRunningOrPending() throws Exception {
         long running = importTask("S5F-守卫-预检查进行中");
         precheckJob(running, Job.JobStatus.RUNNING, 0);
-        expectRejected(running, "IMPORT");
+        assertThat(jobService.precheckConflict(running, Job.JobType.PUBLISH).getCode())
+                .isEqualTo("PRECHECK_NOT_PASSED");
 
         long pending = importTask("S5F-守卫-预检查排队中");
         precheckJob(pending, Job.JobStatus.PENDING, 0);
-        expectRejected(pending, "PUBLISH");
+        assertThat(jobService.precheckConflict(pending, Job.JobType.PUBLISH).getCode())
+                .isEqualTo("PRECHECK_NOT_PASSED");
     }
 
     @Test
-    void rejectedWhenLatestPrecheckCancelled() throws Exception {
+    void rejectedWhenLatestPrecheckCancelled() {
         long taskId = importTask("S5F-守卫-预检查被取消");
         precheckJob(taskId, Job.JobStatus.CANCELLED, 0);
-        expectRejected(taskId, "IMPORT");
+        assertThat(jobService.precheckConflict(taskId, Job.JobType.PUBLISH).getCode())
+                .isEqualTo("PRECHECK_NOT_PASSED");
     }
 
     // ── 正例：最近一次 PRECHECK 通过（更早的失败不作算）──
@@ -147,9 +151,8 @@ class PrecheckGateGuardTest {
 
         assertThat(failed.getErrorCount()).isEqualTo(5);
         assertThat(passed.getErrorCount()).isZero();
-        mockMvc.perform(jobRequest(taskId, "IMPORT"))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.jobType").value("IMPORT"));
+        assertThat(jobService.precheckConflict(taskId, Job.JobType.PUBLISH)).isNull();
+        expectRetiredImport(taskId);
     }
 
     /**
@@ -163,11 +166,9 @@ class PrecheckGateGuardTest {
         writeUpload(taskId, SYS_PARAM);
         precheckJob(taskId, Job.JobStatus.COMPLETED, 0);   // 无 resultJson 的历史形态
 
-        mockMvc.perform(jobRequest(taskId, "IMPORT"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("PRECHECK_STALE"))
-                .andExpect(jsonPath("$.message").value("预检结果已过期"))
-                .andExpect(jsonPath("$.message").value(not(containsString("PRECHECK_STALE"))));
+        assertThat(jobService.precheckConflict(taskId, Job.JobType.PUBLISH).getCode())
+                .isEqualTo("PRECHECK_STALE");
+        expectRetiredImport(taskId);
         assertThat(jobRepository.findByTaskId(taskId))
                 .as("被拒的请求不得留下任何作业行")
                 .noneMatch(job -> job.getJobType() == Job.JobType.IMPORT);
@@ -210,10 +211,12 @@ class PrecheckGateGuardTest {
         assertThat(afterRun.getStatus()).as("无上传文件的预检查应 FAILED").isEqualTo(Job.JobStatus.FAILED);
         assertThat(afterRun.getErrorCount()).isGreaterThan(0);
 
+        assertThat(jobService.precheckConflict(task.getId(), Job.JobType.PUBLISH).getCode())
+                .isEqualTo(ErrorCodes.PRECHECK_NOT_PASSED);
         assertThatThrownBy(() -> jobService.createAndStart(task.getId(), Job.JobType.IMPORT))
                 .isInstanceOf(ConflictException.class)
                 .satisfies(e -> assertThat(((ConflictException) e).getCode())
-                        .isEqualTo(ErrorCodes.PRECHECK_NOT_PASSED));
+                        .isEqualTo(ErrorCodes.JOB_TYPE_RETIRED));
     }
 
     // ───────────────────────── helpers ─────────────────────────
@@ -311,20 +314,11 @@ class PrecheckGateGuardTest {
         return m;
     }
 
-    private void expectRejected(long taskId, String jobType) throws Exception {
-        if ("PUBLISH".equals(jobType)) {
-            mockMvc.perform(jobRequest(taskId, jobType))
-                    .andExpect(status().isConflict())
-                    .andExpect(jsonPath("$.success").value(false))
-                    .andExpect(jsonPath("$.code").value("REVIEW_NOT_APPROVED"));
-            return;
-        }
-        mockMvc.perform(jobRequest(taskId, jobType))
+    private void expectRetiredImport(long taskId) throws Exception {
+        mockMvc.perform(jobRequest(taskId, "IMPORT"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.code").value("PRECHECK_NOT_PASSED"))
-                .andExpect(jsonPath("$.message").value("预检查未通过"))
-                .andExpect(jsonPath("$.message").value(not(containsString("PRECHECK_NOT_PASSED"))));
+                .andExpect(jsonPath("$.code").value("JOB_TYPE_RETIRED"));
     }
 
     private MockHttpServletRequestBuilder jobRequest(long taskId, String jobType) {

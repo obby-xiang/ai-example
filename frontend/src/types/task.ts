@@ -80,10 +80,8 @@ export interface Task {
     reviewedAt?: string | null
     rejectReason?: string | null
     rejectedAt?: string | null
-    rejectedImportJobId?: number | string | null
     submitterId?: number | string | null
     reviewPrecheckJobId?: number | string | null
-    reviewImportJobId?: number | string | null
     /** 乐观锁版本（@Version Long，十进制字符串） */
     version?: string
     items: TaskItem[]

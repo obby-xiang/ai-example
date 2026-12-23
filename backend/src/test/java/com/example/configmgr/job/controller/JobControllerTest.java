@@ -4,6 +4,7 @@ import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.common.ApiResponse;
+import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.export.filter.ExportFilterControl;
@@ -234,6 +235,22 @@ class JobControllerTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("complete export input");
         verify(jobService, never()).createAndStart(anyLong(), any());
+    }
+
+    @Test
+    void importJobTypeIsRetiredBeforeAnyJobIsCreated() {
+        JobService jobService = mock(JobService.class);
+        ExportLaunchService launchService = mock(ExportLaunchService.class);
+        JobController controller = new JobController(jobService, mock(ConfigStagingRowRepository.class),
+                launchService, mock(ExportFilterSchemaService.class), mock(ExportFilterOptionService.class),
+                mock(TaskItemRepository.class));
+
+        assertThatThrownBy(() -> controller.createJob(7L,
+                new JobController.CreateJobRequest("IMPORT", null)))
+                .isInstanceOf(ConflictException.class)
+                .satisfies(error -> assertThat(((ConflictException) error).getCode()).isEqualTo("JOB_TYPE_RETIRED"));
+        verify(jobService, never()).createAndStart(anyLong(), any());
+        verify(launchService, never()).launch(any());
     }
 
     @Test

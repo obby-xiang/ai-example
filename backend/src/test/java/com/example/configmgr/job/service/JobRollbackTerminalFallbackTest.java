@@ -50,9 +50,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class JobRollbackTerminalFallbackTest {
 
     @Autowired
-    private ImportJobRunner importJobRunner;
-
-    @Autowired
     private PrecheckJobRunner precheckJobRunner;
 
     @Autowired
@@ -89,15 +86,6 @@ class JobRollbackTerminalFallbackTest {
         item.setDefCode("NO_SUCH_DEF");
         item.setSortOrder(0);
         this.taskItemRepository.save(item);
-    }
-
-    @Test
-    void importJobMustNotStayRunningWhenDataPlaneRollsBack() {
-        Job job = pendingJob(Job.JobType.IMPORT);
-
-        runInsideRolledBackTransaction(() -> this.importJobRunner.run(job));
-
-        assertTerminalAfterRollback(job.getId());
     }
 
     @Test

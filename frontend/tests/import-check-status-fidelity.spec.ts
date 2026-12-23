@@ -420,21 +420,22 @@ describe('I-2 预检状态列：完整分页/作业级 fence/中间态不伪造�
 })
 
 describe('K3 M-1 预检/导入文案与真实状态', () => {
-  it('预检查通过只陈述确认事实；导入完成或运行中不再宣称正在自动启动', async () => {
+  it('预检查通过只陈述确认事实；不再出现独立 IMPORT 面板或自动导入文案', async () => {
     api.listJobs.mockResolvedValue([
       makeJob(11, 'PRECHECK', 'COMPLETED', {
         errorCount: 0,
         resultJson: precheckResult(),
         createdAt: '2026-12-20T02:01:00'
-      }),
-      makeJob(12, 'IMPORT', 'COMPLETED', {createdAt: '2026-12-20T02:02:00'})
+      })
     ])
     const completedView = await mountWizard()
     const completedText = completedView.text()
     expect(completedText).toContain('预检查通过。')
-    expect(completedText).toContain('导入完成')
+    expect(completedText).not.toContain('启动导入')
+    expect(completedText).not.toContain('导入完成')
     expect(completedText).not.toContain('正在自动启动导入')
     expect(completedView.find('[data-testid="precheck-passed-alert"]').exists()).toBe(true)
+    expect(completedView.find('[data-testid="import-import-panel"]').exists()).toBe(false)
     wrapper?.unmount()
 
     api.listJobs.mockResolvedValue([
@@ -442,10 +443,8 @@ describe('K3 M-1 预检/导入文案与真实状态', () => {
         errorCount: 0,
         resultJson: precheckResult(),
         createdAt: '2026-12-20T02:01:00'
-      }),
-      makeJob(12, 'IMPORT', 'RUNNING', {createdAt: '2026-12-20T02:02:00'})
+      })
     ])
-    api.getJob.mockResolvedValue(makeJob(12, 'IMPORT', 'RUNNING', {createdAt: '2026-12-20T02:02:00'}))
     const runningView = await mountWizard()
     expect(runningView.text()).not.toContain('正在自动启动导入')
     expect(runningView.find('[data-testid="precheck-passed-alert"]').exists()).toBe(true)
@@ -462,7 +461,7 @@ describe('K3 M-1 预检/导入文案与真实状态', () => {
     expect(failedView.find('[data-testid="precheck-passed-alert"]').exists()).toBe(false)
   })
 
-  it('中英文 precheckPassed / precheckHint / importHint 使用预检写暂存、导入消费本轮暂存语义', () => {
+  it('中英文 precheckHint 说明预检静默写入并消费暂存，旧 IMPORT 启动文案已清理', () => {
     const zh = (zhCN as unknown as {views: {import: Record<string, string>}}).views.import
     const en = (enUS as unknown as {views: {import: Record<string, string>}}).views.import
 
@@ -471,16 +470,16 @@ describe('K3 M-1 预检/导入文案与真实状态', () => {
     expect(zh.precheckPassed).not.toContain('自动启动')
     expect(en.precheckPassed).not.toContain('automatically')
 
-    expect(zh.importHint).toContain('消费')
-    expect(zh.importHint).toContain('暂存')
-    expect(zh.importHint).not.toContain('再次校验后写入暂存')
-    expect(en.importHint).toContain('consumes')
-    expect(en.importHint).toContain('staging')
-    expect(en.importHint).not.toContain('Validates again and writes to staging')
+    expect(zh.importHint).toBeUndefined()
+    expect(en.importHint).toBeUndefined()
+    expect(zh.startImport).toBeUndefined()
+    expect(en.startImport).toBeUndefined()
 
     expect(zh.precheckHint).toContain('暂存')
+    expect(zh.precheckHint).toContain('消费')
     expect(zh.precheckHint).not.toContain('不写入任何数据')
     expect(en.precheckHint).toContain('staging')
+    expect(en.precheckHint).toContain('consumes')
     expect(en.precheckHint).not.toContain('writes no data')
   })
 })

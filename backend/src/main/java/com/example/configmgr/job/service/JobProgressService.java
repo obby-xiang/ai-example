@@ -19,7 +19,7 @@ import java.util.List;
  * 作业进度快照写入器（ADR-8 修正⑤ / Q16⑤ / W2）。
  *
  * <h2>为什么需要独立事务</h2>
- * 作业执行器（IMPORT/EXPORT/PRECHECK）整轮跑在自己的事务里，作业数据面的写入要到整批结束
+ * 作业执行器（EXPORT/PRECHECK/PUBLISH）整轮跑在自己的事务里，作业数据面的写入要到整批结束
  * 才提交 —— 于是作业运行期间 REST 快照里作业行仍是 {@code PENDING/0}：
  * 这正是 W2 的"事件领先于库"（SSE 报 2999 时快照仍 PENDING/0）与 Q16⑤ 的
  * "运行中列表进度恒 0、仅起止两态可见"。

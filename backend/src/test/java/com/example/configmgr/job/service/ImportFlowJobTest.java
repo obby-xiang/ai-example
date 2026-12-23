@@ -46,7 +46,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 建任务 → 上传文件 → 预检查（含依赖）→ 导入（写暂存）→ 发布（{@code upsert + 范围差集删除}）。
  *
  * <p>glm 侧的被测面是 {@code ImportRunner#runCheck/runImport/runPublish}；本仓库同职责的实现是
- * {@link PrecheckJobRunner} / {@link ImportJobRunner} / {@link PublishJobRunner}，
+ * {@link PrecheckJobRunner}（内含 {@link PrecheckStagingConsumer} 静默消费暂存）/ {@link PublishJobRunner}，
  * 由 {@link AsyncJobExecutor} 在异步通道里驱动；此处直接同步调用执行器（与
  * {@code PublishSemanticsTest} 同一手法），保证断言面对的是同步完成后的库状态。
  *
@@ -124,8 +124,6 @@ class ImportFlowJobTest {
     @Autowired
     private PrecheckJobRunner precheckJobRunner;
     @Autowired
-    private ImportJobRunner importJobRunner;
-    @Autowired
     private PublishJobRunner publishJobRunner;
 
     // ── 用例 1：建导入任务、选 3 个配置项、上传 3 份带缺陷的文件 ──
@@ -178,12 +176,10 @@ class ImportFlowJobTest {
         assertThat(taskItemRepository.findByTaskIdOrderBySortOrder(flowTaskId))
                 .allSatisfy(i -> assertThat(i.getStatus()).isEqualTo("FAILED"));
 
-        // M1 收尾守卫①（补齐 glm 的 importRejectedWhileCheckHasError）：预检查未通过时，
-        // 作业入口（JobService#createAndStart）直接拒绝导入 —— 原实现无此守卫，故当时未移植。
-        // 守卫的正/反例全集见 PrecheckGateGuardTest（本类直接驱动执行器，绕过入口守卫）。
+        // IMPORT 独立作业入口已退役：预检未通过时同样不得通过旧入口绕过预检。
         assertThatThrownBy(() -> jobService.createAndStart(flowTaskId, Job.JobType.IMPORT))
                 .isInstanceOf(ConflictException.class)
-                .satisfies(e -> assertThat(((ConflictException) e).getCode()).isEqualTo("PRECHECK_NOT_PASSED"));
+                .satisfies(e -> assertThat(((ConflictException) e).getCode()).isEqualTo("JOB_TYPE_RETIRED"));
         assertThat(jobRepository.findByTaskId(flowTaskId))
                 .as("被守卫拒绝时不落导入作业行").hasSize(1);
     }
@@ -212,19 +208,21 @@ class ImportFlowJobTest {
                 .allSatisfy(i -> assertThat(i.getStatus()).isEqualTo("CHECKED"));
     }
 
-    // ── 用例 4：导入只写暂存，不动已发布数据 ──
+    // ── 用例 4：预检静默写暂存并消费，不动已发布数据（无独立 IMPORT 作业）──
 
     @Test
     @Order(4)
-    void importStagesDataWithoutTouchingPublished() {
+    void precheckStagesAndConsumesWithoutTouchingPublished() {
         long publishedSys = dataRowRepository.countByDefCode(SYS_PARAM);
         long publishedNet = dataRowRepository.countByDefCode(REGION_NETWORK);
-
-        Job job = run(Job.JobType.IMPORT, flowTaskId);
+        Job job = jobRepository.findTopByTaskIdAndJobTypeOrderByCreatedAtDescIdDesc(
+                flowTaskId, Job.JobType.PRECHECK).orElseThrow();
 
         assertThat(job.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
         assertThat(dataRowRepository.countByDefCode(SYS_PARAM)).isEqualTo(publishedSys);
         assertThat(dataRowRepository.countByDefCode(REGION_NETWORK)).isEqualTo(publishedNet);
+        assertThat(jobRepository.findByTaskId(flowTaskId))
+                .noneMatch(item -> item.getJobType() == Job.JobType.IMPORT);
 
         assertThat(stagingRows(flowTaskId, SYS_PARAM)).hasSize(3)
                 .allSatisfy(sr -> assertThat(sr.getStatus()).isEqualTo("STAGED"));
@@ -398,7 +396,6 @@ class ImportFlowJobTest {
         job = jobRepository.save(job);
         switch (type) {
             case PRECHECK -> precheckJobRunner.run(job);
-            case IMPORT -> importJobRunner.run(job);
             case PUBLISH -> publishJobRunner.run(job);
             default -> throw new IllegalArgumentException("本用例不驱动 " + type);
         }
@@ -421,12 +418,12 @@ class ImportFlowJobTest {
         taskService.selectDefs(task.getId(), List.of(a.getCode(), b.getCode()));
         Job job = new Job();
         job.setTaskId(task.getId());
-        job.setJobType(Job.JobType.IMPORT);
+        job.setJobType(Job.JobType.PRECHECK);
         job.setStatus(Job.JobStatus.PENDING);
         Job saved = jobRepository.save(job);
         Long jobId = saved.getId();
 
-        assertThatCode(() -> importJobRunner.run(saved)).doesNotThrowAnyException();
+        assertThatCode(() -> precheckJobRunner.run(saved)).doesNotThrowAnyException();
 
         Job finished = jobRepository.findById(jobId).orElseThrow();
         assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.FAILED);

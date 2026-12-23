@@ -165,7 +165,7 @@ class JobGovernanceTest {
     private Job job(Long taskId, Job.JobStatus status) {
         Job job = new Job();
         job.setTaskId(taskId);
-        job.setJobType(Job.JobType.IMPORT);
+        job.setJobType(Job.JobType.PRECHECK);
         job.setStatus(status);
         return job;
     }

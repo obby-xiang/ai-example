@@ -53,9 +53,6 @@ class ZeroItemJobTerminalTest {
     private ExportJobRunner exportJobRunner;
 
     @Autowired
-    private ImportJobRunner importJobRunner;
-
-    @Autowired
     private PrecheckJobRunner precheckJobRunner;
 
     @Autowired
@@ -94,15 +91,6 @@ class ZeroItemJobTerminalTest {
         Job job = pendingJob(Job.JobType.EXPORT);
 
         this.exportJobRunner.run(job);
-
-        assertZeroItemFailure(job.getId());
-    }
-
-    @Test
-    void importJobWithoutTaskItemsMustNotComplete() {
-        Job job = pendingJob(Job.JobType.IMPORT);
-
-        this.importJobRunner.run(job);
 
         assertZeroItemFailure(job.getId());
     }

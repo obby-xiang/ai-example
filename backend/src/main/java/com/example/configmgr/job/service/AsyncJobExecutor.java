@@ -20,7 +20,6 @@ public class AsyncJobExecutor {
 
     private final ExportJobRunner exportJobRunner;
     private final PrecheckJobRunner precheckJobRunner;
-    private final ImportJobRunner importJobRunner;
     private final PublishJobRunner publishJobRunner;
     private final JobCancellationRegistry cancellationRegistry;
     private final JobHeartbeatRegistry heartbeatRegistry;
@@ -32,8 +31,8 @@ public class AsyncJobExecutor {
             switch (job.getJobType()) {
                 case EXPORT -> exportJobRunner.run(job);
                 case PRECHECK -> precheckJobRunner.run(job);
-                case IMPORT -> importJobRunner.run(job);
                 case PUBLISH -> publishJobRunner.run(job);
+                default -> throw new IllegalStateException("Unsupported job type: " + job.getJobType());
             }
         } catch (Exception e) {
             log.error("Job execution failed unexpectedly jobId={}", job.getId(), e);

@@ -99,7 +99,7 @@ class PrecheckFingerprintGuardTest {
         assertThat(precheck.getResultJson()).as("T3-4：resultJson 死列已被激活").isNotBlank();
         assertThat(precheck.getResultJson()).contains("\"UPLOAD\"").contains("\"sha256\"");
 
-        expectImportCreated(taskId);
+        expectPublishPrecheckAllowed(taskId);
     }
 
     // ── ② 替换上传件 → 409 PRECHECK_STALE ──
@@ -113,7 +113,7 @@ class PrecheckFingerprintGuardTest {
         // 同 defCode 重写 UPLOAD 件（内容不同 ⇒ 指纹不同）
         upload(taskId, SYS_PARAM, rows("v2-replaced"));
 
-        expectImportStale(taskId);
+        expectPublishPrecheckStale(taskId);
     }
 
     // ── ③ 交叉 fileType：预检查记 EXPORT，导入只认 UPLOAD ──
@@ -131,8 +131,8 @@ class PrecheckFingerprintGuardTest {
                 .contains("\"EXPORT\"")
                 .doesNotContain("\"UPLOAD\"");
 
-        // 该 fixture 走"UPLOAD 指纹缺失 → 从严"分支；HTTP 面只暴露统一安全文案，分支细节不进用户响应
-        expectImportStale(taskId);
+        // 该 fixture 走"UPLOAD 指纹缺失 → 从严"分支
+        expectPublishPrecheckStale(taskId);
     }
 
     // ── ④ 历史无指纹 → 409 PRECHECK_STALE ──
@@ -144,7 +144,7 @@ class PrecheckFingerprintGuardTest {
         // 历史形态：COMPLETED + errorCount=0，但没有 resultJson（本棒之前落库的预检查）
         precheckRow(taskId, Job.JobStatus.COMPLETED, 0, null);
 
-        expectImportStale(taskId);
+        expectPublishPrecheckStale(taskId);
     }
 
     // ── ⑤ A4 附加义务：合法重跑不误伤 ──
@@ -154,21 +154,16 @@ class PrecheckFingerprintGuardTest {
         long taskId = importTask("T3B-指纹-合法重跑");
         upload(taskId, SYS_PARAM, rows("v1"));
         assertThat(runJob(Job.JobType.PRECHECK, taskId).getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
-        // 替换上传件后，旧指纹确实会让导入被拦（本用例的前置事实，②已独立覆盖）
+        // 替换上传件后，旧指纹确实会让发布前门禁被拦（本用例的前置事实，②已独立覆盖）
         upload(taskId, SYS_PARAM, rows("v2"));
-        expectImportStale(taskId);
+        expectPublishPrecheckStale(taskId);
 
-        // 重新预检查：写入新指纹 → 导入放行，且导入作业真跑完
+        // 重新预检查：写入新指纹 → 发布前门禁恢复通过，且整个流程无 IMPORT 作业
         Job recheck = runJob(Job.JobType.PRECHECK, taskId);
         assertThat(recheck.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
-
-        var created = mockMvc.perform(jobRequest(taskId, "IMPORT"))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.jobType").value("IMPORT"))
-                .andReturn();
-        long importJobId = jobIdOf(created.getResponse().getContentAsString());
-        Job importJob = waitTerminal(importJobId);
-        assertThat(importJob.getStatus()).as("合法重跑后导入应真跑完成").isEqualTo(Job.JobStatus.COMPLETED);
+        expectPublishPrecheckAllowed(taskId);
+        assertThat(jobRepository.findByTaskId(taskId))
+                .noneMatch(job -> job.getJobType() == Job.JobType.IMPORT);
     }
 
     // ── ⑥ IMPORT/PUBLISH 均执行指纹暂存门禁：PUBLISH 先受复核绑定与审批门禁约束 ──
@@ -201,10 +196,13 @@ class PrecheckFingerprintGuardTest {
 
         assertThat(job.getStatus()).isEqualTo(Job.JobStatus.FAILED);
         assertThat(job.getErrorCount()).isGreaterThan(0);
+        ConflictException conflict = jobService.precheckConflict(taskId, Job.JobType.PUBLISH);
+        assertThat(conflict).isNotNull();
+        assertThat(conflict.getCode()).isEqualTo(ErrorCodes.PRECHECK_NOT_PASSED);
         assertThatThrownBy(() -> jobService.createAndStart(taskId, Job.JobType.IMPORT))
                 .isInstanceOf(ConflictException.class)
                 .satisfies(e -> assertThat(((ConflictException) e).getCode())
-                        .isEqualTo(ErrorCodes.PRECHECK_NOT_PASSED));
+                        .isEqualTo(ErrorCodes.JOB_TYPE_RETIRED));
     }
 
     // ───────────────────────── helpers ─────────────────────────
@@ -268,19 +266,14 @@ class PrecheckFingerprintGuardTest {
         jobRepository.save(job);
     }
 
-    private void expectImportCreated(long taskId) throws Exception {
-        mockMvc.perform(jobRequest(taskId, "IMPORT"))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.jobType").value("IMPORT"));
+    private void expectPublishPrecheckAllowed(long taskId) {
+        assertThat(jobService.precheckConflict(taskId, Job.JobType.PUBLISH)).isNull();
     }
 
-    private void expectImportStale(long taskId) throws Exception {
-        mockMvc.perform(jobRequest(taskId, "IMPORT"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.code").value(JobService.PRECHECK_STALE_CODE))
-                .andExpect(jsonPath("$.message").value("预检结果已过期"))
-                .andExpect(jsonPath("$.message").value(not(containsString("UPLOAD"))));
+    private void expectPublishPrecheckStale(long taskId) {
+        ConflictException conflict = jobService.precheckConflict(taskId, Job.JobType.PUBLISH);
+        assertThat(conflict).isNotNull();
+        assertThat(conflict.getCode()).isEqualTo(JobService.PRECHECK_STALE_CODE);
         assertThat(jobRepository.findByTaskId(taskId))
                 .as("被指纹守卫拒绝时不留导入作业行")
                 .noneMatch(job -> job.getJobType() == Job.JobType.IMPORT);

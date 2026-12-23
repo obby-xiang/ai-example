@@ -61,7 +61,6 @@ class JobHeartbeatCleanupOrderTest {
     private final JobHeartbeatRegistry heartbeatRegistry = mock(JobHeartbeatRegistry.class);
     private final ExportJobRunner exportJobRunner = mock(ExportJobRunner.class);
     private final PrecheckJobRunner precheckJobRunner = mock(PrecheckJobRunner.class);
-    private final ImportJobRunner importJobRunner = mock(ImportJobRunner.class);
     private final PublishJobRunner publishJobRunner = mock(PublishJobRunner.class);
 
     private final JobHeartbeatRegistry runner = registry();
@@ -225,7 +224,7 @@ class JobHeartbeatCleanupOrderTest {
 
     private AsyncJobExecutor executor() {
         return new AsyncJobExecutor(this.exportJobRunner, this.precheckJobRunner,
-                this.importJobRunner, this.publishJobRunner, this.cancellationRegistry, this.heartbeatRegistry);
+                this.publishJobRunner, this.cancellationRegistry, this.heartbeatRegistry);
     }
 
     /** 当前构造器把时钟固定为 systemUTC；用例用反射注入可变时钟，让 TTL 边界可确定推进。 */

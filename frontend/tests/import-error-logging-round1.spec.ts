@@ -120,6 +120,7 @@ function importTask(overrides: Partial<Task> = {}): Task {
     version: '1',
     items: [{id: 1, taskId: 3, defCode: 'CURRENCY', sortOrder: 0, status: 'CHECKED'}],
     reviewStatus: 'APPROVED',
+    reviewPrecheckJobId: 12,
     ...overrides
   }
 }

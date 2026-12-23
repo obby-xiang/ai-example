@@ -112,9 +112,27 @@ class ReviewServiceTest {
                 .andExpect(jsonPath("$.data.reviewerName").value("复核人02"))
                 .andExpect(jsonPath("$.data.submitterId").value("101"))
                 .andExpect(jsonPath("$.data.reviewPrecheckJobId").value(String.valueOf(seed.precheckId())))
-                .andExpect(jsonPath("$.data.reviewImportJobId").value(String.valueOf(seed.importId())))
+                .andExpect(jsonPath("$.data.reviewImportJobId").doesNotExist())
                 .andExpect(jsonPath("$.data.currentStep").value("REVIEW"))
                 .andExpect(jsonPath("$.data.reviewedAt").doesNotExist());
+    }
+
+    @Test
+    void assignAllowsCompletedTaskAfterPrecheckButRejectsAfterSuccessfulPublish() throws Exception {
+        TaskSeed completedTask = assignableTask("review-assign-completed-task");
+        jdbcTemplate.update("UPDATE TASKS SET STATUS = 'COMPLETED' WHERE ID = ?", completedTask.taskId());
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", completedTask.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewStatus").value("PENDING_REVIEW"))
+                .andExpect(jsonPath("$.data.reviewPrecheckJobId").value(String.valueOf(completedTask.precheckId())));
+
+        TaskSeed publishedTask = assignableTask("review-assign-published");
+        saveJob(publishedTask.taskId(), Job.JobType.PUBLISH, Job.JobStatus.COMPLETED, 0);
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", publishedTask.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
     }
 
     @Test
@@ -135,7 +153,7 @@ class ReviewServiceTest {
                 .andExpect(jsonPath("$.data.reviewedAt").doesNotExist())
                 .andExpect(jsonPath("$.data.reviewPrecheckJobId").doesNotExist())
                 .andExpect(jsonPath("$.data.reviewImportJobId").doesNotExist())
-                .andExpect(jsonPath("$.data.rejectedImportJobId").value(String.valueOf(seed.importId())))
+                .andExpect(jsonPath("$.data.rejectedImportJobId").doesNotExist())
                 .andExpect(jsonPath("$.data.rejectedAt").exists())
                 .andReturn();
 
@@ -150,28 +168,14 @@ class ReviewServiceTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
 
-        Job newImportOnly = saveJob(seed.taskId(), Job.JobType.IMPORT, Job.JobStatus.COMPLETED, 0);
-        setCreatedAt(newImportOnly.getId(), rejectedAt.plusSeconds(1));
-        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
-
         Job newPrecheck = saveCompletedPrecheckWithSnapshot(seed.taskId());
         setCreatedAt(newPrecheck.getId(), rejectedAt.plusSeconds(2));
-        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
-
-        Job newImport = saveJob(seed.taskId(), Job.JobType.IMPORT, Job.JobStatus.COMPLETED, 0);
-        setCreatedAt(newImport.getId(), rejectedAt.plusSeconds(3));
         mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.reviewStatus").value("PENDING_REVIEW"))
                 .andExpect(jsonPath("$.data.reviewPrecheckJobId").value(String.valueOf(newPrecheck.getId())))
-                .andExpect(jsonPath("$.data.reviewImportJobId").value(String.valueOf(newImport.getId())));
+                .andExpect(jsonPath("$.data.reviewImportJobId").doesNotExist());
     }
 
     @Test
@@ -230,7 +234,7 @@ class ReviewServiceTest {
     }
 
     @Test
-    void approveRejectsStaleSnapshotAfterNewPrecheckOrImport() throws Exception {
+    void approveRejectsStaleSnapshotAfterNewPrecheck() throws Exception {
         TaskSeed precheckStale = assignableTask("review-stale-precheck");
         assign(precheckStale.taskId(), 101, 102);
         saveJob(precheckStale.taskId(), Job.JobType.PRECHECK, Job.JobStatus.FAILED, 1);
@@ -238,14 +242,14 @@ class ReviewServiceTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REVIEW_IMPORT_STALE"));
 
-        TaskSeed importStale = assignableTask("review-stale-import");
-        assign(importStale.taskId(), 101, 102);
-        saveJob(importStale.taskId(), Job.JobType.IMPORT, Job.JobStatus.COMPLETED, 0);
-        mockMvc.perform(authed(post("/api/tasks/{id}/review/approve", importStale.taskId()), 102))
+        TaskSeed newRound = assignableTask("review-stale-new-precheck");
+        assign(newRound.taskId(), 101, 102);
+        saveCompletedPrecheckWithSnapshot(newRound.taskId());
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/approve", newRound.taskId()), 102))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REVIEW_IMPORT_STALE"));
 
-        mockMvc.perform(authed(get("/api/tasks/{id}", importStale.taskId()), 102))
+        mockMvc.perform(authed(get("/api/tasks/{id}", newRound.taskId()), 102))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.reviewStatus").value("PENDING_REVIEW"));
     }
@@ -387,8 +391,7 @@ class ReviewServiceTest {
         Job precheck = saveJob(taskId, Job.JobType.PRECHECK, Job.JobStatus.COMPLETED, 0);
         precheck.setResultJson(resultJson);
         precheck = jobRepository.saveAndFlush(precheck);
-        Job imported = saveJob(taskId, Job.JobType.IMPORT, Job.JobStatus.COMPLETED, 0);
-        return new TaskSeed(taskId, precheck.getId(), imported.getId());
+        return new TaskSeed(taskId, precheck.getId());
     }
 
     private Job saveCompletedPrecheckWithSnapshot(long taskId) throws Exception {
@@ -447,6 +450,6 @@ class ReviewServiceTest {
         return builder.header("X-Tenant-Id", "1").header("X-User-Id", String.valueOf(userId));
     }
 
-    private record TaskSeed(long taskId, long precheckId, long importId) {
+    private record TaskSeed(long taskId, long precheckId) {
     }
 }

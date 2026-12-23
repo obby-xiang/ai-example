@@ -16,7 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 并保证它们在<b>数据面事务提交之后</b>落地。
  *
  * <h2>为什么必须滞后到提交之后</h2>
- * 执行器（IMPORT/EXPORT/PRECHECK）的整轮数据面写入在自己的事务里，事务提交发生在
+ * 执行器（EXPORT/PRECHECK/PUBLISH）的整轮数据面写入在自己的事务里，事务提交发生在
  * {@code @Transactional} 方法<b>返回时</b>。若在方法体内写终态（独立事务），
  * 客户端可能先看到"作业 COMPLETED"、再读到尚未提交的数据 —— 反向的"库领先于事件"，
  * 同样是快照不可信。这里把终态写入登记为 {@code afterCommit}，于是顺序恒为
@@ -103,8 +103,8 @@ public class JobTerminalWriter {
             // 迟到终态写被先到者胜守卫拦下时（作业已 CANCELLED/其它终态），不得 applyJobOutcome——
             // 否则任务行会被执行器迟到的 COMPLETED 翻回、破坏取消语义，终态守卫随之放行（CI MAJOR-2 根因）。
             // goToStep 的终态守卫（goToStep 版）对「任务 COMPLETED + 最终作业成功」恒抛
-            // TASK_FINALIZED——finish 落写后（独立事务，作业终态先行可见）该形态恒成立（IMPORT→PUBLISH
-            // 链上任务在 IMPORT 完成时即已 COMPLETED），故完成步骤走专用收口 writeCompletionStep
+            // TASK_FINALIZED——finish 落写后（独立事务，作业终态先行可见）该形态恒成立（IMPORT 任务在
+            // PRECHECK 成功后即已 COMPLETED），故完成步骤走专用收口 writeCompletionStep
             // （不走外部跳步守卫、CANCELLED 仍拒）；任务态写统一走 applyJobOutcome（受 B2 吸收态闸保护）。
             boolean wroteTerminal = BooleanUtils.isTrue(requiresNew.execute(status -> {
                 // 不变量：progressService.finish 内部必须用 REQUIRES_NEW 并先行提交（见

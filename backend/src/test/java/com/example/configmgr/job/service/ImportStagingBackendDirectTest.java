@@ -73,7 +73,6 @@ class ImportStagingBackendDirectTest {
     @Autowired private JobRepository jobRepository;
     @Autowired private ValidationIssueRepository issueRepository;
     @Autowired private PrecheckJobRunner precheckJobRunner;
-    @Autowired private ImportJobRunner importJobRunner;
     @Autowired private PublishJobRunner publishJobRunner;
     @Autowired private ExcelWriter excelWriter;
     @Autowired private FileStorageService fileStorage;
@@ -149,40 +148,31 @@ class ImportStagingBackendDirectTest {
         assertThat(uploadEntry.has("storageKey")).isTrue();
         assertThat(uploadEntry.has("storagePath")).isFalse();
 
-        ConflictException blocked = jobService.precheckConflict(task.getId(), Job.JobType.IMPORT);
+        ConflictException blocked = jobService.precheckConflict(task.getId(), Job.JobType.PUBLISH);
         assertThat(blocked).isNotNull();
         assertThat(blocked.getCode()).isEqualTo(ErrorCodes.PRECHECK_NOT_PASSED);
     }
 
     @Test
-    void importConsumesPrecheckStagingWithoutReadingOrRewritingUpload() throws Exception {
+    void precheckConsumesStagingSilentlyWithoutIndependentImportJob() throws Exception {
         ConfigDefinition def = globalDef("K31_IMPORT_ONLY", keyField("code", "编码"), requiredField("name", "名称"));
         definitionService.save(def);
         Task task = taskService.create(Task.TaskType.IMPORT, "k31-import-only");
         taskService.selectDefs(task.getId(), List.of("K31_IMPORT_ONLY"));
-        TaskFile file = upload(task.getId(), def, List.of(row("code", "A", "name", "一")));
+        upload(task.getId(), def, List.of(row("code", "A", "name", "一")));
         Job precheck = runJob(Job.JobType.PRECHECK, task.getId());
+
         assertThat(precheck.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
-        List<ConfigStagingRow> before = stagingRowRepository
+        assertThat(jobRepository.findByTaskId(task.getId()))
+                .noneMatch(job -> job.getJobType() == Job.JobType.IMPORT);
+        List<ConfigStagingRow> rows = stagingRowRepository
                 .findByTaskIdAndDefCodeOrderByIdAsc(task.getId(), "K31_IMPORT_ONLY", PageRequest.of(0, 20))
                 .getContent();
-        assertThat(before).hasSize(1);
-
-        fileStorage.delete(file.getStoragePath());
-        assertThat(Files.exists(fileStorage.resolve(file.getStoragePath()))).isFalse();
-
-        Job imported = runJob(Job.JobType.IMPORT, task.getId());
-
-        assertThat(imported.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
-        List<ConfigStagingRow> after = stagingRowRepository
-                .findByTaskIdAndDefCodeOrderByIdAsc(task.getId(), "K31_IMPORT_ONLY", PageRequest.of(0, 20))
-                .getContent();
-        assertThat(after).hasSize(1);
-        assertThat(after.getFirst().getId()).isEqualTo(before.getFirst().getId());
-        assertThat(after.getFirst().getStatus()).isEqualTo("STAGED");
-        assertThat(after.getFirst().getSourceRowIndex()).isEqualTo(2);
+        assertThat(rows).hasSize(1);
+        assertThat(rows.getFirst().getStatus()).isEqualTo("STAGED");
+        assertThat(rows.getFirst().getSourceRowIndex()).isEqualTo(2);
         assertThat(taskItemRepository.findByTaskIdAndDefCode(task.getId(), "K31_IMPORT_ONLY")
-                .orElseThrow().getStatus()).isEqualTo("IMPORTED");
+                .orElseThrow().getStatus()).isEqualTo("CHECKED");
     }
 
     @Test
@@ -194,8 +184,7 @@ class ImportStagingBackendDirectTest {
         TaskFile upload = upload(task.getId(), def, List.of(row("code", "A")));
         Job precheck = runJob(Job.JobType.PRECHECK, task.getId());
         assertThat(precheck.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
-        assertThat(jobService.precheckConflict(task.getId(), Job.JobType.IMPORT)).isNull();
-        Job importJob = saveCompletedImport(task.getId());
+        assertThat(jobService.precheckConflict(task.getId(), Job.JobType.PUBLISH)).isNull();
         assertThat(jobService.reviewImportConflict(task.getId(), precheck)).isNull();
 
         byte[] sameContent = Files.readAllBytes(fileStorage.resolve(upload.getStoragePath()));
@@ -206,7 +195,7 @@ class ImportStagingBackendDirectTest {
         TaskFile resaved = taskFileRepository.saveAndFlush(upload);
         assertThat(resaved.getVersion()).isGreaterThan(1L);
 
-        ConflictException versionDrift = jobService.precheckConflict(task.getId(), Job.JobType.IMPORT);
+        ConflictException versionDrift = jobService.precheckConflict(task.getId(), Job.JobType.PUBLISH);
         assertThat(versionDrift).isNotNull();
         assertThat(versionDrift.getCode()).isEqualTo(ErrorCodes.PRECHECK_STALE);
         assertThat(jobService.precheckConflict(task.getId(), Job.JobType.PUBLISH).getCode())
@@ -219,7 +208,7 @@ class ImportStagingBackendDirectTest {
         TaskFile digestFile = upload(digestTask.getId(), def, List.of(row("code", "A")));
         assertThat(runJob(Job.JobType.PRECHECK, digestTask.getId()).getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
         fileStorage.write(fileStorage.resolve(digestFile.getStoragePath()), "changed".getBytes(StandardCharsets.UTF_8));
-        assertThat(jobService.precheckConflict(digestTask.getId(), Job.JobType.IMPORT).getCode())
+        assertThat(jobService.precheckConflict(digestTask.getId(), Job.JobType.PUBLISH).getCode())
                 .isEqualTo(ErrorCodes.PRECHECK_STALE);
 
         Task selectionTask = taskService.create(Task.TaskType.IMPORT, "k31-gate-selection");
@@ -235,9 +224,8 @@ class ImportStagingBackendDirectTest {
         stale.setScopeType("GLOBAL");
         stale.setDataJson("{}");
         stagingRowRepository.save(stale);
-        assertThat(jobService.precheckConflict(selectionTask.getId(), Job.JobType.IMPORT).getCode())
+        assertThat(jobService.precheckConflict(selectionTask.getId(), Job.JobType.PUBLISH).getCode())
                 .isEqualTo(ErrorCodes.PRECHECK_STALE);
-        assertThat(importJob.getId()).isNotNull();
     }
 
     @Test
@@ -261,7 +249,7 @@ class ImportStagingBackendDirectTest {
                 .writeValueAsString(summary));
         jobRepository.saveAndFlush(precheck);
 
-        ConflictException conflict = jobService.precheckConflict(task.getId(), Job.JobType.IMPORT);
+        ConflictException conflict = jobService.precheckConflict(task.getId(), Job.JobType.PUBLISH);
         assertThat(conflict).isNotNull();
         assertThat(conflict.getCode()).isEqualTo(ErrorCodes.PRECHECK_STALE);
     }
@@ -275,12 +263,12 @@ class ImportStagingBackendDirectTest {
         upload(task.getId(), def, List.of(row("code", "A")));
         Job precheck = runJob(Job.JobType.PRECHECK, task.getId());
         assertThat(precheck.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
-        assertThat(jobService.precheckConflict(task.getId(), Job.JobType.IMPORT)).isNull();
+        assertThat(jobService.precheckConflict(task.getId(), Job.JobType.PUBLISH)).isNull();
 
         jdbcTemplate.update("DELETE FROM config_staging_rows WHERE task_id = ? AND def_code = ?",
                 task.getId(), "K31_GATE_COUNT");
 
-        ConflictException conflict = jobService.precheckConflict(task.getId(), Job.JobType.IMPORT);
+        ConflictException conflict = jobService.precheckConflict(task.getId(), Job.JobType.PUBLISH);
         assertThat(conflict).isNotNull();
         assertThat(conflict.getCode()).isEqualTo(ErrorCodes.PRECHECK_STALE);
         assertThat(jobService.precheckConflict(task.getId(), Job.JobType.PUBLISH).getCode())
@@ -299,7 +287,7 @@ class ImportStagingBackendDirectTest {
         upload(task.getId(), def, List.of());
         Job precheck = runJob(Job.JobType.PRECHECK, task.getId());
         assertThat(precheck.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
-        assertThat(jobService.precheckConflict(task.getId(), Job.JobType.IMPORT)).isNull();
+        assertThat(jobService.precheckConflict(task.getId(), Job.JobType.PUBLISH)).isNull();
         ObjectNode original = (ObjectNode) com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
                 .readTree(precheck.getResultJson());
 
@@ -321,7 +309,7 @@ class ImportStagingBackendDirectTest {
                     .writeValueAsString(summary));
             jobRepository.saveAndFlush(row);
 
-            assertThat(jobService.precheckConflict(task.getId(), Job.JobType.IMPORT).getCode())
+            assertThat(jobService.precheckConflict(task.getId(), Job.JobType.PUBLISH).getCode())
                     .isEqualTo(ErrorCodes.PRECHECK_STALE);
             assertThat(jobService.precheckConflict(task.getId(), Job.JobType.PUBLISH).getCode())
                     .isEqualTo(ErrorCodes.PRECHECK_STALE);
@@ -353,7 +341,7 @@ class ImportStagingBackendDirectTest {
                 .readTree(importPrecheck.getResultJson()).path("K31_FALLBACK");
         assertThat(importSummary.has("EXPORT")).isTrue();
         assertThat(importSummary.has("UPLOAD")).isFalse();
-        assertThat(jobService.precheckConflict(importTask.getId(), Job.JobType.IMPORT).getCode())
+        assertThat(jobService.precheckConflict(importTask.getId(), Job.JobType.PUBLISH).getCode())
                 .isEqualTo(ErrorCodes.PRECHECK_STALE);
 
         Task exportTask = taskService.create(Task.TaskType.EXPORT, "k31-fallback-export");
@@ -553,15 +541,6 @@ class ImportStagingBackendDirectTest {
         return stagingRowRepository.saveAndFlush(sr);
     }
 
-    private Job saveCompletedImport(Long taskId) {
-        Job job = new Job();
-        job.setTaskId(taskId);
-        job.setJobType(Job.JobType.IMPORT);
-        job.setStatus(Job.JobStatus.COMPLETED);
-        job.setErrorCount(0);
-        return jobRepository.saveAndFlush(job);
-    }
-
     private Job runJob(Job.JobType type, Long taskId) {
         Job job = new Job();
         job.setTaskId(taskId);
@@ -570,7 +549,6 @@ class ImportStagingBackendDirectTest {
         job = jobRepository.save(job);
         switch (type) {
             case PRECHECK -> precheckJobRunner.run(job);
-            case IMPORT -> importJobRunner.run(job);
             case PUBLISH -> publishJobRunner.run(job);
             default -> throw new IllegalArgumentException("unsupported " + type);
         }

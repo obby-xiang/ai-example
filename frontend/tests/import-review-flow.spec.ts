@@ -2,8 +2,8 @@
  * Task C：四步向导与复核交互直接测试。
  *
  * 覆盖：
- * - 准备保存成功 → 自动进入 PRECHECK 并启动预检 → 预检成功自动启动 IMPORT（3s 轮询，无 SSE）；
- * - IMPORT 完成前不得进入/提交复核；
+ * - 准备保存成功 → 自动进入 PRECHECK 并启动预检 → 预检成功直接打开复核弹窗（无独立 IMPORT 作业、无 SSE）；
+ * - 预检未完成/未通过时不得进入/提交复核；
  * - 提交复核候选人来自后端并过滤当前测试身份，必填单选；
  * - 分配后提交人只读，仅指定复核人可驳回或通过并发布；
  * - 驳回回 UPLOAD，必须重新预检、导入、分配；
@@ -169,8 +169,8 @@ function setIdentity(userId: string): void {
   localStorage.setItem('test-identity', JSON.stringify({ tenantId: '1', userId }))
 }
 
-function setupState(wrapper: VueWrapper): Record<string, (...args: unknown[]) => unknown> & { stepIndex: number; task: Task | null; checkJob: Job | null; importJob: Job | null } {
-  return (wrapper.vm as unknown as { $: { setupState: Record<string, (...args: unknown[]) => unknown> & { stepIndex: number; task: Task | null; checkJob: Job | null; importJob: Job | null } } }).$.setupState
+function setupState(wrapper: VueWrapper): Record<string, (...args: unknown[]) => unknown> & { stepIndex: number; task: Task | null; checkJob: Job | null; reviewDialogVisible: boolean; canSubmitReview: boolean; createJobCalls: unknown } {
+  return (wrapper.vm as unknown as { $: { setupState: Record<string, (...args: unknown[]) => unknown> & { stepIndex: number; task: Task | null; checkJob: Job | null; reviewDialogVisible: boolean; canSubmitReview: boolean; createJobCalls: unknown } } }).$.setupState
 }
 
 function findButton(wrapper: VueWrapper, text: string): ReturnType<VueWrapper['find']> | undefined {
@@ -277,59 +277,35 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('Task C：导入向导自动预检、自动导入与无 SSE', () => {
-  it('准备保存成功后自动进入 PRECHECK 并启动预检；预检成功自动启动 IMPORT', async () => {
-    const importGate = deferred<Job>()
-    api.createJob.mockImplementation((_id: number | string, jobType: Job['jobType']) => {
-      return Promise.resolve(jobType === 'PRECHECK' ? makeJob(11, 'PRECHECK') : makeJob(12, 'IMPORT'))
-    })
-    api.getJob.mockImplementation((id: number | string, config: unknown) => {
-      void config
-      if (String(id) === '11') {
-        return Promise.resolve(makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0 }))
-      }
-      if (String(id) === '12') {
-        return importGate.promise
-      }
-      return Promise.resolve(makeJob(Number(id), 'PUBLISH'))
-    })
+describe('Task C：导入向导自动预检、静默暂存与无 SSE', () => {
+  it('准备保存成功后自动进入 PRECHECK 并启动预检；预检成功直接打开复核弹窗且不创建 IMPORT', async () => {
+    api.createJob.mockResolvedValue(makeJob(11, 'PRECHECK', 'RUNNING'))
+    api.getJob.mockResolvedValue(makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0 }))
+    api.listJobs.mockResolvedValue([])
 
     const view = await mountWizard()
     api.getTask.mockResolvedValue(importTask({ currentStep: 'PRECHECK' }))
     await setupState(view).nextStep()
-    await flushPromises()
-    await flushPromises()
+    await flushMany(10)
 
     expect(api.selectDefs).toHaveBeenCalledWith('3', ['CURRENCY'], expect.objectContaining({ useTestIdentity: true }))
     expect(api.goToStep).toHaveBeenCalledWith('3', 'PRECHECK', expect.objectContaining({ useTestIdentity: true }))
-    expect(api.createJob.mock.calls.map((call) => [call[0], call[1]])).toEqual([
-      ['3', 'PRECHECK'],
-      ['3', 'IMPORT']
-    ])
+    expect(api.createJob.mock.calls.map((call) => [call[0], call[1]])).toEqual([['3', 'PRECHECK']])
     expect(api.createJob.mock.calls.every((call) => call[2]?.useTestIdentity === true)).toBe(true)
     expect(api.getJob).toHaveBeenCalledWith('11', expect.objectContaining({ useTestIdentity: true }))
     expect(setupState(view).stepIndex).toBe(1)
+    expect(setupState(view).checkJob?.status).toBe('COMPLETED')
+    expect(setupState(view).reviewDialogVisible).toBe(true)
+    expect(view.find('[data-testid="review-dialog"]').exists()).toBe(true)
+    expect(view.find('[data-testid="import-import-panel"]').exists()).toBe(false)
+    expect(findButton(view, '启动导入')).toBeUndefined()
     expect(EventSourceStub.instances).toHaveLength(0)
-
-    importGate.resolve(makeJob(12, 'IMPORT', 'COMPLETED', { errorCount: 0 }))
-    await flushPromises()
-    await flushPromises()
-    expect(setupState(view).importJob?.status).toBe('COMPLETED')
   })
 
-  it('IMPORT 完成前禁止进入/提交复核，完成后才允许提交复核', async () => {
-    const importGate = deferred<Job>()
+  it('预检完成前禁止进入/提交复核，完成后才允许进入并直接弹复核卡', async () => {
     api.listJobs.mockResolvedValue([
-      makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0 }),
-      makeJob(12, 'IMPORT', 'RUNNING')
+      makeJob(11, 'PRECHECK', 'RUNNING', { errorCount: 0 })
     ])
-    api.getJob.mockImplementation((id: number | string) => {
-      if (String(id) === '12') {
-        return importGate.promise
-      }
-      return Promise.resolve(makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0 }))
-    })
-
     const view = await mountWizard(importTask({ currentStep: 'PRECHECK' }))
     const state = setupState(view)
     const blocked = await state.goStep(2) as { ok: boolean; reason?: string }
@@ -338,15 +314,18 @@ describe('Task C：导入向导自动预检、自动导入与无 SSE', () => {
     expect(state.stepIndex).toBe(1)
     expect(findButton(view, '提交复核')).toBeUndefined()
     expect(state.reviewDialogVisible).toBe(false)
+    wrapper?.unmount()
 
-    importGate.resolve(makeJob(12, 'IMPORT', 'COMPLETED', { errorCount: 0 }))
-    await flushMany()
-
-    const passed = await state.goStep(2) as { ok: boolean }
+    api.listJobs.mockResolvedValue([
+      makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0 })
+    ])
+    const readyView = await mountWizard(importTask({ currentStep: 'PRECHECK' }))
+    const readyState = setupState(readyView)
+    const passed = await readyState.goStep(2) as { ok: boolean }
     expect(passed.ok).toBe(true)
-    expect(state.stepIndex).toBe(1)
-    expect(state.reviewDialogVisible).toBe(true)
-    expect(view.find('[data-testid="review-dialog"]').exists()).toBe(true)
+    expect(readyState.stepIndex).toBe(1)
+    expect(readyState.reviewDialogVisible).toBe(true)
+    expect(readyView.find('[data-testid="review-dialog"]').exists()).toBe(true)
     expect(api.listReviewers).toHaveBeenCalled()
   })
 })
@@ -408,7 +387,6 @@ describe('Task C：指定复核人驳回、重新预检导入与重新分配', (
       reviewStatus: 'REJECTED',
       rejectReason: '材料不完整',
       rejectedAt: '2026-12-20T02:00:00',
-      rejectedImportJobId: 12,
       reviewerId: null,
       reviewerName: null,
       submitterId: null
@@ -432,49 +410,28 @@ describe('Task C：指定复核人驳回、重新预检导入与重新分配', (
     expect(state.stepIndex).toBe(0)
     expect(state.task?.reviewStatus).toBe('REJECTED')
     expect(state.checkJob).toBeNull()
-    expect(state.importJob).toBeNull()
     expect(view.text()).toContain('材料不完整')
 
-    // 旧轮次作业不得被复用：重新进入检查配置必须创建新的 PRECHECK/IMPORT。
-    api.createJob.mockImplementation((_id: number | string, jobType: Job['jobType']) => {
-      return Promise.resolve(jobType === 'PRECHECK' ? makeJob(21, 'PRECHECK') : makeJob(22, 'IMPORT'))
-    })
-    api.getJob.mockImplementation((id: number | string) => {
-      if (String(id) === '21') {
-        return Promise.resolve(makeJob(21, 'PRECHECK', 'COMPLETED', { errorCount: 0 }))
-      }
-      return Promise.resolve(makeJob(22, 'IMPORT', 'COMPLETED', { errorCount: 0 }))
-    })
+    // 旧轮次作业不得被复用：重新进入检查配置必须创建新的 PRECHECK。
+    api.createJob.mockResolvedValue(makeJob(21, 'PRECHECK'))
+    api.getJob.mockResolvedValue(makeJob(21, 'PRECHECK', 'COMPLETED', { errorCount: 0 }))
 
     api.getTask.mockResolvedValue(importTask({
       currentStep: 'PRECHECK',
       reviewStatus: 'REJECTED',
-      rejectedImportJobId: 12,
       rejectedAt: '2026-12-20T02:00:00'
     }))
     api.goToStep.mockImplementation((_id: number | string, step: string) => Promise.resolve(importTask({
       currentStep: step,
       reviewStatus: 'REJECTED',
-      rejectedImportJobId: 12,
       rejectedAt: '2026-12-20T02:00:00'
     })))
     await state.nextStep()
-    await flushPromises()
-    await flushPromises()
-    await flushPromises()
-    await flushPromises()
+    await flushMany(10)
 
-    expect(api.createJob.mock.calls.map((call) => [call[0], call[1]])).toEqual([
-      ['3', 'PRECHECK'],
-      ['3', 'IMPORT']
-    ])
+    expect(api.createJob.mock.calls.map((call) => [call[0], call[1]])).toEqual([['3', 'PRECHECK']])
     expect(api.createJob.mock.calls.every((call) => call[2]?.useTestIdentity === true)).toBe(true)
     expect(state.checkJob?.id).toBe(21)
-    expect(state.importJob?.id).toBe(22)
-
-    const passed = await state.goStep(2) as { ok: boolean }
-    expect(passed.ok).toBe(true)
-    expect(state.stepIndex).toBe(1)
     expect(state.reviewDialogVisible).toBe(true)
     expect(view.find('[data-testid="review-dialog"]').exists()).toBe(true)
   })
@@ -494,6 +451,7 @@ describe('Task C：指定复核人通过并发布（仅 approve + PUBLISH 轮询
       reviewerId: 102,
       reviewerName: '复核人02',
       submitterId: 101,
+      reviewPrecheckJobId: 11,
       settingsJson: '{"importMode":"REPLACE"}'
     }))
     api.getJob.mockImplementation((id: number | string) => {
@@ -510,6 +468,7 @@ describe('Task C：指定复核人通过并发布（仅 approve + PUBLISH 轮询
       reviewerId: 102,
       reviewerName: '复核人02',
       submitterId: 101,
+      reviewPrecheckJobId: 11,
       settingsJson: '{"importMode":"REPLACE"}'
     }))
     const reviewTask = importTask({
@@ -518,6 +477,7 @@ describe('Task C：指定复核人通过并发布（仅 approve + PUBLISH 轮询
       reviewerId: 102,
       reviewerName: '复核人02',
       submitterId: 101,
+      reviewPrecheckJobId: 11,
       settingsJson: '{"importMode":"REPLACE"}'
     })
     const publishTask = importTask({
@@ -526,6 +486,7 @@ describe('Task C：指定复核人通过并发布（仅 approve + PUBLISH 轮询
       reviewerId: 102,
       reviewerName: '复核人02',
       submitterId: 101,
+      reviewPrecheckJobId: 11,
       settingsJson: '{"importMode":"REPLACE"}'
     })
     let published = false
@@ -549,6 +510,7 @@ describe('Task C：指定复核人通过并发布（仅 approve + PUBLISH 轮询
     expect(setupState(view).stepIndex).toBe(3)
     expect(setupState(view).task?.reviewStatus).toBe('APPROVED')
     expect(api.getJob).toHaveBeenCalledWith('99', expect.objectContaining({ useTestIdentity: true }))
+    expect(api.getDiff).toHaveBeenCalledWith(11, expect.objectContaining({ useTestIdentity: true }))
 
     publishGate.resolve(makeJob(99, 'PUBLISH', 'COMPLETED'))
     await flushPromises()
@@ -578,25 +540,16 @@ describe('Task C：指定复核人通过并发布（仅 approve + PUBLISH 轮询
 })
 
 describe('Task C 返修：轮次顺序、重复 PRECHECK 与失败/驳回刷新恢复', () => {
-  it('重复执行 PRECHECK 后旧 IMPORT 失效：新 PRECHECK 完成自动创建新 IMPORT，完成前不可进入复核', async () => {
+  it('重复执行 PRECHECK 后新 PRECHECK 完成直接打开复核弹窗，不再创建 IMPORT', async () => {
     setIdentity('101')
     api.listJobs.mockResolvedValue([
-      makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T02:01:00' }),
-      makeJob(12, 'IMPORT', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T02:02:00' })
+      makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T02:01:00' })
     ])
     const newCheckGate = deferred<Job>()
-    const newImportGate = deferred<Job>()
-    api.createJob.mockImplementation((_id: number | string, jobType: Job['jobType']) => {
-      return Promise.resolve(jobType === 'PRECHECK'
-        ? makeJob(21, 'PRECHECK', 'RUNNING', { createdAt: '2026-12-20T02:03:00' })
-        : makeJob(22, 'IMPORT', 'RUNNING', { createdAt: '2026-12-20T02:04:00' }))
-    })
+    api.createJob.mockResolvedValue(makeJob(21, 'PRECHECK', 'RUNNING', { createdAt: '2026-12-20T02:03:00' }))
     api.getJob.mockImplementation((id: number | string) => {
       if (String(id) === '21') {
         return newCheckGate.promise
-      }
-      if (String(id) === '22') {
-        return newImportGate.promise
       }
       return Promise.resolve(makeJob(Number(id), 'PRECHECK', 'COMPLETED', { errorCount: 0 }))
     })
@@ -611,50 +564,26 @@ describe('Task C 返修：轮次顺序、重复 PRECHECK 与失败/驳回刷新�
       errorCount: 0,
       createdAt: '2026-12-20T02:03:00'
     }))
-    await flushMany(8)
+    await flushMany(10)
 
-    expect(api.createJob.mock.calls.map((call) => call[1])).toEqual(['PRECHECK', 'IMPORT'])
+    expect(api.createJob.mock.calls.map((call) => call[1])).toEqual(['PRECHECK'])
     const state = setupState(view)
     expect(state.checkJob?.id).toBe(21)
-    expect(state.importJob?.id).toBe(22)
-    const blocked = await state.goStep(2) as { ok: boolean }
-    expect(blocked.ok).toBe(false)
-
-    newImportGate.resolve(makeJob(22, 'IMPORT', 'COMPLETED', {
-      errorCount: 0,
-      createdAt: '2026-12-20T02:04:00'
-    }))
-    await flushMany(8)
-    const passed = await state.goStep(2) as { ok: boolean }
-    expect(passed.ok).toBe(true)
-    expect(state.stepIndex).toBe(1)
     expect(state.reviewDialogVisible).toBe(true)
     expect(view.find('[data-testid="review-dialog"]').exists()).toBe(true)
+    expect(view.find('[data-testid="import-import-panel"]').exists()).toBe(false)
   })
 
-  it('从准备配置再次点下一步会创建新 PRECHECK，并在其完成后自动创建新 IMPORT', async () => {
+  it('从准备配置再次点下一步会创建新 PRECHECK，完成后直接打开复核弹窗', async () => {
     setIdentity('101')
     api.listJobs.mockResolvedValue([
-      makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T02:01:00' }),
-      makeJob(12, 'IMPORT', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T02:02:00' })
+      makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T02:01:00' })
     ])
-    api.createJob.mockImplementation((_id: number | string, jobType: Job['jobType']) => {
-      return Promise.resolve(jobType === 'PRECHECK'
-        ? makeJob(21, 'PRECHECK', 'RUNNING', { createdAt: '2026-12-20T02:03:00' })
-        : makeJob(22, 'IMPORT', 'RUNNING', { createdAt: '2026-12-20T02:04:00' }))
-    })
-    api.getJob.mockImplementation((id: number | string) => {
-      if (String(id) === '21') {
-        return Promise.resolve(makeJob(21, 'PRECHECK', 'COMPLETED', {
-          errorCount: 0,
-          createdAt: '2026-12-20T02:03:00'
-        }))
-      }
-      return Promise.resolve(makeJob(22, 'IMPORT', 'COMPLETED', {
-        errorCount: 0,
-        createdAt: '2026-12-20T02:04:00'
-      }))
-    })
+    api.createJob.mockResolvedValue(makeJob(21, 'PRECHECK', 'RUNNING', { createdAt: '2026-12-20T02:03:00' }))
+    api.getJob.mockResolvedValue(makeJob(21, 'PRECHECK', 'COMPLETED', {
+      errorCount: 0,
+      createdAt: '2026-12-20T02:03:00'
+    }))
     const view = await mountWizard(importTask({ currentStep: 'PRECHECK' }))
     api.getTask.mockResolvedValue(importTask({ currentStep: 'PRECHECK' }))
     const state = setupState(view)
@@ -664,119 +593,73 @@ describe('Task C 返修：轮次顺序、重复 PRECHECK 与失败/驳回刷新�
     await state.nextStep()
     await flushMany(10)
 
-    expect(api.createJob.mock.calls.map((call) => call[1])).toEqual(['PRECHECK', 'IMPORT'])
+    expect(api.createJob.mock.calls.map((call) => call[1])).toEqual(['PRECHECK'])
     expect(state.checkJob?.id).toBe(21)
-    expect(state.importJob?.id).toBe(22)
+    expect(state.reviewDialogVisible).toBe(true)
   })
 
-  it('IMPORT FAILED 后新 PRECHECK 完成仍自动创建新 IMPORT', async () => {
+  it('PRECHECK FAILED 刷新不打开复核弹窗，点击启动预检查可重试并成功后打开复核', async () => {
     setIdentity('101')
     api.listJobs.mockResolvedValue([
-      makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T02:01:00' }),
-      makeJob(12, 'IMPORT', 'FAILED', { errorCount: 1, createdAt: '2026-12-20T02:02:00' })
+      makeJob(11, 'PRECHECK', 'FAILED', { errorCount: 2, createdAt: '2026-12-20T02:01:00' })
     ])
-    api.createJob.mockImplementation((_id: number | string, jobType: Job['jobType']) => {
-      return Promise.resolve(jobType === 'PRECHECK'
-        ? makeJob(21, 'PRECHECK', 'RUNNING', { createdAt: '2026-12-20T02:03:00' })
-        : makeJob(22, 'IMPORT', 'RUNNING', { createdAt: '2026-12-20T02:04:00' }))
-    })
-    api.getJob.mockImplementation((id: number | string) => {
-      if (String(id) === '21') {
-        return Promise.resolve(makeJob(21, 'PRECHECK', 'COMPLETED', {
-          errorCount: 0,
-          createdAt: '2026-12-20T02:03:00'
-        }))
-      }
-      return Promise.resolve(makeJob(22, 'IMPORT', 'COMPLETED', {
-        errorCount: 0,
-        createdAt: '2026-12-20T02:04:00'
-      }))
-    })
+    api.createJob.mockResolvedValue(makeJob(21, 'PRECHECK', 'RUNNING', { createdAt: '2026-12-20T02:03:00' }))
+    api.getJob.mockResolvedValue(makeJob(21, 'PRECHECK', 'COMPLETED', {
+      errorCount: 0,
+      createdAt: '2026-12-20T02:03:00'
+    }))
     const view = await mountWizard(importTask({ currentStep: 'PRECHECK' }))
-    api.getTask.mockResolvedValue(importTask({ currentStep: 'PRECHECK' }))
+    await flushMany()
+    expect(setupState(view).reviewDialogVisible).toBe(false)
 
     await findButton(view, '启动预检查')!.trigger('click')
     await flushMany(10)
-
-    expect(api.createJob.mock.calls.map((call) => call[1])).toEqual(['PRECHECK', 'IMPORT'])
-    expect(setupState(view).importJob?.id).toBe(22)
+    expect(api.createJob.mock.calls.map((call) => call[1])).toEqual(['PRECHECK'])
+    expect(setupState(view).checkJob?.id).toBe(21)
+    expect(setupState(view).reviewDialogVisible).toBe(true)
   })
 
-  it('当前轮 IMPORT FAILED 刷新时不自动重建，但允许手动重新启动导入', async () => {
-    setIdentity('101')
-    api.listJobs.mockResolvedValue([
-      makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T02:01:00' }),
-      makeJob(12, 'IMPORT', 'FAILED', { errorCount: 1, createdAt: '2026-12-20T02:02:00' })
-    ])
-    api.createJob.mockResolvedValue(makeJob(13, 'IMPORT', 'RUNNING', { createdAt: '2026-12-20T02:03:00' }))
-    api.getJob.mockResolvedValue(makeJob(13, 'IMPORT', 'RUNNING'))
-    const view = await mountWizard(importTask({ currentStep: 'PRECHECK' }))
-    await flushMany()
-    expect(api.createJob).not.toHaveBeenCalled()
-
-    const startImport = findButton(view, '启动导入')
-    expect(startImport).toBeDefined()
-    expect(startImport?.attributes('disabled')).toBeUndefined()
-    await startImport!.trigger('click')
-    await flushMany()
-    expect(api.createJob).toHaveBeenCalledWith('3', 'IMPORT', expect.objectContaining({ useTestIdentity: true }))
-  })
-
-  it('驳回后刷新恢复：旧被驳回 IMPORT 仍在时，新 PRECHECK 完成会自动恢复新 IMPORT', async () => {
+  it('驳回后刷新恢复：新 PRECHECK 在 rejectedAt 之后即可提交复核，无旧 IMPORT 依赖', async () => {
     setIdentity('102')
     api.listJobs.mockResolvedValue([
       makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T01:58:00' }),
-      makeJob(12, 'IMPORT', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T01:59:00' }),
       makeJob(21, 'PRECHECK', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T02:01:00' })
     ])
-    api.createJob.mockResolvedValue(makeJob(22, 'IMPORT', 'COMPLETED', {
-      errorCount: 0,
-      createdAt: '2026-12-20T02:02:00'
-    }))
-    api.getJob.mockResolvedValue(makeJob(22, 'IMPORT', 'COMPLETED', {
-      errorCount: 0,
-      createdAt: '2026-12-20T02:02:00'
-    }))
     const rejectedTask = importTask({
-      currentStep: 'UPLOAD',
+      currentStep: 'PRECHECK',
       reviewStatus: 'REJECTED',
-      rejectedAt: '2026-12-20T02:00:00',
-      rejectedImportJobId: 12
+      rejectedAt: '2026-12-20T02:00:00'
     })
     const view = await mountWizard(rejectedTask)
     await flushMany()
 
-    expect(api.createJob).toHaveBeenCalledWith('3', 'IMPORT', expect.objectContaining({ useTestIdentity: true }))
+    expect(api.createJob).not.toHaveBeenCalled()
     const state = setupState(view)
     expect(state.checkJob?.id).toBe(21)
-    expect(state.importJob?.id).toBe(22)
-    expect((state as unknown as { canSubmitReview: boolean }).canSubmitReview).toBe(true)
+    expect(state.canSubmitReview).toBe(true)
+    const passed = await state.goStep(2) as { ok: boolean }
+    expect(passed.ok).toBe(true)
+    expect(state.reviewDialogVisible).toBe(true)
   })
 
-  it('REJECTED 状态下旧 PRECHECK 不能单独启动新 IMPORT；必须先产生新 PRECHECK', async () => {
+  it('REJECTED 状态下旧 PRECHECK 不满足当前轮次且不打开复核弹窗', async () => {
     setIdentity('101')
     api.listJobs.mockResolvedValue([
-      makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T01:58:00' }),
-      makeJob(12, 'IMPORT', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T01:59:00' })
+      makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T01:58:00' })
     ])
-    api.createJob.mockResolvedValue(makeJob(13, 'IMPORT', 'RUNNING', { createdAt: '2026-12-20T02:05:00' }))
-    api.getJob.mockResolvedValue(makeJob(13, 'IMPORT', 'RUNNING'))
     const view = await mountWizard(importTask({
       currentStep: 'PRECHECK',
       reviewStatus: 'REJECTED',
       rejectReason: '材料不完整',
-      rejectedAt: '2026-12-20T02:00:00',
-      rejectedImportJobId: 12
+      rejectedAt: '2026-12-20T02:00:00'
     }))
     await flushMany()
     expect(api.createJob).not.toHaveBeenCalled()
-
-    const startImport = findButton(view, '启动导入')
-    expect(startImport).toBeDefined()
-    expect(startImport?.attributes('disabled')).toBeDefined()
-    await setupState(view).startImport()
-    await flushMany()
-    expect(api.createJob).not.toHaveBeenCalled()
+    const state = setupState(view)
+    expect(state.canSubmitReview).toBe(false)
+    expect(state.reviewDialogVisible).toBe(false)
+    const blocked = await state.goStep(2) as { ok: boolean }
+    expect(blocked.ok).toBe(false)
   })
 })
 
@@ -806,11 +689,12 @@ describe('Task C 返修：复核锁定态只读与同页身份切换', () => {
     const checkboxes = view.findAll('input[type="checkbox"]')
     expect(checkboxes.length).toBeGreaterThan(0)
     expect(checkboxes.every((checkbox) => checkbox.attributes('disabled') !== undefined)).toBe(true)
-    for (const label of ['下载模板', '上传', '保存草稿到服务端', '启动预检查', '启动导入']) {
+    for (const label of ['下载模板', '上传', '保存草稿到服务端', '启动预检查']) {
       const button = findButton(view, label)
       expect(button, label).toBeDefined()
       expect(button?.attributes('disabled'), label).toBeDefined()
     }
+    expect(findButton(view, '启动导入')).toBeUndefined()
 
     const openSpy = vi.spyOn(window, 'open').mockReturnValue({
       opener: null,
@@ -822,7 +706,6 @@ describe('Task C 返修：复核锁定态只读与同页身份切换', () => {
     await state.downloadTemplates()
     await state.saveSelectionDraft()
     await state.startCheck()
-    await state.startImport()
     await state.nextStep()
     await flushPromises()
 
@@ -958,7 +841,6 @@ describe('Task C 返修：复核快照 fence 与候选人请求竞态', () => {
       reviewStatus: 'REJECTED',
       rejectReason: '材料不完整',
       rejectedAt: '2026-12-20T02:00:00',
-      rejectedImportJobId: 12,
       reviewerId: null,
       reviewerName: null,
       submitterId: null

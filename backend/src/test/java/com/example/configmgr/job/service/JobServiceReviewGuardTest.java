@@ -2,6 +2,9 @@ package com.example.configmgr.job.service;
 
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.gate.ImportPrecheckFacts;
+import com.example.configmgr.excel.ExcelWriter;
+import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
@@ -63,6 +66,87 @@ class JobServiceReviewGuardTest {
     private FileStorageService fileStorage;
     @Autowired
     private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private JobService jobService;
+    @Autowired
+    private ExcelWriter excelWriter;
+
+    @Test
+    void rejectedUploadStepCreatesNewPrecheckAndAllowsReviewAssignment() throws Exception {
+        ensureDefinition();
+        long taskId = taskService.create(Task.TaskType.IMPORT, "guard-rejected-new-precheck").getId();
+        taskService.selectDefs(taskId, List.of(DEF));
+        String oldResultJson = seedValidUploadForPrecheck(taskId, "v1");
+        Job oldPrecheck = saveJob(taskId, Job.JobType.PRECHECK, Job.JobStatus.COMPLETED, 0);
+        oldPrecheck.setResultJson(oldResultJson);
+        jobRepository.saveAndFlush(oldPrecheck);
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", taskId), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/reject", taskId), 102)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"重做\"}"))
+                .andExpect(status().isOk());
+
+        List<TaskFile> uploads = taskFileRepository.findByTaskIdAndFileType(taskId, "UPLOAD");
+        ImportPrecheckFacts.LaunchSnapshot snapshot = ImportPrecheckFacts.launch(taskId, List.of(DEF),
+                uploads, fileStorage);
+        Job created = jobService.createAndStartPrecheck(taskId, ImportPrecheckFacts.launchFactsHash(snapshot), null);
+        assertThat(created.getJobType()).isEqualTo(Job.JobType.PRECHECK);
+        Job finished = awaitTerminal(created.getId());
+        assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
+        assertThat(finished.getErrorCount()).isZero();
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", taskId), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewStatus").value("PENDING_REVIEW"))
+                .andExpect(jsonPath("$.data.reviewPrecheckJobId").value(String.valueOf(created.getId())));
+    }
+
+    private Job awaitTerminal(Long jobId) throws InterruptedException {
+        for (int i = 0; i < 200; i++) {
+            Job job = jobRepository.findById(jobId).orElseThrow();
+            if (job.getStatus() != Job.JobStatus.PENDING && job.getStatus() != Job.JobStatus.RUNNING) {
+                return job;
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("job did not reach terminal state: " + jobId);
+    }
+
+    private String seedValidUploadForPrecheck(long taskId, String key) throws Exception {
+        ConfigDefinition def = definitionService.findByCode(DEF);
+        StoredFile stored = fileStorage.allocate(".xlsx");
+        excelWriter.write(def, List.of(Map.of("k", key)), stored.pathString());
+        TaskFile file = taskFileRepository
+                .findByTaskIdAndDefCodeAndFileType(taskId, DEF, "UPLOAD")
+                .orElseGet(TaskFile::new);
+        file.setTaskId(taskId);
+        file.setDefCode(DEF);
+        file.setFileType("UPLOAD");
+        file.setStoragePath(stored.key());
+        file.setOriginalPath(stored.key());
+        file.setFileName(DEF + ".xlsx");
+        TaskFile saved = taskFileRepository.saveAndFlush(file);
+        FileStorageService.FileDigest digest = fileStorage.digest(stored.key());
+        return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(
+                Map.of(DEF, Map.of("UPLOAD", Map.of("sha256", digest.sha256(), "size", digest.size(),
+                        "version", saved.getVersion(), "storageKey", saved.getStoragePath(),
+                        "stagingRowCount", 0))));
+    }
+
+    @Test
+    void retiredImportJobTypeReturns409WithoutPersistingPendingRow() throws Exception {
+        long taskId = taskService.create(Task.TaskType.IMPORT, "guard-import-retired").getId();
+        long before = jobRepository.count();
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/jobs", taskId), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"jobType\":\"IMPORT\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("JOB_TYPE_RETIRED"));
+        assertThat(jobRepository.count()).isEqualTo(before);
+        assertThat(jobRepository.findByTaskId(taskId)).isEmpty();
+    }
 
     @Test
     void directPublishRejectedWhenUnassignedPendingOrRejected() throws Exception {
@@ -122,7 +206,7 @@ class JobServiceReviewGuardTest {
         mockMvc.perform(authed(post("/api/tasks/{id}/jobs", taskId), 101)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"jobType\":\"IMPORT\"}"))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("REVIEW_LOCKED"));
+                .andExpect(jsonPath("$.code").value("JOB_TYPE_RETIRED"));
 
         String uploadFileId = uploadGeneral("x", DEF + ".xlsx", 101);
         mockMvc.perform(authed(post("/api/tasks/{id}/files/upload", taskId), 101)
@@ -145,7 +229,7 @@ class JobServiceReviewGuardTest {
         ensureDefinition();
         long validTask = assignableTask("guard-approved-valid");
         JobBinding valid = latestBinding(validTask);
-        markApproved(validTask, 101, 102, valid.precheckId(), valid.importId());
+        markApproved(validTask, 101, 102, valid.precheckId());
         mockMvc.perform(authed(post("/api/tasks/{id}/jobs", validTask), 102)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"jobType\":\"PUBLISH\"}"))
                 .andExpect(status().isCreated())
@@ -153,8 +237,9 @@ class JobServiceReviewGuardTest {
 
         long failedBoundTask = assignableTask("guard-approved-failed-job");
         JobBinding failedBound = latestBinding(failedBoundTask);
-        markApproved(failedBoundTask, 101, 102, failedBound.precheckId(), failedBound.importId());
-        jdbcTemplate.update("UPDATE JOBS SET STATUS = 'FAILED', ERROR_COUNT = 1 WHERE ID = ?", failedBound.importId());
+        markApproved(failedBoundTask, 101, 102, failedBound.precheckId());
+        jdbcTemplate.update("UPDATE JOBS SET STATUS = 'FAILED', ERROR_COUNT = 1 WHERE ID = ?",
+                failedBound.precheckId());
         mockMvc.perform(authed(post("/api/tasks/{id}/jobs", failedBoundTask), 102)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"jobType\":\"PUBLISH\"}"))
                 .andExpect(status().isConflict())
@@ -162,18 +247,9 @@ class JobServiceReviewGuardTest {
 
         long stalePrecheckTask = assignableTask("guard-approved-stale-precheck");
         JobBinding stalePrecheck = latestBinding(stalePrecheckTask);
-        markApproved(stalePrecheckTask, 101, 102, stalePrecheck.precheckId(), stalePrecheck.importId());
+        markApproved(stalePrecheckTask, 101, 102, stalePrecheck.precheckId());
         saveJob(stalePrecheckTask, Job.JobType.PRECHECK, Job.JobStatus.FAILED, 1);
         mockMvc.perform(authed(post("/api/tasks/{id}/jobs", stalePrecheckTask), 102)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"jobType\":\"PUBLISH\"}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("REVIEW_IMPORT_STALE"));
-
-        long staleImportTask = assignableTask("guard-approved-stale-import");
-        JobBinding staleImport = latestBinding(staleImportTask);
-        markApproved(staleImportTask, 101, 102, staleImport.precheckId(), staleImport.importId());
-        saveJob(staleImportTask, Job.JobType.IMPORT, Job.JobStatus.COMPLETED, 0);
-        mockMvc.perform(authed(post("/api/tasks/{id}/jobs", staleImportTask), 102)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"jobType\":\"PUBLISH\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REVIEW_IMPORT_STALE"));
@@ -182,7 +258,7 @@ class JobServiceReviewGuardTest {
         ensureDefinition();
         taskService.selectDefs(lockedTask, List.of(DEF));
         JobBinding locked = latestBinding(lockedTask);
-        markApproved(lockedTask, 101, 102, locked.precheckId(), locked.importId());
+        markApproved(lockedTask, 101, 102, locked.precheckId());
         mockMvc.perform(authed(post("/api/tasks/{id}/select-defs", lockedTask), 101)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"defCodes\":[\"" + DEF + "\"]}"))
                 .andExpect(status().isConflict())
@@ -194,7 +270,7 @@ class JobServiceReviewGuardTest {
         mockMvc.perform(authed(post("/api/tasks/{id}/jobs", lockedTask), 101)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"jobType\":\"IMPORT\"}"))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("REVIEW_LOCKED"));
+                .andExpect(jsonPath("$.code").value("JOB_TYPE_RETIRED"));
     }
 
     @Test
@@ -275,7 +351,7 @@ class JobServiceReviewGuardTest {
     void publishRejectedWhenUploadOrSelectionDriftedAfterApproval() throws Exception {
         long uploadDriftTask = assignableTask("guard-approved-upload-drift");
         JobBinding uploadBinding = latestBinding(uploadDriftTask);
-        markApproved(uploadDriftTask, 101, 102, uploadBinding.precheckId(), uploadBinding.importId());
+        markApproved(uploadDriftTask, 101, 102, uploadBinding.precheckId());
         TaskFile upload = taskFileRepository
                 .findByTaskIdAndDefCodeAndFileType(uploadDriftTask, DEF, "UPLOAD")
                 .orElseThrow();
@@ -288,7 +364,7 @@ class JobServiceReviewGuardTest {
 
         long selectionDriftTask = assignableTask("guard-approved-selection-drift");
         JobBinding selectionBinding = latestBinding(selectionDriftTask);
-        markApproved(selectionDriftTask, 101, 102, selectionBinding.precheckId(), selectionBinding.importId());
+        markApproved(selectionDriftTask, 101, 102, selectionBinding.precheckId());
         jdbcTemplate.update("DELETE FROM TASK_ITEMS WHERE TASK_ID = ?", selectionDriftTask);
         mockMvc.perform(authed(post("/api/tasks/{id}/jobs", selectionDriftTask), 102)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"jobType\":\"PUBLISH\"}"))
@@ -303,7 +379,6 @@ class JobServiceReviewGuardTest {
         Job precheck = saveJob(taskId, Job.JobType.PRECHECK, Job.JobStatus.COMPLETED, 0);
         precheck.setResultJson(resultJson);
         jobRepository.saveAndFlush(precheck);
-        saveJob(taskId, Job.JobType.IMPORT, Job.JobStatus.COMPLETED, 0);
         return taskId;
     }
 
@@ -340,16 +415,13 @@ class JobServiceReviewGuardTest {
         Job precheck = jobRepository
                 .findTopByTaskIdAndJobTypeOrderByCreatedAtDescIdDesc(taskId, Job.JobType.PRECHECK)
                 .orElseThrow();
-        Job imported = jobRepository
-                .findTopByTaskIdAndJobTypeOrderByCreatedAtDescIdDesc(taskId, Job.JobType.IMPORT)
-                .orElseThrow();
-        return new JobBinding(precheck.getId(), imported.getId());
+        return new JobBinding(precheck.getId());
     }
 
-    private void markApproved(long taskId, long submitterId, long reviewerId, long precheckId, long importId) {
+    private void markApproved(long taskId, long submitterId, long reviewerId, long precheckId) {
         jdbcTemplate.update("UPDATE TASKS SET REVIEW_STATUS = 'APPROVED', REVIEWER_ID = ?, REVIEWER_NAME = ?, "
-                        + "SUBMITTER_ID = ?, REVIEW_PRECHECK_JOB_ID = ?, REVIEW_IMPORT_JOB_ID = ? WHERE ID = ?",
-                reviewerId, "复核人02", submitterId, precheckId, importId, taskId);
+                        + "SUBMITTER_ID = ?, REVIEW_PRECHECK_JOB_ID = ? WHERE ID = ?",
+                reviewerId, "复核人02", submitterId, precheckId, taskId);
     }
 
     private void ensureDefinition() {
@@ -392,6 +464,6 @@ class JobServiceReviewGuardTest {
                 new com.example.configmgr.task.controller.FileController.UploadRequest("EXCEL", fileIds, List.of(DEF)));
     }
 
-    private record JobBinding(long precheckId, long importId) {
+    private record JobBinding(long precheckId) {
     }
 }

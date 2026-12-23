@@ -38,8 +38,6 @@ export function jobTypeText(value: unknown): string {
             return translate('tool.start_export.title')
         case 'PRECHECK':
             return translate('tool.import.startPrecheck.title')
-        case 'IMPORT':
-            return translate('tool.import.startImport.title')
         case 'PUBLISH':
             return translate('tool.import.startPublish.title')
         default:
@@ -86,8 +84,6 @@ export function taskStepText(value: unknown): string {
             return translate('views.import.steps.upload')
         case 'PRECHECK':
             return translate('views.import.steps.check')
-        case 'IMPORT':
-            return translate('views.import.steps.import')
         case 'PUBLISH':
             return translate('views.import.steps.publish')
         case 'DONE':

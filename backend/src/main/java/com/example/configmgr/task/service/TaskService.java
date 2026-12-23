@@ -838,7 +838,7 @@ public class TaskService {
      *
      * <p>与 {@link #goToStep} 的差别 = <b>不走终态守卫</b>：完成链里本作业刚刚落成 COMPLETED，
      * 「任务 COMPLETED + 最终作业成功」的守卫形态在此恒成立（先 finish 后联动，作业终态已先行
-     * 可见——IMPORT→PUBLISH 链上任务在 IMPORT 完成时即已 COMPLETED），外部跳步守卫会把主路径
+     * 可见——IMPORT 任务在 PRECHECK 成功后即已 COMPLETED），外部跳步守卫会把主路径
      * 误杀；完成步骤是本作业自身的收口写，属守卫的非目标面。CANCELLED 吸收态仍拒（与双入口同口径）；step 为内部常量（EXPORT/PUBLISH），不经外部输入。
      */
     @Transactional

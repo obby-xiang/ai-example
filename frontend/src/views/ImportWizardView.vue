@@ -57,9 +57,6 @@
           </template>
           <template v-else>
             <div class="flex flex-wrap items-center gap-1">
-              <el-tag size="small" :type="importResultOf().tagType" class="def-status-import">
-                {{ importResultOf().label }}
-              </el-tag>
               <el-tag size="small" :type="publishStatusOf().tagType" class="def-status-publish">
                 {{ publishStatusOf().label }}
               </el-tag>
@@ -241,7 +238,7 @@
       />
       <div class="flex items-center gap-3 mb-3">
         <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'check'"
-                   :disabled="isInputReadOnly || !isJobsKnown || isJobRunning(checkJob) || isJobRunning(importJob)"
+                   :disabled="isInputReadOnly || !isJobsKnown || isJobRunning(checkJob)"
                    @click="startCheck">
           {{ t('views.import.startPrecheck') }}
         </el-button>
@@ -275,40 +272,6 @@
           :title="t('views.import.precheckFailed')"
       />
 
-      <div class="mt-4" data-testid="import-import-panel">
-        <div class="flex items-center gap-3 mb-3">
-          <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'import'"
-                     :disabled="!canStartImport"
-                     @click="startImport">
-            {{ t('views.import.startImport') }}
-          </el-button>
-          <span class="text-xs text-[#909399]">{{ t('views.import.importHint') }}</span>
-        </div>
-        <JobProgress
-            v-if="isJobsKnown || importJob"
-            :job="importJob"
-            :issues="importIssues"
-            :error-message="errorMessageOf(importJob, importIssues)"
-            :read-only="isInputReadOnly"
-            @cancel="cancelJob(importJob)"
-        />
-        <el-alert
-            v-if="importJob && importJob.status === 'COMPLETED' && importJob.errorCount === 0"
-            type="success"
-            :closable="false"
-            show-icon
-            class="mt-3"
-            :title="t('views.import.importPassed')"
-        />
-        <el-alert
-            v-else-if="importJob && importJob.status === 'FAILED'"
-            type="warning"
-            :closable="false"
-            show-icon
-            class="mt-3"
-            :title="t('views.import.importFailed')"
-        />
-      </div>
     </div>
 
     <!-- ============ 第 3 步：复核确认 ============ -->
@@ -505,14 +468,13 @@ import {useI18n} from 'vue-i18n'
  * 导入配置向导（四步：准备配置 → 检查配置 → 复核确认 → 发布配置）。
  *
  * 与蓝本的关键差别：
- * 1. **预检写暂存、导入消费暂存**：后端 PRECHECK 经 ExcelReader 读取任务下已落盘的 UPLOAD 文件，
- *    校验后按整任务替换写入暂存（失败/取消保留本轮已处理暂存，不混旧轮次）；IMPORT 只消费本轮
- *    暂存的暂存行并推进状态（不重新解析 Excel、不重写 UPLOAD 或暂存）；PUBLISH 按暂存消费发布；
- *    不是请求体里的行数组；Excel 在线编辑已移至独立编辑页（`/excel-editor`），由编辑页通过
- *    UPLOAD 专用接口读写；
- * 2. 准备保存成功后自动启动预检，预检通过且文件/任务绑定一致时自动启动导入；预检绑定摘要与当前文件版本/存储键/
- *    任务项一致且同轮导入完成后，下一步直接打开原复核弹窗，仅指定复核人可驳回或通过并发布
- *    （approve 接口创建 PUBLISH 作业）；
+ * 1. **预检写暂存并静默消费**：后端 PRECHECK 经 ExcelReader 读取任务下已落盘的 UPLOAD 文件，
+ *    校验后按整任务替换写入暂存（失败/取消保留本轮已处理暂存，不混旧轮次），全部校验成功且未取消后
+ *    在同一 PRECHECK 内静默消费本轮实际 staged 的暂存行并推进状态（不重新解析 Excel、不重写 UPLOAD
+ *    或暂存）；不再存在独立 IMPORT 作业；PUBLISH 按暂存消费发布；不是请求体里的行数组；Excel 在线编辑
+ *    已移至独立编辑页（`/excel-editor`），由编辑页通过 UPLOAD 专用接口读写；
+ * 2. 准备保存成功后自动启动预检；预检通过且文件/任务绑定一致时直接打开原复核弹窗，仅指定复核人可
+ *    驳回或通过并发布（approve 接口创建 PUBLISH 作业）；
  * 3. 发布冲突按 **Q4 异步形态**处理：`POST .../jobs` 恒 201，冲突表现为作业 FAILED +
  *    `GET /jobs/{id}/issues` 文案 —— 前端只盯作业终态，绝不按同步错误判错；
  * 4. 作业进度按任务快照直接轮询（GET /jobs/{id}，3s）；不建立任务事件通道；
@@ -567,7 +529,7 @@ interface StatusView {
   tagType: 'success' | 'warning' | 'info' | 'danger'
 }
 
-type BusyKind = 'persist' | 'templates' | 'upload' | 'flush' | 'check' | 'import' | null
+type BusyKind = 'persist' | 'templates' | 'upload' | 'flush' | 'check' | null
 const STAGING_PAGE_SIZE = 50
 
 const STEP_KEYS = TaskSteps.IMPORT
@@ -583,6 +545,7 @@ const route = useRoute()
 const router = useRouter()
 const workspace = useWorkspaceStore()
 const taskStore = useTaskStore()
+type TrackKind = 'check' | 'publish'
 
 const taskId = ref<string | null>(readTaskId())
 const currentIdentity = ref(readTestIdentity())
@@ -591,16 +554,14 @@ const defs = ref<ConfigDefinition[]>([])
 const defsLoading = ref(false)
 const creatingTask = ref(false)
 const busy = ref<BusyKind>(null)
-const jobStartOwners = new Map<'check' | 'import', object>()
+const jobStartOwners = new Map<'check', object>()
 
 const stepIndex = ref(0)
 const selectedDefs = ref<string[]>([])
 
 const checkJob = ref<Job | null>(null)
-const importJob = ref<Job | null>(null)
 const publishJob = ref<Job | null>(null)
 const checkIssues = ref<ValidationIssue[]>([])
-const importIssues = ref<ValidationIssue[]>([])
 const publishIssues = ref<ValidationIssue[]>([])
 const publishConflict = ref<PublishConflictAsync | null>(null)
 type IssuesLoadState = 'idle' | 'loading' | 'ready' | 'failed'
@@ -609,7 +570,7 @@ const checkIssuesJobKey = ref<string | null>(null)
 const checkIssuesComplete = ref(false)
 /** 问题清单请求序号（只增不减，禁复用）。 */
 let issuesRequestSeq = 0
-const issueRequestSeqs = new Map<'check' | 'import' | 'publish', number>()
+const issueRequestSeqs = new Map<TrackKind, number>()
 const CHECK_ISSUES_PAGE_SIZE = 200
 const CHECK_ISSUES_MAX_PAGES = 5
 /**
@@ -654,8 +615,6 @@ const reviewers = ref<Reviewer[]>([])
 const selectedReviewerId = ref('')
 const reviewerError = ref('')
 const rejectReason = ref('')
-/** 自动导入触发过的预检作业 id（同一轮只自动启动一次 IMPORT）。 */
-let autoImportTriggeredFor: string | null = null
 /** 驳回后新轮次创建的作业 id，供前端拒绝复用旧轮次作业。 */
 const freshRoundJobIds = new Set<string>()
 /** 打开独立编辑页的 pending 闸（同步预留页签并提交选择集期间防重复点击）。 */
@@ -698,12 +657,11 @@ const taskSubtitle = computed(() => {
  */
 const stepStatuses = computed<('' | 'error' | 'wait' | 'success')[]>(() => [
   '',
-  checkJob.value?.status === 'FAILED' || importJob.value?.status === 'FAILED'
+  checkJob.value?.status === 'FAILED'
       ? 'error'
-      : checkJob.value?.status === 'CANCELLED' || importJob.value?.status === 'CANCELLED'
+      : checkJob.value?.status === 'CANCELLED'
           ? 'wait'
           : checkJob.value?.status === 'COMPLETED' && (checkJob.value.errorCount ?? 0) === 0
-              && importJob.value?.status === 'COMPLETED' && (importJob.value.errorCount ?? 0) === 0
               ? 'success'
               : '',
   task.value?.reviewStatus === 'REJECTED'
@@ -724,7 +682,7 @@ const stepStatuses = computed<('' | 'error' | 'wait' | 'success')[]>(() => [
  * 只读态判定：终案「COMPLETED / CANCELLED 即结束」**不能照字面实现** ——
  * 后端 `JobTerminalWriter` 对**任何**作业终态都调 `TaskService.applyJobOutcome`，`PrecheckJobRunner`
  * 预检查 0 错误即把作业置 COMPLETED ⇒ 任务当场变 COMPLETED。照字面实现会在预检查通过瞬间进入只读、
- * 页脚「下一步 / 启动导入 / 提交复核」全消失，**导入主流程死锁**。
+ * 页脚「下一步 / 提交复核」全消失，**导入主流程死锁**。
  *
  * 因此"已结束"取「该类型的**最终作业**已成功」为收口判据：导入流程走完 = 最新 PUBLISH 作业 COMPLETED。
  * `publishJob` 为 null（作业未恢复 / 绑定的是导出任务）时 `=== 'COMPLETED'` 天然为 false ⇒ 仍视为进行中。
@@ -740,10 +698,6 @@ const isReadOnly = computed(
 
 const checkPassed = computed(
     () => checkJob.value?.status === 'COMPLETED' && (checkJob.value.errorCount ?? 0) === 0
-)
-
-const importPassed = computed(
-    () => importJob.value?.status === 'COMPLETED' && (importJob.value.errorCount ?? 0) === 0
 )
 
 const isReviewLocked = computed(
@@ -815,18 +769,14 @@ function isJobBefore(earlier: Job | null, later: Job | null): boolean {
   }
 }
 
-/** 当前作业是否属于驳回后的新轮次（旧轮次不得用于提交复核）。 */
-function isJobFromCurrentRound(job: Job | null, kind: 'check' | 'import'): boolean {
+/** 当前预检作业是否属于驳回后的新轮次（旧轮次不得用于提交复核）。 */
+function isJobFromCurrentRound(job: Job | null, kind: 'check'): boolean {
   if (!job || job.id === undefined) {
     return false
   }
   const currentTask = task.value
   if (!currentTask || currentTask.reviewStatus !== 'REJECTED') {
     return true
-  }
-  if (kind === 'import' && currentTask.rejectedImportJobId != null
-      && String(job.id) === String(currentTask.rejectedImportJobId)) {
-    return false
   }
   if (freshRoundJobIds.has(`${kind}:${String(job.id)}`)) {
     return true
@@ -847,10 +797,7 @@ const isReviewRoundReady = computed(() => {
     return false
   }
   return checkPassed.value
-      && importPassed.value
       && isJobFromCurrentRound(checkJob.value, 'check')
-      && isJobFromCurrentRound(importJob.value, 'import')
-      && isJobBefore(checkJob.value, importJob.value)
       && isPrecheckBindingFresh.value
 })
 
@@ -866,18 +813,6 @@ const canEnterReviewStage = computed(() => {
 
 const canSubmitReview = computed(
     () => isReviewRoundReady.value && !isReadOnly.value && reviewBusy.value === null
-)
-
-const canStartImport = computed(
-    () => !isInputReadOnly.value
-        && isJobsKnown.value
-        && checkPassed.value
-        && isJobFromCurrentRound(checkJob.value, 'check')
-        && isPrecheckBindingFresh.value
-        && !isJobRunning(checkJob.value)
-        && !isJobRunning(importJob.value)
-        && !isReviewRoundReady.value
-        && busy.value !== 'import'
 )
 
 const isDesignatedReviewer = computed(() => {
@@ -963,7 +898,7 @@ function uploadStatusOf(defCode: string): StatusView {
 }
 
 function stagingStatusOf(defCode: string): StatusView {
-  const currentJobKey = currentJobKeyOf('import')
+  const currentJobKey = stagingJobKey()
   const isCurrentJob = currentJobKey !== null && stagingSummaryJobKey.value === currentJobKey
   if (stagingSummaryState.value === 'loading' && isCurrentJob) {
     return {label: t('views.import.status.stagingLoading'), tagType: 'info'}
@@ -982,7 +917,7 @@ function stagingStatusOf(defCode: string): StatusView {
 }
 
 const stagingCardState = computed<'loading' | 'ready' | 'empty' | 'error' | 'unknown'>(() => {
-  const currentJobKey = currentJobKeyOf('import')
+  const currentJobKey = stagingJobKey()
   const isCurrentJob = currentJobKey !== null && stagingSummaryJobKey.value === currentJobKey
   if (stagingSummaryState.value === 'loading' && isCurrentJob) {
     return 'loading'
@@ -996,19 +931,24 @@ const stagingCardState = computed<'loading' | 'ready' | 'empty' | 'error' | 'unk
   return isEmpty(stagingSummary.value) ? 'empty' : 'ready'
 })
 
-function currentJobOfKind(kind: 'check' | 'import' | 'publish'): Job | null {
-  if (kind === 'check') {
-    return checkJob.value
-  }
-  return kind === 'import' ? importJob.value : publishJob.value
+function currentJobOfKind(kind: TrackKind): Job | null {
+  return kind === 'check' ? checkJob.value : publishJob.value
 }
 
 function jobKeyOfId(raw: number | string | undefined): string | null {
   return raw === undefined ? null : toTaskIdText(raw)
 }
 
-function currentJobKeyOf(kind: 'check' | 'import' | 'publish'): string | null {
+function currentJobKeyOf(kind: TrackKind): string | null {
   return jobKeyOfId(currentJobOfKind(kind)?.id)
+}
+
+function stagingJobId(): number | string | undefined {
+  return task.value?.reviewPrecheckJobId ?? undefined
+}
+
+function stagingJobKey(): string | null {
+  return jobKeyOfId(stagingJobId())
 }
 
 function isCheckIssuesReadyForJob(job: Job): boolean {
@@ -1094,23 +1034,6 @@ function reviewStatusOf(): StatusView {
     return {label: t('views.import.status.reviewRejected'), tagType: 'danger'}
   }
   return {label: t('views.import.status.notSubmitted'), tagType: 'info'}
-}
-
-function importResultOf(): StatusView {
-  const job = importJob.value
-  if (!job) {
-    return {label: t('views.import.status.notImported'), tagType: 'info'}
-  }
-  if (!isJobFinal(job.status)) {
-    return {label: t('views.import.status.importing'), tagType: 'warning'}
-  }
-  if (job.status === 'COMPLETED' && (job.errorCount ?? 0) === 0) {
-    return {label: t('views.import.status.importPassed'), tagType: 'success'}
-  }
-  if (job.status === 'CANCELLED') {
-    return {label: t('views.import.status.importCancelled'), tagType: 'info'}
-  }
-  return {label: t('views.import.status.importFailed'), tagType: 'danger'}
 }
 
 function publishStatusOf(): StatusView {
@@ -1236,7 +1159,7 @@ function latestJobOfType(jobs: readonly Job[], type: Job['jobType']): Job | unde
   return selected
 }
 
-function ensureJobWatched(kind: 'check' | 'import' | 'publish', job: Job, generation: number): void {
+function ensureJobWatched(kind: TrackKind, job: Job, generation: number): void {
   if (!isJobRunning(job) || job.id === undefined) {
     return
   }
@@ -1248,14 +1171,14 @@ function ensureJobWatched(kind: 'check' | 'import' | 'publish', job: Job, genera
 }
 
 function syncJobForBinding(
-    kind: 'check' | 'import' | 'publish',
+    kind: TrackKind,
     latest: Job | undefined,
     generation: number
 ): void {
   if (!latest) {
     return
   }
-  const current = kind === 'check' ? checkJob.value : kind === 'import' ? importJob.value : publishJob.value
+  const current = currentJobOfKind(kind)
   if (!current) {
     setJob(kind, latest)
     if (latest.id !== undefined) {
@@ -1276,7 +1199,7 @@ function syncJobForBinding(
         void refreshIssues(kind, latest.id, generation)
       }
     }
-    const effective = kind === 'check' ? checkJob.value : kind === 'import' ? importJob.value : publishJob.value
+    const effective = currentJobOfKind(kind)
     if (effective) {
       ensureJobWatched(kind, effective, generation)
     }
@@ -1293,7 +1216,6 @@ function syncJobForBinding(
 
 function syncLatestJobsForBinding(jobs: readonly Job[], generation: number): void {
   syncJobForBinding('check', latestJobOfType(jobs, 'PRECHECK'), generation)
-  syncJobForBinding('import', latestJobOfType(jobs, 'IMPORT'), generation)
   syncJobForBinding('publish', latestJobOfType(jobs, 'PUBLISH'), generation)
 }
 
@@ -1363,7 +1285,11 @@ async function refreshBinding(
           || taskOutcome.task.type !== 'IMPORT') {
         hasTask = false
       } else {
+        const previousStagingJobKey = stagingJobKey()
         task.value = taskOutcome.task
+        if (previousStagingJobKey !== stagingJobKey()) {
+          resetStagingState()
+        }
         workspace.setTaskStatus(taskOutcome.task.status)
       }
     }
@@ -1455,10 +1381,8 @@ function resetTaskScopedState(): void {
   jobWatchDisposes.clear()
   jobWatchIds.clear()
   checkJob.value = null
-  importJob.value = null
   publishJob.value = null
   checkIssues.value = []
-  importIssues.value = []
   publishIssues.value = []
   invalidateAllIssues()
   publishConflict.value = null
@@ -1477,7 +1401,6 @@ function resetTaskScopedState(): void {
   jobStartOwners.clear()
   flushOwner = null
   uploadOwner = null
-  autoImportTriggeredFor = null
   freshRoundJobIds.clear()
   reviewBusy.value = null
   reviewDialogVisible.value = false
@@ -1524,10 +1447,6 @@ async function resumeJobs(): Promise<JobsResumeOutcome> {
     if (check) {
       await attachJob('check', check, generation)
     }
-    const importOne = latestJobOfType(jobs, 'IMPORT')
-    if (importOne) {
-      await attachJob('import', importOne, generation)
-    }
     const publish = latestJobOfType(jobs, 'PUBLISH')
     if (publish) {
       await attachJob('publish', publish, generation)
@@ -1550,9 +1469,6 @@ async function resumeJobs(): Promise<JobsResumeOutcome> {
   jobsListState.value = 'known'
   jobsLoadError.value = null
   await refreshBinding(generation, forTask, {refreshTask: false, refreshJobs: false})
-  if (generation === taskGeneration && taskId.value === forTask && !isInputReadOnly.value) {
-    await maybeAutoStartImport(generation, forTask, checkJob.value)
-  }
   return 'known'
 }
 
@@ -1572,7 +1488,7 @@ async function retryJobs(): Promise<void> {
 }
 
 async function attachJob(
-    kind: 'check' | 'import' | 'publish',
+    kind: TrackKind,
     job: Job,
     generation: number = taskGeneration
 ): Promise<void> {
@@ -2049,15 +1965,15 @@ interface JobStartOutcome {
  * 创建并挂接作业。
  *
  * **代次纪律**：任务号与代次在**入口捕获**。`createJob` 在途时换任务的话，返回的作业属于
- * 原任务 —— 此时不写 `checkJob/importJob/publishJob`、不拉 issues、不登记 watcher（reset 已经先跑过，
+ * 原任务 —— 此时不写 `checkJob/publishJob`、不拉 issues、不登记 watcher（reset 已经先跑过，
  * 那时登记的 watcher 不会被回收，会一直替旧作业打后端）。回执由调用方按 `detached` 如实说明。
  *
  * **真实性纪律**：`createJob` 一旦成功，后续任何失败（含 `attachJob`/`beginWatchJob` 抛错、或
  * 挂接期间换任务）都**不得**退化成 `job: null` / `detached: false` —— 那会让回执说"未启动"
  * 而作业其实已经在后端跑（同一类"说没发生、其实发生了"的失真）。
  */
-async function startJob(kind: 'check' | 'import'): Promise<JobStartOutcome> {
-  const modelKind = kind === 'check' ? '预检查' : '导入'
+async function startJob(kind: 'check'): Promise<JobStartOutcome> {
+  const modelKind = '预检查'
   if (!isJobsKnown.value) {
     // 权威作业状态尚不确定（读取中/读取失败）：不清空旧面板、不按“没有作业”放行新建。
     if (jobsListState.value === 'loading') {
@@ -2096,7 +2012,7 @@ async function startJob(kind: 'check' | 'import'): Promise<JobStartOutcome> {
     }
     const generation = taskGeneration
     const forTask = taskId.value
-    const jobType = kind === 'check' ? 'PRECHECK' : 'IMPORT'
+    const jobType = 'PRECHECK'
     let created: Job | null = null
     let attachError: string | undefined
     let displayError: string | undefined
@@ -2174,28 +2090,6 @@ async function startCheck(): Promise<void> {
   }
 }
 
-async function startImport(): Promise<void> {
-  if (isInputReadOnly.value) {
-    ElMessage.warning(t('views.import.review.inputLocked'))
-    return
-  }
-  if (!isPrecheckBindingFresh.value) {
-    ElMessage.warning(t('views.import.msg.precheckBindingStale'))
-    return
-  }
-  if (!isJobFromCurrentRound(checkJob.value, 'check')) {
-    const message = task.value?.reviewStatus === 'REJECTED'
-        ? t('views.import.review.rejected')
-        : t('views.import.review.needImport')
-    ElMessage.warning(message)
-    return
-  }
-  const outcome = await startJob('import')
-  if (!outcome.job && outcome.displayError && !outcome.errorNotified && outcome.taskId === taskId.value) {
-    ElMessage.warning(outcome.displayError)
-  }
-}
-
 function syncResolvedPublishMode(mode: ImportMode): void {
   if (importMode.value !== mode) {
     importMode.value = mode
@@ -2213,15 +2107,12 @@ function clearRoundJobs(): void {
   jobWatchDisposes.clear()
   jobWatchIds.clear()
   checkJob.value = null
-  importJob.value = null
   publishJob.value = null
   checkIssues.value = []
-  importIssues.value = []
   publishIssues.value = []
   invalidateAllIssues()
   publishConflict.value = null
   resetStagingState()
-  autoImportTriggeredFor = null
   freshRoundJobIds.clear()
 }
 
@@ -2461,39 +2352,8 @@ async function approveAndPublish(): Promise<void> {
   }
 }
 
-async function maybeAutoStartImport(
-    generation: number,
-    forTask: string,
-    precheckJob: Job | null
-): Promise<void> {
-  if (generation !== taskGeneration || taskId.value !== forTask) {
-    return
-  }
-  if (!precheckJob || precheckJob.status !== 'COMPLETED' || (precheckJob.errorCount ?? 0) !== 0) {
-    return
-  }
-  if (isInputReadOnly.value || !isPrecheckBindingFresh.value
-      || !isJobFromCurrentRound(precheckJob, 'check')) {
-    return
-  }
-  if (isJobRunning(importJob.value)) {
-    return
-  }
-  // 只有 IMPORT 缺失或早于当前 PRECHECK（旧轮次）才自动新建；
-  // 同一 PRECHECK 轮次内的 FAILED/CANCELLED 留给用户手动重试，避免刷新反复建作业。
-  if (importJob.value && !isJobBefore(importJob.value, precheckJob)) {
-    return
-  }
-  const key = precheckJob.id !== undefined ? String(precheckJob.id) : 'auto'
-  if (autoImportTriggeredFor === key) {
-    return
-  }
-  autoImportTriggeredFor = key
-  await startImport()
-}
-
 function beginWatchJob(
-    kind: 'check' | 'import' | 'publish',
+    kind: TrackKind,
     rawJobId: number | string,
     generation: number = taskGeneration
 ): void {
@@ -2569,9 +2429,6 @@ function beginWatchJob(
         } else if (job.status === 'FAILED') {
           ElMessage.error(t('views.import.msg.jobFailed', {kind: t(`views.import.kinds.${kind}`)}))
         }
-        if (kind === 'import' && job.status === 'COMPLETED') {
-          await loadStaging()
-        }
         const snapshotOutcome = await refreshTaskSnapshot(generation, forTask)
         if (generation !== taskGeneration || taskId.value !== forTask) {
           return
@@ -2583,10 +2440,9 @@ function beginWatchJob(
         if (generation !== taskGeneration || taskId.value !== forTask) {
           return
         }
-        if (kind === 'check' && job.status === 'COMPLETED' && (job.errorCount ?? 0) === 0) {
-          await maybeAutoStartImport(generation, forTask, job)
-        } else if (kind === 'import') {
-          await maybeAutoStartImport(generation, forTask, checkJob.value)
+        if (kind === 'check' && job.status === 'COMPLETED' && (job.errorCount ?? 0) === 0
+            && canSubmitReview.value && !reviewDialogVisible.value) {
+          openReviewDialog()
         }
       }
     })
@@ -2636,7 +2492,11 @@ async function refreshTaskSnapshot(
     if (requestSeq !== taskSnapshotSeq) {
       return 'unchanged'
     }
+    const previousStagingJobKey = stagingJobKey()
     task.value = snapshot
+    if (previousStagingJobKey !== stagingJobKey()) {
+      resetStagingState()
+    }
     workspace.setTaskId(forTask, 'IMPORT')
     // 状态单独写回（`buildContext` 顶层上报 ⇒ 后端获得最新任务状态）。
     // 与导出页同一口径：终态后刷新到的 COMPLETED/CANCELLED/FAILED 必须进工作区，
@@ -2660,15 +2520,13 @@ async function refreshTaskSnapshot(
   }
 }
 
-function invalidateIssuesForKind(kind: 'check' | 'import' | 'publish'): void {
+function invalidateIssuesForKind(kind: TrackKind): void {
   issueRequestSeqs.delete(kind)
   if (kind === 'check') {
     checkIssuesState.value = 'idle'
     checkIssuesJobKey.value = null
     checkIssuesComplete.value = false
     checkIssues.value = []
-  } else if (kind === 'import') {
-    importIssues.value = []
   } else {
     publishIssues.value = []
   }
@@ -2765,7 +2623,7 @@ function parseIssuesPage(result: unknown, expectedPage: number, requireCompleteM
 }
 
 function isCurrentIssuesRequest(
-    kind: 'check' | 'import' | 'publish',
+    kind: TrackKind,
     generation: number,
     forTask: string | null,
     jobKey: string | null,
@@ -2781,27 +2639,25 @@ function isCurrentIssuesRequest(
       && currentJobKeyOf(kind) === jobKey
 }
 
-function setJob(kind: 'check' | 'import' | 'publish', job: Job): void {
+function setJob(kind: TrackKind, job: Job): void {
   const current = currentJobOfKind(kind)
   const currentKey = jobKeyOfId(current?.id)
   const nextKey = jobKeyOfId(job.id)
   if (currentKey !== nextKey || (current !== null && current.status !== job.status)) {
     invalidateIssuesForKind(kind)
   }
-  if (kind === 'import' && currentKey !== nextKey) {
+  if (kind === 'check' && currentKey !== nextKey) {
     resetStagingState()
   }
   if (kind === 'check') {
     checkJob.value = job
-  } else if (kind === 'import') {
-    importJob.value = job
   } else {
     publishJob.value = job
   }
 }
 
 async function refreshIssues(
-    kind: 'check' | 'import' | 'publish',
+    kind: TrackKind,
     jobId: number | string,
     generation: number = taskGeneration
 ): Promise<void> {
@@ -2859,11 +2715,7 @@ async function refreshIssues(
     if (parsed === null) {
       throw new Error('无效的校验问题分页响应')
     }
-    if (kind === 'import') {
-      importIssues.value = parsed.content
-    } else {
-      publishIssues.value = parsed.content
-    }
+    publishIssues.value = parsed.content
   } catch (error) {
     logCaughtError(error, `import-wizard:issues:${kind}`)
     if (!isCurrentIssuesRequest(kind, generation, forTask, jobKey, seq)) {
@@ -2874,8 +2726,6 @@ async function refreshIssues(
       checkIssuesComplete.value = false
       checkIssuesState.value = 'failed'
       checkIssuesJobKey.value = jobKey
-    } else if (kind === 'import') {
-      importIssues.value = []
     } else {
       publishIssues.value = []
     }
@@ -3017,7 +2867,7 @@ function clearStagingSummaryForError(jobKey: string | null): void {
 async function loadStaging(): Promise<void> {
   const generation = taskGeneration
   const forTask = taskId.value
-  const jobId = importJob.value?.id
+  const jobId = stagingJobId()
   const jobKey = jobKeyOfId(jobId)
   if (jobId === undefined || jobKey === null || forTask === null) {
     resetStagingState()
@@ -3029,7 +2879,7 @@ async function loadStaging(): Promise<void> {
       generation === taskGeneration
       && taskId.value === forTask
       && stagingSummaryRequestSeq === seq
-      && currentJobKeyOf('import') === jobKey
+      && stagingJobKey() === jobKey
   stagingLoading.value = true
   stagingSummaryState.value = 'loading'
   stagingSummaryJobKey.value = jobKey
@@ -3067,7 +2917,7 @@ async function loadStaging(): Promise<void> {
 async function loadStagingDetail(defCode: string, page: number): Promise<void> {
   const generation = taskGeneration
   const forTask = taskId.value
-  const jobId = importJob.value?.id
+  const jobId = stagingJobId()
   const jobKey = jobKeyOfId(jobId)
   if (jobId === undefined || jobKey === null || forTask === null) {
     return
@@ -3079,7 +2929,7 @@ async function loadStagingDetail(defCode: string, page: number): Promise<void> {
   const isCurrent = (): boolean =>
       generation === taskGeneration
       && taskId.value === forTask
-      && currentJobKeyOf('import') === jobKey
+      && stagingJobKey() === jobKey
       && latestStagingDetailRequest.get(defCode) === seq
   const previous = stagingDetailOf(defCode)
   updateStagingDetail(defCode, {

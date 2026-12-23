@@ -153,6 +153,85 @@ class ImportPrecheckLaunchTest {
     }
 
     @Test
+    void allowsCompletedTaskRerunAfterPrecheckSuccess() {
+        Task task = uploadReadyTask(Task.TaskType.IMPORT, "UPLOAD");
+        task.setStatus(Task.TaskStatus.COMPLETED);
+        List<TaskFile> uploads = List.of(uploadFile("A"), uploadFile("B"));
+        when(this.taskService.lockForUpdate(TASK_ID)).thenReturn(task);
+        when(this.taskFileRepository.findByTaskIdAndFileType(TASK_ID, "UPLOAD")).thenReturn(uploads);
+
+        Job job = this.jobService.createAndStartPrecheck(TASK_ID, approvedHash(uploads), null);
+
+        assertThat(job.getJobType()).isEqualTo(Job.JobType.PRECHECK);
+        assertThat(job.getStatus()).isEqualTo(Job.JobStatus.PENDING);
+    }
+
+    @Test
+    void allowsFailedTaskRetry() {
+        Task task = uploadReadyTask(Task.TaskType.IMPORT, "UPLOAD");
+        task.setStatus(Task.TaskStatus.FAILED);
+        List<TaskFile> uploads = List.of(uploadFile("A"), uploadFile("B"));
+        when(this.taskService.lockForUpdate(TASK_ID)).thenReturn(task);
+        when(this.taskFileRepository.findByTaskIdAndFileType(TASK_ID, "UPLOAD")).thenReturn(uploads);
+
+        Job job = this.jobService.createAndStartPrecheck(TASK_ID, approvedHash(uploads), null);
+
+        assertThat(job.getStatus()).isEqualTo(Job.JobStatus.PENDING);
+    }
+
+    @Test
+    void allowsRejectedTaskAtUploadStepToCreateNewPrecheck() {
+        Task task = uploadReadyTask(Task.TaskType.IMPORT, "UPLOAD");
+        task.setStatus(Task.TaskStatus.COMPLETED);
+        task.setReviewStatus(com.example.configmgr.task.entity.ReviewStatus.REJECTED);
+        List<TaskFile> uploads = List.of(uploadFile("A"), uploadFile("B"));
+        when(this.taskService.lockForUpdate(TASK_ID)).thenReturn(task);
+        when(this.taskFileRepository.findByTaskIdAndFileType(TASK_ID, "UPLOAD")).thenReturn(uploads);
+
+        Job job = this.jobService.createAndStartPrecheck(TASK_ID, approvedHash(uploads), null);
+
+        assertThat(job.getJobType()).isEqualTo(Job.JobType.PRECHECK);
+        assertThat(job.getStatus()).isEqualTo(Job.JobStatus.PENDING);
+        verify(this.taskService).writeImportPrecheckStepAfterJobLaunch(TASK_ID);
+    }
+
+    @Test
+    void refusesCancelledTaskAndSuccessfulPublishWithoutPendingRow() {
+        Task cancelled = uploadReadyTask(Task.TaskType.IMPORT, "UPLOAD");
+        cancelled.setStatus(Task.TaskStatus.CANCELLED);
+        when(this.taskService.lockForUpdate(TASK_ID)).thenReturn(cancelled);
+        assertThatThrownBy(() -> this.jobService.createAndStartPrecheck(TASK_ID, "hash", null))
+                .isInstanceOf(ConflictException.class)
+                .satisfies(ex -> assertThat(((ConflictException) ex).getCode()).isEqualTo("TASK_FINALIZED"));
+        verify(this.jobRepository, never()).save(any(Job.class));
+
+        Task published = uploadReadyTask(Task.TaskType.IMPORT, "UPLOAD");
+        published.setStatus(Task.TaskStatus.COMPLETED);
+        when(this.taskService.lockForUpdate(TASK_ID)).thenReturn(published);
+        when(this.jobRepository.findFirstByTaskIdAndJobTypeAndStatusInOrderByIdDesc(
+                anyLong(), any(), any())).thenReturn(Optional.of(new Job()));
+        assertThatThrownBy(() -> this.jobService.createAndStartPrecheck(TASK_ID, "hash", null))
+                .isInstanceOf(ConflictException.class)
+                .satisfies(ex -> assertThat(((ConflictException) ex).getCode()).isEqualTo("TASK_FINALIZED"));
+        verify(this.jobRepository, never()).save(any(Job.class));
+    }
+
+    @Test
+    void refusesReviewLockedTaskWithoutPendingRow() {
+        Task task = uploadReadyTask(Task.TaskType.IMPORT, "UPLOAD");
+        List<TaskFile> uploads = List.of(uploadFile("A"), uploadFile("B"));
+        when(this.taskService.lockForUpdate(TASK_ID)).thenReturn(task);
+        when(this.taskFileRepository.findByTaskIdAndFileType(TASK_ID, "UPLOAD")).thenReturn(uploads);
+        org.mockito.Mockito.doThrow(new ConflictException("REVIEW_LOCKED", "locked"))
+                .when(this.taskService).assertReviewInputUnlocked(task);
+
+        assertThatThrownBy(() -> this.jobService.createAndStartPrecheck(TASK_ID, approvedHash(uploads), null))
+                .isInstanceOf(ConflictException.class)
+                .satisfies(ex -> assertThat(((ConflictException) ex).getCode()).isEqualTo("REVIEW_LOCKED"));
+        verify(this.jobRepository, never()).save(any(Job.class));
+    }
+
+    @Test
     void refusesWhenTaskIsNotAtUploadStep() {
         Task task = uploadReadyTask(Task.TaskType.IMPORT, "PRECHECK");
         when(this.taskService.lockForUpdate(TASK_ID)).thenReturn(task);

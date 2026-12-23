@@ -50,6 +50,8 @@ class TaskRepositoryReviewTest {
     private FileStorageService fileStorage;
     @Autowired
     private TaskFileRepository taskFileRepository;
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     private static final String REVIEW_DEF = "TA_REVIEW_REPO_DEF";
 
@@ -135,8 +137,25 @@ class TaskRepositoryReviewTest {
         taskService.selectDefs(taskId, List.of(REVIEW_DEF));
         String resultJson = seedUploadSnapshot(taskId, REVIEW_DEF, "snapshot-v1".getBytes(StandardCharsets.UTF_8));
         saveJob(taskId, Job.JobType.PRECHECK, resultJson);
-        saveJob(taskId, Job.JobType.IMPORT, null);
         return taskId;
+    }
+
+    @Test
+    void v12DropsImportReviewColumnsAndTaskJsonOmitsLegacyFields() throws Exception {
+        Integer removed = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'TASKS' "
+                        + "AND COLUMN_NAME IN ('REJECTED_IMPORT_JOB_ID', 'REVIEW_IMPORT_JOB_ID')", Integer.class);
+        Integer retained = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'TASKS' "
+                        + "AND COLUMN_NAME IN ('REJECTED_AT', 'REVIEW_PRECHECK_JOB_ID')", Integer.class);
+        assertThat(removed).isZero();
+        assertThat(retained).isEqualTo(2);
+        long taskId = taskService.create(Task.TaskType.IMPORT, "repo-legacy-columns").getId();
+        Task task = taskService.findById(taskId);
+        String json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(task);
+        JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
+        assertThat(node.has("reviewImportJobId")).isFalse();
+        assertThat(node.has("rejectedImportJobId")).isFalse();
     }
 
     private void saveJob(long taskId, Job.JobType type, String resultJson) {

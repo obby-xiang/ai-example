@@ -131,6 +131,7 @@ function importTask(overrides: Partial<Task> = {}): Task {
     status: 'ACTIVE',
     settingsJson: '{"importMode":"MERGE"}',
     version: '1',
+    reviewPrecheckJobId: 12,
     items: [{id: 1, taskId: 3, defCode: 'CURRENCY', sortOrder: 0, status: 'CHECKED'}],
     ...overrides
   }
@@ -182,7 +183,6 @@ interface WizardState extends Record<string, unknown> {
   stepIndex: number
   task: Task | null
   checkJob: Job | null
-  importJob: Job | null
   publishJob: Job | null
   stagingSummary: Array<{defCode: string; rowCount: number}>
   stagingDetails: Record<string, unknown>
@@ -312,7 +312,6 @@ describe('导入共享配置项表格：单实例、步骤状态列与只读控�
     expect(selector.props('showExpand')).toBe(true)
     expect(selector.props('selectionDisabled')).toBe(true)
     expect(selector.props('editDisabled')).toBe(true)
-    expect(statusCell('CURRENCY')).toContain('导入通过')
     expect(statusCell('CURRENCY')).toContain('待发布')
     expect(statusCell('CURRENCY')).toContain('120 行暂存')
 
@@ -476,7 +475,7 @@ describe('I-1 暂存摘要与明细的单调请求 fence', () => {
     expect(state.stagingSummary).toEqual([{defCode: 'CURRENCY', rowCount: 20}])
   })
 
-  it('loadStaging 校验当前 IMPORT 作业身份：同任务换作业后旧摘要响应不得覆盖', async () => {
+  it('loadStaging 校验当前绑定 PRECHECK 作业身份：换绑定后旧摘要响应不得覆盖', async () => {
     api.getTask.mockResolvedValue(importTask({currentStep: 'PUBLISH', reviewStatus: 'APPROVED'}))
     api.getDiff.mockResolvedValueOnce({items: [{defCode: 'CURRENCY', rowCount: 1}]})
     const oldDiff = deferred<{items: Array<{defCode: string; rowCount: number}>}>()
@@ -488,10 +487,11 @@ describe('I-1 暂存摘要与明细的单调请求 fence', () => {
     const oldLoad = state.loadStaging()
     await flushPromises()
 
-    api.listJobs.mockResolvedValue([
-      makeJob(11, 'PRECHECK', 'COMPLETED', {resultJson: precheckResult(), createdAt: '2026-12-20T02:01:00'}),
-      makeJob(13, 'IMPORT', 'COMPLETED', {createdAt: '2026-12-20T03:00:00'})
-    ])
+    api.getTask.mockResolvedValue(importTask({
+      currentStep: 'PUBLISH',
+      reviewStatus: 'APPROVED',
+      reviewPrecheckJobId: 13
+    }))
     window.dispatchEvent(new Event('focus'))
     await flushMany()
 
@@ -708,16 +708,17 @@ describe('M-2 未知/失败与真实未上传/0 行/无暂存分别展示', () =
     expect(failedText).not.toContain('0 行暂存')
   })
 
-  it('同任务换 IMPORT 作业后旧摘要失效，暂存状态显示未知而非暂无暂存', async () => {
+  it('同任务换绑定 PRECHECK 后旧摘要失效，暂存状态显示未知而非暂无暂存', async () => {
     api.getTask.mockResolvedValue(importTask({currentStep: 'PUBLISH', reviewStatus: 'APPROVED'}))
     const view = await mountWizard()
     const selector = selectorOf(view)
     expect(selector.find('.def-status-cell[data-def-code="CURRENCY"]').text()).toContain('120 行暂存')
 
-    api.listJobs.mockResolvedValue([
-      makeJob(11, 'PRECHECK', 'COMPLETED', {resultJson: precheckResult(), createdAt: '2026-12-20T02:01:00'}),
-      makeJob(13, 'IMPORT', 'COMPLETED', {createdAt: '2026-12-20T03:00:00'})
-    ])
+    api.getTask.mockResolvedValue(importTask({
+      currentStep: 'PUBLISH',
+      reviewStatus: 'APPROVED',
+      reviewPrecheckJobId: 13
+    }))
     window.dispatchEvent(new Event('focus'))
     await flushMany()
     const text = selector.find('.def-status-cell[data-def-code="CURRENCY"]').text()
@@ -738,11 +739,17 @@ describe('Minor-3 发布卡片主体：失败/未知不显示“暂无数据”'
 
     wrapper?.unmount()
     api.getDiff.mockResolvedValue({items: [{defCode: 'CURRENCY', rowCount: 120}]})
-    const unknownView = await mountWizard()
-    api.listJobs.mockResolvedValue([
-      makeJob(11, 'PRECHECK', 'COMPLETED', {resultJson: precheckResult(), createdAt: '2026-12-20T02:01:00'}),
-      makeJob(13, 'IMPORT', 'COMPLETED', {createdAt: '2026-12-20T03:00:00'})
-    ])
+    const unknownView = await mountWizard(importTask({
+      currentStep: 'PUBLISH',
+      reviewStatus: 'APPROVED',
+      reviewPrecheckJobId: 12
+    }))
+    expect(api.getDiff).toHaveBeenCalledWith(12, expect.objectContaining({useTestIdentity: true}))
+    api.getTask.mockResolvedValue(importTask({
+      currentStep: 'PUBLISH',
+      reviewStatus: 'APPROVED',
+      reviewPrecheckJobId: 13
+    }))
     window.dispatchEvent(new Event('focus'))
     await flushMany()
     const unknownCardText = unknownView.find('.el-card').text()

@@ -84,10 +84,6 @@ public class Task {
     @Column(name = "rejected_at")
     private LocalDateTime rejectedAt;
 
-    @JsonProperty("rejectedImportJobId")
-    @Column(name = "rejected_import_job_id")
-    private Long rejectedImportJobId;
-
     @JsonProperty("submitterId")
     @Column(name = "submitter_id")
     private Long submitterId;
@@ -95,10 +91,6 @@ public class Task {
     @JsonProperty("reviewPrecheckJobId")
     @Column(name = "review_precheck_job_id")
     private Long reviewPrecheckJobId;
-
-    @JsonProperty("reviewImportJobId")
-    @Column(name = "review_import_job_id")
-    private Long reviewImportJobId;
 
     @JsonProperty("version")
     @Version

@@ -30,6 +30,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -52,8 +53,13 @@ import java.util.Set;
  * 有界批写；引用完整性使用本轮临时索引做定向存在性查询。
  *
  * <p>新预检先检查本任务全部其他作业均为终态且 runner 已退出（任一在途、存活或状态不可确认
- * 均失败关闭），随后才按 id keyset 清理本任务旧索引与其他作业陈旧候选；清理成功后才允许
- * IMPORT 清空旧暂存。每个引用目标 pair 每轮最多读取一次正式表，暂存行保存后同事务写入本轮
+ * 均失败关闭），随后才按 id keyset 清理本任务旧索引与其他作业陈旧候选；IMPORT 任务在预检
+ * 开始时清空旧暂存。进入任何清理前先按权威状态轻量读取本作业，记录不存在或不在
+ * PENDING/RUNNING 时直接返回，重复触发已终态作业不产生副作用。全部校验成功且未取消后由
+ * {@link PrecheckStagingConsumer} 在同一 PRECHECK 仅消费本轮实际 staged 的 item（EXPORT 任务
+ * 与 EXPORT 回退/未写暂存的 item 不调用消费，保留校验进度），消费期间父作业进度保留
+ * non-staged 校验行数基线并使用全任务校验总行数。
+ * 每个引用目标 pair 每轮最多读取一次正式表，暂存行保存后同事务写入本轮
  * 索引。正常退出（COMPLETED/FAILED/CANCELLED）在当前事务内按 id keyset 清理本作业全部临时
  * 索引。EXPORT（以及 EXPORT 回退文件）不写入暂存，引用校验只使用本轮正式索引。
  * 失败/取消只保留本轮已写入的新暂存。状态/进度落库口径见 {@link JobProgressService}（⑤）；
@@ -88,10 +94,14 @@ public class PrecheckJobRunner {
     private final ReferenceValueRepository referenceValueRepository;
     private final PrecheckReferenceIndexService referenceIndexService;
     private final ManagedEntityReleaser entityReleaser;
+    private final PrecheckStagingConsumer stagingConsumer;
 
     @Transactional
     public void run(Job job) {
         final Long jobId = job.getId();
+        if (!isInFlight(jobId)) {
+            return;
+        }
         final Long taskId = job.getTaskId();
         registerRollbackConvergence(job);
         RunState state = new RunState();
@@ -122,18 +132,114 @@ public class PrecheckJobRunner {
         } catch (Exception e) {
             log.error("Precheck job failed", e);
             state.totalErrors++;
+            finishOrConvergeOpenItems(job, state);
             referenceIndexService.clearJobIndexes(jobId);
             terminalWriter.complete(job, Job.JobStatus.FAILED, state.totalErrors, state.totalWarnings,
                     state.processedRows, state.totalRows);
             return;
         }
-        Job.JobStatus status = state.cancelled ? Job.JobStatus.CANCELLED
-                : (state.totalErrors > 0 ? Job.JobStatus.FAILED : Job.JobStatus.COMPLETED);
-        writeFingerprintSummary(jobId, fingerprintSummary);
         state.totalRows = JobProgressTotals.denominator(0, state.discoveredRows, 0);
+        maybeConsumeStaging(job, state, importTask);
+        finishOrConvergeOpenItems(job, state);
+        Job.JobStatus status = statusOf(state);
+        writeFingerprintSummary(jobId, fingerprintSummary);
         referenceIndexService.clearJobIndexes(jobId);
         terminalWriter.complete(job, status, state.totalErrors, state.totalWarnings,
                 state.processedRows, state.totalRows);
+    }
+
+    private void maybeConsumeStaging(Job job, RunState state, boolean importTask) {
+        if (importTask && !state.cancelled && state.totalErrors == 0) {
+            consumeStaging(job, state);
+        }
+    }
+
+    private Job.JobStatus statusOf(RunState state) {
+        if (state.cancelled) {
+            return Job.JobStatus.CANCELLED;
+        }
+        return state.totalErrors > 0 ? Job.JobStatus.FAILED : Job.JobStatus.COMPLETED;
+    }
+
+    private void consumeStaging(Job job, RunState state) {
+        List<OpenItem> stagedItems = state.openItems.values().stream()
+                .filter(open -> open.staged)
+                .toList();
+        if (CollectionUtils.isEmpty(stagedItems)) {
+            return;
+        }
+        int stagedValidationRows = stagedItems.stream().mapToInt(open -> open.total).sum();
+        int nonStagedRows = Math.max(0, state.processedRows - stagedValidationRows);
+        List<PrecheckStagingConsumer.PrecheckItemRef> refs = stagedItems.stream()
+                .map(open -> new PrecheckStagingConsumer.PrecheckItemRef(open.defCode, open.itemId))
+                .toList();
+        PrecheckStagingConsumer.ConsumeResult result;
+        try {
+            result = stagingConsumer.consume(job, refs, nonStagedRows, state.totalRows);
+        } catch (RuntimeException ex) {
+            log.error("Precheck staging consumption failed jobId={}", job.getId(), ex);
+            state.consumeFailed = true;
+            state.totalErrors++;
+            return;
+        }
+        if (result == null) {
+            log.error("Precheck staging consumption returned no result jobId={}", job.getId());
+            state.consumeFailed = true;
+            state.totalErrors++;
+            return;
+        }
+        applyConsumedProgress(state, result.progress());
+        state.processedRows = result.processedRows();
+        if (result.outcome() == PrecheckStagingConsumer.Outcome.CANCELLED) {
+            state.cancelled = true;
+            return;
+        }
+        if (result.outcome() == PrecheckStagingConsumer.Outcome.FAILED) {
+            state.consumeFailed = true;
+            state.totalErrors++;
+            saveRowIssue(job, StringUtils.defaultIfBlank(result.failedDefCode(), "-"), null, null, null,
+                    "导入过程出错，请查看服务日志或稍后重试");
+        }
+    }
+
+    private void applyConsumedProgress(RunState state, List<PrecheckStagingConsumer.ItemProgress> progress) {
+        for (PrecheckStagingConsumer.ItemProgress item : progress) {
+            OpenItem open = state.openItems.get(item.itemId());
+            if (open != null) {
+                open.processed = item.processed();
+                open.total = item.total();
+            }
+        }
+    }
+
+    private void finishOrConvergeOpenItems(Job job, RunState state) {
+        if (MapUtils.isEmpty(state.openItems)) {
+            return;
+        }
+        boolean completed = !state.cancelled && !state.consumeFailed && state.totalErrors == 0;
+        for (OpenItem open : state.openItems.values()) {
+            if (state.cancelled) {
+                progressService.isItemFinished(open.itemId, "CANCELLED", open.processed, open.total);
+            } else if (completed) {
+                progressService.isItemFinished(open.itemId, "COMPLETED", open.processed, open.total);
+            } else {
+                progressService.isItemFinished(open.itemId, "FAILED", open.processed, open.total);
+                taskService.updateItemStatus(job.getTaskId(), open.defCode, "FAILED");
+            }
+        }
+        state.openItems.clear();
+    }
+
+    private boolean isInFlight(Long jobId) {
+        Optional<JobRepository.CancelState> current = jobRepository.findCancelStateById(jobId);
+        if (current.isEmpty() || !IN_FLIGHT.contains(current.get().getStatus())) {
+            if (log.isDebugEnabled()) {
+                log.debug("Precheck job skipped before cleanup; not in flight jobId={} status={}", jobId,
+                        current.isPresent() ? current.get().getStatus() : null);
+            }
+            return false;
+        }
+        return true;
     }
 
     private boolean isImportTask(Long taskId) {
@@ -161,6 +267,7 @@ public class PrecheckJobRunner {
                 break;
             }
             state.startedItems++;
+            state.openItems.put(itemId, new OpenItem(defCode, itemId));
             processItem(job, defCode, itemId, CollectionUtils.size(sorted), importTask, fingerprintSummary, state);
             if (state.cancelled) {
                 break;
@@ -203,7 +310,6 @@ public class PrecheckJobRunner {
             readRows(file, ctx);
         } catch (CancellationSignal cancelled) {
             state.cancelled = true;
-            progressService.isItemFinished(itemId, "CANCELLED", item.rowsSeen, item.defTotal);
             return;
         } catch (Exception e) {
             flushQuietly(ctx);
@@ -276,6 +382,11 @@ public class PrecheckJobRunner {
 
     private void afterRow(ItemContext ctx, boolean staged) throws Exception {
         ItemState item = ctx.item;
+        OpenItem open = ctx.state.openItems.get(ctx.itemId);
+        if (open != null) {
+            open.processed = item.rowsSeen;
+            open.total = item.defTotal;
+        }
         if (item.rowsSeen == 1 || item.rowsSeen % batchSize() == 0) {
             Thread.sleep(appProperties.getJob().getDemoBatchDelayMs());
             progressService.isItemUpdated(ctx.itemId, item.rowsSeen, item.defTotal);
@@ -496,11 +607,20 @@ public class PrecheckJobRunner {
         ctx.state.totalWarnings += item.rowWarnings;
         ctx.state.finishedDefRows += item.rowsSeen;
         ctx.state.processedRows = ctx.state.finishedDefRows;
-        progressService.isItemFinished(ctx.itemId, item.rowErrors > 0 ? "FAILED" : "COMPLETED",
-                item.rowsSeen, item.rowsSeen);
+        if (item.rowErrors > 0) {
+            ctx.state.openItems.remove(ctx.itemId);
+            progressService.isItemFinished(ctx.itemId, "FAILED", item.rowsSeen, item.rowsSeen);
+            taskService.updateItemStatus(ctx.job.getTaskId(), ctx.defCode, "FAILED");
+        } else {
+            OpenItem open = ctx.state.openItems.get(ctx.itemId);
+            if (open != null) {
+                open.processed = item.rowsSeen;
+                open.total = item.rowsSeen;
+                open.staged = ctx.stage;
+            }
+            taskService.updateItemStatus(ctx.job.getTaskId(), ctx.defCode, "CHECKED");
+        }
         progressService.snapshot(ctx.job.getId(), ctx.state.processedRows, ctx.state.totalRows);
-        taskService.updateItemStatus(ctx.job.getTaskId(), ctx.defCode,
-                item.rowErrors > 0 ? "FAILED" : "CHECKED");
         log.debug("Precheck item finished defCode={} fileType={} rows={}",
                 ctx.defCode, file.getFileType(), item.rowsSeen);
     }
@@ -508,6 +628,7 @@ public class PrecheckJobRunner {
     private void failItem(Job job, String defCode, Long itemId, RunState state, String message) {
         saveRowIssue(job, defCode, null, null, null, message);
         state.totalErrors++;
+        state.openItems.remove(itemId);
         progressService.isItemFinished(itemId, "FAILED", 0, 0);
         taskService.updateItemStatus(job.getTaskId(), defCode, "FAILED");
     }
@@ -538,6 +659,7 @@ public class PrecheckJobRunner {
         state.processedRows = state.finishedDefRows;
         state.totalRows = JobProgressTotals.denominator(0, state.discoveredRows,
                 itemCount - state.startedItems);
+        state.openItems.remove(itemId);
         progressService.isItemFailureCompensated(itemId,
                 Math.max(item.defTotal, item.rowsSeen), item.rowsSeen);
         taskService.updateItemStatus(job.getTaskId(), defCode, "FAILED");
@@ -545,6 +667,7 @@ public class PrecheckJobRunner {
 
     private static final class RunState {
         private boolean cancelled;
+        private boolean consumeFailed;
         private int totalErrors;
         private int totalWarnings;
         private int processedRows;
@@ -553,6 +676,20 @@ public class PrecheckJobRunner {
         private int finishedDefRows;
         private int totalRows;
         private final Set<ReferencePair> indexedReferencePairs = new HashSet<>();
+        private final Map<Long, OpenItem> openItems = new LinkedHashMap<>();
+    }
+
+    private static final class OpenItem {
+        private final String defCode;
+        private final Long itemId;
+        private int processed;
+        private int total;
+        private boolean staged;
+
+        private OpenItem(String defCode, Long itemId) {
+            this.defCode = defCode;
+            this.itemId = itemId;
+        }
     }
 
     private static final class ItemState {

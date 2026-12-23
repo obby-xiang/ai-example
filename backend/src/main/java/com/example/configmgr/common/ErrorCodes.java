@@ -337,6 +337,10 @@ public final class ErrorCodes {
      */
     public static final String JOB_ALREADY_RUNNING = "JOB_ALREADY_RUNNING";
     /**
+     * 409：IMPORT 独立作业入口已退役；预检静默消费暂存，不再创建 IMPORT 作业。
+     */
+    public static final String JOB_TYPE_RETIRED = "JOB_TYPE_RETIRED";
+    /**
      * 409：任务已终态（不可再改）。
      */
     public static final String TASK_FINALIZED = "TASK_FINALIZED";

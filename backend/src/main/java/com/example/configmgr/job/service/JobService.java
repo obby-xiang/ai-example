@@ -75,7 +75,7 @@ public class JobService {
      *
      * <p><b>终态判据与真实作业一致</b>：CANCELLED 恒拒；其余任务状态仅作展示，
      * 最终作业按任务类型核对 —— IMPORT 须存在 PUBLISH 成功作业、EXPORT 须存在 EXPORT 成功作业。
-     * 预检查成功不构成最终作业，因此人工 PRECHECK / IMPORT 仍可按既有作业口径继续；
+     * 预检查成功不构成最终作业，因此人工 PRECHECK 仍可按既有作业口径继续；
      * 任务联动写失败导致 ACTIVE/FAILED 残留时，已有成功最终作业同样拒绝重复创建。
      *
      * <p>与 {@link #assertNoJobInFlight} 同在落库之前抛出（被拒请求不留 PENDING 行）。
@@ -111,7 +111,7 @@ public class JobService {
                             + "Create a new task if you want to start again");
         }
         // 以真实成功作业为准，任务状态只作展示：联动写失败时即使仍为 ACTIVE/FAILED 也不得重复创建。
-        // IMPORT 的最终作业是 PUBLISH；预检查成功本身不构成终态，仍可继续导入/发布。
+        // IMPORT 的最终作业是 PUBLISH；预检查成功本身不构成终态，仍可继续预检/发布。
         Job.JobType finalJobType = task.getType() == Task.TaskType.IMPORT
                 ? Job.JobType.PUBLISH : Job.JobType.EXPORT;
         boolean hasFinalJob = jobRepository
@@ -183,7 +183,7 @@ public class JobService {
      *     同任务 + 同类型已有 PENDING/RUNNING 作业时拒绝新建 —— 否则两个导出并发写同一
      *     {@code task_files(task, def, EXPORT)} 行（后发者覆盖），进度也互不感知；</li>
      * <li><b>预检查阻断 → 409 {@code PRECHECK_NOT_PASSED}</b>（{@link #assertPrecheckPassed}）：
-     *     IMPORT/PUBLISH 前必须存在一次<b>通过</b>的 PRECHECK —— 否则未通过校验的数据可直接写暂存并发布。</li>
+     *     PUBLISH 前必须存在一次<b>通过</b>的 PRECHECK —— 否则未通过校验的数据可直接写暂存并发布。</li>
      * </ol>
      *
      * <p>两者都在<b>作业落库之前</b>抛出，故被拒的请求不会留下 PENDING 作业行（不会反过来把互斥守卫钉死）。
@@ -192,6 +192,10 @@ public class JobService {
      */
     @Transactional
     public Job createAndStart(Long taskId, Job.JobType jobType) {
+        if (jobType == Job.JobType.IMPORT) {
+            throw new ConflictException(ErrorCodes.JOB_TYPE_RETIRED,
+                    "Standalone IMPORT jobs are retired; precheck consumes staging silently");
+        }
         return createAndStart(taskId, jobType, ignored -> {
         });
     }
@@ -226,10 +230,7 @@ public class JobService {
             throw new ConflictException(ErrorCodes.TASK_TYPE_INVALID,
                     "Task #" + task.getId() + " is not an IMPORT task; precheck launch is refused");
         }
-        if (task.getStatus() != Task.TaskStatus.ACTIVE) {
-            throw new ConflictException(ErrorCodes.TASK_FINALIZED,
-                    "Task #" + task.getId() + " is not ACTIVE; precheck launch is refused");
-        }
+        assertTaskNotFinalized(task, Job.JobType.PRECHECK);
         if (!TaskSteps.UPLOAD.equals(task.getCurrentStep())) {
             throw new ConflictException(ErrorCodes.STEP_NOT_IN_SEQUENCE,
                     "Task #" + task.getId() + " is not at the UPLOAD step; precheck launch is refused");
@@ -262,6 +263,10 @@ public class JobService {
     }
 
     private Job createAndStartLocked(Long taskId, Task lockedTask, Job.JobType jobType, LongConsumer beforeStart) {
+        if (jobType == Job.JobType.IMPORT) {
+            throw new ConflictException(ErrorCodes.JOB_TYPE_RETIRED,
+                    "Standalone IMPORT jobs are retired; precheck consumes staging silently");
+        }
         assertTaskNotFinalized(lockedTask, jobType);
         assertNoJobInFlight(taskId, jobType);
         // 同任务在途（非终态）作业的 runner 未退出时仍是写者；新建任何类型作业前都查共享 runner 存活。
@@ -298,14 +303,14 @@ public class JobService {
     }
 
     /**
-     * 复核与发布门禁：PRECHECK/IMPORT 在复核锁定态禁止新建；PUBLISH 仅允许 IMPORT 任务在
-     * APPROVED 且最新 PRECHECK/IMPORT 仍等于绑定快照时创建。
+     * 复核与发布门禁：PRECHECK 在复核锁定态禁止新建；PUBLISH 仅允许 IMPORT 任务在
+     * APPROVED 且最新 PRECHECK 仍等于绑定快照时创建。
      */
     private void assertReviewAllowed(Task lockedTask, Job.JobType jobType) {
         if (jobType == Job.JobType.EXPORT) {
             return;
         }
-        if (jobType == Job.JobType.PRECHECK || jobType == Job.JobType.IMPORT) {
+        if (jobType == Job.JobType.PRECHECK) {
             taskService.assertReviewInputUnlocked(lockedTask);
             return;
         }
@@ -320,19 +325,13 @@ public class JobService {
 
     private void assertPublishSnapshotCurrent(Task task) {
         Long boundPrecheckId = task.getReviewPrecheckJobId();
-        Long boundImportId = task.getReviewImportJobId();
-        if (boundPrecheckId == null || boundImportId == null) {
-            throw reviewStale(task.getId(), "the approved task has no bound precheck/import snapshot");
+        if (boundPrecheckId == null) {
+            throw reviewStale(task.getId(), "the approved task has no bound precheck snapshot");
         }
         Job precheck = latestPrecheck(task.getId()).orElse(null);
-        Job imported = jobRepository
-                .findTopByTaskIdAndJobTypeOrderByCreatedAtDescIdDesc(task.getId(), Job.JobType.IMPORT)
-                .orElse(null);
-        if (!isCompletedWithoutReviewErrors(precheck) || !isCompletedWithoutReviewErrors(imported)
-                || !Objects.equals(precheck.getId(), boundPrecheckId)
-                || !Objects.equals(imported.getId(), boundImportId)) {
-            throw reviewStale(task.getId(),
-                    "latest PRECHECK/IMPORT no longer matches the approved snapshot");
+        if (!isCompletedWithoutReviewErrors(precheck)
+                || !Objects.equals(precheck.getId(), boundPrecheckId)) {
+            throw reviewStale(task.getId(), "latest PRECHECK no longer matches the approved snapshot");
         }
         ConflictException drift = reviewImportConflict(task.getId(), precheck);
         if (drift != null) {
@@ -802,20 +801,20 @@ public class JobService {
     }
 
     /**
-     * 预检查阻断守卫（409 {@code PRECHECK_NOT_PASSED}）：{@code IMPORT}/{@code PUBLISH} 前必须有一次
+     * 预检查阻断守卫（409 {@code PRECHECK_NOT_PASSED}）：{@code PUBLISH} 前必须有一次
      * <b>COMPLETED 且 errorCount==0</b> 的 PRECHECK。
      *
      * <p><b>从严口径</b>：
      * 该任务没有 PRECHECK 记录、最近一次 PRECHECK 未结束（PENDING/RUNNING）、被取消，
-     * 或已结束但有错误 → 一律拒绝。即"预检查通过"是导入/发布的前置条件，而不是提示。
+     * 或已结束但有错误 → 一律拒绝。即"预检查通过"是发布的前置条件，而不是提示。
      *
      * <p>EXPORT/PRECHECK 不受本守卫约束（导出读已发布数据、预检查本身即该守卫的前置动作）。
      *
-     * <p><b>第二道判据（IMPORT / PUBLISH）</b>：状态是"最近一次通过"也不再充分 ——
+     * <p><b>第二道判据（PUBLISH）</b>：状态是"最近一次通过"也不再充分 ——
      * 上传件在预检查通过后被替换/重新保存（sha256、size、{@code @Version} 或不可变存储键变化）、
      * 任务项集合漂移或暂存出现当前任务项之外的旧配置/数量变化时，旧的一次通过<b>不应</b>再放行。
-     * IMPORT 与 PUBLISH 均追加 {@link #importFingerprintConflict} 的同轮快照比对
-     * （409 {@code PRECHECK_STALE}）；PUBLISH 另由复核门禁的绑定快照校验
+     * PUBLISH 追加 {@link #importFingerprintConflict} 的同轮快照比对
+     * （409 {@code PRECHECK_STALE}），并由复核门禁的绑定快照校验
      * （{@link #assertPublishSnapshotCurrent}）兜底。
      */
     private void assertPrecheckPassed(Long taskId, Job.JobType jobType) {
@@ -831,7 +830,7 @@ public class JobService {
      * @return 冲突（非 null 即"预检查未通过/已失效"）；{@code null} 表示通过
      */
     public ConflictException precheckConflict(Long taskId, Job.JobType jobType) {
-        if (jobType != Job.JobType.IMPORT && jobType != Job.JobType.PUBLISH) {
+        if (jobType != Job.JobType.PUBLISH) {
             return null;
         }
         Job precheck = latestPrecheck(taskId).orElse(null);
@@ -847,10 +846,7 @@ public class JobService {
                             + " errors (PRECHECK_NOT_PASSED). Fix the data and pass precheck before starting "
                             + jobType);
         }
-        if (jobType == Job.JobType.IMPORT || jobType == Job.JobType.PUBLISH) {
-            return importFingerprintConflict(taskId, precheck);
-        }
-        return null;
+        return importFingerprintConflict(taskId, precheck);
     }
 
     /**

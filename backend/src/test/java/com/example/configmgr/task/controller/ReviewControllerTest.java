@@ -203,7 +203,6 @@ class ReviewControllerTest {
         taskService.selectDefs(taskId, List.of(REVIEW_DEF));
         String resultJson = seedUploadSnapshot(taskId, REVIEW_DEF, "snapshot-v1".getBytes(StandardCharsets.UTF_8));
         saveJob(taskId, Job.JobType.PRECHECK, resultJson);
-        saveJob(taskId, Job.JobType.IMPORT, null);
         return taskId;
     }
 
