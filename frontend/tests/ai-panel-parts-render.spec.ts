@@ -6748,3 +6748,40 @@ describe('2026-12-16 · 反馈功能移除契约（生产链）', () => {
     wrapper.unmount()
   })
 })
+
+describe('Task 4 · 成功启动工具最终事实展示', () => {
+  it('文件名含 Error:/.java 的成功启动工具显示最终事实且不进入内部诊断', async () => {
+    const factText = '导入预检作业 #20002 已启动：Error: 报表.java、Report.java 已受理'
+    const exportArgs = JSON.stringify({
+      taskId: '7',
+      items: [{defCode: 'CURRENCY', conditions: {}}],
+      currentValues: [{defCode: 'CURRENCY', conditions: {}}],
+      schema: [{defCode: 'CURRENCY', defName: '币种', level: 'GLOBAL', fields: []}],
+      revision: '4',
+      fingerprint: 'fp-4'
+    })
+    const message = buildMessage([{
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'export-java-name',
+      name: 'start_export',
+      kind2: 'CONFIRM',
+      status: 'succeeded',
+      outcome: 'ok',
+      decision: 'approved',
+      args: exportArgs,
+      result: factText,
+      submittedValues: {taskId: '7', items: [{defCode: 'CURRENCY', conditions: {}}], revision: '4', fingerprint: 'fp-4'},
+      requiresAction: false
+    }])
+    message.id = 'a-java-name'
+    const wrapper = await mountPanel([message])
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="export-filter-final-fact"]').text()).toBe(factText)
+    expect(wrapper.find('[data-testid="ro-diagnostics-export-java-name"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="card-diagnostics-export-java-name"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain(factText)
+    wrapper.unmount()
+  })
+})

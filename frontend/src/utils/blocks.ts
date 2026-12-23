@@ -11,8 +11,9 @@
  * {@link isBlockExpanded}，用户触碰记录存 store 的 `expandedBlocks`（会话内内存态）。
  */
 import {isEmpty, isFinite, isNil, isObjectLike, last, toUpper, trim} from 'lodash'
-import {GENERATIVE_FORM_TOOL, type MessagePart, type ReasoningPart, type ToolPart, type ToolRunStatus} from '@/types/ai'
-import type {SseExportFilterPending, SseImportPreparePending} from '@/types/sse'
+import {GENERATIVE_FORM_TOOL, type ImportPrepareSubmission, type MessagePart, type ReasoningPart, type ToolPart, type ToolRunStatus} from '@/types/ai'
+import type {SseExportFilterPending, SseImportPreparePending, ToolPreflight, ToolPreflightSummary} from '@/types/sse'
+import {parseImportPrepareSubmission} from '@/utils/import-prepare-submission'
 import {DEFINITION_DISPLAY_SNAPSHOT_KEY, parseFormSchema, type FormSpec} from '@/types/form-schema'
 import {conditionSummaryText, conditionSummaryView, isConditionEmpty, type ConditionOperator, type ConditionSummaryView, type FieldQueryCondition} from '@/types/condition'
 import {translate} from '@/composables/useCopy'
@@ -788,12 +789,100 @@ function optionLabel(field: FormFieldLite, value: unknown): string {
     return pick(value)
 }
 
+/** 宿主启动工具：最终事实与提交快照共用这两个工具名。 */
+export function isStartLaunchTool(name: string): boolean {
+    return name === 'start_export' || name === 'start_precheck'
+}
+
+/** 完整 preflight 的 submission 经严格解析；摘要形态/缺失/非法形状一律按无快照。 */
+export function importPreflightSubmission(
+    preflight: ToolPreflight | ToolPreflightSummary | null | undefined
+): ImportPrepareSubmission | null {
+    if (preflight == null || !('submission' in preflight)) {
+        return null
+    }
+    return parseImportPrepareSubmission(preflight.submission)
+}
+
+/** 从已确认的 EXPORT 参数推导提交快照；待决初始参数缺少完整身份时返回 null。 */
+function exportSubmissionFromArgs(args: string | null | undefined): Record<string, unknown> | null {
+    const value = parsedArgsOf(args)
+    if (value === null) {
+        return null
+    }
+    const taskId = value.taskId
+    const revision = value.revision
+    const fingerprint = value.fingerprint
+    const items = Array.isArray(value.items)
+        ? value.items
+        : Array.isArray(value.currentValues) ? value.currentValues : null
+    if ((typeof taskId !== 'string' || !/^\d+$/.test(taskId))
+        || (typeof revision !== 'string' || !/^\d+$/.test(revision))
+        || typeof fingerprint !== 'string' || fingerprint === ''
+        || items === null) {
+        return null
+    }
+    return {taskId, items, revision, fingerprint}
+}
+
+/** 启动工具的有效提交快照：已有有效值优先，其次完整 preflight submission / 已确认参数。 */
+export function startLaunchSubmissionOf(
+    name: string,
+    submittedValues: unknown,
+    args: string | null | undefined,
+    preflight: ToolPreflight | ToolPreflightSummary | null | undefined
+): Record<string, unknown> | null {
+    if (name === 'start_precheck') {
+        const existing = parseImportPrepareSubmission(submittedValues)
+        if (existing !== null) {
+            return existing as unknown as Record<string, unknown>
+        }
+        const fromPreflight = importPreflightSubmission(preflight)
+        return fromPreflight === null ? null : fromPreflight as unknown as Record<string, unknown>
+    }
+    if (name === 'start_export') {
+        if (isObjectLike(submittedValues) && Array.isArray((submittedValues as Record<string, unknown>).items)) {
+            return submittedValues as Record<string, unknown>
+        }
+        return exportSubmissionFromArgs(args)
+    }
+    return null
+}
+
+/** 启动工具是否已有权威提交快照（有效 submittedValues 或完整 preflight submission）。 */
+export function hasStartSubmissionSnapshot(part: ToolPart): boolean {
+    if (part.name === 'start_precheck') {
+        return parseImportPrepareSubmission(part.submittedValues) !== null
+            || importPreflightSubmission(part.preflight) !== null
+    }
+    if (part.name === 'start_export') {
+        return isObjectLike(part.submittedValues)
+            && Array.isArray((part.submittedValues as Record<string, unknown>).items)
+    }
+    return false
+}
+
+/** 提交中：提前批准帧已到（approved + running），但尚无权威提交快照。 */
+export function isStartToolSubmitting(part: ToolPart): boolean {
+    return isStartLaunchTool(part.name)
+        && part.decision === 'approved'
+        && part.status === 'running'
+        && !hasStartSubmissionSnapshot(part)
+}
+
 /** 无决定、无提交值时，这些状态仍属于执行侧，不得冒充交互终态。 */
 const NON_DECISION_STATUSES: ReadonlySet<ToolRunStatus> = new Set(['pending', 'blocked', 'unknown', 'skipped'])
 
 export function isReadOnlyCard(part: ToolPart): boolean {
     if (part.requiresAction) {
         return false
+    }
+    if (isStartToolSubmitting(part)) {
+        return false
+    }
+    if (isStartLaunchTool(part.name) && hasStartSubmissionSnapshot(part)
+        && part.decision !== 'rejected' && part.decision !== 'cancel') {
+        return true
     }
     if (part.kind2 === 'CONFIRM' && part.decision !== undefined) {
         return true

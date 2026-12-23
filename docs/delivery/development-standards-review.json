@@ -1419,6 +1419,81 @@
           "reason": "暂存 6 文件逐文件逐 hunk 核对：2 个生产 Java 纳入指纹、4 个测试文件排除；git diff --cached --check rc=0，Task3 scoped diff 与已批准 task3.diff 除 Task2 已入库 hunk 外逐字一致；IDEA Reformat 2 文件 ok 且 diff 未变；task3-logs 记录 brief 89/89、周边 20/20、Checkstyle 0/PMD 7.29.0/BUILD SUCCESS；独立 DeepSeek agent-vurepr74 与 K3 agent-upsbj7c1 均 APPROVED；真实模型/浏览器/Cluster 与提交后归档回归待后续执行。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0d6f730b83d92b3234d03d95084ee3f5b2c6f0c5597291d781bf8df26121731d",
+      "status": "reviewed",
+      "reason": "Task 4 前端提交恢复、总结展示与复制：暂存仅前端 15 文件（生产 7 个纳入 v4 指纹、测试 8 个按规则排除），逐文件逐 hunk 核对与已批准 task4-frontend.diff 字节级一致；实现 DESIGN-V7 §4.1/§4.2 的提交三态、runs/current/history/rebuild 快照恢复、仅两个启动工具 history outcome、段级总结显示与复制判据、非 OK 不兜底与成功工具诊断豁免、只读卡 finalFact 与提交中组件防重；Round 1 报告证据补齐、Round 2 按 K3 恢复 deriveCopyText 既有复制结果并同步两处注释；未改后端、Task 2/3、导入复核或 Excel 其他工具。",
+      "reviewedAt": "2026-12-23T18:12:00Z",
+      "reviewer": "agent-370 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek 复审 agent-296 与 K3.1 Pro 终审 agent-2092 均 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "messageCopyText 初始 sections 恢复为 [deriveCopyText(message)] 并按 shouldShowToolPart 循环追加 startLaunchCopyContribution/toolSummary、空 section 收口，顶部复制注释同步为 deriveCopyText 正文与启动工具最终事实/可见工具摘要按段级规则；只读分支透传 readOnlyFinalFactMessage 给导出/导入卡，提交中原组件保持挂载并禁用，partMemo 纳入 followingAiSummaryText 依赖，importPrepareSubmissionOf 增加完整 preflight submission 兜底；未改工具卡常规输出/诊断路径与 deriveCopyText 本体。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "新增可选 finalFactMessage prop 并在只读视图渲染一次 import-prepare-final-fact，空白值不渲染；未改 submission schema、上传对账、提交处理或只读快照恢复逻辑，非只读实例不受该 prop 影响。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "新增可选 finalFactMessage prop 仅在 readonly 时渲染一次 export-filter-final-fact；submit 增加 businessWriteBlocked 守卫、非 inline 提交按钮在 businessWriteBlocked 时禁用；未改导出筛选 schema、taxUnit 合并、草稿水合或 launch API 契约。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "confirm POST 前仅写 gateSubmissions，受理后先写 EXPORT/IMPORT 快照再落 running/approved 或 rejected 且不覆盖终态；删除 reconcileEarlyFilterSubmission 及调用；applyGateReceipt 透传 preflight、保留有效快照并从确认参数/完整 preflight submission 恢复；materializeRestoredDecidedCard 与 rebuildPendingCard 恢复快照；buildHistoryMessages 仅 start_export/start_precheck 补 outcome；markGateSyncing 注释同步为保持未决段、不写乐观裁决或提交快照。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "仅在完整 ToolPreflight 增加可选 submission?: unknown 注释与字段，ToolPreflightSummary 未增加 submission；未改 SSE 帧类型常量、ToolOutcome 或其他载荷字段。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "新增 isStartLaunchTool、importPreflightSubmission、startLaunchSubmissionOf、hasStartSubmissionSnapshot、isStartToolSubmitting；importPreflightSubmission 用 'submission' in preflight 区分摘要并交既有严格解析器，非法返回 null；isReadOnlyCard 在 CONFIRM 判定前加入启动工具 approved+running+无快照窄分支并识别成功快照只读；未改 GF/通用 HITL 判定与卡片类型状态口径。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "新增 followingAiSummaryText（按 toolCallId 仅取后续 TextPart 以 \\n\\n 连接）、isOkStartLaunchPart、startLaunchResultMessage、shouldShowStartLaunchFinalFact、startLaunchCopyContribution；非 OK 不兜底、后文非空隐藏并跳过模板摘要、后文空白仅追加一次；partDiagnosticOf/isPartResultInternal 对 succeeded 工具跳过内部诊断正则误判；deriveCopyText 本体未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖或包；复用既有 isBlankText、parseImportPrepareSubmission、deriveCopyText、lodash trim/join 与 writeSubmittedValues 唯一写口；总结/复制判据集中 parts.ts，提交快照解析集中 blocks.ts，未新增第二套状态机或重复工具。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批 7 个纳管文件均为前端 Vue/TypeScript，未改 Java 记录、方法、Javadoc、BooleanUtils、集合返回或 JDK 21 首尾访问；前端不设 Java 行数/复杂度门槛，前端代码由 vue-tsc 与既有工具链覆盖。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch、日志、异常吞没或重试降级；invalid preflight submission 与空结果按既有 null 边界处理，非 OK 启动工具不展示 finalFact；未新增敏感字段，真实错误与 NOT_RUN 边界在任务报告和日志中真实记录。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "只读启动卡在工具后无 AI 正文时展示 finalFact.message 一次、后文非空隐藏且不双显；提交中原组件保持挂载并防重、受理后只读；消息复制保留 deriveCopyText 既有结果并跳过成功启动工具 args 摘要；非 OK 保持结果卡，真实浏览器/剪贴板权限 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "本批仅前端消费既有 SSE tool_result/preflight/submittedValues，不新增 API、SSE 帧或 Redis key/TTL/脚本；提交三态与 runs/current、history、rebuild 快照恢复按 DESIGN-V7 §4.1 对齐，未改后端并发/重连/取消语义；真实后端与 Redis Cluster 属后续验收 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未新增截断、代理对或字节流解析；消息复制直接保留 deriveCopyText 的原始 TextPart 与空行语义，finalFact 字符串按原样展示/复制；流式切换依赖 followingAiSummaryText 与 partMemo 依赖，不改变既有 SSE 帧解码链路。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "暂存 15 文件逐文件逐 hunk 核对：生产 7 文件纳入 v4 指纹、测试 8 文件按规则排除，git diff --cached --check rc=0，当前 diff 与已批准 task4-frontend.diff 字节级一致；Round2 定向 7 文件 27/27、精确复制用例 1/1、yarn build 成功（vue-tsc --noEmit && build），日志在 task4-round2-*.log；独立 DeepSeek agent-296 与 K3.1 Pro agent-2092 均 APPROVED；基线 103 failed+2 errors 历史边界未写成九 spec 全绿，真实浏览器/后端/Cluster 与提交后归档回归按任务交付继续执行。"
+        }
+      }
     }
   ]
 }

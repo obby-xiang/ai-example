@@ -162,6 +162,8 @@ export interface ToolPreflight extends ToolPreflightSummary {
   checks: ToolPreflightCheck[]
   /** 预检报告指纹（demo：「批准绑定」行的依据；卡面只展示说明行，不直接显示本值） */
   reportHash: string
+  /** 宿主批准时随预检保存的提交值原文（IMPORT 由严格解析校验；非法按无快照处理）。 */
+  submission?: unknown
 }
 
 /** 外置挂起条目（PendingToolCall#asMap 的字段集）。 */

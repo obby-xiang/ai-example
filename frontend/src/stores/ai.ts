@@ -15,7 +15,7 @@
 import {defineStore, getActivePinia} from 'pinia'
 import {markRaw, watch} from 'vue'
 import {findLast, get, head, isEmpty, isFinite, isNil, isObjectLike, last, nth, size, trim, uniq} from 'lodash'
-import {isBlankText} from '@/utils/blocks'
+import {importPreflightSubmission, isBlankText, startLaunchSubmissionOf} from '@/utils/blocks'
 import {ApiError, FRONTEND_ERROR_CODES} from '@/api/http'
 import {aiApi, type AiHistoryPage} from '@/api/ai'
 import {
@@ -6244,6 +6244,10 @@ export const useAiStore = defineStore('ai', {
                             }
                         }
                         const partStatus = mappedStatus ?? 'unknown'
+                        const startLaunchOutcome = (name === 'start_export' || name === 'start_precheck')
+                            && state?.outcome !== undefined && outcomeStatus(state.outcome) !== null
+                            ? state.outcome as ToolOutcome
+                            : undefined
                         const part: ToolPart = {
                             kind: 'tool',
                             seg: toolSegBase + toolIndex,
@@ -6256,6 +6260,8 @@ export const useAiStore = defineStore('ai', {
                             // 结构化作业目标与预检展示摘要分别透传；旧 history 缺省时不从响应文本补造。
                             ...(state?.target ? {target: state.target} : {}),
                             ...(state?.preflight ? {preflight: state.preflight} : {}),
+                            // 仅启动工具补回 outcome，供刷新后的段级总结去重判据使用（不扩成通用历史修复）。
+                            ...(startLaunchOutcome !== undefined ? {outcome: startLaunchOutcome} : {}),
                             // 持久化的模型侧截断元数据随历史响应回到段上（刷新后角标/本地化 hover）。
                             ...historyTruncationFields(matched),
                             requiresAction: false
@@ -7002,7 +7008,8 @@ export const useAiStore = defineStore('ai', {
                         if (receipt) {
                             this.applyGateReceipt(entry.toolCallId, {
                                 ...receipt,
-                                ...(typeof entry.arguments === 'string' ? {args: entry.arguments} : {})
+                                ...(typeof entry.arguments === 'string' ? {args: entry.arguments} : {}),
+                                ...(entry.preflight ? {preflight: entry.preflight} : {})
                             }, current.pendingEntries)
                             continue
                         }
@@ -8555,9 +8562,13 @@ export const useAiStore = defineStore('ai', {
             //（其 `frontend_tool_request` 仍可能带等待上限）；确认门不再携带这两字段，也不据此折算倒计时。
             const kind = entry.kind === 'CONFIRM' ? 'CONFIRM' : 'FRONTEND'
             const existing = findToolPart(host, entry.toolCallId)
+            const restoredImportSubmission = entry.name === 'start_precheck'
+                ? importPreflightSubmission(entry.preflight)
+                : null
             // 本地已发生过的决策/提交事实（镜像落盘）同样是"不再开放动作"的证据：
             // 快照这一刻仍报 PENDING 时，不能把用户已点的确认卡重建回可点态。
-            const hasSubmittedEvidence = existing?.submittedValues !== undefined
+            const hasSubmittedEvidence = restoredImportSubmission !== null
+                || existing?.submittedValues !== undefined
                 || existing?.decision !== undefined
                 || existing?.decidedAt !== undefined
                 || this.gateSubmissions[entry.toolCallId] !== undefined
@@ -8571,6 +8582,9 @@ export const useAiStore = defineStore('ai', {
                 status: restoredStatus,
                 args: entry.arguments ?? existing?.args,
                 requiresAction: !hasSubmittedEvidence,
+                ...(restoredImportSubmission !== null
+                    ? {submittedValues: restoredImportSubmission as unknown as Record<string, unknown>}
+                    : {}),
                 ...(kind === 'FRONTEND' && entry.expiresAt != null
                     ? {expiresAt: entry.expiresAt, atMs: entry.atMs ?? undefined}
                     : {}),
@@ -9852,41 +9866,6 @@ export const useAiStore = defineStore('ai', {
             }
         },
 
-        /**
-         * 正常非 syncing 的本端批准帧可能早于 confirm POST 回包：用本端 draft 与 pending 的
-         * taskId/revision/fingerprint 先衔接提交快照，避免只读卡在回包前回退旧 currentValues。
-         *
-         * 只认本端 gateSubmission（approved 且非 syncing）；409/syncing、拒绝/取消、他端一律不写。
-         */
-        reconcileEarlyFilterSubmission(frame: SseConfirmDecisionFrame, message: ChatMessage): void {
-            const submission = this.gateSubmissions[frame.toolCallId]
-            if (frame.decision !== 'approve' || submission?.decision !== 'approved' || submission.syncing) {
-                return
-            }
-            const part = findToolPart(message, frame.toolCallId)
-            if (!part || part.name !== 'start_export' || !Array.isArray(part.exportFilterDraft)) {
-                return
-            }
-            if (part.decision !== 'approved' || part.status !== 'running' || typeof part.requiresAction !== 'boolean' || part.requiresAction) {
-                return
-            }
-            const args = parseToolArgs(part.args)
-            const taskId = args.taskId
-            const revision = args.revision
-            const fingerprint = args.fingerprint
-            if (typeof taskId !== 'string' || taskId === ''
-                || typeof revision !== 'string' || revision === ''
-                || typeof fingerprint !== 'string' || fingerprint === '') {
-                return
-            }
-            this.writeSubmittedValues(frame.toolCallId, {
-                taskId,
-                items: part.exportFilterDraft,
-                revision,
-                fingerprint
-            })
-        },
-
         /** 撤某挂起条目的提交态（结局落定 / 失败回退）。 */
         clearGateSubmission(toolCallId: string): void {
             disarmGateSync(toolCallId)
@@ -9931,8 +9910,8 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * 409 幂等拒绝后的落点（口径③）：**不写任何乐观裁决** ——
-         * ① 撤掉提交前那一次乐观段写（段回 `pending` + `requiresAction`，门卡与双按钮仍在），
+         * 409 幂等拒绝后的落点（口径③）：**不写任何乐观裁决或提交快照** ——
+         * ① 保持未决段（段回 `pending` + `requiresAction`，门卡与双按钮仍在），
          * ② 提交态置 `syncing`（面板显示「已提交，同步中…」且按钮禁用），
          * ③ 等 SSE 结局帧落真实状态；调用方再按 `GATE_SYNC_GRACE_MS` 武装权威校正。
          */
@@ -10023,7 +10002,8 @@ export const useAiStore = defineStore('ai', {
                     toolCallId,
                     {
                         ...receipt,
-                        ...(typeof entry?.arguments === 'string' ? {args: entry.arguments} : {})
+                        ...(typeof entry?.arguments === 'string' ? {args: entry.arguments} : {}),
+                        ...(entry?.preflight ? {preflight: entry.preflight} : {})
                     },
                     Array.isArray(current?.pendingEntries) ? current.pendingEntries : undefined
                 )
@@ -10112,7 +10092,12 @@ export const useAiStore = defineStore('ai', {
          */
         applyGateReceipt(
             toolCallId: string,
-            receipt: { decision?: 'approved' | 'rejected' | 'cancel'; status: ToolRunStatus; args?: string },
+            receipt: {
+                decision?: 'approved' | 'rejected' | 'cancel';
+                status: ToolRunStatus;
+                args?: string;
+                preflight?: ToolPart['preflight']
+            },
             authorities?: readonly AiRunCurrentEntry[]
         ): void {
             for (const message of this.messages) {
@@ -10125,17 +10110,21 @@ export const useAiStore = defineStore('ai', {
                 if (!correctable && !part.requiresAction) {
                     continue
                 }
+                const args = receipt.args ?? part.args
+                const preflight = receipt.preflight !== undefined ? receipt.preflight : part.preflight
+                const snapshot = receipt.status === 'running' || receipt.status === 'succeeded'
+                    ? startLaunchSubmissionOf(part.name, part.submittedValues, args, preflight)
+                    : null
                 this.upsertToolPart(message, {
                     toolCallId,
                     name: part.name,
                     kind2: part.kind2,
                     status: receipt.status,
-                    // 权威快照里的入参可能是裁决后刷新的值（筛选卡提交 items/currentValues）：
-                    // 历史结算前只有旧 args，这里以快照为准；同时清除本地投机提交快照与**未提交草稿** ——
-                    // 权威已决后，本地草稿不再是可恢复的未决编辑，不得在只读卡上覆盖权威入参。
-                    ...(receipt.args !== undefined
-                        ? {args: receipt.args, submittedValues: undefined, exportFilterDraft: undefined}
-                        : {}),
+                    // 权威快照里的入参可能是裁决后刷新的值：以快照为准并清本地未提交草稿，
+                    // 但不得清空有效提交快照；仅当权威已决且可推导时先补写快照再切只读。
+                    ...(receipt.args !== undefined ? {args: receipt.args, exportFilterDraft: undefined} : {}),
+                    ...(receipt.preflight !== undefined ? {preflight: receipt.preflight} : {}),
+                    ...(snapshot !== null ? {submittedValues: snapshot} : {}),
                     decision: receipt.decision ?? part.decision,
                     // 权威快照不带决策时刻：只有本次真出了裁决才盖本地时刻（沿用旧口径），否则不动原值
                     ...(receipt.decision !== undefined && part.decidedAt === undefined ? {decidedAt: Date.now()} : {}),
@@ -10240,6 +10229,9 @@ export const useAiStore = defineStore('ai', {
             // APPROVED 表示本轮仍在执行，宿主不能被恢复路径永久封成完成态。
             host.streaming = true
             host.done = false
+            const snapshot = receipt.status === 'running' || receipt.status === 'succeeded'
+                ? startLaunchSubmissionOf(entry.name, undefined, entry.arguments, entry.preflight)
+                : null
             this.upsertToolPart(host, {
                 toolCallId: entry.toolCallId,
                 name: entry.name,
@@ -10247,6 +10239,7 @@ export const useAiStore = defineStore('ai', {
                 status: receipt.status,
                 ...(typeof entry.arguments === 'string' ? {args: entry.arguments} : {}),
                 ...(entry.preflight ? {preflight: entry.preflight} : {}),
+                ...(snapshot !== null ? {submittedValues: snapshot} : {}),
                 ...(receipt.decision !== undefined ? {decision: receipt.decision} : {}),
                 decidedAt: Date.now(),
                 requiresAction: false
@@ -10317,22 +10310,7 @@ export const useAiStore = defineStore('ai', {
                 ...this.gateSubmissions,
                 [toolCallId]: {decision: approved ? 'approved' : 'rejected', submittedAt: Date.now(), syncing: false}
             }
-            // 批2（权威翻转）：确认门的乐观置位只写**段** —— 挂起卡与运行态全部由段派生。
-            // 宿主 = 持该 toolCallId 工具段的消息（段由 confirm_request 帧建好；缺失时不新建）
-            if (host) {
-                // 决策元数据随段写回（回执卡徽标/时刻展示；乐观写，帧终态后为最终裁决）
-                this.upsertToolPart(host, {
-                    toolCallId,
-                    name,
-                    kind2: kind,
-                    status: approved ? 'running' : 'rejected',
-                    decision: approved ? 'approved' : 'rejected',
-                    decidedAt: Date.now(),
-                    reason: null,
-                    requiresAction: false
-                })
-                deriveProjections(host)
-            }
+            // 提交中：POST 前只写 gateSubmissions（原组件保持挂载并防重）；段状态/快照在受理后落。
             // M-d（fix2）：提交前的现场快照（帧可能先于 POST 响应抵达并清掉 suspended / 收口本轮）
             const parkedAtDecision = this.suspended
             const terminalSeqAtDecision = roundTerminalSeq
@@ -10385,6 +10363,22 @@ export const useAiStore = defineStore('ai', {
                 if (approved && importSubmission) {
                     this.writeSubmittedValues(toolCallId,
                         importSubmission as unknown as Record<string, unknown>)
+                }
+                if (host) {
+                    const accepted = findToolPart(host, toolCallId)
+                    if (accepted && (accepted.status === 'pending' || accepted.status === 'running')) {
+                        this.upsertToolPart(host, {
+                            toolCallId,
+                            name,
+                            kind2: kind,
+                            status: approved ? 'running' : 'rejected',
+                            decision: approved ? 'approved' : 'rejected',
+                            decidedAt: accepted.decidedAt ?? Date.now(),
+                            reason: null,
+                            requiresAction: false
+                        })
+                        deriveProjections(host)
+                    }
                 }
                 // 决策送达 ⇒ 带 lastSeq 重连收流（挂起期连接已被服务端收掉）。
                 // 顺序先于 clearSuspendedIfNoOtherConfirms：后者在多卡批次里可能把 suspended 置 false，
@@ -13960,10 +13954,6 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 applyFrameToPartsAndClearPlaceholder(message, frame)
-                if (frame.type === 'confirm_decision') {
-                    // 停止轮同样可能在 POST 不再回写快照时先收到批准帧：本端 approved 非 syncing 时衔接。
-                    this.reconcileEarlyFilterSubmission(frame, message)
-                }
                 this.clearGateSubmission(frame.toolCallId)
                 deriveProjections(message)
                 if (seq !== null) {
@@ -14133,8 +14123,6 @@ export const useAiStore = defineStore('ai', {
                     // approved → running、rejected → rejected 的段裁决在 applyFrameToParts；
                     // 挂起卡随 requiresAction=false 派生为 null（结局由工具卡承载）
                     applyFrameToPartsAndClearPlaceholder(message, frame)
-                    // 批准帧可能早于 confirm POST 回包：本端非 syncing 时先用 draft 衔接提交快照。
-                    this.reconcileEarlyFilterSubmission(frame, message)
                     // 结局帧到达即撤提交在途态（409 瞬态的就地收敛口）
                     this.clearGateSubmission(frame.toolCallId)
                     if (seqRunId) {

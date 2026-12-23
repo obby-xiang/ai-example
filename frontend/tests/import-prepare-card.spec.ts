@@ -1863,3 +1863,22 @@ describe('ImportPrepareCard：提交后果提示行', () => {
     wrapper.unmount()
   })
 })
+
+describe('Task 4 · 只读导入准备卡最终事实', () => {
+  it('只读实例显示 finalFactMessage 一次；空值不伪造总结', async () => {
+    const wrapper = mountCard({
+      readonly: true,
+      finalFactMessage: '预检作业 #20002 已启动（任务 #7）'
+    })
+    await flushPromises()
+
+    const summaries = wrapper.findAll('[data-testid="import-prepare-final-fact"]')
+    expect(summaries).toHaveLength(1)
+    expect(summaries[0]?.text()).toBe('预检作业 #20002 已启动（任务 #7）')
+
+    await wrapper.setProps({finalFactMessage: '   '})
+    await flushPromises()
+    expect(wrapper.find('[data-testid="import-prepare-final-fact"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})

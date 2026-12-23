@@ -27,6 +27,7 @@ import {
   type ToolRunStatus
 } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
+import { isBlankText, isStartLaunchTool } from '@/utils/blocks'
 import { parseToolArgs } from '@/utils/frontend-tools'
 import { parseImportPrepareSubmission } from '@/utils/import-prepare-submission'
 import { translate } from '@/composables/useCopy'
@@ -228,7 +229,7 @@ function hasTechnicalFailure(part: ToolPart): boolean {
 }
 
 export function partDiagnosticOf(part: MessagePart): PartDiagnostic | null {
-  if (part.kind !== 'tool' || (!hasInternalMarker(part) && !hasTechnicalFailure(part))) {
+  if (part.kind !== 'tool' || part.status === 'succeeded' || (!hasInternalMarker(part) && !hasTechnicalFailure(part))) {
     return null
   }
   const staleGate = part.kind2 === 'CONFIRM'
@@ -245,7 +246,8 @@ export function partDiagnosticOf(part: MessagePart): PartDiagnostic | null {
 
 /** 该段的 `result` 自身是否就是机器向文本（`true` ⇒ 卡面「输出」位让位给诊断详情，不同屏双显）。 */
 export function isPartResultInternal(part: MessagePart): boolean {
-  return part.kind === 'tool' && (INTERNAL_MARKER_RE.test(part.result ?? '') || TECHNICAL_ERROR_RE.test(part.result ?? ''))
+  return part.kind === 'tool' && part.status !== 'succeeded'
+    && (INTERNAL_MARKER_RE.test(part.result ?? '') || TECHNICAL_ERROR_RE.test(part.result ?? ''))
 }
 
 /**
@@ -1223,6 +1225,61 @@ export function deriveCopyText(message: ChatMessage): string {
     .filter((part): part is TextPart => part.kind === 'text')
     .map((part) => part.text)
     .join('\n\n')
+}
+
+/**
+ * 当前工具段之后的 AI 正文：按 toolCallId 定位工具，只收集其后的 TextPart（空行连接）。
+ * 工具前正文不参与“AI 总结非空”判定；实时与 history 同 run 合并共用本 helper。
+ */
+export function followingAiSummaryText(message: ChatMessage, toolCallId: string): string {
+  const toolIndex = message.parts.findIndex((part) => part.kind === 'tool' && part.toolCallId === toolCallId)
+  if (toolIndex < 0) {
+    return ''
+  }
+  return message.parts
+    .slice(toolIndex + 1)
+    .filter((part): part is TextPart => part.kind === 'text')
+    .map((part) => part.text)
+    .join('\n\n')
+}
+
+/** 启动工具是否处于成功（OK）终态；非 OK 不参与 finalFact.message 兜底。 */
+export function isOkStartLaunchPart(part: ToolPart): boolean {
+  return isStartLaunchTool(part.name)
+    && part.status === 'succeeded'
+    && (part.outcome === undefined || part.outcome === 'ok')
+}
+
+/** 启动工具的最终事实文案（现有 part.result 即 finalFact.message；非 OK/空白返回空串）。 */
+export function startLaunchResultMessage(part: ToolPart): string {
+  if (!isOkStartLaunchPart(part) || isBlankText(part.result)) {
+    return ''
+  }
+  return part.result ?? ''
+}
+
+/** 当前启动工具段之后的 AI 正文为空白时，显示一次 finalFact.message；否则隐藏。 */
+export function shouldShowStartLaunchFinalFact(message: ChatMessage, part: ToolPart): boolean {
+  if (startLaunchResultMessage(part) === '') {
+    return false
+  }
+  return isBlankText(followingAiSummaryText(message, part.toolCallId))
+}
+
+/**
+ * 复制时启动工具的替换贡献：
+ * - null ⇒ 非成功启动工具，沿用既有 toolSummary；
+ * - 字符串（可空）⇒ 成功启动工具跳过 args 模板摘要；后续 AI 正文空白时只追加 finalFact.message 一次。
+ */
+export function startLaunchCopyContribution(message: ChatMessage, part: ToolPart): string | null {
+  if (!isOkStartLaunchPart(part)) {
+    return null
+  }
+  const fact = startLaunchResultMessage(part)
+  if (fact === '' || !isBlankText(followingAiSummaryText(message, part.toolCallId))) {
+    return ''
+  }
+  return fact
 }
 
 /** 该帧是否已应用过（消息级幂等记账，R2-1：只去重、不做连续性判定）。 */

@@ -966,7 +966,8 @@ describe('确认 409 / 确定失效的权威校正', () => {
       if (!submitted) {
         throw new Error('filter part missing')
       }
-      // 模拟旧实现/任何路径已把"本端 B"写成提交快照：409 后必须被权威 A 覆盖并清掉。
+      // 模拟旧实现/任何路径已把"本端 B"写成提交快照：409 后先清空未收敛的 B，
+      // 权威 A 返回后按 runs/current confirmed arguments 写回权威提交快照。
       submitted.submittedValues = {
         taskId: '7',
         items: FINAL,
@@ -1006,7 +1007,12 @@ describe('确认 409 / 确定失效的权威校正', () => {
       const part = findPart(store, 'filter-1')
       expect(part).toMatchObject({status: 'succeeded', decision: 'approved', requiresAction: false})
       expect(part?.args).toBe(filterArgs(INITIAL))
-      expect(part?.submittedValues).toBeUndefined()
+      expect(part?.submittedValues).toEqual({
+        taskId: '7',
+        items: INITIAL,
+        revision: '4',
+        fingerprint: 'fp-4'
+      })
     } finally {
       vi.useRealTimers()
     }
@@ -1021,7 +1027,7 @@ describe('确认 409 / 确定失效的权威校正', () => {
       if (!submitted) {
         throw new Error('filter part missing')
       }
-      // 真实编辑会同时留下草稿 B 与提交快照 B；权威已按 A 裁决时两者都不得继续展示。
+      // 真实编辑会同时留下草稿 B 与提交快照 B；权威已按 A 裁决时草稿被清除、提交快照刷新为权威 A。
       submitted.exportFilterDraft = FINAL
       submitted.submittedValues = {
         taskId: '7',
@@ -1063,7 +1069,12 @@ describe('确认 409 / 确定失效的权威校正', () => {
       const part = findPart(store, 'filter-1')
       expect(part).toMatchObject({status: 'succeeded', decision: 'approved', requiresAction: false})
       expect(part?.args).toBe(filterArgs(INITIAL))
-      expect(part?.submittedValues).toBeUndefined()
+      expect(part?.submittedValues).toEqual({
+        taskId: '7',
+        items: INITIAL,
+        revision: '4',
+        fingerprint: 'fp-4'
+      })
       expect(part?.exportFilterDraft).toBeUndefined()
     } finally {
       vi.useRealTimers()

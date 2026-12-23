@@ -6,8 +6,9 @@ import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import { ElSelect } from 'element-plus'
 import { useAiStore } from '@/stores/ai'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { ChatMessage, ToolPart } from '@/types/ai'
+import type { ChatMessage, MessagePart, ToolPart } from '@/types/ai'
 import { mirrorStorageKey } from '@/utils/ai-identity'
+import { deriveCopyText } from '@/utils/parts'
 import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
@@ -22,11 +23,14 @@ const api = vi.hoisted(() => ({
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
 const taxUnitApi = vi.hoisted(() => ({ list: vi.fn() }))
+const streamFlush = vi.hoisted(() => ({ handler: null as (() => void) | null }))
 vi.mock('@/api/export-filter', () => ({ exportFilterApi: { taxUnits: taxUnitApi.list } }))
 vi.mock('@/utils/markdown', async (importOriginal) => ({
   ...(await importOriginal<object>()) as object,
   renderMermaidSvg: () => Promise.resolve(null),
-  setStreamFlushHandler: () => {}
+  setStreamFlushHandler: (handler: (() => void) | null) => {
+    streamFlush.handler = handler
+  }
 }))
 
 class ResizeObserverStub {
@@ -811,7 +815,7 @@ describe('start_export suspended 首帧闪卡修复', () => {
 })
 
 describe('筛选中提交态取值（K3 契约）', () => {
-  it('提交在途：本端 approved + syncing=false 时只读卡显示 draft 混合条件', async () => {
+  it('提交在途：本端 approved + syncing=false 时保持原组件并显示 draft 混合条件', async () => {
     const store = useAiStore()
     const current = message('running')
     const part = current.parts[0] as ToolPart
@@ -834,7 +838,7 @@ describe('筛选中提交态取值（K3 契约）', () => {
     expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
   })
 
-  it('无本端 submission：残留 draft 不得覆盖权威 currentValues', async () => {
+  it('提交中无权威快照：保留原组件与草稿；快照到达后以快照为准', async () => {
     const store = useAiStore()
     const current = message('running')
     const part = current.parts[0] as ToolPart
@@ -849,12 +853,22 @@ describe('筛选中提交态取值（K3 契约）', () => {
     store.activeRunId = 'run-export'
     const wrapper = mount(AiPanel)
     await flushPromises()
+    const reactivePart = store.messages[0]!.parts[0] as ToolPart
 
+    expect(part.submittedValues).toBeUndefined()
+    expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ro-badge-export-terminal"]').exists()).toBe(false)
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
+    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
+
+    reactivePart.submittedValues = {taskId: '7', items: initialItems, revision: '4', fingerprint: 'fp-pending'}
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('已提交')
     expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0001'])
     expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R1')
   })
 
-  it('409 syncing：同步中不得用 draft', async () => {
+  it('409 syncing：提交中保持原组件并禁用，不写 submittedValues；快照到达后才只读', async () => {
     const store = useAiStore()
     const current = message('running')
     const part = current.parts[0] as ToolPart
@@ -872,9 +886,18 @@ describe('筛选中提交态取值（K3 契约）', () => {
     }
     const wrapper = mount(AiPanel)
     await flushPromises()
+    const reactivePart = store.messages[0]!.parts[0] as ToolPart
 
+    expect(part.submittedValues).toBeUndefined()
+    expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="gf-submit"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
+    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
+
+    reactivePart.submittedValues = {taskId: '7', items: initialItems, revision: '4', fingerprint: 'fp-pending'}
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('已提交')
     expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0001'])
-    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R1')
   })
 })
 
@@ -903,5 +926,339 @@ describe('R03 · 筛选卡取消只传决策', () => {
     const payload = api.confirm.mock.calls[0]![0] as Record<string, unknown>
     expect(payload.approved).toBe(false)
     expect(payload.input).toBeUndefined()
+  })
+})
+
+function task4Deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
+  return {promise, resolve, reject}
+}
+
+const T4_FACT = '导出作业 #20001 已启动（任务 #7）'
+
+function t4Text(seg: number, text: string): MessagePart {
+  return {kind: 'text', seg, text, streaming: false}
+}
+
+function t4StartExportPart(overrides: Partial<ToolPart> = {}): ToolPart {
+  return {
+    kind: 'tool',
+    seg: 1,
+    toolCallId: 'export-summary',
+    name: 'start_export',
+    kind2: 'CONFIRM',
+    status: 'succeeded',
+    args: args(finalItems),
+    result: T4_FACT,
+    outcome: 'ok',
+    decision: 'approved',
+    submittedValues: {taskId: '7', items: finalItems, revision: '4', fingerprint: 'fp-pending'},
+    requiresAction: false,
+    ...overrides
+  }
+}
+
+function t4Message(parts: MessagePart[], id = 'a-task4'): ChatMessage {
+  return {
+    id,
+    role: 'assistant',
+    content: '',
+    parts,
+    reasoning: '',
+    toolRuns: [],
+    pendingCall: null,
+    streaming: false,
+    done: true
+  }
+}
+
+function t4FindPart(store: ReturnType<typeof useAiStore>, toolCallId: string): ToolPart | undefined {
+  return store.messages
+    .flatMap((message) => message.parts)
+    .find((part): part is ToolPart => part.kind === 'tool' && part.toolCallId === toolCallId)
+}
+
+describe('Task 4 · 提交三态、总结去重与复制', () => {
+  it('点击提交后保持原组件并防重，POST 受理后才写快照并切只读', async () => {
+    const store = useAiStore()
+    store.messages = [message('pending')]
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    store.suspended = true
+    api.confirm.mockReset()
+    const pending = task4Deferred<Record<string, unknown>>()
+    api.confirm.mockImplementation(() => pending.promise)
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+    const submittingPart = t4FindPart(store, 'export-terminal')
+    expect(submittingPart?.submittedValues).toBeUndefined()
+    expect(submittingPart?.status).toBe('pending')
+    expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ro-badge-export-terminal"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+
+    pending.resolve({})
+    await flushPromises()
+
+    const acceptedPart = t4FindPart(store, 'export-terminal')
+    expect(acceptedPart?.submittedValues).toMatchObject({
+      taskId: '7',
+      items: initialItems,
+      revision: '4',
+      fingerprint: 'fp-pending'
+    })
+    expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('已提交')
+    expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(false)
+  })
+
+  it('提前批准帧无快照保持原组件；runs/current 确认参数恢复快照后只读', async () => {
+    const store = useAiStore()
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    store.suspended = true
+    const wrapper = mount(AiPanel)
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId: 'export-terminal',
+      name: 'start_export',
+      args: args(),
+      runId: 'run-export',
+      seq: '1'
+    })
+    await flushPromises()
+
+    store.handleFrame({
+      type: 'confirm_decision',
+      toolCallId: 'export-terminal',
+      name: 'start_export',
+      decision: 'approve',
+      status: 'APPROVED',
+      runId: 'run-export',
+      seq: '2'
+    })
+    await flushPromises()
+
+    const submitting = t4FindPart(store, 'export-terminal')
+    expect(submitting).toMatchObject({status: 'running', decision: 'approved', requiresAction: false})
+    expect(submitting?.submittedValues).toBeUndefined()
+    expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ro-badge-export-terminal"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="gf-submit"]').attributes('disabled')).toBeDefined()
+
+    store.applyGateReceipt('export-terminal', {
+      decision: 'approved',
+      status: 'running',
+      args: args(finalItems)
+    }, undefined)
+    await flushPromises()
+
+    const accepted = t4FindPart(store, 'export-terminal')
+    expect(accepted?.submittedValues).toMatchObject({taskId: '7', items: finalItems})
+    expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('已提交')
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
+    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
+  })
+
+  it('工具前有文、工具后空白：finalFact 仅显示一次，复制保留前文并追加一次', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
+    const store = useAiStore()
+    store.messages = [t4Message([t4Text(0, '工具前正文'), t4StartExportPart(), t4Text(2, '   ')])]
+    store.historyLoaded = true
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('工具前正文')
+    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="export-filter-final-fact"]').text()).toBe(T4_FACT)
+    expect(wrapper.text().split(T4_FACT).length - 1).toBe(1)
+
+    await wrapper.get('[data-testid="copy-msg-a-task4"]').trigger('click')
+    await flushPromises()
+    const copied = String(writeText.mock.calls[0]?.[0] ?? '')
+    const base = deriveCopyText(store.messages[0] as ChatMessage)
+    expect(copied.startsWith(base)).toBe(true)
+    expect(copied).toBe(`${base}\n\n${T4_FACT}`)
+    expect(copied.split(T4_FACT)).toHaveLength(2)
+  })
+
+  it('工具后 AI 正文非空：隐藏 finalFact，复制保留前文与后文并跳过 args 模板摘要', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
+    const store = useAiStore()
+    store.messages = [t4Message([t4Text(0, '工具前正文'), t4StartExportPart(), t4Text(2, 'AI 后续总结')])]
+    store.historyLoaded = true
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="export-filter-final-fact"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('AI 后续总结')
+    expect(wrapper.text()).not.toContain(T4_FACT)
+
+    await wrapper.get('[data-testid="copy-msg-a-task4"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith('工具前正文\n\nAI 后续总结')
+    expect(writeText.mock.calls[0]?.[0]).not.toContain('启动导出作业（任务 #7）')
+  })
+
+  it('工具前后均空白：仅显示 finalFact 一次；finalFact 为空不伪造也不追加工具摘要', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
+    const store = useAiStore()
+    store.messages = [t4Message([t4StartExportPart()])]
+    store.historyLoaded = true
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(1)
+    await wrapper.get('[data-testid="copy-msg-a-task4"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(T4_FACT)
+
+    writeText.mockClear()
+    store.messages = [t4Message([t4StartExportPart({result: '   '})])]
+    await flushPromises()
+    expect(wrapper.find('[data-testid="export-filter-final-fact"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="copy-msg-a-task4"]').trigger('click')
+    await flushPromises()
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('非 OK 启动工具不使用 finalFact 兜底', async () => {
+    const store = useAiStore()
+    const failed = t4StartExportPart({
+      status: 'failed',
+      outcome: 'failed',
+      result: '失败结果不应作为最终事实展示',
+      reason: '启动失败'
+    })
+    store.messages = [t4Message([failed])]
+    store.historyLoaded = true
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="export-filter-final-fact"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('失败结果不应作为最终事实展示')
+  })
+
+  it('流式切换：tool_result 先显示 finalFact，空白 delta 继续显示，首个非空白 delta 隐藏且不双显', async () => {
+    const store = useAiStore()
+    store.historyLoaded = true
+    store.activeRunId = 'run-stream'
+    store.suspended = true
+    const wrapper = mount(AiPanel)
+
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId: 'export-stream',
+      name: 'start_export',
+      args: args(finalItems),
+      runId: 'run-stream',
+      seq: '1'
+    })
+    store.handleFrame({
+      type: 'confirm_decision',
+      toolCallId: 'export-stream',
+      name: 'start_export',
+      decision: 'approve',
+      status: 'APPROVED',
+      runId: 'run-stream',
+      seq: '2'
+    })
+    store.handleFrame({
+      type: 'tool_result',
+      toolCallId: 'export-stream',
+      name: 'start_export',
+      kind: 'CONFIRM',
+      executed: true,
+      status: 'EXECUTED',
+      outcome: 'ok',
+      result: T4_FACT,
+      target: {taskId: '7', jobId: '20001', status: 'RUNNING'},
+      runId: 'run-stream',
+      seq: '3'
+    } as never)
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(1)
+
+    store.handleFrame({type: 'delta', runId: 'run-stream', seq: '4', text: '   '})
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(1)
+
+    store.handleFrame({type: 'delta', runId: 'run-stream', seq: '5', text: '导出作业已启动。'})
+    // 与真实流式 75ms 落地一致：越过防抖窗口后触发流式 flush 回调。
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    streamFlush.handler?.()
+    await wrapper.vm.$nextTick()
+    await flushPromises()
+    await wrapper.vm.$nextTick()
+    const streamedTexts = store.messages.flatMap((item) => item.parts)
+      .filter((item): item is Extract<MessagePart, {kind: 'text'}> => item.kind === 'text')
+      .map((item) => item.text)
+    expect(streamedTexts.join('')).toContain('导出作业已启动。')
+    expect(wrapper.find('[data-testid="export-filter-final-fact"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('导出作业已启动。')
+    expect(wrapper.text()).not.toContain(T4_FACT)
+  })
+
+  it('history 同 run 合并后使用同一段级判据（显示与复制一致）', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
+    const store = useAiStore()
+    const built = store.buildHistoryMessages([
+      {
+        type: 'ASSISTANT',
+        text: '工具前正文',
+        runId: 'run-history',
+        toolCalls: [{id: 'hist-export', type: 'function', name: 'start_export', arguments: args(finalItems)}],
+        toolCallStates: {
+          'hist-export': {
+            status: 'EXECUTED',
+            outcome: 'ok',
+            kind: 'CONFIRM',
+            decision: 'approved',
+            submittedValues: JSON.stringify({taskId: '7', items: finalItems, revision: '4', fingerprint: 'fp-pending'})
+          }
+        },
+        segments: [
+          {kind: 'text', text: '工具前正文', seq: '1'},
+          {kind: 'tool', toolCallId: 'hist-export', seq: '2'}
+        ]
+      },
+      {
+        type: 'TOOL',
+        text: '',
+        toolResponses: [{id: 'hist-export', name: 'start_export', responseData: T4_FACT}]
+      },
+      {
+        type: 'ASSISTANT',
+        text: 'AI 后续总结',
+        runId: 'run-history',
+        segments: [{kind: 'text', text: 'AI 后续总结', seq: '4'}]
+      }
+    ])
+    expect(built).toHaveLength(1)
+    store.messages = built
+    store.historyLoaded = true
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="export-filter-final-fact"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('AI 后续总结')
+    await wrapper.get('[data-testid="copy-msg-assistant-run-history"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith('工具前正文\n\nAI 后续总结')
+    expect(writeText.mock.calls[0]?.[0]).not.toContain(T4_FACT)
   })
 })

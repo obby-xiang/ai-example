@@ -1764,3 +1764,54 @@ describe('只读筛选卡同 revision 水合（K3 契约）', () => {
     expect((wrapper.get('[data-testid$="-def0_taxRegimeCode"]').element as HTMLInputElement).value).toBe('R1')
   })
 })
+
+describe('Task 4 · 只读最终事实与提交中防重', () => {
+  const values = [{
+    defCode: 'MERP_HTAX_SS_040',
+    conditions: {taxRegimeCode: 'R1', taxCalcCommunityCode: ['TU0001']}
+  }]
+
+  it('只读实例显示 finalFactMessage 一次；空值不渲染伪造总结', async () => {
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        open: true,
+        inline: true,
+        readonly: true,
+        taskId: '7',
+        schema: htaxSchema,
+        currentValues: values,
+        revision: '4',
+        fingerprint: 'fp-4',
+        finalFactMessage: '导出作业 #20001 已启动（任务 #7）'
+      }
+    })
+    await flushPromises()
+    const summaries = wrapper.findAll('[data-testid="export-filter-final-fact"]')
+    expect(summaries).toHaveLength(1)
+    expect(summaries[0]?.text()).toBe('导出作业 #20001 已启动（任务 #7）')
+
+    await wrapper.setProps({finalFactMessage: '   '})
+    await flushPromises()
+    expect(wrapper.find('[data-testid="export-filter-final-fact"]').exists()).toBe(false)
+  })
+
+  it('提交中/业务写阻断时 submit 不重复发起 launch', async () => {
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        open: true,
+        inline: true,
+        taskId: '7',
+        schema: htaxSchema,
+        currentValues: values,
+        revision: '4',
+        fingerprint: 'fp-4',
+        businessWriteBlocked: true,
+        launchHandler
+      }
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="gf-submit"]').attributes('disabled')).toBeDefined()
+    expect(launchHandler).not.toHaveBeenCalled()
+  })
+})

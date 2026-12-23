@@ -24,7 +24,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { AiRunCurrent, ChatMessage, ToolPart } from '@/types/ai'
+import type { ToolPreflight } from '@/types/sse'
 import { useAiStore } from '@/stores/ai'
+import { isReadOnlyCard, isStartToolSubmitting } from '@/utils/blocks'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { FakeLockManager } from './tab-ownership-fixtures'
 
@@ -284,5 +286,222 @@ describe('③ 快照条目不可用：有副作用工具保守不执行 + 可恢
       expect.objectContaining({ toolCallId: 'tc-read' }),
       expect.objectContaining({ headers: expect.any(Object) })
     )
+  })
+})
+
+const T4_IMPORT_SUBMISSION = {
+  mode: 'EXCEL',
+  defCodes: ['CURRENCY'],
+  files: [{
+    uploadFileId: 'upload-1',
+    fileName: 'CURRENCY.xlsx',
+    size: 12,
+    type: 'UPLOAD',
+    coveredDefCodes: ['CURRENCY']
+  }],
+  serverFiles: [{
+    defCode: 'CURRENCY',
+    fileName: 'CURRENCY.xlsx',
+    fileType: 'UPLOAD',
+    storageKey: 'storage-1'
+  }]
+}
+
+function t4Preflight(submission?: unknown): ToolPreflight {
+  return {
+    target: {type: 'IMPORT'},
+    impact: '开始导入预检',
+    checks: [],
+    reportHash: 'hash-t4',
+    ...(submission !== undefined ? {submission} : {})
+  }
+}
+
+describe('Task 4 · 历史 outcome 边界与 runs/current 提交快照恢复', () => {
+  it('buildHistoryMessages 仅对两个启动工具补回 state.outcome，非启动工具不补', () => {
+    const store = useAiStore()
+    const built = store.buildHistoryMessages([{
+      type: 'ASSISTANT',
+      text: '',
+      runId: 'run-history-outcome',
+      toolCalls: [
+        {id: 'exp-hist', type: 'function', name: 'start_export', arguments: '{"taskId":"7"}'},
+        {id: 'pre-hist', type: 'function', name: 'start_precheck', arguments: '{"taskId":"7"}'},
+        {id: 'task-hist', type: 'function', name: 'create_task', arguments: '{}'}
+      ],
+      toolCallStates: {
+        'exp-hist': {
+          status: 'EXECUTED',
+          outcome: 'ok',
+          kind: 'CONFIRM',
+          decision: 'approved',
+          submittedValues: JSON.stringify({
+            taskId: '7',
+            items: [{defCode: 'CURRENCY', conditions: {}}],
+            revision: '4',
+            fingerprint: 'fp-4'
+          })
+        },
+        'pre-hist': {
+          status: 'EXECUTED',
+          outcome: 'ok',
+          kind: 'CONFIRM',
+          decision: 'approved',
+          submittedValues: JSON.stringify(T4_IMPORT_SUBMISSION)
+        },
+        'task-hist': {
+          status: 'EXECUTED',
+          outcome: 'ok',
+          kind: 'CONFIRM',
+          decision: 'approved'
+        }
+      },
+      segments: [
+        {kind: 'tool', toolCallId: 'exp-hist', seq: '1'},
+        {kind: 'tool', toolCallId: 'pre-hist', seq: '2'},
+        {kind: 'tool', toolCallId: 'task-hist', seq: '3'}
+      ]
+    }] as never)
+
+    const parts = built[0]?.parts.filter((part): part is ToolPart => part.kind === 'tool') ?? []
+    const exportPart = parts.find((part) => part.toolCallId === 'exp-hist')
+    const precheckPart = parts.find((part) => part.toolCallId === 'pre-hist')
+    const taskPart = parts.find((part) => part.toolCallId === 'task-hist')
+    expect(exportPart?.outcome).toBe('ok')
+    expect(precheckPart?.outcome).toBe('ok')
+    expect(taskPart?.outcome).toBeUndefined()
+    expect(exportPart?.submittedValues).toMatchObject({taskId: '7', revision: '4', fingerprint: 'fp-4'})
+    expect(precheckPart?.submittedValues).toEqual(T4_IMPORT_SUBMISSION)
+  })
+
+  it('runs/current APPROVED + 完整 preflight submission：合法 submission 写回快照并切只读，非法保持提交中', async () => {
+    const store = useAiStore()
+    store.sessionId = 's-task4-import'
+    const host = seedHost(store, 'run-t4-import')
+    store.upsertToolPart(host, {
+      toolCallId: 'tc-precheck',
+      name: 'start_precheck',
+      kind2: 'CONFIRM',
+      status: 'running',
+      args: '{"taskId":"7"}',
+      decision: 'approved',
+      requiresAction: false
+    })
+    api.runsCurrent.mockResolvedValue(snapshot({
+      runId: 'run-t4-import',
+      pendingEntries: [{
+        toolCallId: 'tc-precheck',
+        entryStatus: 'APPROVED',
+        kind: 'CONFIRM',
+        name: 'start_precheck',
+        arguments: '{"taskId":"7"}',
+        preflight: t4Preflight(T4_IMPORT_SUBMISSION)
+      }]
+    }))
+    await store.syncGateFromAuthority('tc-precheck')
+
+    const accepted = toolPart(host, 'tc-precheck')
+    expect(accepted?.submittedValues).toEqual(T4_IMPORT_SUBMISSION)
+    expect(accepted?.preflight).toMatchObject({reportHash: 'hash-t4', submission: T4_IMPORT_SUBMISSION})
+    expect(isStartToolSubmitting(accepted as ToolPart)).toBe(false)
+    expect(isReadOnlyCard(accepted as ToolPart)).toBe(true)
+
+    store.upsertToolPart(host, {
+      toolCallId: 'tc-precheck-bad',
+      name: 'start_precheck',
+      kind2: 'CONFIRM',
+      status: 'running',
+      args: '{"taskId":"7"}',
+      decision: 'approved',
+      requiresAction: false
+    })
+    api.runsCurrent.mockResolvedValue(snapshot({
+      runId: 'run-t4-import',
+      pendingEntries: [{
+        toolCallId: 'tc-precheck-bad',
+        entryStatus: 'APPROVED',
+        kind: 'CONFIRM',
+        name: 'start_precheck',
+        arguments: '{"taskId":"7"}',
+        preflight: t4Preflight({mode: 'EXCEL'})
+      }]
+    }))
+    await store.syncGateFromAuthority('tc-precheck-bad')
+
+    const rejectedSnapshot = toolPart(host, 'tc-precheck-bad')
+    expect(rejectedSnapshot?.submittedValues).toBeUndefined()
+    expect(isStartToolSubmitting(rejectedSnapshot as ToolPart)).toBe(true)
+    expect(isReadOnlyCard(rejectedSnapshot as ToolPart)).toBe(false)
+  })
+
+  it('runs/current APPROVED + confirmed arguments：EXPORT 从权威参数恢复快照并只读', async () => {
+    const store = useAiStore()
+    store.sessionId = 's-task4-export'
+    const host = seedHost(store, 'run-t4-export')
+    const confirmedItems = [{defCode: 'MERP_HTAX_SS_040', conditions: {taxRegimeCode: 'R2'}}]
+    const confirmedArgs = JSON.stringify({
+      taskId: '7',
+      items: confirmedItems,
+      currentValues: confirmedItems,
+      schema: [],
+      revision: '5',
+      fingerprint: 'fp-5'
+    })
+    store.upsertToolPart(host, {
+      toolCallId: 'tc-export',
+      name: 'start_export',
+      kind2: 'CONFIRM',
+      status: 'running',
+      args: JSON.stringify({
+        taskId: '7',
+        items: [{defCode: 'MERP_HTAX_SS_040', conditions: {taxRegimeCode: 'R1'}}],
+        currentValues: [{defCode: 'MERP_HTAX_SS_040', conditions: {taxRegimeCode: 'R1'}}],
+        schema: [],
+        revision: '4',
+        fingerprint: 'fp-4'
+      }),
+      decision: 'approved',
+      requiresAction: false
+    })
+    api.runsCurrent.mockResolvedValue(snapshot({
+      runId: 'run-t4-export',
+      pendingEntries: [{
+        toolCallId: 'tc-export',
+        entryStatus: 'APPROVED',
+        kind: 'CONFIRM',
+        name: 'start_export',
+        arguments: confirmedArgs
+      }]
+    }))
+    await store.syncGateFromAuthority('tc-export')
+
+    const accepted = toolPart(host, 'tc-export')
+    expect(accepted?.args).toBe(confirmedArgs)
+    expect(accepted?.submittedValues).toMatchObject({
+      taskId: '7',
+      items: confirmedItems,
+      revision: '5',
+      fingerprint: 'fp-5'
+    })
+    expect(isStartToolSubmitting(accepted as ToolPart)).toBe(false)
+    expect(isReadOnlyCard(accepted as ToolPart)).toBe(true)
+  })
+
+  it('rebuildPendingCard 恢复 IMPORT preflight submission 并保持只读', () => {
+    const store = useAiStore()
+    const host = store.rebuildPendingCard({
+      toolCallId: 'tc-rebuilt',
+      entryStatus: 'PENDING',
+      kind: 'CONFIRM',
+      name: 'start_precheck',
+      arguments: '{"taskId":"7"}',
+      preflight: t4Preflight(T4_IMPORT_SUBMISSION)
+    } as never, 'run-t4-rebuild')
+
+    const part = toolPart(host, 'tc-rebuilt')
+    expect(part?.submittedValues).toEqual(T4_IMPORT_SUBMISSION)
+    expect(part?.preflight).toMatchObject({submission: T4_IMPORT_SUBMISSION})
+    expect(part?.requiresAction).toBe(false)
+    expect(isReadOnlyCard(part as ToolPart)).toBe(true)
   })
 })
