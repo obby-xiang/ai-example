@@ -2618,7 +2618,8 @@ public class ConfirmGate {
                                                     String outcome, boolean cancelled) {
         for (FrontendToolGuard guard : this.frontendGuards) {
             if (guard.isSupported(pending.getName())) {
-                return guard.inspectResult(runId, pending.getToolCallId(), pending.getArguments(), result, outcome, cancelled);
+                return guard.inspectResult(runId, pending.getToolCallId(), pending.getName(), pending.getArguments(),
+                        result, outcome, cancelled);
             }
         }
         return null;

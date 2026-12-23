@@ -128,6 +128,15 @@ public interface FrontendToolGuard {
     }
 
     /**
+     * 带挂起工具名的结果复核：入参形状相近的工具（如 excel_state 与 excel_navigate）可按真实工具名分支。
+     * 默认实现退回既有带结局版本，既有复核器零改动。
+     */
+    default Verdict inspectResult(String runId, String toolCallId, String toolName, String argumentsJson,
+                                  String resultJson, String outcome, boolean cancelled) {
+        return inspectResult(runId, toolCallId, argumentsJson, resultJson, outcome, cancelled);
+    }
+
+    /**
      * 回灌结果是否按<b>结构化</b>整体处置。
      *
      * <p>用途只有一个：回灌端点（{@code AiController#frontendToolResult}）在超限时决定

@@ -140,6 +140,7 @@ function summaryFor(name: string, args: ToolArgs): string | null {
       return term ? optional('tool.kb_lookup_term.summary', { term }) : optional('tool.kb_lookup_term.title')
     }
     case 'excel_navigate':
+    case 'excel_state':
     case 'excel_history':
     case 'excel_find':
     case 'excel_replace':

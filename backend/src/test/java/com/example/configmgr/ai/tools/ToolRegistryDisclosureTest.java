@@ -343,14 +343,15 @@ class ToolRegistryDisclosureTest {
     }
 
     @Test
-    void excelFourToolsAreDisclosedOnlyOnExcelEditorPage() {
-        List<String> excelTools = List.of("excel_navigate", "excel_history", "excel_find", "excel_replace");
+    void excelStateToolsAreDisclosedOnlyOnExcelEditorPage() {
+        List<String> excelTools = List.of("excel_navigate", "excel_state", "excel_history", "excel_find",
+                "excel_replace");
         AiContext editor = AiContext.of("excel-editor", "EXPORT", "EXPORT", 1L, Map.of());
         assertThat(namesFor(editor)).containsAll(excelTools);
         assertThat(namesFor(editor)).as("页面外不披露").contains("navigate_to");
         for (String page : List.of("tasks", "export", "import", "definitions", "data", "settings_ai")) {
             AiContext other = AiContext.of(page, "EXPORT", "EXPORT", 1L, Map.of());
-            assertThat(namesFor(other)).as("非 excel-editor 页面不披露四工具：" + page)
+            assertThat(namesFor(other)).as("非 excel-editor 页面不披露 Excel 工具：" + page)
                     .doesNotContainAnyElementsOf(excelTools);
             for (String tool : excelTools) {
                 assertThat(toolRegistry.isContextMatched(tool, other)).as("直接调用也必须拒绝：" + page + "/" + tool)

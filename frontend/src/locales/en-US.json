@@ -929,6 +929,10 @@
       "title": "Navigate Excel",
       "summary": "Switch workbook, worksheet, or selection"
     },
+    "excel_state": {
+      "title": "Read Excel structure",
+      "summary": "Read structure and small samples"
+    },
     "excel_history": {
       "title": "Excel edit history",
       "summary": "Undo or redo AI edit plans"

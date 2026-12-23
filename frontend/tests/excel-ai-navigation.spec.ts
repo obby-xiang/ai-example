@@ -737,11 +737,11 @@ describe('AI Excel 导航与 D0 上下文', () => {
         }
     })
 
-    it('四个工具已登记为 page:excel-editor 前端工具并按 READ/WRITE 标风险', async () => {
+    it('Excel 工具已登记为 page:excel-editor 前端工具并按 READ/WRITE 标风险', async () => {
         const {FRONTEND_TOOLS} = await import('@/types/tools')
         const excel = FRONTEND_TOOLS.filter((tool) => tool.name.startsWith('excel_'))
         expect(excel.map((tool) => tool.name).sort()).toEqual([
-            'excel_find', 'excel_history', 'excel_navigate', 'excel_replace'
+            'excel_find', 'excel_history', 'excel_navigate', 'excel_replace', 'excel_state'
         ])
         for (const tool of excel) {
             expect(tool.scopePatterns).toEqual(['page:excel-editor'])

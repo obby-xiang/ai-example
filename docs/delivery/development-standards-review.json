@@ -1128,6 +1128,147 @@
           "reason": "暂存区 28 个文件逐文件逐 hunk 审查；IDEA Reformat 11 个生产 Java 返回 ok 且无格式化差异；round4-green-final.log 为 187 tests 0 failure/error/skipped，round4-static-final.log 编译 416 源文件且 Checkstyle 0/PMD 通过，git diff --check 退出码 0；独立 DeepSeek 与 K3 终审 APPROVED；补充既有失败与 Cluster/浏览器 NOT_RUN 见 task-1-report.md。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:8e24cf86835246e63bca424476d1c025553a74b17be885189f676218ec9987d8",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 审查暂存区 24 个文件：17 个纳管非测试文件（5 个后端生产 Java、10 个前端生产文件、1 个新增 excel-state.ts、1 个计划 Markdown）与 7 个按 v4 规则排除的测试文件。本批新增 excel_state 工具披露/前端执行/宿主接线/结果守卫，Round1 关闭嵌套白名单与 toolName 歧义，Round2 关闭完整 requestedRange 在裁剪及 maxRows=0 前按真实 worksheet 维度 fail-closed；计划 Markdown 仅将本机绝对路径改为 <logic-items>/... 占位符；IDEA Reformat 5 个生产 Java 返回 ok 且 diff 与 Round2 一致；独立 DeepSeek agent-294 复审 APPROVED、K3.1 Pro agent-2089 终审 APPROVED；真实 SpreadJS/浏览器与全量测试 NOT_RUN。",
+      "reviewedAt": "2026-12-23T17:44:00Z",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（暂存区逐文件逐 hunk 审查与提交执行；独立 DeepSeek agent-294 APPROVED；K3.1 Pro 终审 agent-2089 APPROVED）",
+      "specChanges": [
+        {
+          "change": "新增仅 page:excel-editor 披露的 excel_state 工具（READ/FRONTEND），并扩展状态/摘要/中英文案与页面宿主接线",
+          "reason": "Task 1 按已批准设计新增可信结构读取与只读样本工具，不实现 excel_edit、历史扩展或单事实源",
+          "impact": "后端工具注册表/披露与 guard、前端工具注册表/摘要/i18n、excel-editor 页面 host 与执行器；其他页面与工具保持不变"
+        },
+        {
+          "change": "新增 ExcelWorksheetRange 真实 0 基含表头坐标与 excel_state 结构/样本输出契约，固定 sheets/columns/headerRows/mergedRegions/sample 及 600 单元格/16000 字符/maxRows 0..20 等上限",
+          "reason": "避免复用不含表头的 ExcelRange 或猜测表头列名，确保只读、有界且无法解析时返回 UNRESOLVED",
+          "impact": "新增 excel-state.ts 与 SpreadGrid 只读宿主适配；ExcelToolGuard 对 state 结果执行精确嵌套白名单；Sample 总单元格按有效行数计算"
+        },
+        {
+          "change": "excel_state 完整 requestedRange 必须在裁剪与 maxRows=0 前按当前活动真实 worksheet 的 getRowCount/getColumnCount 校验，维度缺失或越界 fail-closed",
+          "reason": "K3 终审 Important-1 指出旧实现让行尾/列尾越界请求经裁剪或空样本分支返回 succeeded",
+          "impact": "excel-state.ts 与 ExcelAiHost/SheetAdapter/SpreadGrid/ExcelEditorView 新增只读 worksheetDimensions；不改变正常裁剪、600/650 上限、rowCount=0 输出与只读语义"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/excel/ExcelToolGuard.java",
+          "status": "checked",
+          "reason": "新增 excel_state 入参/结果精确嵌套白名单（activeSheet、sheets、headerRows、columns、mergedRegions、sample/range/rows/truncated）；补 7 参 toolName 复核分支并使旧无 toolName 路径在 state/navigate 无法消歧时返回 null fail-closed；既有四工具校验不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "前端结果复核调用改为传入 pending.getName() 的 7 参 guard 重载，使 excel_state 与 excel_navigate 按真实工具名分支；决策提交、取消和恢复语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "新增 EXCEL_STATE=\"excel_state\" 并加入 ALL 工具集合，既有工具名与顺序语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/FrontendToolGuard.java",
+          "status": "checked",
+          "reason": "新增带 toolName 的 7 参 inspectResult 默认重载并回退既有带结局版本；其他 guard 默认行为与取消放行语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "新增独立 ExcelWorksheetRange record 与 excelState @Tool 声明（page:excel-editor、READ、FRONTEND、FRONTEND_STUB，参数描述与定稿一致）；既有 ExcelRange 与四工具定义不变。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-24-excel-ai-tools.md",
+          "status": "checked",
+          "reason": "批准实施计划纳入提交边界；仅将第 7 行本机绝对路径改为 <logic-items>/... 占位符以满足 pre-commit 敏感扫描，任务分解与约束文本未改变，无运行时代码。"
+        },
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "适配器新增只读 worksheetHeaderMetadata（委托 trustedTemplateHeaderMetadata 校验 _meta 结构/列数/字段编码/表头）、worksheetSpans（有界 getSpans）、readWorksheetRange（绝对 0 基读取）与 worksheetDimensions（仅 getRowCount/getColumnCount）；既有读写与坐标转换不变。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "新增 excel_state 工具标题/摘要英文文案键，既有文案键未修改。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "新增 excel_state 工具标题/摘要中文文案键，既有文案键未修改。"
+        },
+        {
+          "path": "frontend/src/types/excel-ai.ts",
+          "status": "checked",
+          "reason": "新增 ExcelWorksheetRange、ExcelSpanRect、TrustedHeaderMetadata、ExcelStateColumn/MergedRegion/Sample/Sheet 类型，ExcelAiToolName 增补 excel_state；既有 ExcelRange 等类型不变。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "前端工具注册表新增 excel_state 描述（page:excel-editor、READ、参数 schema），未修改既有工具描述。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-tools.ts",
+          "status": "checked",
+          "reason": "ExcelAiHost 新增可选 headerMetadata/worksheetSpans/worksheetDimensions/readWorksheetRange 只读接口，并注册 excel_state 执行器；执行器集合与页面代次/取消/注销语义保持。"
+        },
+        {
+          "path": "frontend/src/utils/excel-state.ts",
+          "status": "checked",
+          "reason": "新增 excel_state 纯函数实现：requestedRange 解析后在 activeEntry 校验后、表头与样本/裁剪前按真实 worksheet 维度 fail-closed；trustedTemplateHeaderMetadata 仅可信匹配返回单行 [0]；表头 trim 判空、grapheme 截断、合并/样本上限与结果 guard；不读取整表、无写路径。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "仅将顶部注释中的 AI Excel 四工具同步为五工具并补 excel_state，无运行逻辑变化。"
+        },
+        {
+          "path": "frontend/src/utils/sheet-tools.ts",
+          "status": "checked",
+          "reason": "SheetAdapter 新增可选 worksheetHeaderMetadata、worksheetSpans、worksheetDimensions、readWorksheetRange 窄接口声明，既有适配器方法不变。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "新增 excel_state 参数摘要分支及回退处理，既有工具摘要逻辑不变。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "buildExcelHost 透传 worksheetHeaderMetadata/worksheetSpans/worksheetDimensions/readWorksheetRange，均绑定当前活动 sheet 名称与索引；既有 host 方法不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；前端复用既有 grapheme 工具、Vue 类型与 SpreadJS 宿主，后端复用既有 Jackson AiJsonUtils、StringUtils 与 Set.of；未手写第二套 JSON mapper 或通用工具，计划文档不引入构建依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 ExcelWorksheetRange 使用 record；ExcelToolGuard 使用 isIntegerValue/requireExactKeys 等既有原语与显式块、不可变 Set.of，无新 Lombok/JSON 隐式字段；Checkstyle 0、PMD 7.29.0 通过，既有方法保持约定。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ExcelToolGuard JSON 解析失败保留 WARN 与 Throwable；SpreadGrid 新 catch 使用 logCaughtError 记录上下文且返回 null fail-closed；新工具结果不打印原始单元格/敏感值，前端文案走 i18n，无空 catch。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "仅新增 excel_state 工具卡标题/摘要中英文键与注册表描述，不改既有卡片布局、滚动、路由或确认交互；excel_state 为 READ，不新增确认卡；真实浏览器验收 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "excel_state 复用既有 frontend_tool_request/frontend_tool_result 回灌协议、页面代次/取消与超时语义；ConfirmGate 仅传 pending.getName() 不改变决策原子性；未新增 Redis key/TTL、SSE 帧或并发状态机；真实 Redis/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "表头与样本字符串截断复用 takeGraphemePrefix 按 grapheme 边界处理并显式 truncated，不截断序列化 JSON；工作表名与 UTF-8 流式解析逻辑未改，计划文档无编码行为变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "暂存区 24 文件逐文件逐 hunk 审查，17 个纳管非测试文件进入 v4 指纹、7 个测试文件按规则排除；IDEA Reformat 5 个生产 Java 返回 ok 且无格式化差异；Round2 日志 excel-state 16/16、相关 7 文件 60/60、vue-tsc/build rc=0、后端定向 15/15 BUILD SUCCESS、git diff --check rc=0；独立 DeepSeek 与 K3 终审 APPROVED；真实 SpreadJS/浏览器/全量测试 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -70,6 +70,7 @@ export interface FrontendToolDescriptor {
 export type FrontendToolName =
     | 'download_export_files'
     | 'excel_navigate'
+    | 'excel_state'
     | 'excel_history'
     | 'excel_find'
     | 'excel_replace'
@@ -128,6 +129,27 @@ export const FRONTEND_TOOLS: readonly FrontendToolDescriptor[] = [
             {name: 'sheetName', type: 'string', required: false, description: '可选目标工作表名称'},
             {name: 'sheetIndex', type: 'number', required: false, description: '可选目标工作表索引，0 基'},
             EXCEL_RANGE_ARG
+        ]
+    },
+    {
+        name: 'excel_state',
+        displayName: '读取 Excel 结构',
+        description: '仅在 excel-editor 页面读取当前活动 Workbook 与注册数据 sheet 的可信结构、表头列映射、合并区域和少量只读样本。',
+        channel: 'FRONTEND',
+        riskLevel: 'READ',
+        scopePatterns: ['page:excel-editor'],
+        args: [
+            {name: 'workbookId', type: 'string', required: true, description: '目标 Workbook ID（<taskId>:<defCode>），必须等于当前活动 workbookId'},
+            {name: 'sheetName', type: 'string', required: false, description: '可选目标工作表名称；与 sheetIndex 必须同时提供并匹配当前活动注册数据 sheet'},
+            {name: 'sheetIndex', type: 'number', required: false, description: '可选目标工作表索引，0 基；与 sheetName 必须同时提供并匹配当前活动注册数据 sheet'},
+            {
+                name: 'range',
+                type: 'object',
+                required: false,
+                description: '可选样本范围 ExcelWorksheetRange：包含表头的真实 0 基行列坐标'
+            },
+            {name: 'target', type: 'string', required: false, description: 'VALUE、TEXT 或 FORMULA，默认 VALUE，仅用于只读样本'},
+            {name: 'maxRows', type: 'number', required: false, description: '样本最大行数，默认 10，范围 0..20'}
         ]
     },
     {

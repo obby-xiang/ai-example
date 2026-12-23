@@ -98,6 +98,27 @@ export interface SheetAdapter {
         target: 'VALUE' | 'TEXT' | 'FORMULA',
         dataRowCount?: number
     ): string[][] | null
+    /** excel_state 可信表头元数据（模板/注册 sheet 元数据，不猜深度）。 */
+    worksheetHeaderMetadata?(sheetName: string, sheetIndex: number): {
+        headerRows: number[] | null
+        conflict?: boolean
+    } | null
+    /** excel_state 表头块有界 getSpans(range, SheetArea.viewport)。 */
+    worksheetSpans?(sheetName: string, sheetIndex: number,
+                    range: { row: number; col: number; rowCount: number; colCount: number }): {
+        row: number; col: number; rowCount: number; colCount: number
+    }[] | null
+    /** excel_state 当前活动真实 worksheet 的只读行列维度（含表头行）。 */
+    worksheetDimensions?(sheetName: string, sheetIndex: number): {
+        rowCount: number; colCount: number
+    } | null
+    /** excel_state 真实坐标（含表头）只读 Range，独立于 readRange。 */
+    readWorksheetRange?(
+        sheetName: string,
+        sheetIndex: number,
+        range: { row: number; col: number; rowCount: number; colCount: number },
+        target: 'VALUE' | 'TEXT' | 'FORMULA'
+    ): string[][] | null
     selectSheet?(sheetName: string, sheetIndex: number): boolean
     selectRange?(range: { row: number; col: number; rowCount: number; colCount: number }): boolean
     whenLoaded?(): Promise<void>

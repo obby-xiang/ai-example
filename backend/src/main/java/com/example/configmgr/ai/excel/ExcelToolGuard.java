@@ -15,9 +15,9 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * AI Excel 四工具的参数与结果白名单守卫（下发前 + 回灌前）。
+ * AI Excel 工具的参数与结果白名单守卫（下发前 + 回灌前）。
  *
- * <p>四工具只在 excel-editor 页面披露和执行；这里的校验只按工具名/字段白名单判定，
+ * <p>这些工具只在 excel-editor 页面披露和执行；这里的校验只按工具名/字段白名单判定，
  * 不信任模型给前端的内容。成功结果只允许规格字段，禁止任何 D3/D4 嵌套内容。
  */
 @Slf4j
@@ -28,10 +28,13 @@ public class ExcelToolGuard implements FrontendToolGuard {
 
     public static final String RESULT_REJECTED = "EXCEL_TOOL_RESULT_REJECTED";
 
-    private static final Set<String> EXCEL_TOOLS = Set.of(AiToolNames.EXCEL_NAVIGATE, AiToolNames.EXCEL_HISTORY,
-            AiToolNames.EXCEL_FIND, AiToolNames.EXCEL_REPLACE);
+    private static final Set<String> EXCEL_TOOLS = Set.of(AiToolNames.EXCEL_NAVIGATE, AiToolNames.EXCEL_STATE,
+            AiToolNames.EXCEL_HISTORY, AiToolNames.EXCEL_FIND, AiToolNames.EXCEL_REPLACE);
 
     private static final Set<String> NAVIGATE_ARGS = Set.of("workbookId", "sheetName", "sheetIndex", "range");
+
+    private static final Set<String> STATE_ARGS = Set.of("workbookId", "sheetName", "sheetIndex", "range", "target",
+            "maxRows");
 
     private static final Set<String> HISTORY_ARGS = Set.of("action", "steps");
 
@@ -49,7 +52,27 @@ public class ExcelToolGuard implements FrontendToolGuard {
 
     private static final Set<String> REJECTED_CODES = Set.of("EXCEL_FIND_PAGE_LIMIT_EXCEEDED",
             "EXCEL_REPLACE_CELL_LIMIT_EXCEEDED", "EXCEL_REPLACE_UPDATE_LIMIT_EXCEEDED",
-            "EXCEL_HISTORY_CAPACITY_EXHAUSTED");
+            "EXCEL_HISTORY_CAPACITY_EXHAUSTED", "EXCEL_STATE_LIMIT_EXCEEDED");
+
+    private static final Set<String> STATE_RESULT_KEYS = Set.of("status", "workbookId", "activeSheet", "sheets",
+            "headerRows", "dataStartRow", "columns", "mergedRegions", "dataRowCount", "colCount", "headerStatus",
+            "truncated", "sample");
+
+    private static final Set<String> STATE_REQUIRED_KEYS = Set.of("status", "workbookId", "activeSheet", "sheets",
+            "headerRows", "dataStartRow", "columns", "mergedRegions", "dataRowCount", "colCount", "headerStatus");
+
+    private static final Set<String> STATE_SHEET_KEYS = Set.of("sheetName", "sheetIndex", "dataRowCount", "colCount",
+            "registered");
+
+    private static final Set<String> STATE_COLUMN_KEYS = Set.of("col", "letter", "name", "headerPath");
+
+    private static final Set<String> STATE_MERGED_KEYS = Set.of("row", "col", "rowCount", "colCount", "text");
+
+    private static final Set<String> STATE_SAMPLE_KEYS = Set.of("range", "target", "rows", "truncated");
+
+    private static final Set<String> STATE_SAMPLE_REQUIRED_KEYS = Set.of("range", "target", "rows");
+
+    private static final Set<String> HEADER_STATUSES = Set.of("RESOLVED", "UNRESOLVED");
 
     @Override
     public boolean canSupport(String toolName) {
@@ -65,7 +88,7 @@ public class ExcelToolGuard implements FrontendToolGuard {
     @Override
     public Verdict inspectArguments(String toolName, String argumentsJson) {
         if (!canSupport(toolName)) {
-            return Verdict.reject(ARGUMENTS_REJECTED, "非 Excel 四工具，未复核。", List.of("工具名不在白名单"));
+            return Verdict.reject(ARGUMENTS_REJECTED, "非 Excel 工具，未复核。", List.of("工具名不在白名单"));
         }
         JsonNode args = parseObject(argumentsJson, toolName, "arguments");
         if (args == null) {
@@ -75,6 +98,7 @@ public class ExcelToolGuard implements FrontendToolGuard {
         requireKnownKeys(args, allowedArguments(toolName), issues);
         switch (toolName) {
             case AiToolNames.EXCEL_NAVIGATE -> validateNavigate(args, issues);
+            case AiToolNames.EXCEL_STATE -> validateState(args, issues);
             case AiToolNames.EXCEL_HISTORY -> validateHistory(args, issues);
             case AiToolNames.EXCEL_FIND -> validateFindLike(args, issues, false);
             case AiToolNames.EXCEL_REPLACE -> validateFindLike(args, issues, true);
@@ -86,11 +110,37 @@ public class ExcelToolGuard implements FrontendToolGuard {
     private static Set<String> allowedArguments(String toolName) {
         return switch (toolName) {
             case AiToolNames.EXCEL_NAVIGATE -> NAVIGATE_ARGS;
+            case AiToolNames.EXCEL_STATE -> STATE_ARGS;
             case AiToolNames.EXCEL_HISTORY -> HISTORY_ARGS;
             case AiToolNames.EXCEL_FIND -> FIND_ARGS;
             case AiToolNames.EXCEL_REPLACE -> REPLACE_ARGS;
             default -> Set.of();
         };
+    }
+
+    private static void validateState(JsonNode args, List<String> issues) {
+        requireText(args, "workbookId", issues);
+        boolean hasName = hasNonNull(args, "sheetName");
+        boolean hasIndex = hasNonNull(args, "sheetIndex");
+        if (hasName != hasIndex) {
+            issues.add("sheetName 与 sheetIndex 必须同时提供或同时省略");
+        }
+        if (hasName || hasIndex) {
+            validateSheet(args, issues);
+        }
+        validateOptionalRange(args, issues);
+        if (hasNonNull(args, "target")) {
+            JsonNode target = args.get("target");
+            if (!target.isTextual() || !SEARCH_TARGETS.contains(target.asText())) {
+                issues.add("target 仅允许 VALUE、TEXT 或 FORMULA");
+            }
+        }
+        if (hasNonNull(args, "maxRows")) {
+            JsonNode maxRows = args.get("maxRows");
+            if (!isIntegerValue(maxRows) || maxRows.asInt() < 0 || maxRows.asInt() > 20) {
+                issues.add("maxRows 必须为 0 到 20 的整数");
+            }
+        }
     }
 
     private static void validateNavigate(JsonNode args, List<String> issues) {
@@ -241,11 +291,26 @@ public class ExcelToolGuard implements FrontendToolGuard {
 
     @Override
     public Verdict inspectResult(String runId, String toolCallId, String argumentsJson, String resultJson) {
-        String toolName = toolNameOf(argumentsJson);
-        if (!canSupport(toolName)) {
-            return Verdict.reject(RESULT_REJECTED, "非 Excel 四工具结果，未复核。", List.of("工具名不在白名单"));
+        return inspectResultWithToolName(null, argumentsJson, resultJson);
+    }
+
+    @Override
+    public Verdict inspectResult(String runId, String toolCallId, String toolName, String argumentsJson,
+                                 String resultJson, String outcome, boolean cancelled) {
+        if (cancelled) {
+            return Verdict.accept();
         }
-        JsonNode result = parseObject(resultJson, toolName, "result");
+        return inspectResultWithToolName(toolName, argumentsJson, resultJson);
+    }
+
+    private Verdict inspectResultWithToolName(String explicitToolName, String argumentsJson, String resultJson) {
+        JsonNode args = parseObject(argumentsJson, "excel_tool", "arguments(toolNameOf)");
+        String preliminary = explicitToolName != null ? explicitToolName : toolNameOf(args, null);
+        JsonNode result = parseObject(resultJson, preliminary != null ? preliminary : "excel_tool", "result");
+        String toolName = explicitToolName != null ? explicitToolName : toolNameOf(args, result);
+        if (!canSupport(toolName)) {
+            return Verdict.reject(RESULT_REJECTED, "非 Excel 工具结果，未复核。", List.of("工具名不在白名单"));
+        }
         if (result == null) {
             return rejectResult(List.of("工具结果无法解析为 JSON 对象"));
         }
@@ -257,6 +322,7 @@ public class ExcelToolGuard implements FrontendToolGuard {
         List<String> issues = new ArrayList<>();
         switch (toolName) {
             case AiToolNames.EXCEL_NAVIGATE -> validateNavigateResult(result, status, issues);
+            case AiToolNames.EXCEL_STATE -> validateStateResult(result, status, issues);
             case AiToolNames.EXCEL_HISTORY -> validateHistoryResult(result, status, issues);
             case AiToolNames.EXCEL_FIND -> validateFindResult(result, status, issues);
             case AiToolNames.EXCEL_REPLACE -> validateReplaceResult(result, status, issues);
@@ -266,10 +332,10 @@ public class ExcelToolGuard implements FrontendToolGuard {
     }
 
     /**
-     * 回灌复核接口不带工具名；由已通过入参白名单的入参形状唯一确定工具（四工具入参互不重叠）。
+     * 回灌复核接口不带工具名；按入参/结果形状确定工具（excel_state 与 excel_navigate 同为 workbookId 入口时
+     * 以 state 专属入参或结果字段区分）。
      */
-    private static String toolNameOf(String argumentsJson) {
-        JsonNode args = parseObject(argumentsJson, "excel_tool", "arguments(toolNameOf)");
+    private static String toolNameOf(JsonNode args, JsonNode result) {
         if (args == null) {
             return null;
         }
@@ -282,7 +348,14 @@ public class ExcelToolGuard implements FrontendToolGuard {
         if (args.has("searchString")) {
             return AiToolNames.EXCEL_FIND;
         }
-        if (args.has("workbookId")) {
+        if (args.has("target") || args.has("maxRows")) {
+            return AiToolNames.EXCEL_STATE;
+        }
+        if (result != null && (result.has("headerStatus") || result.has("sheets") || result.has("columns")
+                || "EXCEL_STATE_LIMIT_EXCEEDED".equals(result.path("code").asText()))) {
+            return AiToolNames.EXCEL_STATE;
+        }
+        if (result != null && (result.has("workbookInstanceId") || result.has("loadGeneration"))) {
             return AiToolNames.EXCEL_NAVIGATE;
         }
         return null;
@@ -310,6 +383,184 @@ public class ExcelToolGuard implements FrontendToolGuard {
         requireExactKeys(activeSheet, Set.of("sheetName", "sheetIndex"), issues);
         requireResultText(activeSheet, "sheetName", issues);
         requireResultInteger(activeSheet, "sheetIndex", 0, issues);
+    }
+
+    private static void validateStateResult(JsonNode result, String status, List<String> issues) {
+        if ("rejected".equals(status)) {
+            requireRejectedOrCode(result, issues);
+            return;
+        }
+        if (!"succeeded".equals(status)) {
+            issues.add("state 结果 status 仅允许 succeeded 或 rejected");
+            return;
+        }
+        requireKnownKeys(result, STATE_RESULT_KEYS, issues);
+        requireKeys(result, STATE_REQUIRED_KEYS, issues);
+        requireResultText(result, "workbookId", issues);
+        validateStateActiveSheet(result.get("activeSheet"), issues);
+        validateStateSheets(result.get("sheets"), issues);
+        validateStateHeaderRows(result.get("headerRows"), issues);
+        validateStateColumns(result.get("columns"), issues);
+        validateStateMergedRegions(result.get("mergedRegions"), issues);
+        validateStateDataStartRow(result, issues);
+        requireResultInteger(result, "dataRowCount", 0, issues);
+        requireResultInteger(result, "colCount", 0, issues);
+        validateStateHeaderStatus(result, issues);
+        if (result.has("truncated") && !result.get("truncated").isBoolean()) {
+            issues.add("truncated 必须为布尔值");
+        }
+        if (result.has("sample")) {
+            validateStateSample(result.get("sample"), issues);
+        }
+    }
+
+    private static void validateStateActiveSheet(JsonNode activeSheet, List<String> issues) {
+        if (activeSheet == null || !activeSheet.isObject()) {
+            issues.add("activeSheet 必须为对象");
+            return;
+        }
+        requireExactKeys(activeSheet, Set.of("sheetName", "sheetIndex"), issues);
+        requireResultText(activeSheet, "sheetName", issues);
+        requireResultInteger(activeSheet, "sheetIndex", 0, issues);
+    }
+
+    private static void validateStateSheets(JsonNode sheets, List<String> issues) {
+        if (sheets == null || !sheets.isArray()) {
+            issues.add("sheets 必须为数组");
+            return;
+        }
+        for (JsonNode sheet : sheets) {
+            if (sheet == null || !sheet.isObject()) {
+                issues.add("sheets 元素必须为对象");
+                continue;
+            }
+            requireExactKeys(sheet, STATE_SHEET_KEYS, issues);
+            requireResultText(sheet, "sheetName", issues);
+            requireResultInteger(sheet, "sheetIndex", 0, issues);
+            requireResultInteger(sheet, "dataRowCount", 0, issues);
+            requireResultInteger(sheet, "colCount", 0, issues);
+            JsonNode registered = sheet.get("registered");
+            if (registered == null || !registered.isBoolean() || !registered.asBoolean()) {
+                issues.add("sheets.registered 必须为 true");
+            }
+        }
+    }
+
+    private static void validateStateHeaderRows(JsonNode headerRows, List<String> issues) {
+        if (headerRows == null || !headerRows.isArray()) {
+            issues.add("headerRows 必须为数组");
+            return;
+        }
+        for (JsonNode row : headerRows) {
+            if (row == null || !isIntegerValue(row) || row.asInt() < 0) {
+                issues.add("headerRows 元素必须为非负整数");
+                return;
+            }
+        }
+    }
+
+    private static void validateStateColumns(JsonNode columns, List<String> issues) {
+        if (columns == null || !columns.isArray()) {
+            issues.add("columns 必须为数组");
+            return;
+        }
+        for (JsonNode column : columns) {
+            if (column == null || !column.isObject()) {
+                issues.add("columns 元素必须为对象");
+                continue;
+            }
+            requireExactKeys(column, STATE_COLUMN_KEYS, issues);
+            requireResultInteger(column, "col", 0, issues);
+            requireResultText(column, "letter", issues);
+            requireResultString(column, "name", issues);
+            requireStringArray(column.get("headerPath"), "columns.headerPath", issues);
+        }
+    }
+
+    private static void validateStateMergedRegions(JsonNode mergedRegions, List<String> issues) {
+        if (mergedRegions == null || !mergedRegions.isArray()) {
+            issues.add("mergedRegions 必须为数组");
+            return;
+        }
+        for (JsonNode region : mergedRegions) {
+            if (region == null || !region.isObject()) {
+                issues.add("mergedRegions 元素必须为对象");
+                continue;
+            }
+            requireExactKeys(region, STATE_MERGED_KEYS, issues);
+            requireResultInteger(region, "row", 0, issues);
+            requireResultInteger(region, "col", 0, issues);
+            requireResultInteger(region, "rowCount", 1, issues);
+            requireResultInteger(region, "colCount", 1, issues);
+            requireResultString(region, "text", issues);
+        }
+    }
+
+    private static void validateStateDataStartRow(JsonNode result, List<String> issues) {
+        JsonNode value = result.get("dataStartRow");
+        if (value == null || value.isNull()) {
+            return;
+        }
+        if (!isIntegerValue(value) || value.asInt() < 0) {
+            issues.add("dataStartRow 必须为非负整数或 null");
+        }
+    }
+
+    private static void validateStateHeaderStatus(JsonNode result, List<String> issues) {
+        JsonNode headerStatus = result.get("headerStatus");
+        if (headerStatus == null || !headerStatus.isTextual() || !HEADER_STATUSES.contains(headerStatus.asText())) {
+            issues.add("headerStatus 仅允许 RESOLVED 或 UNRESOLVED");
+        }
+    }
+
+    private static void validateStateSample(JsonNode sample, List<String> issues) {
+        if (sample == null || !sample.isObject()) {
+            issues.add("sample 必须为对象");
+            return;
+        }
+        requireKnownKeys(sample, STATE_SAMPLE_KEYS, issues);
+        requireKeys(sample, STATE_SAMPLE_REQUIRED_KEYS, issues);
+        validateStateSampleRange(sample.get("range"), issues);
+        JsonNode target = sample.get("target");
+        if (target == null || !target.isTextual() || !SEARCH_TARGETS.contains(target.asText())) {
+            issues.add("sample.target 仅允许 VALUE、TEXT 或 FORMULA");
+        }
+        validateStateSampleRows(sample.get("rows"), issues);
+        if (sample.has("truncated") && (sample.get("truncated") == null
+                || !sample.get("truncated").isBoolean())) {
+            issues.add("sample.truncated 必须为布尔值");
+        }
+    }
+
+    private static void validateStateSampleRange(JsonNode range, List<String> issues) {
+        if (range == null || !range.isObject()) {
+            issues.add("sample.range 必须为对象");
+            return;
+        }
+        requireExactKeys(range, RANGE_KEYS, issues);
+        requireResultInteger(range, "row", 0, issues);
+        requireResultInteger(range, "col", 0, issues);
+        requireResultInteger(range, "rowCount", 0, issues);
+        requireResultInteger(range, "colCount", 1, issues);
+    }
+
+    private static void validateStateSampleRows(JsonNode rows, List<String> issues) {
+        if (rows == null || !rows.isArray()) {
+            issues.add("sample.rows 必须为数组");
+            return;
+        }
+        for (JsonNode row : rows) {
+            if (row == null || !row.isArray()) {
+                issues.add("sample.rows 元素必须为数组");
+                continue;
+            }
+            for (JsonNode cell : row) {
+                if (cell == null || !cell.isTextual()) {
+                    issues.add("sample.rows 单元格必须为字符串");
+                    return;
+                }
+            }
+        }
     }
 
     private static void validateHistoryResult(JsonNode result, String status, List<String> issues) {
@@ -396,6 +647,34 @@ public class ExcelToolGuard implements FrontendToolGuard {
             if (!node.has(required)) {
                 issues.add("缺少结果字段：" + required);
             }
+        }
+    }
+
+    private static void requireKeys(JsonNode node, Set<String> required, List<String> issues) {
+        for (String key : required) {
+            if (!node.has(key)) {
+                issues.add("缺少结果字段：" + key);
+            }
+        }
+    }
+
+    private static void requireStringArray(JsonNode array, String label, List<String> issues) {
+        if (array == null || !array.isArray()) {
+            issues.add(label + " 必须为数组");
+            return;
+        }
+        for (JsonNode element : array) {
+            if (element == null || !element.isTextual()) {
+                issues.add(label + " 元素必须为字符串");
+                return;
+            }
+        }
+    }
+
+    private static void requireResultString(JsonNode node, String key, List<String> issues) {
+        JsonNode value = node.get(key);
+        if (value == null || !value.isTextual()) {
+            issues.add(key + " 必须为字符串");
         }
     }
 

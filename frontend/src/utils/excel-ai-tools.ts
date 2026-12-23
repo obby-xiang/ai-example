@@ -1,5 +1,5 @@
 /**
- * AI Excel 四工具的浏览器侧执行器。
+ * AI Excel 工具的浏览器侧执行器。
  *
  * <p>只在 excel-editor 页面注册；执行器属于页面代次，取消/超时/切换/卸载后旧续体不得落笔。
  * 匹配内容、坐标、数量、旧值与 before/after 只在本地处理，不进入模型结果或日志。
@@ -11,12 +11,16 @@ import type {
     ActiveSheetRef,
     ExcelFindConditions,
     ExcelRange,
+    ExcelSpanRect,
+    ExcelWorksheetRange,
     SheetCellUpdate,
     SheetWriteOutcome,
+    TrustedHeaderMetadata,
     WorkbookContext,
     WorkbookRef,
     WorkbookStructure
 } from '@/types/excel-ai'
+import { runExcelState } from '@/utils/excel-state'
 import {
     EXCEL_FIND_PAGE_LIMIT_EXCEEDED,
     EXCEL_REPLACE_CELL_LIMIT_EXCEEDED,
@@ -75,6 +79,18 @@ export interface ExcelAiHost {
         target: 'VALUE' | 'TEXT' | 'FORMULA',
         dataRowCount?: number
     ): string[][] | null
+    /** excel_state 可信表头元数据（来自模板/注册 sheet 结构元数据，不猜深度）。 */
+    headerMetadata?(sheet: ActiveSheetRef): TrustedHeaderMetadata | null
+    /** excel_state 表头块有界 getSpans(range, SheetArea.viewport) 结果。 */
+    worksheetSpans?(sheet: ActiveSheetRef, range: ExcelWorksheetRange): ExcelSpanRect[] | null
+    /** excel_state 当前活动真实 worksheet 的只读行列维度（含表头行）。 */
+    worksheetDimensions?(sheet: ActiveSheetRef): {rowCount: number; colCount: number} | null
+    /** excel_state 独立真实坐标只读 Range（包含表头，0 基），不复用含 row+1 的 readRange。 */
+    readWorksheetRange?(
+        sheet: ActiveSheetRef,
+        range: ExcelWorksheetRange,
+        target: 'VALUE' | 'TEXT' | 'FORMULA'
+    ): string[][] | null
     /** 直接投影 ExcelEditorView 现有只读/锁定/保存/加载/切换/上传状态；true = 禁止写入。 */
     writeGuard?(): boolean
 }
@@ -114,6 +130,7 @@ export function registerExcelAiTools(host: ExcelAiHost): ExcelAiSession {
     const isActive = (): boolean => active
     const executors: Record<string, (call: FrontendToolCall, lifetime?: UiEventLifetime) => Promise<unknown>> = {
         excel_navigate: (call, lifetime) => runNavigate(host, store, call.args, lifetime, isActive),
+        excel_state: (call, lifetime) => runExcelState(host, call.args, lifetime, isActive),
         excel_find: (call, lifetime) => runFind(host, store, call.args, lifetime, isActive),
         excel_replace: (call, lifetime) => runReplace(host, store, call.args, lifetime, isActive),
         excel_history: (call, lifetime) => runHistory(host, store, call.args, lifetime, isActive)

@@ -46,6 +46,7 @@ import {
   blobToWorkbookJson,
   buildRowsXlsxBlob,
   findDataSheet,
+  META_SHEET_NAME,
   readRows,
   setRows,
   validateRows,
@@ -62,9 +63,17 @@ import {
   worksheetDataRowCount,
   worksheetVisible
 } from '@/utils/excel-worksheet-read'
+import {
+  readWorksheetRangeDirect,
+  trustedTemplateHeaderMetadata,
+  worksheetSpansDirect
+} from '@/utils/excel-state'
 import type { ConfigField } from '@/types/definition'
 import { parseRowData } from '@/types/data'
-import type { WorkbookStructure } from '@/types/excel-ai'
+import type {
+  ExcelWorksheetRange,
+  WorkbookStructure
+} from '@/types/excel-ai'
 import type { SheetAdapter, SheetCellUpdate, SheetSelection } from '@/utils/sheet-tools'
 
 const { t } = useI18n()
@@ -818,6 +827,105 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
         return readRegisteredRange(instance, sheetName, sheetIndex, range, target, dataRowCount)
       } catch (error) {
         logCaughtError(error, 'components/SpreadGrid.vue:readRange')
+        return null
+      }
+    },
+    worksheetHeaderMetadata: (sheetName, sheetIndex) => {
+      const instance = workbook.value
+      if (!instance) {
+        return null
+      }
+      try {
+        if (sheetIndex < 0 || sheetIndex >= instance.getSheetCount()) {
+          return null
+        }
+        const sheet = instance.getSheet(sheetIndex)
+        if (!sheet || sheet.name() !== sheetName
+            || !isRegisteredDataSheetEntry({sheetName, visible: worksheetVisible(sheet)})) {
+          return null
+        }
+        let metaSheet: SpreadWorksheet | null = null
+        for (let index = 0; index < instance.getSheetCount(); index += 1) {
+          const candidate = instance.getSheet(index)
+          if (candidate && candidate.name() === META_SHEET_NAME) {
+            metaSheet = candidate
+            break
+          }
+        }
+        if (!metaSheet) {
+          return null
+        }
+        return trustedTemplateHeaderMetadata(metaSheet, sheet, props.defCode)
+      } catch (error) {
+        logCaughtError(error, 'components/SpreadGrid.vue:worksheetHeaderMetadata')
+        return null
+      }
+    },
+    worksheetDimensions: (sheetName, sheetIndex) => {
+      const instance = workbook.value
+      if (!instance) {
+        return null
+      }
+      try {
+        if (sheetIndex < 0 || sheetIndex >= instance.getSheetCount()) {
+          return null
+        }
+        const sheet = instance.getSheet(sheetIndex)
+        if (!sheet || sheet.name() !== sheetName
+            || !isRegisteredDataSheetEntry({sheetName, visible: worksheetVisible(sheet)})) {
+          return null
+        }
+        const rowCount = sheet.getRowCount()
+        const colCount = sheet.getColumnCount()
+        if (!Number.isInteger(rowCount) || rowCount < 0 || !Number.isInteger(colCount) || colCount < 0) {
+          return null
+        }
+        return {rowCount, colCount}
+      } catch (error) {
+        logCaughtError(error, 'components/SpreadGrid.vue:worksheetDimensions')
+        return null
+      }
+    },
+    worksheetSpans: (sheetName, sheetIndex, range) => {
+      const instance = workbook.value
+      if (!instance) {
+        return null
+      }
+      try {
+        if (sheetIndex < 0 || sheetIndex >= instance.getSheetCount()) {
+          return null
+        }
+        const sheet = instance.getSheet(sheetIndex)
+        if (!sheet || sheet.name() !== sheetName
+            || !isRegisteredDataSheetEntry({sheetName, visible: worksheetVisible(sheet)})) {
+          return null
+        }
+        const area = (spreadNs as unknown as {Sheets?: {SheetArea?: {viewport?: number}}} | null)
+            ?.Sheets?.SheetArea?.viewport ?? 0
+        return worksheetSpansDirect(sheet as unknown as Parameters<typeof worksheetSpansDirect>[0], range, area)
+      } catch (error) {
+        logCaughtError(error, 'components/SpreadGrid.vue:worksheetSpans')
+        return null
+      }
+    },
+    readWorksheetRange: (sheetName, sheetIndex, range, target) => {
+      const instance = workbook.value
+      if (!instance) {
+        return null
+      }
+      try {
+        if (sheetIndex < 0 || sheetIndex >= instance.getSheetCount()) {
+          return null
+        }
+        const sheet = instance.getSheet(sheetIndex)
+        if (!sheet || sheet.name() !== sheetName
+            || !isRegisteredDataSheetEntry({sheetName, visible: worksheetVisible(sheet)})) {
+          return null
+        }
+        return readWorksheetRangeDirect(sheet as unknown as Parameters<typeof readWorksheetRangeDirect>[0],
+            range as ExcelWorksheetRange, target)
+      } catch (error) {
+        logCaughtError(error, 'components/SpreadGrid.vue:readWorksheetRange')
         return null
       }
     },

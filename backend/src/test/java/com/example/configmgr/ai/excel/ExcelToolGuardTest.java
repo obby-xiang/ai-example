@@ -12,22 +12,59 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ExcelToolGuardTest {
 
+    private static final String STATE_ARGS = "{\"workbookId\":\"7:DEMO\"}";
+
+    private static final String VALID_STATE_RESULT = """
+            {"status":"succeeded","workbookId":"7:DEMO","activeSheet":{"sheetName":"Sheet1","sheetIndex":0},"sheets":[{"sheetName":"Sheet1","sheetIndex":0,"dataRowCount":2,"colCount":2,"registered":true}],"headerRows":[0],"dataStartRow":1,"columns":[{"col":0,"letter":"A","name":"编码","headerPath":["编码"]},{"col":1,"letter":"B","name":"名称","headerPath":["基本信息","名称"]}],"mergedRegions":[{"row":0,"col":1,"rowCount":1,"colCount":1,"text":"名称"}],"dataRowCount":2,"colCount":2,"headerStatus":"RESOLVED","truncated":true,"sample":{"range":{"row":0,"col":0,"rowCount":2,"colCount":2},"target":"VALUE","rows":[["编码","名称"],["1","甲"]],"truncated":true}}""";
+
     private final ExcelToolGuard guard = new ExcelToolGuard();
 
     @Test
-    void supportsOnlyTheFourExcelTools() {
+    void supportsOnlyTheExcelTools() {
         assertThat(guard.canSupport("excel_navigate")).isTrue();
+        assertThat(guard.canSupport("excel_state")).isTrue();
         assertThat(guard.canSupport("excel_history")).isTrue();
         assertThat(guard.canSupport("excel_find")).isTrue();
         assertThat(guard.canSupport("excel_replace")).isTrue();
         assertThat(guard.canSupport("navigate_to")).isFalse();
         assertThat(guard.canSupport("excel_other")).isFalse();
+    }
+
+    @Test
+    void stateToolDescriptionAndParametersUseFinalContract() throws Exception {
+        assertToolDescription("excel_state",
+                "仅在 excel-editor 页面读取当前活动 Workbook 与注册数据 sheet 的可信结构、表头列映射、合并区域和少量样本。workbookId 必须等于页面上下文当前活动 workbookId；sheetName 与 sheetIndex 可选且必须同时提供、共同匹配当前活动注册数据 sheet，省略时使用当前活动注册数据 sheet。只返回 registered=true 的可见数据 sheet；隐藏、下划线辅助表与评估水印表的名称和元数据均不返回。表头深度只认模板/注册 sheet 的可信元数据，缺失、冲突或合并跨越数据区时返回 UNRESOLVED，不猜列名；合并区域仅使用当前已挂载 SpreadJS 的有界 getSpans，文本取左上锚点并向下继承。可选样本使用包含表头的真实 0 基坐标（ExcelWorksheetRange）、target=VALUE/TEXT/FORMULA 只读，maxRows 默认 10、最大 20，0 返回空样本；sheets/columns/mergedRegions/range 列数/总单元格/单格文本/输出大小均有固定上限，超限返回 rejected 或显式 truncated=true，文本按 grapheme 安全截断且不截断序列化 JSON。");
+        Map<String, String> state = params("excel_state");
+        assertThat(state).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "workbookId", "目标 Workbook ID，必填；必须等于页面上下文当前活动 workbookId，格式为 <taskId>:<defCode>，不得访问其他 Workbook。",
+                "sheetName", "可选目标工作表名称；必须与 sheetIndex 同时提供且共同匹配当前活动注册数据 sheet，二者均省略时使用当前活动注册数据 sheet。",
+                "sheetIndex", "可选目标工作表索引，0 基；必须与 sheetName 同时提供且共同匹配当前活动注册数据 sheet，二者均省略时使用当前活动注册数据 sheet。",
+                "range", "可选样本范围；使用包含表头的真实 0 基工作表坐标（ExcelWorksheetRange），row/col 为真实行名列号、rowCount/colCount 必须为正整数且不得越界；不是不含表头的数据坐标 ExcelRange，仅用于只读样本。",
+                "target", "可选样本读取目标：VALUE、TEXT 或 FORMULA；默认 VALUE。FORMULA 仅用于只读样本，不表示允许写入公式。",
+                "maxRows", "可选样本最大行数，默认 10，范围 0..20；0 返回空样本，超过 20 拒绝。"));
+        Map<String, String> worksheetRange = new LinkedHashMap<>();
+        for (Method method : AiTools.class.getDeclaredMethods()) {
+            if (method.getName().equals("excelState")) {
+                Class<?> type = method.getParameterTypes()[3];
+                for (Parameter parameter : type.getDeclaredConstructors()[0].getParameters()) {
+                    ToolParam param = parameter.getAnnotation(ToolParam.class);
+                    assertThat(param).isNotNull();
+                    worksheetRange.put(parameter.getName(), param.description());
+                }
+            }
+        }
+        assertThat(worksheetRange).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "row", "起始真实行号，0 基，包含表头行（工作表第 1 行对应 0）。",
+                "col", "起始真实列号，0 基。",
+                "rowCount", "区域行数，必须为正整数；row + rowCount 不得超出工作表真实行数。",
+                "colCount", "区域列数，必须为正整数；col + colCount 不得超出工作表真实列数。"));
     }
 
     @Test
@@ -147,7 +184,7 @@ class ExcelToolGuardTest {
     }
 
     @Test
-    void acceptsValidArgumentsForAllFourToolsIncludingEmptyReplacement() {
+    void acceptsValidArgumentsForAllExcelToolsIncludingEmptyReplacement() {
         assertThat(guard.inspectArguments("excel_navigate",
                 "{\"workbookId\":\"7:DEMO\",\"sheetName\":\"Sheet1\",\"sheetIndex\":0,\"range\":{\"row\":0,\"col\":0,\"rowCount\":10,\"colCount\":4}}")
                 .accepted()).isTrue();
@@ -157,6 +194,26 @@ class ExcelToolGuardTest {
                 .accepted()).isTrue();
         assertThat(guard.inspectArguments("excel_replace",
                 "{\"workbookId\":\"7:DEMO\",\"searchString\":\"a\",\"replacement\":\"\"}").accepted()).isTrue();
+        assertThat(guard.inspectArguments("excel_state",
+                "{\"workbookId\":\"7:DEMO\",\"sheetName\":\"Sheet1\",\"sheetIndex\":0,\"range\":{\"row\":0,\"col\":0,\"rowCount\":3,\"colCount\":2},\"target\":\"TEXT\",\"maxRows\":10}")
+                .accepted()).isTrue();
+        assertThat(guard.inspectArguments("excel_state", "{\"workbookId\":\"7:DEMO\",\"maxRows\":21}").accepted())
+                .isFalse();
+        assertThat(guard.inspectArguments("excel_state",
+                "{\"workbookId\":\"7:DEMO\",\"target\":\"BAD\"}").accepted()).isFalse();
+        assertThat(guard.inspectArguments("excel_state",
+                "{\"workbookId\":\"7:DEMO\",\"sheetName\":\"Sheet1\"}").accepted()).isFalse();
+        assertThat(guard.inspectArguments("excel_state",
+                "{\"workbookId\":\"7:DEMO\",\"expectedContentVersion\":1}").accepted()).isFalse();
+        String stateArgs = "{\"workbookId\":\"7:DEMO\"}";
+        assertThat(guard.inspectResult(null, null, stateArgs,
+                "{\"status\":\"succeeded\",\"workbookId\":\"7:DEMO\",\"activeSheet\":{\"sheetName\":\"Sheet1\",\"sheetIndex\":0},\"sheets\":[{\"sheetName\":\"Sheet1\",\"sheetIndex\":0,\"dataRowCount\":2,\"colCount\":3,\"registered\":true}],\"headerRows\":[0],\"dataStartRow\":1,\"columns\":[{\"col\":0,\"letter\":\"A\",\"name\":\"编码\",\"headerPath\":[\"编码\"]}],\"mergedRegions\":[],\"dataRowCount\":2,\"colCount\":3,\"headerStatus\":\"RESOLVED\"}")
+                .accepted()).isTrue();
+        assertThat(guard.inspectResult(null, null, stateArgs,
+                "{\"status\":\"rejected\",\"code\":\"EXCEL_STATE_LIMIT_EXCEEDED\"}").accepted()).isTrue();
+        assertThat(guard.inspectResult(null, null, "{\"workbookId\":\"7:DEMO\",\"maxRows\":5}",
+                "{\"status\":\"succeeded\",\"workbookId\":\"7:DEMO\",\"activeSheet\":{\"sheetName\":\"Sheet1\",\"sheetIndex\":0},\"sheets\":[],\"headerRows\":[0],\"dataStartRow\":1,\"columns\":[],\"mergedRegions\":[],\"dataRowCount\":0,\"colCount\":0,\"headerStatus\":\"UNRESOLVED\",\"rawRows\":[[\"secret\"]]}")
+                .accepted()).isFalse();
     }
 
     @Test
@@ -194,7 +251,8 @@ class ExcelToolGuardTest {
         assertThat(guard.inspectResult(null, null, navigateArgs,
                 "{\"status\":\"succeeded\",\"workbookId\":\"7:DEMO\",\"workbookInstanceId\":\"wb-1\",\"loadGeneration\":2,\"activeSheet\":{\"sheetName\":\"Sheet1\",\"sheetIndex\":0}}")
                 .accepted()).isTrue();
-        assertThat(guard.inspectResult(null, null, navigateArgs, "{\"status\":\"rejected\"}").accepted()).isTrue();
+        assertThat(guard.inspectResult("run-1", "call-1", "excel_navigate", navigateArgs,
+                "{\"status\":\"rejected\"}", "ok", false).accepted()).isTrue();
         assertThat(guard.inspectResult(null, null, findArgs, "{\"status\":\"completed\",\"localQueryId\":\"q-1\"}")
                 .accepted()).isTrue();
         assertThat(guard.inspectResult(null, null, findArgs, "{\"status\":\"stale\"}").accepted()).isTrue();
@@ -261,6 +319,72 @@ class ExcelToolGuardTest {
         assertThat(guard.inspectResult(null, null, navigateArgs, "{\"status\":\"stale\"}").accepted()).isFalse();
         assertThat(guard.inspectResult(null, null, findArgs, "{\"status\":\"succeeded\",\"localQueryId\":\"q-1\"}")
                 .accepted()).isFalse();
+    }
+
+    @Test
+    void acceptsExactNestedStateResultShapeAndZeroRowSampleRange() {
+        assertThat(guard.inspectResult("run-1", "call-1", "excel_state", STATE_ARGS, VALID_STATE_RESULT, "ok", false)
+                .accepted()).isTrue();
+        String zeroSample = VALID_STATE_RESULT.replace(
+                "\"range\":{\"row\":0,\"col\":0,\"rowCount\":2,\"colCount\":2},\"target\":\"VALUE\",\"rows\":[[\"编码\",\"名称\"],[\"1\",\"甲\"]]",
+                "\"range\":{\"row\":0,\"col\":0,\"rowCount\":0,\"colCount\":2},\"target\":\"VALUE\",\"rows\":[]");
+        assertThat(guard.inspectResult("run-1", "call-1", "excel_state", STATE_ARGS, zeroSample, "ok", false)
+                .accepted()).isTrue();
+    }
+
+    @Test
+    void rejectsUnknownFieldsAndWrongTypesInsideNestedStateResult() {
+        List<String> invalidResults = List.of(
+                VALID_STATE_RESULT.replace("\"activeSheet\":{\"sheetName\":\"Sheet1\",\"sheetIndex\":0}",
+                        "\"activeSheet\":{\"sheetName\":\"Sheet1\",\"sheetIndex\":0,\"extra\":1}"),
+                VALID_STATE_RESULT.replace("\"activeSheet\":{\"sheetName\":\"Sheet1\",\"sheetIndex\":0}",
+                        "\"activeSheet\":{\"sheetName\":\"Sheet1\",\"sheetIndex\":\"0\"}"),
+                VALID_STATE_RESULT.replace("\"registered\":true", "\"registered\":true,\"rawRows\":[[\"secret\"]]"),
+                VALID_STATE_RESULT.replace("\"registered\":true", "\"registered\":false"),
+                VALID_STATE_RESULT.replace("\"registered\":true", "\"registered\":\"true\""),
+                VALID_STATE_RESULT.replace("\"dataRowCount\":2,\"colCount\":2,\"registered\":true",
+                        "\"dataRowCount\":\"2\",\"colCount\":2,\"registered\":true"),
+                VALID_STATE_RESULT.replace("\"headerRows\":[0]", "\"headerRows\":[0,\"1\"]"),
+                VALID_STATE_RESULT.replace("\"columns\":[{\"col\":0,\"letter\":\"A\",\"name\":\"编码\",\"headerPath\":[\"编码\"]}",
+                        "\"columns\":[{\"col\":0,\"letter\":\"A\",\"name\":\"编码\",\"headerPath\":[\"编码\"],\"payload\":{}}"),
+                VALID_STATE_RESULT.replace("\"headerPath\":[\"编码\"]", "\"headerPath\":[1]"),
+                VALID_STATE_RESULT.replace("\"col\":0,\"letter\":\"A\",\"name\":\"编码\"",
+                        "\"col\":0,\"letter\":\"A\""),
+                VALID_STATE_RESULT.replace("\"name\":\"编码\"", "\"name\":123"),
+                VALID_STATE_RESULT.replace("\"letter\":\"A\"", "\"letter\":1"),
+                VALID_STATE_RESULT.replace("\"text\":\"名称\"", "\"text\":\"名称\",\"raw\":[]"),
+                VALID_STATE_RESULT.replace("\"rowCount\":1,\"colCount\":1,\"text\":\"名称\"",
+                        "\"rowCount\":0,\"colCount\":1,\"text\":\"名称\""),
+                VALID_STATE_RESULT.replace("\"rowCount\":1,\"colCount\":1,\"text\":\"名称\"",
+                        "\"rowCount\":1,\"colCount\":1,\"text\":1"),
+                VALID_STATE_RESULT.replace("\"sample\":{\"range\":{\"row\":0,\"col\":0,\"rowCount\":2,\"colCount\":2}",
+                        "\"sample\":{\"range\":{\"row\":0,\"col\":0,\"rowCount\":2,\"colCount\":2},\"extra\":1"),
+                VALID_STATE_RESULT.replace("\"sample\":{\"range\":{\"row\":0,\"col\":0,\"rowCount\":2,\"colCount\":2}",
+                        "\"sample\":{\"range\":{\"row\":0,\"col\":0,\"rowCount\":-1,\"colCount\":2}"),
+                VALID_STATE_RESULT.replace("\"target\":\"VALUE\"", "\"target\":\"BAD\""),
+                VALID_STATE_RESULT.replace(",\"rows\":[[\"编码\",\"名称\"],[\"1\",\"甲\"]]", ""),
+                VALID_STATE_RESULT.replace("[[\"编码\",\"名称\"],[\"1\",\"甲\"]]", "[[\"编码\",\"名称\"],[1,\"甲\"]]"),
+                VALID_STATE_RESULT.replace(",\"truncated\":true}}", ",\"truncated\":\"yes\"}}"));
+        for (String invalid : invalidResults) {
+            assertThat(guard.inspectResult("run-1", "call-1", "excel_state", STATE_ARGS, invalid, "ok", false)
+                    .accepted()).as("非法嵌套 state 结果必须拒绝: " + invalid).isFalse();
+        }
+    }
+
+    @Test
+    void explicitToolNameDisambiguatesStateAndNavigateAndLegacyAmbiguityFailsClosed() {
+        String rejected = "{\"status\":\"rejected\"}";
+        assertThat(guard.inspectResult("run-1", "call-1", "excel_state", STATE_ARGS, rejected, "ok", false)
+                .accepted()).as("ConfirmGate 真实 toolName=excel_state 可放行合法 rejected").isTrue();
+        assertThat(guard.inspectResult("run-1", "call-1", "excel_navigate", STATE_ARGS, rejected, "ok", false)
+                .accepted()).as("ConfirmGate 真实 toolName=excel_navigate 可放行合法 rejected").isTrue();
+        assertThat(guard.inspectResult("run-1", "call-1", "excel_state", STATE_ARGS, VALID_STATE_RESULT, "ok", true)
+                .accepted()).as("取消路径仍放行").isTrue();
+        assertThat(guard.inspectResult(null, null, STATE_ARGS, rejected).accepted())
+                .as("旧无 toolName 路径无法区分 state/navigate 时必须 fail-closed").isFalse();
+        assertThat(guard.inspectResult(null, null,
+                "{\"workbookId\":\"7:DEMO\",\"sheetName\":\"Sheet1\",\"sheetIndex\":0}", rejected).accepted())
+                .as("带 sheetName/sheetIndex 仍无法区分 state/navigate，必须 fail-closed").isFalse();
     }
 
     private static void assertToolDescription(String toolName, String expected) {

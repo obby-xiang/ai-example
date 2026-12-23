@@ -760,7 +760,7 @@ public class AiTools {
             @ToolParam(description = "可选展示文本，最多 100 字符；省略时使用 value。", required = false) String label) {
     }
 
-    // ==================== AI Excel 四工具（仅 excel-editor 页面披露与执行） ====================
+    // ==================== AI Excel 工具（仅 excel-editor 页面披露与执行） ====================
 
     /**
      * 共享 Range：0 基数据行列坐标，不含表头。
@@ -770,6 +770,16 @@ public class AiTools {
             @JsonProperty("col") @ToolParam(description = "起始列，0 基数据列索引。") Integer col,
             @JsonProperty("rowCount") @ToolParam(description = "区域行数，必须为正整数；row + rowCount 不得超出目标数据范围。") Integer rowCount,
             @JsonProperty("colCount") @ToolParam(description = "区域列数，必须为正整数；col + colCount 不得超出目标数据范围。") Integer colCount) {
+    }
+
+    /**
+     * 独立真实工作表坐标：0 基、包含表头行；与不含表头的 {@link ExcelRange} 完全分离。
+     */
+    public record ExcelWorksheetRange(
+            @JsonProperty("row") @ToolParam(description = "起始真实行号，0 基，包含表头行（工作表第 1 行对应 0）。") Integer row,
+            @JsonProperty("col") @ToolParam(description = "起始真实列号，0 基。") Integer col,
+            @JsonProperty("rowCount") @ToolParam(description = "区域行数，必须为正整数；row + rowCount 不得超出工作表真实行数。") Integer rowCount,
+            @JsonProperty("colCount") @ToolParam(description = "区域列数，必须为正整数；col + colCount 不得超出工作表真实列数。") Integer colCount) {
     }
 
     @Tool(name = AiToolNames.EXCEL_NAVIGATE, description = """
@@ -784,6 +794,23 @@ public class AiTools {
             @ToolParam(description = "可选目标工作表名称；与 sheetIndex 同时提供时，二者必须指向同一工作表。", required = false) String sheetName,
             @ToolParam(description = "可选目标工作表索引，0 基；与 sheetName 同时提供时，二者必须指向同一工作表。", required = false) Integer sheetIndex,
             @ToolParam(description = "可选目标选区；使用 0 基数据行列坐标且不包含表头，rowCount/colCount 必须为正整数，范围不得越界。Excel 含表头的 A1:D2（第 1 行表头 + 第 2 行一行数据）对应 {row:0,rowCount:1,col:0,colCount:4}；rowCount=2 表示两行数据，不包含表头。", required = false) ExcelRange range) {
+        return FRONTEND_STUB;
+    }
+
+    @Tool(name = AiToolNames.EXCEL_STATE, description = """
+            仅在 excel-editor 页面读取当前活动 Workbook 与注册数据 sheet 的可信结构、表头列映射、合并区域和少量样本。workbookId 必须等于页面上下文当前活动 workbookId；sheetName 与 sheetIndex 可选且必须同时提供、共同匹配当前活动注册数据 sheet，省略时使用当前活动注册数据 sheet。只返回 registered=true 的可见数据 sheet；隐藏、下划线辅助表与评估水印表的名称和元数据均不返回。表头深度只认模板/注册 sheet 的可信元数据，缺失、冲突或合并跨越数据区时返回 UNRESOLVED，不猜列名；合并区域仅使用当前已挂载 SpreadJS 的有界 getSpans，文本取左上锚点并向下继承。可选样本使用包含表头的真实 0 基坐标（ExcelWorksheetRange）、target=VALUE/TEXT/FORMULA 只读，maxRows 默认 10、最大 20，0 返回空样本；sheets/columns/mergedRegions/range 列数/总单元格/单格文本/输出大小均有固定上限，超限返回 rejected 或显式 truncated=true，文本按 grapheme 安全截断且不截断序列化 JSON。\
+            """)
+    @ToolScope("page:excel-editor")
+    @ToolRisk(ToolMeta.RiskLevel.READ)
+    @ToolCategory(ToolMeta.Category.R)
+    @ToolChannel(ToolMeta.Channel.FRONTEND)
+    public String excelState(
+            @ToolParam(description = "目标 Workbook ID，必填；必须等于页面上下文当前活动 workbookId，格式为 <taskId>:<defCode>，不得访问其他 Workbook。") String workbookId,
+            @ToolParam(description = "可选目标工作表名称；必须与 sheetIndex 同时提供且共同匹配当前活动注册数据 sheet，二者均省略时使用当前活动注册数据 sheet。", required = false) String sheetName,
+            @ToolParam(description = "可选目标工作表索引，0 基；必须与 sheetName 同时提供且共同匹配当前活动注册数据 sheet，二者均省略时使用当前活动注册数据 sheet。", required = false) Integer sheetIndex,
+            @ToolParam(description = "可选样本范围；使用包含表头的真实 0 基工作表坐标（ExcelWorksheetRange），row/col 为真实行名列号、rowCount/colCount 必须为正整数且不得越界；不是不含表头的数据坐标 ExcelRange，仅用于只读样本。", required = false) ExcelWorksheetRange range,
+            @ToolParam(description = "可选样本读取目标：VALUE、TEXT 或 FORMULA；默认 VALUE。FORMULA 仅用于只读样本，不表示允许写入公式。", required = false) String target,
+            @ToolParam(description = "可选样本最大行数，默认 10，范围 0..20；0 返回空样本，超过 20 拒绝。", required = false) Integer maxRows) {
         return FRONTEND_STUB;
     }
 

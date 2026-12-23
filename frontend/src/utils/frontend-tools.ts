@@ -7,7 +7,7 @@
  * 选择经 GF 卡提交并由后端 `TaskService.selectDefs` 写入，人工 `nextStep`/`goStep`/`selectDefs` 保留。
  * 所以：
  * - 路由 1 覆盖 `FRONTEND_TOOLS` 登记的前端工具：`download_export_files`（导出向导页面注册执行器）
- *   与 AI Excel 四工具 `excel_navigate/excel_history/excel_find/excel_replace`
+ *   与 AI Excel 五工具 `excel_navigate/excel_state/excel_history/excel_find/excel_replace`
  *   （仅 excel-editor 页面注册执行器，离页/卸载时注销）；
  * - 路由 2（兜底直调 `dispatchUiEvent`，与路由 3 是**同一落点**，并非"落回路由 3"）是**补丁②**：
  *   把蓝本形态的工作区动作（`navigate_to` 及蓝本别名）做成可执行能力表（见 `WORKSPACE_ACTIONS`）；

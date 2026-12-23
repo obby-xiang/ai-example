@@ -1,9 +1,10 @@
-/** AI Excel 四工具的共享类型（仅浏览器本地使用，不进入模型结果或持久化状态）。 */
+/** AI Excel 工具的共享类型（仅浏览器本地使用，不进入模型结果或持久化状态）。 */
 
-export type ExcelAiToolName = 'excel_navigate' | 'excel_history' | 'excel_find' | 'excel_replace'
+export type ExcelAiToolName = 'excel_navigate' | 'excel_state' | 'excel_history' | 'excel_find' | 'excel_replace'
 
 export const EXCEL_AI_TOOL_NAMES: readonly ExcelAiToolName[] = [
     'excel_navigate',
+    'excel_state',
     'excel_history',
     'excel_find',
     'excel_replace'
@@ -14,6 +15,56 @@ export interface ExcelRange {
     col: number
     rowCount: number
     colCount: number
+}
+
+/** 独立真实工作表坐标：0 基、包含表头行；与不含表头的 ExcelRange 完全分离。 */
+export interface ExcelWorksheetRange {
+    row: number
+    col: number
+    rowCount: number
+    colCount: number
+}
+
+export interface ExcelSpanRect {
+    row: number
+    col: number
+    rowCount: number
+    colCount: number
+}
+
+export interface TrustedHeaderMetadata {
+    headerRows: number[] | null
+    conflict?: boolean
+}
+
+export interface ExcelStateColumn {
+    col: number
+    letter: string
+    name: string
+    headerPath: string[]
+}
+
+export interface ExcelStateMergedRegion {
+    row: number
+    col: number
+    rowCount: number
+    colCount: number
+    text: string
+}
+
+export interface ExcelStateSample {
+    range: ExcelWorksheetRange
+    target: 'VALUE' | 'TEXT' | 'FORMULA'
+    rows: string[][]
+    truncated?: true
+}
+
+export interface ExcelStateSheet {
+    sheetName: string
+    sheetIndex: number
+    dataRowCount: number
+    colCount: number
+    registered: true
 }
 
 export interface WorkbookRef {
