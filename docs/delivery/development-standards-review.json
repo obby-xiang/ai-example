@@ -891,6 +891,67 @@
           "reason": "逐 hunk 核对最终暂存 5 文件（2 covered 生产 + 3 测试排除）；IDEA Reformat Code 已执行且 6 行机械漂移经用户明确接受与 TASK-1-FORMAT-REVIEW.md 复审；task1-green.log 目标 72/72、task1-green-regression.log 66 run/3 个范围外 ParkSettlement 既有失败单列、task1-static.log compile/Checkstyle/PMD 成功；REAL-BROWSER-REPORT.md 9/9 批准及拒绝/取消/遗弃通过；全量测试、真实 Redis Cluster/多实例与真实导入导出作业 NOT_RUN 未写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:6735785e25b81a64839cb99109ca866242cb4c7a419ecf4195a107b4a016957f",
+      "status": "reviewed",
+      "reason": "逐 hunk 核对 docs/merge/04-测试用例文档.md 第 6 节 AI 对话全节更新：按当前 main 基线重构为 6.1 当前主仓基线用例、6.2 未提交提示词修复的验证中/待验收用例、6.3 NOT_RUN 与既有观察项；同步当前 17 个模型工具与 start_export/start_precheck 宿主卡区分、Redis 非 DB 恢复、确认卡无固定超时 expiresAt=null、reasoning 仅真实非空白且同 provider+model 回放、max-tool-steps=25、Excel 四工具/隐藏表/Range/状态显示、正常 park 与结果帧恢复、页面工具披露隔离、工具展示规则、结构化 jobStatus、list_tasks 恢复、配置选择/上传/筛选卡提交与刷新、提交后果提示及公共计税单元严格匹配等用例；按 K31-REVIEW.md 三项返修 TC-AI-37 续接空值语义、TC-AI-30 rowCount 范围限定、§6.2 系统提示/KB 段与独立代码审查，K31-REREVIEW.md APPROVED；未批准单事实源 V7 未写成当前规格，未提交提示词修复未写成已通过；仅该文档 1 文件 82+/28-，其他章节与其他文件未改；文档测试按规范 NOT_RUN。",
+      "reviewedAt": "2026-12-23T13:30:33+08:00",
+      "reviewer": "agent-371 / DeepSeek/deepseek-flash（提交执行者；独立 K3.1 Pro 审查 K31-REVIEW.md 三项返修并经 K31-REREVIEW.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "重写 docs/merge/04-测试用例文档.md 第 6 节 AI 对话用例，区分当前主仓基线、验证中/待验收与 NOT_RUN 三层并同步当前实现口径",
+          "reason": "旧文档工具名/DB 恢复/固定超时/旧循环上限/旧提示词口径与当前代码不符，且需纳入近期真实测试场景与边界",
+          "impact": "仅影响测试用例文档第 6 节与后续 AI 对话验收口径；不修改任何代码、业务逻辑或部署配置"
+        },
+        {
+          "change": "补充未提交提示词修复对应的配置名称 NFKC/相似/错字/不存在/多分隔符等验证中/待验收用例及 MATCH-TEST-MATRIX NOT_RUN 边界",
+          "reason": "提示词修复尚未合入主仓且独立代码审查与真实浏览器矩阵尚未完成，需避免宣称当前已通过",
+          "impact": "仅限测试用例文档第 6.2/6.3 节，不将未批准方案或未合并行为写成当前主仓规格"
+        },
+        {
+          "change": "按 K31-REVIEW.md 修正 TC-AI-37 续接 conditions/defCodes 空值语义、TC-AI-30 rowCount=2 的单行验收表范围及 §6.2 未提交修复范围措辞",
+          "reason": "K31-REVIEW.md NEEDS_CHANGES 三项必须修改且返修经 K31-REREVIEW.md APPROVED",
+          "impact": "仅涉及对应三条用例/说明，其他用例章节与非 AI 章节保持不变"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/merge/04-测试用例文档.md",
+          "status": "checked",
+          "reason": "仅第 6 节 AI 对话（原 84-120 行区域）改为 6.1/6.2/6.3 三层用例，其他章节逐字未改；K31-REVIEW 三项返修已落地；git diff --check 通过；文档测试 NOT_RUN。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改测试用例文档，未新增或升级依赖，也未调整 Commons/Guava/Spring/Tailwind/lodash 或工具复用边界。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未修改任何 Java 代码、接口签名、空值/集合/布尔或格式化规则；文档仅描述既有工具契约与测试用例。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改生产日志、catch、异常出口或脱敏逻辑；文档仅引用当前日志/异常边界作为测试预期。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "第 6 节更新确认卡、选择卡、上传卡、提交后果提示、工具卡展示状态与中英文状态词等测试口径，与当前前端 i18n/组件行为和既有测试对齐；未修改前端代码或文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "文档更新 Redis 会话/运行恢复、确认卡无固定超时、SSE 帧/终帧恢复、正常 park、max-tool-steps=25、单实例/Cluster 边界与结构化 jobStatus 等验证口径；仅文档，无 Redis/协议代码改动。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "文档更新配置名称 NFKC/大小写/分隔符归一（列验证中）、工具结果截断与完整 UTF-8 展示、reasoning 回放等测试边界；未修改编码、代理对或流解析实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 docs/merge/04-测试用例文档.md 与 REPORT.md；K31-REVIEW.md 三项返修、K31-REREVIEW.md APPROVED；仅第 6 节修改、其他章节未改；git diff --cached --check 与 standards gate 通过；本批为文档变更，代码/构建/浏览器测试按规范 NOT_RUN 且未写成通过。"
+        }
+      }
     }
   ]
 }
