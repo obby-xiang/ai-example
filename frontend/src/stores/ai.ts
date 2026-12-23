@@ -150,13 +150,40 @@ import {
     FORM_DRAFT_PREFIX,
     clearFormDraft,
     flushFormDraft,
+    formDraftKey,
     loadFormDraft,
     pruneFormDrafts,
     saveFormDraft,
     scheduleFormDraft
 } from '@/utils/form-draft'
 import {workspaceOwnerEvidence} from '@/utils/workspace-owner'
-import {DEFINITION_DISPLAY_SNAPSHOT_KEY, parseFormSchema, checkFormIssues} from '@/types/form-schema'
+import {
+    ASSIGN_REVIEWER_FORM_PURPOSE,
+    DEFINITION_DISPLAY_SNAPSHOT_KEY,
+    REVIEWER_FIELD_KEY,
+    parseFormSchema,
+    checkFormIssues
+} from '@/types/form-schema'
+
+const REVIEW_ASSIGNMENT_REJECTION_CODES = new Set([
+    'REVIEWER_INVALID',
+    'REVIEWER_SELF_NOT_ALLOWED',
+    'REVIEW_STATE_INVALID',
+    'REVIEW_IMPORT_STALE',
+    'PRECHECK_STALE'
+])
+
+function reviewAssignmentSubmittedValues(form: FormSpec, values: Record<string, unknown>): Record<string, unknown> {
+    const reviewerId = typeof values[REVIEWER_FIELD_KEY] === 'string' ? values[REVIEWER_FIELD_KEY] as string : ''
+    const field = form.fields.find((candidate) => candidate.key === REVIEWER_FIELD_KEY)
+    const option = (field?.options ?? []).find((candidate) => candidate.value === reviewerId)
+    return {
+        reviewerId,
+        reviewerName: option?.label ?? reviewerId,
+        currentStep: 'REVIEW',
+        reviewStatus: 'PENDING_REVIEW'
+    }
+}
 import {baseErrorCode, buildErrorCard} from '@/utils/error-card'
 import {
     runExpiryAnchorOf,
@@ -170,6 +197,80 @@ import {logCaughtError} from '@/utils/log-caught-error'
 /** sessionStorage 键：会话 id 与镜像前缀（Task 4 起带身份时追加 `tenantId:userId` 指纹）。 */
 export const SESSION_ID_KEY = AI_SESSION_ID_KEY
 export const MIRROR_PREFIX = AI_MIRROR_PREFIX
+
+const FORM_REJECTION_SUFFIX = '.rejected'
+
+interface StoredFormRejection {
+    fieldErrors: FormValueIssue[]
+    error: string | null
+}
+
+function formRejectionKey(toolCallId: string): string {
+    return `${formDraftKey(toolCallId)}${FORM_REJECTION_SUFFIX}`
+}
+
+function saveFormRejection(toolCallId: string, fieldErrors: FormValueIssue[], error: string | null): void {
+    try {
+        const target = globalThis.sessionStorage
+        if (!target) {
+            return
+        }
+        target.setItem(formRejectionKey(toolCallId), JSON.stringify({fieldErrors, error}))
+    } catch (caught) {
+        logCaughtError(caught, 'stores/ai.ts:form-rejection-save')
+    }
+}
+
+function loadFormRejection(toolCallId: string): StoredFormRejection | null {
+    try {
+        const target = globalThis.sessionStorage
+        const raw = target ? target.getItem(formRejectionKey(toolCallId)) : null
+        if (isEmpty(raw)) {
+            return null
+        }
+        const parsed: unknown = JSON.parse(raw ?? '')
+        if (!isObjectLike(parsed) || Array.isArray(parsed)) {
+            return null
+        }
+        const record = parsed as Record<string, unknown>
+        const rawIssues = Array.isArray(record.fieldErrors) ? record.fieldErrors : []
+        const fieldErrors: FormValueIssue[] = []
+        for (const item of rawIssues) {
+            if (!isObjectLike(item)) {
+                continue
+            }
+            const issue = item as Record<string, unknown>
+            const code = typeof issue.code === 'string' ? issue.code : ''
+            if (isEmpty(code)) {
+                continue
+            }
+            fieldErrors.push({
+                key: typeof issue.key === 'string' ? issue.key : '',
+                code,
+                message: typeof issue.message === 'string' ? issue.message : ''
+            })
+        }
+        return {
+            fieldErrors,
+            error: typeof record.error === 'string' ? record.error : null
+        }
+    } catch (caught) {
+        logCaughtError(caught, 'stores/ai.ts:form-rejection-load')
+        return null
+    }
+}
+
+function clearFormRejection(toolCallId: string): void {
+    try {
+        const target = globalThis.sessionStorage
+        if (!target) {
+            return
+        }
+        target.removeItem(formRejectionKey(toolCallId))
+    } catch (caught) {
+        logCaughtError(caught, 'stores/ai.ts:form-rejection-clear')
+    }
+}
 
 /**
  * 同批后续表单的排队态 —— 只保存"重建这张卡所需"的三件。
@@ -4649,6 +4750,7 @@ function cleanupSessionLocalArtifacts(
     for (const toolCallId of draftIds) {
         if (typeof toolCallId === 'string' && toolCallId.length > 0) {
             clearFormDraft(toolCallId)
+            clearFormRejection(toolCallId)
             if (serverPrefix !== null) {
                 try {
                     sessionStorage.removeItem(`${serverPrefix}${toolCallId}`)
@@ -7034,6 +7136,7 @@ export const useAiStore = defineStore('ai', {
                                 .filter((item) => item.toolCallId !== entry.toolCallId)
                             this.settleActiveForm(entry.toolCallId)
                             clearFormDraft(entry.toolCallId)
+                            clearFormRejection(entry.toolCallId)
                             frontendToolsInFlight.delete(entry.toolCallId)
                         }
                     }
@@ -8474,7 +8577,8 @@ export const useAiStore = defineStore('ai', {
          *
          * <p>同 store 场景：未知提交后 `activeForm` 停在 `submitted`、未知取消后停在 `submitting`，
          * 而 `presentGenerativeForm` 对同一 toolCallId 幂等早退，不归一就会留下"段已待决、表单却
-         * 不可填"的残卡 —— 这里恢复为 `filling` 并采用刚恢复的草稿，清提交中/已提交与字段错误。
+         * 不可填"的残卡 —— 这里恢复为 `filling` 并采用刚恢复的草稿，清提交中/已提交与字段错误；
+         * 本地存在拒绝标记时保持 `rejected` 及字段错误/错误文案，不得清回可提交的 `filling`。
          */
         reconcileUnconfirmedGenerativeForm(toolCallId: string): void {
             const part = this.messages
@@ -8487,9 +8591,10 @@ export const useAiStore = defineStore('ai', {
             this.reconcileUnconfirmedPendingEntry(toolCallId)
             const activeForm = this.activeForm?.toolCallId === toolCallId ? this.activeForm : null
             if (activeForm !== null) {
-                activeForm.status = 'filling'
-                activeForm.error = null
-                activeForm.fieldErrors = []
+                const rejection = loadFormRejection(toolCallId)
+                activeForm.status = rejection === null ? 'filling' : 'rejected'
+                activeForm.error = rejection?.error ?? null
+                activeForm.fieldErrors = rejection?.fieldErrors ?? []
                 activeForm.values = loadFormDraft(toolCallId) ?? activeForm.values
             }
             frontendToolsInFlight.delete(toolCallId)
@@ -10660,7 +10765,9 @@ export const useAiStore = defineStore('ai', {
                             : error.message
                     return {ok: false, rejected: detail, issues: [], retryable: true, tooLarge: true}
                 }
-                if (error instanceof ApiError && error.code === ErrorCode.FORM_RESULT_REJECTED) {
+                const reviewBusinessRejection = error instanceof ApiError
+                    && REVIEW_ASSIGNMENT_REJECTION_CODES.has(error.code)
+                if (error instanceof ApiError && (error.code === ErrorCode.FORM_RESULT_REJECTED || reviewBusinessRejection)) {
                     // 400 + status:"PENDING"：挂起仍在等待 —— 不置 notice 打断填写，由表单卡展示拒绝原因，
                     // 用户改值后用同一 toolCallId 重发，或改发取消
                     const body = error.bodyAs<{ reasons?: unknown; issues?: unknown; retryable?: unknown }>()
@@ -10674,7 +10781,8 @@ export const useAiStore = defineStore('ai', {
                             .filter((item): item is Record<string, unknown> => isObjectLike(item))
                             .map((item) => ({
                                 key: typeof item.key === 'string' ? item.key : '',
-                                code: typeof item.code === 'string' ? item.code : 'FORM_RESULT_REJECTED',
+                                code: typeof item.code === 'string' ? item.code
+                                    : reviewBusinessRejection ? error.code : 'FORM_RESULT_REJECTED',
                                 message: typeof item.message === 'string' ? item.message : ''
                             }))
                         : []
@@ -10682,7 +10790,7 @@ export const useAiStore = defineStore('ai', {
                         ok: false,
                         rejected: detail,
                         issues,
-                        retryable: body?.retryable !== false,
+                        retryable: reviewBusinessRejection ? false : body?.retryable !== false,
                         // FORM_RESULT_REJECTED 内层 issue code = RESULT_TOO_LARGE 时与
                         // FRONTEND_RESULT_TOO_LARGE 同语义（体积超限 ⇒ 缩短可重试）
                         ...(issues.some((issue) => issue.code === 'RESULT_TOO_LARGE') ? {tooLarge: true} : {})
@@ -10789,10 +10897,11 @@ export const useAiStore = defineStore('ai', {
             this.presentGenerativeForm(frame.toolCallId, runId, spec)
         },
 
-        /** 此刻是否有一张**活**的活动表单（在填 / 在提交）—— "单活动表单"判据的唯一实现。 */
+        /** 此刻是否有一张**活**的活动表单（在填 / 在提交 / 已拒绝待取消）—— "单活动表单"判据的唯一实现。 */
         hasLiveForm(): boolean {
             const form = this.activeForm
-            return form !== null && (form.status === 'filling' || form.status === 'submitting')
+            return form !== null
+                && (form.status === 'filling' || form.status === 'submitting' || form.status === 'rejected')
         },
 
         /**
@@ -10813,15 +10922,17 @@ export const useAiStore = defineStore('ai', {
             }
             // GF 不武装本地时限计时器 —— 表单一直可填，收口只认后端结局帧
             // / 用户主动取消。
+            const rejection = loadFormRejection(toolCallId)
             this.activeForm = {
                 toolCallId,
                 runId,
                 form,
-                status: 'filling',
-                error: null,
+                // 业务拒绝的本地持久标记优先恢复为 rejected，刷新后不得重新出现提交入口。
+                status: rejection === null ? 'filling' : 'rejected',
+                error: rejection?.error ?? null,
                 // G-B：刷新恢复 —— 同一 toolCallId 的浏览器镜像回填（草稿从不经服务器）
                 values: loadFormDraft(toolCallId) ?? {},
-                fieldErrors: []
+                fieldErrors: rejection?.fieldErrors ?? []
             }
         },
 
@@ -10844,6 +10955,7 @@ export const useAiStore = defineStore('ai', {
                 this.queuedForms = this.queuedForms.slice(1)
                 if (this.hasDecidedPendingResidue(next.toolCallId)) {
                     clearFormDraft(next.toolCallId)
+                    clearFormRejection(next.toolCallId)
                     frontendToolsInFlight.delete(next.toolCallId)
                     continue
                 }
@@ -10860,6 +10972,7 @@ export const useAiStore = defineStore('ai', {
             }
             this.queuedForms = this.queuedForms.filter((entry) => entry !== hit)
             clearFormDraft(toolCallId)
+            clearFormRejection(toolCallId)
             // 队列项已收敛/被移除 ⇒ 取消在途锁随之释放（未收敛的未知结局不走到这里）。
             frontendToolsInFlight.delete(toolCallId)
         },
@@ -10868,6 +10981,7 @@ export const useAiStore = defineStore('ai', {
         clearQueuedForms(): void {
             for (const entry of this.queuedForms) {
                 clearFormDraft(entry.toolCallId)
+                clearFormRejection(entry.toolCallId)
                 frontendToolsInFlight.delete(entry.toolCallId)
             }
             this.queuedForms = []
@@ -10887,6 +11001,7 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             clearFormDraft(toolCallId)
+            clearFormRejection(toolCallId)
             delete this.unsubmittedFormValues[toolCallId]
             frontendToolsInFlight.delete(toolCallId)
             this.activeForm = null
@@ -10924,6 +11039,7 @@ export const useAiStore = defineStore('ai', {
             const form = this.activeForm
             if (form) {
                 clearFormDraft(form.toolCallId)
+                clearFormRejection(form.toolCallId)
                 frontendToolsInFlight.delete(form.toolCallId)
             }
             this.activeForm = null
@@ -10991,7 +11107,11 @@ export const useAiStore = defineStore('ai', {
                     }
                 }
             }
-            pruneFormDrafts(present)
+            const keep = new Set(present)
+            for (const toolCallId of present) {
+                keep.add(`${toolCallId}${FORM_REJECTION_SUFFIX}`)
+            }
+            pruneFormDrafts(keep)
         },
 
         /**
@@ -11544,6 +11664,9 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const resultText = JSON.stringify(values)
+            const submittedValuesForPart = form.form.purpose === ASSIGN_REVIEWER_FORM_PURPOSE
+                ? reviewAssignmentSubmittedValues(form.form, values)
+                : values
             form.values = {...values}
             form.cancelling = false
             form.status = 'submitting'
@@ -11575,12 +11698,13 @@ export const useAiStore = defineStore('ai', {
                 const accepted = outcome.ok || outcome.duplicate || (typeof outcome.accepted === 'boolean' && outcome.accepted)
                 if (accepted) {
                     clearFormDraft(form.toolCallId)
+                    clearFormRejection(form.toolCallId)
                     form.values = {}
                     form.status = 'submitted'
                     form.error = null
                     form.fieldErrors = []
                     if (!outcome.duplicate) {
-                        this.writeSubmittedValues(form.toolCallId, values)
+                        this.writeSubmittedValues(form.toolCallId, submittedValuesForPart)
                     }
                 }
                 return
@@ -11597,15 +11721,16 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             if (outcome.ok || outcome.duplicate || (typeof outcome.accepted === 'boolean' && outcome.accepted)) {
-                // 提交成功 ⇒ 草稿镜像即清（草稿只是"未提交"的浏览器临时态）
+                // 提交成功 ⇒ 草稿镜像与本地拒绝标记即清（它们只是"未提交/被拒绝"的浏览器临时态）
                 clearFormDraft(form.toolCallId)
+                clearFormRejection(form.toolCallId)
                 form.values = {}
                 // 值写回**先于** activeForm 身份守卫 —— 结局帧先到（activeForm 已 null）也要落值；
                 // 守卫只留给"回填 form.status/error"这类必须择主的本地态（防瞬时覆写）。
                 // 409 DUPLICATE = 该 toolCallId 已是终态（他端先提交）—— 本地这份值不是
                 // 权威提交值，不写回（既不覆盖先到帧值，也不写入空段冒充「同值」）。正常 ok 路径照旧。
                 if (!outcome.duplicate) {
-                    this.writeSubmittedValues(form.toolCallId, values)
+                    this.writeSubmittedValues(form.toolCallId, submittedValuesForPart)
                 }
                 if (outcome.ok && submittedDefCodes !== null) {
                     // 后端已在 GF 结算链写完选择：前端只读同步，绝不二次保存。
@@ -11627,12 +11752,14 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             if (outcome.rejected) {
-                // 400 FORM_RESULT_REJECTED：挂起仍在等待 —— 回填写态，同一 toolCallId 可改值重发或取消。
+                // 400 FORM_RESULT_REJECTED：挂起仍在等待 —— 可重试回填写态；
+                // 业务拒绝（retryable=false）进入本地 rejected 态并持久化拒绝标记，刷新后仍不可提交。
                 // 结构化错误按 key 落到字段；无法归属的部分才留在卡级错误条。
                 const issues = outcome.issues ?? []
                 const keyed = issues.filter((issue) => issue.key !== '')
                 const unkeyed = issues.filter((issue) => issue.key === '')
-                form.status = 'filling'
+                const businessRejection = outcome.retryable === false
+                form.status = businessRejection ? 'rejected' : 'filling'
                 form.fieldErrors = keyed
                 if (outcome.tooLarge) {
                     // 体积问题不是字段值问题：不点亮字段、不把输入判成错值；缩短后同一 toolCallId 重试
@@ -11644,6 +11771,9 @@ export const useAiStore = defineStore('ai', {
                     : issues.length > 0
                         ? null
                         : translate('ai.notice.formRejected', {reason: outcome.rejected})
+                if (businessRejection) {
+                    saveFormRejection(form.toolCallId, keyed, form.error)
+                }
                 return
             }
             if (outcome.expired) {
@@ -11689,6 +11819,7 @@ export const useAiStore = defineStore('ai', {
          * 刷新后由 {@link hydrateReadOnlyFormDrafts} 回填只读卡。提交入口守卫仍是双保险。
          */
         expireGenerativeFormCard(toolCallId: string, values?: Record<string, unknown>): void {
+            clearFormRejection(toolCallId)
             // 传入值可能从未经过 updateFormDraft（默认值/程序化赋值）：先写实草稿，刷新才读得回。
             if (values !== undefined) {
                 saveFormDraft(toolCallId, values)
@@ -11765,7 +11896,7 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const form = this.activeForm
-            if (!form || form.status !== 'filling') {
+            if (!form || (form.status !== 'filling' && form.status !== 'rejected')) {
                 // 'submitting' = 取消回灌在途 / 结果待确认：未收敛前不得重复发送。
                 return
             }
@@ -11798,6 +11929,7 @@ export const useAiStore = defineStore('ai', {
                 // 已有可判定结局：先留只读展示副本，再按原口径清草稿、收卡（明确失败只落原因）。
                 this.unsubmittedFormValues[form.toolCallId] = {...values}
                 clearFormDraft(form.toolCallId)
+                clearFormRejection(form.toolCallId)
                 form.values = {}
                 form.status = 'cancelled'
                 if (!outcome.ok && !outcome.duplicate) {

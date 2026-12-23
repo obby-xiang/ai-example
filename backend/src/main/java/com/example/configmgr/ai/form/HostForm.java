@@ -29,9 +29,9 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 宿主确定性表单的<b>共用挂起面</b>：配置选择卡与筛选启动卡
- * 走的是<b>同一份</b>挂起、去重、序列化与失败收敛逻辑，
- * 只有"什么时候该发"这一条按节点各不相同。
+ * 宿主确定性表单的<b>共用挂起面</b>：配置选择卡（{@code SELECT_DEFINITIONS}）、
+ * 复核人单选卡（{@code ASSIGN_REVIEWER}）与筛选启动卡走的是<b>同一份</b>挂起、去重、
+ * 序列化与失败收敛逻辑，只有"什么时候该发"这一条按节点各不相同。
  *
  * <h2>为什么抽出基类</h2>
  * 挂起面不是"发一帧"那么简单：外置挂起态先于任何帧、正文/推理元数据必须沿用、发帧失败不得交回
@@ -101,7 +101,7 @@ abstract class HostForm {
             log.warn("host form length {} exceeds limit {}; not sent", json.length(), GenerativeFormRules.MAX_FORM_CHARS);
             return Optional.empty();
         }
-        List<FormIssue> issues = GenerativeFormRules.argumentIssues(parseJson(json));
+        List<FormIssue> issues = GenerativeFormRules.argumentIssues(parseJson(json), true);
         if (CollectionUtils.isNotEmpty(issues)) {
             // 宿主自己写坏的表单：宁可不下发，也不能让用户看到一张"点了也没用"的卡
             log.warn("host form failed whitelist validation; not sent codes={}", issues.stream().map(i -> i.code()).toList());

@@ -2,8 +2,15 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.form.ExportStartForm;
+import com.example.configmgr.ai.form.FormIssue;
 import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.form.ImportPrepareSubmission;
+import com.example.configmgr.ai.form.ReviewAssignmentForm;
+import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.ConflictException;
+import com.example.configmgr.common.jackson.JsonValues;
+import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.service.ReviewService;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.recovery.ClaimToken;
@@ -433,6 +440,13 @@ public class ConfirmGate {
     @Autowired(required = false)
     public void setPreflight(ToolPreflightService preflight) {
         this.preflight = preflight;
+    }
+
+    private ReviewService reviewService;
+
+    @Autowired(required = false)
+    public void setReviewService(ReviewService reviewService) {
+        this.reviewService = reviewService;
     }
 
     @Autowired(required = false)
@@ -2573,6 +2587,10 @@ public class ConfirmGate {
     private Submission submitAcceptedFrontendResult(String runId, String toolCallId, PendingToolCall pending,
                                                     String result, String source, String outcome, String code,
                                                     FrontendToolGuard.Verdict verdict) {
+        HostReviewAssignment assignment = applyHostReviewAssignment(runId, pending, result, outcome);
+        if (assignment.rejection() != null) {
+            return new Submission(Outcome.REJECTED, pending, false, assignment.rejection());
+        }
         pending.setStatus(PendingToolCall.FRONTEND_RESULT);
         ToolOutcome declared = ToolOutcome.fromWire(outcome);
         // 表单已经通过结构化复核并被本入口受理；空对象与留空提交同样是确定结果。
@@ -2588,7 +2606,8 @@ public class ConfirmGate {
         // 批 A：前端机器码随条目落库（入口已归一；未带 = null）。
         pending.setCode(code);
         pending.setReason("source=" + (StringUtils.defaultIfBlank(source, "http-post")));
-        String resultText = StringUtils.defaultString(result);
+        String resultText = assignment.resultText() != null ? assignment.resultText()
+                : StringUtils.defaultString(result);
         pending.setResultText(resultText);
         pending.setResolvedAtMs(System.currentTimeMillis());
         markDecisionRecoveryDue(runId);
@@ -2609,6 +2628,62 @@ public class ConfirmGate {
         }
         // ===== 校验与消费分离（2026-10-29 修复批）=====
         return new Submission(Outcome.ACCEPTED, pending, woke, null, maybeTriggerResume(runId, woke));
+    }
+
+    /**
+     * 宿主复核人单选卡的专用业务提交 hook：在 OK/结果帧/决策/结算之前完成
+     * {@link ReviewService#assignReviewer(Long, Long)}；业务拒绝时保持 pending 未消费。
+     */
+    private HostReviewAssignment applyHostReviewAssignment(String runId, PendingToolCall pending, String result,
+                                                           String outcome) {
+        if (pending == null || !ReviewAssignmentForm.isAssignReviewerArguments(pending.getArguments())) {
+            return HostReviewAssignment.proceed(null);
+        }
+        if (!ReviewAssignmentForm.isHostAssignReviewerEntry(this.store, runId, pending)) {
+            return HostReviewAssignment.reject(ErrorCodes.REVIEW_STATE_INVALID,
+                    "复核表单归属无效：必须是当前身份与任务绑定的宿主表单");
+        }
+        if (this.reviewService == null) {
+            return HostReviewAssignment.reject(ErrorCodes.REVIEW_STATE_INVALID, "复核分配服务当前不可用");
+        }
+        if (StringUtils.isNotBlank(outcome) && ToolOutcome.fromWire(outcome) != ToolOutcome.OK) {
+            return HostReviewAssignment.reject(ErrorCodes.REVIEW_STATE_INVALID, "复核表单仅接受成功提交");
+        }
+        Long taskId = ReviewAssignmentForm.verifiedHostTaskId(this.store, runId, pending.getToolCallId(),
+                pending.getArguments());
+        if (taskId == null) {
+            return HostReviewAssignment.reject(ErrorCodes.REVIEW_STATE_INVALID,
+                    "复核表单任务或身份绑定已失效");
+        }
+        Long reviewerId = JsonValues.longValueExact(ReviewAssignmentForm.reviewerIdOf(result));
+        if (reviewerId == null || reviewerId <= 0L) {
+            return HostReviewAssignment.reject(ErrorCodes.REVIEWER_INVALID, "复核人参数无效");
+        }
+        try {
+            Task task = this.reviewService.assignReviewer(taskId, reviewerId);
+            return HostReviewAssignment.proceed(ReviewAssignmentForm.successResultJson(task));
+        } catch (CodedIllegalArgumentException ex) {
+            return HostReviewAssignment.reject(ex.getCode(), StringUtils.defaultIfBlank(ex.getMessage(), ex.getCode()));
+        } catch (ConflictException ex) {
+            return HostReviewAssignment.reject(ex.getCode(), StringUtils.defaultIfBlank(ex.getMessage(), ex.getCode()));
+        } catch (RuntimeException ex) {
+            log.error("host review assignment submission failed runId={} taskId={}", runId, taskId, ex);
+            return HostReviewAssignment.reject(ErrorCodes.REVIEW_STATE_INVALID, "复核分配未完成，请稍后重试");
+        }
+    }
+
+    private record HostReviewAssignment(String resultText, FrontendToolGuard.Verdict rejection) {
+
+        static HostReviewAssignment proceed(String resultText) {
+            return new HostReviewAssignment(resultText, null);
+        }
+
+        static HostReviewAssignment reject(String code, String message) {
+            List<FormIssue> issues = List.of(FormIssue.field(ReviewAssignmentForm.FIELD_KEY, code, message));
+            FrontendToolGuard.Verdict verdict = new FrontendToolGuard.Verdict(false, code, message,
+                    List.of(message), issues);
+            return new HostReviewAssignment(null, verdict);
+        }
     }
 
     /**

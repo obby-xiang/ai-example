@@ -429,7 +429,25 @@
         "unrecoverable": "Unrecoverable"
       },
       "purpose": {
-        "selectDefinitions": "Select configuration items"
+        "selectDefinitions": "Select configuration items",
+        "assignReviewer": "Submit for review"
+      },
+      "reviewAssignment": {
+        "noCandidates": "No reviewer is available, so this form cannot be submitted; cancel and try again later",
+        "reviewerName": "Reviewer",
+        "currentStep": "Current step",
+        "reviewStatus": "Review status",
+        "steps": {
+          "REVIEW": "Review",
+          "UPLOAD": "Prepare",
+          "PRECHECK": "Check",
+          "PUBLISH": "Publish"
+        },
+        "statuses": {
+          "PENDING_REVIEW": "Pending review",
+          "APPROVED": "Approved",
+          "REJECTED": "Rejected"
+        }
       },
       "selectPlaceholder": "Select {label}",
       "multiSelect": {
@@ -469,6 +487,11 @@
         "VALUE_DUPLICATE": "\"{label}\" must not contain duplicates",
         "VALUE_TYPE_MISMATCH": "\"{label}\" has a value of the wrong type",
         "RESULT_UNKNOWN_FIELD": "The form contains an unknown field",
+        "REVIEWER_INVALID": "The selected reviewer is invalid; check the candidates or cancel and retry",
+        "REVIEWER_SELF_NOT_ALLOWED": "You cannot assign yourself as the reviewer",
+        "REVIEW_STATE_INVALID": "The task state does not allow review assignment; cancel and check the latest state",
+        "REVIEW_IMPORT_STALE": "The pre-check snapshot is stale; cancel and run the pre-check again",
+        "PRECHECK_STALE": "The pre-check snapshot is stale; cancel and run the pre-check again",
         "UNKNOWN_ERROR": "The form was not submitted. Your entries are kept; review them and submit again. If this happens again, cancel and ask the assistant to start a new form."
       }
     },

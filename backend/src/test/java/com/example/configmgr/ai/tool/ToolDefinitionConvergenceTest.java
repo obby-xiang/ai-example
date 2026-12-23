@@ -26,7 +26,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 工具定义收敛基线：注解迁移后与加载器删除前后，19 个工具在真实注册、schema 归一化和披露路径上的
+ * 工具定义收敛基线：注解迁移后与加载器删除前后，20 个工具在真实注册、schema 归一化和披露路径上的
  * 名称集合（按名称排序后的逐项定义）、模型侧 description、inputSchema 及
  * scope/risk/channel/category 必须逐字不变。
  *
@@ -58,10 +58,11 @@ class ToolDefinitionConvergenceTest {
             list_config_defs|desc=1fe0d0d3b7d8059c63a1c00c6f7b61520524f8dd302a3bacba879b45e0969d99|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[*]|risk=READ|channel=BACKEND|category=R
             list_tasks|desc=afc841bfedbf1cce89ee3c5f836e58c76d971a07193645ddd52db6c652c2619c|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[*]|risk=READ|channel=BACKEND|category=R
             navigate_to|desc=e3f5637ac9d3468cd01e6cf05ce74aae2860b0d1b17d698fc59f8f91d53232b5|schema=d477114c30b15e4df36868d9782e8db3f69d3e169c7a22e5a53e15111865ec60|scope=[*]|risk=READ|channel=FRONTEND|category=U
-            read_tool_result|desc=3db43c21ba4e618942f6590c09f3fd6697e4df81e5dc2d090f307676249a9193|schema=fd8944d3df8ce517ef52de333d49e95fa8eb8797997a64c8f84cff73d5efa357|scope=[*]|risk=READ|channel=BACKEND|category=R""";
+            read_tool_result|desc=3db43c21ba4e618942f6590c09f3fd6697e4df81e5dc2d090f307676249a9193|schema=fd8944d3df8ce517ef52de333d49e95fa8eb8797997a64c8f84cff73d5efa357|scope=[*]|risk=READ|channel=BACKEND|category=R
+            start_review|desc=ee17ac1b2e2c98552fddff02a11f2c9b232ee528a30bd28f33ecff6036edcaca|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[task:IMPORT]|risk=READ|channel=BACKEND|category=U""";
 
     @Test
-    void nineteenToolsKeepExactDefinitionsAcrossAnnotationOnlySource() {
+    void twentyToolsKeepExactDefinitionsAcrossAnnotationOnlySource() {
         String baseline = renderedBaseline();
         System.out.println("TOOL_BASELINE_BEGIN\n" + baseline + "\nTOOL_BASELINE_END");
         assertThat(baseline).isEqualTo(EXPECTED_BASELINE);
@@ -92,9 +93,13 @@ class ToolDefinitionConvergenceTest {
                     AiContext.of("excel-editor", "EXPORT", "EXPORT", null, null))) {
                 byName.putIfAbsent(callback.getToolDefinition().name(), callback);
             }
+            for (ToolCallback callback : registry.forContext(
+                    AiContext.of("import", "IMPORT", "PRECHECK", null, null))) {
+                byName.putIfAbsent(callback.getToolDefinition().name(), callback);
+            }
             List<ToolCallback> disclosed = new ArrayList<>(byName.values());
             List<String> names = disclosed.stream().map(callback -> callback.getToolDefinition().name()).sorted().toList();
-            assertThat(names).hasSize(19).containsExactlyInAnyOrderElementsOf(AiToolNames.ALL);
+            assertThat(names).hasSize(20).containsExactlyInAnyOrderElementsOf(AiToolNames.ALL);
             List<String> lines = new ArrayList<>();
             for (ToolCallback callback : disclosed) {
                 String name = callback.getToolDefinition().name();

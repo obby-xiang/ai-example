@@ -775,6 +775,7 @@
                                       :business-write-blocked="ai.isBusinessWriteBlocked"
                                       :error="liveForm.error"
                                       :field-errors="liveForm.fieldErrors"
+                                      :rejected="liveForm.status === 'rejected'"
                                       :initial-values="liveForm.values"
                                       :full-title="formBodyTitle(part)"
                                       :tool-call-id="liveForm.toolCallId"
@@ -2354,12 +2355,14 @@ const inputPlaceholder = computed(() => {
 })
 
 /**
- * GF-B：当前可交互的生成式表单（填写中/提交中才渲染 FormRenderer；
+ * GF-B：当前可交互的生成式表单（填写中/提交中/已拒绝待取消才渲染 FormRenderer；
  * 结局帧到达后 activeForm 被清空，挂起卡随 pendingCall 一并消失）。
  */
 const liveForm = computed(() => {
   const form = ai.activeForm
-  return form && (form.status === 'filling' || form.status === 'submitting') ? form : null
+  return form && (form.status === 'filling' || form.status === 'submitting' || form.status === 'rejected')
+      ? form
+      : null
 })
 
 /**
@@ -4167,13 +4170,17 @@ function cardStatusTestId(part: ToolPart): string {
 }
 
 const FORM_PURPOSE_TITLE_KEYS = {
-  SELECT_DEFINITIONS: 'ai.gf.purpose.selectDefinitions'
+  SELECT_DEFINITIONS: 'ai.gf.purpose.selectDefinitions',
+  ASSIGN_REVIEWER: 'ai.gf.purpose.assignReviewer'
 } as const
 
 function formCardTitle(part: ToolPart): string {
   const spec = cardFormSpec(part)
   if (spec?.purpose === 'SELECT_DEFINITIONS') {
     return t(FORM_PURPOSE_TITLE_KEYS.SELECT_DEFINITIONS)
+  }
+  if (spec?.purpose === 'ASSIGN_REVIEWER') {
+    return t(FORM_PURPOSE_TITLE_KEYS.ASSIGN_REVIEWER)
   }
   return trim(spec?.title) || t('ai.gf.title')
 }

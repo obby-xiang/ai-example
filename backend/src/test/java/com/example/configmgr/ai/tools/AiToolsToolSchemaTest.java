@@ -48,6 +48,22 @@ class AiToolsToolSchemaTest {
     }
 
     @Test
+    void startReviewSchemaAcceptsNoCandidateParameterAndDeclaresPrecheckGate() throws Exception {
+        ToolCallback startReview = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
+                        .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
+                .filter(callback -> AiToolNames.START_REVIEW.equals(callback.getToolDefinition().name()))
+                .findFirst()
+                .orElseThrow();
+
+        JsonNode document = AiJsonUtils.OBJECT_MAPPER.readTree(startReview.getToolDefinition().inputSchema());
+        List<String> propertyNames = new ArrayList<>();
+        document.path("properties").fieldNames().forEachRemaining(propertyNames::add);
+        assertThat(propertyNames).isEmpty();
+        assertThat(startReview.getToolDefinition().description())
+                .contains("提交复核", "最新预检", "不指定或编造复核人");
+    }
+
+    @Test
     void createTaskDescriptionsDeclareRecognizedConditionSummaryAndKeepSchemaShape() throws Exception {
         ToolCallback createTask = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
                         .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())

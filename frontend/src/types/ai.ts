@@ -975,7 +975,7 @@ export interface AiSessionMirror {
 export const MIRROR_VERSION = 2
 
 /** 生成式表单（generative_form）的会话态生命周期。 */
-export type GenerativeFormStatus = 'filling' | 'submitting' | 'submitted' | 'cancelled'
+export type GenerativeFormStatus = 'filling' | 'submitting' | 'rejected' | 'submitted' | 'cancelled'
 
 /**
  * GF-B（DC-15）：当前待填写的生成式表单（会话态，挂在 store 上，AiPanel 据此渲染 FormRenderer）。

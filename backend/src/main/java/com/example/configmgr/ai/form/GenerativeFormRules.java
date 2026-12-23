@@ -16,10 +16,15 @@ import java.util.Set;
 /**
  * 生成式表单的<b>白名单 schema 规则</b>（纯函数、无 Spring 依赖）。
  *
- * <p>生成式表单只剩一种用途：{@link FormPurposes#SELECT_DEFINITIONS} 配置项选择。
- * 表单恰好一个字段 {@code defCodes}（{@code multi_select}、{@code required=true}），
- * 选项是当次完整配置目录；回灌值为非空去重编码集合，并必须携带全量展示快照
- * {@code definitionDisplaySnapshot}（仅展示，不参与业务校验）。
+ * <p>生成式表单有两种用途：
+ * <ul>
+ * <li>{@link FormPurposes#SELECT_DEFINITIONS} 配置项选择：表单恰好一个字段 {@code defCodes}
+ * （{@code multi_select}、{@code required=true}），选项是当次完整配置目录；回灌值为非空去重编码集合，
+ * 并必须携带全量展示快照 {@code definitionDisplaySnapshot}（仅展示，不参与业务校验）。</li>
+ * <li>{@link FormPurposes#ASSIGN_REVIEWER} 复核人单选：仅宿主可构造，恰好一个字段 {@code reviewerId}
+ * （{@code single_select}、{@code required=true}），选项允许空数组仅展示，禁止 {@code defaultValue}
+ * 与展示快照；回灌只接受候选闭集内的单个非空 {@code reviewerId}。</li>
+ * </ul>
  *
  * <h2>上限</h2>
  * <p>生产配置目录固定少于 50 项；下列上限是<b>独立安全上限</b>，不是为更大的目录做通用扩张：
@@ -51,6 +56,21 @@ public final class GenerativeFormRules {
     public static final String PURPOSE_SELECT_DEFINITIONS = FormPurposes.SELECT_DEFINITIONS;
 
     /**
+     * 宿主复核人单选用途（仅宿主可构造）。
+     */
+    public static final String PURPOSE_ASSIGN_REVIEWER = FormPurposes.ASSIGN_REVIEWER;
+
+    /**
+     * 宿主复核人单选唯一字段键。
+     */
+    public static final String REVIEWER_ID_KEY = "reviewerId";
+
+    /**
+     * 宿主复核人单选字段类型。
+     */
+    public static final String SINGLE_SELECT = "single_select";
+
+    /**
      * 选择字段键（唯一合法字段）。
      */
     public static final String DEF_CODES_KEY = "defCodes";
@@ -64,6 +84,9 @@ public final class GenerativeFormRules {
 
     public static final Set<String> FIELD_ATTRIBUTES = Set.of("key", "label", "type", "required",
             "defaultValue", "options");
+
+    public static final Set<String> ASSIGN_REVIEWER_FIELD_ATTRIBUTES = Set.of("key", "label", "type", "required",
+            "options");
 
     public static final Set<String> OPTION_ATTRIBUTES = Set.of("value", "label");
 
@@ -105,6 +128,13 @@ public final class GenerativeFormRules {
      * 工具入参的结构化校验（{@link FormIssue}：机器码 + 归属字段 + 人读说明）。
      */
     public static List<FormIssue> argumentIssues(JsonNode arguments) {
+        return argumentIssues(arguments, false);
+    }
+
+    /**
+     * 带宿主来源标记的工具入参白名单校验。
+     */
+    public static List<FormIssue> argumentIssues(JsonNode arguments, boolean hostIssued) {
         List<FormIssue> issues = new ArrayList<>();
         if (arguments == null || !arguments.isObject()) {
             issues.add(FormIssue.form(FormIssueCodes.ARG_NOT_OBJECT,
@@ -122,7 +152,7 @@ public final class GenerativeFormRules {
                     "缺少 form 参数（表单 schema 的载体）"));
             return issues;
         }
-        issues.addAll(schemaIssues(arguments.get("form")));
+        issues.addAll(schemaIssues(arguments.get("form"), hostIssued));
         return issues;
     }
 
@@ -130,13 +160,20 @@ public final class GenerativeFormRules {
      * 表单 schema 本身的白名单校验（人读原因）。
      */
     public static List<String> schemaReasons(JsonNode form) {
-        return messages(schemaIssues(form));
+        return messages(schemaIssues(form, false));
     }
 
     /**
-     * 表单 schema 本身的结构化校验。
+     * 表单 schema 本身的结构化校验（模型来源，宿主复核用途不可通过）。
      */
     public static List<FormIssue> schemaIssues(JsonNode form) {
+        return schemaIssues(form, false);
+    }
+
+    /**
+     * 表单 schema 本身的结构化校验（带宿主来源标记）。
+     */
+    public static List<FormIssue> schemaIssues(JsonNode form, boolean hostIssued) {
         List<FormIssue> issues = new ArrayList<>();
         if (form == null || !form.isObject()) {
             issues.add(FormIssue.form(FormIssueCodes.FORM_NOT_OBJECT,
@@ -155,7 +192,20 @@ public final class GenerativeFormRules {
             issues.add(FormIssue.form(FormIssueCodes.FORM_TOO_LARGE,
                     "表单 schema 过大：" + size + " 字符（上限 " + MAX_FORM_CHARS + "）"));
         }
-        issues.addAll(purposeIssues(form));
+        String purpose = purposeOf(form);
+        boolean reviewAssignment = PURPOSE_ASSIGN_REVIEWER.equals(purpose);
+        if (reviewAssignment) {
+            if (!hostIssued) {
+                issues.add(FormIssue.form(FormIssueCodes.FORM_PURPOSE_INVALID,
+                        "purpose 不能为 " + PURPOSE_ASSIGN_REVIEWER + "：该用途仅宿主复核表单单选可用，模型只能使用 "
+                                + PURPOSE_SELECT_DEFINITIONS));
+            } else {
+                issues.addAll(reviewAssignmentFieldIssues(form.get("fields")));
+            }
+        } else {
+            issues.addAll(purposeIssues(form));
+            issues.addAll(selectionFieldIssues(form.get("fields")));
+        }
         JsonNode title = form.get("title");
         if (title != null) {
             if (!title.isTextual()) {
@@ -165,8 +215,127 @@ public final class GenerativeFormRules {
                         "title 过长：" + title.asText().length() + " 字符（上限 " + MAX_TITLE_CHARS + "）"));
             }
         }
-        issues.addAll(selectionFieldIssues(form.get("fields")));
         return dedupe(issues);
+    }
+
+    private static List<FormIssue> reviewAssignmentFieldIssues(JsonNode fields) {
+        List<FormIssue> issues = new ArrayList<>();
+        if (fields == null) {
+            issues.add(FormIssue.form(FormIssueCodes.FORM_FIELDS_MISSING, "fields 必填（恰好 1 个字段）"));
+            return issues;
+        }
+        if (!fields.isArray()) {
+            issues.add(FormIssue.form(FormIssueCodes.FORM_FIELDS_NOT_ARRAY, "fields 必须是数组"));
+            return issues;
+        }
+        if (fields.size() != 1) {
+            issues.add(FormIssue.form(FormIssueCodes.FORM_FIELDS_TOO_MANY,
+                    "fields 必须恰好 1 个字段（实际 " + fields.size() + " 个）"));
+        }
+        for (int index = 0; index < fields.size(); index++) {
+            issues.addAll(singleReviewAssignmentFieldIssues(fields.get(index)));
+        }
+        return issues;
+    }
+
+    private static List<FormIssue> singleReviewAssignmentFieldIssues(JsonNode field) {
+        if (field == null || !field.isObject()) {
+            return List.of(FormIssue.form(FormIssueCodes.FIELD_NOT_OBJECT, "字段必须是 JSON 对象"));
+        }
+        List<FormIssue> issues = new ArrayList<>();
+        for (String name : names(field)) {
+            if (!ASSIGN_REVIEWER_FIELD_ATTRIBUTES.contains(name)) {
+                issues.add(FormIssue.form(FormIssueCodes.FIELD_EXTRA_ATTRIBUTE,
+                        "字段不允许的属性：" + name + "（复核字段属性白名单：key/label/type/required/options）"));
+            }
+        }
+        JsonNode key = field.get("key");
+        if (key == null || !key.isTextual()) {
+            issues.add(FormIssue.form(FormIssueCodes.FIELD_KEY_MISSING, "字段缺少 key"));
+        } else if (!REVIEWER_ID_KEY.equals(key.asText())) {
+            issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.FIELD_KEY_INVALID,
+                    "字段 key 必须是 " + REVIEWER_ID_KEY + "（实际：" + key.asText() + "）"));
+        }
+        JsonNode label = field.get("label");
+        if (label == null || !label.isTextual() || StringUtils.isBlank(label.asText())) {
+            issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.FIELD_LABEL_MISSING, "字段 label 必填且不得为空"));
+        } else if (label.asText().length() > MAX_LABEL_CHARS) {
+            issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.FIELD_LABEL_TOO_LONG,
+                    "字段 label 过长：" + label.asText().length() + " 字符（上限 " + MAX_LABEL_CHARS + "）"));
+        }
+        JsonNode type = field.get("type");
+        if (type == null || !type.isTextual()) {
+            issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.FIELD_TYPE_MISSING, "字段缺少 type"));
+        } else if (!SINGLE_SELECT.equals(type.asText())) {
+            issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.FIELD_TYPE_UNSUPPORTED,
+                    "字段 type 必须是 single_select（实际：" + type.asText() + "）"));
+        }
+        JsonNode required = field.get("required");
+        if (required == null || !required.isBoolean() || !required.booleanValue()) {
+            issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.FIELD_REQUIRED_INVALID,
+                    "字段 required 必须为 true"));
+        }
+        reviewAssignmentOptionIssues(field.get("options"), issues);
+        return issues;
+    }
+
+    private static void reviewAssignmentOptionIssues(JsonNode options, List<FormIssue> issues) {
+        if (options == null) {
+            issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.OPTIONS_MISSING, "options 必填（可为空数组）"));
+            return;
+        }
+        if (!options.isArray()) {
+            issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.OPTIONS_NOT_ARRAY, "options 必须是数组"));
+            return;
+        }
+        Set<String> values = new LinkedHashSet<>();
+        for (int index = 0; index < options.size(); index++) {
+            reviewAssignmentOptionItemIssues(index, options.get(index), values, issues);
+        }
+    }
+
+    private static void reviewAssignmentOptionItemIssues(int index, JsonNode option, Set<String> values,
+                                                        List<FormIssue> issues) {
+        String where = "options[" + index + "]";
+        if (option == null || !option.isObject()) {
+            issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.OPTION_NOT_OBJECT, where + " 必须是对象"));
+            return;
+        }
+        for (String name : names(option)) {
+            if (!OPTION_ATTRIBUTES.contains(name)) {
+                issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.OPTION_EXTRA_ATTRIBUTE,
+                        where + " 不允许的属性：" + name + "（选项属性白名单：value/label）"));
+            }
+        }
+        JsonNode value = option.get("value");
+        if (value == null || !value.isTextual() || StringUtils.isBlank(value.asText())) {
+            issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.OPTION_VALUE_MISSING,
+                    where + ".value 必填且不得为空"));
+            return;
+        }
+        reviewAssignmentOptionValueIssues(value.asText(), where, values, issues);
+        reviewAssignmentOptionLabelIssues(option.get("label"), where, issues);
+    }
+
+    private static void reviewAssignmentOptionValueIssues(String value, String where, Set<String> values,
+                                                         List<FormIssue> issues) {
+        if (value.length() > MAX_OPTION_TEXT_CHARS) {
+            issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.OPTION_VALUE_TOO_LONG,
+                    where + ".value 过长（上限 " + MAX_OPTION_TEXT_CHARS + "）"));
+        }
+        if (!values.add(value)) {
+            issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.OPTION_VALUE_DUPLICATE,
+                    where + ".value 重复：" + value));
+        }
+    }
+
+    private static void reviewAssignmentOptionLabelIssues(JsonNode optionLabel, String where,
+                                                         List<FormIssue> issues) {
+        if (optionLabel != null && (!optionLabel.isTextual()
+                || optionLabel.asText().length() > MAX_OPTION_TEXT_CHARS)) {
+            issues.add(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.OPTION_LABEL_TOO_LONG,
+                    where + ".label 必须是不超过 " + MAX_OPTION_TEXT_CHARS + " 字符的文本"));
+        }
     }
 
     private static List<FormIssue> purposeIssues(JsonNode form) {
@@ -326,6 +495,50 @@ public final class GenerativeFormRules {
         return issues;
     }
 
+    private static List<FormIssue> reviewAssignmentResultIssues(JsonNode form, JsonNode values) {
+        List<FormIssue> issues = new ArrayList<>();
+        if (values == null || !values.isObject()) {
+            issues.add(FormIssue.form(FormIssueCodes.RESULT_NOT_OBJECT,
+                    "回灌结果必须是 JSON 对象（{\"reviewerId\":\"…\"}）"));
+            return issues;
+        }
+        Set<String> optionValues = formOptionValues(form);
+        if (optionValues.isEmpty()) {
+            issues.add(FormIssue.form(FormIssueCodes.RESULT_SCHEMA_UNAVAILABLE,
+                    "表单 schema 不可用（没有可选的复核人），无法复核回灌结果"));
+            return issues;
+        }
+        for (String name : names(values)) {
+            if (!REVIEWER_ID_KEY.equals(name)) {
+                issues.add(FormIssue.form(FormIssueCodes.RESULT_UNKNOWN_FIELD,
+                        "未知字段：" + name + "（只接受 " + REVIEWER_ID_KEY + "）"));
+            }
+        }
+        issues.addAll(reviewerIdIssues(values.get(REVIEWER_ID_KEY), optionValues));
+        int size = values.toString().length();
+        if (size > MAX_RESULT_CHARS) {
+            issues.add(FormIssue.form(FormIssueCodes.RESULT_TOO_LARGE,
+                    "回灌结果过大：" + size + " 字符（上限 " + MAX_RESULT_CHARS + "）"));
+        }
+        return issues;
+    }
+
+    private static List<FormIssue> reviewerIdIssues(JsonNode reviewerId, Set<String> optionValues) {
+        if (reviewerId == null || reviewerId.isNull()) {
+            return List.of(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.VALUE_REQUIRED_MISSING,
+                    "缺少必填字段：reviewerId（必须是非空文本）"));
+        }
+        if (!reviewerId.isTextual() || StringUtils.isBlank(reviewerId.asText())) {
+            return List.of(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.VALUE_TYPE_MISMATCH,
+                    "reviewerId 必须是非空文本"));
+        }
+        if (!optionValues.contains(reviewerId.asText())) {
+            return List.of(FormIssue.field(REVIEWER_ID_KEY, FormIssueCodes.VALUE_OUT_OF_OPTIONS,
+                    "reviewerId 含不在选项内的值：" + reviewerId.asText()));
+        }
+        return List.of();
+    }
+
     // ── 回灌结果 ────────────────────────────────────────────────────────────
 
     /**
@@ -339,6 +552,9 @@ public final class GenerativeFormRules {
      * 回灌结果的结构化复核（{@code key} 即字段键）。
      */
     public static List<FormIssue> resultIssues(JsonNode form, JsonNode values) {
+        if (form != null && form.isObject() && PURPOSE_ASSIGN_REVIEWER.equals(purposeOf(form))) {
+            return reviewAssignmentResultIssues(form, values);
+        }
         List<FormIssue> issues = new ArrayList<>();
         if (values == null || !values.isObject()) {
             issues.add(FormIssue.form(FormIssueCodes.RESULT_NOT_OBJECT,

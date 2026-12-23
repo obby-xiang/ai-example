@@ -429,7 +429,25 @@
         "unrecoverable": "不可恢复"
       },
       "purpose": {
-        "selectDefinitions": "选择配置项"
+        "selectDefinitions": "选择配置项",
+        "assignReviewer": "提交复核"
+      },
+      "reviewAssignment": {
+        "noCandidates": "暂无可选复核人，无法提交；可取消后稍后重试",
+        "reviewerName": "复核人",
+        "currentStep": "当前步骤",
+        "reviewStatus": "复核状态",
+        "steps": {
+          "REVIEW": "复核确认",
+          "UPLOAD": "准备配置",
+          "PRECHECK": "检查配置",
+          "PUBLISH": "发布配置"
+        },
+        "statuses": {
+          "PENDING_REVIEW": "待复核",
+          "APPROVED": "已通过",
+          "REJECTED": "已驳回"
+        }
       },
       "selectPlaceholder": "请选择{label}",
       "multiSelect": {
@@ -469,6 +487,11 @@
         "VALUE_DUPLICATE": "「{label}」的取值不得重复",
         "VALUE_TYPE_MISMATCH": "「{label}」的取值类型不符",
         "RESULT_UNKNOWN_FIELD": "存在表单之外的字段",
+        "REVIEWER_INVALID": "所选复核人无效，请核对候选或取消后重试",
+        "REVIEWER_SELF_NOT_ALLOWED": "提交人不能将自己指定为复核人",
+        "REVIEW_STATE_INVALID": "当前任务状态不允许分配复核，请取消后核对最新状态",
+        "REVIEW_IMPORT_STALE": "预检快照已过期或已漂移，请取消后重新预检",
+        "PRECHECK_STALE": "预检快照已过期或已漂移，请取消后重新预检",
         "UNKNOWN_ERROR": "表单提交未完成，填写内容仍保留。请核对后重新提交；若仍失败，请取消后让 AI 重新发起。"
       }
     },

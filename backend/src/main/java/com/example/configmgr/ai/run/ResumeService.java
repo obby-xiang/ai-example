@@ -321,6 +321,15 @@ public class ResumeService {
     private com.example.configmgr.ai.form.ImportPrepareForm importPrepareForm;
 
     @Autowired(required = false)
+    private com.example.configmgr.ai.form.ReviewAssignmentForm reviewAssignmentForm;
+
+    @Autowired(required = false)
+    public void setReviewAssignmentForm(
+            com.example.configmgr.ai.form.ReviewAssignmentForm reviewAssignmentForm) {
+        this.reviewAssignmentForm = reviewAssignmentForm;
+    }
+
+    @Autowired(required = false)
     public void setImportDefinitionSelectionForm(
             com.example.configmgr.ai.form.ImportDefinitionSelectionForm importDefinitionSelectionForm) {
         this.importDefinitionSelectionForm = importDefinitionSelectionForm;
@@ -1925,7 +1934,23 @@ public class ResumeService {
         if (result != null) {
             return result;
         }
+        result = parkReviewAssignmentForm(state);
+        if (result != null) {
+            return result;
+        }
         return parkExportStart(state);
+    }
+
+    private ResumeResult parkReviewAssignmentForm(ResumeState state) {
+        if (this.reviewAssignmentForm == null
+                || !this.reviewAssignmentForm.hasParkedIfDue(state.runId, state.nextHopContext,
+                state.settledInBatch, state.history)) {
+            return null;
+        }
+        state.body.put("resumed", false);
+        state.body.put("reason", "REVIEW_ASSIGNMENT_FORM_PARKED");
+        state.body.put("taskId", state.nextHopContext.getTaskId());
+        return new ResumeResult(Outcome.ACCEPTED, state.body);
     }
 
     private ResumeResult parkImportForms(ResumeState state) {

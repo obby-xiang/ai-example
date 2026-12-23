@@ -1,5 +1,9 @@
 package com.example.configmgr.task.service;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.file.FileStorageService;
@@ -12,6 +16,7 @@ import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskRepository;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -31,7 +36,10 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
@@ -64,6 +72,8 @@ class ReviewServiceTest {
     private FileStorageService fileStorage;
     @Autowired
     private TaskFileRepository taskFileRepository;
+    @Autowired
+    private ReviewService reviewService;
 
     @MockitoSpyBean
     private JobService jobService;
@@ -382,6 +392,201 @@ class ReviewServiceTest {
                         .content("{\"reason\":{\"nested\":1}}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+    }
+
+    @Test
+    void assignSameSubmitterReviewerAndBoundPrecheckIsIdempotentWithoutRewriting() throws Exception {
+        TaskSeed seed = assignableTask("review-assign-idempotent");
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewStatus").value("PENDING_REVIEW"))
+                .andExpect(jsonPath("$.data.reviewerId").value("102"));
+        Task afterFirst = taskRepository.findById(seed.taskId()).orElseThrow();
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewStatus").value("PENDING_REVIEW"))
+                .andExpect(jsonPath("$.data.reviewerId").value("102"))
+                .andExpect(jsonPath("$.data.reviewerName").value("复核人02"))
+                .andExpect(jsonPath("$.data.submitterId").value("101"))
+                .andExpect(jsonPath("$.data.reviewPrecheckJobId").value(String.valueOf(seed.precheckId())))
+                .andExpect(jsonPath("$.data.currentStep").value("REVIEW"));
+
+        Task afterRepeat = taskRepository.findById(seed.taskId()).orElseThrow();
+        assertThat(afterRepeat.getVersion()).isEqualTo(afterFirst.getVersion());
+        assertThat(afterRepeat.getReviewStatus().name()).isEqualTo(afterFirst.getReviewStatus().name());
+        assertThat(afterRepeat.getReviewPrecheckJobId()).isEqualTo(afterFirst.getReviewPrecheckJobId());
+    }
+
+    @Test
+    void assignDuplicateWithDifferentReviewerSubmitterOrLaterStateConflicts() throws Exception {
+        TaskSeed seed = assignableTask("review-assign-conflict-identity");
+        assign(seed.taskId(), 101, 102);
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":103}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
+        mockMvc.perform(post("/api/tasks/{id}/reviewer", seed.taskId())
+                        .header("X-Tenant-Id", "2").header("X-User-Id", "201")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
+
+        TaskSeed approved = assignableTask("review-assign-conflict-approved");
+        assign(approved.taskId(), 101, 102);
+        Job publish = new Job();
+        publish.setId(781L);
+        publish.setTaskId(approved.taskId());
+        publish.setJobType(Job.JobType.PUBLISH);
+        doReturn(publish).when(jobService).createAndStart(eq(approved.taskId()), eq(Job.JobType.PUBLISH));
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/approve", approved.taskId()), 102))
+                .andExpect(status().isCreated());
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", approved.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
+    }
+
+    @Test
+    void assignDuplicateAfterSnapshotDriftOrNewPrecheckRoundConflicts() throws Exception {
+        TaskSeed drifted = assignableTask("review-assign-idempotent-drift");
+        assign(drifted.taskId(), 101, 102);
+        TaskFile upload = taskFileRepository
+                .findByTaskIdAndDefCodeAndFileType(drifted.taskId(), REVIEW_DEF, "UPLOAD")
+                .orElseThrow();
+        fileStorage.write(fileStorage.resolve(upload.getStoragePath()),
+                "drifted-after-assign".getBytes(StandardCharsets.UTF_8));
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", drifted.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_IMPORT_STALE"));
+
+        TaskSeed nextRound = assignableTask("review-assign-idempotent-next-round");
+        assign(nextRound.taskId(), 101, 102);
+        saveCompletedPrecheckWithSnapshot(nextRound.taskId());
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", nextRound.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
+    }
+
+    @Test
+    void assignablePrecheckForReviewReturnsValidPrecheckAndRejectsUnavailableStates() throws Exception {
+        TaskSeed valid = assignableTask("review-assignable-valid");
+        Job precheck = this.reviewService.assignablePrecheckForReview(valid.taskId());
+        assertThat(precheck).isNotNull();
+        assertThat(precheck.getId()).isEqualTo(valid.precheckId());
+
+        assertThat(this.reviewService.assignablePrecheckForReview(null)).isNull();
+        assertThat(this.reviewService.assignablePrecheckForReview(0L)).isNull();
+        assertThat(this.reviewService.assignablePrecheckForReview(999999999L)).isNull();
+
+        long exportTask = taskService.create(Task.TaskType.EXPORT, "review-assignable-export").getId();
+        assertThat(this.reviewService.assignablePrecheckForReview(exportTask)).isNull();
+
+        TaskSeed cancelled = assignableTask("review-assignable-cancelled");
+        jdbcTemplate.update("UPDATE TASKS SET STATUS = 'CANCELLED' WHERE ID = ?", cancelled.taskId());
+        assertThat(this.reviewService.assignablePrecheckForReview(cancelled.taskId())).isNull();
+
+        long failedTask = taskService.create(Task.TaskType.IMPORT, "review-assignable-failed-precheck").getId();
+        taskService.selectDefs(failedTask, List.of(REVIEW_DEF));
+        seedUploadSnapshot(failedTask, REVIEW_DEF, "failed-precheck".getBytes(StandardCharsets.UTF_8));
+        saveJob(failedTask, Job.JobType.PRECHECK, Job.JobStatus.FAILED, 0);
+        assertThat(this.reviewService.assignablePrecheckForReview(failedTask)).isNull();
+
+        long errorTask = taskService.create(Task.TaskType.IMPORT, "review-assignable-error-precheck").getId();
+        taskService.selectDefs(errorTask, List.of(REVIEW_DEF));
+        seedUploadSnapshot(errorTask, REVIEW_DEF, "error-precheck".getBytes(StandardCharsets.UTF_8));
+        saveJob(errorTask, Job.JobType.PRECHECK, Job.JobStatus.COMPLETED, 1);
+        assertThat(this.reviewService.assignablePrecheckForReview(errorTask)).isNull();
+
+        TaskSeed locked = assignableTask("review-assignable-locked");
+        assign(locked.taskId(), 101, 102);
+        assertThat(this.reviewService.assignablePrecheckForReview(locked.taskId())).isNull();
+
+        TaskSeed approved = assignableTask("review-assignable-approved");
+        assign(approved.taskId(), 101, 102);
+        jdbcTemplate.update("UPDATE TASKS SET REVIEW_STATUS = 'APPROVED' WHERE ID = ?", approved.taskId());
+        assertThat(this.reviewService.assignablePrecheckForReview(approved.taskId())).isNull();
+
+        TaskSeed published = assignableTask("review-assignable-published");
+        saveJob(published.taskId(), Job.JobType.PUBLISH, Job.JobStatus.COMPLETED, 0);
+        assertThat(this.reviewService.assignablePrecheckForReview(published.taskId())).isNull();
+    }
+
+    @Test
+    void assignablePrecheckForReviewReturnsNullForDriftedSnapshotOrStaleRound() throws Exception {
+        TaskSeed drifted = assignableTask("review-assignable-drift");
+        TaskFile upload = taskFileRepository
+                .findByTaskIdAndDefCodeAndFileType(drifted.taskId(), REVIEW_DEF, "UPLOAD")
+                .orElseThrow();
+        fileStorage.write(fileStorage.resolve(upload.getStoragePath()),
+                "drifted-precheck".getBytes(StandardCharsets.UTF_8));
+        assertThat(this.reviewService.assignablePrecheckForReview(drifted.taskId())).isNull();
+
+        TaskSeed staleRound = assignableTask("review-assignable-stale-round");
+        assign(staleRound.taskId(), 101, 102);
+        setCreatedAt(staleRound.precheckId(), LocalDateTime.now().minusMinutes(5));
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/reject", staleRound.taskId()), 102)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"redo\"}"))
+                .andExpect(status().isOk());
+        assertThat(this.reviewService.assignablePrecheckForReview(staleRound.taskId())).isNull();
+    }
+
+    @Test
+    void assignablePrecheckForReviewLogsBusinessRejectionAndReturnsNull() {
+        long taskId = taskService.create(Task.TaskType.IMPORT, "review-assignable-business-reject").getId();
+        Logger logger = (Logger) LoggerFactory.getLogger(ReviewService.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            assertThat(this.reviewService.assignablePrecheckForReview(taskId)).isNull();
+        } finally {
+            logger.detachAppender(logs);
+        }
+        assertThat(logs.list).anySatisfy(event -> {
+            assertThat(event.getLevel()).isEqualTo(Level.WARN);
+            assertThat(event.getFormattedMessage()).contains("taskId=" + taskId);
+            assertThat(event.getThrowableProxy()).isNotNull();
+        });
+    }
+
+    @Test
+    void assignablePrecheckForReviewPropagatesInfrastructureFailure() throws Exception {
+        TaskSeed seed = assignableTask("review-assignable-infra-error");
+        doThrow(new IllegalStateException("review snapshot storage unavailable"))
+                .when(this.jobService).reviewImportConflict(eq(seed.taskId()), any(Job.class));
+        try {
+            assertThatThrownBy(() -> this.reviewService.assignablePrecheckForReview(seed.taskId()))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("review snapshot storage unavailable");
+        } finally {
+            doCallRealMethod().when(this.jobService).reviewImportConflict(any(), any());
+        }
+    }
+
+    @Test
+    void assignDuplicateAfterTaskCancelledOrSuccessfulPublishConflicts() throws Exception {
+        TaskSeed cancelled = assignableTask("review-assign-idempotent-cancelled");
+        assign(cancelled.taskId(), 101, 102);
+        jdbcTemplate.update("UPDATE TASKS SET STATUS = 'CANCELLED' WHERE ID = ?", cancelled.taskId());
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", cancelled.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
+
+        TaskSeed published = assignableTask("review-assign-idempotent-published");
+        assign(published.taskId(), 101, 102);
+        saveJob(published.taskId(), Job.JobType.PUBLISH, Job.JobStatus.COMPLETED, 0);
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", published.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
     }
 
     private TaskSeed assignableTask(String title) throws Exception {

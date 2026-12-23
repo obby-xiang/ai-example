@@ -487,6 +487,136 @@
           "reason": "暂存 30 文件与批准 TASK-EDIT-ROUND3.diff 去除 index 行后除 card-content.ts 上下文行号外逐行一致；stash→ff-only→pop 自动合并保留双方 locales/card-content 内容；IDEA Reformat 5 个生产 Java 无差异；独立 archive 回归 92 前端/38 后端与 compile/Checkstyle/PMD 真实统计见 TASK-EDIT-DELIVERY.md；DeepSeek agent-294 与 K3.1 Pro agent-2093 APPROVED；真实 SpreadJS/浏览器/模型/Redis 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f42ed2af2bdc6cb89ce92e9f8306a1cead208eadddc88b91d81ee55fe2538d43",
+      "status": "reviewed",
+      "reason": "Batch B 提交门禁逐文件逐 hunk 自检：暂存 32 文件（含本 ledger；26 tracked 修改、6 新增：ReviewAssignmentForm.java、5 个后端测试、1 个前端 spec）。按主控口径以临时 stash→git merge --ff-only origin/main 01b4a236→stash pop 合入 excel_edit，重叠 AiToolNames/AiTools/AiPanel/zh-CN/en-US 自动合并后确认同时保留 start_review 与 excel_edit；ToolDefinitionConvergenceTest 同步收敛为 20 工具（excel_edit 第19、start_review 第20）并保留双方 desc/schema 哈希，ToolRegistryDisclosureTest 元数据收集加入 import 上下文，定向 2/2 通过；FormIssueCodes.java 无 diff；纳管后端 11 个生产 Java 经 IDEA Reformat Code 返回 ok 无格式差异；clean compile 419 源文件、Checkstyle 0、PMD 7.29.0、BUILD SUCCESS；前端 yarn build 成功；DeepSeek 复审 agent-294 与 K3.1 Pro 终审 agent-2094 均 APPROVED；提交后精确归档回归与真实浏览器/模型/Redis NOT_RUN 边界记录于 BATCH-B-DELIVERY.md。",
+      "reviewedAt": "2026-12-24T04:13:00+08:00",
+      "reviewer": "agent-371 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek 复审 agent-294 与 K3.1 Pro 终审 agent-2094 均 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormPurposes.java",
+          "status": "checked",
+          "reason": "新增 ASSIGN_REVIEWER 用途常量及 isReviewAssignment 判定，与 SELECT_DEFINITIONS 共用 isPurpose（重命名自 purposeIs）；显式 purpose 判定行为不变，未引入缺省用途或其他分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "inspectArguments 按 purpose 分支，模型自发 ASSIGN_REVIEWER 以 SCHEMA_REJECTED 拒绝并在渲染文本指明仅宿主可构造；inspectResult 对宿主复核表单回灌先核验 verifiedHostTaskId，绑定拒绝复用既有 RESULT_SCHEMA_UNAVAILABLE 且保留具体 message；RunStore 改为显式 import，类 Javadoc 同步两用途。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java",
+          "status": "checked",
+          "reason": "新增 ASSIGN_REVIEWER 闭集规则：恰好 reviewerId/single_select/required=true、拒绝 defaultValue/额外字段/展示快照、空 options 仅宿主允许；resultIssues 校验单值必填、候选闭集与非空 options；purposeIssues/argumentIssues 复用原 SELECT_DEFINITIONS 契约并同步 Javadoc 两用途。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "仅类 Javadoc 补充配置选择卡（SELECT_DEFINITIONS）、复核人单选卡（ASSIGN_REVIEWER）与筛选启动卡共用挂起面；未改 saveSuspended、去重、formArguments 白名单或失败收敛逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ReviewAssignmentForm.java",
+          "status": "checked",
+          "reason": "新增宿主复核表单：候选人唯一来自 ReviewService.listReviewers 并剔除当前身份、空候选仍可展示但提交失败关闭；确定性 toolCallId 按 runId+taskId 去重；parkIfDue 仅捕获 ConflictException/CodedIllegalArgumentException 并 WARN+Throwable 返回 null，其他 RuntimeException 与候选人读取失败直接传播；身份缺失 WARN 保留 Throwable；绑定核验使用 Objects.equals 与 isIdentityMatched；successResultJson 输出去重结果事实。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "submitAcceptedFrontendResult 在 GF schema guard 之后、FRONTEND_RESULT/OK、tryApplyDecision、结果帧与 settleParkedToolCall 之前调用 applyHostReviewAssignment，仅对 hostIssued+purpose=ASSIGN_REVIEWER 调 ReviewService.assignReviewer；业务拒绝返回真实码且保持 pending 未消费，取消路径不调用 hook，SELECT_DEFINITIONS 与其他 GF 结算顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "executeToolCallsResolved 在 executeBatch 与 recordSettledBatchTranscript 后、settleBatch 前调用 parkReviewAssignmentFormIfDue，仅批内存在 start_review 时复用 ReviewAssignmentForm.parkIfDue 并以 RunParkedException 挂起；基础设施异常在 settleBatch 前继续传播，不推进 toolSteps。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "parkResumeIfDue 在导入表单后、导出启动前调用 parkReviewAssignmentForm，通过 ReviewAssignmentForm.hasParkedIfDue 复用同一挂起判据与确定性去重并返回 REVIEW_ASSIGNMENT_FORM_PARKED；不新增轮询/调度器，不直接调用 assignReviewer，异常继续传播到驱动前。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "新增 START_REVIEW=\"start_review\" 常量并加入 ALL；保留 upstream excel_edit 及全部 Excel 工具名，ALL 共 20 项且与 ToolRegistry 注册集合一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "新增 startReview @Tool 声明：无参数、无候选人、task:IMPORT 披露、READ、category U，仅返回结构化提交复核意图；保留 upstream excel_edit 声明、参数描述与 excel_history 变更，未改其他工具方法。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/ReviewService.java",
+          "status": "checked",
+          "reason": "新增只读 assignablePrecheckForReview 复用 requireImportTask/assertAssignableTaskState/requireAssignablePrecheck/assertSnapshotInputCurrent，业务异常以 WARN+taskId+Throwable 记录后返回 null，其他 RuntimeException 传播；提取 hasSuccessfulPublish 并在 isIdempotentAssignment 开头识别 CANCELLED 或成功 PUBLISH 返回 false 交由状态复核抛 REVIEW_STATE_INVALID；正常幂等与锁内校验保持。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "liveForm 纳入 rejected 状态并向 FormRenderer 传 :rejected；FORM_PURPOSE_TITLE_KEYS/formCardTitle 增加 ASSIGN_REVIEWER 标题映射；保留 upstream Excel 确认卡投影、字段展示与布局改动，未丢任一侧。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/FormRenderer.vue",
+          "status": "checked",
+          "reason": "支持 ASSIGN_REVIEWER 的 single_select 单选渲染、空候选 gf-reviewer-empty 提示并禁用选择/提交且取消可用、只读复核事实摘要（reviewerName/currentStep/reviewStatus）与仅提交 reviewerId；新增 rejected 属性使 canRetry=false 隐藏提交按钮但保留不可重试提示与可用取消；Javadoc 同步两用途，保留固定筛选与既有渲染。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "新增 ai.gf.purpose.assignReviewer、ai.gf.reviewAssignment 无候选/复核人/步骤/状态与 REVIEWER_*/REVIEW_* 业务错误英文文案；保留 upstream Excel 与导入相关键，键结构与中文对应。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "新增 ai.gf.purpose.assignReviewer、ai.gf.reviewAssignment 无候选/复核人/步骤/状态与 REVIEWER_*/REVIEW_* 业务错误中文文案；保留 upstream Excel 与导入相关键，与 en-US 保持同步。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "新增业务拒绝生命周期：以 formDraftKey(toolCallId)+'.rejected' 在 sessionStorage 保存/读取/清除 {fieldErrors,error}（不新增服务端状态）；业务拒绝 retryable=false 置 status=rejected，presentGenerativeForm 优先恢复 rejected，reconcileUnconfirmedGenerativeForm 保持 rejected，cancelGenerativeForm 允许 cancelled/rejected 取消，成功/取消/过期/终态清理拒绝键且拒绝与过期草稿保留原口径，pruneOrphanFormDrafts 为在场表单保留拒绝键；保留 upstream 既有 store 状态逻辑。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "GenerativeFormStatus 增加 rejected 状态字面量，覆盖业务拒绝跨刷新恢复；ActiveGenerativeForm 其他字段与既有 submittedValues/pending 契约未改。"
+        },
+        {
+          "path": "frontend/src/types/form-schema.ts",
+          "status": "checked",
+          "reason": "parseFormSchema 增加 ASSIGN_REVIEWER 分支与 single_select 校验（唯一 reviewerId、required=true、空 options 允许仅展示、拒绝 defaultValue/展示快照/额外字段/错用途），保留 SELECT_DEFINITIONS multi_select 契约与固定筛选共享字段模型；顶部及 parseFormSchema 注释同步两用途。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；后端复用 Commons CollectionUtils/ObjectUtils/StringUtils/NumberUtils、Spring/Lombok 与既有 HostForm/ReviewService/AiJsonUtils，前端复用 Tailwind/lodash/vue-i18n 及既有 formDraftKey/sessionStorage 草稿机制，未引入新的解析器或存储框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "生产 Java 保持显式花括号、Javadoc 多行块与既有记录/枚举形态；布尔方法改为 isPurpose/isIdentityMatched，相等比较改 Objects.equals，Optional 仅承载单值，方法拆分满足 PMD；11 个纳管生产 Java 经 IDEA Reformat Code 返回 ok 无差异，clean compile 419 源文件、Checkstyle 0、PMD 7.29.0、BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ReviewService.assignablePrecheckForReview 仅业务异常 WARN+taskId+Throwable 后返回 null，基础设施异常不被吞；ReviewAssignmentForm.parkIfDue 只捕获明确业务异常并传播其余 RuntimeException，候选人读取失败直接传播，身份缺失 WARN 保留 Throwable；ConfirmGate 业务拒绝返回真实 REVIEWER_*/REVIEW_* 码且 pending 未消费；前端拒绝键读写在 catch 中经 logCaughtError 记录上下文，无静默吞异常或降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "复核卡支持单选、空候选禁用提交且取消可用、只读复核事实恢复与 rejected 仅保留不可重试和取消，中文/英文 ai.gf.reviewAssignment 与 REVIEWER_* 文案同步；保留 upstream Excel 确认卡与导入卡片；前端 16 项新 spec 与 yarn build 通过，真实浏览器 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未新增 Redis 键/TTL/线程池/调度器或状态机；拒绝态仅存浏览器 sessionStorage，不改后端 PENDING/ConfirmGate/SSE 协议；start_review 为无参只读结构化工具，ALL=20 同时保留 excel_edit 第19与 start_review 第20；ReviewService 任务行锁内后续状态与幂等判据保持，ResumeService 不直接分配。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "候选人 label 使用 GraphemeText.precedingBoundary 后 StringUtils.left 做字素安全截断；表单 JSON 复用 AiJsonUtils.OBJECT_MAPPER；前端国际化文案为普通字符串插值无截断/转码，未新增流式解析或二次转码逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "暂存 31 个 Batch B 代码/测试文件加本 ledger，与 batch-b-round2.diff 及合并后收敛断言核对；stash→ff-only→stash pop 自动合并保留 start_review 与 excel_edit 双方生产/测试/文案；ToolDefinitionConvergenceTest 20 工具与 ToolRegistryDisclosureTest everyRegisteredCallbackHasMetadataAndScope 定向 2/2 通过；IDEA Reformat 11 个生产 Java ok 无差异，compile/Checkstyle/PMD 与前端 build 通过；DeepSeek agent-294 与 K3.1 Pro agent-2094 APPROVED；提交后精确归档回归与真实浏览器/模型/Redis Cluster/NOT_RUN 边界记录于 BATCH-B-DELIVERY.md。"
+        }
+      }
     }
   ]
 }

@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.form;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.TaskSlots;
@@ -26,10 +27,12 @@ import java.util.Set;
  * {@code generative_form} 的复核器（DC-15 安全闸）：把模型给的表单 schema 与前端回灌的填写值，
  * 交给 {@link GenerativeFormRules} 的白名单规则判定，产出可回填的 {@link Verdict}。
  *
- * <p>配置项选择仍以宿主选择卡为主；只有任务已初始化选择、仍在导出选择步时，模型才被允许用
- * 同一张 {@code generative_form} 展示增量结果（新增/删除/改选），且选项必须与当次完整目录精确一致。
- * 首次/未初始化选择、错误上下文和目录不可用一律拒绝；宿主表单在 {@link HostForm#formArguments}
- * 里过同一份 schema 规则。
+ * <p>配置项选择（{@link FormPurposes#SELECT_DEFINITIONS}）仍以宿主选择卡为主；只有任务已初始化选择、
+ * 仍在导出选择步时，模型才被允许用同一张 {@code generative_form} 展示增量结果（新增/删除/改选），
+ * 且选项必须与当次完整目录精确一致。复核人单选（{@link FormPurposes#ASSIGN_REVIEWER}）仅宿主复核表单
+ * 可构造，模型自发一律以 {@code SCHEMA_REJECTED} 拒绝，回灌核验宿主来源、确定性 toolCallId、
+ * 当前任务与身份及候选闭集。首次/未初始化选择、错误上下文和目录不可用一律拒绝；宿主表单在
+ * {@link HostForm#formArguments} 里过同一份 schema 规则。
  */
 @Slf4j
 @Component
@@ -37,9 +40,16 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 
     private final DefinitionCatalog catalog;
 
-    @Autowired
+    private final RunStore store;
+
     public GenerativeFormGuard(DefinitionCatalog catalog) {
+        this(catalog, null);
+    }
+
+    @Autowired
+    public GenerativeFormGuard(DefinitionCatalog catalog, RunStore store) {
         this.catalog = catalog;
+        this.store = store;
     }
 
     @Override
@@ -73,6 +83,11 @@ public class GenerativeFormGuard implements FrontendToolGuard {
         if (CollectionUtils.isNotEmpty(issues)) {
             log.warn("generative_form schema failed whitelist validation (not parked, not sent to frontend) codes={}",
                     issues.stream().map(FormIssue::code).toList());
+            if (FormPurposes.isReviewAssignment(arguments.get("form"))) {
+                return Verdict.rejectIssues(GenerativeFormRules.SCHEMA_REJECTED,
+                        "ASSIGN_REVIEWER 仅宿主复核表单可构造，模型不得生成；模型只能使用 "
+                                + GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS + " 配置项选择表单。", issues);
+            }
             return Verdict.rejectIssues(GenerativeFormRules.SCHEMA_REJECTED,
                     "表单不符合固定选择契约，未向前端下发；按当前完整目录重新生成唯一的 defCodes 字段，不添加其他字段。", issues);
         }
@@ -199,6 +214,12 @@ public class GenerativeFormGuard implements FrontendToolGuard {
             return Verdict.rejectIssues(GenerativeFormRules.RESULT_REJECTED,
                     "回灌的表单结果不是合法 JSON 对象，本次回灌被拒（挂起仍在等待）", issues);
         }
+        if (FormPurposes.isReviewAssignment(form)) {
+            Verdict binding = verifyReviewAssignmentBinding(runId, toolCallId, argumentsJson);
+            if (binding != null) {
+                return binding;
+            }
+        }
         List<FormIssue> issues = new ArrayList<>(GenerativeFormRules.resultIssues(form, values));
         if (CollectionUtils.isNotEmpty(issues)) {
             log.warn("generative_form submission failed validation (rejected; park stays pending) codes={}",
@@ -207,6 +228,18 @@ public class GenerativeFormGuard implements FrontendToolGuard {
                     "回灌的表单结果未通过复核，本次回灌被拒（挂起仍在等待，可修正后重试）", issues);
         }
         return Verdict.accept();
+    }
+
+    private Verdict verifyReviewAssignmentBinding(String runId, String toolCallId, String argumentsJson) {
+        if (ReviewAssignmentForm.verifiedHostTaskId(this.store, runId, toolCallId, argumentsJson) != null) {
+            return null;
+        }
+        log.warn("review assignment form result rejected: host/run/toolCallId/purpose/task/identity binding invalid runId={}",
+                runId);
+        List<FormIssue> issues = List.of(FormIssue.form(FormIssueCodes.RESULT_SCHEMA_UNAVAILABLE,
+                "回灌不属于当前身份与任务绑定的宿主复核表单"));
+        return Verdict.rejectIssues(GenerativeFormRules.RESULT_REJECTED,
+                "回灌不属于当前身份与任务绑定的宿主复核表单，本次回灌被拒（挂起仍在等待）", issues);
     }
 
     private JsonNode parse(String json) {

@@ -98,6 +98,18 @@ class GenerativeFormContractTest {
 	}
 
 	@Test
+	void guardRejectsModelIssuedAssignReviewerFormAndPointsAtHostForm() {
+		String args = "{\"form\":{\"purpose\":\"ASSIGN_REVIEWER\",\"title\":\"提交复核\","
+				+ "\"fields\":[{\"key\":\"reviewerId\",\"label\":\"审核人\",\"type\":\"single_select\","
+				+ "\"required\":true,\"options\":[{\"value\":\"102\",\"label\":\"复核人02\"}]}]}}";
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+				args, context(List.of()));
+
+		assertRejected(verdict, GenerativeFormRules.SCHEMA_REJECTED);
+		assertThat(verdict.render()).contains("ASSIGN_REVIEWER", "仅宿主", GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS);
+	}
+
+	@Test
 	void guardRejectsArgumentsThatAreNotJson() {
 		assertRejected(this.guard.inspectArguments("{不是 JSON"), GenerativeFormRules.SCHEMA_REJECTED);
 		assertRejected(this.guard.inspectArguments(null), GenerativeFormRules.SCHEMA_REJECTED);

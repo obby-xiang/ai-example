@@ -117,6 +117,29 @@
               </option>
             </template>
           </select>
+          <template v-else-if="field.type === 'single_select'">
+            <select
+                :id="controlId(field)"
+                :data-testid="controlTestId(field)"
+                :class="fieldClass(field)"
+                :value="textValue(field.key)"
+                :disabled="isDisabled() || isEmpty(optionsOf(field))"
+                :aria-invalid="!isEmpty(fieldIssues(field))"
+                :aria-required="isRequired(field)"
+                :aria-describedby="describedBy(field)"
+                @change="setValue(field.key, ($event.target as HTMLSelectElement).value)"
+            >
+              <option value="">{{ t('ai.gf.selectPlaceholder', {label: field.label}) }}</option>
+              <option v-for="option in optionsOf(field)" :key="option.value" :value="option.value">
+                {{ option.label ?? option.value }}
+              </option>
+            </select>
+            <div
+                v-if="isEmpty(optionsOf(field))"
+                class="mt-[5px] text-[11.8px] leading-[1.5] text-[#57606a]"
+                data-testid="gf-reviewer-empty"
+            >{{ t('ai.gf.reviewAssignment.noCandidates') }}</div>
+          </template>
           <TaxUnitMultiSelect
               v-else-if="field.type === 'multi_select' && isTaxUnitField(field)"
               :id="controlId(field)"
@@ -257,6 +280,22 @@
           </span>
         </div>
         <div
+            v-if="reviewSummaryRows.length > 0"
+            class="rounded-[8px] border border-solid border-[#eef0f3] bg-[#f6f7f9] px-[10px] py-[6px]"
+            data-testid="gf-review-assignment-facts"
+        >
+          <div
+              v-for="row in reviewSummaryRows"
+              :key="row.key"
+              class="flex gap-[10px] py-[2px] text-[12.2px] leading-[1.5]"
+          >
+            <span class="flex-[0_0_88px] text-[#8b949e]">{{ row.label }}</span>
+            <span class="min-w-0 flex-1 break-words text-[#1f2328]" :data-testid="`gf-review-fact-${row.key}`">{{
+                row.value
+              }}</span>
+          </div>
+        </div>
+        <div
             v-if="readonly && readOnlyReason"
             class="whitespace-pre-wrap break-words rounded-[8px] border border-solid px-[10px] py-[7px] text-[11.9px] leading-[1.6]"
             :class="readOnlyReasonTone === 'neutral'
@@ -292,7 +331,7 @@
           type="button"
           data-testid="gf-submit"
           :class="GF_SUBMIT"
-          :disabled="isFormDisabled || businessWriteBlocked || isSelectionSubmitBlocked"
+          :disabled="isFormDisabled || businessWriteBlocked || isSelectionSubmitBlocked || isReviewSubmitBlocked"
           @click="onSubmit"
       >
         <span
@@ -307,15 +346,18 @@
 
 <script setup lang="ts">
 /**
- * 表单卡体：生成式表单只渲染配置选择；固定筛选复用 text / enum(radio) / multi_select /
- * tax-units / sections / defaultValue / required。宿主统一提供业务卡头与卡片外壳。
+ * 表单卡体：生成式表单支持 SELECT_DEFINITIONS 配置选择与仅宿主的 ASSIGN_REVIEWER 复核人单选；
+ * 固定筛选复用 text / enum(radio) / multi_select / tax-units / sections / defaultValue / required。
+ * 宿主统一提供业务卡头与卡片外壳。
  */
 import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {
+  ASSIGN_REVIEWER_FORM_PURPOSE,
   DEFINITION_DISPLAY_SNAPSHOT_KEY,
   EMPTY_FORM_FIELD_OPTIONS,
   MAX_TEXT_VALUE_CHARS,
+  REVIEWER_FIELD_KEY,
   SELECTION_FORM_PURPOSE,
   buildInitialValues,
   checkFormIssues,
@@ -328,7 +370,7 @@ import {
   type FormValueIssue
 } from '@/types/form-schema'
 import {SCROLLBAR_CLASS} from '@/utils/markdown'
-import {head, includes, isArray, isEmpty, join, size} from 'lodash'
+import {head, includes, isArray, isEmpty, isString, join, size} from 'lodash'
 import {nextReadonlyFormScope} from '@/utils/form-scope'
 import {flushFormDraft} from '@/utils/form-draft'
 import {definitionsApi} from '@/api/definitions'
@@ -368,6 +410,8 @@ const props = withDefaults(defineProps<{
   readOnlyReasonTone?: 'neutral' | 'error'
   /** 后端结构化错误按字段归属，与本地复核结果合并渲染。 */
   fieldErrors?: FormValueIssue[] | null
+  /** 业务拒绝终态：隐藏提交入口，仅保留不可重试提示与取消。 */
+  rejected?: boolean
   /** 固定筛选的本地选项源适配。 */
   optionLoader?: (sourceId: string) => Promise<readonly FormFieldOption[]>
   /** 操作按钮上方的提交后果提示行（只读态不渲染）。 */
@@ -382,6 +426,7 @@ const props = withDefaults(defineProps<{
   readOnlyReason: null,
   readOnlyReasonTone: 'error',
   fieldErrors: null,
+  rejected: false,
   actionHint: ''
 })
 
@@ -433,6 +478,11 @@ function initialModel(): Record<string, FormModelValue> {
       } else {
         const allowed = new Set((field.options ?? []).map((option) => option.value))
         base[field.key] = value.filter((item): item is string => typeof item === 'string' && allowed.has(item))
+      }
+    } else if (field.type === 'single_select' && isString(value)) {
+      const readonly = typeof props.readonly === 'boolean' && props.readonly
+      if (readonly || (field.options ?? []).some((option) => option.value === value)) {
+        base[field.key] = value
       }
     }
   }
@@ -737,6 +787,65 @@ const isSelectionEmpty = computed(() => {
 const isSelectionSubmitBlocked = computed(() => isSelectionForm.value && (typeof props.readonly !== 'boolean' || !props.readonly)
     && (isSelectionEmpty.value || !selectionLoaded.value || selectionLoading.value || selectionError.value))
 
+const isReviewAssignmentForm = computed(() => props.schema.purpose === ASSIGN_REVIEWER_FORM_PURPOSE)
+
+const isReviewSubmitBlocked = computed(() => {
+  if (!isReviewAssignmentForm.value) {
+    return false
+  }
+  return props.schema.fields.some((field) => {
+    const options = optionsOf(field)
+    if (isEmpty(options)) {
+      return true
+    }
+    const value = textValue(field.key)
+    return value !== '' && !options.some((option) => option.value === value)
+  })
+})
+
+const reviewSummaryRows = computed<Array<{ key: string; label: string; value: string }>>(() => {
+  if (!isReviewAssignmentForm.value || typeof props.readonly !== 'boolean' || !props.readonly) {
+    return []
+  }
+  const values = props.initialValues
+  if (!values) {
+    return []
+  }
+  const reviewerId = isString(values[REVIEWER_FIELD_KEY]) ? values[REVIEWER_FIELD_KEY] : ''
+  if (isEmpty(reviewerId)) {
+    return []
+  }
+  const field = props.schema.fields.find((candidate) => candidate.key === REVIEWER_FIELD_KEY)
+  const option = (field?.options ?? []).find((candidate) => candidate.value === reviewerId)
+  const reviewerName = isString(values.reviewerName) && !isEmpty(values.reviewerName)
+      ? values.reviewerName
+      : (option?.label ?? reviewerId)
+  const rows: Array<{ key: string; label: string; value: string }> = [{
+    key: 'reviewerName',
+    label: t('ai.gf.reviewAssignment.reviewerName'),
+    value: reviewerName
+  }]
+  if (isString(values.currentStep) && !isEmpty(values.currentStep)) {
+    rows.push({
+      key: 'currentStep',
+      label: t('ai.gf.reviewAssignment.currentStep'),
+      value: t(`ai.gf.reviewAssignment.steps.${values.currentStep}`) === `ai.gf.reviewAssignment.steps.${values.currentStep}`
+          ? values.currentStep
+          : t(`ai.gf.reviewAssignment.steps.${values.currentStep}`)
+    })
+  }
+  if (isString(values.reviewStatus) && !isEmpty(values.reviewStatus)) {
+    rows.push({
+      key: 'reviewStatus',
+      label: t('ai.gf.reviewAssignment.reviewStatus'),
+      value: t(`ai.gf.reviewAssignment.statuses.${values.reviewStatus}`) === `ai.gf.reviewAssignment.statuses.${values.reviewStatus}`
+          ? values.reviewStatus
+          : t(`ai.gf.reviewAssignment.statuses.${values.reviewStatus}`)
+    })
+  }
+  return rows
+})
+
 function freezeSelectionSnapshot(values: Record<string, unknown>): Array<Record<string, unknown>> | null {
   const field = selectionField.value
   if (field === null) {
@@ -897,7 +1006,8 @@ const liveSummary = computed(() => {
   return join(parts, t('ai.gf.hintSeparator'))
 })
 
-const canRetry = computed(() => (props.fieldErrors ?? []).every((issue) => isRetryableIssue(issue.code)))
+const canRetry = computed(() => !props.rejected
+    && (props.fieldErrors ?? []).every((issue) => isRetryableIssue(issue.code)))
 
 const cardError = computed(() => {
   const hasCardIssue = localIssues.value.some((issue) => !props.schema.fields.some((field) => issue.key === field.key))
@@ -938,7 +1048,8 @@ function onCancel(): void {
 }
 
 function onSubmit(): void {
-  if (isFormDisabled.value || (typeof props.businessWriteBlocked === 'boolean' && props.businessWriteBlocked) || isSelectionSubmitBlocked.value) {
+  if (isFormDisabled.value || (typeof props.businessWriteBlocked === 'boolean' && props.businessWriteBlocked)
+      || isSelectionSubmitBlocked.value || isReviewSubmitBlocked.value) {
     return
   }
   const issues = checkFormIssues(validationSchema.value, model.value, externalOptions.value)

@@ -253,6 +253,8 @@ class AiToolsInvocationTest {
         assertThat(AiToolNames.ALL)
                 .doesNotContain("start_precheck", "start_import", "start_publish",
                         "select_definitions", "confirm_step");
+        assertThat(AiToolNames.ALL).contains(AiToolNames.START_REVIEW);
+        assertThat(aiTools.startReview()).contains("提交复核").doesNotContain("reviewerId");
         String text = aiTools.createTask("不应创建的导入任务", new String[0], null, null, null, null, null,
                 ctx("s-neg-import"));
         Task task = taskRepository.findById(firstId(text)).orElseThrow();

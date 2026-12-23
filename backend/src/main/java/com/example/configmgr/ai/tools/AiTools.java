@@ -553,6 +553,22 @@ public class AiTools {
         }
     }
 
+    // ==================== 复核流程（结构化意图：仅宿主可挂复核人表单） ====================
+
+    /**
+     * 提交复核意图：模型只做结构化表达，不指定候选人也不写任务；宿主在批间交棒点读取最新
+     * PRECHECK 与任务状态，满足条件才挂起 {@code generative_form(purpose=ASSIGN_REVIEWER)}。
+     */
+    @Tool(name = AiToolNames.START_REVIEW, description = """
+            当用户在导入任务预检完成后明确要求“提交复核/提交审核/进入复核”时调用，仅表达进入复核流程的意图；不创建任务、不指定或编造复核人、不传候选人，也不修改任务或作业。宿主会读取当前任务最新预检与复核状态，只有条件满足时才打开审核人单选表单；不满足时不打开表单，按真实状态继续。\
+            """)
+    @ToolScope("task:IMPORT")
+    @ToolRisk(ToolMeta.RiskLevel.READ)
+    @ToolCategory(ToolMeta.Category.U)
+    public String startReview() {
+        return "已收到提交复核请求；由宿主按当前任务与最新预检结果决定是否打开审核人选择表单。";
+    }
+
     private static Task.TaskType resolveCreateTaskType(String raw) {
         if (StringUtils.isBlank(raw)) {
             return Task.TaskType.EXPORT;

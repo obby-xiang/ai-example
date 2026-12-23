@@ -57,6 +57,11 @@ public final class AiToolNames {
 
     public static final String GENERATIVE_FORM = "generative_form";
 
+    /**
+     * 结构化提交复核意图：模型只表达意图，复核人选择与分配由宿主复核表单完成。
+     */
+    public static final String START_REVIEW = "start_review";
+
     // ── AI Excel 工具（仅 excel-editor 页面披露与执行） ──
 
     public static final String EXCEL_NAVIGATE = "excel_navigate";
@@ -93,7 +98,7 @@ public final class AiToolNames {
      * <p>{@code ToolRegistry} 启动时校验本表与已注册回调集合完全一致；增删工具必须同步本表。
      */
     public static final List<String> ALL = List.of(LIST_CONFIG_DEFS, GET_CONFIG_DEF, LIST_TASKS, GET_WORKSPACE_STATE,
-            CHECK_JOB_STATUS, READ_TOOL_RESULT, CREATE_TASK,
+            CHECK_JOB_STATUS, READ_TOOL_RESULT, CREATE_TASK, START_REVIEW,
             DOWNLOAD_EXPORT_FILES, NAVIGATE_TO, GENERATIVE_FORM,
             EXCEL_NAVIGATE, EXCEL_STATE, EXCEL_EDIT, EXCEL_HISTORY, EXCEL_FIND, EXCEL_REPLACE,
             KB_SEARCH, KB_READ_DOC, KB_LOOKUP_TERM);

@@ -13,6 +13,7 @@ import com.example.configmgr.task.entity.Reviewer;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
@@ -31,6 +32,7 @@ import java.util.Set;
  * 作业在同一事务中落库，创建失败会回滚复核结果。复核与发布只绑定最新 PRECHECK 与输入暂存快照，
  * 不再要求或读取独立 IMPORT 作业；驳回后以 {@code rejectedAt} 作为新轮次边界。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ReviewService {
@@ -49,6 +51,31 @@ public class ReviewService {
                 : List.copyOf(CollectionUtils.emptyIfNull(review.getReviewers()));
     }
 
+    /**
+     * 只读判定：当前任务是否满足“提交复核分配”条件；满足时返回最新有效 PRECHECK。
+     * 预期业务不满足记录 WARN（含任务号与业务异常）后返回 null；基础设施等非预期异常不伪装为不可分配，
+     * 原样向上抛出。供宿主复核表单在挂起前复用与 {@link #assignReviewer(Long, Long)} 同一份判据。
+     */
+    public Job assignablePrecheckForReview(Long taskId) {
+        if (taskId == null || taskId <= 0L) {
+            return null;
+        }
+        Task task = taskRepository.findById(taskId).orElse(null);
+        if (task == null) {
+            return null;
+        }
+        try {
+            requireImportTask(task);
+            assertAssignableTaskState(task);
+            Job precheck = requireAssignablePrecheck(task);
+            assertSnapshotInputCurrent(taskId, precheck);
+            return precheck;
+        } catch (ConflictException | CodedIllegalArgumentException ex) {
+            log.warn("precheck is not assignable for review assignment taskId={}", taskId, ex);
+            return null;
+        }
+    }
+
     @Transactional
     public Task assignReviewer(Long taskId, Long reviewerId) {
         long currentUserId = RequestContextUtils.getUserId();
@@ -59,6 +86,14 @@ public class ReviewService {
         }
         Task task = taskService.lockForUpdate(taskId);
         requireImportTask(task);
+        requireReviewerCandidate(reviewerId);
+        if (Objects.equals(currentUserId, reviewerId)) {
+            throw new CodedIllegalArgumentException(ErrorCodes.REVIEWER_SELF_NOT_ALLOWED,
+                    "Submitter must not assign themselves as reviewer");
+        }
+        if (isIdempotentAssignment(task, currentUserId, reviewerId)) {
+            return task;
+        }
         assertAssignableTaskState(task);
         Job precheck = requireAssignablePrecheck(task);
         assertSnapshotInputCurrent(taskId, precheck);
@@ -71,6 +106,38 @@ public class ReviewService {
         task.setCurrentStep(TaskSteps.REVIEW);
         taskRepository.saveAndFlush(task);
         return task;
+    }
+
+    /**
+     * 同任务、同当前提交人、同复核人、同绑定 PRECHECK 且快照未漂移时幂等返回既有成功；
+     * 任务已取消或已有成功 PUBLISH 时先返回 false，交由任务状态复核抛出冲突；
+     * 快照漂移时抛出真实 stale 冲突，其余 PENDING_REVIEW 差异交给锁定冲突判定。
+     */
+    private boolean isIdempotentAssignment(Task task, long currentUserId, Long reviewerId) {
+        if (task.getStatus() == Task.TaskStatus.CANCELLED || hasSuccessfulPublish(task.getId())) {
+            return false;
+        }
+        if (task.getReviewStatus() != ReviewStatus.PENDING_REVIEW
+                || !Objects.equals(task.getSubmitterId(), currentUserId)
+                || !Objects.equals(task.getReviewerId(), reviewerId)) {
+            return false;
+        }
+        Long boundPrecheckId = task.getReviewPrecheckJobId();
+        if (boundPrecheckId == null) {
+            return false;
+        }
+        Job precheck = latestPrecheck(task.getId());
+        if (!isCompletedWithoutErrors(precheck) || !Objects.equals(precheck.getId(), boundPrecheckId)
+                || !isRoundCurrent(task, precheck)) {
+            return false;
+        }
+        assertSnapshotInputCurrent(task.getId(), precheck);
+        return true;
+    }
+
+    private static boolean isRoundCurrent(Task task, Job precheck) {
+        LocalDateTime rejectedAt = task.getRejectedAt();
+        return rejectedAt == null || isAfter(precheck, rejectedAt);
     }
 
     @Transactional
@@ -144,14 +211,17 @@ public class ReviewService {
             throw new ConflictException(ErrorCodes.REVIEW_STATE_INVALID,
                     "Task #" + task.getId() + " is already locked for review (status=" + task.getReviewStatus() + ")");
         }
-        boolean published = jobRepository
-                .findFirstByTaskIdAndJobTypeAndStatusInOrderByIdDesc(task.getId(), Job.JobType.PUBLISH,
-                        Set.of(Job.JobStatus.COMPLETED))
-                .isPresent();
-        if (published) {
+        if (hasSuccessfulPublish(task.getId())) {
             throw new ConflictException(ErrorCodes.REVIEW_STATE_INVALID,
                     "Task #" + task.getId() + " already has a successful PUBLISH job; review assignment is closed");
         }
+    }
+
+    private boolean hasSuccessfulPublish(Long taskId) {
+        return jobRepository
+                .findFirstByTaskIdAndJobTypeAndStatusInOrderByIdDesc(taskId, Job.JobType.PUBLISH,
+                        Set.of(Job.JobStatus.COMPLETED))
+                .isPresent();
     }
 
     private Job requireAssignablePrecheck(Task task) {
@@ -160,8 +230,7 @@ public class ReviewService {
             throw new ConflictException(ErrorCodes.REVIEW_STATE_INVALID,
                     "Latest PRECHECK must be COMPLETED with zero errors before review assignment");
         }
-        LocalDateTime rejectedAt = task.getRejectedAt();
-        if (rejectedAt != null && !isAfter(precheck, rejectedAt)) {
+        if (!isRoundCurrent(task, precheck)) {
             throw new ConflictException(ErrorCodes.REVIEW_STATE_INVALID,
                     "A rejected task requires a new PRECHECK job created after rejection");
         }

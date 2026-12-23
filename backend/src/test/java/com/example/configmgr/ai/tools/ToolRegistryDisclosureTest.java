@@ -248,6 +248,10 @@ class ToolRegistryDisclosureTest {
                 AiContext.of("excel-editor", "EXPORT", "EXPORT", 1L, Map.of()))) {
             byName.putIfAbsent(callback.getToolDefinition().name(), callback);
         }
+        for (ToolCallback callback : toolRegistry.forContext(
+                AiContext.of("import", "IMPORT", "PRECHECK", 1L, Map.of()))) {
+            byName.putIfAbsent(callback.getToolDefinition().name(), callback);
+        }
         List<ToolCallback> callbacks = new java.util.ArrayList<>(byName.values());
         assertThat(callbacks).hasSize(toolRegistry.registeredCount());
         for (var callback : callbacks) {
