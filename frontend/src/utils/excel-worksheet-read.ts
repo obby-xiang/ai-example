@@ -41,6 +41,51 @@ function normalizeCellText(value: unknown): string {
     return value === null || value === undefined ? '' : String(value)
 }
 
+function hasDataValue(value: unknown): boolean {
+    return value !== null && value !== undefined && value !== ''
+}
+
+function lastNonEmptyRow(matrix: unknown, rows: number, colCount: number): number {
+    if (!Array.isArray(matrix)) {
+        return -1
+    }
+    for (let rowIndex = rows - 1; rowIndex >= 0; rowIndex -= 1) {
+        const row = matrix[rowIndex]
+        if (!Array.isArray(row)) {
+            continue
+        }
+        for (let colIndex = 0; colIndex < colCount; colIndex += 1) {
+            if (hasDataValue(row[colIndex])) {
+                return rowIndex
+            }
+        }
+    }
+    return -1
+}
+
+/** 从最后一个视口行向上按 500 行分块，按值/公式形态计算不含表头的真实数据行数。 */
+export function worksheetDataRowCount(sheet: WorksheetLike): number {
+    const rowCount = sheet.getRowCount()
+    const colCount = Math.max(0, sheet.getColumnCount())
+    if (rowCount <= 1 || colCount === 0) {
+        return 0
+    }
+    for (let end = rowCount; end > 1; end -= RANGE_READ_BLOCK_ROWS) {
+        const start = Math.max(1, end - RANGE_READ_BLOCK_ROWS)
+        const rows = end - start
+        const valueRow = lastNonEmptyRow(sheet.getArray(start, 0, rows, colCount), rows, colCount)
+        if (valueRow === rows - 1) {
+            return start + valueRow
+        }
+        const formulaRow = lastNonEmptyRow(sheet.getArray(start, 0, rows, colCount, true), rows, colCount)
+        const lastRow = Math.max(valueRow, formulaRow)
+        if (lastRow >= 0) {
+            return start + lastRow
+        }
+    }
+    return 0
+}
+
 export function structureOfWorkbook(workbook: WorkbookLike): WorkbookStructure {
     const sheets: WorkbookStructure['sheets'] = []
     const count = workbook.getSheetCount()
@@ -55,7 +100,7 @@ export function structureOfWorkbook(workbook: WorkbookLike): WorkbookStructure {
             sheetName,
             sheetIndex: index,
             visible,
-            dataRowCount: Math.max(0, sheet.getRowCount() - 1),
+            dataRowCount: worksheetDataRowCount(sheet),
             colCount: Math.max(0, sheet.getColumnCount()),
             registered: isRegisteredDataSheetEntry({sheetName, visible})
         })
@@ -69,7 +114,8 @@ export function readRegisteredRange(
     sheetName: string,
     sheetIndex: number,
     range: {row: number; col: number; rowCount: number; colCount: number},
-    target: 'VALUE' | 'TEXT' | 'FORMULA'
+    target: 'VALUE' | 'TEXT' | 'FORMULA',
+    knownDataRowCount?: number
 ): string[][] | null {
     if (sheetIndex < 0 || sheetIndex >= workbook.getSheetCount()) {
         return null
@@ -82,7 +128,7 @@ export function readRegisteredRange(
     if (!isRegisteredDataSheetEntry({sheetName, visible})) {
         return null
     }
-    const dataRowCount = Math.max(0, sheet.getRowCount() - 1)
+    const dataRowCount = knownDataRowCount ?? worksheetDataRowCount(sheet)
     const colCount = Math.max(0, sheet.getColumnCount())
     if (range.row < 0 || range.col < 0 || range.rowCount < 1 || range.colCount < 1
         || range.row + range.rowCount > dataRowCount || range.col + range.colCount > colCount) {

@@ -393,8 +393,8 @@ function buildExcelHost(): ExcelAiHost {
         return null
       }
     },
-    readRange: (sheet, range, target) =>
-      excelAdapter()?.readRange?.(sheet.sheetName, sheet.sheetIndex, range, target) ?? null,
+    readRange: (sheet, range, target, dataRowCount) =>
+      excelAdapter()?.readRange?.(sheet.sheetName, sheet.sheetIndex, range, target, dataRowCount) ?? null,
     navigateToWorkbook: async (defCode) => {
       const switched = await switchTo(defCode)
       if (!switched) {

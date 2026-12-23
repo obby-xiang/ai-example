@@ -13,7 +13,15 @@ import { mount } from '@vue/test-utils'
 
 const capture = vi.hoisted(() => ({
   handlers: new Map<string, (event?: unknown) => void>(),
-  selection: [{ row: 2, rowCount: 3, col: 1, colCount: 2 }] as Array<{ row: number; rowCount: number; col: number; colCount: number }>
+  selection: [{ row: 2, rowCount: 3, col: 1, colCount: 2 }] as Array<{ row: number; rowCount: number; col: number; colCount: number }>,
+  sheets: [{ name: 'Sheet1', visible: true }] as Array<{ name: string; visible: boolean | number }>,
+  activeIndex: 0,
+  setActiveMode: 'normal' as 'normal' | 'noop' | 'wrong',
+  setActiveCalls: [] as string[],
+  rowCount: 100,
+  columnCount: 5,
+  viewportRows: [] as unknown[][],
+  selectionCalls: [] as Array<{ row: number; col: number; rowCount: number; colCount: number }>
 }))
 
 vi.mock('@/utils/spreadjs', () => ({
@@ -21,9 +29,10 @@ vi.mock('@/utils/spreadjs', () => ({
   loadSpreadExcelIO: () => new Promise(() => {})
 }))
 
-function fakeSheet(): Record<string, unknown> {
+function fakeSheet(definition: { name: string; visible: boolean | number }): Record<string, unknown> {
   return {
-    name: () => 'Sheet1',
+    name: () => definition.name,
+    visible: () => definition.visible,
     options: { isProtected: false },
     bind: (event: string, handler: (payload?: unknown) => void) => {
       capture.handlers.set(event, handler)
@@ -33,8 +42,22 @@ function fakeSheet(): Record<string, unknown> {
     setRowCount: () => {},
     setColumnCount: () => {},
     setColumnWidth: () => {},
-    getRowCount: () => 100,
-    getColumnCount: () => 5,
+    getRowCount: () => capture.rowCount,
+    getColumnCount: () => capture.columnCount,
+    getArray: (row: number, col: number, rows: number, cols: number) => {
+      const matrix: unknown[][] = []
+      for (let r = 0; r < rows; r += 1) {
+        const line: unknown[] = []
+        for (let c = 0; c < cols; c += 1) {
+          line.push(capture.viewportRows[row + r]?.[col + c] ?? null)
+        }
+        matrix.push(line)
+      }
+      return matrix
+    },
+    setSelection: (row: number, col: number, rowCount: number, colCount: number) => {
+      capture.selectionCalls.push({ row, col, rowCount, colCount })
+    },
     getCell: () => ({ formatter: () => {}, backColor: () => {}, validator: () => {} }),
     getValue: () => '',
     getSelections: () => capture.selection
@@ -42,20 +65,40 @@ function fakeSheet(): Record<string, unknown> {
 }
 
 function fakeGc(): unknown {
-  const sheet = fakeSheet()
+  const sheets = capture.sheets.map((definition) => ({
+    definition,
+    sheet: fakeSheet(definition)
+  }))
   class Workbook {
     fromJSON(): void {}
     toJSON(): string {
       return '{}'
     }
     getActiveSheet(): unknown {
-      return sheet
+      return sheets[capture.activeIndex]?.sheet
     }
     getSheetCount(): number {
-      return 1
+      return sheets.length
     }
-    getSheet(): unknown {
-      return sheet
+    getSheet(index: number): unknown {
+      return sheets[index]?.sheet
+    }
+    setActiveSheet(name: string): void {
+      capture.setActiveCalls.push(name)
+      if (capture.setActiveMode === 'noop') {
+        return
+      }
+      if (capture.setActiveMode === 'wrong') {
+        capture.activeIndex = 0
+        return
+      }
+      const index = sheets.findIndex((item) => item.definition.name === name)
+      if (index >= 0) {
+        capture.activeIndex = index
+      }
+    }
+    getActiveSheetIndex(): number {
+      return capture.activeIndex
     }
     refresh(): void {}
     destroy(): void {}
@@ -82,6 +125,14 @@ beforeEach(() => {
   vi.resetModules()
   capture.handlers.clear()
   capture.selection = [{ row: 2, rowCount: 3, col: 1, colCount: 2 }]
+  capture.sheets = [{ name: 'Sheet1', visible: true }]
+  capture.activeIndex = 0
+  capture.setActiveMode = 'normal'
+  capture.setActiveCalls = []
+  capture.rowCount = 100
+  capture.columnCount = 5
+  capture.viewportRows = []
+  capture.selectionCalls = []
 })
 
 describe('SpreadGrid selection-changed（B12 事件源）', () => {
@@ -110,6 +161,89 @@ describe('SpreadGrid selection-changed（B12 事件源）', () => {
     capture.handlers.get('SelectionChanged')!(undefined)
     await wrapper.vm.$nextTick()
     expect(wrapper.emitted('selection-changed')![0]![0]).toBeNull()
+    wrapper.unmount()
+  })
+})
+
+type SelectSheetApi = {
+  getSheetAdapter: () => {
+    selectSheet?: (sheetName: string, sheetIndex: number) => boolean
+    selectRange?: (range: { row: number; col: number; rowCount: number; colCount: number }) => boolean
+    activeSheetInfo?: () => { sheetName: string; sheetIndex: number } | null
+  }
+}
+
+async function mountGridForSelectSheet(): Promise<ReturnType<typeof mount>> {
+  const { default: SpreadGrid } = await import('@/components/SpreadGrid.vue')
+  const wrapper = mount(SpreadGrid, { props: { defCode: 'DEMO' } })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  return wrapper
+}
+
+describe('SpreadGrid selectSheet 注册数据表与最终 active 复核', () => {
+  it('辅助表返回 false 且不改变当前 active，也不调用 setActiveSheet', async () => {
+    capture.sheets = [
+      { name: 'Sheet1', visible: true },
+      { name: '_Aux', visible: false },
+      { name: 'Sheet2', visible: true }
+    ]
+    const wrapper = await mountGridForSelectSheet()
+    const adapter = (wrapper.vm as unknown as SelectSheetApi).getSheetAdapter()
+
+    expect(adapter.selectSheet?.('_Aux', 1)).toBe(false)
+    expect(capture.activeIndex).toBe(0)
+    expect(adapter.activeSheetInfo?.()).toEqual({ sheetName: 'Sheet1', sheetIndex: 0 })
+    expect(capture.setActiveCalls).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('合法目标名称与索引共同匹配后返回 true，最终 active 与目标一致', async () => {
+    capture.sheets = [
+      { name: 'Sheet1', visible: true },
+      { name: '_Aux', visible: false },
+      { name: 'Sheet2', visible: true }
+    ]
+    const wrapper = await mountGridForSelectSheet()
+    const adapter = (wrapper.vm as unknown as SelectSheetApi).getSheetAdapter()
+
+    expect(adapter.selectSheet?.('Sheet2', 0)).toBe(false)
+    expect(adapter.selectSheet?.('NoSuchSheet', 2)).toBe(false)
+    expect(adapter.selectSheet?.('Sheet2', 2)).toBe(true)
+    expect(capture.activeIndex).toBe(2)
+    expect(adapter.activeSheetInfo?.()).toEqual({ sheetName: 'Sheet2', sheetIndex: 2 })
+    expect(capture.setActiveCalls).toEqual(['Sheet2'])
+    wrapper.unmount()
+  })
+
+  it('setActiveSheet 后最终 active 与请求不一致时返回 false', async () => {
+    capture.sheets = [
+      { name: 'Sheet1', visible: true },
+      { name: 'Sheet2', visible: true }
+    ]
+    capture.setActiveMode = 'noop'
+    const wrapper = await mountGridForSelectSheet()
+    const adapter = (wrapper.vm as unknown as SelectSheetApi).getSheetAdapter()
+
+    expect(adapter.selectSheet?.('Sheet2', 1)).toBe(false)
+    expect(capture.activeIndex).toBe(0)
+    expect(adapter.activeSheetInfo?.()).toEqual({ sheetName: 'Sheet1', sheetIndex: 0 })
+    expect(capture.setActiveCalls).toEqual(['Sheet2'])
+    wrapper.unmount()
+  })
+})
+
+describe('SpreadGrid selectRange 真实数据行边界', () => {
+  it('selectRange 按真实数据行校验，200 行 padding 不误放行', async () => {
+    capture.rowCount = 202
+    capture.columnCount = 1
+    capture.viewportRows = [['h'], ['v'], ...Array.from({ length: 200 }, () => [null])]
+    const wrapper = await mountGridForSelectSheet()
+    const adapter = (wrapper.vm as unknown as SelectSheetApi).getSheetAdapter()
+
+    expect(adapter.selectRange?.({ row: 0, col: 0, rowCount: 1, colCount: 1 })).toBe(true)
+    expect(capture.selectionCalls).toEqual([{ row: 1, col: 0, rowCount: 1, colCount: 1 }])
+    expect(adapter.selectRange?.({ row: 1, col: 0, rowCount: 1, colCount: 1 })).toBe(false)
+    expect(capture.selectionCalls).toEqual([{ row: 1, col: 0, rowCount: 1, colCount: 1 }])
     wrapper.unmount()
   })
 })

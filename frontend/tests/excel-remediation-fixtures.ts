@@ -6,7 +6,8 @@ import type {
     WorkbookStructure
 } from '@/types/excel-ai'
 import type { ExcelAiHost } from '@/utils/excel-ai-tools'
-import { isRegisteredDataSheetEntry } from '@/utils/excel-data-sheets'
+import { isRegisteredDataSheetEntry, preflightWorkbookStructure } from '@/utils/excel-data-sheets'
+import { readRegisteredRange, structureOfWorkbook, type WorkbookLike, type WorksheetLike } from '@/utils/excel-worksheet-read'
 
 export interface FixtureSheet {
     sheetName: string
@@ -214,4 +215,214 @@ export function cloneFixtureSheets(sheets: FixtureSheet[]): FixtureSheet[] {
         texts: sheet.texts ? sheet.texts.map((row) => [...row]) : undefined,
         formulas: sheet.formulas ? sheet.formulas.map((row) => [...row]) : undefined
     }))
+}
+
+export interface RealWorksheetSpec {
+    name: string
+    rows: unknown[][]
+    formulas?: unknown[][]
+    visible?: boolean | number
+}
+
+export interface RealWorkbookSpec {
+    workbookId: string
+    defCode: string
+    name: string
+    sheets: RealWorksheetSpec[]
+    activeIndex?: number
+}
+
+export interface RealGetArrayCall {
+    workbookId: string
+    sheetIndex: number
+    row: number
+    col: number
+    rowCount: number
+    colCount: number
+    getFormula: boolean
+}
+
+export interface RealReadCall {
+    sheetName: string
+    sheetIndex: number
+    range: ExcelRange
+    target: 'VALUE' | 'TEXT' | 'FORMULA'
+    dataRowCount?: number
+}
+
+export interface RealExcelHostState {
+    currentWorkbookId: string
+    activeIndexes: Record<string, number>
+    versions: Record<string, number>
+    writes: SheetCellUpdate[]
+    structureCalls: number
+    readCalls: RealReadCall[]
+    getArrayCalls: RealGetArrayCall[]
+    navigateCalls: string[]
+    selectSheetCalls: string[]
+    rangeSelections: ExcelRange[]
+}
+
+export function createRealWorksheetExcelHost(workbookSpecs: RealWorkbookSpec[]): {
+    host: ExcelAiHost
+    state: RealExcelHostState
+} {
+    if (workbookSpecs.length === 0) {
+        throw new Error('at least one workbook spec required')
+    }
+    const state: RealExcelHostState = {
+        currentWorkbookId: workbookSpecs[0].workbookId,
+        activeIndexes: Object.fromEntries(workbookSpecs.map((spec) => [spec.workbookId, spec.activeIndex ?? 0])),
+        versions: Object.fromEntries(workbookSpecs.map((spec) => [spec.workbookId, 1])),
+        writes: [],
+        structureCalls: 0,
+        readCalls: [],
+        getArrayCalls: [],
+        navigateCalls: [],
+        selectSheetCalls: [],
+        rangeSelections: []
+    }
+    const specsById = new Map(workbookSpecs.map((spec) => [spec.workbookId, spec]))
+    const workbookObjects = new Map<string, WorkbookLike>()
+    for (const spec of workbookSpecs) {
+        const sheets: WorksheetLike[] = spec.sheets.map((sheet, sheetIndex) => {
+            const colCount = Math.max(0, ...sheet.rows.map((row) => row.length))
+            return {
+                name: () => sheet.name,
+                visible: () => sheet.visible ?? true,
+                getRowCount: () => sheet.rows.length,
+                getColumnCount: () => colCount,
+                getArray: (row, col, rowCount, colCountArg, getFormula = false) => {
+                    state.getArrayCalls.push({
+                        workbookId: spec.workbookId, sheetIndex, row, col, rowCount, colCount: colCountArg, getFormula
+                    })
+                    const matrix: unknown[][] = []
+                    for (let r = 0; r < rowCount; r += 1) {
+                        const line: unknown[] = []
+                        for (let c = 0; c < colCountArg; c += 1) {
+                            if (getFormula) {
+                                const formula = sheet.formulas?.[row + r]?.[col + c]
+                                line.push(formula !== undefined && formula !== '' ? formula : null)
+                            } else {
+                                line.push(sheet.rows[row + r]?.[col + c])
+                            }
+                        }
+                        matrix.push(line)
+                    }
+                    return matrix
+                }
+            }
+        })
+        workbookObjects.set(spec.workbookId, {
+            getSheetCount: () => sheets.length,
+            getSheet: (index) => sheets[index] ?? null,
+            getActiveSheetIndex: () => state.activeIndexes[spec.workbookId] ?? 0
+        })
+    }
+    const specOf = (workbookId: string): RealWorkbookSpec => {
+        const spec = specsById.get(workbookId)
+        if (!spec) {
+            throw new Error(`unknown workbook ${workbookId}`)
+        }
+        return spec
+    }
+    const workbookOf = (workbookId: string): WorkbookLike => {
+        const workbook = workbookObjects.get(workbookId)
+        if (!workbook) {
+            throw new Error(`unknown workbook ${workbookId}`)
+        }
+        return workbook
+    }
+    const activeOf = (workbookId: string): ActiveSheetRef | null => {
+        const spec = specOf(workbookId)
+        const index = state.activeIndexes[workbookId] ?? 0
+        const sheet = spec.sheets[index]
+        return sheet ? {sheetName: sheet.name, sheetIndex: index} : null
+    }
+    const host: ExcelAiHost = {
+        workbooks: () => workbookSpecs.map((spec) => ({
+            workbookId: spec.workbookId, defCode: spec.defCode, name: spec.name
+        })),
+        currentWorkbookId: () => state.currentWorkbookId,
+        workbookName: (defCode) => workbookSpecs.find((spec) => spec.defCode === defCode)?.name ?? defCode,
+        workbookInstanceId: () => `wb-${state.currentWorkbookId}`,
+        loadGeneration: () => 1,
+        contentVersion: () => state.versions[state.currentWorkbookId] ?? 1,
+        activeSheet: () => activeOf(state.currentWorkbookId),
+        structure: () => {
+            state.structureCalls += 1
+            return structureOfWorkbook(workbookOf(state.currentWorkbookId))
+        },
+        preflightNavigation: async (target) => {
+            if (!specsById.has(target.workbookId)) {
+                return false
+            }
+            return preflightWorkbookStructure(
+                structureOfWorkbook(workbookOf(target.workbookId)),
+                activeOf(target.workbookId),
+                target
+            )
+        },
+        navigateToWorkbook: async (defCode) => {
+            state.navigateCalls.push(defCode)
+            const target = workbookSpecs.find((spec) => spec.defCode === defCode)
+            if (!target) {
+                throw new Error(`unknown defCode ${defCode}`)
+            }
+            state.currentWorkbookId = target.workbookId
+        },
+        selectSheet: async (ref) => {
+            state.selectSheetCalls.push(ref.sheetName)
+            const spec = specOf(state.currentWorkbookId)
+            const hit = spec.sheets.find((sheet, index) =>
+                sheet.name === ref.sheetName && index === ref.sheetIndex)
+            if (!hit) {
+                return false
+            }
+            state.activeIndexes[state.currentWorkbookId] = ref.sheetIndex
+            return true
+        },
+        selectRange: (range) => {
+            state.rangeSelections.push({...range})
+            return true
+        },
+        writeCells: (updates) => {
+            state.writes.push(...updates.map((update) => ({...update})))
+            const spec = specOf(state.currentWorkbookId)
+            const sheet = spec.sheets[state.activeIndexes[state.currentWorkbookId] ?? 0]
+            if (!sheet) {
+                return {applied: [], error: new Error('no active sheet')}
+            }
+            const applied: SheetCellUpdate[] = []
+            for (const update of updates) {
+                const viewportRow = update.row + 1
+                const row = sheet.rows[viewportRow] ?? []
+                row[update.col] = String(update.value)
+                sheet.rows[viewportRow] = row
+                applied.push(update)
+            }
+            if (applied.length > 0) {
+                state.versions[state.currentWorkbookId] = (state.versions[state.currentWorkbookId] ?? 1) + 1
+            }
+            return {applied}
+        },
+        readRange: (sheetRef, range, target, dataRowCount) => {
+            state.readCalls.push({
+                sheetName: sheetRef.sheetName,
+                sheetIndex: sheetRef.sheetIndex,
+                range: {...range},
+                target,
+                dataRowCount
+            })
+            return readRegisteredRange(
+                workbookOf(state.currentWorkbookId),
+                sheetRef.sheetName,
+                sheetRef.sheetIndex,
+                range,
+                target,
+                dataRowCount
+            )
+        }
+    }
+    return {host, state}
 }

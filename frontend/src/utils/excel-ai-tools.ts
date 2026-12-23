@@ -69,7 +69,12 @@ export interface ExcelAiHost {
     selectRange(range: ExcelRange): boolean
     writeCells(updates: SheetCellUpdate[]): SheetWriteOutcome
     /** 读取已挂载 Workbook 某注册数据 sheet 的目标 Range（按块读取，原始值/显示文本/公式）。 */
-    readRange(sheet: ActiveSheetRef, range: ExcelRange, target: 'VALUE' | 'TEXT' | 'FORMULA'): string[][] | null
+    readRange(
+        sheet: ActiveSheetRef,
+        range: ExcelRange,
+        target: 'VALUE' | 'TEXT' | 'FORMULA',
+        dataRowCount?: number
+    ): string[][] | null
     /** 直接投影 ExcelEditorView 现有只读/锁定/保存/加载/切换/上传状态；true = 禁止写入。 */
     writeGuard?(): boolean
 }
@@ -502,7 +507,7 @@ async function runNavigate(host: ExcelAiHost, store: ExcelAiLocalStore, args: Re
             sheetIndex: hasSheetIndex ? args.sheetIndex as number : undefined
         })
         : null
-    if (hasSheet && !hit) {
+    if (hasSheet && (!hit || !hit.registered)) {
         return resultText({status: 'rejected'})
     }
     if (range) {
@@ -518,6 +523,12 @@ async function runNavigate(host: ExcelAiHost, store: ExcelAiLocalStore, args: Re
         }
         const selected = await host.selectSheet({sheetName: hit.sheetName, sheetIndex: hit.sheetIndex})
         if (!selected || !alive(lifetime, isActive)) {
+            return resultText({status: 'rejected'})
+        }
+        const activeAfterSelect = host.activeSheet()
+        if (!activeAfterSelect
+            || activeAfterSelect.sheetName !== hit.sheetName
+            || activeAfterSelect.sheetIndex !== hit.sheetIndex) {
             return resultText({status: 'rejected'})
         }
         invalidateQueriesForHost(host, store)
@@ -619,13 +630,13 @@ interface PlanBuildOutcome {
 
 function buildReplacePlan(
     host: ExcelAiHost,
-    sheet: ActiveSheetRef,
     sheetEntry: {sheetName: string; sheetIndex: number; dataRowCount: number; colCount: number},
     range: ExcelRange,
     conditions: ExcelFindConditions,
     replacement: string
 ): PlanBuildOutcome {
-    const scan = scanReplaceMatches(host as RangeReadSource, scanSheetOf(sheetEntry), range, conditions)
+    const scanSheet = scanSheetOf(sheetEntry)
+    const scan = scanReplaceMatches(host as RangeReadSource, scanSheet, range, conditions)
     if (!scan) {
         return {}
     }
@@ -650,7 +661,7 @@ function buildReplacePlan(
     if (planRange.rowCount * planRange.colCount > REPLACE_MAX_PLAN_CELLS) {
         return {code: EXCEL_REPLACE_CELL_LIMIT_EXCEEDED}
     }
-    const before = readRangeBlocks(host as RangeReadSource, sheet, planRange, 'VALUE')
+    const before = readRangeBlocks(host as RangeReadSource, scanSheet, planRange, 'VALUE')
     if (!before) {
         return {}
     }
@@ -682,7 +693,7 @@ function buildReplacePlan(
         }
         const spanStart = matchedRows[index]
         const spanEnd = matchedRows[end]
-        const span = readRangeBlocks(host as RangeReadSource, sheet, {
+        const span = readRangeBlocks(host as RangeReadSource, scanSheet, {
             row: spanStart, col: 0, rowCount: spanEnd - spanStart + 1, colCount: sheetEntry.colCount
         }, 'VALUE')
         if (!span) {
@@ -780,7 +791,7 @@ async function runReplace(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
     if (!alive(lifetime, isActive)) {
         return resultText({status: 'rejected'})
     }
-    const built = buildReplacePlan(host, active.sheet, active.entry, effective, conditions, replacement)
+    const built = buildReplacePlan(host, active.entry, effective, conditions, replacement)
     if (built.code) {
         return resultText({status: 'rejected', code: built.code})
     }
@@ -798,7 +809,8 @@ async function runReplace(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
         || !sameDynamicIdentity(identity, identityNow)) {
         return resultText({status: 'stale'})
     }
-    const liveBefore = readRangeBlocks(host as RangeReadSource, active.sheet, plan.planRange, 'VALUE')
+    const currentScanSheet = scanSheetOf(currentBeforeWrite.entry)
+    const liveBefore = readRangeBlocks(host as RangeReadSource, currentScanSheet, plan.planRange, 'VALUE')
     if (!matricesEqual(liveBefore, plan.before)) {
         return resultText({status: 'stale'})
     }
@@ -834,7 +846,7 @@ async function runReplace(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
         const partial = store.addPlan({...planIdentity, after: actualAfter, status: 'partially_applied'})
         return resultText({status: 'partially_applied', planId: partial.planId, contentVersion})
     }
-    const tableAfter = readRangeBlocks(host as RangeReadSource, active.sheet, plan.planRange, 'VALUE')
+    const tableAfter = readRangeBlocks(host as RangeReadSource, currentScanSheet, plan.planRange, 'VALUE')
     if (!matricesEqual(tableAfter, plan.after)) {
         const actualAfter = tableAfter ?? applyActualAfter(plan, outcome.applied)
         const partial = store.addPlan({...planIdentity, after: actualAfter, status: 'partially_applied'})
@@ -904,6 +916,7 @@ async function runHistory(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
     }
     const active = activeData.sheet
     const activeEntry = activeData.entry
+    const activeScanSheet = scanSheetOf(activeEntry)
     const aligned = plans.every((plan) =>
         plan.workbookId === identity.workbookId
         && plan.workbookInstanceId === identity.workbookInstanceId
@@ -928,7 +941,7 @@ async function runHistory(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
     // 再核对目标计划 after/before；Range 外值以 live Range 读取保持不变。
     const overlay = new Map<string, string>()
     for (const plan of plans) {
-        const live = readRangeBlocks(host as RangeReadSource, active, plan.range, 'VALUE')
+        const live = readRangeBlocks(host as RangeReadSource, activeScanSheet, plan.range, 'VALUE')
         if (!live) {
             return base('rejected', 0)
         }
@@ -979,7 +992,7 @@ async function runHistory(host: ExcelAiHost, store: ExcelAiLocalStore, args: Rec
         }))
         if (updates.length > 0) {
             const outcome = host.writeCells(updates)
-            const table = readRangeBlocks(host as RangeReadSource, active, plan.range, 'VALUE')
+            const table = readRangeBlocks(host as RangeReadSource, activeScanSheet, plan.range, 'VALUE')
             const verified = outcome.applied.length === updates.length && outcome.error === undefined
                 && matricesEqual(table, target)
             if (!verified) {

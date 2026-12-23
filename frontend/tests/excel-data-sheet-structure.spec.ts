@@ -8,7 +8,14 @@ import {
 } from '@/utils/excel-data-sheets'
 import { readWorkbookStructure } from '@/utils/excel-ooxml-structure'
 import { loadWorkbookStructureOnly } from '@/utils/excel-workbook-preflight'
-import { worksheetVisible } from '@/utils/excel-worksheet-read'
+import {
+    RANGE_READ_BLOCK_ROWS,
+    readRegisteredRange,
+    structureOfWorkbook,
+    worksheetVisible,
+    type WorkbookLike,
+    type WorksheetLike
+} from '@/utils/excel-worksheet-read'
 
 interface OoxmlSheetSpec {
     name: string
@@ -52,6 +59,57 @@ function realFixtureSpecs(): OoxmlSheetSpec[] {
         {name: 'AuxHidden', state: 'hidden', dimension: 'A1:D200'},
         {name: 'Data', dimension: 'A1:L3001'}
     ]
+}
+
+interface LiveCellCall {
+    row: number
+    col: number
+    rowCount: number
+    colCount: number
+    getFormula: boolean
+}
+
+interface LiveSheetSpec {
+    name: string
+    rows: unknown[][]
+    formulas?: unknown[][]
+    visible?: boolean | number
+    calls?: LiveCellCall[]
+}
+
+function liveWorksheet(spec: LiveSheetSpec): WorksheetLike {
+    const colCount = Math.max(0, ...spec.rows.map((row) => row.length))
+    return {
+        name: () => spec.name,
+        visible: () => spec.visible ?? true,
+        getRowCount: () => spec.rows.length,
+        getColumnCount: () => colCount,
+        getArray: (row, col, rowCount, colCountArg, getFormula = false) => {
+            spec.calls?.push({row, col, rowCount, colCount: colCountArg, getFormula})
+            const matrix: unknown[][] = []
+            for (let r = 0; r < rowCount; r += 1) {
+                const line: unknown[] = []
+                for (let c = 0; c < colCountArg; c += 1) {
+                    if (getFormula) {
+                        const formula = spec.formulas?.[row + r]?.[col + c]
+                        line.push(formula !== undefined && formula !== '' ? formula : null)
+                    } else {
+                        line.push(spec.rows[row + r]?.[col + c])
+                    }
+                }
+                matrix.push(line)
+            }
+            return matrix
+        }
+    }
+}
+
+function liveWorkbook(sheets: WorksheetLike[], activeIndex = 0): WorkbookLike {
+    return {
+        getSheetCount: () => sheets.length,
+        getSheet: (index) => sheets[index] ?? null,
+        getActiveSheetIndex: () => activeIndex
+    }
 }
 
 afterEach(() => {
@@ -184,6 +242,127 @@ describe('OOXML 结构-only 读取', () => {
         expect(preflightWorkbookStructure(noData, null, {
             workbookId: '7:DEMO', sheetName: 'Evaluation Version', sheetIndex: 0
         })).toBe(false)
+    })
+
+    it('显式 sheet 无 Range 也必须命中注册数据表；未指定 sheet 的既有路径不变', async () => {
+        const structure = await readWorkbookStructure(await buildOoxmlWorkbook(realFixtureSpecs(), 4))
+        const active = {sheetName: 'Data', sheetIndex: 4}
+        const explicitAuxTargets = [
+            {sheetName: 'Evaluation Version', sheetIndex: 0},
+            {sheetName: '_meta', sheetIndex: 1},
+            {sheetName: '_dict', sheetIndex: 2},
+            {sheetName: 'AuxHidden', sheetIndex: 3}
+        ]
+        for (const target of explicitAuxTargets) {
+            expect(preflightWorkbookStructure(structure, active, {
+                workbookId: '7:DEMO', ...target
+            }), target.sheetName).toBe(false)
+        }
+        expect(preflightWorkbookStructure(structure, active, {
+            workbookId: '7:DEMO', sheetName: 'Data', sheetIndex: 4
+        })).toBe(true)
+        expect(preflightWorkbookStructure(structure, active, {
+            workbookId: '7:DEMO'
+        })).toBe(true)
+        expect(preflightWorkbookStructure(structure, active, {
+            workbookId: '7:DEMO', range: {row: 0, col: 0, rowCount: 1, colCount: 1}
+        })).toBe(true)
+        expect(preflightWorkbookStructure(structure, active, {
+            workbookId: '7:DEMO',
+            sheetName: '_meta',
+            sheetIndex: 1,
+            range: {row: 0, col: 0, rowCount: 1, colCount: 1}
+        })).toBe(false)
+    })
+})
+
+describe('活实例真实数据边界（structureOfWorkbook / readRegisteredRange）', () => {
+    it('200 行 padding 不再误放行，live 与 OOXML 同一真实数据区一致', async () => {
+        const calls: LiveCellCall[] = []
+        const rows: unknown[][] = [['name', 'code'], ['Alpha', 'A-1']]
+        for (let index = 0; index < 200; index += 1) {
+            rows.push([null, null])
+        }
+        const sheet = liveWorksheet({name: 'Data', rows, calls})
+        const workbook = liveWorkbook([sheet])
+        const live = structureOfWorkbook(workbook)
+        expect(live.sheets[0]).toMatchObject({
+            sheetName: 'Data', sheetIndex: 0, visible: true, dataRowCount: 1, colCount: 2, registered: true
+        })
+        expect(readRegisteredRange(workbook, 'Data', 0, {row: 0, col: 0, rowCount: 1, colCount: 2}, 'VALUE'))
+            .toEqual([['Alpha', 'A-1']])
+        expect(readRegisteredRange(workbook, 'Data', 0, {row: 0, col: 0, rowCount: 2, colCount: 2}, 'VALUE'))
+            .toBeNull()
+        const ooxml = await readWorkbookStructure(await buildOoxmlWorkbook([
+            {name: 'Data', dimension: 'A1:B2'}
+        ], 0))
+        expect(ooxml.sheets[0]).toMatchObject({
+            sheetName: 'Data', dataRowCount: 1, colCount: 2, registered: true
+        })
+        expect(live.sheets[0].dataRowCount).toBe(ooxml.sheets[0].dataRowCount)
+        expect(live.sheets[0].colCount).toBe(ooxml.sheets[0].colCount)
+        expect(calls.every((call) => call.rowCount <= RANGE_READ_BLOCK_ROWS)).toBe(true)
+    })
+
+    it('未知类型矩阵：中间空行、0/false/空白字符串、null/undefined/空串尾值与末尾公式缓存为空', () => {
+        const mixed = liveWorksheet({
+            name: 'Mixed',
+            rows: [['h'], ['v1'], [null], ['v3'], [null], [undefined], ['']]
+        })
+        const zero = liveWorksheet({name: 'Zero', rows: [['h'], [null], [0]]})
+        const falseSheet = liveWorksheet({name: 'False', rows: [['h'], [null], [false]]})
+        const blank = liveWorksheet({name: 'Blank', rows: [['h'], [null], ['   ']]})
+        const formulaCalls: LiveCellCall[] = []
+        const formula = liveWorksheet({
+            name: 'Formula',
+            rows: [['h'], [null], ['']],
+            formulas: [[], [], ['=SUM(A1:A2)']],
+            calls: formulaCalls
+        })
+        const workbook = liveWorkbook([mixed, zero, falseSheet, blank, formula])
+        const structure = structureOfWorkbook(workbook)
+        expect(structure.sheets.map((sheet) => [sheet.sheetName, sheet.dataRowCount])).toEqual([
+            ['Mixed', 3],
+            ['Zero', 2],
+            ['False', 2],
+            ['Blank', 2],
+            ['Formula', 2]
+        ])
+        expect(formulaCalls.some((call) => call.getFormula)).toBe(true)
+        expect(readRegisteredRange(workbook, 'Mixed', 0, {row: 0, col: 0, rowCount: 3, colCount: 1}, 'VALUE'))
+            .toEqual([['v1'], [''], ['v3']])
+        expect(readRegisteredRange(workbook, 'Zero', 1, {row: 0, col: 0, rowCount: 2, colCount: 1}, 'VALUE'))
+            .toEqual([[''], ['0']])
+        expect(readRegisteredRange(workbook, 'False', 2, {row: 0, col: 0, rowCount: 2, colCount: 1}, 'VALUE'))
+            .toEqual([[''], ['false']])
+        expect(readRegisteredRange(workbook, 'Blank', 3, {row: 0, col: 0, rowCount: 2, colCount: 1}, 'VALUE'))
+            .toEqual([[''], ['   ']])
+        expect(readRegisteredRange(workbook, 'Formula', 4, {row: 0, col: 0, rowCount: 2, colCount: 1}, 'FORMULA'))
+            .toEqual([[''], ['=SUM(A1:A2)']])
+    })
+
+    it('3000 行反向分块边界：只按 500 行块扫描，不一次读取整表', () => {
+        const tailRows: unknown[][] = [['h'], ['first']]
+        for (let index = 0; index < 2999; index += 1) {
+            tailRows.push([])
+        }
+        const tailCalls: LiveCellCall[] = []
+        const tail = liveWorksheet({name: 'Tail', rows: tailRows, calls: tailCalls})
+        expect(structureOfWorkbook(liveWorkbook([tail])).sheets[0].dataRowCount).toBe(1)
+        expect(tailCalls.every((call) => call.rowCount <= RANGE_READ_BLOCK_ROWS)).toBe(true)
+        expect(tailCalls.filter((call) => !call.getFormula).map((call) => [call.row, call.rowCount])).toEqual([
+            [2501, 500], [2001, 500], [1501, 500], [1001, 500], [501, 500], [1, 500]
+        ])
+        expect(tailCalls.filter((call) => call.getFormula).length).toBeGreaterThanOrEqual(6)
+
+        const deepRows = Array.from({length: 3001}, (_, index) =>
+            index === 0 ? ['h'] : index === 3000 ? ['last'] : [])
+        const deepCalls: LiveCellCall[] = []
+        const deep = liveWorksheet({name: 'Deep', rows: deepRows, calls: deepCalls})
+        expect(structureOfWorkbook(liveWorkbook([deep])).sheets[0].dataRowCount).toBe(3000)
+        expect(deepCalls).toEqual([
+            {row: 2501, col: 0, rowCount: 500, colCount: 1, getFormula: false}
+        ])
     })
 })
 

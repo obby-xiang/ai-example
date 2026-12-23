@@ -49,7 +49,7 @@ class ExcelToolGuardTest {
                 "workbookId", "目标 Workbook ID，必填；必须原样取自页面上下文当前 workbookId 或任务条目列表，格式为 <taskId>:<defCode>，不得自行编造。",
                 "sheetName", "可选目标工作表名称；与 sheetIndex 同时提供时，二者必须指向同一工作表。",
                 "sheetIndex", "可选目标工作表索引，0 基；与 sheetName 同时提供时，二者必须指向同一工作表。",
-                "range", "可选目标选区；使用 0 基数据行列坐标且不包含表头，rowCount/colCount 必须为正整数，范围不得越界。"));
+                "range", "可选目标选区；使用 0 基数据行列坐标且不包含表头，rowCount/colCount 必须为正整数，范围不得越界。Excel 含表头的 A1:D2（第 1 行表头 + 第 2 行一行数据）对应 {row:0,rowCount:1,col:0,colCount:4}；rowCount=2 表示两行数据，不包含表头。"));
 
         Map<String, String> history = params("excel_history");
         assertThat(history).containsExactlyInAnyOrderEntriesOf(Map.of(

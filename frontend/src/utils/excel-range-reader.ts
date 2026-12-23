@@ -14,7 +14,8 @@ export interface RangeReadSource {
     readRange(
         sheet: ActiveSheetRef,
         range: ExcelRange,
-        target: RangeTarget
+        target: RangeTarget,
+        dataRowCount?: number
     ): string[][] | null
 }
 
@@ -55,7 +56,7 @@ function validMatrix(matrix: string[][] | null, rows: number, cols: number): str
 /** 按 500 行/块读取目标 Range，拼接为完整矩阵；任一块失败返回 null。 */
 export function readRangeBlocks(
     source: RangeReadSource,
-    sheet: ActiveSheetRef,
+    sheet: ScanSheet,
     range: ExcelRange,
     target: RangeTarget,
     blockRows: number = REPLACE_BLOCK_ROWS
@@ -64,7 +65,7 @@ export function readRangeBlocks(
     for (let offset = 0; offset < range.rowCount; offset += blockRows) {
         const rows = Math.min(blockRows, range.rowCount - offset)
         const blockRange: ExcelRange = {row: range.row + offset, col: range.col, rowCount: rows, colCount: range.colCount}
-        const matrix = validMatrix(source.readRange(sheet, blockRange, target), rows, range.colCount)
+        const matrix = validMatrix(source.readRange(sheet, blockRange, target, sheet.dataRowCount), rows, range.colCount)
         if (!matrix) {
             return null
         }
@@ -123,7 +124,8 @@ export function scanFindPage(
                 for (let offset = 0; offset < range.rowCount; offset += FIND_SCAN_BLOCK_ROWS) {
                     const rows = Math.min(FIND_SCAN_BLOCK_ROWS, range.rowCount - offset)
                     const blockRange: ExcelRange = {row: range.row + offset, col, rowCount: rows, colCount: 1}
-                    const matrix = validMatrix(source.readRange(sheetRef, blockRange, target), rows, 1)
+                    const matrix = validMatrix(
+                        source.readRange(sheetRef, blockRange, target, sheet.dataRowCount), rows, 1)
                     if (!matrix) {
                         return null
                     }
@@ -136,7 +138,8 @@ export function scanFindPage(
             for (let offset = 0; offset < range.rowCount; offset += FIND_SCAN_BLOCK_ROWS) {
                 const rows = Math.min(FIND_SCAN_BLOCK_ROWS, range.rowCount - offset)
                 const blockRange: ExcelRange = {row: range.row + offset, col: range.col, rowCount: rows, colCount: range.colCount}
-                const matrix = validMatrix(source.readRange(sheetRef, blockRange, target), rows, range.colCount)
+                const matrix = validMatrix(
+                    source.readRange(sheetRef, blockRange, target, sheet.dataRowCount), rows, range.colCount)
                 if (!matrix) {
                     return null
                 }
@@ -177,7 +180,8 @@ export function scanReplaceMatches(
     for (let offset = 0; offset < range.rowCount; offset += REPLACE_BLOCK_ROWS) {
         const rows = Math.min(REPLACE_BLOCK_ROWS, range.rowCount - offset)
         const blockRange: ExcelRange = {row: range.row + offset, col: range.col, rowCount: rows, colCount: range.colCount}
-        const matrix = validMatrix(source.readRange(sheetRef, blockRange, target), rows, range.colCount)
+        const matrix = validMatrix(
+            source.readRange(sheetRef, blockRange, target, sheet.dataRowCount), rows, range.colCount)
         if (!matrix) {
             return null
         }
@@ -200,7 +204,8 @@ export function scanReplaceMatches(
         if (target === 'FORMULA') {
             formulaConflict = true
         } else {
-            formulas = validMatrix(source.readRange(sheetRef, blockRange, 'FORMULA'), rows, range.colCount)
+            formulas = validMatrix(
+                source.readRange(sheetRef, blockRange, 'FORMULA', sheet.dataRowCount), rows, range.colCount)
             if (!formulas) {
                 return null
             }

@@ -95,7 +95,8 @@ export interface SheetAdapter {
         sheetName: string,
         sheetIndex: number,
         range: { row: number; col: number; rowCount: number; colCount: number },
-        target: 'VALUE' | 'TEXT' | 'FORMULA'
+        target: 'VALUE' | 'TEXT' | 'FORMULA',
+        dataRowCount?: number
     ): string[][] | null
     selectSheet?(sheetName: string, sheetIndex: number): boolean
     selectRange?(range: { row: number; col: number; rowCount: number; colCount: number }): boolean

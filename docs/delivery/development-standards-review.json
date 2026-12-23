@@ -700,6 +700,96 @@
           "reason": "逐 hunk 核对最终 33 文件（18 covered）；复跑前端 110、回归 89、后端定向 31、compile、Checkstyle 0、PMD 0、vue-tsc/eslint/build RC0；受影响旧测试 22 失败与基线一致，整类后端 3 既有失败与基线一致；独立 DeepSeek FINAL2 APPROVED 与 K3 APPROVED；真实 Vue 整页/真实模型 NOT_RUN 未写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ffca2bb84aac627a781b052aa2a86cd96807c324667e1af1e639cf49e8d8f118",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 核对 Excel 显示/导航/Range 修复 19 文件（10 个 v4 覆盖非测试文件、9 个测试文件按规则排除）：excel_navigate 的 range 参数说明明确表头与 rowCount 数据行语义；显式 sheet 导航要求注册表命中并在 selectSheet 后复核 active 名称与索引；Range 读取统一按真实数据行 worksheetDataRowCount 计算边界并透传可选 dataRowCount；补全 tool.status 的 undone/redone/stale/partially_applied 中英文映射；replace/history 共用 ScanSheet 数据行边界并删除未使用参数；AiTools.java 执行 IDEA Reformat Code 返回 ok 且 diff 未变化；独立 DeepSeek 复审 TASK-1-DEEPSEEK-REREVIEW.md 与 TASK-2-DEEPSEEK-REVIEW.md APPROVED、K3.1 Pro 终审 K31-FINAL-REVIEW.md APPROVED；真实浏览器验收 REAL-BROWSER-REPORT.md F1 3/3、F2 6/6、F3 18/18、隔离 1/1，选区跨刷新不保留为既有观察项，park 修复不在本批；提交后归档回归结果单独记录于 COMMIT-REPORT.md。",
+      "reviewedAt": "2026-12-23T11:08:19+08:00",
+      "reviewer": "agent-371 / DeepSeek/deepseek-flash（提交执行者；独立 DeepSeek 复审 TASK-1-DEEPSEEK-REREVIEW.md/TASK-2-DEEPSEEK-REVIEW.md APPROVED、K3.1 Pro 终审 K31-FINAL-REVIEW.md APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "excel_navigate 的 range @ToolParam description 追加 Excel 含表头 A1:D2 示例及 rowCount=2 表示两行数据不包含表头；仅工具说明文本变化，未改方法签名、参数校验或 SSE 协议；IDEA Reformat Code 返回 ok 未改变 diff。"
+        },
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "selectSheet 在切表前校验注册表命中并在切表后复核最终 active sheet 名称与索引；readRange 透传可选 dataRowCount；selectRange 使用 worksheetDataRowCount(sheet) 按真实数据行计算 RegExp 范围边界。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "tool.status 新增 undone/redone/stale/partially_applied 四个英文状态映射，未改其他既有工具与确认卡 key。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "tool.status 新增 undone/redone/stale/partially_applied 四个中文状态映射，与 en-US.json 保持同 key 对称，未改其他既有 key。"
+        },
+        {
+          "path": "frontend/src/utils/excel-ai-tools.ts",
+          "status": "checked",
+          "reason": "readRange 调用透传可选 dataRowCount；runNavigate 对显式 sheet 检查 hit.registered 并在 selectSheet 后复核 active 名称与索引；replace/history 的 readRangeBlocks 改用 ScanSheet 数据行边界；buildReplacePlan 删除未使用的 sheet 参数。"
+        },
+        {
+          "path": "frontend/src/utils/excel-data-sheets.ts",
+          "status": "checked",
+          "reason": "显式 sheet 解析必须满足 hit != null && hit.registered，未注册表 fail-closed 不落入默认表或整本表。"
+        },
+        {
+          "path": "frontend/src/utils/excel-range-reader.ts",
+          "status": "checked",
+          "reason": "RangeReadSource.readRange 增加可选 dataRowCount；readRangeBlocks 参数改为 ScanSheet 并使用真实数据行；scanFindPage 与 scanReplaceMatches 传递 sheet.dataRowCount 保持查找/替换扫描边界一致。"
+        },
+        {
+          "path": "frontend/src/utils/excel-worksheet-read.ts",
+          "status": "checked",
+          "reason": "新增 hasDataValue/lastNonEmptyRow/worksheetDataRowCount 识别真实数据行；structureOfWorkbook 与 readRegisteredRange 改用真实数据行计数，readRegisteredRange 接收可选 knownDataRowCount 避免重复扫描。"
+        },
+        {
+          "path": "frontend/src/utils/sheet-tools.ts",
+          "status": "checked",
+          "reason": "SheetAdapter.readRange 增加可选 dataRowCount 参数，与 Range 读取链保持一致且不改变既有调用契约。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "host readRange 仅透传可选 dataRowCount 给 sheet adapter，未改页面状态、滚动行为或工作区事实键。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增任何依赖；复用既有 Vue/SpreadJS/lodash/SheetAdapter 与 vue-i18n 机制，未自写替代通用实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅 AiTools.java 的 @ToolParam description 文本变化，未改 Java 方法签名、空值边界或注解结构；IDEA Reformat Code 已对纳管后端文件执行且返回 ok、diff 未变；前端未使用 IDEA 格式化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增或修改日志与 catch 分支；显式 sheet 未注册与 active 复核不通过均以结构化返回值 fail-closed，未吞异常或引入静默降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "仅补全既有状态文案四键并收紧导航/Range 行为，无新增模态、ElMessageBox 或阻塞交互；中英文案同步且不进入模型或持久状态。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "不新增 SSE 帧、Redis 键、数据库字段或确认状态机变更；excel_navigate 参数语义说明与 Range 数据行边界不改变结构化协议字段。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "新增中英文 status 文案与工具参数说明均为完整 UTF-8 字符串，无新增编码转换、截断或代理对/字素切割逻辑；工作表名与单元格文本按既有字符串处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 19 文件（10 covered、9 测试按 v4 排除）；IDEA Reformat 对 AiTools.java 返回 ok 未改变 diff；git diff --cached --check RC0；独立 DeepSeek 复审 TASK-1-DEEPSEEK-REREVIEW.md 与 TASK-2-DEEPSEEK-REVIEW.md APPROVED、K3.1 Pro 终审 K31-FINAL-REVIEW.md APPROVED；真实浏览器验收 REAL-BROWSER-REPORT.md F1 3/3、F2 6/6、F3 18/18、隔离 1/1；选区跨刷新不保留为既有观察项，park 修复不在本批；提交后归档回归结果记录于 COMMIT-REPORT.md。"
+        }
+      }
     }
   ]
 }

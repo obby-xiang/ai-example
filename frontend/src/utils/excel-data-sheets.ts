@@ -87,7 +87,7 @@ export function preflightWorkbookStructure(
     const hasSheet = (target.sheetName !== undefined && target.sheetName !== null)
         || (target.sheetIndex !== undefined && target.sheetIndex !== null)
     const hit = hasSheet ? findSheetStructure(structure, target) : null
-    if (hasSheet && !hit) {
+    if (hasSheet && (!hit || !hit.registered)) {
         return false
     }
     if (target.range) {

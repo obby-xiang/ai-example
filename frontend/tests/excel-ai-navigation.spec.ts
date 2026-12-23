@@ -6,7 +6,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { ActiveSheetRef } from '@/types/excel-ai'
 import { preflightWorkbookStructure } from '@/utils/excel-data-sheets'
 import type { FixtureSheet } from './excel-remediation-fixtures'
-import { buildStructure, readTableRange, sheetColCount } from './excel-remediation-fixtures'
+import { buildStructure, createRealWorksheetExcelHost, readTableRange, sheetColCount } from './excel-remediation-fixtures'
 
 vi.mock('@/router', () => ({
     default: { push: async () => undefined },
@@ -19,7 +19,8 @@ const DEMO_TABLES: FixtureSheet[] = [
     {sheetName: '_Aux', sheetIndex: 2, visible: false, headers: ['name'], rows: [['aux-secret']]}
 ]
 const OTHER_TABLES: FixtureSheet[] = [
-    {sheetName: 'OtherSheet', sheetIndex: 0, headers: ['name'], rows: [['c']]}
+    {sheetName: 'OtherSheet', sheetIndex: 0, headers: ['name'], rows: [['c']]},
+    {sheetName: '_OtherAux', sheetIndex: 1, visible: false, headers: ['name'], rows: [['other-aux-secret']]}
 ]
 
 function cloneTables(tables: FixtureSheet[]): FixtureSheet[] {
@@ -518,6 +519,219 @@ describe('AI Excel 导航与 D0 上下文', () => {
             expect(state.rangeSelected).toBeNull()
             expect(state.writes).toBe(0)
             expect(session.store.queryCount()).toBe(1)
+        } finally {
+            session.dispose()
+        }
+    })
+
+    it('显式辅助表无 Range 在切换前拒绝，同/跨 Workbook 零副作用并保留查询与历史', async () => {
+        const {host, state} = makeHost()
+        const session = registerExcelAiTools(host)
+        try {
+            const found = await run('excel_find', {workbookId: '7:DEMO', searchString: 'a'})
+            expect(found.parsed.status).toBe('completed')
+            const queryId = String(found.parsed.localQueryId)
+            const replaced = await run('excel_replace', {workbookId: '7:DEMO', searchString: 'a', replacement: 'b'})
+            expect(replaced.parsed.status).toBe('succeeded')
+            const writesBefore = state.writes
+            const versionBefore = state.version
+
+            const same = await run('excel_navigate', {
+                workbookId: '7:DEMO', sheetName: '_Aux', sheetIndex: 2
+            })
+            expect(same.parsed).toEqual({status: 'rejected'})
+            expect(state.preflightCalls).toEqual(['7:DEMO'])
+            expect(state.navigateCalls).toEqual([])
+            expect(state.selectSheetCalls).toEqual([])
+            expect(state.active).toEqual({sheetName: 'Sheet1', sheetIndex: 0})
+            expect(state.rangeSelected).toBeNull()
+            expect(state.writes).toBe(writesBefore)
+            expect(state.version).toBe(versionBefore)
+            expect(session.store.query(queryId)).not.toBeNull()
+            expect(session.store.canUndo()).toBe(true)
+
+            const cross = await run('excel_navigate', {
+                workbookId: '7:OTHER', sheetName: '_OtherAux', sheetIndex: 1
+            })
+            expect(cross.parsed).toEqual({status: 'rejected'})
+            expect(state.preflightCalls).toEqual(['7:DEMO', '7:OTHER'])
+            expect(state.navigateCalls).toEqual([])
+            expect(state.selectSheetCalls).toEqual([])
+            expect(state.current).toBe('7:DEMO')
+            expect(state.routeDefCode).toBe('DEMO')
+            expect(state.instance).toBe('wb-1')
+            expect(state.generation).toBe(1)
+            expect(state.active).toEqual({sheetName: 'Sheet1', sheetIndex: 0})
+            expect(state.rangeSelected).toBeNull()
+            expect(state.writes).toBe(writesBefore)
+            expect(state.version).toBe(versionBefore)
+            expect(session.store.query(queryId)).not.toBeNull()
+            expect(session.store.canUndo()).toBe(true)
+        } finally {
+            session.dispose()
+        }
+    })
+
+    it('合法注册数据表导航成功：同 Workbook 保留历史，跨 Workbook 清理历史', async () => {
+        const {host, state} = makeHost()
+        const session = registerExcelAiTools(host)
+        try {
+            const found = await run('excel_find', {workbookId: '7:DEMO', searchString: 'a'})
+            expect(found.parsed.status).toBe('completed')
+            const queryId = String(found.parsed.localQueryId)
+            const replaced = await run('excel_replace', {workbookId: '7:DEMO', searchString: 'a', replacement: 'b'})
+            expect(replaced.parsed.status).toBe('succeeded')
+            expect(session.store.canUndo()).toBe(true)
+
+            const same = await run('excel_navigate', {
+                workbookId: '7:DEMO', sheetName: 'Sheet2', sheetIndex: 1
+            })
+            expect(same.parsed.status).toBe('succeeded')
+            expect(same.parsed.activeSheet).toEqual({sheetName: 'Sheet2', sheetIndex: 1})
+            expect(state.active).toEqual({sheetName: 'Sheet2', sheetIndex: 1})
+            expect(state.navigateCalls).toEqual([])
+            expect(session.store.query(queryId)).toBeNull()
+            expect(session.store.canUndo()).toBe(true)
+
+            const cross = await run('excel_navigate', {
+                workbookId: '7:OTHER', sheetName: 'OtherSheet', sheetIndex: 0
+            })
+            expect(cross.parsed.status).toBe('succeeded')
+            expect(cross.parsed.activeSheet).toEqual({sheetName: 'OtherSheet', sheetIndex: 0})
+            expect(state.navigateCalls).toEqual(['OTHER'])
+            expect(state.current).toBe('7:OTHER')
+            expect(state.active).toEqual({sheetName: 'OtherSheet', sheetIndex: 0})
+            expect(session.store.canUndo()).toBe(false)
+        } finally {
+            session.dispose()
+        }
+    })
+
+    it('selectSheet 返回成功但最终 active 与 hit 不一致时 rejected', async () => {
+        const {host, state} = makeHost()
+        const session = registerExcelAiTools(host)
+        try {
+            host.selectSheet = async (ref) => {
+                state.selectSheetCalls.push(ref.sheetName)
+                return true
+            }
+            const result = await run('excel_navigate', {
+                workbookId: '7:DEMO', sheetName: 'Sheet2', sheetIndex: 1
+            })
+            expect(result.parsed).toEqual({status: 'rejected'})
+            expect(state.selectSheetCalls).toEqual(['Sheet2'])
+            expect(state.navigateCalls).toEqual([])
+            expect(state.active).toEqual({sheetName: 'Sheet1', sheetIndex: 0})
+            expect(state.rangeSelected).toBeNull()
+            expect(state.writes).toBe(0)
+        } finally {
+            session.dispose()
+        }
+    })
+
+    it('执行器层再次拒绝未注册 hit（即使预检误放行），selectSheet 前拒绝', async () => {
+        const {host, state} = makeHost()
+        const session = registerExcelAiTools(host)
+        try {
+            host.preflightNavigation = async (target) => {
+                state.preflightCalls.push(target.workbookId)
+                return true
+            }
+            const result = await run('excel_navigate', {
+                workbookId: '7:DEMO', sheetName: '_Aux', sheetIndex: 2
+            })
+            expect(result.parsed).toEqual({status: 'rejected'})
+            expect(state.preflightCalls).toEqual(['7:DEMO'])
+            expect(state.selectSheetCalls).toEqual([])
+            expect(state.navigateCalls).toEqual([])
+            expect(state.active).toEqual({sheetName: 'Sheet1', sheetIndex: 0})
+        } finally {
+            session.dispose()
+        }
+    })
+
+    it('未指定 sheet 的导航路径与既有 Range 校验不回归', async () => {
+        const {host, state} = makeHost()
+        const session = registerExcelAiTools(host)
+        try {
+            const unspecified = await run('excel_navigate', {workbookId: '7:DEMO'})
+            expect(unspecified.parsed.status).toBe('succeeded')
+            expect(state.selectSheetCalls).toEqual([])
+            expect(state.rangeSelected).toBeNull()
+
+            const validRange = await run('excel_navigate', {
+                workbookId: '7:DEMO', range: {row: 0, col: 0, rowCount: 1, colCount: 1}
+            })
+            expect(validRange.parsed.status).toBe('succeeded')
+            expect(state.rangeSelected).toEqual({row: 0, col: 0, rowCount: 1, colCount: 1})
+
+            state.rangeSelected = null
+            const badRange = await run('excel_navigate', {
+                workbookId: '7:DEMO', range: {row: 99, col: 0, rowCount: 1, colCount: 1}
+            })
+            expect(badRange.parsed).toEqual({status: 'rejected'})
+            expect(state.rangeSelected).toBeNull()
+            expect(state.navigateCalls).toEqual([])
+        } finally {
+            session.dispose()
+        }
+    })
+
+    it('真实仅一行数据时一行 Range 同/跨 Workbook 成功，两行 Range 均在切换前拒绝', async () => {
+        const padded = (value: string): unknown[][] => {
+            const rows: unknown[][] = [['name'], [value]]
+            for (let index = 0; index < 200; index += 1) {
+                rows.push([null])
+            }
+            return rows
+        }
+        const {host, state} = createRealWorksheetExcelHost([
+            {
+                workbookId: '7:DEMO',
+                defCode: 'DEMO',
+                name: '演示配置',
+                sheets: [{name: 'Data', rows: padded('Alpha')}]
+            },
+            {
+                workbookId: '7:OTHER',
+                defCode: 'OTHER',
+                name: '另一配置',
+                sheets: [{name: 'Data', rows: padded('Beta')}]
+            }
+        ])
+        const session = registerExcelAiTools(host)
+        try {
+            const crossTooBig = await run('excel_navigate', {
+                workbookId: '7:OTHER', range: {row: 0, col: 0, rowCount: 2, colCount: 1}
+            })
+            expect(crossTooBig.parsed).toEqual({status: 'rejected'})
+            expect(state.navigateCalls).toEqual([])
+            expect(state.currentWorkbookId).toBe('7:DEMO')
+            expect(state.rangeSelections).toEqual([])
+
+            const sameTooBig = await run('excel_navigate', {
+                workbookId: '7:DEMO', range: {row: 0, col: 0, rowCount: 2, colCount: 1}
+            })
+            expect(sameTooBig.parsed).toEqual({status: 'rejected'})
+            expect(state.rangeSelections).toEqual([])
+            expect(state.navigateCalls).toEqual([])
+
+            const sameOk = await run('excel_navigate', {
+                workbookId: '7:DEMO', range: {row: 0, col: 0, rowCount: 1, colCount: 1}
+            })
+            expect(sameOk.parsed.status).toBe('succeeded')
+            expect(state.rangeSelections).toEqual([{row: 0, col: 0, rowCount: 1, colCount: 1}])
+
+            const crossOk = await run('excel_navigate', {
+                workbookId: '7:OTHER', range: {row: 0, col: 0, rowCount: 1, colCount: 1}
+            })
+            expect(crossOk.parsed.status).toBe('succeeded')
+            expect(state.navigateCalls).toEqual(['OTHER'])
+            expect(state.currentWorkbookId).toBe('7:OTHER')
+            expect(state.rangeSelections).toEqual([
+                {row: 0, col: 0, rowCount: 1, colCount: 1},
+                {row: 0, col: 0, rowCount: 1, colCount: 1}
+            ])
         } finally {
             session.dispose()
         }

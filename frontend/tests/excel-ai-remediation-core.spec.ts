@@ -12,7 +12,7 @@ import {
 } from '@/utils/excel-ai-plans'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { FixtureSheet } from './excel-remediation-fixtures'
-import { createExcelTestHost } from './excel-remediation-fixtures'
+import { createExcelTestHost, createRealWorksheetExcelHost } from './excel-remediation-fixtures'
 
 vi.mock('@/router', () => ({
     default: { push: async () => undefined },
@@ -32,6 +32,19 @@ async function run(name: string, args: Record<string, unknown>) {
 
 function dataRows(count: number, value: (row: number) => string): string[][] {
     return Array.from({length: count}, (_, row) => [value(row), `c-${row}`])
+}
+
+function matrixRows(
+    dataCount: number,
+    colCount: number,
+    value: (row: number, col: number) => unknown
+): unknown[][] {
+    return Array.from({length: dataCount + 1}, (_, row) => {
+        if (row === 0) {
+            return Array.from({length: colCount}, (_, col) => `h-${col}`)
+        }
+        return Array.from({length: colCount}, (_, col) => value(row - 1, col))
+    })
 }
 
 beforeEach(() => {
@@ -686,6 +699,116 @@ describe('查找定位复用 selectRange', () => {
             expect(state.selectSheetCalls).toEqual(['Other'])
             expect(state.rangeSelections).toEqual([{row: 2, col: 0, rowCount: 1, colCount: 1}])
             expect(session.store.queryCount()).toBe(0)
+        } finally {
+            session.dispose()
+        }
+    })
+})
+
+describe('真实 readRegisteredRange 性能透传与数据边界', () => {
+    it('3000 行多列 COLUMN 查找：结构计算后单列读取块不再触发全宽反向扫描', async () => {
+        const rows = matrixRows(3000, 4, (row, col) =>
+            row === 2999 && col === 3 ? 'needle' : `v-${row}-${col}`)
+        const {host, state} = createRealWorksheetExcelHost([
+            {workbookId: '7:DEMO', defCode: 'DEMO', name: '演示配置', sheets: [{name: 'Data', rows}]}
+        ])
+        const session = registerExcelAiTools(host)
+        try {
+            const {parsed} = await run('excel_find', {
+                workbookId: '7:DEMO', searchString: 'needle', searchOrder: 'COLUMN'
+            })
+            expect(parsed.status).toBe('completed')
+            expect(session.store.query(String(parsed.localQueryId))?.totalMatches).toBe(1)
+            expect(state.structureCalls).toBe(1)
+            expect(state.readCalls).toHaveLength(24)
+            expect(state.readCalls.every((call) => call.range.rowCount <= 500)).toBe(true)
+            expect(state.readCalls.every((call) => call.range.colCount === 1)).toBe(true)
+            const bottomFullWidthScans = state.getArrayCalls.filter((call) =>
+                call.col === 0 && call.colCount === 4 && call.row === 2501 && call.rowCount === 500)
+            expect(bottomFullWidthScans).toHaveLength(state.structureCalls)
+            expect(state.getArrayCalls).toHaveLength(state.structureCalls + state.readCalls.length)
+        } finally {
+            session.dispose()
+        }
+    })
+
+    it('replace VALUE/FORMULA 读取复用当次结构边界，不重复反向扫描', async () => {
+        const rows = matrixRows(1200, 4, (row, col) =>
+            row === 100 && col === 0 ? 'Alpha' : `v-${row}-${col}`)
+        const {host, state} = createRealWorksheetExcelHost([
+            {workbookId: '7:DEMO', defCode: 'DEMO', name: '演示配置', sheets: [{name: 'Data', rows}]}
+        ])
+        const session = registerExcelAiTools(host)
+        try {
+            const {parsed} = await run('excel_replace', {
+                workbookId: '7:DEMO', searchString: 'Alpha', replacement: 'Beta'
+            })
+            expect(parsed.status).toBe('succeeded')
+            expect(state.writes).toHaveLength(1)
+            expect(rows[101][0]).toBe('Beta')
+            expect(state.structureCalls).toBeGreaterThan(0)
+            expect(state.readCalls.some((call) => call.target === 'VALUE')).toBe(true)
+            expect(state.readCalls.some((call) => call.target === 'FORMULA')).toBe(true)
+            const bottomFullWidthScans = state.getArrayCalls.filter((call) =>
+                call.col === 0 && call.colCount === 4 && call.row === 701 && call.rowCount === 500)
+            expect(bottomFullWidthScans).toHaveLength(state.structureCalls)
+            expect(state.getArrayCalls).toHaveLength(state.structureCalls + state.readCalls.length)
+        } finally {
+            session.dispose()
+        }
+    })
+
+    it('replace FORMULA 读取复用当次结构边界并保持公式冲突拒绝', async () => {
+        const rows = matrixRows(1200, 4, (row, col) =>
+            row === 100 && col === 1 ? '' : `v-${row}-${col}`)
+        const formulas = rows.map((row) => row.map(() => ''))
+        formulas[101][1] = '=SUM(A1:A2)'
+        const {host, state} = createRealWorksheetExcelHost([
+            {workbookId: '7:DEMO', defCode: 'DEMO', name: '演示配置', sheets: [{name: 'Data', rows, formulas}]}
+        ])
+        const session = registerExcelAiTools(host)
+        try {
+            const {parsed} = await run('excel_replace', {
+                workbookId: '7:DEMO', searchString: 'SUM(', searchTarget: 'FORMULA', replacement: 'X'
+            })
+            expect(parsed).toEqual({status: 'rejected'})
+            expect(state.writes).toEqual([])
+            expect(state.structureCalls).toBe(1)
+            expect(state.readCalls.some((call) => call.target === 'FORMULA')).toBe(true)
+            const bottomFullWidthScans = state.getArrayCalls.filter((call) =>
+                call.col === 0 && call.colCount === 4 && call.row === 701 && call.rowCount === 500)
+            expect(bottomFullWidthScans).toHaveLength(state.structureCalls)
+            expect(state.getArrayCalls).toHaveLength(state.structureCalls + state.readCalls.length)
+        } finally {
+            session.dispose()
+        }
+    })
+
+    it('200 行 padding 不参与 find/replace，两行 Range 在读取与写入前拒绝', async () => {
+        const rows: unknown[][] = [['name', 'code'], ['Alpha', 'A-1']]
+        for (let index = 0; index < 200; index += 1) {
+            rows.push([])
+        }
+        const {host, state} = createRealWorksheetExcelHost([
+            {workbookId: '7:DEMO', defCode: 'DEMO', name: '演示配置', sheets: [{name: 'Data', rows}]}
+        ])
+        const session = registerExcelAiTools(host)
+        try {
+            const found = await run('excel_find', {workbookId: '7:DEMO', searchString: 'Alpha'})
+            expect(found.parsed.status).toBe('completed')
+            expect(session.store.query(String(found.parsed.localQueryId))?.totalMatches).toBe(1)
+            expect(state.readCalls.length).toBeGreaterThan(0)
+            expect(state.readCalls.every((call) => call.range.rowCount === 1)).toBe(true)
+            const overFind = await run('excel_find', {
+                workbookId: '7:DEMO', range: {row: 0, col: 0, rowCount: 2, colCount: 1}, searchString: 'Alpha'
+            })
+            expect(overFind.parsed).toEqual({status: 'rejected'})
+            const overReplace = await run('excel_replace', {
+                workbookId: '7:DEMO', range: {row: 0, col: 0, rowCount: 2, colCount: 1},
+                searchString: 'Alpha', replacement: 'Beta'
+            })
+            expect(overReplace.parsed).toEqual({status: 'rejected'})
+            expect(state.writes).toEqual([])
         } finally {
             session.dispose()
         }

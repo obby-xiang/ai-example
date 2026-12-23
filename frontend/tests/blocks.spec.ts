@@ -947,3 +947,46 @@ describe('P10 卡面数组值域（K-1）', () => {
     expect(localizedCardFieldValue('page', 'import')).toBeTruthy()
   })
 })
+
+describe('F1 Excel 工具结果状态文案', () => {
+  it('undone/redone/stale/partially_applied 中英文显示，既有状态不回归', () => {
+    const excelStatuses: Array<[string, string, string]> = [
+      ['undone', '已撤销', 'Undone'],
+      ['redone', '已重做', 'Redone'],
+      ['stale', '已过期', 'Stale'],
+      ['partially_applied', '部分生效', 'Partially applied']
+    ]
+    const existingStatuses: Array<[string, string, string]> = [
+      ['pending', '待执行', 'Pending'],
+      ['running', '执行中', 'Running'],
+      ['succeeded', '已完成', 'Completed'],
+      ['failed', '已失败', 'Failed'],
+      ['rejected', '未执行', 'Not executed'],
+      ['blocked', '未执行', 'Not executed'],
+      ['expired', '已失效', 'Expired'],
+      ['cancelled', '已取消', 'Cancelled'],
+      ['skipped', '已跳过', 'Skipped'],
+      ['unknown', '需人工核对', 'Manual review']
+    ]
+    try {
+      applyLocale('zh-CN')
+      for (const [status, zh] of excelStatuses) {
+        expect(localizedCardFieldValue('status', status), status).toBe(zh)
+        expect(localizedCardFieldValue('status', status), status).not.toBe(status)
+      }
+      for (const [status, zh] of existingStatuses) {
+        expect(localizedCardFieldValue('status', status), status).toBe(zh)
+      }
+      applyLocale('en-US')
+      for (const [status, , en] of excelStatuses) {
+        expect(localizedCardFieldValue('status', status), status).toBe(en)
+        expect(localizedCardFieldValue('status', status), status).not.toBe(status)
+      }
+      for (const [status, , en] of existingStatuses) {
+        expect(localizedCardFieldValue('status', status), status).toBe(en)
+      }
+    } finally {
+      applyLocale('zh-CN')
+    }
+  })
+})

@@ -84,6 +84,30 @@ describe('工具文案 i18n（M7-1/M7-2）', () => {
     expect(toolStatusWords().has('pending')).toBe(true)
   })
 
+  it('F1 tool.status 四个 Excel 状态中英文键完整', () => {
+    const expected = {
+      'zh-CN': {
+        undone: '已撤销',
+        redone: '已重做',
+        stale: '已过期',
+        partially_applied: '部分生效'
+      },
+      'en-US': {
+        undone: 'Undone',
+        redone: 'Redone',
+        stale: 'Stale',
+        partially_applied: 'Partially applied'
+      }
+    } as const
+    for (const locale of ['zh-CN', 'en-US'] as const) {
+      const messages = i18n.global.getLocaleMessage(locale) as { tool?: { status?: Record<string, string> } }
+      expect(messages.tool?.status, locale).toMatchObject(expected[locale])
+      for (const [status, label] of Object.entries(expected[locale])) {
+        expect(i18n.global.t(`tool.status.${status}`, {}, { locale }), `${locale} ${status}`).toBe(label)
+      }
+    }
+  })
+
   it('en 下的摘要不是中文（模板已外置）', () => {
     useLocaleStore().setLocale('en-US')
     expect(toolSummary(part('start_export', '{"taskId":7}'))).toBe('Start export job (task #7)')

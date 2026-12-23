@@ -56,7 +56,12 @@ import { loadSpreadCore, type SpreadSheets } from '@/utils/spreadjs'
 import { userFacingErrorText } from '@/utils/ui-error'
 import { logCaughtError } from '@/utils/log-caught-error'
 import { isRegisteredDataSheetEntry } from '@/utils/excel-data-sheets'
-import { readRegisteredRange, structureOfWorkbook, worksheetVisible } from '@/utils/excel-worksheet-read'
+import {
+  readRegisteredRange,
+  structureOfWorkbook,
+  worksheetDataRowCount,
+  worksheetVisible
+} from '@/utils/excel-worksheet-read'
 import type { ConfigField } from '@/types/definition'
 import { parseRowData } from '@/types/data'
 import type { WorkbookStructure } from '@/types/excel-ai'
@@ -804,13 +809,13 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
       }
       return structureOfWorkbook(instance)
     },
-    readRange: (sheetName, sheetIndex, range, target) => {
+    readRange: (sheetName, sheetIndex, range, target, dataRowCount) => {
       const instance = workbook.value
       if (!instance) {
         return null
       }
       try {
-        return readRegisteredRange(instance, sheetName, sheetIndex, range, target)
+        return readRegisteredRange(instance, sheetName, sheetIndex, range, target, dataRowCount)
       } catch (error) {
         logCaughtError(error, 'components/SpreadGrid.vue:readRange')
         return null
@@ -825,7 +830,17 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
       if (!sheet || sheet.name() !== sheetName) {
         return false
       }
+      const visible = worksheetVisible(sheet)
+      if (!isRegisteredDataSheetEntry({sheetName, visible})) {
+        return false
+      }
       instance.setActiveSheet(sheet.name())
+      const finalActive = instance.getActiveSheet()
+      if (!finalActive
+          || finalActive.name() !== sheetName
+          || instance.getActiveSheetIndex() !== sheetIndex) {
+        return false
+      }
       return true
     },
     selectRange: (range): boolean => {
@@ -838,7 +853,7 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
       if (!isRegisteredDataSheetEntry({sheetName: sheet.name(), visible})) {
         return false
       }
-      const rows = Math.max(0, sheet.getRowCount() - 1)
+      const rows = worksheetDataRowCount(sheet)
       const cols = !isEmpty(fields) ? size(fields) : sheet.getColumnCount()
       if (range.row < 0 || range.col < 0 || range.rowCount < 1 || range.colCount < 1
           || range.row + range.rowCount > rows || range.col + range.colCount > cols) {
