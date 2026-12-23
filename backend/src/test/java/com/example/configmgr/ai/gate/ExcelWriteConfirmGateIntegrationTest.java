@@ -25,10 +25,15 @@ import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.repo.TaskFileRepository;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -47,6 +52,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
@@ -72,6 +78,7 @@ class ExcelWriteConfirmGateIntegrationTest {
     private final ToolPreflightService preflight = new ToolPreflightService(mock(JobService.class),
             mock(TaskFileRepository.class), mock(DefinitionService.class));
     private final AtomicReference<Runnable> onResume = new AtomicReference<>(() -> { });
+    private final AtomicInteger resumeCalls = new AtomicInteger();
     private String runId;
     private String sessionId;
     private ConfirmGate gate;
@@ -92,6 +99,7 @@ class ExcelWriteConfirmGateIntegrationTest {
         when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> { });
         ResumeService resumeService = mock(ResumeService.class);
         when(resumeService.resume(this.runId)).thenAnswer(invocation -> {
+            this.resumeCalls.incrementAndGet();
             this.onResume.get().run();
             return new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED, Map.of("resumed", true));
         });
@@ -154,23 +162,35 @@ class ExcelWriteConfirmGateIntegrationTest {
 
         this.onResume.set(() -> {
             PendingToolCall approved = this.store.pending(this.runId, this.callId);
-            try {
-                this.manager.resolvePending(this.runId, prompt(), approved);
-            } catch (RunParkedException expectedPark) {
-                // expected
-            }
+            this.manager.resolvePending(this.runId, prompt(), approved);
         });
-        ConfirmGate.Submission submission = this.gate.submitDecision(this.runId, this.callId, true, null);
-        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        PendingToolCall handed = this.store.pending(this.runId, this.callId);
-        assertThat(handed.getKind()).isEqualTo(PendingToolCall.KIND_FRONTEND);
-        assertThat(handed.getStatus()).isEqualTo(PendingToolCall.PENDING);
-        verify(this.emitter).frontendToolRequest(any(), any());
-        // 重复批准：交接后条目已是 FRONTEND，旧 /confirm 不得获得第二次执行授权
-        ConfirmGate.Submission repeated = this.gate.submitDecision(this.runId, this.callId, true, null);
-        assertThat(repeated.outcome()).isIn(ConfirmGate.Outcome.TOOL_KIND_MISMATCH,
-                ConfirmGate.Outcome.DUPLICATE);
-        verify(this.emitter).frontendToolRequest(any(), any());
+        Logger gateLogger = (Logger) LoggerFactory.getLogger(ConfirmGate.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        gateLogger.addAppender(logs);
+        try {
+            ConfirmGate.Submission submission = this.gate.submitDecision(this.runId, this.callId, true, null);
+            assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+            PendingToolCall handed = this.store.pending(this.runId, this.callId);
+            assertThat(handed.getKind()).isEqualTo(PendingToolCall.KIND_FRONTEND);
+            assertThat(handed.getStatus()).isEqualTo(PendingToolCall.PENDING);
+            verify(this.emitter).frontendToolRequest(any(), any());
+            assertThat(this.resumeCalls.get()).as("dead-card 正常 park 只 resume 一次").isEqualTo(1);
+            assertThat(logs.list)
+                    .as("正常 park 记 INFO PARKED 且不得打 dead-card ERROR")
+                    .anyMatch(event -> event.getLevel() == Level.INFO
+                            && event.getFormattedMessage().contains("outcome=PARKED"))
+                    .noneMatch(event -> event.getLevel() == Level.ERROR
+                            && event.getFormattedMessage().contains("dead-card resume threw"));
+            // 重复批准：交接后条目已是 FRONTEND，旧 /confirm 不得获得第二次执行授权
+            ConfirmGate.Submission repeated = this.gate.submitDecision(this.runId, this.callId, true, null);
+            assertThat(repeated.outcome()).isIn(ConfirmGate.Outcome.TOOL_KIND_MISMATCH,
+                    ConfirmGate.Outcome.DUPLICATE);
+            verify(this.emitter).frontendToolRequest(any(), any());
+            assertThat(this.resumeCalls.get()).as("重复批准不得再次触发 resume").isEqualTo(1);
+        } finally {
+            gateLogger.detachAppender(logs);
+        }
     }
 
     @Test
@@ -225,6 +245,8 @@ class ExcelWriteConfirmGateIntegrationTest {
 
         private final AtomicReference<Runnable> onResume = new AtomicReference<>(() -> { });
 
+        private final AtomicInteger resumeCalls = new AtomicInteger();
+
         private FrameHarness(boolean park) {
             this.runId = "run-excel-frame-" + UUID.randomUUID();
             this.sessionId = "s-excel-frame-" + UUID.randomUUID();
@@ -238,6 +260,7 @@ class ExcelWriteConfirmGateIntegrationTest {
                     .thenAnswer(invocation -> (AutoCloseable) () -> { });
             ResumeService resumeService = mock(ResumeService.class);
             when(resumeService.resume(this.runId)).thenAnswer(invocation -> {
+                this.resumeCalls.incrementAndGet();
                 this.onResume.get().run();
                 return new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED, Map.of("resumed", true));
             });
@@ -360,15 +383,17 @@ class ExcelWriteConfirmGateIntegrationTest {
         assertThat(target).containsEntry("workbookId", "7:DEMO").containsEntry("workbookName", "演示配置");
         h.assertNotExecuted();
 
-        h.onResume.set(() -> {
-            try {
-                h.manager.resolvePending(h.runId, h.prompt(), h.store.pending(h.runId, h.callId));
-            }
-            catch (RunParkedException expectedPark) {
-                // expected: handoff re-publishes frontend_tool_request then parks
-            }
-        });
-        ConfirmGate.Submission decision = h.gate.submitDecision(h.runId, h.callId, true, null);
+        h.onResume.set(() -> h.manager.resolvePending(h.runId, h.prompt(), h.store.pending(h.runId, h.callId)));
+        Logger gateLogger = (Logger) LoggerFactory.getLogger(ConfirmGate.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        gateLogger.addAppender(logs);
+        ConfirmGate.Submission decision;
+        try {
+            decision = h.gate.submitDecision(h.runId, h.callId, true, null);
+        } finally {
+            gateLogger.detachAppender(logs);
+        }
         assertThat(decision.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
         PendingToolCall handed = h.store.pending(h.runId, h.callId);
         assertThat(handed.getKind()).isEqualTo(PendingToolCall.KIND_FRONTEND);
@@ -377,12 +402,20 @@ class ExcelWriteConfirmGateIntegrationTest {
         assertThat(h.toolTypes()).containsExactly("suspended", "tool_start", "confirm_request",
                 "confirm_decision", "frontend_tool_request");
         h.assertNotExecuted();
+        assertThat(h.resumeCalls.get()).as("handoff 的正常 park 只 resume 一次").isEqualTo(1);
+        assertThat(logs.list)
+                .as("正常 park 记 INFO PARKED 且不得打 dead-card ERROR")
+                .anyMatch(event -> event.getLevel() == Level.INFO
+                        && event.getFormattedMessage().contains("outcome=PARKED"))
+                .noneMatch(event -> event.getLevel() == Level.ERROR
+                        && event.getFormattedMessage().contains("dead-card resume threw"));
 
         int framesAfterHandoff = h.toolTypes().size();
         ConfirmGate.Submission repeated = h.gate.submitDecision(h.runId, h.callId, true, null);
         assertThat(repeated.outcome()).isIn(ConfirmGate.Outcome.TOOL_KIND_MISMATCH,
                 ConfirmGate.Outcome.DUPLICATE);
         assertThat(h.toolTypes().size()).as("重复批准不再发帧/不再授权").isEqualTo(framesAfterHandoff);
+        assertThat(h.resumeCalls.get()).as("重复批准不得再次触发 resume").isEqualTo(1);
 
         FrameWire reattached = FrameWire.attachTo(h.out);
         ConfirmGate.Submission settled = GateCalls.submit(h.gate, h.runId, h.callId, VALID_RESULT,

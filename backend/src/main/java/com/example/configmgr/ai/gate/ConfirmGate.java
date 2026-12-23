@@ -4128,6 +4128,11 @@ public class ConfirmGate {
             log.info("dead-card resume outcome runId={} outcome={} body={}", runId,
                     result == null ? null : result.outcome(), result == null ? null : result.body());
             handleResumeOutcome(runId, cycle, lease, fresh, result);
+        } catch (RunParkedException parked) {
+            log.info("dead-card resume parked runId={} toolCallId={} kind={} outcome=PARKED",
+                    runId, parked.toolCallId(), parked.kind());
+            stopCycle(cycle, "PARKED");
+            return;
         } catch (AiStateUnavailableException ex) {
             if (Thread.currentThread().isInterrupted()) {
                 log.warn("resume dispatch interrupted while awaiting state (work preserved for takeover) runId={}",

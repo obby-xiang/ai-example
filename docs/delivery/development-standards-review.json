@@ -841,6 +841,56 @@
           "reason": "逐 hunk 核对 AGENTS.md 单行追加：仅新增机械格式化差异免复审规则且保留不得跳过行为差异审查；git diff --check rc0；文档适用 standards ledger 与真实 pre-commit 门禁；按规范纯文档批次不运行无意义代码测试，测试为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:67bb1da2cacb5b636499ef39dbbdc5aeb1ad73a9a34910b0c545e52b4e2b94cd",
+      "status": "reviewed",
+      "reason": "逐 hunk 核对最终暂存内容仅 5 个文件（2 个 covered 生产文件 + 3 个 v4 排除测试文件，157 insertions(+), 32 deletions(-)）：ConfirmGate.runResume 在 AiStateUnavailableException 与通用 Exception 之前新增 RunParkedException catch，仅记录 INFO dead-card resume parked（runId/toolCallId/kind/outcome=PARKED，不传 Throwable）并 stopCycle(cycle, PARKED) 后返回，不调用 releaseLeaseQuietly/handleResumeFailure/retryDispatch；ResilientChatService.parkTurn 上方 Javadoc 更新为模型执行链内人工等待收尾并说明 dead-card resume 只结束 dispatch cycle，无运行逻辑变化，另含用户明确接受且定向复审 TASK-1-FORMAT-REVIEW.md APPROVED 的 IDEA Reformat Code 6 行机械格式漂移（SYSTEM_PROMPT 三处空行 12 空格、三行实参缩进 36/36/44 空格），Java 文本块 stripIndent 不改变运行时文案；测试文件增强正常 park/租约/Excel 帧链断言与 ResumeDispatchRetryTest 快照 tenantId/userId；原批准 diff TASK-1-approved-pre-idea-format.diff 151+/26- 到当前 TASK-1.diff 157+/32- 恰增 6+/6- 且无其他文件变化；任务 3 类 72/72 GREEN、相关恢复/帧回归 66 run 中 63 通过且 3 个 ParkSettlement 既有失败单列、test-compile/Checkstyle/PMD 成功（task1-static.log）；真实浏览器验收 REAL-BROWSER-REPORT.md 9/9 批准、拒绝 2/2、取消 2/2、遗弃 2/2 且无 dead-card ERROR/LOST；独立 DeepSeek 定向复审 TASK-1-FORMAT-REVIEW.md APPROVED、K3 终审 K31-FINAL-REVIEW.md APPROVED；主仓干净、仅暂存 5 个跟踪文件且未加入 .superpowers。",
+      "reviewedAt": "2026-12-23T12:32:30+08:00",
+      "reviewer": "agent-369 / DeepSeek/deepseek-flash（提交执行者；独立 DeepSeek 定向复审 TASK-1-FORMAT-REVIEW.md APPROVED、K3 终审 K31-FINAL-REVIEW.md APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "runResume 在 AiStateUnavailableException 与通用 Exception 前新增 catch (RunParkedException parked)，INFO 记录 runId/toolCallId/kind/outcome=PARKED 且不打印堆栈，随后 stopCycle(cycle, PARKED) 并 return；不调用 releaseLeaseQuietly/handleResumeFailure/retryDispatch，不写 snapshot/pending 或发帧；AiStateUnavailableException、通用 Exception 与 runDispatchWorker 保持原样。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "parkTurn 上方 Javadoc 将 RunParkedException 唯一处理点改为模型执行链内人工等待收尾，并说明 ConfirmGate dead-card resume 对同一正常 park 只结束 dispatch cycle、不写轮次状态；另按用户接受且 TASK-1-FORMAT-REVIEW.md 批准的 IDEA Reformat Code 结果，仅应用 SYSTEM_PROMPT 三处空行 12 空格与三行实参续行缩进重排，共 6 insertions/6 deletions；无业务逻辑变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅调整 ConfirmGate 异常分类与 ResilientChatService 注释/文本块空白，未新增依赖，未改变 Apache Commons/Guava/Spring、String/Collection/Map 工具方法复用或前端 lodash/Tailwind 使用。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ConfirmGate 新增 catch 遵循现有异常分支与显式大括号结构，未改集合空返回、判空工具、BooleanUtils、JSON 字段或 Lombok；ResilientChatService 仅 Javadoc 与 IDEA 机械化空白/缩进，未改方法参数或返回语义。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "正常人工等待 park 按批准方案以 INFO 记录 outcome=PARKED、不带 Throwable 与堆栈，不计 WARN/ERROR；真实异常与 AiStateUnavailableException 仍走既有 WARN/ERROR 与上下文异常记录，未引入空 catch 或吞异常；日志为参数化英文技术消息。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改用户可见文案、i18n、确认卡、前端交互或页面渲染；改动仅限确认门异常分类、后端注释与文本块空白格式。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "正常 park 仅通过 stopCycle 结算当前 dispatch cycle 后返回，避免对已由 parkAwait 释放的租约做第二次 release 及无效 retry；未修改 LeaseService、RunStore、SseChatEmitter、Lua、Redis 键、TTL、重试预算或协议帧结构。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "ResilientChatService 的 SYSTEM_PROMPT 三处空行尾随空格属于 IDEA 文本块机械格式化，编译期 stripIndent 裁剪，不改变运行时中文文案；未新增编码转换、字节解码、字素/代理对截断或流解析逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存 5 文件（2 covered 生产 + 3 测试排除）；IDEA Reformat Code 已执行且 6 行机械漂移经用户明确接受与 TASK-1-FORMAT-REVIEW.md 复审；task1-green.log 目标 72/72、task1-green-regression.log 66 run/3 个范围外 ParkSettlement 既有失败单列、task1-static.log compile/Checkstyle/PMD 成功；REAL-BROWSER-REPORT.md 9/9 批准及拒绝/取消/遗弃通过；全量测试、真实 Redis Cluster/多实例与真实导入导出作业 NOT_RUN 未写成通过。"
+        }
+      }
     }
   ]
 }

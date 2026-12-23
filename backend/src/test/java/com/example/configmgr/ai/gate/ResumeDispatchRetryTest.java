@@ -1,13 +1,16 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.run.TestRunRegistryFactory;
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
@@ -102,6 +105,8 @@ class ResumeDispatchRetryTest {
 		};
 		this.gate = gateWith(immediate);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
@@ -811,6 +816,53 @@ class ResumeDispatchRetryTest {
 			.hasSize(this.properties.getPark().getMaxDispatchRetries());
 		assertThat(queue).as("耗尽即停").isEmpty();
 		assertThat(this.resumeCalls.get()).isEqualTo(1 + this.properties.getPark().getMaxDispatchRetries());
+	}
+
+	/**
+	 * 正常人工等待 park 是控制流，不是 dead-card 失败：结束当前 dispatch cycle，
+	 * 不记 dead-card ERROR、不排重试，且下一次外部触发可以再次 resume。
+	 */
+	@Test
+	void runParkedExceptionEndsCycleWithoutErrorOrRetryAndAllowsNextTrigger() {
+		final String toolCallId = "call-parked";
+		when(this.resumeService.resume(anyString())).thenAnswer(invocation -> {
+			if (this.resumeCalls.incrementAndGet() == 1) {
+				throw new RunParkedException(RUN_ID, toolCallId, PendingToolCall.KIND_CONFIRM);
+			}
+			return new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED,
+					Map.of("runId", RUN_ID, "resumed", true));
+		});
+		Logger gateLogger = (Logger) LoggerFactory.getLogger(ConfirmGate.class);
+		ListAppender<ILoggingEvent> logs = new ListAppender<>();
+		logs.start();
+		gateLogger.addAppender(logs);
+		try {
+			ConfirmGate.ResumeTrigger first = this.gate.triggerResumeForParked(RUN_ID);
+
+			assertThat(first.triggered()).isTrue();
+			assertThat(this.resumeCalls.get()).as("首次外部触发恰调用 resume 一次").isEqualTo(1);
+			assertThat(this.scheduled).as("正常 park 不得排期重试").isEmpty();
+			List<ILoggingEvent> parkedLogs = logs.list.stream()
+				.filter(event -> event.getLevel() == Level.INFO
+						&& event.getFormattedMessage().contains("outcome=PARKED"))
+				.toList();
+			assertThat(parkedLogs).as("正常 park 恰记录一次 INFO PARKED").hasSize(1);
+			assertThat(parkedLogs.getFirst().getFormattedMessage())
+				.contains("runId=" + RUN_ID, "toolCallId=" + toolCallId,
+						"kind=" + PendingToolCall.KIND_CONFIRM);
+			assertThat(parkedLogs.getFirst().getThrowableProxy()).isNull();
+			assertThat(logs.list).noneMatch(event -> event.getLevel() == Level.ERROR
+					&& event.getFormattedMessage().contains("dead-card resume threw"));
+
+			ConfirmGate.ResumeTrigger second = this.gate.triggerResumeForParked(RUN_ID);
+
+			assertThat(second.triggered()).isTrue();
+			assertThat(this.resumeCalls.get()).as("cycle 已结算，下一次外部触发可以再次 resume").isEqualTo(2);
+			assertThat(this.scheduled).as("正常 park 与后续成功均不得产生重试").isEmpty();
+		}
+		finally {
+			gateLogger.detachAppender(logs);
+		}
 	}
 
 	@SuppressWarnings("unchecked")

@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -877,6 +878,37 @@ class ConfirmGateLeaseTest {
 			.as("重入命中（created=false）⇒ 结局非 ACCEPTED 也不得还租").isNotNull();
 		assertThat(this.store.heldRunEpoch(RUN_ID)).as("进程内视图仍持有").isEqualTo(epoch);
 		assertThat(this.fake.scriptDeletes.get()).as("一次都没删").isZero();
+	}
+
+	/**
+	 * 正常人工等待 park：resume 内已按 parkAwait 归还创建者句柄后抛出 RunParkedException。
+	 * ConfirmGate 只能结束 cycle，不得再 release（否则第二次 LEASE_RELEASE 会把 authority 误写为 LOST），
+	 * 也不得安排无效 retry。
+	 */
+	@Test
+	void normalParkDuringDeadCardResumeReleasesLeaseOnceAndKeepsAuthorityNotLost() {
+		seedSuspended(PendingToolCall.PENDING);
+		AtomicInteger resumeCalls = new AtomicInteger();
+		doAnswer(invocation -> {
+			resumeCalls.incrementAndGet();
+			LeaseService.Lease lease = invocation.getArgument(2);
+			assertThat(this.leases.isReleased(lease)).as("模拟 parkAwait 内主动归还创建者句柄").isTrue();
+			throw new RunParkedException(RUN_ID, TOOL_CALL_ID, PendingToolCall.KIND_CONFIRM);
+		}).when(this.resumeService).resume(eq(RUN_ID), eq(false), any());
+
+		ConfirmGate.ResumeTrigger trigger = this.gate.triggerResumeForParked(RUN_ID);
+		assertThat(trigger.triggered()).isTrue();
+		drainDispatch();
+
+		assertThat(resumeCalls.get()).as("正常 park 不得触发重试或重复 resume").isEqualTo(1);
+		assertThat(this.retry.scheduled).as("正常 park 不得排期无效重试").isZero();
+		long releaseScripts = this.fake.scriptBodies.stream()
+			.filter(body -> body.contains("LEASE_RELEASE"))
+			.count();
+		assertThat(releaseScripts).as("LEASE_RELEASE 脚本只允许 resume 内主动释放那一次").isEqualTo(1);
+		assertThat(this.leases.authority(this.store.runLeaseKey(RUN_ID)))
+			.as("第二次释放不得把已主动归还的租约误写为 LOST")
+			.isNotEqualTo(LeaseService.LeaseAuthority.LOST);
 	}
 
 	// ── 租约交接：park 退出必须归还创建者句柄，决策侧才能取得新 epoch ────────
