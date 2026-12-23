@@ -790,6 +790,57 @@
           "reason": "逐 hunk 核对 19 文件（10 covered、9 测试按 v4 排除）；IDEA Reformat 对 AiTools.java 返回 ok 未改变 diff；git diff --cached --check RC0；独立 DeepSeek 复审 TASK-1-DEEPSEEK-REREVIEW.md 与 TASK-2-DEEPSEEK-REVIEW.md APPROVED、K3.1 Pro 终审 K31-FINAL-REVIEW.md APPROVED；真实浏览器验收 REAL-BROWSER-REPORT.md F1 3/3、F2 6/6、F3 18/18、隔离 1/1；选区跨刷新不保留为既有观察项，park 修复不在本批；提交后归档回归结果记录于 COMMIT-REPORT.md。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:eec885ce0cb3ea0ca6924a7adfb27dc30a60f2b8acf9040ce36ef5563b2f0c28",
+      "status": "reviewed",
+      "reason": "逐 hunk 核对 AGENTS.md 单独文档批次：在“工具与编辑”节“纳管后端代码提交前必须执行 IDEA Reformat Code...”条目后新增一条机械格式化差异免复审规则，明确仅空格、缩进、换行等机械格式化差异且经 diff 确认不改变运行语义和文案内容的直接继续既有提交流程、不追加复审，并保留不得借此跳过行为差异审查的限制；本批仅 AGENTS.md 1 个文档文件 1 处追加，未混入 park、提示词或其他批次；纯文档变更按规范执行文档测试 NOT_RUN，未运行代码测试/构建。",
+      "reviewedAt": "2026-12-23T12:21:19+08:00",
+      "reviewer": "agent-371 / DeepSeek/deepseek-flash（提交执行者；用户明确要求将机械格式化差异免复审规则写入 AGENTS.md 并单独提交推送）",
+      "specChanges": [
+        {
+          "change": "在 AGENTS.md“工具与编辑”节 IDEA Reformat Code 条目后新增机械格式化差异免复审规则",
+          "reason": "用户明确要求将仅空格、缩进、换行等机械格式化差异且经 diff 确认不改变运行语义和文案内容的直接继续既有提交流程、不追加复审写入 AGENTS.md",
+          "impact": "仅影响后续提交流程中机械格式化差异的复审要求；不改变 IDEA Reformat Code 前置门禁、行为差异审查、standards ledger/pre-commit 或任何业务代码/测试"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "在“工具与编辑”节 IDEA Reformat Code 条目后仅追加一条机械格式化差异免复审规则，明确经 diff 确认不改变运行语义和文案内容才适用且不得跳过行为差异审查；其余行未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅追加 AGENTS.md 文档规则，未新增或升级依赖，未调整 Apache Commons/Guava/Spring、Tailwind/lodash 或工具方法复用边界。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未修改任何 Java 代码、空值/命名/复杂度规则或 IDEA Reformat Code 前置要求；新增规则仅说明机械格式化差异的复审豁免并保留行为差异审查。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批仅 AGENTS.md 文档单行追加，不涉及日志、catch、异常安全、限流或脱敏实现。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改用户文案、i18n、卡片或前端交互；新增规则属于提交流程文档，不改变 ToC 行为。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API/SSE、Redis、并发、锁、取消幂等或模型调用资源边界；本批仅为提交流程文档规则。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "AGENTS.md 新增规则为完整 UTF-8 中文字符串，未涉及编码转换、代理对、字素簇或流解析实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 AGENTS.md 单行追加：仅新增机械格式化差异免复审规则且保留不得跳过行为差异审查；git diff --check rc0；文档适用 standards ledger 与真实 pre-commit 门禁；按规范纯文档批次不运行无意义代码测试，测试为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
