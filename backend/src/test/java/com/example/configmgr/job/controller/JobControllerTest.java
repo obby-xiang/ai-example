@@ -220,7 +220,8 @@ class JobControllerTest {
         launched.setId(19L);
         launched.setTaskId(7L);
         launched.setJobType(Job.JobType.EXPORT);
-        when(launchService.launch(input)).thenReturn(launched);
+        when(launchService.launch(input)).thenReturn(
+                new com.example.configmgr.ai.gate.LaunchResult(launched, input, false));
 
         ResponseEntity<ApiResponse<Job>> response = controller.createJob(7L,
                 new JobController.CreateJobRequest("EXPORT", input));

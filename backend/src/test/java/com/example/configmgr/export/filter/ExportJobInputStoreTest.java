@@ -29,13 +29,15 @@ class ExportJobInputStoreTest {
                 item("DOC_TYPE", "PURCHASE")), 7L);
         Duration expectedTtl = JobHeartbeatRegistry.runnerActiveTtlFor(Duration.ofMinutes(10));
 
-        ExportJobInput frozen = store.freeze(1L, 101L, 501L, 42L, confirmed);
+        ExportJobInput frozen = store.freeze(1L, 101L, 501L, 42L, confirmed, false);
 
         assertThat(frozen.taskId()).isEqualTo(42L);
         assertThat(frozen.items()).containsExactly(item("CURRENCY", "CNY"), item("DOC_TYPE", "PURCHASE"));
         assertThat(frozen.revision()).isEqualTo(7L);
         assertThat(frozen.fingerprint()).startsWith("sha256:").hasSize(71);
         assertThat(otherInstance.read(1L, 101L, 501L)).isEqualTo(frozen);
+        assertThat(otherInstance.readFrozen(1L, 101L, 501L))
+                .isEqualTo(new ExportJobInputStore.Frozen(frozen, false));
         assertThat(store.read(2L, 101L, 501L)).isNull();
         assertThat(store.read(1L, 102L, 501L)).isNull();
         assertThat(store.read(1L, 101L, 502L)).isNull();
@@ -67,13 +69,13 @@ class ExportJobInputStoreTest {
         ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(
                 List.of(item("CURRENCY", "CNY")), 3L);
 
-        ExportJobInput first = store.freeze(1L, 101L, 501L, 42L, confirmed);
-        ExportJobInput repeated = store.freeze(1L, 101L, 501L, 42L, confirmed);
+        ExportJobInput first = store.freeze(1L, 101L, 501L, 42L, confirmed, false);
+        ExportJobInput repeated = store.freeze(1L, 101L, 501L, 42L, confirmed, false);
 
         assertThat(repeated).isEqualTo(first);
         ExportFilterDraftStore.Draft changed = new ExportFilterDraftStore.Draft(
                 List.of(item("CURRENCY", "USD")), 4L);
-        assertThatThrownBy(() -> store.freeze(1L, 101L, 501L, 42L, changed))
+        assertThatThrownBy(() -> store.freeze(1L, 101L, 501L, 42L, changed, false))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Failed to freeze export job input");
         assertThat(store.read(1L, 101L, 501L)).isEqualTo(first);
@@ -92,8 +94,8 @@ class ExportJobInputStoreTest {
         ExportFilterDraftStore.Draft sameItemsWithAnotherRevision = new ExportFilterDraftStore.Draft(
                 List.of(item("CURRENCY", "CNY")), 99L);
 
-        ExportJobInput first = store.freeze(1L, 101L, 501L, 42L, firstDraft);
-        ExportJobInput repeated = store.freeze(1L, 101L, 501L, 42L, sameItemsWithAnotherRevision);
+        ExportJobInput first = store.freeze(1L, 101L, 501L, 42L, firstDraft, false);
+        ExportJobInput repeated = store.freeze(1L, 101L, 501L, 42L, sameItemsWithAnotherRevision, false);
 
         assertThat(repeated).isEqualTo(first);
         assertThat(repeated.revision()).isEqualTo(3L);
@@ -106,7 +108,7 @@ class ExportJobInputStoreTest {
         ExportJobInputStore store = new ExportJobInputStore(fake.redis, new AppProperties());
         ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(
                 List.of(item("CURRENCY", "CNY")), 1L);
-        store.freeze(1L, 101L, 501L, 42L, confirmed);
+        store.freeze(1L, 101L, 501L, 42L, confirmed, false);
 
         store.delete(1L, 101L, 501L);
         store.delete(1L, 101L, 501L);
@@ -136,7 +138,7 @@ class ExportJobInputStoreTest {
         conditions.put("fields", fields);
         ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(
                 List.of(new ExportJobInput.Item("CURRENCY", conditions)), 9L);
-        ExportJobInput frozen = store.freeze(1L, 101L, 501L, 42L, confirmed);
+        ExportJobInput frozen = store.freeze(1L, 101L, 501L, 42L, confirmed, false);
         String originalFingerprint = frozen.fingerprint();
 
         values.add("EUR");
@@ -166,9 +168,81 @@ class ExportJobInputStoreTest {
         assertThatThrownBy(() -> frozenValues.add("EUR")).isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> frozenAliases.add("OTHER")).isInstanceOf(UnsupportedOperationException.class);
 
-        ExportJobInput repeated = store.freeze(1L, 101L, 501L, 42L, confirmed);
+        ExportJobInput repeated = store.freeze(1L, 101L, 501L, 42L, confirmed, false);
         assertThat(repeated.fingerprint()).isEqualTo(originalFingerprint);
         assertThat(repeated).isEqualTo(persisted);
+    }
+
+    @Test
+    void persistsConditionsDroppedForAllFourStates() {
+        assertDroppedRoundTrip(List.of(), false);
+        assertDroppedRoundTrip(List.of(), true);
+        assertDroppedRoundTrip(List.of(item("CURRENCY", "CNY")), true);
+        assertDroppedRoundTrip(List.of(item("CURRENCY", "CNY")), false);
+    }
+
+    @Test
+    void readFailsClosedWhenConditionsDroppedIsMissingOrNotBoolean() {
+        ExportFilterRedisFake fake = new ExportFilterRedisFake();
+        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new AppProperties());
+        ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(
+                List.of(item("CURRENCY", "CNY")), 3L);
+        store.freeze(1L, 101L, 501L, 42L, confirmed, true);
+        String key = fake.strings.keySet().iterator().next();
+        String raw = fake.strings.get(key);
+
+        fake.strings.put(key, raw.replace("\"conditionsDropped\":true", "\"conditionsDropped\":\"true\""));
+        assertThatThrownBy(() -> store.readFrozen(1L, 101L, 501L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("conditionsDropped");
+        fake.strings.put(key, raw.replace(",\"conditionsDropped\":true", ""));
+        assertThatThrownBy(() -> store.readFrozen(1L, 101L, 501L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("conditionsDropped");
+        fake.strings.put(key, raw.replace("\"conditionsDropped\":true", "\"conditionsDropped\":1"));
+        assertThatThrownBy(() -> store.readFrozen(1L, 101L, 501L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("conditionsDropped");
+    }
+
+    @Test
+    void rejectsNullConditionMapKeyInsteadOfCoercingItToString() {
+        ExportFilterRedisFake fake = new ExportFilterRedisFake();
+        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new AppProperties());
+        Map<String, Object> conditions = new LinkedHashMap<>();
+        conditions.put(null, "x");
+        ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(
+                List.of(new ExportJobInput.Item("CURRENCY", conditions)), 1L);
+
+        assertThatThrownBy(() -> store.freeze(1L, 101L, 501L, 42L, confirmed, false))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Failed to");
+    }
+
+    @Test
+    void sameItemsWithDifferentDroppedFlagRejectRefreeze() {
+        ExportFilterRedisFake fake = new ExportFilterRedisFake();
+        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new AppProperties());
+        ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(
+                List.of(item("CURRENCY", "CNY")), 3L);
+        store.freeze(1L, 101L, 501L, 42L, confirmed, false);
+
+        assertThatThrownBy(() -> store.freeze(1L, 101L, 501L, 42L, confirmed, true))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Failed to freeze export job input");
+    }
+
+    private static void assertDroppedRoundTrip(List<ExportJobInput.Item> items, boolean dropped) {
+        ExportFilterRedisFake fake = new ExportFilterRedisFake();
+        ExportJobInputStore store = new ExportJobInputStore(fake.redis, new AppProperties());
+        ExportJobInputStore otherInstance = new ExportJobInputStore(fake.redis, new AppProperties());
+        ExportJobInput frozen = store.freeze(1L, 101L, 501L, 42L,
+                new ExportFilterDraftStore.Draft(items, 5L), dropped);
+
+        assertThat(frozen.items()).isEqualTo(items);
+        assertThat(otherInstance.read(1L, 101L, 501L)).isEqualTo(frozen);
+        assertThat(otherInstance.readFrozen(1L, 101L, 501L))
+                .isEqualTo(new ExportJobInputStore.Frozen(frozen, dropped));
     }
 
     private static ExportJobInput.Item item(String defCode, String value) {

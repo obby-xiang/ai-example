@@ -1,5 +1,6 @@
 package com.example.configmgr.job.controller;
 
+import com.example.configmgr.ai.gate.LaunchResult;
 import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.CodedIllegalArgumentException;
@@ -78,8 +79,8 @@ public class JobController {
             if (ObjectUtils.notEqual(taskId, body.input().taskId())) {
                 throw new IllegalArgumentException("Export input task does not match the request path");
             }
-            Job launched = this.exportLaunchService.launch(body.input());
-            return ResponseEntity.status(201).body(ApiResponse.ok(launched));
+            LaunchResult launched = this.exportLaunchService.launch(body.input());
+            return ResponseEntity.status(201).body(ApiResponse.ok(launched.job()));
         }
         Job job = jobService.createAndStart(taskId, jobType);
         return ResponseEntity.status(201).body(ApiResponse.ok(job));

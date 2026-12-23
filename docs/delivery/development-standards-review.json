@@ -1028,6 +1028,106 @@
           "reason": "集成后主仓暂存区逐 hunk 审查；IDEA Formatter 2026.3.1 在工作树对 3 个生产 Java 文件执行 Reformat 且仅机械空白差异；主仓复跑契约/收敛 GREEN 41/41、Schema 目标 1/1、compile 413 文件、Checkstyle 0、PMD 7.29.0；独立 DeepSeek 与 K3 终审 APPROVED；真实浏览器复测按既有验收报告 NOT_RUN 于本提交步骤。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ddcaa99eb52abb5f7159a6135f36021710b363219754311bb3042082703c2d95",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查 Task 1 暂存的 28 个文件（11 个生产 Java、16 个测试 Java、1 个计划 Markdown）：新增严格冻结条件 reader、LaunchNormalization 与 LaunchResult；ExportFilterConditionValidator 共享归一化按 TAX_UNIT 层级归并公共条件并记录 dropped；ExportJobInputStore 在原冻结记录顶层保存 conditionsDropped 并保持 canonical 指纹与 null 保真；ToolPreflightService/SpToolCallingManager/ExportLaunchService/JobController 消费冻结输入与四态摘要；RunContextRefresher/ExportStartForm 修复 D3。测试与计划文档按范围同步；计划 Markdown 第 11 行本机绝对路径按 pre-commit 敏感扫描要求改为 `<logic-items>/...` 占位符，仅文档路径文本变化无代码行为变化；IDEA Reformat 11 个生产 Java 无行为差异；187 项相关测试与 compile/Checkstyle/PMD 通过；独立 DeepSeek agent-371 与 K3 agent-2085 终审 APPROVED。",
+      "reviewedAt": "2026-12-23T23:43:13+08:00",
+      "reviewer": "agent-301 / DeepSeek/deepseek-flash（暂存区逐文件逐 hunk 审查与提交；独立 DeepSeek agent-371 APPROVED；K3 终审 agent-2085 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java",
+          "status": "checked",
+          "reason": "D3 修复：不再在 prepareExport 前删除 EXTRA_CREATE_TASK_CONDITIONS，预检通过后持久化清理后的上下文，挂起后清理原上下文；不改变任务/配置选择保存逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/FrozenExportConditionReader.java",
+          "status": "checked",
+          "reason": "新增严格冻结 conditions={fields:[...]} reader：空 Map 合法、元素仅 fieldCode/operator/value、operator 限 EQ/IN/CONTAINS、重复 defCode/额外键/类型错误抛 IllegalArgumentException 失败关闭；使用 CollectionUtils/MapUtils/ObjectUtils.notEqual 与 Strings.CS.equals。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/LaunchNormalization.java",
+          "status": "checked",
+          "reason": "新增不可变 record 承载归一化 items 与 conditionsDropped，供确认预检、启动与超时对账共享同一入口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/LaunchResult.java",
+          "status": "checked",
+          "reason": "新增启动结果 record，携带真实 Job、冻结 ExportJobInput 与 persisted conditionsDropped，替代旧 Job 单一返回。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "D3 修复：最终 defCodes 为空且非 clear 时不写空 draft 并保留创建条件；clearDefinitions 仍写显式空；已有 draft 条目（含显式空条件）在未点名时优先于创建候选。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "LaunchResult 消费者适配；正常启动文案使用冻结 input/dropped；超时精确对账新增 ExportJobInputStore.readFrozen 与共享归一化一致性校验，失败/不匹配/读取异常转 UNKNOWN；布尔方法命名为 isFrozenInputMatched，比较使用 ObjectUtils.notEqual/Objects.equals。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "冻结 fields 四态摘要 exportAppliedConditionSummary(input, dropped) 复用 conditionSummaryClause；prepareExport 写 draft 成功后清理创建条件 extra；新增 normalizeExportLaunchItems 供超时对账共享归一化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java",
+          "status": "checked",
+          "reason": "共享 LaunchNormalization 归一化：空白/null/空数组显式空、部分空白 dropped、全空白不计 dropped、IN 去重、非 TAX_UNIT 公共条件丢弃、TAX_UNIT 层级公共条件冲突/部分缺失 fail-closed；集合/Map 使用 CollectionUtils/MapUtils，相等使用 Objects.equals/ObjectUtils.notEqual，无 !Objects.equals/!Strings.CS.equals。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportJobInputStore.java",
+          "status": "checked",
+          "reason": "冻结记录顶层新增 conditionsDropped，readFrozen 严格校验缺失/非布尔；指纹复用 canonical ObjectWriter 与 ToolPreflightService.exportFingerprint 同口径；内容写保留嵌套 null 值/数组 null，叶子经 mapper.valueToTree，null Map key 显式拒绝；不新增 key/TTL。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportLaunchService.java",
+          "status": "checked",
+          "reason": "launch 返回 LaunchResult；validate 共用 normalizeLaunchItems；作业创建回调冻结 normalized items 与 dropped 并返回 frozenInput；行锁与作业事务边界未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "createJob 显式取 LaunchResult.job()，REST ApiResponse<Job> 返回结构保持原样。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-23-ai-launch-final-fact-single-source.md",
+          "status": "checked",
+          "reason": "Task 1 实施计划文档纳入提交边界，记录任务分解、文件清单、验证命令与归档步骤；第 11 行本机绝对路径按 pre-commit 敏感扫描改为占位符，仅文档文本变化，不引入运行时逻辑。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；复用既有 Jackson AiJsonUtils reader/writer、Apache Commons CollectionUtils/MapUtils/ObjectUtils、Spring @NonNull；无手写第二套 JSON mapper 或通用工具，plan/设计边界保持不变。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增载体使用 record 与 Spring @NonNull；布尔方法按 is 前缀；集合/Map 判空、size 与相等统一使用 CollectionUtils/MapUtils/Objects.equals/Strings.CS.equals/ObjectUtils.notEqual；方法拆分满足 50 行/复杂度 20，Checkstyle 0 与 PMD 7.29.0 通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增严格 reader 与 readFrozen 失败抛 IllegalArgumentException/IllegalStateException；超时冻结异常/不匹配/摘要异常记录 WARN 并返回 UNKNOWN；无空 catch、原始请求体或敏感信息日志，异常保留 cause。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批无前端、卡片、路由或 i18n 模板改动；后端四态摘要文案与 DESIGN-V7 一致，确认卡 schema 与交互协议未变；真实浏览器验收 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "保持 job:export:input 单 key、Lua 脚本与 TTL 不变，仅在原值顶层增 conditionsDropped 并严格读取；LaunchResult 与超时冻结对账保证 dropped 来源一致；无新 Redis key、跨槽或并发状态机改动，真实 Cluster/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未修改 UTF-8 解码、流式解析、代理对或字素截断逻辑；仅复用现有 StringUtils/中文字符串常量，摘要四态文案与既有标点保持原样。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "暂存区 28 个文件逐文件逐 hunk 审查；IDEA Reformat 11 个生产 Java 返回 ok 且无格式化差异；round4-green-final.log 为 187 tests 0 failure/error/skipped，round4-static-final.log 编译 416 源文件且 Checkstyle 0/PMD 通过，git diff --check 退出码 0；独立 DeepSeek 与 K3 终审 APPROVED；补充既有失败与 Cluster/浏览器 NOT_RUN 见 task-1-report.md。"
+        }
+      }
     }
   ]
 }

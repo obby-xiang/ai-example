@@ -281,6 +281,7 @@ public class ToolPreflightService {
                     schemaSnapshot);
             items = this.exportFilterConditionValidator.sanitizeDraftItems(schemaSnapshot, items);
             ExportFilterDraftStore.Draft draft = this.exportFilterDraftStore.write(sessionId, runId, items);
+            clearCreateConditions(context);
             try {
                 ObjectNode arguments = (ObjectNode) AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
                 arguments.set("items", AiJsonUtils.OBJECT_MAPPER.valueToTree(draft.items()));
@@ -296,6 +297,26 @@ public class ToolPreflightService {
         } catch (RuntimeException ex) {
             throw RunContextRefresher.exportFilterDraftWriteFailure(context, ex);
         }
+    }
+
+    private static void clearCreateConditions(AiContext context) {
+        Map<String, Object> extra = context == null ? null : context.getExtra();
+        if (extra != null) {
+            extra.remove(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
+        }
+    }
+
+    /**
+     * 宿主导出超时精确对账复用与确认预检/启动相同的归一化入口。
+     */
+    public LaunchNormalization normalizeExportLaunchItems(ExportJobInput input) {
+        if (input == null) {
+            throw new IllegalArgumentException("Export input is missing");
+        }
+        if (this.exportFilterConditionValidator == null) {
+            throw new IllegalStateException("Export filter validation is unavailable");
+        }
+        return this.exportFilterConditionValidator.normalizeLaunchItems(input.items());
     }
 
     public static String exportFingerprint(long taskId, List<ExportJobInput.Item> items) {
@@ -2009,33 +2030,34 @@ public class ToolPreflightService {
     }
 
     /**
-     * 已确认导出输入的筛选摘要：字段/算子/值复用 {@link #conditionSummaryClause(JsonNode, List, boolean,
-     * SchemaSnapshotContext)} 的同一口径，不新增第二套渲染。按 §3.10 四态输出：全部有效直接输出条件；
-     * 部分有效且存在实际非法/被丢弃输入时追加既有后缀；未知字段/定义或空 defCode 不冒充非法并跳过，
-     * 不影响其他有效项；全部实际非法输出固定无效句；无有效条件且无实际非法输入输出“暂未确定”。
+     * 冻结 fields 的筛选摘要：只读 {@link FrozenExportConditionReader} 与持久化 dropped，复用
+     * {@link #conditionSummaryClause(JsonNode, List, boolean, SchemaSnapshotContext)} 渲染。
      */
-    public String exportAppliedConditionSummary(ExportJobInput input) {
+    public String exportAppliedConditionSummary(ExportJobInput input, boolean conditionsDropped) {
         if (input == null || CollectionUtils.isEmpty(input.items())) {
             return "暂未确定";
         }
-        List<String> defCodes = input.items().stream()
-                .filter(item -> item != null && StringUtils.isNotBlank(item.defCode()))
-                .map(ExportJobInput.Item::defCode)
-                .toList();
-        List<String> clauses = new ArrayList<>();
+        List<FrozenExportConditionReader.Item> frozen = FrozenExportConditionReader.read(input);
+        List<String> defCodes = frozen.stream().map(FrozenExportConditionReader.Item::defCode).toList();
         Set<String> commonFields = commonAppliedFieldCodes();
-        Set<AppliedConditionKey> seenCommon = new HashSet<>();
-        boolean hasDroppedConditions = false;
+        Set<FrozenConditionKey> seenCommon = new HashSet<>();
+        List<String> clauses = new ArrayList<>();
         SchemaSnapshotContext schema = newSchemaSnapshotContext();
-        for (ExportJobInput.Item item : input.items()) {
-            hasDroppedConditions |= appendAppliedItemConditions(item, defCodes, commonFields, seenCommon,
-                    schema, clauses);
+        for (FrozenExportConditionReader.Item item : frozen) {
+            for (FrozenExportConditionReader.Field field : item.fields()) {
+                appendFrozenCondition(item, field, defCodes, commonFields, seenCommon, schema, clauses);
+            }
         }
         if (CollectionUtils.isEmpty(clauses)) {
-            return hasDroppedConditions ? "未识别到有效的筛选条件" : "暂未确定";
+            boolean hasFields = frozen.stream().anyMatch(item -> CollectionUtils.isNotEmpty(item.fields()));
+            if (!hasFields) {
+                return conditionsDropped
+                        ? "未识别到有效的筛选条件；本次未应用筛选（全部数据）" : "不筛选（全部数据）";
+            }
+            return "暂未确定";
         }
         String summary = StringUtils.join(clauses, "；");
-        return hasDroppedConditions ? StringUtils.join(summary, invalidConditionsSuffix(false)) : summary;
+        return conditionsDropped ? StringUtils.join(summary, invalidConditionsSuffix(false)) : summary;
     }
 
     private Set<String> commonAppliedFieldCodes() {
@@ -2060,73 +2082,54 @@ public class ToolPreflightService {
         }
     }
 
-    private boolean appendAppliedItemConditions(ExportJobInput.Item item, List<String> defCodes,
-                                                Set<String> commonFields,
-                                                Set<AppliedConditionKey> seenCommon,
-                                                SchemaSnapshotContext schema, List<String> clauses) {
-        if (item == null || StringUtils.isBlank(item.defCode()) || MapUtils.isEmpty(item.conditions())) {
-            return false;
-        }
-        boolean hasDroppedConditions = false;
-        for (Map.Entry<String, Object> condition : item.conditions().entrySet()) {
-            if (!(appliedConditionValues(condition) instanceof ConditionValueResult.Values parsed)) {
-                hasDroppedConditions = true;
-                continue;
+    private void appendFrozenCondition(FrozenExportConditionReader.Item item,
+                                       FrozenExportConditionReader.Field field,
+                                       List<String> defCodes, Set<String> commonFields,
+                                       Set<FrozenConditionKey> seenCommon, SchemaSnapshotContext schema,
+                                       List<String> clauses) {
+        boolean common = Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, field.fieldCode())
+                || commonFields.contains(field.fieldCode());
+        if (common) {
+            if (!seenCommon.add(FrozenConditionKey.of(field))) {
+                return;
             }
-            String fieldCode = condition.getKey();
-            if (commonFields.contains(fieldCode)) {
-                if (!seenCommon.add(new AppliedConditionKey(fieldCode, appliedOperator(parsed.values()),
-                        parsed.values()))) {
-                    continue;
-                }
-                String clause = appliedConditionClause(null, fieldCode, parsed.values(), List.of(), schema);
-                if (clause != null) {
-                    clauses.add(clause);
-                }
-                continue;
-            }
-            String clause = appliedConditionClause(item.defCode(), fieldCode, parsed.values(), defCodes, schema);
+            String clause = frozenConditionClause(null, field, List.of(), schema);
             if (clause != null) {
                 clauses.add(clause);
             }
+            return;
         }
-        return hasDroppedConditions;
-    }
-
-    private static String appliedOperator(List<String> values) {
-        return values.size() > 1 ? "IN" : "EQ";
-    }
-
-    private record AppliedConditionKey(String fieldCode, String operator, List<String> values) {
-        private AppliedConditionKey {
-            values = List.copyOf(values);
+        String clause = frozenConditionClause(item.defCode(), field, defCodes, schema);
+        if (clause != null) {
+            clauses.add(clause);
         }
     }
 
-    private static ConditionValueResult appliedConditionValues(Map.Entry<String, Object> condition) {
-        if (StringUtils.isBlank(condition.getKey())) {
-            return new ConditionValueResult.Invalid();
+    private record FrozenConditionKey(String fieldCode, String operator, List<String> values) {
+
+        private static FrozenConditionKey of(FrozenExportConditionReader.Field field) {
+            List<String> values = field.value() instanceof List<?> list
+                    ? list.stream().map(String::valueOf).sorted().toList()
+                    : List.of(String.valueOf(field.value()));
+            return new FrozenConditionKey(field.fieldCode(), field.operator(), values);
         }
-        ConditionValueResult parsed = conditionValues(AiJsonUtils.OBJECT_MAPPER.valueToTree(condition.getValue()));
-        if (parsed instanceof ConditionValueResult.Values values && CollectionUtils.isEmpty(values.values())) {
-            return new ConditionValueResult.Invalid();
-        }
-        return parsed;
     }
 
-    private String appliedConditionClause(String entryDefCode, String fieldCode, List<String> values,
-                                          List<String> defCodes, SchemaSnapshotContext schema) {
+    private String frozenConditionClause(String entryDefCode, FrozenExportConditionReader.Field field,
+                                         List<String> defCodes, SchemaSnapshotContext schema) {
         ObjectNode entry = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
-        entry.put("fieldCode", fieldCode);
-        entry.put("operator", appliedOperator(values));
+        entry.put("fieldCode", field.fieldCode());
+        entry.put("operator", field.operator());
         if (StringUtils.isNotBlank(entryDefCode)) {
             entry.put("defCode", entryDefCode);
         }
-        if (values.size() > 1) {
+        if (field.value() instanceof List<?> values) {
             var array = entry.putArray("value");
-            values.forEach(array::add);
+            for (Object value : values) {
+                array.add(String.valueOf(value));
+            }
         } else {
-            entry.put("value", values.getFirst());
+            entry.put("value", String.valueOf(field.value()));
         }
         return conditionSummaryClause(entry, defCodes, false, schema);
     }

@@ -308,6 +308,92 @@ class ExportStartFormTest {
     }
 
     @Test
+    void prepareExportKeepsExisting0031OverInitial0021AndClearsCreateConditionsAfterWrite() {
+        JobService jobService = mock(JobService.class);
+        when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
+        ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+        when(schemaService.schemaFor("CURRENCY")).thenReturn(List.of(
+                new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
+        ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+        when(draftStore.read("session-export", RUN_ID)).thenReturn(new ExportFilterDraftStore.Draft(List.of(
+                new ExportJobInput.Item("CURRENCY", Map.of("code", "0031"))), 6L));
+        when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
+                new ExportFilterDraftStore.Draft(invocation.getArgument(2, java.util.List.class), 7L));
+        ToolPreflightService preflight = preparePreflight(jobService, schemaService, draftStore,
+                mock(ExportFilterOptionService.class));
+        AiContext context = AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE",
+                Map.of(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS,
+                        "{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"0021\"}]}"));
+
+        preflight.prepareExport("session-export", RUN_ID, "{\"taskId\":\"42\"}", context);
+
+        assertThat(capturedWritten(draftStore).getFirst().conditions()).isEqualTo(Map.of("code", "0031"));
+        assertThat(context.getExtra()).doesNotContainKey(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
+    }
+
+    @Test
+    void prepareExportDropsInvalidCreatePrefill8848AndKeepsLaterValidValue() {
+        JobService jobService = mock(JobService.class);
+        when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
+        ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+        when(schemaService.schemaFor("CURRENCY")).thenReturn(List.of(new ExportFilterDefinition(
+                "code", "货币代码", ExportFilterControl.SINGLE_SELECT, "static:CURRENCY.code", false)));
+        ExportFilterOptionService optionService = mock(ExportFilterOptionService.class);
+        when(optionService.options("static:CURRENCY.code"))
+                .thenReturn(List.of(Map.of("value", "0031", "label", "0031")));
+        ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+        java.util.concurrent.atomic.AtomicReference<ExportFilterDraftStore.Draft> current =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        when(draftStore.read("session-export", RUN_ID)).thenAnswer(invocation -> current.get());
+        when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation -> {
+            ExportFilterDraftStore.Draft written = new ExportFilterDraftStore.Draft(
+                    invocation.getArgument(2, java.util.List.class), 7L);
+            current.set(written);
+            return written;
+        });
+        ToolPreflightService preflight = preparePreflight(jobService, schemaService, draftStore, optionService);
+        AiContext firstContext = AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE",
+                Map.of(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS,
+                        "{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"8848\"}]}"));
+
+        preflight.prepareExport("session-export", RUN_ID, "{\"taskId\":\"42\"}", firstContext);
+        ExportJobInput.Item firstWritten = capturedWritten(draftStore).getFirst();
+        assertThat(firstWritten.conditions()).isEmpty();
+        assertThat(firstContext.getExtra()).doesNotContainKey(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
+
+        current.set(new ExportFilterDraftStore.Draft(List.of(
+                new ExportJobInput.Item("CURRENCY", Map.of("code", "0031"))), 7L));
+        preflight.prepareExport("session-export", RUN_ID, "{\"taskId\":\"42\"}",
+                AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE", Map.of()));
+        ExportJobInput.Item secondWritten = capturedWritten(draftStore).getLast();
+        assertThat(secondWritten.conditions()).isEqualTo(Map.of("code", "0031"));
+    }
+
+    @Test
+    void prepareExportKeepsExistingExplicitEmptyDraftItemOverCreatePrefill() {
+        JobService jobService = mock(JobService.class);
+        when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
+        ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
+        when(schemaService.schemaFor("CURRENCY")).thenReturn(List.of(
+                new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
+        ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+        when(draftStore.read("session-export", RUN_ID)).thenReturn(new ExportFilterDraftStore.Draft(List.of(
+                new ExportJobInput.Item("CURRENCY", Map.of())), 6L));
+        when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
+                new ExportFilterDraftStore.Draft(invocation.getArgument(2, java.util.List.class), 7L));
+        ToolPreflightService preflight = preparePreflight(jobService, schemaService, draftStore,
+                mock(ExportFilterOptionService.class));
+        AiContext context = AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE",
+                Map.of(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS,
+                        "{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"0031\"}]}"));
+
+        preflight.prepareExport("session-export", RUN_ID, "{\"taskId\":\"42\"}", context);
+
+        assertThat(capturedWritten(draftStore).getFirst().conditions()).isEmpty();
+        assertThat(context.getExtra()).doesNotContainKey(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
+    }
+
+    @Test
     void legacyConditionIsNeverReadWhenCurrentDraftIsMissing() {
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
@@ -554,14 +640,16 @@ class ExportStartFormTest {
 
         assertThat(result).isEqualTo(ExportStartForm.ParkResult.PARKED);
         ArgumentCaptor<RunSnapshot> saved = ArgumentCaptor.forClass(RunSnapshot.class);
-        verify(this.store).save(saved.capture());
+        verify(this.store, org.mockito.Mockito.atLeastOnce()).save(saved.capture());
         @SuppressWarnings("unchecked")
-        Map<String, Object> savedExtra = (Map<String, Object>) saved.getValue().getContext().get("extra");
+        Map<String, Object> savedExtra = (Map<String, Object>) saved.getAllValues().getLast()
+                .getContext().get("extra");
         assertThat(savedExtra).doesNotContainKeys(
                 RunContextRefresher.EXTRA_CREATE_TASK_DEF_CODES,
                 RunContextRefresher.EXTRA_CREATE_TASK_TASK_ID,
                 RunContextRefresher.EXTRA_CREATE_TASK_SELECTION_UPDATE,
                 RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
+        assertThat(context.getExtra()).doesNotContainKey(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
     }
 
     @Test
@@ -898,6 +986,28 @@ class ExportStartFormTest {
                 ToolPreflightService.ExportStepPolicy.EXPORT_ONLY))
                 .as("a model-direct refresh must still reject the SELECT_DEFS step")
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    private static ToolPreflightService preparePreflight(JobService jobService,
+                                                         ExportFilterSchemaService schemaService,
+                                                         ExportFilterDraftStore draftStore,
+                                                         ExportFilterOptionService optionService) {
+        ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
+                mock(TaskFileRepository.class), mock(DefinitionService.class));
+        preflight.setExportFilterSchemaService(schemaService);
+        preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(schemaService, optionService));
+        preflight.setExportFilterOptionService(optionService);
+        preflight.setExportFilterDraftStore(draftStore);
+        when(schemaService.levelFor("CURRENCY")).thenReturn("GLOBAL");
+        return preflight;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<ExportJobInput.Item> capturedWritten(ExportFilterDraftStore draftStore) {
+        ArgumentCaptor<List<ExportJobInput.Item>> captor = ArgumentCaptor.forClass(List.class);
+        org.mockito.Mockito.verify(draftStore, org.mockito.Mockito.atLeastOnce())
+                .write(eq("session-export"), eq(RUN_ID), captor.capture());
+        return captor.getAllValues().getLast();
     }
 
     private ToolPreflightService hostPreflight(JobService jobService, Task task,

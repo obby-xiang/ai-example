@@ -1,6 +1,7 @@
 package com.example.configmgr.export.filter;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.gate.LaunchNormalization;
 import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -9,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.springframework.lang.NonNull;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 
 @Slf4j
 @Service
@@ -321,8 +324,8 @@ public class ExportFilterConditionValidator {
             if (definition.control() == ExportFilterControl.MULTI_SELECT) {
                 return draftMultiSelectValue(definition, node);
             }
-            NormalizedField normalized = normalizeValue(definition, createValue(definition.control(), node));
-            return normalized == null ? null : normalized.value();
+            NormalizedValue normalized = normalizeValue(definition, createValue(definition.control(), node));
+            return normalized.field() == null ? null : normalized.field().value();
         } catch (RuntimeException ex) {
             log.warn("dropped unusable create-stage filter prefill field={}", definition.key(), ex);
             return null;
@@ -438,109 +441,222 @@ public class ExportFilterConditionValidator {
         return normalizeLaunchItem(snapshotOrNull(), item);
     }
 
-    public List<ExportJobInput.Item> normalizeLaunchItems(List<ExportJobInput.Item> items) {
+    private ExportJobInput.Item normalizeLaunchItem(DefinitionSlotCatalog.Snapshot snapshot,
+                                                    ExportJobInput.Item item) {
+        return normalizeLaunchItems(snapshot, List.of(item)).items().getFirst();
+    }
+
+    public LaunchNormalization normalizeLaunchItems(List<ExportJobInput.Item> items) {
         if (CollectionUtils.isEmpty(items)) {
-            return List.of();
+            return new LaunchNormalization(List.of(), false);
         }
         return normalizeLaunchItems(snapshotOrNull(), items);
     }
 
-    public List<ExportJobInput.Item> normalizeLaunchItems(DefinitionSlotCatalog.Snapshot snapshot,
-                                                          List<ExportJobInput.Item> items) {
+    public LaunchNormalization normalizeLaunchItems(DefinitionSlotCatalog.Snapshot snapshot,
+                                                    List<ExportJobInput.Item> items) {
         if (CollectionUtils.isEmpty(items)) {
-            return List.of();
+            return new LaunchNormalization(List.of(), false);
         }
-        List<ExportJobInput.Item> normalized = new ArrayList<>(items.size());
+        List<ItemState> states = new ArrayList<>(CollectionUtils.size(items));
         for (ExportJobInput.Item item : items) {
-            normalized.add(normalizeLaunchItem(snapshot, item));
+            states.add(normalizeItemState(snapshot, item));
         }
-        return List.copyOf(normalized);
+        mergeCommonConditions(snapshot, states);
+        boolean dropped = states.stream().anyMatch(state -> state.dropped);
+        List<ExportJobInput.Item> normalized = new ArrayList<>(CollectionUtils.size(states));
+        for (ItemState state : states) {
+            normalized.add(new ExportJobInput.Item(state.defCode, state.toConditions()));
+        }
+        return new LaunchNormalization(List.copyOf(normalized), dropped);
     }
 
-    private ExportJobInput.Item normalizeLaunchItem(DefinitionSlotCatalog.Snapshot snapshot,
-                                                    @NonNull ExportJobInput.Item item) {
+    private ItemState normalizeItemState(DefinitionSlotCatalog.Snapshot snapshot, ExportJobInput.Item item) {
+        if (item == null || StringUtils.isBlank(item.defCode())) {
+            throw new IllegalArgumentException("Export filter item defCode is missing");
+        }
+        Map<String, Object> values = item.conditions();
+        if (values == null) {
+            throw new IllegalArgumentException("Export filter conditions are missing");
+        }
         List<ExportFilterDefinition> schema = schemaFor(snapshot, item.defCode());
-        List<Map<String, Object>> fields = new ArrayList<>();
-        for (NormalizedField field : normalizeValues(snapshot, item.defCode(), schema, item.conditions())) {
-            fields.add(Map.of("fieldCode", field.key(), "operator", field.operator(), "value", field.value()));
-        }
-        Map<String, Object> conditions = CollectionUtils.isEmpty(fields) ? Map.of() : Map.of("fields", fields);
-        return new ExportJobInput.Item(item.defCode(), conditions);
-    }
-
-    private List<NormalizedField> normalizeValues(DefinitionSlotCatalog.Snapshot snapshot, String defCode,
-                                                  List<ExportFilterDefinition> schema,
-                                                  Map<String, Object> values) {
         Set<String> knownFields = new HashSet<>();
         for (ExportFilterDefinition definition : schema) {
             knownFields.add(definition.key());
         }
         for (String field : values.keySet()) {
-            if (!knownFields.contains(field)) {
+            if (!knownFields.contains(field) && ObjectUtils.notEqual(TaxUnitCatalog.COMMON_FIELD_CODE, field)) {
                 throw new IllegalArgumentException("Unknown export filter field");
             }
         }
-        List<NormalizedField> normalized = new ArrayList<>();
+        ItemState state = new ItemState(item.defCode());
+        boolean commonProcessed = false;
         for (ExportFilterDefinition definition : schema) {
-            if (values.containsKey(definition.key())
-                    && Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, definition.key())
-                    && executionQueryKey(snapshot, defCode, definition.key()) == null) {
+            if (Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, definition.key())) {
+                commonProcessed = true;
+                applyCommonField(state, definition, values);
                 continue;
             }
-            NormalizedField field = values.containsKey(definition.key())
-                    ? normalizeValue(definition, values.get(definition.key())) : null;
-            if (field != null) {
-                normalized.add(field);
-            }
-            if (definition.required() && field == null) {
+            applyField(state, definition, values);
+        }
+        if (!commonProcessed && values.containsKey(TaxUnitCatalog.COMMON_FIELD_CODE)) {
+            applyCommonField(state, commonDefinition(), values);
+        }
+        return state;
+    }
+
+    private void applyField(ItemState state, ExportFilterDefinition definition, Map<String, Object> values) {
+        if (!values.containsKey(definition.key())) {
+            if (definition.required()) {
                 throw new IllegalArgumentException("Required export filter is empty");
             }
+            return;
         }
-        return normalized;
+        NormalizedValue normalized = normalizeValue(definition, values.get(definition.key()));
+        if (normalized.field() == null) {
+            if (definition.required()) {
+                throw new IllegalArgumentException("Required export filter is empty");
+            }
+            return;
+        }
+        state.fields.add(normalized.field());
+        state.dropped |= normalized.dropped();
     }
 
-    private String executionQueryKey(DefinitionSlotCatalog.Snapshot snapshot, String defCode, String fieldCode) {
-        return snapshot == null ? this.schemaService.executionQueryKey(defCode, fieldCode)
-                : this.schemaService.executionQueryKey(snapshot, defCode, fieldCode);
+    private void applyCommonField(ItemState state, ExportFilterDefinition definition, Map<String, Object> values) {
+        if (!values.containsKey(definition.key())) {
+            if (definition.required()) {
+                throw new IllegalArgumentException("Required export filter is empty");
+            }
+            return;
+        }
+        NormalizedValue normalized = normalizeValue(definition, values.get(definition.key()));
+        if (normalized.field() == null) {
+            if (definition.required()) {
+                throw new IllegalArgumentException("Required export filter is empty");
+            }
+            return;
+        }
+        state.commonField = normalized.field();
+        state.commonDropped = normalized.dropped();
     }
 
-    private NormalizedField normalizeValue(ExportFilterDefinition definition, Object value) {
+    private void mergeCommonConditions(DefinitionSlotCatalog.Snapshot snapshot, List<ItemState> states) {
+        if (states.stream().noneMatch(state -> state.commonField != null)) {
+            return;
+        }
+        List<ItemState> applicable = new ArrayList<>();
+        for (ItemState state : states) {
+            if (Strings.CS.equals("TAX_UNIT", requiredLaunchLevelFor(snapshot, state.defCode))) {
+                applicable.add(state);
+            } else if (state.commonField != null) {
+                state.dropped = true;
+                state.commonField = null;
+            }
+        }
+        List<ItemState> present = applicable.stream().filter(state -> state.commonField != null).toList();
+        if (CollectionUtils.isEmpty(present)) {
+            return;
+        }
+        if (CollectionUtils.size(present) != CollectionUtils.size(applicable)) {
+            throw new IllegalArgumentException("Export filter common condition is partially missing");
+        }
+        List<String> firstValues = commonValues(present.getFirst());
+        Set<String> expected = new TreeSet<>(firstValues);
+        for (ItemState state : present) {
+            if (ObjectUtils.notEqual(new TreeSet<>(commonValues(state)), expected)) {
+                throw new IllegalArgumentException("Export filter common condition conflicts");
+            }
+        }
+        for (ItemState state : present) {
+            state.replaceCommon(firstValues);
+            state.fields.add(state.commonField);
+            state.dropped |= state.commonDropped;
+        }
+    }
+
+    private String requiredLaunchLevelFor(DefinitionSlotCatalog.Snapshot snapshot, String defCode) {
+        String level;
+        try {
+            level = levelFor(snapshot, defCode);
+        } catch (RuntimeException ex) {
+            log.warn("could not read export filter definition level; failing export launch defCode={}", defCode, ex);
+            throw new IllegalStateException("Could not determine export filter definition level for " + defCode, ex);
+        }
+        if (StringUtils.isBlank(level)) {
+            log.warn("could not read export filter definition level; failing export launch defCode={}", defCode);
+            throw new IllegalStateException("Could not determine export filter definition level for " + defCode);
+        }
+        return level;
+    }
+
+    private static List<String> commonValues(ItemState state) {
+        if (!(state.commonField.value() instanceof List<?> values)) {
+            return List.of();
+        }
+        List<String> texts = new ArrayList<>(CollectionUtils.size(values));
+        for (Object value : values) {
+            texts.add(String.valueOf(value));
+        }
+        return texts;
+    }
+
+    private NormalizedValue normalizeValue(ExportFilterDefinition definition, Object value) {
         if (definition.control() == ExportFilterControl.MULTI_SELECT) {
             return normalizeMultiSelect(definition, value);
         }
         String text = textValue(value);
         if (text == null) {
-            return null;
+            return new NormalizedValue(null, false);
         }
         if (definition.control() == ExportFilterControl.SINGLE_SELECT) {
             assertOptionsAllowed(definition, List.of(text));
         }
-        return new NormalizedField(definition.key(), expectedOperator(definition.control()), text);
+        return new NormalizedValue(new NormalizedField(definition.key(),
+                expectedOperator(definition.control()), text), false);
     }
 
-    private NormalizedField normalizeMultiSelect(ExportFilterDefinition definition, Object value) {
+    private NormalizedValue normalizeMultiSelect(ExportFilterDefinition definition, Object value) {
+        if (value == null) {
+            return new NormalizedValue(null, false);
+        }
         if (!(value instanceof List<?> values)) {
             throw new IllegalArgumentException("Export multi-select value must be a list");
         }
         if (CollectionUtils.isEmpty(values)) {
-            return null;
+            return new NormalizedValue(null, false);
         }
         List<String> selected = new ArrayList<>();
+        int blankCount = 0;
         for (Object option : values) {
-            String text = textValue(option);
-            if (text != null) {
-                selected.add(text);
+            if (option == null) {
+                blankCount++;
+                continue;
             }
+            if (!(option instanceof String text)) {
+                throw new IllegalArgumentException("Export filter value must be a string");
+            }
+            if (StringUtils.isBlank(text)) {
+                blankCount++;
+                continue;
+            }
+            selected.add(text);
         }
         if (CollectionUtils.isEmpty(selected)) {
-            return null;
+            return new NormalizedValue(null, false);
         }
         if (Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, definition.key())) {
             this.optionService.assertTaxUnitsAllowed(selected);
-            return new NormalizedField(definition.key(), "IN", selected.stream().distinct().toList());
+        } else {
+            assertOptionsAllowed(definition, selected);
         }
-        assertOptionsAllowed(definition, selected);
-        return new NormalizedField(definition.key(), "IN", List.copyOf(selected));
+        List<String> distinct = selected.stream().distinct().toList();
+        return new NormalizedValue(new NormalizedField(definition.key(), "IN", distinct), blankCount > 0);
+    }
+
+    private static ExportFilterDefinition commonDefinition() {
+        return new ExportFilterDefinition(TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元",
+                ExportFilterControl.MULTI_SELECT, null, false);
     }
 
     private Object createValue(ExportFilterControl control, JsonNode value) {
@@ -593,6 +709,9 @@ public class ExportFilterConditionValidator {
     }
 
     private static String textValue(Object value) {
+        if (value == null) {
+            return null;
+        }
         if (!(value instanceof String text)) {
             throw new IllegalArgumentException("Export filter value must be a string");
         }
@@ -612,5 +731,39 @@ public class ExportFilterConditionValidator {
     }
 
     private record NormalizedField(String key, String operator, Object value) {
+    }
+
+    private record NormalizedValue(NormalizedField field, boolean dropped) {
+    }
+
+    private static final class ItemState {
+        private final String defCode;
+        private final List<NormalizedField> fields = new ArrayList<>();
+        private NormalizedField commonField;
+        private boolean commonDropped;
+        private boolean dropped;
+
+        private ItemState(String defCode) {
+            this.defCode = defCode;
+        }
+
+        private void replaceCommon(List<String> values) {
+            commonField = new NormalizedField(commonField.key(), commonField.operator(), List.copyOf(values));
+        }
+
+        private Map<String, Object> toConditions() {
+            if (CollectionUtils.isEmpty(fields)) {
+                return Map.of();
+            }
+            List<Map<String, Object>> entries = new ArrayList<>(CollectionUtils.size(fields));
+            for (NormalizedField field : fields) {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("fieldCode", field.key());
+                entry.put("operator", field.operator());
+                entry.put("value", field.value());
+                entries.add(entry);
+            }
+            return Map.of("fields", List.copyOf(entries));
+        }
     }
 }

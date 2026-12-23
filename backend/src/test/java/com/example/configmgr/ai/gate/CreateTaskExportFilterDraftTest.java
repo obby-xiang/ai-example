@@ -223,14 +223,16 @@ class CreateTaskExportFilterDraftTest {
     }
 
     @Test
-    void createTaskInitializesExplicitEmptyDraftWithoutCandidateDefCodes() {
+    void createTaskWithoutCandidateDefCodesDoesNotWriteEmptyDraftAndKeepsCreateConditions() {
         String arguments = """
-                {"type":"EXPORT","defCodes":[],"conditions":{}}
+                {"type":"EXPORT","defCodes":[],"conditions":{"fields":[
+                  {"fieldCode":"code","operator":"EQ","value":"CNY"}]}}
                 """;
 
-        this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask(arguments));
+        AiContext next = this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask(arguments)).orElseThrow();
 
-        assertThat(writtenItems()).isEmpty();
+        verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
+        assertThat(next.getExtra()).containsKey(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
     }
 
     @Test

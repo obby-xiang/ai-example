@@ -158,7 +158,7 @@ class ToolResourceLockGateTest {
 		when(this.draftStore.readConfirmed(anyString(), anyString()))
 			.thenReturn(new ExportFilterDraftStore.Draft(List.of(), 2L));
 		when(this.launchService.launch(any(ExportJobInput.class), any()))
-			.thenAnswer(invocation -> launchJob(5001L));
+			.thenAnswer(invocation -> launchResult(invocation.getArgument(0), 5001L));
 		seedRun(RUN_A);
 		seedRun(RUN_B);
 	}
@@ -181,7 +181,7 @@ class ToolResourceLockGateTest {
 			launches.incrementAndGet();
 			entered.countDown();
 			release.await(5, TimeUnit.SECONDS);
-			return launchJob(5001L);
+			return launchResult(invocation.getArgument(0), 5001L);
 		});
 		FrameWire wireA = attach(RUN_A);
 		FrameWire wireB = attach(RUN_B);
@@ -207,7 +207,7 @@ class ToolResourceLockGateTest {
 			.containsEntry("executed", false)
 			.containsEntry("retryable", true)
 			.containsEntry("status", PendingToolCall.BLOCKED);
-		assertThat(second).contains("该任务已有作业在执行，本次未执行");
+		assertThat(second).contains("已批准·未执行（RESOURCE_LOCKED）：该任务已有作业在执行。");
 
 		PendingToolCall blockedPending = this.store.pending(RUN_B, hostCallId(RUN_B));
 		assertThat(blockedPending.getStatus()).isEqualTo(PendingToolCall.BLOCKED);
@@ -537,13 +537,13 @@ class ToolResourceLockGateTest {
 		this.store.save(snapshot);
 	}
 
-	private static Job launchJob(long jobId) {
+	private static LaunchResult launchResult(ExportJobInput input, long jobId) {
 		Job job = new Job();
 		job.setId(jobId);
 		job.setTaskId(TASK_ID);
 		job.setJobType(Job.JobType.EXPORT);
 		job.setStatus(Job.JobStatus.RUNNING);
-		return job;
+		return new LaunchResult(job, input, false);
 	}
 
 	private static String hostCallId(String runId) {

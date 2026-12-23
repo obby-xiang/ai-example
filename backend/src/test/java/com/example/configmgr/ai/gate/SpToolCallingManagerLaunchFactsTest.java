@@ -10,26 +10,40 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.slot.DefinitionCatalog;
+import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.config.AppProperties;
+import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportFilterOptionService;
+import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportJobInputStore;
 import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
+import com.example.configmgr.task.repo.TaskFileRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +53,8 @@ import java.util.function.LongConsumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -111,7 +127,7 @@ class SpToolCallingManagerLaunchFactsTest {
         when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
             Job job = job();
             invocation.getArgument(1, LongConsumer.class).accept(job.getId());
-            return job;
+            return new LaunchResult(job, invocation.getArgument(0), false);
         });
     }
 
@@ -124,7 +140,7 @@ class SpToolCallingManagerLaunchFactsTest {
     void hostApprovedLaunchResultCarriesConfirmedJobConfigAndAppliedFilters() {
         stubConfirmedDraft(new ExportJobInput.Item("MERP_HTAX_SS_140",
                 Map.of("taxCalcCommunityCode", List.of("0001"))));
-        when(this.preflight.exportAppliedConditionSummary(any())).thenReturn("计税单元：0001");
+        when(this.preflight.exportAppliedConditionSummary(any(), anyBoolean())).thenReturn("计税单元：0001");
         PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
 
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
@@ -137,7 +153,7 @@ class SpToolCallingManagerLaunchFactsTest {
     @Test
     void hostApprovedLaunchResultUsesConfirmationCardForBlankConditions() {
         stubConfirmedDraft(new ExportJobInput.Item("MERP_HTAX_SS_140", Map.of()));
-        when(this.preflight.exportAppliedConditionSummary(any())).thenReturn("");
+        when(this.preflight.exportAppliedConditionSummary(any(), anyBoolean())).thenReturn("");
         PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
 
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
@@ -158,25 +174,82 @@ class SpToolCallingManagerLaunchFactsTest {
     }
 
     @Test
-    void timeoutExactJobReconciliationCarriesConfirmedFacts() throws Exception {
+    void timeoutExactJobReconciliationMatchesNormalFourStateSummaryVerbatimWithRealPreflightAndFrozenRecord()
+            throws Exception {
+        DefinitionCatalog catalog = () -> List.of(
+                new SlotDefinition("MERP_HTAX_SS_140", "税则配置", "TAX_UNIT", List.of()),
+                new SlotDefinition("MERP_HTAX_SS_180", "税区类型配置", "GLOBAL", List.of()));
+        ExportFilterOptionService optionService = mock(ExportFilterOptionService.class);
+        ExportLaunchService normalLaunch = mock(ExportLaunchService.class);
+        ExportLaunchService timeoutLaunch = mock(ExportLaunchService.class);
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
-            SpToolCallingManager bounded = manager(Duration.ofMillis(50), executor);
-            stubConfirmedDraft(new ExportJobInput.Item("MERP_HTAX_SS_140",
-                    Map.of("taxCalcCommunityCode", List.of("0001"))));
-            when(this.preflight.exportAppliedConditionSummary(any())).thenReturn("计税单元：0001");
-            when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
-                invocation.getArgument(1, LongConsumer.class).accept(JOB_ID);
-                Thread.sleep(300);
-                return job();
-            });
-            when(this.jobService.findById(JOB_ID)).thenReturn(job());
-            PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+            List<SummaryCase> cases = List.of(
+                    new SummaryCase("MERP_HTAX_SS_140", Map.of(), false, "不筛选（全部数据）"),
+                    new SummaryCase("MERP_HTAX_SS_180", Map.of("taxCalcCommunityCode", List.of("0001")), true,
+                            "未识别到有效的筛选条件；本次未应用筛选（全部数据）"),
+                    new SummaryCase("MERP_HTAX_SS_140",
+                            Map.of("taxCalcCommunityCode", Arrays.asList("0001", " ")), true,
+                            "计税单元：0001；部分条件不合法，未予采纳"),
+                    new SummaryCase("MERP_HTAX_SS_140",
+                            Map.of("taxCalcCommunityCode", List.of("0001", "0002")), false,
+                            "计税单元：0001、0002"));
+            for (int index = 0; index < cases.size(); index++) {
+                SummaryCase summaryCase = cases.get(index);
+                String normalRun = RUN_ID + "-normal-" + index;
+                String timeoutRun = RUN_ID + "-timeout-" + index;
+                TestRunStore runStore = new TestRunStore();
+                seedRun(runStore, normalRun);
+                seedRun(runStore, timeoutRun);
+                RunRegistry runRegistry = mock(RunRegistry.class);
+                when(runRegistry.of(anyString())).thenReturn(this.emitter);
+                CancellationRegistry runCancellations = mock(CancellationRegistry.class);
+                when(runCancellations.cancelState(anyString()))
+                        .thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
+                ExportFilterDraftStore runDraftStore = mock(ExportFilterDraftStore.class);
+                when(runDraftStore.readConfirmed(anyString(), anyString()))
+                        .thenReturn(new ExportFilterDraftStore.Draft(List.of(
+                                new ExportJobInput.Item(summaryCase.defCode(), summaryCase.inputConditions())), 2L));
+                ToolPreflightService realPreflight = realPreflight(catalog, optionService, runDraftStore);
+                ExportJobInputStore inputStore = realInputStore(new HashMap<>());
+                when(this.jobService.findById(JOB_ID)).thenReturn(job());
+                when(normalLaunch.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
+                    ExportJobInput submitted = invocation.getArgument(0);
+                    LaunchNormalization normalization = realPreflight.normalizeExportLaunchItems(submitted);
+                    ExportJobInput frozen = inputStore.freeze(1L, 101L, JOB_ID, submitted.taskId(),
+                            new ExportFilterDraftStore.Draft(normalization.items(), submitted.revision()),
+                            normalization.conditionsDropped());
+                    invocation.getArgument(1, LongConsumer.class).accept(JOB_ID);
+                    return new LaunchResult(job(), frozen, normalization.conditionsDropped());
+                });
+                when(timeoutLaunch.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
+                    invocation.getArgument(1, LongConsumer.class).accept(JOB_ID);
+                    Thread.sleep(300);
+                    return new LaunchResult(job(), invocation.getArgument(0), false);
+                });
+                SpToolCallingManager normalManager = manager(runStore, runRegistry, runCancellations, Duration.ZERO,
+                        null, realPreflight, inputStore, normalLaunch, runDraftStore);
+                SpToolCallingManager timeoutManager = manager(runStore, runRegistry, runCancellations,
+                        Duration.ofMillis(50), executor, realPreflight, inputStore, timeoutLaunch, runDraftStore);
+                PendingToolCall normalPending = localHostPending(runStore, normalRun);
+                PendingToolCall timeoutPending = localHostPending(runStore, timeoutRun);
 
-            String text = bounded.resolvePending(RUN_ID, prompt(), pending);
+                String normalText = normalManager.resolvePending(normalRun, localPrompt(normalRun), normalPending);
+                String timeoutText = timeoutManager.resolvePending(timeoutRun, localPrompt(timeoutRun),
+                        timeoutPending);
 
-            assertThat(text).contains("经用户确认后", "#" + JOB_ID, "MERP_HTAX_SS_140", "计税单元：0001");
-            assertThat(settled(pending).effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+                assertThat(normalText).as(summaryCase.expectedSummary()).contains("；筛选：" + summaryCase.expectedSummary());
+                assertThat(timeoutText).as(summaryCase.expectedSummary())
+                        .contains("；筛选：" + summaryCase.expectedSummary());
+                assertThat(timeoutText).as("normal and timeout summary must be verbatim equal")
+                        .isEqualTo(normalText);
+                assertThat(runStore.pending(normalRun, normalPending.getToolCallId()).effectiveOutcome())
+                        .isEqualTo(ToolOutcome.OK);
+                PendingToolCall settledTimeout = runStore.pending(timeoutRun, timeoutPending.getToolCallId());
+                assertThat(settledTimeout.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+                assertThat(summaryCase.expectedDropped()).isEqualTo(timeoutText.contains("部分条件不合法")
+                        || timeoutText.contains("未识别到有效的筛选条件"));
+            }
         } finally {
             executor.shutdownNow();
         }
@@ -190,7 +263,7 @@ class SpToolCallingManagerLaunchFactsTest {
             stubConfirmedDraft(new ExportJobInput.Item("MERP_HTAX_SS_140", Map.of()));
             when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
                 Thread.sleep(300);
-                return job();
+                return new LaunchResult(job(), invocation.getArgument(0), false);
             });
             when(this.jobService.findByTaskId(TASK_ID)).thenReturn(List.of());
             PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
@@ -255,6 +328,81 @@ class SpToolCallingManagerLaunchFactsTest {
         toolContext.put("sessionId", SESSION_ID);
         return new Prompt(List.of(new UserMessage("继续启动导出")),
                 ToolCallingChatOptions.builder().toolContext(toolContext).build());
+    }
+
+    private ToolPreflightService realPreflight(DefinitionCatalog catalog, ExportFilterOptionService optionService,
+                                               ExportFilterDraftStore runDraftStore) {
+        ExportFilterSchemaService schemas = new ExportFilterSchemaService(catalog);
+        ToolPreflightService real = ToolPreflightServiceTestFactory.create(this.jobService,
+                mock(TaskFileRepository.class), mock(DefinitionService.class));
+        real.setExportFilterSchemaService(schemas);
+        real.setExportFilterConditionValidator(new ExportFilterConditionValidator(schemas, optionService));
+        real.setExportFilterOptionService(optionService);
+        real.setExportFilterDraftStore(runDraftStore);
+        return real;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ExportJobInputStore realInputStore(Map<String, String> storage) {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> values = mock(ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(values);
+        when(values.get(anyString())).thenAnswer(invocation -> storage.get(invocation.getArgument(0)));
+        when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class))).thenAnswer(invocation -> {
+            List<String> keys = invocation.getArgument(1);
+            storage.put(keys.getFirst(), invocation.getArgument(2));
+            return 1L;
+        });
+        return new ExportJobInputStore(redis, new AppProperties());
+    }
+
+    private SpToolCallingManager manager(TestRunStore runStore, RunRegistry runRegistry,
+                                         CancellationRegistry runCancellations, Duration execTimeout,
+                                         ExecutorService executor, ToolPreflightService toolPreflight,
+                                         ExportJobInputStore inputStore, ExportLaunchService launches,
+                                         ExportFilterDraftStore runDraftStore) {
+        AiProperties localProperties = new AiProperties();
+        localProperties.getTool().setExecTimeout(execTimeout);
+        SpToolCallingManager created = new SpToolCallingManager(runStore, runRegistry, this.gate,
+                this.toolRegistry, new MessageJsonCodec(), new ToolActivityBeacon(), runCancellations,
+                new ToolResultLimiter(localProperties), List.of(), toolPreflight, null, null, null,
+                localProperties, executor);
+        created.setExportFilterDraftStore(runDraftStore);
+        created.setExportLaunchService(launches);
+        created.setJobService(this.jobService);
+        created.setExportJobInputStore(inputStore);
+        return created;
+    }
+
+    private static void seedRun(TestRunStore runStore, String runId) {
+        RunSnapshot snapshot = runStore.seedRun(runId, SESSION_ID);
+        snapshot.setContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()).toMap());
+        runStore.save(snapshot);
+    }
+
+    private static PendingToolCall localHostPending(TestRunStore runStore, String runId) {
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId(ExportStartForm.toolCallId(runId, TASK_ID));
+        pending.setName(AiToolNames.START_EXPORT);
+        pending.setType("function");
+        pending.setArguments("{\"taskId\":\"" + TASK_ID + "\"}");
+        pending.setKind(PendingToolCall.KIND_CONFIRM);
+        pending.setStatus(PendingToolCall.APPROVED);
+        pending.setHostIssued(true);
+        runStore.putPending(runId, pending);
+        return pending;
+    }
+
+    private static Prompt localPrompt(String runId) {
+        Map<String, Object> toolContext = new LinkedHashMap<>();
+        toolContext.put("runId", runId);
+        toolContext.put("sessionId", SESSION_ID);
+        return new Prompt(List.of(new UserMessage("继续启动导出")),
+                ToolCallingChatOptions.builder().toolContext(toolContext).build());
+    }
+
+    private record SummaryCase(String defCode, Map<String, Object> inputConditions, boolean expectedDropped,
+                               String expectedSummary) {
     }
 
     private static Job job() {

@@ -1,5 +1,7 @@
 package com.example.configmgr.export.filter;
 
+import com.example.configmgr.ai.gate.LaunchNormalization;
+import com.example.configmgr.ai.gate.LaunchResult;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.job.entity.Job;
@@ -13,11 +15,11 @@ import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongConsumer;
 
 @Service
@@ -35,7 +37,7 @@ public class ExportLaunchService {
     private final TaskService taskService;
 
     @Transactional
-    public Job launch(@NonNull ExportJobInput submitted) {
+    public LaunchResult launch(@NonNull ExportJobInput submitted) {
         return launch(submitted, jobId -> {
         });
     }
@@ -47,17 +49,26 @@ public class ExportLaunchService {
      * 创建的那一行 id，而不是按任务/时间猜测的候选。回调不得抛异常（抛了会让作业事务回滚）。
      */
     @Transactional
-    public Job launch(@NonNull ExportJobInput submitted, @NonNull LongConsumer onJobCreated) {
+    public LaunchResult launch(@NonNull ExportJobInput submitted, @NonNull LongConsumer onJobCreated) {
         Objects.requireNonNull(onJobCreated, "onJobCreated");
-        ExportFilterDraftStore.Draft confirmed = validate(submitted);
+        LaunchNormalization normalization = validate(submitted);
+        ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(normalization.items(),
+                submitted.revision());
         TenantUser identity = RequestContextUtils.require();
-        return this.jobService.createAndStartExport(submitted.taskId(), jobId -> {
-            this.inputStore.freeze(identity.tenantId(), identity.userId(), jobId, submitted.taskId(), confirmed);
+        AtomicReference<ExportJobInput> frozen = new AtomicReference<>();
+        Job job = this.jobService.createAndStartExport(submitted.taskId(), jobId -> {
+            frozen.set(this.inputStore.freeze(identity.tenantId(), identity.userId(), jobId, submitted.taskId(),
+                    confirmed, normalization.conditionsDropped()));
             onJobCreated.accept(jobId);
         });
+        ExportJobInput frozenInput = frozen.get();
+        if (frozenInput == null) {
+            throw new IllegalStateException("Export job input was not frozen during launch");
+        }
+        return new LaunchResult(job, frozenInput, normalization.conditionsDropped());
     }
 
-    private ExportFilterDraftStore.Draft validate(ExportJobInput submitted) {
+    private LaunchNormalization validate(ExportJobInput submitted) {
         this.taskService.lockForUpdate(submitted.taskId());
         List<TaskItem> selected = this.taskItemRepository.findByTaskIdOrderBySortOrder(submitted.taskId());
         if (CollectionUtils.isEmpty(submitted.items())
@@ -68,15 +79,13 @@ public class ExportLaunchService {
         for (TaskItem item : selected) {
             selectedCodes.add(item.getDefCode());
         }
-        List<ExportJobInput.Item> normalized = new ArrayList<>();
         Set<String> submittedCodes = new HashSet<>();
         for (ExportJobInput.Item item : submitted.items()) {
             if (!selectedCodes.contains(item.defCode()) || !submittedCodes.add(item.defCode())) {
                 throw new IllegalArgumentException("Export configuration selection does not match the task");
             }
-            normalized.add(this.conditionValidator.normalizeLaunchItem(item));
         }
-        return new ExportFilterDraftStore.Draft(normalized, submitted.revision());
+        return this.conditionValidator.normalizeLaunchItems(submitted.items());
     }
 
 }

@@ -365,10 +365,8 @@ public class RunContextRefresher {
         }
         List<String> defCodes = TaskService.effectiveDefinitionCodes(task,
                 requestedDefCodes(args).map(RequestedDefCodes::codes).orElse(List.of()), false);
-        if (defCodes.isEmpty()) {
-            // 归一后的有效最终集合为空（任务本身没有配置项）：没有条目可承载条件，清掉当前 run 草案，
-            // 避免重新勾选同一配置后旧字段/公共计税单元复活；明确清空已在上方单独处理。
-            writeExportFilterDraft(runId, List.of());
+        if (CollectionUtils.isEmpty(defCodes)) {
+            // 归一后的有效最终集合为空且非明确清空：不写空 draft，保留创建条件供后续选择消费。
             return;
         }
         List<ExportJobInput.Item> items = mergedDraftItems(runId, task, defCodes, conditions);
@@ -383,7 +381,8 @@ public class RunContextRefresher {
                 conditionsByCode.put(item.getDefCode(), Map.of());
             }
         }
-        applyCurrentExportFilterDraft(runId, conditionsByCode);
+        Set<String> drafted = new LinkedHashSet<>();
+        applyCurrentExportFilterDraft(runId, conditionsByCode, drafted);
         if (!conditions.isObject() || conditions.isEmpty()) {
             for (String defCode : defCodes) {
                 conditionsByCode.put(defCode, Map.of());
@@ -392,24 +391,27 @@ public class RunContextRefresher {
             if (this.exportFilterConditionValidator == null) {
                 throw new IllegalStateException("Export filter validation is unavailable");
             }
-            applyValidatedExportConditions(defCodes, conditions, conditionsByCode);
+            applyValidatedExportConditions(defCodes, conditions, conditionsByCode, drafted);
         }
         return assembleExportFilterDraftItems(defCodes, conditionsByCode);
     }
 
-    private void applyCurrentExportFilterDraft(String runId, Map<String, Map<String, Object>> conditionsByCode) {
+    private void applyCurrentExportFilterDraft(String runId, Map<String, Map<String, Object>> conditionsByCode,
+                                               Set<String> drafted) {
         ExportFilterDraftStore.Draft current = readExportFilterDraft(runId);
         if (current != null) {
             for (ExportJobInput.Item item : current.items()) {
                 if (item != null) {
                     conditionsByCode.put(item.defCode(), item.conditions());
+                    drafted.add(item.defCode());
                 }
             }
         }
     }
 
     private void applyValidatedExportConditions(List<String> defCodes, JsonNode conditions,
-                                                Map<String, Map<String, Object>> conditionsByCode) {
+                                                Map<String, Map<String, Object>> conditionsByCode,
+                                                Set<String> drafted) {
         Set<String> named = namedDefCodes(conditions);
         Map<String, Map<String, Object>> built = new LinkedHashMap<>();
         for (ExportJobInput.Item item : this.exportFilterConditionValidator
@@ -422,6 +424,10 @@ public class RunContextRefresher {
             Map<String, Object> target = built.get(defCode);
             if (target == null) {
                 // 后台单项层级不可确认：跳过该配置本次更新，保留已有草案条件（不按非 TAX_UNIT 清理）
+                continue;
+            }
+            if (!named.contains(defCode) && drafted.contains(defCode)) {
+                // 已有草案条目（包括显式空条件）继续优先于创建候选。
                 continue;
             }
             Map<String, Object> existing = conditionsByCode.getOrDefault(defCode, Map.of());

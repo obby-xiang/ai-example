@@ -203,6 +203,11 @@ public class ExportStartForm extends HostForm {
             }
             return Optional.empty();
         }
+        RunSnapshot persisted = this.store.get(runId);
+        if (persisted != null) {
+            persisted.setContext(context.toMap());
+            this.store.save(persisted);
+        }
         return Optional.of(confirm(toolCallId, arguments, report));
     }
 
@@ -271,12 +276,12 @@ public class ExportStartForm extends HostForm {
         context.setStep(selected.getCurrentStep());
         context.setTaskStatus(selected.getStatus().name());
         Map<String, Object> extra = ObjectUtils.getIfNull(context.getExtra(), LinkedHashMap::new);
-        // 选择已持久化：续接候选与“预填覆盖”标记到此结束，后续以任务选择为权威。
+        // 选择已持久化：续接候选与“预填覆盖”标记到此结束，后续以任务选择为权威；
+        // 创建条件保留到 prepareExport 成功写入 draft 后再清理。
         extra.remove(RunContextRefresher.EXTRA_CREATE_TASK_DEF_CODES);
         extra.remove(RunContextRefresher.EXTRA_CREATE_TASK_TASK_ID);
         extra.remove(RunContextRefresher.EXTRA_CREATE_TASK_RUN_ID);
         extra.remove(RunContextRefresher.EXTRA_CREATE_TASK_SELECTION_UPDATE);
-        extra.remove(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
         extra.put(TaskSlots.EXTRA_KEY,
                 new TaskSlots(selected.getType().name(), savedCodes, false, true).toMap());
         context.setExtra(extra);
@@ -292,6 +297,10 @@ public class ExportStartForm extends HostForm {
         if (result != ParkResult.PARKED) {
             throw new IllegalStateException("Export launch confirmation was not parked after definition save runId="
                     + runId + " taskId=" + taskId + " result=" + result);
+        }
+        Map<String, Object> parkedExtra = context.getExtra();
+        if (parkedExtra != null) {
+            parkedExtra.remove(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS);
         }
         return ParkResult.PARKED;
     }

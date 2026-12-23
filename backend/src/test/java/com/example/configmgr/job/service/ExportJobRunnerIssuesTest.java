@@ -171,7 +171,7 @@ class ExportJobRunnerIssuesTest {
                             SYS_PARAM.equals(item.getDefCode()) ? conditions : java.util.Map.of()))
                     .toList();
             this.inputStore.freeze(1L, 101L, job.getId(), job.getTaskId(),
-                    new ExportFilterDraftStore.Draft(items, 1L));
+                    new ExportFilterDraftStore.Draft(items, 1L), false);
             return job;
         } catch (Exception ex) {
             throw new IllegalStateException(ex);

@@ -147,7 +147,7 @@ class ConditionOperatorGuardTest {
         job = jobRepository.save(job);
         this.inputStore.freeze(1L, 101L, job.getId(), taskId, new ExportFilterDraftStore.Draft(List.of(
                 new ExportJobInput.Item(DEF, Map.of("fields", List.of(
-                        Map.of("fieldCode", "paramKey", "operator", "BETWEEN", "value", "a"))))), 1L));
+                        Map.of("fieldCode", "paramKey", "operator", "BETWEEN", "value", "a"))))), 1L), false);
         exportJobRunner.run(job);
 
         Job finished = jobRepository.findById(job.getId()).orElseThrow();

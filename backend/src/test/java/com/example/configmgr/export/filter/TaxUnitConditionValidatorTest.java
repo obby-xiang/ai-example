@@ -28,8 +28,7 @@ class TaxUnitConditionValidatorTest {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
         when(schemaService.schemaFor("MERP_HTAX_SS_040")).thenReturn(List.of(new ExportFilterDefinition(
                 TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
-        when(schemaService.executionQueryKey("MERP_HTAX_SS_040", TaxUnitCatalog.COMMON_FIELD_CODE))
-                .thenReturn("taxUnitCode");
+        when(schemaService.levelFor("MERP_HTAX_SS_040")).thenReturn("TAX_UNIT");
         ExportFilterOptionService optionService = new ExportFilterOptionService(mock(DefinitionCatalog.class),
                 mock(FormOptionSourceRegistry.class), new TaxUnitCatalog());
         ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, optionService);
@@ -297,9 +296,9 @@ class TaxUnitConditionValidatorTest {
         ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
         List<ExportJobInput.Item> items = List.of(
                 new ExportJobInput.Item("TAX_A", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0001"))),
-                new ExportJobInput.Item("TAX_B", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0002"))));
+                new ExportJobInput.Item("TAX_B", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0001"))));
 
-        List<ExportJobInput.Item> normalized = validator.normalizeLaunchItems(items);
+        List<ExportJobInput.Item> normalized = validator.normalizeLaunchItems(items).items();
 
         assertThat(normalized).hasSize(2);
         assertThat(reads).hasValue(1);

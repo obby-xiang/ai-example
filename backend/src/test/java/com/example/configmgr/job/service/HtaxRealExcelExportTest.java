@@ -1,5 +1,6 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.gate.LaunchNormalization;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.export.filter.ExportFilterConditionValidator;
@@ -40,6 +41,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -118,11 +120,12 @@ class HtaxRealExcelExportTest {
         ExportJobInputStore delegate = new ExportJobInputStore(redis, new AppProperties());
         doAnswer(invocation -> {
             ExportJobInput frozen = delegate.freeze(invocation.getArgument(0), invocation.getArgument(1),
-                    invocation.getArgument(2), invocation.getArgument(3), invocation.getArgument(4));
+                    invocation.getArgument(2), invocation.getArgument(3), invocation.getArgument(4),
+                    invocation.getArgument(5));
             this.frozenInput.set(frozen);
             return frozen;
         }).when(this.inputStore).freeze(anyLong(), anyLong(), anyLong(), anyLong(),
-                any(ExportFilterDraftStore.Draft.class));
+                any(ExportFilterDraftStore.Draft.class), anyBoolean());
         when(this.inputStore.read(anyLong(), anyLong(), anyLong())).thenAnswer(invocation ->
                 delegate.read(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2)));
         doAnswer(invocation -> {
@@ -189,6 +192,25 @@ class HtaxRealExcelExportTest {
     }
 
     @Test
+    void taxUnitDefinitionsWithoutTaxUnitCodeKeepCommonConditionWhileGlobalDropsIt() {
+        for (String defCode : List.of("MERP_HTAX_SS_150", "MERP_HTAX_SS_170", "MERP_HTAX_SS_210")) {
+            LaunchNormalization normalized = this.conditionValidator.normalizeLaunchItems(List.of(
+                    new ExportJobInput.Item(defCode, Map.of("taxCalcCommunityCode", List.of("0001")))));
+
+            assertThat(normalized.conditionsDropped()).as(defCode).isFalse();
+            assertThat(normalized.items().getFirst().conditions()).as(defCode).isEqualTo(Map.of("fields", List.of(
+                    Map.of("fieldCode", "taxCalcCommunityCode", "operator", "IN", "value", List.of("0001")))));
+        }
+        for (String defCode : List.of("MERP_HTAX_SS_180", "MERP_HTAX_SS_190")) {
+            LaunchNormalization normalized = this.conditionValidator.normalizeLaunchItems(List.of(
+                    new ExportJobInput.Item(defCode, Map.of("taxCalcCommunityCode", List.of("0001")))));
+
+            assertThat(normalized.conditionsDropped()).as(defCode).isTrue();
+            assertThat(normalized.items().getFirst().conditions()).as(defCode).isEmpty();
+        }
+    }
+
+    @Test
     void taxRuleExportFor0021WritesSeededRowToExcel() throws Exception {
         Job job = runExport(List.of(DEF_140), """
                 {"fields":[
@@ -214,7 +236,7 @@ class HtaxRealExcelExportTest {
         }
         assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
         verify(this.inputStore, never()).freeze(anyLong(), anyLong(), anyLong(), anyLong(),
-                any(ExportFilterDraftStore.Draft.class));
+                any(ExportFilterDraftStore.Draft.class), anyBoolean());
         verify(this.asyncJobExecutor, never()).execute(any());
     }
 
@@ -226,7 +248,7 @@ class HtaxRealExcelExportTest {
         ExportJobInput submitted = new ExportJobInput(task.getId(), items, 7L, "stale-client-fingerprint");
         Job job;
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-            job = this.exportLaunchService.launch(submitted);
+            job = this.exportLaunchService.launch(submitted).job();
         }
         ExportJobInput frozen = this.frozenInput.get();
         assertThat(frozen).isNotNull();
@@ -236,7 +258,7 @@ class HtaxRealExcelExportTest {
         assertThat(frozen.items()).isEqualTo(items.stream().map(this.conditionValidator::normalizeLaunchItem).toList());
         assertThat(this.jobRepository.findByTaskId(task.getId())).hasSize(1);
         verify(this.inputStore, times(1)).freeze(anyLong(), anyLong(), anyLong(), anyLong(),
-                any(ExportFilterDraftStore.Draft.class));
+                any(ExportFilterDraftStore.Draft.class), anyBoolean());
         verify(this.asyncJobExecutor, times(1)).execute(job);
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             this.exportJobRunner.run(job);

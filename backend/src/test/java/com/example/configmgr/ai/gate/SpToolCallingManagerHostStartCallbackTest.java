@@ -19,6 +19,7 @@ import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportJobInputStore;
 import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
@@ -99,6 +100,8 @@ class SpToolCallingManagerHostStartCallbackTest {
 
 	private final ExportLaunchService launchService = mock(ExportLaunchService.class);
 
+	private final ExportJobInputStore inputStore = mock(ExportJobInputStore.class);
+
 	private final JobService jobService = mock(JobService.class);
 
 	private final SpToolCallingManager manager = manager(Duration.ZERO, null);
@@ -117,6 +120,7 @@ class SpToolCallingManagerHostStartCallbackTest {
 		created.setExportFilterDraftStore(this.draftStore);
 		created.setExportLaunchService(this.launchService);
 		created.setJobService(this.jobService);
+		created.setExportJobInputStore(this.inputStore);
 		return created;
 	}
 
@@ -136,8 +140,14 @@ class SpToolCallingManagerHostStartCallbackTest {
 			.thenAnswer(invocation -> {
 				Job job = job(LocalDateTime.now());
 				invocation.getArgument(1, LongConsumer.class).accept(job.getId());
-				return job;
+				return launched(invocation.getArgument(0), job);
 			});
+		when(this.preflight.normalizeExportLaunchItems(any(ExportJobInput.class)))
+			.thenAnswer(invocation -> new LaunchNormalization(
+					invocation.getArgument(0, ExportJobInput.class).items(), false));
+		when(this.inputStore.readFrozen(1L, 101L, JOB_ID))
+			.thenReturn(new ExportJobInputStore.Frozen(new ExportJobInput(TASK_ID,
+					List.of(new ExportJobInput.Item("MERP_HTAX_SS_140", Map.of())), 2L, "sha256:x"), false));
 	}
 
 	@AfterEach
@@ -279,7 +289,7 @@ class SpToolCallingManagerHostStartCallbackTest {
 		fresh.setHostIssued(true);
 		this.store.settlementCopy = fresh;
 		when(this.launchService.launch(any(ExportJobInput.class), any()))
-				.thenAnswer(invocation -> unidentifiedJob());
+				.thenAnswer(invocation -> launched(invocation.getArgument(0), unidentifiedJob()));
 
 		assertThat(fresh.getCreatedJobId()).as("fresh 副本初始无 id").isNull();
 		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
@@ -303,7 +313,7 @@ class SpToolCallingManagerHostStartCallbackTest {
 		fresh.setCreatedJobId(900L);
 		this.store.settlementCopy = fresh;
 		when(this.launchService.launch(any(ExportJobInput.class), any()))
-				.thenAnswer(invocation -> unidentifiedJob());
+				.thenAnswer(invocation -> launched(invocation.getArgument(0), unidentifiedJob()));
 
 		this.manager.resolvePending(RUN_ID, prompt(), pending);
 
@@ -327,9 +337,11 @@ class SpToolCallingManagerHostStartCallbackTest {
 		when(holder.getAndSet(any())).thenAnswer(invocation -> takes.getAndIncrement() == 0 ? 700L : null);
 		Class<?> scopeType = Class.forName("com.example.configmgr.ai.gate.SpToolCallingManager$JobExecutionScope");
 		java.lang.reflect.Constructor<?> scopeConstructor = scopeType
-				.getDeclaredConstructor(Prompt.class, java.util.concurrent.atomic.AtomicReference.class);
+				.getDeclaredConstructor(Prompt.class, java.util.concurrent.atomic.AtomicReference.class,
+						java.util.concurrent.atomic.AtomicReference.class);
 		scopeConstructor.setAccessible(true);
-		Object scope = scopeConstructor.newInstance(prompt(), holder);
+		Object scope = scopeConstructor.newInstance(prompt(), holder,
+				new java.util.concurrent.atomic.AtomicReference<Job.JobStatus>());
 		Class<?> executionType = Class.forName("com.example.configmgr.ai.gate.SpToolCallingManager$ToolExecution");
 		java.lang.reflect.Constructor<?> executionConstructor = executionType
 				.getDeclaredConstructor(String.class, boolean.class, boolean.class, boolean.class);
@@ -353,7 +365,7 @@ class SpToolCallingManagerHostStartCallbackTest {
 			RunSnapshot snapshot = this.store.get(RUN_ID);
 			snapshot.setStatus(RunSnapshot.CANCELLED);
 			this.store.save(snapshot);
-			return job(LocalDateTime.now());
+			return launched(invocation.getArgument(0), job(LocalDateTime.now()));
 		});
 
 		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
@@ -378,6 +390,38 @@ class SpToolCallingManagerHostStartCallbackTest {
 		assertThat(settled.getCreatedJobId()).isEqualTo(JOB_ID);
 		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
 		verify(this.launchService, times(1)).launch(any(ExportJobInput.class), any());
+	}
+
+	@Test
+	void timeoutExactJobWithUnreadableFrozenInputStaysUnknown() {
+		timeoutLaunch(true);
+		when(this.jobService.findById(JOB_ID)).thenReturn(job(LocalDateTime.now()));
+		when(this.inputStore.readFrozen(1L, 101L, JOB_ID)).thenThrow(new IllegalStateException("frozen store down"));
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+		String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("结局未知");
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(settled.isExecuted()).isFalse();
+	}
+
+	@Test
+	void timeoutExactJobWithMismatchedFrozenInputStaysUnknown() {
+		timeoutLaunch(true);
+		when(this.jobService.findById(JOB_ID)).thenReturn(job(LocalDateTime.now()));
+		when(this.inputStore.readFrozen(1L, 101L, JOB_ID))
+				.thenReturn(new ExportJobInputStore.Frozen(new ExportJobInput(TASK_ID,
+						List.of(new ExportJobInput.Item("MERP_HTAX_SS_140", Map.of())), 9L, "sha256:x"), false));
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+
+		String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("结局未知");
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.UNKNOWN);
+		assertThat(settled.isExecuted()).isFalse();
 	}
 
 	@Test
@@ -419,7 +463,7 @@ class SpToolCallingManagerHostStartCallbackTest {
 		when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
 			store.failLedgerRead = true;
 			sleepThroughTimeout();
-			return job(LocalDateTime.now());
+			return launched(invocation.getArgument(0), job(LocalDateTime.now()));
 		});
 		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
 
@@ -449,7 +493,7 @@ class SpToolCallingManagerHostStartCallbackTest {
 			// 另一实例在本次 launch 期间落账：执行前读不到，对账读可见。
 			store.revealDeferredLedger();
 			sleepThroughTimeout();
-			return job(LocalDateTime.now());
+			return launched(invocation.getArgument(0), job(LocalDateTime.now()));
 		});
 
 		String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
@@ -549,7 +593,7 @@ class SpToolCallingManagerHostStartCallbackTest {
 		when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
 			launchEntered.countDown();
 			sleepThroughTimeout();
-			return job(LocalDateTime.now());
+			return launched(invocation.getArgument(0), job(LocalDateTime.now()));
 		});
 		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
 
@@ -585,7 +629,8 @@ class SpToolCallingManagerHostStartCallbackTest {
 	void launchReturningNullJobIdStaysUnknown() {
 		Job noId = job(LocalDateTime.now());
 		noId.setId(null);
-		when(this.launchService.launch(any(ExportJobInput.class), any())).thenReturn(noId);
+		when(this.launchService.launch(any(ExportJobInput.class), any()))
+				.thenAnswer(invocation -> launched(invocation.getArgument(0), noId));
 		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
 
 		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
@@ -605,7 +650,7 @@ class SpToolCallingManagerHostStartCallbackTest {
 				invocation.getArgument(1, LongConsumer.class).accept(JOB_ID);
 			}
 			sleepThroughTimeout();
-			return job(LocalDateTime.now());
+			return launched(invocation.getArgument(0), job(LocalDateTime.now()));
 		});
 	}
 
@@ -616,6 +661,10 @@ class SpToolCallingManagerHostStartCallbackTest {
 		catch (InterruptedException ex) {
 			Thread.currentThread().interrupt();
 		}
+	}
+
+	private static LaunchResult launched(ExportJobInput input, Job job) {
+		return new LaunchResult(job, input, false);
 	}
 
 	private static Job job(LocalDateTime createdAt) {

@@ -59,6 +59,7 @@ import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportJobInputStore;
 import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
@@ -343,6 +344,11 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private JobService jobService;
 
+    /**
+     * 超时精确对账的冻结输入来源；null = 无法核对，保持未知。
+     */
+    private ExportJobInputStore exportJobInputStore;
+
     @Autowired(required = false)
     public void setExportFilterDraftStore(ExportFilterDraftStore draftStore) {
         this.exportFilterDraftStore = draftStore;
@@ -356,6 +362,11 @@ public class SpToolCallingManager implements ToolCallingManager {
     @Autowired(required = false)
     public void setJobService(JobService jobService) {
         this.jobService = jobService;
+    }
+
+    @Autowired(required = false)
+    public void setExportJobInputStore(ExportJobInputStore exportJobInputStore) {
+        this.exportJobInputStore = exportJobInputStore;
     }
 
     /**
@@ -3474,7 +3485,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             throw new IllegalStateException("Export launch service is not configured");
         }
         try {
-            Job job = executeHostLaunchBounded(runId, prompt, pending);
+            LaunchResult launched = executeHostLaunchBounded(runId, prompt, pending);
+            Job job = launched == null ? null : launched.job();
             if (job == null || job.getId() == null) {
                 // 同步返回不可识别的结果：不是超时。工具已执行（调用返回了），但作业是否创建不可知；
                 // 用既有 RESULT_MISSING + UNKNOWN 表达，写台账防止重放时再次启动。
@@ -3488,7 +3500,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             recordCreatedJobId(prompt, job.getId());
             pending.setOutcome(ToolOutcome.OK.wire());
             pending.setCode(null);
-            return new ToolExecution(launchStartedText(job, pending), true, false);
+            return new ToolExecution(launchStartedText(launched, pending), true, false);
         } catch (ToolExecutionTimeoutException ex) {
             return reconcileHostStartTimeout(runId, prompt, pending, claimedAtMs, ex);
         } catch (ToolExecutorSaturatedException ex) {
@@ -3573,8 +3585,8 @@ public class SpToolCallingManager implements ToolCallingManager {
                 + "；创建受理快照 status=PENDING，进度由页面展示。本轮收尾，不查询或等待终态。";
     }
 
-    private Job executeHostLaunchBounded(String runId, Prompt prompt, PendingToolCall pending) {
-        Callable<Job> call = () -> this.exportLaunchService.launch(
+    private LaunchResult executeHostLaunchBounded(String runId, Prompt prompt, PendingToolCall pending) {
+        Callable<LaunchResult> call = () -> this.exportLaunchService.launch(
                 ToolPreflightService.readExportInput(pending.getArguments()),
                 jobId -> recordCreatedJobId(prompt, jobId));
         Duration timeout = this.properties.getTool().getExecTimeout();
@@ -3590,7 +3602,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         return executeBounded(call, timeout, pending.getName(), pending.getToolCallId());
     }
 
-    private String launchStartedText(Job job, PendingToolCall pending) {
+    private String launchStartedText(LaunchResult launched, PendingToolCall pending) {
+        Job job = launched == null ? null : launched.job();
         if (job == null || job.getId() == null) {
             return "导出作业已启动";
         }
@@ -3598,17 +3611,16 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (pending == null) {
             return base;
         }
-        ExportJobInput input;
-        try {
-            input = ToolPreflightService.readExportInput(pending.getArguments());
-        } catch (RuntimeException ex) {
-            log.warn("Failed to read export input for launch summary jobId={} toolCallId={}", job.getId(),
-                    pending.getToolCallId(), ex);
+        ExportJobInput input = launched.frozenInput();
+        if (input == null || CollectionUtils.isEmpty(input.items())) {
             return base;
         }
-        if (CollectionUtils.isEmpty(input.items())) {
-            return base;
-        }
+        return launchStartedText(job, pending, input, launched.conditionsDropped());
+    }
+
+    private String launchStartedText(Job job, PendingToolCall pending, ExportJobInput input,
+                                     boolean conditionsDropped) {
+        String base = "导出作业已启动（作业 #" + job.getId() + "）";
         boolean confirmed = PendingToolCall.KIND_CONFIRM.equals(pending.getKind())
                 && (PendingToolCall.APPROVED.equals(pending.getStatus())
                 || PendingToolCall.EXECUTED.equals(pending.getStatus()));
@@ -3616,16 +3628,8 @@ public class SpToolCallingManager implements ToolCallingManager {
                 .map(ExportJobInput.Item::defCode)
                 .filter(StringUtils::isNotBlank)
                 .toList(), "、");
-        String filters = null;
-        if (this.preflight != null) {
-            try {
-                filters = this.preflight.exportAppliedConditionSummary(input);
-            } catch (RuntimeException ex) {
-                log.warn("failed to summarize export conditions for launch message; falling back to confirmation card reference jobId={} toolCallId={}",
-                        job.getId(), pending.getToolCallId(), ex);
-                filters = null;
-            }
-        }
+        String filters = this.preflight == null ? null
+                : this.preflight.exportAppliedConditionSummary(input, conditionsDropped);
         if (StringUtils.isBlank(filters)) {
             filters = "筛选条件以本次启动确认卡为准";
         }
@@ -3737,17 +3741,96 @@ public class SpToolCallingManager implements ToolCallingManager {
                 && taskId != null && taskId.equals(job.getTaskId())) {
             recordCreatedJobId(prompt, job.getId());
             pending.setCreatedJobId(job.getId());
+            if (ObjectUtils.notEqual(AiToolNames.START_EXPORT, pending.getName())) {
+                pending.setOutcome(ToolOutcome.OK.wire());
+                pending.setCode(null);
+                log.info("host start timeout reconciled by exact created job runId={} tool={} taskId={} jobId={}",
+                        runId, pending.getName(), taskId, job.getId());
+                return new ToolExecution(precheckStartedText(job, pending), true, false);
+            }
+            FrozenLaunch frozen = reconcileTimeoutFrozenInput(runId, pending, taskId, job.getId());
+            if (frozen == null) {
+                return hostStartUnknown(pending);
+            }
+            String text;
+            try {
+                text = launchStartedText(job, pending, frozen.input(), frozen.conditionsDropped());
+            } catch (RuntimeException ex) {
+                log.warn("host start_export timeout frozen input summary failed (stays unknown) runId={} jobId={}",
+                        runId, job.getId(), ex);
+                return hostStartUnknown(pending);
+            }
             pending.setOutcome(ToolOutcome.OK.wire());
             pending.setCode(null);
             log.info("host start timeout reconciled by exact created job runId={} tool={} taskId={} jobId={}",
                     runId, pending.getName(), taskId, job.getId());
-            String text = AiToolNames.START_PRECHECK.equals(pending.getName())
-                    ? precheckStartedText(job, pending) : launchStartedText(job, pending);
             return new ToolExecution(text, true, false);
         }
         log.warn("host start_export timeout found created job id but could not confirm it; outcome stays unknown runId={} jobId={}",
                 runId, exactJobId);
         return hostStartUnknown(pending);
+    }
+
+    private FrozenLaunch reconcileTimeoutFrozenInput(String runId, PendingToolCall pending, long taskId, long jobId) {
+        if (this.exportJobInputStore == null || this.preflight == null) {
+            log.warn("host start_export timeout frozen input verification is unavailable (stays unknown) runId={} jobId={}",
+                    runId, jobId);
+            return null;
+        }
+        ExportJobInputStore.Frozen frozen;
+        try {
+            frozen = this.exportJobInputStore.readFrozen(RequestContextUtils.getTenantId(),
+                    RequestContextUtils.getUserId(), jobId);
+        } catch (RuntimeException ex) {
+            log.warn("host start_export timeout could not read frozen input (stays unknown) runId={} jobId={}",
+                    runId, jobId, ex);
+            return null;
+        }
+        if (frozen == null) {
+            log.warn("host start_export timeout frozen input is missing (stays unknown) runId={} jobId={}",
+                    runId, jobId);
+            return null;
+        }
+        ExportJobInput candidate;
+        try {
+            candidate = ToolPreflightService.readExportInput(pending.getArguments());
+        } catch (RuntimeException ex) {
+            log.warn("host start_export timeout confirmed input is unreadable (stays unknown) runId={} jobId={}",
+                    runId, jobId, ex);
+            return null;
+        }
+        if (!isFrozenInputMatched(candidate, taskId, frozen.input())) {
+            log.warn("host start_export timeout frozen input does not match confirmed input (stays unknown) runId={} jobId={}",
+                    runId, jobId);
+            return null;
+        }
+        LaunchNormalization normalized;
+        try {
+            normalized = this.preflight.normalizeExportLaunchItems(candidate);
+        } catch (RuntimeException ex) {
+            log.warn("host start_export timeout frozen input normalization failed (stays unknown) runId={} jobId={}",
+                    runId, jobId, ex);
+            return null;
+        }
+        if (normalized == null || ObjectUtils.notEqual(normalized.items(), frozen.input().items())) {
+            log.warn("host start_export timeout frozen input items do not match normalization (stays unknown) runId={} jobId={}",
+                    runId, jobId);
+            return null;
+        }
+        return new FrozenLaunch(frozen.input(), frozen.conditionsDropped());
+    }
+
+    private static boolean isFrozenInputMatched(ExportJobInput candidate, long taskId, ExportJobInput frozen) {
+        return candidate.taskId() == taskId && frozen.taskId() == taskId
+                && candidate.revision() == frozen.revision()
+                && Objects.equals(defCodes(candidate.items()), defCodes(frozen.items()));
+    }
+
+    private static List<String> defCodes(List<ExportJobInput.Item> items) {
+        return items.stream().map(ExportJobInput.Item::defCode).toList();
+    }
+
+    private record FrozenLaunch(ExportJobInput input, boolean conditionsDropped) {
     }
 
     /**

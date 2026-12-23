@@ -1,5 +1,6 @@
 package com.example.configmgr.export.filter;
 
+import com.example.configmgr.ai.gate.LaunchResult;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.config.AppProperties;
@@ -18,15 +19,15 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
 
-import java.util.concurrent.atomic.AtomicBoolean;
-
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -40,6 +41,8 @@ import static org.mockito.Mockito.when;
 
 class ExportLaunchServiceTest {
 
+    private static final String COMMON = TaxUnitCatalog.COMMON_FIELD_CODE;
+
     @Test
     void freezesAndStartsExactlyOneJobWithCurrentValues() {
         LaunchFixture fixture = new LaunchFixture();
@@ -51,7 +54,7 @@ class ExportLaunchServiceTest {
                 new ExportJobInput.Item("CURRENCY", Map.of("code", "CNY")),
                 new ExportJobInput.Item("DOC_TYPE", Map.of())), 9L, "stale-fingerprint");
 
-        Job launched;
+        LaunchResult launched;
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             launched = fixture.launchService.launch(submitted);
             assertThatThrownBy(() -> fixture.launchService.launch(submitted))
@@ -59,17 +62,19 @@ class ExportLaunchServiceTest {
                     .hasMessageContaining("JOB_ALREADY_RUNNING");
         }
 
-        assertThat(launched.getId()).isEqualTo(501L);
-        verify(fixture.jobRepository, times(1)).save(any(Job.class));
-        verify(fixture.asyncJobExecutor, times(1)).execute(launched);
-        ExportJobInput frozen = fixture.inputStore.read(1L, 101L, 501L);
-        assertThat(frozen.taskId()).isEqualTo(42L);
-        assertThat(frozen.revision()).isEqualTo(9L);
-        assertThat(frozen.fingerprint()).startsWith("sha256:").isNotEqualTo("stale-fingerprint");
-        assertThat(frozen.items()).hasSize(2);
-        assertThat(frozen.items().getFirst().conditions()).isEqualTo(Map.of("fields", List.of(
+        assertThat(launched.job().getId()).isEqualTo(501L);
+        assertThat(launched.conditionsDropped()).isFalse();
+        assertThat(launched.frozenInput().taskId()).isEqualTo(42L);
+        assertThat(launched.frozenInput().revision()).isEqualTo(9L);
+        assertThat(launched.frozenInput().fingerprint()).startsWith("sha256:").isNotEqualTo("stale-fingerprint");
+        assertThat(launched.frozenInput().items()).hasSize(2);
+        assertThat(launched.frozenInput().items().getFirst().conditions()).isEqualTo(Map.of("fields", List.of(
                 Map.of("fieldCode", "code", "operator", "EQ", "value", "CNY"))));
-        assertThat(frozen.items().getLast().conditions()).isEmpty();
+        assertThat(launched.frozenInput().items().getLast().conditions()).isEmpty();
+        verify(fixture.jobRepository, times(1)).save(any(Job.class));
+        verify(fixture.asyncJobExecutor, times(1)).execute(launched.job());
+        ExportJobInput frozen = fixture.inputStore.read(1L, 101L, 501L);
+        assertThat(frozen).isEqualTo(launched.frozenInput());
     }
 
     @Test
@@ -81,7 +86,7 @@ class ExportLaunchServiceTest {
         selected.setDefCode("CURRENCY");
         when(fixture.taskService.lockForUpdate(42L)).thenAnswer(invocation -> {
             locked.set(true);
-            return null;
+            return fixture.task;
         });
         when(fixture.taskItemRepository.findByTaskIdOrderBySortOrder(42L)).thenAnswer(invocation -> {
             assertThat(locked).as("task row lock must be held before reading selection").isTrue();
@@ -97,7 +102,7 @@ class ExportLaunchServiceTest {
     }
 
     @Test
-    void emptyMultiSelectMeansTheFieldIsNotUsed() {
+    void emptyMultiSelectMeansTheFieldIsNotUsedWithoutDropping() {
         LaunchFixture fixture = new LaunchFixture();
         fixture.select("TAX_RATE");
         fixture.schema("TAX_RATE", new ExportFilterDefinition(
@@ -105,12 +110,193 @@ class ExportLaunchServiceTest {
         ExportJobInput submitted = new ExportJobInput(42L, List.of(
                 new ExportJobInput.Item("TAX_RATE", Map.of("taxType", List.of()))), 1L, "old");
 
+        LaunchResult launched;
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-            fixture.launchService.launch(submitted);
+            launched = fixture.launchService.launch(submitted);
         }
 
-        ExportJobInput frozen = fixture.inputStore.read(1L, 101L, 501L);
-        assertThat(frozen.items().getFirst().conditions()).isEmpty();
+        assertThat(launched.frozenInput().items().getFirst().conditions()).isEmpty();
+        assertThat(launched.conditionsDropped()).isFalse();
+    }
+
+    @Test
+    void acceptsNullAndBlankScalarAsExplicitEmptyWithoutDropping() {
+        LaunchFixture fixture = new LaunchFixture();
+        fixture.select("CURRENCY");
+        fixture.schema("CURRENCY", new ExportFilterDefinition(
+                "code", "编码", ExportFilterControl.EXACT_TEXT, null, false));
+        Map<String, Object> conditions = new LinkedHashMap<>();
+        conditions.put("code", null);
+        ExportJobInput submitted = new ExportJobInput(42L,
+                List.of(new ExportJobInput.Item("CURRENCY", conditions)), 1L, "old");
+
+        LaunchResult launched;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            launched = fixture.launchService.launch(submitted);
+        }
+
+        assertThat(launched.frozenInput().items().getFirst().conditions()).isEmpty();
+        assertThat(launched.conditionsDropped()).isFalse();
+    }
+
+    @Test
+    void allBlankMultiSelectIsExplicitEmptyWithoutDropping() {
+        LaunchFixture fixture = new LaunchFixture();
+        fixture.select("TAX_RATE");
+        fixture.schema("TAX_RATE", new ExportFilterDefinition(
+                "taxType", "税种类型", ExportFilterControl.MULTI_SELECT, "static:TAX_RATE.taxType", false));
+        ExportJobInput submitted = new ExportJobInput(42L, List.of(
+                new ExportJobInput.Item("TAX_RATE", Map.of("taxType", Arrays.asList(" ", null, "")))), 1L, "old");
+
+        LaunchResult launched;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            launched = fixture.launchService.launch(submitted);
+        }
+
+        assertThat(launched.frozenInput().items().getFirst().conditions()).isEmpty();
+        assertThat(launched.conditionsDropped()).isFalse();
+    }
+
+    @Test
+    void partialBlankMultiSelectDropsBlanksAndDeduplicatesValidValues() {
+        LaunchFixture fixture = new LaunchFixture();
+        fixture.select("TAX_RATE");
+        fixture.schema("TAX_RATE", new ExportFilterDefinition(
+                "taxType", "税种类型", ExportFilterControl.MULTI_SELECT, "static:TAX_RATE.taxType", false));
+        when(fixture.optionService.options("static:TAX_RATE.taxType"))
+                .thenReturn(List.of(Map.of("value", "VAT", "label", "增值税"),
+                        Map.of("value", "CIT", "label", "企业所得税")));
+        ExportJobInput submitted = new ExportJobInput(42L, List.of(
+                new ExportJobInput.Item("TAX_RATE", Map.of("taxType",
+                        Arrays.asList("VAT", " ", "CIT", "VAT", null)))), 1L, "old");
+
+        LaunchResult launched;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            launched = fixture.launchService.launch(submitted);
+        }
+
+        assertThat(launched.conditionsDropped()).isTrue();
+        assertThat(launched.frozenInput().items().getFirst().conditions()).isEqualTo(Map.of("fields", List.of(
+                Map.of("fieldCode", "taxType", "operator", "IN", "value", List.of("VAT", "CIT")))));
+    }
+
+    @Test
+    void nonTaxUnitCommonConditionIsDroppedAndStillLaunches() {
+        LaunchFixture fixture = new LaunchFixture();
+        fixture.select("GLOBAL_A");
+        fixture.schema("GLOBAL_A", commonDefinition());
+        when(fixture.schemaService.levelFor("GLOBAL_A")).thenReturn("GLOBAL");
+        ExportJobInput submitted = new ExportJobInput(42L, List.of(
+                new ExportJobInput.Item("GLOBAL_A", Map.of(COMMON, List.of("0001")))), 1L, "old");
+
+        LaunchResult launched;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            launched = fixture.launchService.launch(submitted);
+        }
+
+        assertThat(launched.conditionsDropped()).isTrue();
+        assertThat(launched.frozenInput().items().getFirst().conditions()).isEmpty();
+        assertThat(launched.job().getId()).isEqualTo(501L);
+    }
+
+    @Test
+    void commonConditionIdenticalAcrossTaxUnitItemsUsesFirstFrozenOrder() {
+        LaunchFixture fixture = new LaunchFixture();
+        fixture.select("TAX_A", "TAX_B");
+        fixture.taxUnitSchema("TAX_A", COMMON);
+        fixture.taxUnitSchema("TAX_B", COMMON);
+        ExportJobInput submitted = new ExportJobInput(42L, List.of(
+                new ExportJobInput.Item("TAX_A", Map.of(COMMON, List.of("0031", "0001"))),
+                new ExportJobInput.Item("TAX_B", Map.of(COMMON, List.of("0001", "0031")))), 1L, "old");
+
+        LaunchResult launched;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            launched = fixture.launchService.launch(submitted);
+        }
+
+        assertThat(launched.conditionsDropped()).isFalse();
+        List<Object> expected = List.of("0031", "0001");
+        assertThat(launched.frozenInput().items()).allSatisfy(item ->
+                assertThat(item.conditions()).isEqualTo(Map.of("fields", List.of(
+                        Map.of("fieldCode", COMMON, "operator", "IN", "value", expected)))));
+    }
+
+    @Test
+    void commonConditionDuplicatesAreDeduplicatedWithoutDropping() {
+        LaunchFixture fixture = new LaunchFixture();
+        fixture.select("TAX_A", "TAX_B");
+        fixture.taxUnitSchema("TAX_A", COMMON);
+        fixture.taxUnitSchema("TAX_B", COMMON);
+        ExportJobInput submitted = new ExportJobInput(42L, List.of(
+                new ExportJobInput.Item("TAX_A", Map.of(COMMON, List.of("0031", "0031"))),
+                new ExportJobInput.Item("TAX_B", Map.of(COMMON, List.of("0031")))), 1L, "old");
+
+        LaunchResult launched;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            launched = fixture.launchService.launch(submitted);
+        }
+
+        assertThat(launched.conditionsDropped()).isFalse();
+        assertThat(launched.frozenInput().items().getFirst().conditions()).isEqualTo(Map.of("fields", List.of(
+                Map.of("fieldCode", COMMON, "operator", "IN", "value", List.of("0031")))));
+    }
+
+    @Test
+    void commonConditionDifferentValuesAreRejected() {
+        LaunchFixture fixture = new LaunchFixture();
+        fixture.select("TAX_A", "TAX_B");
+        fixture.taxUnitSchema("TAX_A", COMMON);
+        fixture.taxUnitSchema("TAX_B", COMMON);
+        ExportJobInput submitted = new ExportJobInput(42L, List.of(
+                new ExportJobInput.Item("TAX_A", Map.of(COMMON, List.of("0031"))),
+                new ExportJobInput.Item("TAX_B", Map.of(COMMON, List.of("0041")))), 1L, "old");
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            assertThatThrownBy(() -> fixture.launchService.launch(submitted))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("common");
+        }
+
+        verify(fixture.jobRepository, times(0)).save(any(Job.class));
+    }
+
+    @Test
+    void commonConditionPartiallyMissingIsRejected() {
+        LaunchFixture fixture = new LaunchFixture();
+        fixture.select("TAX_A", "TAX_B");
+        fixture.taxUnitSchema("TAX_A", COMMON);
+        fixture.taxUnitSchema("TAX_B", COMMON);
+        ExportJobInput submitted = new ExportJobInput(42L, List.of(
+                new ExportJobInput.Item("TAX_A", Map.of(COMMON, List.of("0031"))),
+                new ExportJobInput.Item("TAX_B", Map.of())), 1L, "old");
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            assertThatThrownBy(() -> fixture.launchService.launch(submitted))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("common");
+        }
+
+        verify(fixture.jobRepository, times(0)).save(any(Job.class));
+    }
+
+    @Test
+    void commonConditionAllExplicitEmptyIsNoFilter() {
+        LaunchFixture fixture = new LaunchFixture();
+        fixture.select("TAX_A", "TAX_B");
+        fixture.taxUnitSchema("TAX_A", COMMON);
+        fixture.taxUnitSchema("TAX_B", COMMON);
+        ExportJobInput submitted = new ExportJobInput(42L, List.of(
+                new ExportJobInput.Item("TAX_A", Map.of(COMMON, List.of())),
+                new ExportJobInput.Item("TAX_B", Map.of())), 1L, "old");
+
+        LaunchResult launched;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            launched = fixture.launchService.launch(submitted);
+        }
+
+        assertThat(launched.conditionsDropped()).isFalse();
+        assertThat(launched.frozenInput().items()).allSatisfy(item ->
+                assertThat(item.conditions()).isEmpty());
     }
 
     @Test
@@ -161,14 +347,14 @@ class ExportLaunchServiceTest {
                 new ExportJobInput.Item("CURRENCY", Map.of("name", "人民币")),
                 new ExportJobInput.Item("DOC_TYPE", Map.of("category", "PURCHASE"))), 2L, "old");
 
+        LaunchResult launched;
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-            fixture.launchService.launch(submitted);
+            launched = fixture.launchService.launch(submitted);
         }
 
-        ExportJobInput frozen = fixture.inputStore.read(1L, 101L, 501L);
-        assertThat(frozen.items().getFirst().conditions()).isEqualTo(Map.of("fields", List.of(
+        assertThat(launched.frozenInput().items().getFirst().conditions()).isEqualTo(Map.of("fields", List.of(
                 Map.of("fieldCode", "name", "operator", "CONTAINS", "value", "人民币"))));
-        assertThat(frozen.items().getLast().conditions()).isEqualTo(Map.of("fields", List.of(
+        assertThat(launched.frozenInput().items().getLast().conditions()).isEqualTo(Map.of("fields", List.of(
                 Map.of("fieldCode", "category", "operator", "EQ", "value", "PURCHASE"))));
     }
 
@@ -196,6 +382,10 @@ class ExportLaunchServiceTest {
         verify(missingRequired.jobRepository, times(0)).save(any(Job.class));
     }
 
+    private static ExportFilterDefinition commonDefinition() {
+        return new ExportFilterDefinition(COMMON, "计税单元", ExportFilterControl.MULTI_SELECT, null, false);
+    }
+
     private static ExportJobInput input(String defCode, Map<String, Object> conditions) {
         return new ExportJobInput(42L, List.of(new ExportJobInput.Item(defCode, conditions)), 1L, "old");
     }
@@ -213,14 +403,16 @@ class ExportLaunchServiceTest {
                 this.redis.redis, new AppProperties());
         private final JobService jobService;
         private final ExportLaunchService launchService;
+        private final Task task;
         private Job created;
 
         private LaunchFixture() {
-            Task task = new Task();
-            task.setId(42L);
-            task.setType(Task.TaskType.EXPORT);
-            task.setStatus(Task.TaskStatus.ACTIVE);
-            when(this.taskService.findByIdRaw(42L)).thenReturn(Optional.of(task));
+            this.task = new Task();
+            this.task.setId(42L);
+            this.task.setType(Task.TaskType.EXPORT);
+            this.task.setStatus(Task.TaskStatus.ACTIVE);
+            when(this.taskService.findByIdRaw(42L)).thenReturn(Optional.of(this.task));
+            when(this.taskService.lockForUpdate(42L)).thenReturn(this.task);
             when(this.jobRepository.save(any(Job.class))).thenAnswer(invocation -> {
                 Job job = invocation.getArgument(0);
                 job.setId(501L);
@@ -250,7 +442,7 @@ class ExportLaunchServiceTest {
         }
 
         private void select(String... defCodes) {
-            List<TaskItem> items = java.util.Arrays.stream(defCodes).map(defCode -> {
+            List<TaskItem> items = Arrays.stream(defCodes).map(defCode -> {
                 TaskItem item = new TaskItem();
                 item.setTaskId(42L);
                 item.setDefCode(defCode);
@@ -261,6 +453,11 @@ class ExportLaunchServiceTest {
 
         private void schema(String defCode, ExportFilterDefinition... definitions) {
             when(this.schemaService.schemaFor(defCode)).thenReturn(List.of(definitions));
+        }
+
+        private void taxUnitSchema(String defCode, String commonFieldCode) {
+            schema(defCode, commonDefinition());
+            when(this.schemaService.levelFor(defCode)).thenReturn("TAX_UNIT");
         }
     }
 }
