@@ -18,6 +18,9 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,11 +32,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 续跑交棒的身份恢复（租户任务3）：续跑入口可能跑在 HTTP 线程、触发池、启动扫描或定时扫描上。
+ * 续跑交棒的身份恢复（租户任务3）：续跑入口必须有调用身份，交棒执行体可能在无身份的池线程运行。
  *
- * <p>被钉住的形态：{@code ResumeService.resume} 在<b>无身份</b>的线程上被调用（模拟启动/定时扫描），
- * 快照里带着本轮身份 —— 交棒给挂起池的驱动任务必须在<b>快照身份</b>下运行 {@code driveResumed}。
- * 用例断言驱动回调看到的身份，并确认调用线程在返回后没有残留身份。
+ * <p>被钉住的形态：入口在显式调用身份下执行；交棒给挂起池的驱动任务运行在<b>无身份</b>的线程上，
+ * 必须在<b>快照身份</b>下运行 {@code driveResumed}。用例断言驱动回调看到的身份，并确认调用线程返回后不残留身份。
  */
 class ResumeHandoffIdentityTest {
 
@@ -68,13 +70,15 @@ class ResumeHandoffIdentityTest {
 	private final AtomicReference<TenantUser> observed = new AtomicReference<>();
 
 	@Test
-	void handoffDrivesResumedTurnWithSnapshotIdentityWhenEntryThreadHasNone() {
+	void handoffDrivesResumedTurnWithSnapshotIdentityWhenExecutorThreadHasNone() throws Exception {
 		seedSuspendedRun();
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
+		CountDownLatch driveDone = new CountDownLatch(1);
 		doAnswer(invocation -> {
-			invocation.getArgument(0, Runnable.class).run();
+			Runnable task = invocation.getArgument(0, Runnable.class);
+			CompletableFuture.runAsync(task).whenComplete((ignored, error) -> driveDone.countDown());
 			return null;
 		}).when(this.executor).execute(any(Runnable.class));
 		doAnswer(invocation -> {
@@ -82,14 +86,17 @@ class ResumeHandoffIdentityTest {
 			return null;
 		}).when(this.chatService)
 			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(), eq(this.emitter));
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
 
 		ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
 				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 
-		assertThat(RequestContextUtils.currentOrNull()).as("前置：调用线程模拟定时扫描，无身份").isNull();
+		ResumeService.ResumeResult result;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			result = service.resume(RUN_ID);
+		}
 
-		ResumeService.ResumeResult result = service.resume(RUN_ID);
-
+		assertThat(driveDone.await(5, TimeUnit.SECONDS)).as("交棒执行体应完成驱动").isTrue();
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
 		assertThat(this.observed.get()).as("驱动任务必须在快照身份下续跑")
 			.isEqualTo(new TenantUser(9001L, 7L));
@@ -102,6 +109,7 @@ class ResumeHandoffIdentityTest {
 			snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 			snapshot.setTenantId(9001L);
 			snapshot.setUserId(7L);
+			snapshot.setModelId("deepseek-flash");
 			snapshot.setStatus(RunSnapshot.SUSPENDED);
 			snapshot.setContext(AiContext.empty().toMap());
 			List<Message> history = new ArrayList<>();

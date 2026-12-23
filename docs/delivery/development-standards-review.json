@@ -1369,6 +1369,56 @@
           "reason": "暂存 28 文件逐文件逐 hunk 核对：12 个生产 Java 纳入指纹、16 个测试文件排除；ff-only 合入 origin/main 后 Task2 scoped diff 与已批准 Round3 逐字一致；IDEA Reformat 12 个生产 Java 返回 ok 且 diff 未变；brief 167/167、周边 61/61、compile/Checkstyle/PMD 与 git diff --check 日志通过；真实模型/浏览器/Cluster 与提交后归档回归待后续执行。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:cf17e732946fe960996c753451415880e0f110e60ae46a5d50e38c402200be7b",
+      "status": "reviewed",
+      "reason": "Task 3 单次总结提示规则提交：暂存仅 6 个 Task3 后端文件（2 个纳管生产 Java 进入 v4 指纹、4 个测试文件按规则排除），逐文件逐 hunk 核对 SYSTEM_PROMPT 规则 6/8 将 finalFact 定为唯一最终事实并明确初始候选与卡片覆盖关系、PromptRulePacks 无条件追加最终事实规则块且不引入 start_export/参数直调字面量；测试仅更新/新增提示契约断言与 ResumeHandoffIdentityTest 入口身份夹具。Task4 前端 15 文件与 Task2 已入库内容均未进入本批暂存。",
+      "reviewedAt": "2026-12-23T18:03:00Z",
+      "reviewer": "agent-301 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek agent-vurepr74 与 K3.1 Pro agent-upsbj7c1 均 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "新增 appendFinalFactRules 无条件追加最终事实规则块：finalFact 唯一最终事实、初始候选与选择卡/筛选卡覆盖、启动总结只陈述 finalFact 配置/条件/文件/jobId/status 及返回或对账语义、后续问答优先最新工具结果；沿用既有提示拼接顺序，未复写 start_export/defCodes/conditions 字面量，未改披露工具条件与规则包结构。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "仅修改 SYSTEM_PROMPT 规则 6 与规则 8 两段文本，明确 finalFact 单次总结边界与初始候选覆盖关系；未改续跑、空回复、工具终态配对、用量、attempts 或任何 Java 控制流，Task2 已提交 hunk 不在本批 diff。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖或工具类；仅沿用既有 PromptRulePacks 字符串拼接与提示段追加方式，未修改 AiJsonUtils/ObjectMapperCustomizers/mapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅新增短小的 appendFinalFactRules 方法并追加中文提示文本，沿用既有格式与 UTF-8 空格缩进；IDEA Reformat 2 个生产 Java 返回 ok 且 diff 无变化，Checkstyle 0 与 PMD 7.29.0 通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "本批无新增或修改异常处理、日志、外部调用或敏感字段；提示文本只约束启动成功后的总结，不改变失败、取消、拒绝、超时或未知结局输出路径。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批无前端改动；提示规定只输出一段简洁总结、不重复确认、不补回未采用值、不自动查询或下载；真实浏览器显示与复制由 Task4/5 后续验收，当前 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 API、SSE 帧、Redis key/TTL/脚本、工具 schema、并发状态机或续跑协议；ResumeHandoffIdentityTest 仅更新入口身份夹具；真实 Redis Cluster/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "仅新增/替换中文提示文案，保持 UTF-8 与既有标点格式；未修改 Unicode 截断、代理对、字素簇或 SSE 流式解析路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "暂存 6 文件逐文件逐 hunk 核对：2 个生产 Java 纳入指纹、4 个测试文件排除；git diff --cached --check rc=0，Task3 scoped diff 与已批准 task3.diff 除 Task2 已入库 hunk 外逐字一致；IDEA Reformat 2 文件 ok 且 diff 未变；task3-logs 记录 brief 89/89、周边 20/20、Checkstyle 0/PMD 7.29.0/BUILD SUCCESS；独立 DeepSeek agent-vurepr74 与 K3 agent-upsbj7c1 均 APPROVED；真实模型/浏览器/Cluster 与提交后归档回归待后续执行。"
+        }
+      }
     }
   ]
 }

@@ -56,4 +56,33 @@ class SystemPromptNewTaskCreationTest {
                     .doesNotContain("只有用户明确把本次意图限定为创建后停止");
         }
     }
+
+    @Test
+    void systemPromptMakesFinalFactSingleSummaryAuthority() {
+        String prompt = ResilientChatService.SYSTEM_PROMPT;
+
+        assertThat(prompt).contains("宿主启动工具成功结果中的 finalFact 是唯一最终事实")
+                .contains("只依据 finalFact 输出一段简洁总结")
+                .contains("配置、条件、文件、作业号（jobId）、状态（status）及启动返回时或对账时状态语义")
+                .contains("不要求重建任务、不重复确认、不补回未采用值、不追问无效初始值，不从初始候选补写")
+                .contains("create_task 的 defCodes/conditions/conditionSummary、挂起 tool_call arguments 和旧摘要只是初始候选")
+                .contains("宿主选择卡/筛选卡最终提交覆盖初值")
+                .contains("后续问答同样优先 finalFact 等最新工具结果，而非初始候选")
+                .doesNotContain("重新创建任务", "第二次总结");
+    }
+
+    @Test
+    void rulePackFinalFactRulesCoverInitialCandidatesAndSingleSummary() {
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK));
+
+        assertThat(rules).contains("宿主启动工具成功结果中的 finalFact 是唯一最终事实")
+                .contains("create_task 的初始配置候选、筛选候选与条件摘要、挂起 tool_call arguments 和旧摘要只是初始候选")
+                .contains("宿主选择卡/筛选卡最终提交覆盖初值")
+                .contains("只使用 finalFact 中的配置、条件、文件、作业号（jobId）、状态（status）及启动返回时状态/对账时状态语义")
+                .contains("不得从旧候选补写或补回未采用值")
+                .contains("不要求重建任务、不重复确认、不追问无效初始值")
+                .contains("不自动查询进度或下载")
+                .contains("只输出一段简洁总结")
+                .contains("后续问答同样优先 finalFact 等最新工具结果，而非初始候选");
+    }
 }
