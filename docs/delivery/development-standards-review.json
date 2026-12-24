@@ -673,6 +673,57 @@
           "reason": "已逐文件逐 hunk 核对当前 staged diff 与 review.diff 字节一致、review.stat 为 6 files 46+/34-、git diff --check 通过；IDEA Reformat 2 个纳管生产 Java 返回 ok 无差异；实际测试证据引用 green.log 22/22 与 prompt-contracts.log 52/52，真实浏览器证据完整 PASS run-03..run-12 共 10 次，run-02 run.snapshot/pending 为 NOT_RUN 不计入 10 次，run-01 驱动 FAIL 保留，未修改提示或测试预期；提交前未执行项与 NOT_RUN 边界如实记录于 COMMIT-REPORT.md，独立 DeepSeek 与 K3.1 Pro 最终 APPROVED。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:2994ed92610db0c99df21eb70ccaa030b437547dc5dba3d9ab1824fdf6e24337",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 自检：仅暂存 2 个任务文件（AiPanel.vue 与测试 ai-panel-excel-confirm-card.spec.ts）加本 ledger；生产 hunk 仅删除 AiPanel.vue 的 excelConfirmRows 中 excel_replace 分支 8 行（7 个 add 调用与不再使用的 replacement 局部变量），保留工作簿 workbookId、工作表 sheet、真实四元组 range 与默认回退；测试文件按 v4 规则为 excluded test code，不计入指纹与 files，其改动仅同步安全白名单期望并新增 expectSafeReplaceCard 负向断言。当前 staged diff/stat 与两文件任务范围一致且 git diff --check 通过；最终定向测试 19/19、yarn build 成功；真实 Chromium+DeepSeek 补验确认卡仅含工作簿/工作表/真实 Range/后果且不含内部字段与枚举，拒绝不改内容，新会话批准仅目标单元格替换成功。独立 DeepSeek DEEPSEEK-REVIEW 与 K3.1 Pro K31-REVIEW 均 APPROVED 0 阻断。",
+      "reviewedAt": "2026-12-24T10:56:27+08:00",
+      "reviewer": "agent-370 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek DEEPSEEK-REVIEW.md APPROVED；K3.1 Pro K31-REVIEW.md APPROVED（阻断项 0）",
+      "specChanges": [
+        {
+          "change": "excel_replace 确认卡展示范围收敛为工作簿、工作表、真实 Range 与既有后果说明，不再把 searchString、replacement、searchTarget、searchOrder、matchCase、wholeCell、useWildcard 的标签、正文或默认值投影到确认卡 DOM；excel_edit、excel_history 与其他卡片展示不变。",
+          "reason": "原确认卡直接展示查找/替换正文与内部匹配参数（VALUE/ROW/true/false 等实现细节），与数据最小化目标不符；按已批准方案仅删除超规格展示行，内部 args/preflight 与审批执行链保持原样供既有执行和审计使用。",
+          "impact": "仅影响前端 excel_replace 待决确认卡与已决只读卡的字段展示投影；不改变工具入参协议、preflight、确认/拒绝提交、前端执行器、Excel 内容、localStorage/Redis/数据库或后端接口；由 ai-panel-excel-confirm-card.spec.ts 与 excel-ai-find-replace.spec.ts 回归及真实 Chromium+DeepSeek 拒绝/批准补验覆盖。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "唯一生产 hunk 位于 excelConfirmRows 的 if (part.name === 'excel_replace') 分支（原 4721-4728 行）：删除 searchString、replacement、searchTarget、searchOrder、matchCase、wholeCell、useWildcard 七个 add 调用及只被 replacement add 使用的局部变量，保留上方 workbookId 与 sheet 行、下方 range 默认回退和函数其他分支；未改 gateRows 路由、模板、后果文案、审批/拒绝提交、excel_edit/excel_history 或异常日志。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本次仅删除 AiPanel.vue 既有 add 展示调用，未新增或升级依赖、未导入新库、未新增工具方法或字符串处理实现；不涉及 Apache Commons/Guava/Spring 与 Tailwind/lodash 复用顺序。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 生产代码改动，仅改 Vue/TypeScript 确认卡投影与 Vitest 测试；不涉及 Java API、record、集合、BooleanUtils、Optional、50 行/复杂度或其他 Java 风格条款。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "已核对 excelConfirmRows 的 JSON.parse catch 与 logCaughtError('components/AiPanel/AiPanel.vue:excelConfirmRows') 上下文未改动，非法 args 测试仍断言记录 SyntaxError；本批未新增日志、异常路径或用户错误文案，仅删除确认卡字段投影。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "用户面确认卡按批准规格仅保留工作簿/工作表/真实 Range 与既有后果说明，拒绝/批准按钮和 decide 提交保持不变；中英文、默认 sheet/range、空 replacement、非法 args 与 excel_edit/excel_history 测试通过，真实 Chromium 拒绝与批准流程均验证通过。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API、SSE、确认/回灌协议、args/preflight 结构、Redis 键锁或并发路径；确认卡读取的数据源未变，excel_replace 前端执行链仍使用原参数执行，excel-ai-find-replace.spec.ts 9 项回归通过。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改文本解析、UTF-8 编解码、流式帧、代理对/字素簇截断或转码逻辑；仅移除卡片字段行，保留的中文工作表/Range 文本与中英文 i18n 渲染由组件测试和真实浏览器 evidence 覆盖。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已核对 staged diff 仅含 2 个任务文件加本 ledger、git diff --check rc=0；最终定向测试 19/19 与 yarn build 成功（real-browser/final-tests.log、final-build.log）；真实 Chromium+DeepSeek 补验拒绝不改内容、新会话批准仅目标单元格替换且 contentVersion 1→2，DOM/截图/result.json 在 real-browser/evidence/，控制台与页面错误 0；全量测试、后端测试、IDEA Inspect Code 与归档回归为 NOT_RUN，外置历史 task-1-browser-not-run.log 已被真实补验取代。"
+        }
+      }
     }
   ]
 }

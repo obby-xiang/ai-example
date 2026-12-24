@@ -1,7 +1,8 @@
 /**
  * Excel 写入工具确认卡（AiPanel 挂载级）：
  * - 复用现有 CONFIRM 卡与拒绝/批准按钮，不调用 ElMessageBox；
- * - replace/history 只投影 D0/D2 白名单行，空 replacement 保留空值，D3/D4 不出现；
+ * - replace 只投影工作簿/工作表/真实 Range 安全行，查找/替换正文与内部匹配参数不进入 DOM；
+ * - history 保持既有白名单，D3/D4 不出现；
  * - 拒绝与批准都经同一 decide/store.confirm 提交。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -172,6 +173,24 @@ function gateRows(wrapper: ReturnType<typeof mount>): Array<{label: string; valu
   })
 }
 
+function expectSafeReplaceCard(wrapper: ReturnType<typeof mount>, forbiddenValues: string[] = []): void {
+  const gate = wrapper.get('[data-testid="hitl-gate"]')
+  for (const forbidden of [
+    '查找内容', '替换为', '查找目标', '查找顺序', '区分大小写', '整格匹配', '使用通配符',
+    'Find', 'Replace with', 'Search target', 'Search order', 'Match case', 'Whole cell match', 'Use wildcard',
+    'VALUE', 'ROW', 'true', 'false', ...forbiddenValues
+  ]) {
+    expect(gate.text()).not.toContain(forbidden)
+  }
+  const gateHtml = gate.html()
+  for (const forbidden of [
+    'searchString', 'replacement', 'searchTarget', 'searchOrder', 'matchCase', 'wholeCell', 'useWildcard',
+    ...forbiddenValues
+  ]) {
+    expect(gateHtml).not.toContain(forbidden)
+  }
+}
+
 beforeEach(() => {
   sessionStorage.clear()
   setActivePinia(createPinia())
@@ -215,23 +234,17 @@ async function mountPanel(messages: ChatMessage[]): Promise<ReturnType<typeof mo
   return wrapper
 }
 
-describe('excel_replace 确认卡：D0/D2 白名单与空 replacement', () => {
-  it('只显示 D0/D2 行，空 replacement 保持为空，D3/D4 与 ElMessageBox 不出现', async () => {
+describe('excel_replace 确认卡：仅工作簿/工作表/真实 Range 与空 replacement', () => {
+  it('只显示工作簿/工作表/真实 Range，空 replacement 不进入卡面，D3/D4 与 ElMessageBox 不出现', async () => {
     const wrapper = await mountPanel([excelMessage(replacePart('c-excel-replace'))])
 
     expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(true)
     expect(gateRows(wrapper)).toEqual([
       {label: '工作簿', value: '演示配置 (7:DEMO)'},
       {label: '工作表', value: 'Sheet1 (0)'},
-      {label: '范围', value: 'row=0, col=0, rowCount=2, colCount=2'},
-      {label: '查找内容', value: 'Alpha'},
-      {label: '替换为', value: ''},
-      {label: '查找目标', value: 'VALUE'},
-      {label: '查找顺序', value: 'ROW'},
-      {label: '区分大小写', value: 'false'},
-      {label: '整格匹配', value: 'true'},
-      {label: '使用通配符', value: 'false'}
+      {label: '范围', value: 'row=0, col=0, rowCount=2, colCount=2'}
     ])
+    expectSafeReplaceCard(wrapper, ['Alpha'])
 
     const gate = wrapper.get('[data-testid="hitl-gate"]')
     expect(gate.text()).toContain('批准后将在当前 Workbook 按上述条件执行替换')
@@ -253,7 +266,7 @@ describe('excel_replace 确认卡：D0/D2 白名单与空 replacement', () => {
     wrapper.unmount()
   })
 
-  it('未声明 sheet/range 时显示当前活动数据表/范围，布尔默认 false', async () => {
+  it('未声明 sheet/range 时显示当前活动数据表/范围，不展示查找/替换与内部匹配参数', async () => {
     const part: ToolPart = {
       kind: 'tool',
       seg: 0,
@@ -276,15 +289,9 @@ describe('excel_replace 确认卡：D0/D2 白名单与空 replacement', () => {
     expect(gateRows(wrapper)).toEqual([
       {label: '工作簿', value: '演示配置 (7:DEMO)'},
       {label: '工作表', value: '当前活动注册数据表'},
-      {label: '范围', value: '当前活动数据范围'},
-      {label: '查找内容', value: 'Alpha-target'},
-      {label: '替换为', value: 'Beta'},
-      {label: '查找目标', value: 'VALUE'},
-      {label: '查找顺序', value: 'ROW'},
-      {label: '区分大小写', value: 'false'},
-      {label: '整格匹配', value: 'false'},
-      {label: '使用通配符', value: 'false'}
+      {label: '范围', value: '当前活动数据范围'}
     ])
+    expectSafeReplaceCard(wrapper, ['Alpha', 'Alpha-target', 'Beta'])
     wrapper.unmount()
   })
 })
@@ -306,22 +313,16 @@ describe('excel_history 确认卡：只显示 workbookId/action/steps', () => {
     wrapper.unmount()
   })
 
-  it('英文 locale 下 excel_replace 字段使用英文 label 映射', async () => {
+  it('英文 locale 下 excel_replace 仅使用英文安全 label 映射', async () => {
     applyLocale('en-US')
     const wrapper = await mountPanel([excelMessage(replacePart('c-excel-replace-en'))])
 
     expect(gateRows(wrapper)).toEqual([
       {label: 'Workbook', value: '演示配置 (7:DEMO)'},
       {label: 'Sheet', value: 'Sheet1 (0)'},
-      {label: 'Range', value: 'row=0, col=0, rowCount=2, colCount=2'},
-      {label: 'Find', value: 'Alpha'},
-      {label: 'Replace with', value: ''},
-      {label: 'Search target', value: 'VALUE'},
-      {label: 'Search order', value: 'ROW'},
-      {label: 'Match case', value: 'false'},
-      {label: 'Whole cell match', value: 'true'},
-      {label: 'Use wildcard', value: 'false'}
+      {label: 'Range', value: 'row=0, col=0, rowCount=2, colCount=2'}
     ])
+    expectSafeReplaceCard(wrapper, ['Alpha'])
     wrapper.unmount()
   })
 })
@@ -371,8 +372,8 @@ describe('拒绝/批准按钮走同一 decide → ai.confirm', () => {
 })
 
 
-describe('excel_replace 英文默认值日志与失败关闭', () => {
-  it('英文 locale 下默认 sheet/range 使用英文 i18n 文案', async () => {
+describe('excel_replace 英文默认值与非法 args 失败关闭', () => {
+  it('英文 locale 下默认 sheet/range 使用英文 i18n 文案且不展示查找/替换正文', async () => {
     applyLocale('en-US')
     const part: ToolPart = {
       kind: 'tool',
@@ -396,19 +397,13 @@ describe('excel_replace 英文默认值日志与失败关闭', () => {
     expect(gateRows(wrapper)).toEqual([
       {label: 'Workbook', value: '演示配置 (7:DEMO)'},
       {label: 'Sheet', value: 'Current registered data sheet'},
-      {label: 'Range', value: 'Current data range'},
-      {label: 'Find', value: 'Alpha'},
-      {label: 'Replace with', value: 'Beta'},
-      {label: 'Search target', value: 'VALUE'},
-      {label: 'Search order', value: 'ROW'},
-      {label: 'Match case', value: 'false'},
-      {label: 'Whole cell match', value: 'false'},
-      {label: 'Use wildcard', value: 'false'}
+      {label: 'Range', value: 'Current data range'}
     ])
+    expectSafeReplaceCard(wrapper, ['Alpha', 'Beta'])
     wrapper.unmount()
   })
 
-  it('非法 args JSON 通过 logCaughtError 记录上下文并按 preflight target 安全投影', async () => {
+  it('非法 args JSON 通过 logCaughtError 记录上下文并仅按 preflight target 安全投影', async () => {
     const part = replacePart('c-excel-bad-args')
     part.args = '{not-json'
     const wrapper = await mountPanel([excelMessage(part)])
@@ -416,8 +411,12 @@ describe('excel_replace 英文默认值日志与失败关闭', () => {
     expect(logCaughtMock).toHaveBeenCalledTimes(1)
     expect(logCaughtMock.mock.calls[0][0]).toBeInstanceOf(SyntaxError)
     expect(logCaughtMock.mock.calls[0][1]).toBe('components/AiPanel/AiPanel.vue:excelConfirmRows')
-    expect(gateRows(wrapper)[0]).toEqual({label: '工作簿', value: '演示配置 (7:DEMO)'})
-    expect(gateRows(wrapper)).toContainEqual({label: '查找内容', value: 'Alpha'})
+    expect(gateRows(wrapper)).toEqual([
+      {label: '工作簿', value: '演示配置 (7:DEMO)'},
+      {label: '工作表', value: 'Sheet1 (0)'},
+      {label: '范围', value: 'row=0, col=0, rowCount=2, colCount=2'}
+    ])
+    expectSafeReplaceCard(wrapper, ['Alpha'])
     const gateHtml = wrapper.get('[data-testid="hitl-gate"]').html()
     for (const forbidden of ['DECOY-', 'matches', 'before', 'after', 'contentVersion', 'workbookInstanceId']) {
       expect(gateHtml).not.toContain(forbidden)

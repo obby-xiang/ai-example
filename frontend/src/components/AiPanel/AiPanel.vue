@@ -4718,14 +4718,6 @@ function excelConfirmRows(part: ToolPart): FieldRow[] {
     } else {
       add('range', t('ai.hitl.excel.defaultRange'))
     }
-    add('searchString', String(pick('searchString') ?? ''))
-    const replacement = pick('replacement')
-    add('replacement', replacement === undefined || replacement === null ? '' : String(replacement))
-    add('searchTarget', String(pick('searchTarget') ?? 'VALUE'))
-    add('searchOrder', String(pick('searchOrder') ?? 'ROW'))
-    add('matchCase', String(Boolean(pick('matchCase'))))
-    add('wholeCell', String(Boolean(pick('wholeCell'))))
-    add('useWildcard', String(Boolean(pick('useWildcard'))))
   } else {
     add('action', String(pick('action') ?? ''))
     add('steps', String(pick('steps') ?? 1))
