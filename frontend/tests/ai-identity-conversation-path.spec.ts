@@ -50,4 +50,13 @@ describe('isAiConversationPath 身份边界', () => {
     expect(isAiConversationPath('/api/ai/settings/ai')).toBe(false)
     expect(isAiConversationPath('/api/ai/providerz')).toBe(true)
   })
+
+  it('files 根路径与子路径属于 AI 身份域，与后端 /api/files 对齐', () => {
+    expect(isAiConversationPath('/files')).toBe(true)
+    expect(isAiConversationPath('/api/files')).toBe(true)
+    expect(isAiConversationPath('/files/')).toBe(true)
+    expect(isAiConversationPath('/api/files/abc')).toBe(true)
+    expect(isAiConversationPath('/files?purpose=IMPORT')).toBe(true)
+    expect(isAiConversationPath('/filesx')).toBe(false)
+  })
 })

@@ -946,6 +946,82 @@
           "reason": "门禁自检基于主仓当前 staged diff/stat（19 任务文件 1119+/194-）、git diff --check、worktree IDEA Reformat 记录 idea-reformat.log 与 idea-reformat-diff.patch；worktree 侧 check-d6-sync --standards 指纹 sha256:02e1fa4420bfa0af021625f7d250220733dea40ab1a78cf9a0f1dee0a5d75cb5 通过，主仓 cherry-pick 合并 ResumeService/SseChatEmitter 后按主仓索引生产 blob 重算本记录指纹，暂存任务 diff 与 worktree final-staged.diff 内容一致；Task1 43/43+23/23、Task2 95/95 与合并 138/138、静态/package、Task3 预检/删除/真实服务/重启/错误帧/缺快照/旧 WARN 清零证据均保留；独立 DeepSeek 与 K3.1 Pro 均 APPROVED 0 阻断，范围外失败与 NOT_RUN 未冒充通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e0f0ab8bd5f60bdf87ad868be47a05a584c4667770c1308e16d53661a67a6ce4",
+      "status": "reviewed",
+      "reason": "前端身份源最小化整改提交门禁逐文件逐 hunk 核对：仅暂存 6 个生产文件与 5 个测试文件，最终 diff/stat 为 11 files 289+/51-，与 precision-fix.diff 逐字节一致且 git diff --check 通过；未纳入未跟踪计划或仓外证据。顶部身份切换统一进入 AI store 生命周期，AI/任务/文件请求只使用 AI 身份，导入上传下载移除测试身份覆盖，导出冷启动先恢复身份会话再读任务；字符串身份全链不经 Number 转换。定向测试 100/100、yarn build 成功，真实 Chromium + DeepSeek 完成身份切换、chat/confirm、任务、上传下载与导出目录延迟/失败/空目录场景且控制台和页面异常均为 0；独立 DeepSeek 与 K3.1 Pro 均 APPROVED 0 阻断。",
+      "reviewedAt": "2026-12-24T16:33:01+08:00",
+      "reviewer": "主控提交门禁逐文件逐 hunk 自检；独立 DeepSeek agent-302 与 K3.1 Pro agent-2099 精度返修复审均 APPROVED；真实浏览器证据见 REAL-BROWSER-REPORT.md",
+      "specChanges": [
+        {
+          "change": "顶部身份切换调用 AI store 的统一 switchIdentity 生命周期并保留原始十进制字符串；AI 对话、任务和文件上传下载请求统一使用当前 AI 身份，非 AI 业务路径继续显式 opt-in 测试身份；导出页在身份目录恢复完成前不读取任务。",
+          "reason": "消除 AI 请求被测试身份覆盖、超安全整数身份被 Number 舍入及导出冷启动无身份读取任务的分叉，同时保持既有旧轮取消、新会话建立与非 AI 测试身份语义。",
+          "impact": "仅影响前端身份请求头、顶部切换和导出任务冷启动顺序；后端 API、Redis、任务业务结构及其他页面不变；由 100 项定向测试、前端构建和真实 Chromium + DeepSeek 身份切换/文件/confirm/冷启动证据覆盖。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/App.vue",
+          "status": "checked",
+          "reason": "顶部切换成功后 await ai.switchIdentity 并直接传原始 tenantId/userId 字符串，复用统一旧轮收口、新会话和状态清理生命周期，不再经 Number 舍入。"
+        },
+        {
+          "path": "frontend/src/api/http.ts",
+          "status": "checked",
+          "reason": "请求拦截器将 AI 身份域与测试身份 opt-in 改为互斥分支，AI/任务/文件路径只补当前 AI 身份缺省头，显式同名头继续优先，非 AI 路径测试身份行为不变。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "导入上传与已上传文件下载移除 withTestIdentity 覆盖，两段上传显式传空配置并统一走 AI 身份域请求头；操作 owner、文件状态与下载逻辑不变。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "switchIdentity 入参放宽为 string | number 后继续经既有 normalizeIdentity 与 enterIdentity，方法体和身份切换生命周期不变，超安全整数十进制文本保持精度。"
+        },
+        {
+          "path": "frontend/src/utils/ai-identity.ts",
+          "status": "checked",
+          "reason": "isAiConversationPath 将 /files 子树纳入 AI 身份域，与 /tasks、/ai 既有排除规则共存，覆盖两段文件上传首段请求且不影响非 AI opt-in 路径。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "导出页挂载先 retryIdentitySession，仅在 identity 非空时启动 loadTask，再并行加载配置目录；目录失败或空身份时不发任务请求，成功后任务读取携带统一身份。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；复用既有 ai-identity、test-identity、AI store 与 tasksApi 能力，仅调整调用边界，未引入新的身份工具或平行状态源。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅前端 Vue/TypeScript 身份传递与请求拦截调整，无 Java 方法、集合、Optional、Boolean 或 Lombok 变更；字符串身份保留十进制精度。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch、日志采样、重试或异常吞没；导出目录失败沿用既有 directoryError 可观测状态，身份切换继续等待统一生命周期完成，浏览器实测无 console error 或 page error。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "顶部切换沿用既有输入与错误提示，身份不可用时导出页保留既有安全提示，不增加用户操作或技术提示；真实页面切换、上传下载和确认卡流程保持原交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅校正前端 X-Tenant-Id/X-User-Id 缺省来源与导出任务请求时序，不改 API JSON、SSE、Redis、后端隔离或并发协议；旧身份取消与新身份会话请求经真实后端验证。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不修改文本编解码、SSE 分帧、流式解析、截断或转码；身份仅按既有十进制字符串规范化，测试覆盖超安全整数与原始会话键。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存差异与 precision-fix.diff 一致，git diff --cached --check 通过；precision-green-tests.log 复算 100/100、precision-build.log 构建成功，REAL-BROWSER-REPORT.md 记录真实 Chromium + DeepSeek 全场景 PASS 及故障注入/headless/未执行全量测试边界；独立审查均 APPROVED，未以静态审查冒充实测。"
+        }
+      }
     }
   ]
 }

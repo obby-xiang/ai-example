@@ -13,15 +13,18 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
-import { mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import App from '@/App.vue'
 import { http, post } from '@/api/http'
+import { streamChat } from '@/api/sse'
 import { tasksApi } from '@/api/tasks'
 import { reviewApi } from '@/api/review'
-import { writeAiIdentity } from '@/utils/ai-identity'
+import { useAiStore } from '@/stores/ai'
+import { currentAiIdentity, writeAiIdentity } from '@/utils/ai-identity'
+import type { ChatMessage } from '@/types/ai'
 import {
   DEFAULT_TEST_IDENTITY,
   TEST_IDENTITY_CHANGE_EVENT,
@@ -54,12 +57,29 @@ const AppStubs = {
 
 let captured: InternalAxiosRequestConfig[] = []
 
+let mountedPinia: ReturnType<typeof createPinia> | null = null
+
 function respond(config: InternalAxiosRequestConfig, data: unknown, status = 200): AxiosResponse {
   return { data, status, statusText: 'OK', headers: {}, config }
 }
 
+function oldMessage(): ChatMessage {
+  return {
+    id: 'm-old',
+    role: 'assistant',
+    content: '旧会话',
+    parts: [{ kind: 'text', seg: 0, text: '旧会话', streaming: false }],
+    reasoning: '',
+    toolRuns: [],
+    pendingCall: null,
+    streaming: false,
+    done: true
+  }
+}
+
 async function mountApp(): Promise<VueWrapper> {
   const pinia = createPinia()
+  mountedPinia = pinia
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/', name: 'task-center', component: { template: '<div />' } }]
@@ -74,6 +94,7 @@ async function submitIdentity(tenantId: string, userId: string): Promise<VueWrap
   await wrapper.find('[data-test="test-tenant-id"]').setValue(tenantId)
   await wrapper.find('[data-test="test-user-id"]').setValue(userId)
   await wrapper.find('[data-test="test-identity-switch"]').trigger('click')
+  await flushPromises()
   return wrapper
 }
 
@@ -113,6 +134,7 @@ afterEach(() => {
   localStorage.clear()
   sessionStorage.clear()
   writeAiIdentity(null)
+  mountedPinia = null
 })
 
 describe('Task D：测试身份工具与显式 opt-in', () => {
@@ -242,39 +264,37 @@ describe('Task D：未 opt-in 请求完全沿用原逻辑', () => {
 })
 
 describe('Task D：业务调用点显式 opt-in 才使用测试身份', () => {
-  it('opt-in 请求使用测试身份（默认 1/101；切换持久化后为新值）；未 opt-in 的 /tasks 不受影响', async () => {
-    await http.get('/tasks', withTestIdentity())
-    expect(headerOf(byUrl('/tasks'), 'X-Tenant-Id')).toBe('1')
-    expect(headerOf(byUrl('/tasks'), 'X-User-Id')).toBe('101')
-
-    const wrapper = await submitIdentity('2', '202')
-    wrapper.unmount()
-    captured = []
-    await http.get('/tasks', withTestIdentity())
-    await http.get('/tasks/42', withTestIdentity())
+  it('非 AI 业务路径 opt-in 使用测试身份；AI 路径不被测试身份覆盖且无 AI 身份时 fail-closed', async () => {
+    writeTestIdentity({ tenantId: '2', userId: '202' })
     await http.get('/jobs/7', withTestIdentity())
     await http.get('/definitions', withTestIdentity())
     await http.get('/data/CODE', withTestIdentity())
-    await tasksApi.getTask('7', withTestIdentity())
-
-    for (const url of ['/tasks', '/tasks/42', '/jobs/7', '/definitions', '/data/CODE', '/tasks/7']) {
+    for (const url of ['/jobs/7', '/definitions', '/data/CODE']) {
       expect(headerOf(byUrl(url), 'X-Tenant-Id'), url).toBe('2')
       expect(headerOf(byUrl(url), 'X-User-Id'), url).toBe('202')
     }
 
     captured = []
-    await http.get('/tasks')
-    expect(headerOf(byUrl('/tasks'), 'X-Tenant-Id')).toBeNull()
-    expect(headerOf(byUrl('/tasks'), 'X-User-Id')).toBeNull()
+    await http.get('/tasks', withTestIdentity())
+    await http.get('/tasks/42', withTestIdentity())
+    await http.get('/files', withTestIdentity())
+    await tasksApi.getTask('7', withTestIdentity())
+    for (const url of ['/tasks', '/tasks/42', '/files', '/tasks/7']) {
+      expect(headerOf(byUrl(url), 'X-Tenant-Id'), url).toBeNull()
+      expect(headerOf(byUrl(url), 'X-User-Id'), url).toBeNull()
+    }
   })
 
-  it('opt-in 的 /tasks 与 AI 页签身份并存时以测试身份为缺省，但显式同名头优先', async () => {
+  it('AI 路径与测试身份并存时以 AI 页签身份为缺省，测试身份不覆盖，但显式同名头优先', async () => {
     writeAiIdentity({ tenantId: 7, userId: 71 })
     writeTestIdentity({ tenantId: '8', userId: '808' })
 
     await http.get('/tasks', withTestIdentity())
-    expect(headerOf(byUrl('/tasks'), 'X-Tenant-Id')).toBe('8')
-    expect(headerOf(byUrl('/tasks'), 'X-User-Id')).toBe('808')
+    await http.get('/files', withTestIdentity())
+    expect(headerOf(byUrl('/tasks'), 'X-Tenant-Id')).toBe('7')
+    expect(headerOf(byUrl('/tasks'), 'X-User-Id')).toBe('71')
+    expect(headerOf(byUrl('/files'), 'X-Tenant-Id')).toBe('7')
+    expect(headerOf(byUrl('/files'), 'X-User-Id')).toBe('71')
 
     captured = []
     await http.get('/tasks', withTestIdentity({ headers: { 'x-tenant-id': '9', 'X-USER-ID': '90' } }))
@@ -283,11 +303,62 @@ describe('Task D：业务调用点显式 opt-in 才使用测试身份', () => {
 
     captured = []
     await http.get('/tasks', withTestIdentity({ headers: { 'x-user-id': '99' } }))
-    expect(headerOf(byUrl('/tasks'), 'X-Tenant-Id')).toBe('8')
+    expect(headerOf(byUrl('/tasks'), 'X-Tenant-Id')).toBe('7')
     expect(headerOf(byUrl('/tasks'), 'X-User-Id')).toBe('99')
   })
 
+  it('/files 自动补 AI 身份头；test-identity 不覆盖；无 AI 身份不加头；显式头优先', async () => {
+    writeAiIdentity({ tenantId: 7, userId: 71 })
+    writeTestIdentity({ tenantId: '8', userId: '808' })
+    await http.get('/files')
+    await http.get('/files/abc')
+    expect(headerOf(byUrl('/files'), 'X-Tenant-Id')).toBe('7')
+    expect(headerOf(byUrl('/files'), 'X-User-Id')).toBe('71')
+    expect(headerOf(byUrl('/files/abc'), 'X-Tenant-Id')).toBe('7')
+    expect(headerOf(byUrl('/files/abc'), 'X-User-Id')).toBe('71')
+
+    captured = []
+    await http.get('/files', withTestIdentity())
+    expect(headerOf(byUrl('/files'), 'X-Tenant-Id')).toBe('7')
+    expect(headerOf(byUrl('/files'), 'X-User-Id')).toBe('71')
+
+    captured = []
+    await http.get('/files', withTestIdentity({ headers: { 'x-tenant-id': '9', 'x-user-id': '90' } }))
+    expect(headerOf(byUrl('/files'), 'X-Tenant-Id')).toBe('9')
+    expect(headerOf(byUrl('/files'), 'X-User-Id')).toBe('90')
+
+    writeAiIdentity(null)
+    captured = []
+    await http.get('/files', withTestIdentity())
+    expect(headerOf(byUrl('/files'), 'X-Tenant-Id')).toBeNull()
+    expect(headerOf(byUrl('/files'), 'X-User-Id')).toBeNull()
+  })
+
+  it('文件上传与下载统一带 AI 身份头，withTestIdentity 不覆盖', async () => {
+    writeAiIdentity({ tenantId: 7, userId: 71 })
+    writeTestIdentity({ tenantId: '8', userId: '808' })
+    http.defaults.adapter = async (config: AxiosRequestConfig): Promise<AxiosResponse> => {
+      const internal = config as InternalAxiosRequestConfig
+      captured.push(internal)
+      if (internal.url === '/files') {
+        return respond(internal, 'file-id')
+      }
+      if (internal.url === '/tasks/7/files/upload') {
+        return respond(internal, { success: true, data: { matchedFiles: [], unmatchedFiles: [], count: 0, fileId: 'file-id' } })
+      }
+      return respond(internal, 'blob-data')
+    }
+
+    await tasksApi.uploadFile('7', new File(['x'], 'COUNTRY.xlsx'), ['COUNTRY'], withTestIdentity())
+    await tasksApi.downloadUploadFile('7', 'COUNTRY', withTestIdentity())
+    for (const url of ['/files', '/tasks/7/files/upload', '/tasks/7/files/COUNTRY/upload']) {
+      expect(headerOf(byUrl(url), 'X-Tenant-Id'), url).toBe('7')
+      expect(headerOf(byUrl(url), 'X-User-Id'), url).toBe('71')
+    }
+  })
+
   it('reviewApi 复核接口统一启用测试身份（列表/分配/驳回/通过）', async () => {
+    writeAiIdentity({ tenantId: 6, userId: 606 })
     writeTestIdentity({ tenantId: '6', userId: '606' })
     await reviewApi.listReviewers()
     await reviewApi.assignReviewer(3, '102')
@@ -329,6 +400,95 @@ describe('Task D：顶部测试身份切换', () => {
     expect((refreshed.find('[data-test="test-tenant-id"]').element as HTMLInputElement).value).toBe('2')
     expect((refreshed.find('[data-test="test-user-id"]').element as HTMLInputElement).value).toBe('202')
     refreshed.unmount()
+  })
+
+  it('顶部切换通过 ai.switchIdentity 换会话并清理旧会话，新 identity/sessionIdentity/sessionId 一致', async () => {
+    writeAiIdentity({ tenantId: 7, userId: 71 })
+    sessionStorage.setItem('ai-session-id:7:71', '1001')
+    const wrapper = await mountApp()
+    const store = useAiStore(mountedPinia!)
+    store.historyLoaded = true
+    store.messages = [oldMessage()]
+    store.writeMirrorNow()
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
+    expect(store.sessionIdentity).toEqual({ tenantId: '7', userId: '71' })
+    expect(store.sessionId).toBe('1001')
+    expect(sessionStorage.getItem('ai-mirror:7:71:1001')).not.toBeNull()
+
+    await wrapper.find('[data-test="test-tenant-id"]').setValue('8')
+    await wrapper.find('[data-test="test-user-id"]').setValue('81')
+    await wrapper.find('[data-test="test-identity-switch"]').trigger('click')
+    await flushPromises()
+
+    expect(readTestIdentity()).toEqual({ tenantId: '8', userId: '81' })
+    expect(currentAiIdentity()).toEqual({ tenantId: '8', userId: '81' })
+    expect(store.identity).toEqual({ tenantId: '8', userId: '81' })
+    expect(store.sessionIdentity).toEqual({ tenantId: '8', userId: '81' })
+    expect(store.sessionId).toBe('1731234567890123456')
+    expect(store.sessionId).not.toBe('1001')
+    expect(store.messages).toEqual([])
+    expect(sessionStorage.getItem('ai-session-id:7:71')).toBeNull()
+    expect(sessionStorage.getItem('ai-mirror:7:71:1001')).toBeNull()
+    expect(sessionStorage.getItem('ai-session-id:8:81')).toBe('1731234567890123456')
+    wrapper.unmount()
+  })
+
+  it('超过 Number.MAX_SAFE_INTEGER 的顶部切换保持原始十进制文本（身份/store/会话镜像键/chat 与 confirm 请求头）', async () => {
+    const bigTenant = '9007199254740993'
+    const bigUser = '9007199254740995'
+    // 反证：经过 Number 会变成相邻整数，测试必须能区分。
+    expect(String(Number(bigTenant))).not.toBe(bigTenant)
+    expect(String(Number(bigUser))).not.toBe(bigUser)
+    writeAiIdentity({ tenantId: 7, userId: 71 })
+    sessionStorage.setItem('ai-session-id:7:71', '1001')
+    const wrapper = await mountApp()
+    const store = useAiStore(mountedPinia!)
+
+    await wrapper.find('[data-test="test-tenant-id"]').setValue(bigTenant)
+    await wrapper.find('[data-test="test-user-id"]').setValue(bigUser)
+    await wrapper.find('[data-test="test-identity-switch"]').trigger('click')
+    await flushPromises()
+
+    expect(readTestIdentity()).toEqual({ tenantId: bigTenant, userId: bigUser })
+    expect(currentAiIdentity()).toEqual({ tenantId: bigTenant, userId: bigUser })
+    expect(store.identity).toEqual({ tenantId: bigTenant, userId: bigUser })
+    expect(store.sessionIdentity).toEqual({ tenantId: bigTenant, userId: bigUser })
+    expect(store.sessionId).toBe('1731234567890123456')
+    expect(sessionStorage.getItem(`ai-session-id:${bigTenant}:${bigUser}`)).toBe('1731234567890123456')
+    expect(sessionStorage.getItem('ai-session-id:7:71')).toBeNull()
+    expect(sessionStorage.getItem('ai-session-id:9007199254740992:9007199254740996')).toBeNull()
+
+    store.historyLoaded = true
+    store.messages = [oldMessage()]
+    store.writeMirrorNow()
+    expect(sessionStorage.getItem(`ai-mirror:${bigTenant}:${bigUser}:1731234567890123456`)).not.toBeNull()
+    expect(sessionStorage.getItem('ai-mirror:9007199254740992:9007199254740996:1731234567890123456')).toBeNull()
+
+    await post('/ai/confirm', {})
+    expect(headerOf(byUrl('/ai/confirm'), 'X-Tenant-Id')).toBe(bigTenant)
+    expect(headerOf(byUrl('/ai/confirm'), 'X-User-Id')).toBe(bigUser)
+
+    const encoder = new TextEncoder()
+    const bodyText = [
+      { type: 'start', runId: 'run-big', sessionId: '1731234567890123456', seq: '1' },
+      { type: 'done', runId: 'run-big', seq: '2', cancelled: false }
+    ].map((item) => `data: ${JSON.stringify(item)}\n\n`).join('')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(bodyText))
+          controller.close()
+        }
+      })
+    } as unknown as Response)
+
+    await streamChat({ sessionId: '1731234567890123456', message: '你好' } as never, {})
+    const chatInit = fetchSpy.mock.calls[0]?.[1] as RequestInit | undefined
+    const chatHeaders = (chatInit?.headers ?? {}) as Record<string, string>
+    expect(chatHeaders['X-Tenant-Id']).toBe(bigTenant)
+    expect(chatHeaders['X-User-Id']).toBe(bigUser)
+    wrapper.unmount()
   })
 
   it('空白输入拒绝并提示，不覆盖已有身份，不伪造默认身份', async () => {

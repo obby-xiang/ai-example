@@ -13039,7 +13039,7 @@ export const useAiStore = defineStore('ai', {
          * 目录兜底换身份（存档身份已不在目录，见 `loadTenantDirectoryOnce`）同样走 `enterIdentity`，
          * 复位点只留一处才不会漏入口、也不会在真实切换上清两遍（`dataVersion` 连跳、时间线被重复抹）。
          */
-        async switchIdentity(tenantId: number, userId: number): Promise<void> {
+        async switchIdentity(tenantId: string | number, userId: string | number): Promise<void> {
             const next = normalizeIdentity({tenantId, userId})
             if (next === null || isSameIdentity(next, this.identity)) {
                 return

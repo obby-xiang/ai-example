@@ -589,7 +589,7 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
     await clickSubmit(wrapper)
 
     expect(api.uploadFile).toHaveBeenCalledTimes(1)
-    expect(api.uploadFile).toHaveBeenCalledWith('7', file, ['COUNTRY'], { useTestIdentity: true },
+    expect(api.uploadFile).toHaveBeenCalledWith('7', file, ['COUNTRY'], {},
       expect.objectContaining({ onFileId: expect.any(Function) }))
     expect(api.getFiles).toHaveBeenCalledTimes(1)
     expect(submitHandler).not.toHaveBeenCalled()
@@ -959,7 +959,7 @@ describe('ImportPrepareCard：提交上传、对账与唯一提交出口', () =>
 
     await fileCard(wrapper, 'COUNTRY.xlsx').get('[data-testid="import-prepare-download"]').trigger('click')
     await flushPromises()
-    expect(api.downloadUploadFile).toHaveBeenCalledWith('7', 'COUNTRY', { useTestIdentity: true })
+    expect(api.downloadUploadFile).toHaveBeenCalledWith('7', 'COUNTRY')
     expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'COUNTRY.xlsx')
 
     await clickSubmit(wrapper)
@@ -1421,7 +1421,7 @@ describe('ImportPrepareCard：operation 代次、任务切换与只读', () => {
 
     await fileCard(readonly, 'COUNTRY.xlsx').get('[data-testid="import-prepare-download"]').trigger('click')
     await flushPromises()
-    expect(api.downloadUploadFile).toHaveBeenCalledWith('7', 'COUNTRY', { useTestIdentity: true })
+    expect(api.downloadUploadFile).toHaveBeenCalledWith('7', 'COUNTRY')
     expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'COUNTRY.xlsx')
     readonly.unmount()
   })
@@ -1487,7 +1487,7 @@ describe('ImportPrepareCard：operation 代次、任务切换与只读', () => {
 
     await fileCard(readonly, 'COUNTRY.xlsx').get('[data-testid="import-prepare-download"]').trigger('click')
     await flushPromises()
-    expect(api.downloadUploadFile).toHaveBeenCalledWith('7', 'COUNTRY', { useTestIdentity: true })
+    expect(api.downloadUploadFile).toHaveBeenCalledWith('7', 'COUNTRY')
     expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'COUNTRY.xlsx')
     readonly.unmount()
   })

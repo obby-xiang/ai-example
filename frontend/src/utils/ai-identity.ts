@@ -224,7 +224,7 @@ const IDENTITY_CONFIG_SUBTREES = ['/ai/providers', '/ai/models', '/ai/settings']
 /**
  * 该 AI 或任务业务端点是否属于身份域（需要身份头）。
  *
- * <p>与后端 `TenantIdentityFilter` 的边界逐条对齐：`/tasks` 子树，以及 `/ai` 根路径及其下除
+ * <p>与后端 `TenantIdentityFilter` 的边界逐条对齐：`/tasks`、`/files` 子树，以及 `/ai` 根路径及其下除
  * {@link IDENTITY_EXCLUDED_EXACT}（仅精确路径）与 {@link IDENTITY_CONFIG_SUBTREES}（整棵子树）
  * 之外的全部入口都带身份头 —— 包括 `startup-resume` 的读取/扫描，以及 `tools/...` 子路径。
  */
@@ -238,7 +238,8 @@ export function isAiConversationPath(url: string): boolean {
   if (path.length > 1 && path.endsWith('/')) {
     path = path.slice(0, -1)
   }
-  if (path === '/tasks' || path.startsWith('/tasks/')) {
+  if (path === '/tasks' || path.startsWith('/tasks/')
+    || path === '/files' || path.startsWith('/files/')) {
     return true
   }
   if (path !== '/ai' && !path.startsWith('/ai/')) {

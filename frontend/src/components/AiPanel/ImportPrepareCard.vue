@@ -249,7 +249,6 @@ import {useAiStore} from '@/stores/ai'
 import {useWorkspaceStore} from '@/stores/workspace'
 import {downloadBlob, xlsxFileName} from '@/utils/excel'
 import {logCaughtError} from '@/utils/log-caught-error'
-import {withTestIdentity} from '@/utils/test-identity'
 import type {Task, TaskFile} from '@/types/task'
 import type {
   ImportPrepareSubmission,
@@ -1194,7 +1193,7 @@ async function downloadUploadedFile(file: DisplayFile): Promise<void> {
   const owner = beginOperation()
   downloadingFileKey.value = file.key
   try {
-    const blob = await tasksApi.downloadUploadFile(props.taskId, defCode, withTestIdentity())
+    const blob = await tasksApi.downloadUploadFile(props.taskId, defCode)
     if (!isCurrent(owner)) {
       return
     }
@@ -1234,8 +1233,7 @@ async function uploadPendingTargets(owner: OperationOwner, codes: string[]): Pro
       continue
     }
     try {
-      // POST /files 不在 AI 身份自动补头路径；显式传测试身份 opt-in，与两段配置上传共享同一 config。
-      const result = await tasksApi.uploadFile(owner.taskId, file, codes, withTestIdentity(), {
+      const result = await tasksApi.uploadFile(owner.taskId, file, codes, {}, {
         onFileId: (fileId) => {
           if (isCurrent(owner)) {
             item.uploadFileId = fileId

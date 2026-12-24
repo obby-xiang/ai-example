@@ -15,6 +15,12 @@ import { createPinia } from 'pinia'
 import { ElMessage } from 'element-plus'
 import ExportWizardView from '@/views/ExportWizardView.vue'
 import { getPageHandler } from '@/stores/workspace'
+import { currentAiIdentity, writeAiIdentity } from '@/utils/ai-identity'
+
+const aiApiMock = vi.hoisted(() => ({
+  tenantUsers: vi.fn(),
+  createSession: vi.fn()
+}))
 
 const api = vi.hoisted(() => ({
   getTask: vi.fn(),
@@ -53,6 +59,7 @@ vi.mock('@/components/TaskWizard.vue', async () => {
   return { default: defineComponent({ name: 'TaskWizard', setup: () => () => null }) }
 })
 
+vi.mock('@/api/ai', () => ({ aiApi: aiApiMock }))
 vi.mock('@/api/tasks', () => ({ tasksApi: api }))
 vi.mock('@/api/jobs', () => ({ jobsApi: { listJobs: api.listJobs, getIssues: api.getIssues } }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
@@ -79,6 +86,13 @@ let wrapper: VueWrapper | null = null
 
 beforeEach(() => {
   vi.clearAllMocks()
+  writeAiIdentity(null)
+  sessionStorage.clear()
+  localStorage.clear()
+  aiApiMock.tenantUsers.mockReset()
+  aiApiMock.createSession.mockReset()
+  aiApiMock.tenantUsers.mockResolvedValue([{ tenantId: 7, users: [{ userId: 71, displayName: '甲' }] }])
+  aiApiMock.createSession.mockResolvedValue('1001')
 })
 
 afterEach(() => {
@@ -112,5 +126,58 @@ describe('export.taskDetailReady：详情未应用 ⇒ false；应用完 ⇒ tru
     await flushPromises()
 
     expect(getPageHandler('export.taskDetailReady')!({})).toBe(false)
+  })
+})
+
+describe('ExportWizard 冷启动：身份目录就绪后才加载任务', () => {
+  it('目录延迟期间不调用 getTask，目录成功后带统一身份调用', async () => {
+    const directory = deferred<Array<{ tenantId: number; users: Array<{ userId: number; displayName: string }> }>>()
+    aiApiMock.tenantUsers.mockReturnValue(directory.promise)
+    let seenIdentity: unknown = null
+    api.getTask.mockImplementation(async () => {
+      seenIdentity = currentAiIdentity()
+      return TASK_7
+    })
+
+    wrapper = shallowMount(ExportWizardView, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(api.getTask).not.toHaveBeenCalled()
+
+    directory.resolve([{ tenantId: 7, users: [{ userId: 71, displayName: '甲' }] }])
+    await flushPromises()
+    await flushPromises()
+
+    expect(api.getTask).toHaveBeenCalledTimes(1)
+    expect(seenIdentity).toEqual({ tenantId: '7', userId: '71' })
+    expect(getPageHandler('export.taskDetailReady')!({})).toBe(true)
+  })
+
+  it('目录失败且无身份时 getTask 始终不调用', async () => {
+    aiApiMock.tenantUsers.mockRejectedValue(new Error('目录失败'))
+    api.getTask.mockResolvedValue(TASK_7)
+
+    wrapper = shallowMount(ExportWizardView, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    await flushPromises()
+
+    expect(currentAiIdentity()).toBeNull()
+    expect(api.getTask).not.toHaveBeenCalled()
+    expect(ElMessage.error).not.toHaveBeenCalled()
+  })
+
+  it('身份已就绪但发号失败仍允许带完整身份头加载任务', async () => {
+    aiApiMock.createSession.mockRejectedValue(new Error('发号失败'))
+    let seenIdentity: unknown = null
+    api.getTask.mockImplementation(async () => {
+      seenIdentity = currentAiIdentity()
+      return TASK_7
+    })
+
+    wrapper = shallowMount(ExportWizardView, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    await flushPromises()
+
+    expect(seenIdentity).toEqual({ tenantId: '7', userId: '71' })
+    expect(api.getTask).toHaveBeenCalledTimes(1)
   })
 })

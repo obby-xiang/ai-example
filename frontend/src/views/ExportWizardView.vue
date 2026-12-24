@@ -2895,7 +2895,9 @@ onMounted(async () => {
   // 声明 AI 当前页（换页才推进 epoch），再注册两个新区域
   noteAiPage('export')
   registerHandlers()
-  await Promise.all([canLoadDefinitions(), loadTask()])
+  await ai.retryIdentitySession()
+  const taskLoad = ai.identity !== null ? loadTask() : Promise.resolve()
+  await Promise.all([canLoadDefinitions(), taskLoad])
   await nextTick()
   registerAiExportRegions()
 })

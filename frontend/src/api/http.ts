@@ -155,16 +155,14 @@ export const http: AxiosInstance = axios.create({
  * 租户目录本身不纳入；无身份（尚未选身份）时不加头，由后端按缺少身份拒绝（fail-closed）。
  *
  * <p>Task D（V4 裁决）：测试身份改为业务调用点显式 opt-in。仅当请求配置带 `useTestIdentity: true`
- * （由 `withTestIdentity(config)` 标记）时才补 `X-Tenant-Id` / `X-User-Id`；显式同名头优先
- * （大小写不敏感）；未标记请求（含 AI store 的 `/tasks` 调用与 `/api/ai/**`）完全走原逻辑。
+ * （由 `withTestIdentity(config)` 标记）且路径不属于 AI/任务/文件身份域时才补测试身份头；
+ * AI 身份域（`/tasks`、`/files`、`/api/ai/**`）只以 AI 页签身份为缺省，不被测试身份覆盖；
+ * 显式同名头始终优先（大小写不敏感）。
  */
 http.interceptors.request.use((config) => {
   config.headers.set('Accept-Language', acceptLanguage())
   const url = typeof config.url === 'string' ? config.url : ''
   const useTestIdentity = (config as AxiosRequestConfig & { useTestIdentity?: boolean }).useTestIdentity === true
-  const explicitTestHeaders = useTestIdentity
-    ? new Set([TEST_TENANT_HEADER, TEST_USER_HEADER].filter((name) => config.headers.has(name)))
-    : null
   if (url && isAiConversationPath(url)) {
     /**
      * 只补**缺省**：调用方显式给的 `X-Tenant-Id` / `X-User-Id` 优先。
@@ -178,10 +176,12 @@ http.interceptors.request.use((config) => {
         config.headers.set(name, value)
       }
     }
-  }
-  if (useTestIdentity) {
+  } else if (useTestIdentity) {
+    const explicitTestHeaders = new Set(
+      [TEST_TENANT_HEADER, TEST_USER_HEADER].filter((name) => config.headers.has(name))
+    )
     for (const [name, value] of Object.entries(testIdentityHeaders())) {
-      if (!explicitTestHeaders?.has(name)) {
+      if (!explicitTestHeaders.has(name)) {
         config.headers.set(name, value)
       }
     }

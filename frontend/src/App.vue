@@ -128,7 +128,7 @@ const tenantIdInput = ref(initialTestIdentity.tenantId)
 const userIdInput = ref(initialTestIdentity.userId)
 const testIdentityError = ref('')
 
-function handleTestIdentitySwitch() {
+async function handleTestIdentitySwitch() {
   const result = writeTestIdentity({ tenantId: tenantIdInput.value, userId: userIdInput.value })
   if (!result.ok) {
     testIdentityError.value = result.message
@@ -137,6 +137,7 @@ function handleTestIdentitySwitch() {
   tenantIdInput.value = result.identity.tenantId
   userIdInput.value = result.identity.userId
   testIdentityError.value = ''
+  await ai.switchIdentity(result.identity.tenantId, result.identity.userId)
 }
 
 /** 标题由路由 afterEach 写入；语言切换不改变路由，需按当前路由重算一次。 */
