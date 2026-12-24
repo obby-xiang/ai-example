@@ -1022,6 +1022,62 @@
           "reason": "最终暂存差异与 precision-fix.diff 一致，git diff --cached --check 通过；precision-green-tests.log 复算 100/100、precision-build.log 构建成功，REAL-BROWSER-REPORT.md 记录真实 Chromium + DeepSeek 全场景 PASS 及故障注入/headless/未执行全量测试边界；独立审查均 APPROVED，未以静态审查冒充实测。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0ce60fc829ab9416993bfe6441cd0a060fd383babefbf40fb7dc0ba6ee530b69",
+      "status": "reviewed",
+      "reason": "协同实例策略文档提交门禁逐 hunk 核对：仅 AGENTS.md 与 agent-collaboration.md 各一处目标段落变化，将 DeepSeek 子智能体策略由优先复用调整为可按需新建或复用；新建仍须显式指定模型，复用仍禁止长对话膨胀旧实例，K3.1 Pro 独立短实例审查、身份自证与模型核验规则均不变。独立 K3.1 Pro 审查 APPROVED 0 阻断，git diff --cached --check 通过；本批无可执行代码或测试语义变化。",
+      "reviewedAt": "2026-12-24T16:35:45+08:00",
+      "reviewer": "主控提交门禁逐 hunk 自检；独立 K3.1 Pro agent-2099 审查见 agent-instance-policy/REVIEW.md，APPROVED 0 阻断",
+      "specChanges": [
+        {
+          "change": "DeepSeek 子智能体实例策略由优先复用占位池改为可按需新建或复用，新建实例必须显式指定模型，复用长对话膨胀旧实例的禁令保持不变。",
+          "reason": "落实用户允许按需指定新 DeepSeek 实例的协同要求，避免为复用而保留不合适的长上下文，同时维持模型身份与上下文边界。",
+          "impact": "仅影响智能体协同实例选择，不改变产品代码、接口、数据、测试或用户交互；K3.1 Pro 独立审查及其他协同门禁不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "验证提交协同条款中的“DeepSeek 复用”同步改为“DeepSeek 实例策略”，与协同文档新建/复用双路径表述一致，其余门禁未改。"
+        },
+        {
+          "path": "docs/delivery/agent-collaboration.md",
+          "status": "checked",
+          "reason": "实例策略允许按需新建或复用已初始化占位池，明确新建显式指定模型及禁止复用长对话膨胀旧实例；K3 短实例、身份/wire 核验和模型不符停止条款保持原样。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "两处修改仅为协同 Markdown 文档的实例策略措辞，不涉及依赖声明、工具库选择或代码复用。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批没有 Java 或前端可执行代码变更，仅规定子智能体新建与复用方式，不涉及 API、集合、空值或类型风格。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "协同实例策略文字不修改日志、异常、重试或错误处理实现，模型身份不符仍按既有条款停止任务。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅调整开发协同规则，没有产品页面、用户文案、卡片或交互行为变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "子智能体实例选择文档不涉及 API、SSE、Redis、线程、锁或运行时并发协议。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "两处中文规则文本保持 UTF-8，没有流式解析、编解码、截断或字素处理代码变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存区仅两个目标文档各一处 hunk，独立 K3.1 Pro agent-2099 已逐条核对用户要求、长短实例边界、身份自证与 diff 范围并 APPROVED；纯文档静态审查未冒充代码测试，测试为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
