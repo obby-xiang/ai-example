@@ -282,6 +282,94 @@ class TerminalTranscriptRecoveryTest {
     }
 
     @Test
+    void transcriptSegmentsOrdersRealToolFramesByExpectedCallIds() {
+        SseChatEmitter out = emitter();
+        out.toolStart(pending("tool-b"));
+        out.toolStart(pending("tool-a"));
+
+        List<TranscriptEntry.SegmentView> segments = out.transcriptSegments(RUN_ID + ":assistant:tool-a",
+                toolViews("tool-a", "tool-b"), "", null);
+
+        assertThat(segments).isNotNull();
+        assertThat(segments).filteredOn(segment -> "tool".equals(segment.kind()))
+                .extracting(TranscriptEntry.SegmentView::toolCallId)
+                .containsExactly("tool-a", "tool-b");
+    }
+
+    @Test
+    void transcriptSegmentsRejectsMissingExtraUnknownAndDuplicateCallIds() {
+        SseChatEmitter out = emitter();
+        out.toolStart(pending("tool-b"));
+        out.toolStart(pending("tool-a"));
+        String entryId = RUN_ID + ":assistant:tool-a";
+        assertThat(out.transcriptSegments(entryId, toolViews("tool-a", "tool-b"), "", null)).isNotNull();
+
+        assertThat(out.transcriptSegments(entryId, toolViews("tool-a"), "", null))
+                .as("额外真实 tool 段仍失败")
+                .isNull();
+        assertThat(out.transcriptSegments(entryId, toolViews("tool-a", "tool-b", "tool-c"), "", null))
+                .as("缺失或未知 expected toolCallId 仍失败")
+                .isNull();
+        assertThat(out.transcriptSegments(entryId, toolViews("tool-a", "tool-b", "tool-b"), "", null))
+                .as("重复 expected toolCallId 仍失败")
+                .isNull();
+    }
+
+    @Test
+    void terminalRecoveryNormalizesOutOfOrderToolSegmentsToAssistantOrder() {
+        PendingToolCall a = pending("tool-a");
+        PendingToolCall b = pending("tool-b");
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(a, b));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(a, b));
+        AssistantMessage tools = AssistantMessage.builder().content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall("tool-a", "function", AiToolNames.CREATE_TASK, "{}"),
+                        new AssistantMessage.ToolCall("tool-b", "function", AiToolNames.CREATE_TASK, "{}")))
+                .build();
+        ToolResponseMessage responses = ToolResponseMessage.builder()
+                .responses(List.of(new ToolResponseMessage.ToolResponse("tool-a", AiToolNames.CREATE_TASK, "ok"),
+                        new ToolResponseMessage.ToolResponse("tool-b", AiToolNames.CREATE_TASK, "ok")))
+                .build();
+        SseChatEmitter out = emitter();
+        out.toolStart(b);
+        out.toolStart(a);
+        out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
+
+        Object result = recover(snapshot(List.of(new UserMessage("问"), tools, responses), ""));
+
+        assertThat(historyComplete(result)).isTrue();
+        TranscriptEntry recovered = this.persisted.stream()
+                .filter(entry -> "assistant".equals(entry.kind()) && !entry.toolCalls().isEmpty())
+                .findFirst().orElseThrow();
+        assertThat(recovered.segments()).filteredOn(segment -> "tool".equals(segment.kind()))
+                .extracting(TranscriptEntry.SegmentView::toolCallId)
+                .containsExactly("tool-a", "tool-b");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void transcriptSegmentsRejectsDuplicateActualAndExpectedToolCallsTogether() {
+        SseChatEmitter out = emitter();
+        out.toolStart(pending("tool-a"));
+        String entryId = RUN_ID + ":assistant:tool-a";
+        List<Object> timeline = (List<Object>) ReflectionTestUtils.getField(out, "transcriptTimeline");
+        Object segment = timeline.getFirst();
+        ReflectionTestUtils.setField(segment, "entryId", entryId);
+        timeline.add(segment);
+
+        assertThat(out.transcriptSegments(entryId, toolViews("tool-a", "tool-a"), "", null))
+                .as("expected 与 actual 同时重复必须失败")
+                .isNull();
+    }
+
+    private static List<TranscriptEntry.ToolCallView> toolViews(String... ids) {
+        List<TranscriptEntry.ToolCallView> views = new ArrayList<>();
+        for (String id : ids) {
+            views.add(new TranscriptEntry.ToolCallView(id, "function", AiToolNames.CREATE_TASK, "{}"));
+        }
+        return views;
+    }
+
+    @Test
     void toolCandidateDoesNotClaimFollowingPlainAssistant() {
         PendingToolCall pending = pending("tool-1");
         when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(pending));

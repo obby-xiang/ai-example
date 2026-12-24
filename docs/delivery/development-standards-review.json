@@ -794,6 +794,62 @@
           "reason": "真实测试日志 task-2-repair3-green.log 63/63、task-2-repair3-full.log 167/167、task-2-repair3-adjacent.log 41/41，task-2-repair3-static.log clean compile 419、Checkstyle 0、PMD 7.29.0；K31-STRICT-REVIEW 与 K31-FINAL-REVIEW APPROVED；IDEA Reformat 无差异；暂存 diff 与 task-2-repair3.diff 一致，Task1 与 task-1.diff 一致；真实浏览器与 NOT_RUN 边界见 REAL-BROWSER-REPORT.md。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:a0db6802d372617464b7a89df0ab70b2dfc7876f8ca43f02725a20e9b74eb2fd",
+      "status": "reviewed",
+      "reason": "多前端工具 Transcript 修复提交门禁逐文件逐 hunk 自检：仅暂存 7 个任务文件（2 个生产 Java + 5 个允许测试/新增测试；测试按规则排除）加本 ledger，不含未跟踪计划 docs/superpowers/plans/2026-12-24-multi-tool-transcript.md 或仓外证据。主仓 cherry-pick 后按主仓索引的生产 blob 重新计算指纹，暂存任务 diff 仍为 7 files 1120+/22-，与 repair.diff（6 个已跟踪文件 226+/22- 加新增测试 894 行）逐文件内容一致，仅 git 文件排序不同，git diff --check 通过；2 个纳管生产 Java 经 IDEA Reformat Code 返回 ok 无格式差异；七类联合测试 repair-k3fix-all7-final.log 134/134，静态检查 repair-k3fix-static.log Checkstyle 0、PMD 7.29.0、BUILD SUCCESS，打包 repair-k3fix-package.log BUILD SUCCESS；范围外既有 SseChatEmitterReasoningFramesTest 一项 BASE 失败未计入本批通过。真实浏览器 REAL-BROWSER-REPORT.md 为 3/3 场景、123/123 断言，覆盖 rejected 前/中/后、park/resume、刷新 history 与追问上下文；K31-FINAL-REVIEW APPROVED 0 阻断；提交前运行 scripts/ci/check-d6-sync.mjs --standards 与本 ledger 指纹一致。",
+      "reviewedAt": "2026-12-24T14:02:00+08:00",
+      "reviewer": "agent-370 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek DEEPSEEK-REPAIR-REVIEW/DEEPSEEK-STYLE-REVIEW 与 K3.1 Pro K31-FINAL-REVIEW APPROVED（阻断项 0）",
+      "specChanges": [
+        {
+          "change": "同一 assistant 消息含多个前端工具调用且部分 REJECTED_ARGUMENTS、部分合法挂起时，Transcript 工具段必须按 Assistant 原始 toolCalls 顺序规范化并与严格完整性校验一致；外部模型重复 toolCallId 在批次边界整批 ILLEGAL_ARGUMENT 拒绝；空 calls 归档认领时回填本地 entryId。",
+          "reason": "根因是提前拒绝帧或挂起 park 截断发布顺序导致工具段缺失或错序，进而触发 AI_TRANSCRIPT_INCOMPLETE 与历史丢失；重复 toolCallId 会导致按 ID 合并响应；归档命中不回填本地认领会令后续增量帧丢失 ownership。",
+          "impact": "仅影响后端工具批次拒绝帧发送顺序、模型 ToolResponse 追加幂等、Transcript 严格规范化与归档认领；SSE JSON 既有帧类型与字段、前端、ConfirmGate、Excel 工具和数据库均不变；七类 134/134 与真实浏览器 3 场景通过。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "emitFrontendRejectedFrames/emitFrontendRejectedFramesOnce 在 persistSuspendedBatch 的 suspended 之后、请求发布之前按原始 pendings 顺序只发一次 tool_start+frontend_tool_result，并拆开 frontendRejectedFramesSent 与 frontendRejectedResponsesAdded 双集合分别幂等；hasInvalidToolCall 增加 seenIds 重复 toolCallId 整批拒绝（有快照与无快照入口），INVALID_TOOL_CALL_TEXT 与两条 WARN 日志同步；原位置响应、模型顺序与结算路径保持不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "导入 HashSet；空 calls 归档命中时 claimLocalTranscriptSegments 在 emitLock 内按 seq/kind/toolCallId 回填本地 entryId（保留 local.entryId == null 归属分支并使用 Objects.equals）；hasExpectedTranscriptCalls 经 hasValidTranscriptCallIds 显式校验 expected/actual 非空非空白唯一后使用 CollectionUtils.isEqualCollection 严格比较，删除 Optional<List> 与手写 transcriptCallCounts；canonicalTranscriptSegments 使用 CollectionUtils.size 与 Map.putIfAbsent 规范化 tool 段顺序，existing/candidate/archivedCancel 视图统一入口。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级任何依赖；复用既有 Apache Commons CollectionUtils.isEqualCollection/size、MapUtils、ObjectUtils、StringUtils、Strings.CS 与 Java 标准 HashSet/Objects，未引入平行集合工具或自写多重集。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "布尔方法改用规范前缀 hasValidTranscriptCallIds，三处调用同步；判空后 equals 模板改为 Objects.equals 并保留归属分支，新增/修改 hunk 使用 CollectionUtils.size 与集合工具而非新增原生 List/Map size()；IDEA Reformat Code 对两个生产 Java 返回 ok 且无格式差异，Checkstyle 0、PMD 7.29.0、BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "仅同步 SpToolCallingManager 两条非法调用 WARN 日志明确包含 duplicate toolCallId，未新增 catch、超时、重试、降级或静默吞异常；日志不打印完整 Prompt、密钥或原始上游响应体；拒绝路径仍失败关闭并保留上下文。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "无前端、卡片 schema 或 SSE JSON 字段改动；后端拒绝帧与 Transcript 顺序修复经真实 Chromium 3 场景验证：拒绝卡显示未执行、合法卡完成、刷新与追问历史完整且无部分历史记录未能保存提示；未将 rejected 渲染成待操作卡。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 键、TTL、Stream 帧类型/字段或外部 JSON 协议；拒绝帧发送与模型响应追加用两个批内 Set 分别幂等，claimLocalTranscriptSegments 复用既有 emitLock，不新增线程、锁序或状态机；单 Redis/多实例语义不变，真实浏览器 park/resume 与归档重建一致。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未修改 UTF-8/UTF-16 解码、SSE 帧解析、字素簇或代理对截断/转码逻辑；仅对 toolCallId 做非空白/唯一校验与本地 entryId/文本段归属回填，文件保持 UTF-8 与既有空格缩进。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对暂存 diff 与 repair.diff/repair.stat 内容一致、仅文件排序不同，git diff --check 通过；七类 134/134、静态与打包日志及真实浏览器 3/3 场景 123/123 断言均见真实日志；范围外 SseChatEmitterReasoningFramesTest 一项 BASE 失败与 NOT_RUN 边界如实记录；K31-FINAL-REVIEW APPROVED；提交前 check-d6-sync --standards 指纹匹配。"
+        }
+      }
     }
   ]
 }

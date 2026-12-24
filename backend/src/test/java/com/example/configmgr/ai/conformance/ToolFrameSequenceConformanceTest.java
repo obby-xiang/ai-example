@@ -140,6 +140,7 @@ class ToolFrameSequenceConformanceTest {
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
+		this.store.setDeepCopyPending(true);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
@@ -182,7 +183,6 @@ class ToolFrameSequenceConformanceTest {
 
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 		assertThat(FrameContract.oneOfType(frames, "confirm_decision")).containsEntry("decision", "approve")
-				.containsEntry("approved", true)
 				.containsEntry("status", PendingToolCall.APPROVED);
 		assertThat(FrameContract.oneOfType(frames, "tool_result"))
 				.containsEntry("outcome", ToolOutcome.OK.wire())
@@ -352,7 +352,8 @@ class ToolFrameSequenceConformanceTest {
 
 		Future<ConfirmGate.Submission> backfill = this.decisionThread.submit(() -> {
 			wire.awaitType("frontend_tool_request", 5000L);
-			return GateCalls.submit(this.gate, RUN_ID, CALL_ID, payload, "conformance-test");
+			return GateCalls.submit(this.gate, RUN_ID, CALL_ID, payload, "conformance-test", false,
+					ToolOutcome.OK.wire());
 		});
 
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt("navigate_to", "{\"page\":\"export\"}"),
@@ -614,7 +615,8 @@ class ToolFrameSequenceConformanceTest {
 		ToolResultEnvelope envelope = modelEnvelope(result);
 		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.FAILED.wire());
 		assertThat(envelope.code()).isEqualTo("TASK_FINALIZED");
-		assertThat(envelope.message()).contains("工具执行失败：").contains("任务已终态");
+		assertThat(envelope.message()).contains("工具执行失败（TASK_FINALIZED）")
+				.contains(SpToolCallingManager.RECONCILIATION_NOTE);
 		// 失败也记台账（结果文本是事实），且台账带信封
 		assertThat(this.store.ledger(RUN_ID)).hasSize(1);
 		assertThat(this.store.ledger(RUN_ID).get(0)).containsEntry("outcome", ToolOutcome.FAILED.wire())

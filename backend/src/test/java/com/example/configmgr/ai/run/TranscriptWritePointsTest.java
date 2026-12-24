@@ -279,11 +279,14 @@ class TranscriptWritePointsTest {
 		// 现场等价：批量 pending 读取漏掉该 id，但同 run/toolCallId 的单条 pending 仍是 REJECTED。
 		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of());
 		when(this.store.pendingLenient(RUN_ID, toolCallId)).thenReturn(rejected);
-		// 轻装配没有 emitter：park 已持久化同 entryId 的 PENDING 条目（无段）且内容/工具身份逐字一致，
+		// 轻装配没有 emitter：park 已持久化同 entryId 的 PENDING 条目（含完整推理/工具段）且内容/工具身份逐字一致，
 		// 取消只允许覆盖状态，段由存储合并保留。
 		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), any())).thenReturn(
 				new ConversationTranscriptStore.ReadPage(List.of(pendingParkEntry(toolCallId, "create_task",
-						"{\"type\":\"EXPORT\"}", "先想", List.of())), 1L, 1L, null, false, false));
+						"{\"type\":\"EXPORT\"}", "先想", List.of(
+								new TranscriptEntry.SegmentView("reasoning", "先想", null, 2L),
+								new TranscriptEntry.SegmentView("tool", "", toolCallId, 3L)))), 1L, 1L, null, false,
+						false));
 
 		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
 				accumulator(""), 1, snapshot, "", false);

@@ -1410,6 +1410,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         state.out.suspended(state.suspended, this.store.runKey(state.runId), this.store.pendingKey(state.runId),
                 this.store.instanceId());
+        emitFrontendRejectedFrames(state, pendings);
         if (publishAhead) {
             for (PendingToolCall pending : state.suspended) {
                 emitToolStartOnce(state.runId, state.toolStarted, pending);
@@ -1487,12 +1488,29 @@ public class SpToolCallingManager implements ToolCallingManager {
                 pending.getName(), pending.getToolCallId());
     }
 
-    private void addFrontendRejectedResponse(ToolBatchState state, PendingToolCall pending) {
-        String text = StringUtils.defaultString(pending.getResultText());
-        if (pending.isTranscriptSegmentRequired()) {
-            emitToolStartOnce(state.runId, state.toolStarted, pending);
-            state.out.frontendToolResult(pending, text);
+    private void emitFrontendRejectedFrames(ToolBatchState state, List<PendingToolCall> pendings) {
+        for (PendingToolCall pending : pendings) {
+            if (state.frontendRejected.contains(pending.getToolCallId())) {
+                emitFrontendRejectedFramesOnce(state, pending);
+            }
         }
+    }
+
+    private void emitFrontendRejectedFramesOnce(ToolBatchState state, PendingToolCall pending) {
+        if (!pending.isTranscriptSegmentRequired()
+                || !state.frontendRejectedFramesSent.add(pending.getToolCallId())) {
+            return;
+        }
+        emitToolStartOnce(state.runId, state.toolStarted, pending);
+        state.out.frontendToolResult(pending, StringUtils.defaultString(pending.getResultText()));
+    }
+
+    private void addFrontendRejectedResponse(ToolBatchState state, PendingToolCall pending) {
+        emitFrontendRejectedFramesOnce(state, pending);
+        if (!state.frontendRejectedResponsesAdded.add(pending.getToolCallId())) {
+            return;
+        }
+        String text = StringUtils.defaultString(pending.getResultText());
         state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                 modelData(pending, text, state.modelBudget)));
         traceToolSkipped(state.runId, state.snapshot.getSessionId(), pending, pending.effectiveCode());
@@ -1669,6 +1687,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         private final Set<String> preflightBlocked = new HashSet<>();
         private final Set<String> createTaskBlocked = new HashSet<>();
         private final Set<String> frontendRejected = new HashSet<>();
+        private final Set<String> frontendRejectedFramesSent = new HashSet<>();
+        private final Set<String> frontendRejectedResponsesAdded = new HashSet<>();
         private boolean createTaskSeenInBatch;
         private boolean createTaskChecked;
         private CreateTaskInRun createTaskPrior = CreateTaskInRun.NONE;
@@ -5178,7 +5198,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private static final String INVALID_TOOL_CALL_TEXT = ToolOutcome.CODE_ILLEGAL_ARGUMENT
-            + "：工具调用缺少非空 name 或 toolCallId，本次未执行；后续调用必须同时提供这两个标识。";
+            + "：工具调用缺少非空 name 或 toolCallId，或 toolCallId 重复，本次未执行；后续调用必须提供唯一且非空的两个标识。";
 
     /**
      * 挂起种类由基座元数据决定：通道优先（前端工具不可被后端执行），其次风险等级。
@@ -5187,7 +5207,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         List<AssistantMessage.ToolCall> calls = ObjectUtils.getIfNull(assistant.getToolCalls(),
                 List.<AssistantMessage.ToolCall>of());
         if (hasInvalidToolCall(calls)) {
-            log.warn("model tool call batch rejected: missing non-blank name or toolCallId runId={} callCount={}",
+            log.warn("model tool call batch rejected: missing non-blank name or toolCallId, or duplicate toolCallId runId={} callCount={}",
                     runId, CollectionUtils.size(calls));
             return PendingPlan.invalid();
         }
@@ -5205,9 +5225,11 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private static boolean hasInvalidToolCall(List<AssistantMessage.ToolCall> calls) {
+        Set<String> seenIds = new HashSet<>();
         for (AssistantMessage.ToolCall call : ObjectUtils.getIfNull(calls,
                 List.<AssistantMessage.ToolCall>of())) {
-            if (call == null || StringUtils.isBlank(call.id()) || StringUtils.isBlank(call.name())) {
+            if (call == null || StringUtils.isBlank(call.id()) || StringUtils.isBlank(call.name())
+                    || !seenIds.add(call.id())) {
                 return true;
             }
         }
@@ -5927,7 +5949,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                                                        AssistantMessage assistant) {
         List<AssistantMessage.ToolCall> calls = assistant.getToolCalls();
         if (hasInvalidToolCall(calls)) {
-            log.warn("tool call batch rejected without snapshot: missing non-blank name or toolCallId runId={} callCount={}",
+            log.warn("tool call batch rejected without snapshot: missing non-blank name or toolCallId, or duplicate toolCallId runId={} callCount={}",
                     runId, CollectionUtils.size(calls));
             return invalidToolCallsResult(prompt);
         }

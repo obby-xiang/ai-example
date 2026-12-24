@@ -33,6 +33,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -3973,6 +3974,7 @@ public class SseChatEmitter {
                         archived.segmentCount());
             }
             if (archived.isFound()) {
+                claimLocalTranscriptSegments(archived.segments(), entryId);
                 return archived.segments();
             }
         }
@@ -4025,7 +4027,7 @@ public class SseChatEmitter {
         if (!isUniqueTranscriptSegmentGroup(matches)) {
             return Optional.empty();
         }
-        return Optional.of(new ArchivedCancelSegments(transcriptSegmentViews(matches.getFirst())));
+        return Optional.of(new ArchivedCancelSegments(transcriptSegmentViews(matches.getFirst(), calls)));
     }
 
     private static List<TranscriptSegment> archivedCancelCandidateAt(List<TranscriptSegment> timeline, int start,
@@ -4880,6 +4882,31 @@ public class SseChatEmitter {
         return archived;
     }
 
+    private void claimLocalTranscriptSegments(List<TranscriptEntry.SegmentView> claimed, String entryId) {
+        if (StringUtils.isBlank(entryId) || CollectionUtils.isEmpty(claimed)) {
+            return;
+        }
+        synchronized (this.emitLock) {
+            int localIndex = 0;
+            for (TranscriptEntry.SegmentView view : claimed) {
+                while (localIndex < CollectionUtils.size(this.transcriptTimeline)
+                        && this.transcriptTimeline.get(localIndex).seq < view.seq()) {
+                    localIndex++;
+                }
+                for (int i = localIndex; i < CollectionUtils.size(this.transcriptTimeline)
+                        && this.transcriptTimeline.get(i).seq == view.seq(); i++) {
+                    TranscriptSegment local = this.transcriptTimeline.get(i);
+                    if (local.kind.equals(view.kind()) && Strings.CS.equals(local.toolCallId, view.toolCallId())) {
+                        if (local.entryId == null || Objects.equals(local.entryId, entryId)) {
+                            local.entryId = entryId;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     private enum TranscriptLookupFailure {
         NONE,
         ARCHIVE_UNAVAILABLE,
@@ -4946,7 +4973,7 @@ public class SseChatEmitter {
                 .filter(segment -> Objects.equals(entryId, segment.entryId)).toList();
         if (CollectionUtils.isNotEmpty(existing)) {
             return isCompleteTranscriptSegments(existing, expectedCalls, text, reasoning, entryId)
-                    ? TranscriptSegmentsResolution.found(transcriptSegmentViews(existing))
+                    ? TranscriptSegmentsResolution.found(transcriptSegmentViews(existing, expectedCalls))
                     : TranscriptSegmentsResolution.failed(TranscriptLookupFailure.EXISTING_SEGMENTS_INCOMPLETE);
         }
         TranscriptCandidateResolution candidate = expectedCalls.isEmpty()
@@ -4961,7 +4988,7 @@ public class SseChatEmitter {
         for (TranscriptSegment segment : candidate.candidate()) {
             segment.entryId = entryId;
         }
-        return TranscriptSegmentsResolution.found(transcriptSegmentViews(candidate.candidate()));
+        return TranscriptSegmentsResolution.found(transcriptSegmentViews(candidate.candidate(), expectedCalls));
     }
 
     private static TranscriptCandidateResolution transcriptPlainTextCandidate(List<TranscriptSegment> timeline,
@@ -5207,16 +5234,69 @@ public class SseChatEmitter {
 
     private static boolean hasExpectedTranscriptCalls(List<TranscriptSegment> candidate,
                                                       List<TranscriptEntry.ToolCallView> calls) {
-        List<String> expectedIds = new ArrayList<>(calls.size());
+        List<String> expectedIds = expectedTranscriptCallIds(calls);
+        List<String> actualIds = candidate.stream().filter(segment -> "tool".equals(segment.kind))
+                .map(segment -> segment.toolCallId).toList();
+        return hasValidTranscriptCallIds(expectedIds) && hasValidTranscriptCallIds(actualIds)
+                && CollectionUtils.isEqualCollection(actualIds, expectedIds);
+    }
+
+    private static List<String> expectedTranscriptCallIds(List<TranscriptEntry.ToolCallView> calls) {
+        if (CollectionUtils.isEmpty(calls)) {
+            return List.of();
+        }
+        List<String> expectedIds = new ArrayList<>(CollectionUtils.size(calls));
         for (TranscriptEntry.ToolCallView call : calls) {
-            if (call == null || StringUtils.isBlank(call.id())) {
+            expectedIds.add(call == null ? null : call.id());
+        }
+        return expectedIds;
+    }
+
+    private static boolean hasValidTranscriptCallIds(List<String> ids) {
+        Set<String> seen = new HashSet<>();
+        for (String id : ids) {
+            if (StringUtils.isBlank(id) || !seen.add(id)) {
                 return false;
             }
-            expectedIds.add(call.id());
         }
-        List<String> actualCalls = candidate.stream().filter(segment -> "tool".equals(segment.kind))
-                .map(segment -> segment.toolCallId).toList();
-        return actualCalls.equals(expectedIds);
+        return true;
+    }
+
+    /**
+     * 按 assistant 原始 toolCalls 顺序规范化真实帧 tool 段；仅重排已存在的 tool 段，不增删段。
+     */
+    private static List<TranscriptSegment> canonicalTranscriptSegments(List<TranscriptSegment> segments,
+                                                                       List<TranscriptEntry.ToolCallView> calls) {
+        List<String> expectedIds = expectedTranscriptCallIds(calls);
+        if (!hasValidTranscriptCallIds(expectedIds)) {
+            return segments;
+        }
+        Map<String, TranscriptSegment> toolsById = new LinkedHashMap<>();
+        List<Integer> toolSlots = new ArrayList<>();
+        for (int i = 0; i < CollectionUtils.size(segments); i++) {
+            TranscriptSegment segment = segments.get(i);
+            if (!"tool".equals(segment.kind)) {
+                continue;
+            }
+            if (StringUtils.isBlank(segment.toolCallId)
+                    || toolsById.putIfAbsent(segment.toolCallId, segment) != null) {
+                return segments;
+            }
+            toolSlots.add(i);
+        }
+        if (CollectionUtils.size(toolSlots) != CollectionUtils.size(expectedIds)) {
+            return segments;
+        }
+        List<TranscriptSegment> ordered = new ArrayList<>(CollectionUtils.size(segments));
+        ordered.addAll(segments);
+        for (int i = 0; i < CollectionUtils.size(expectedIds); i++) {
+            TranscriptSegment tool = toolsById.get(expectedIds.get(i));
+            if (tool == null) {
+                return segments;
+            }
+            ordered.set(toolSlots.get(i), tool);
+        }
+        return ordered;
     }
 
     private static List<TranscriptEntry.SegmentView> claimedToolTextSegments(List<TranscriptSegment> timeline,
@@ -5259,6 +5339,13 @@ public class SseChatEmitter {
                         segment.text == null ? null : segment.text.toString(), segment.toolCallId, segment.seq,
                         segment.startedAt, segment.endedAt, segment.lastFrameAt))
                 .toList();
+    }
+
+    private static List<TranscriptEntry.SegmentView> transcriptSegmentViews(List<TranscriptSegment> segments,
+                                                                            List<TranscriptEntry.ToolCallView> calls) {
+        List<TranscriptSegment> ordered = hasExpectedTranscriptCalls(segments, calls)
+                ? canonicalTranscriptSegments(segments, calls) : segments;
+        return transcriptSegmentViews(ordered);
     }
 
     private static int transcriptToolSegment(List<TranscriptSegment> timeline, String toolCallId) {
