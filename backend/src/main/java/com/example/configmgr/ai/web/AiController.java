@@ -530,6 +530,7 @@ public class AiController {
      * 已有挂起轮入口的失败关闭：按 run 反查所属会话（{@link #ownedRun(String)} 先核归属），
      * {@code status} 只读不续期。过期/已销毁复用 410 既有码；状态读失败 ⇒ 503，不冒充过期；
      * 他人/不存在的 run 返回 {@code null}，维持各入口既有出口。
+     * 用户文案使用快照语言（run 级响应不随请求语言改变）。
      */
     private ResponseEntity<?> sessionExpiredRejectionForRun(String runId) {
         if (this.aiSessionService == null) {
@@ -540,6 +541,7 @@ public class AiController {
             return null;
         }
         String sessionId = snapshot.getSessionId();
+        String language = languageOrRequest(snapshot);
         AiSessionService.SessionState state;
         try {
             state = this.aiSessionService.status(sessionId);
@@ -547,15 +549,15 @@ public class AiController {
             log.warn("run session status unreadable sessionId={} runId={}", sessionId, runId, ex);
             deny(HttpStatus.SERVICE_UNAVAILABLE, RedisAvailability.code(), sessionId, runId,
                     "reason", "session_status_unreadable");
-            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable(language));
         }
         if (state == AiSessionService.SessionState.EXPIRED) {
             deny(HttpStatus.GONE, ErrorCodes.SESSION_EXPIRED, sessionId, runId, "action", "NEW_SESSION");
-            return json(HttpStatus.GONE, sessionExpired(sessionId));
+            return json(HttpStatus.GONE, sessionExpired(sessionId, language));
         }
         if (state == AiSessionService.SessionState.PURGED) {
             deny(HttpStatus.GONE, ErrorCodes.SESSION_PURGED, sessionId, runId, "action", "NEW_SESSION");
-            return json(HttpStatus.GONE, sessionPurged(sessionId));
+            return json(HttpStatus.GONE, sessionPurged(sessionId, language));
         }
         return null;
     }
@@ -564,10 +566,14 @@ public class AiController {
      * 410：已有会话自然过期（不是销毁）。不静默改 id，提示新建对话。
      */
     private Map<String, Object> sessionExpired(String sessionId) {
+        return sessionExpired(sessionId, RequestContextUtils.currentLocale());
+    }
+
+    private Map<String, Object> sessionExpired(String sessionId, String language) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", ErrorCodes.SESSION_EXPIRED);
         body.put("message", localize(ErrorCodes.SESSION_EXPIRED,
-                "本次对话已过期，不能继续以同一 sessionId 发送；请新建对话后重试"));
+                "本次对话已过期，不能继续以同一 sessionId 发送；请新建对话后重试", language));
         body.put("sessionId", sessionId);
         body.put("action", "NEW_SESSION");
         return body;
@@ -943,7 +949,7 @@ public class AiController {
             log.warn("workspace context validation failed runId={}", runId, ex);
             deny(HttpStatus.CONFLICT, ErrorCodes.TASK_CONTEXT_MISMATCH, null, runId,
                     "reason", "workspace_context_validation_failed");
-            return json(HttpStatus.CONFLICT, errorBody(ErrorCodes.TASK_CONTEXT_MISMATCH,
+            return json(HttpStatus.CONFLICT, errorBodyForRun(runId, ErrorCodes.TASK_CONTEXT_MISMATCH,
                     "当前任务已切换，请返回原任务后再处理"));
         }
         try {
@@ -1001,7 +1007,7 @@ public class AiController {
     private ResponseEntity<?> workspaceTaskMismatch(String runId) {
         deny(HttpStatus.CONFLICT, ErrorCodes.TASK_CONTEXT_MISMATCH, null, runId,
                 "reason", "workspace_task_mismatch");
-        return json(HttpStatus.CONFLICT, errorBody(ErrorCodes.TASK_CONTEXT_MISMATCH,
+        return json(HttpStatus.CONFLICT, errorBodyForRun(runId, ErrorCodes.TASK_CONTEXT_MISMATCH,
                 "当前任务已切换，请返回原任务后再处理"));
     }
 
@@ -1123,7 +1129,8 @@ public class AiController {
     public ResponseEntity<?> confirm(@RequestBody(required = false) ConfirmRequest request) {
         if (request == null || StringUtils.isBlank(request.runId())
                 || StringUtils.isBlank(request.toolCallId())) {
-            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "runId 与 toolCallId 均为必填"));
+            return json(HttpStatus.BAD_REQUEST, errorBodyForRun(request == null ? null : request.runId(),
+                    ErrorCodes.BAD_REQUEST, "runId 与 toolCallId 均为必填"));
         }
         ConfirmationReason confirmationReason = confirmationReason(request);
         if (confirmationReason.rejection() != null) {
@@ -1165,7 +1172,8 @@ public class AiController {
         }
         String reason = StringUtils.isNotBlank(sanitizedReason.text()) ? sanitizedReason.text() : null;
         if (reason != null && reason.length() > REASON_MAX_CHARS) {
-            return new ConfirmationReason(null, json(HttpStatus.BAD_REQUEST, reasonTooLong(reason.length())));
+            return new ConfirmationReason(null, json(HttpStatus.BAD_REQUEST,
+                    reasonTooLong(request.runId(), reason.length())));
         }
         return new ConfirmationReason(reason, null);
     }
@@ -1200,7 +1208,7 @@ public class AiController {
                     duplicateToolCall(request.runId(), request.toolCallId(), submission.pending().getStatus()));
         }
         if (submission.outcome() == ConfirmGate.Outcome.REJECTED) {
-            return json(HttpStatus.CONFLICT, errorBody(ErrorCodes.PRECHECK_STALE,
+            return json(HttpStatus.CONFLICT, errorBodyForRun(request.runId(), ErrorCodes.PRECHECK_STALE,
                     "导出筛选内容需要重新核对，请刷新后重试。"));
         }
         return null;
@@ -1229,7 +1237,8 @@ public class AiController {
     public ResponseEntity<?> frontendToolResult(@RequestBody(required = false) FrontendToolResultRequest request) {
         if (request == null || StringUtils.isBlank(request.runId())
                 || StringUtils.isBlank(request.toolCallId())) {
-            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "runId 与 toolCallId 均为必填"));
+            return json(HttpStatus.BAD_REQUEST, errorBodyForRun(request == null ? null : request.runId(),
+                    ErrorCodes.BAD_REQUEST, "runId 与 toolCallId 均为必填"));
         }
         ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(request.runId());
         if (sessionRejection != null) {
@@ -2471,15 +2480,16 @@ public class AiController {
     @PostMapping(value = "/runs/{runId}/resume", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<?> resume(@PathVariable String runId) {
         if (!isOwnedOrAbsent(runId)) {
-            return json(HttpStatus.NOT_FOUND, errorBody(ErrorCodes.UNKNOWN_RUN, "轮次不存在"));
+            return json(HttpStatus.NOT_FOUND, errorBodyForRun(runId, ErrorCodes.UNKNOWN_RUN, "轮次不存在"));
         }
         ResumeService service = this.resumeService.getIfAvailable();
+        String language = languageForRun(runId);
         if (!this.availability.isAvailable() || service == null) {
-            return json(HttpStatus.SERVICE_UNAVAILABLE, unavailable());
+            return json(HttpStatus.SERVICE_UNAVAILABLE, unavailable(language));
         }
         // R4：续跑同样必须"快速失败"（它读快照/台账/待决条目，全是 Redis 操作）
         if (!this.redisAvailability.isAvailable()) {
-            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable(language));
         }
         ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(runId);
         if (sessionRejection != null) {
@@ -2528,8 +2538,45 @@ public class AiController {
      * 已读记录后的错误体：快照存在时按记录语言生成，缺失才回落当前有效语言/ZH。
      */
     private Map<String, Object> errorBodyForSnapshot(String code, String fallbackMessage, RunSnapshot snapshot) {
-        String language = snapshot == null ? RequestContextUtils.currentLocale() : snapshot.getLanguage();
+        String language = languageOrRequest(snapshot);
         return Map.of("code", code, "message", localize(code, fallbackMessage, language));
+    }
+
+    /**
+     * run 级错误体：按该 run 快照语言生成；快照不存在/不可读时才回落当前请求语言。
+     */
+    private Map<String, Object> errorBodyForRun(String runId, String code, String fallbackMessage) {
+        return Map.of("code", code, "message", localizeForRun(runId, code, fallbackMessage));
+    }
+
+    /**
+     * run 级用户文案：快照语言优先，快照不存在/不可读时使用当前请求语言。
+     */
+    private String localizeForRun(String runId, String code, String fallbackMessage) {
+        return localize(code, fallbackMessage, languageForRun(runId));
+    }
+
+    private String languageForRun(String runId) {
+        return languageOrRequest(snapshotForRunLanguage(runId));
+    }
+
+    private RunSnapshot snapshotForRunLanguage(String runId) {
+        if (this.runStore == null || StringUtils.isBlank(runId)) {
+            return null;
+        }
+        try {
+            return this.runStore.get(runId);
+        } catch (RuntimeException ex) {
+            log.warn("run language snapshot read failed runId={} (fallback to request language)", runId, ex);
+            return null;
+        }
+    }
+
+    private static String languageOrRequest(RunSnapshot snapshot) {
+        if (snapshot == null || StringUtils.isBlank(snapshot.getLanguage())) {
+            return RequestContextUtils.currentLocale();
+        }
+        return snapshot.getLanguage();
     }
 
     private String localize(String code, String fallbackMessage) {
@@ -2545,10 +2592,14 @@ public class AiController {
      * 410：已销毁会话继续以同 id 开新轮。明确提示换新 sessionId，不静默改 id。
      */
     private Map<String, Object> sessionPurged(String sessionId) {
+        return sessionPurged(sessionId, RequestContextUtils.currentLocale());
+    }
+
+    private Map<String, Object> sessionPurged(String sessionId, String language) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", ErrorCodes.SESSION_PURGED);
         body.put("message", localize(ErrorCodes.SESSION_PURGED,
-                "该会话已被销毁，不能继续以同一 sessionId 对话；请新建对话（使用新的 sessionId）后重试"));
+                "该会话已被销毁，不能继续以同一 sessionId 对话；请新建对话（使用新的 sessionId）后重试", language));
         body.put("sessionId", sessionId);
         body.put("action", "NEW_SESSION");
         body.put("note", "会话销毁后旧 sessionId 不可复用；前端「新建对话」会生成新 id。");
@@ -2602,10 +2653,10 @@ public class AiController {
      *
      * <p>该码已登记进 {@link ErrorCodes}，故与其他拒绝出口共用同一本地化机制。
      */
-    private Map<String, Object> reasonTooLong(int length) {
+    private Map<String, Object> reasonTooLong(String runId, int length) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", ErrorCodes.REASON_TOO_LONG);
-        body.put("message", localize(ErrorCodes.REASON_TOO_LONG,
+        body.put("message", localizeForRun(runId, ErrorCodes.REASON_TOO_LONG,
                 "拒绝原因 " + length + " 字符，超过上限 " + REASON_MAX_CHARS + " 字符；请缩短后重新提交决策"));
         body.put("length", length);
         body.put("limit", REASON_MAX_CHARS);
@@ -3114,13 +3165,17 @@ public class AiController {
     // ── 错误体 ──────────────────────────────────────────────────────────────
 
     private Map<String, Object> unavailable() {
+        return unavailable(RequestContextUtils.currentLocale());
+    }
+
+    private Map<String, Object> unavailable(String language) {
         String code = this.availability.code();
         String reason = this.availability.reason();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", code);
         // A3-Y7 / I-1：与错误体同一本地化出口（zh 逐字不变）。AI_UNAVAILABLE / AI_KEY_MISSING /
         // AI_KEY_UNREADABLE 三档都已在 messages_en 登记，en 不再回落中文原文。
-        body.put("message", localize(code, StringUtils.defaultString(reason)));
+        body.put("message", localize(code, StringUtils.defaultString(reason), language));
         return body;
     }
 
@@ -3134,9 +3189,13 @@ public class AiController {
      * Throwable 日志中。
      */
     private Map<String, Object> redisUnavailable() {
+        return redisUnavailable(RequestContextUtils.currentLocale());
+    }
+
+    private Map<String, Object> redisUnavailable(String language) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", RedisAvailability.code());
-        body.put("message", localize(RedisAvailability.code(), this.redisAvailability.reason()));
+        body.put("message", localize(RedisAvailability.code(), this.redisAvailability.reason(), language));
         body.put("redis", this.redisAvailability.describeForResponse());
         return body;
     }
@@ -3147,7 +3206,7 @@ public class AiController {
     private Map<String, Object> poolSaturated(String runId) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", ErrorCodes.SUSPEND_POOL_SATURATED);
-        body.put("message", localize(ErrorCodes.SUSPEND_POOL_SATURATED,
+        body.put("message", localizeForRun(runId, ErrorCodes.SUSPEND_POOL_SATURATED,
                 "正在等待处理的对话较多，请稍后重试。"));
         body.put("runId", runId);
         body.put("poolSize", this.properties.getSuspend().getPoolSize());
@@ -3164,7 +3223,7 @@ public class AiController {
     private Map<String, Object> unknownToolCall(String runId, String toolCallId) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", ErrorCodes.UNKNOWN_TOOL_CALL);
-        body.put("message", localize(ErrorCodes.UNKNOWN_TOOL_CALL,
+        body.put("message", localizeForRun(runId, ErrorCodes.UNKNOWN_TOOL_CALL,
                 "这轮对话已失效，无法再处理这个操作；请重新提问。"));
         body.put("runId", runId);
         body.put("toolCallId", toolCallId);
@@ -3178,7 +3237,7 @@ public class AiController {
     private Map<String, Object> duplicateToolCall(String runId, String toolCallId, String status) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", ErrorCodes.DUPLICATE_TOOL_CALL_ID);
-        body.put("message", localize(ErrorCodes.DUPLICATE_TOOL_CALL_ID,
+        body.put("message", localizeForRun(runId, ErrorCodes.DUPLICATE_TOOL_CALL_ID,
                 "这个操作已经处理过了，无需重复提交。"));
         body.put("runId", runId);
         body.put("toolCallId", toolCallId);
@@ -3205,7 +3264,7 @@ public class AiController {
                                                  String expectedKind) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", ErrorCodes.TOOL_KIND_MISMATCH);
-        body.put("message", localize(ErrorCodes.TOOL_KIND_MISMATCH,
+        body.put("message", localizeForRun(runId, ErrorCodes.TOOL_KIND_MISMATCH,
                 "该工具调用不属于本入口（服务端 kind = " + (pending == null ? "未知" : pending.getKind())
                         + "，本接口只接受 " + expectedKind + "）；请改用对应的接口，状态未变"));
         body.put("runId", runId);
@@ -3257,7 +3316,7 @@ public class AiController {
                                                        int originalChars, int limit) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", ErrorCodes.FRONTEND_RESULT_TOO_LARGE);
-        body.put("message", localize(ErrorCodes.FRONTEND_RESULT_TOO_LARGE,
+        body.put("message", localizeForRun(runId, ErrorCodes.FRONTEND_RESULT_TOO_LARGE,
                 "结构化结果 " + originalChars + " 字符，超过回灌上限 " + limit
                         + " 字符；后端不做截断（完整 JSON 不可截断），请在客户端缩小结果后重试"));
         body.put("runId", runId);
@@ -3289,7 +3348,7 @@ public class AiController {
         Map<String, Object> body = new LinkedHashMap<>();
         // REJECTED 必带非空 verdict（ConfirmGate 只在"复核不通过"那一条分支产出 REJECTED），故不兜 null
         body.put("code", verdict.code());
-        body.put("message", verdict.message());
+        body.put("message", localizeForRun(runId, verdict.code(), verdict.message()));
         body.put("reasons", verdict.reasons());
         // GF 优化批 G-A：结构化错误随拒绝体下发（前端按 key 点亮字段、按 code 决定是否可重试）；
         // 人读 reasons 保留（E2E 中文断言与模型错误信封逐字不变）。

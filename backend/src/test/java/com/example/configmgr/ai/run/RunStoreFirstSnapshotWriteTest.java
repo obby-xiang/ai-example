@@ -206,6 +206,33 @@ class RunStoreFirstSnapshotWriteTest {
 		}
 	}
 
+	@Test
+	void saveRejectsMissingTenantUserOrLanguageBeforeSerialization() {
+		RunSnapshot missingTenant = snapshotForWrite(null, 101L, RequestContext.ZH);
+		RunSnapshot missingUser = snapshotForWrite(1L, null, RequestContext.ZH);
+		RunSnapshot missingLanguage = snapshotForWrite(1L, 101L, null);
+		RunSnapshot invalidLanguage = snapshotForWrite(1L, 101L, "zh-CN");
+		for (RunSnapshot candidate : List.of(missingTenant, missingUser, missingLanguage, invalidLanguage)) {
+			assertThatThrownBy(() -> this.store.save(candidate))
+					.as("写口必须在序列化前拒绝不完整上下文 tenantId=" + candidate.getTenantId()
+							+ " userId=" + candidate.getUserId() + " language=" + candidate.getLanguage())
+					.isInstanceOf(IllegalStateException.class)
+					.hasMessageContaining(RUN_ID);
+		}
+		assertThat(this.fake.strings).as("被拒快照不得写入 Redis").isEmpty();
+	}
+
+	private static RunSnapshot snapshotForWrite(Long tenantId, Long userId, String language) {
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(RUN_ID);
+		snapshot.setSessionId(SESSION_ID);
+		snapshot.setTenantId(tenantId);
+		snapshot.setUserId(userId);
+		snapshot.setLanguage(language);
+		snapshot.setStatus(RunSnapshot.RUNNING);
+		return snapshot;
+	}
+
 	private static JsonNode jsonOf(Object value) throws Exception {
 		return AiJsonUtils.OBJECT_MAPPER.readTree(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value));
 	}

@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -116,6 +117,32 @@ class RunStoreTenantIsolationTest {
 
 		assertThat(this.fake.strings).as("失败不得留下任何快照").isEmpty();
 		assertThat(this.fake.zsetsByKey).as("失败不得登记任何索引").isEmpty();
+	}
+
+	@Test
+	void saveWithoutCompleteContextFailsClosedBeforeSerialization() {
+		RunSnapshot missingTenant = snapshotForWrite(null, USER_A, RequestContext.ZH);
+		RunSnapshot missingUser = snapshotForWrite(TENANT_A, null, RequestContext.ZH);
+		RunSnapshot missingLanguage = snapshotForWrite(TENANT_A, USER_A, null);
+		for (RunSnapshot candidate : List.of(missingTenant, missingUser, missingLanguage)) {
+			org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.save(candidate))
+					.as("save 必须在序列化前拒绝不完整上下文 tenantId=" + candidate.getTenantId()
+							+ " userId=" + candidate.getUserId() + " language=" + candidate.getLanguage())
+					.isInstanceOf(IllegalStateException.class)
+					.hasMessageContaining(RUN_ID);
+		}
+		assertThat(this.fake.strings).as("被拒快照不得落库").isEmpty();
+	}
+
+	private RunSnapshot snapshotForWrite(Long tenantId, Long userId, String language) {
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(RUN_ID);
+		snapshot.setSessionId(SESSION_A);
+		snapshot.setTenantId(tenantId);
+		snapshot.setUserId(userId);
+		snapshot.setLanguage(language);
+		snapshot.setStatus(RunSnapshot.RUNNING);
+		return snapshot;
 	}
 
 	/**

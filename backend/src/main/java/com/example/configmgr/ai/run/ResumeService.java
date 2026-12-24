@@ -609,26 +609,53 @@ public class ResumeService {
         if (!seen.add(tenantId + "/" + userId + "/" + runId)) {
             return;
         }
-        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
-            Optional<RunListItem> item = recovery
-                    ? recoveryRun(runId, tenantId, userId, expectedDueAtMs, recoveryMember)
-                    : listRun(runId, tenantId, userId);
-            if (item.isPresent()) {
-                out.add(item.get().fields());
-            } else if (recovery) {
+        RunSnapshot snapshot;
+        try {
+            snapshot = this.store.get(runId, tenantId, userId);
+        } catch (RuntimeException ex) {
+            appendDiscoveryFailure(out, recovery, runId, tenantId, userId, expectedDueAtMs, recoveryMember, ex);
+            return;
+        }
+        if (snapshot == null) {
+            if (recovery) {
                 this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
                 out.add(recoverySkippedItem(runId, tenantId, userId, expectedDueAtMs, recoveryMember,
                         "SNAPSHOT_MISSING"));
             }
-        } catch (RuntimeException ex) {
-            if (!recovery) {
-                throw ex;
-            }
-            log.warn("recovery discovery skipped one candidate runId={} tenantId={} userId={} dueAtMs={} recoveryMember={}",
-                    runId, tenantId, userId, expectedDueAtMs, recoveryMember, ex);
-            out.add(recoverySkippedItem(runId, tenantId, userId, expectedDueAtMs, recoveryMember,
-                    discoveryFailureCode(ex)));
+            return;
         }
+        try {
+            if (!RunStore.isSnapshotContextValid(snapshot)) {
+                throw new IllegalStateException("Run snapshot context is missing or invalid runId=" + runId);
+            }
+            try (RunContextScope.Scope ignored = RunContextScope.open(
+                    new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
+                Optional<RunListItem> item = recovery
+                        ? recoveryRun(runId, tenantId, userId, expectedDueAtMs, recoveryMember, snapshot)
+                        : listRun(runId, tenantId, userId, snapshot);
+                if (item.isPresent()) {
+                    out.add(item.get().fields());
+                } else if (recovery) {
+                    this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
+                    out.add(recoverySkippedItem(runId, tenantId, userId, expectedDueAtMs, recoveryMember,
+                            "SNAPSHOT_MISSING"));
+                }
+            }
+        } catch (RuntimeException ex) {
+            appendDiscoveryFailure(out, recovery, runId, tenantId, userId, expectedDueAtMs, recoveryMember, ex);
+        }
+    }
+
+    private void appendDiscoveryFailure(List<Map<String, Object>> out, boolean recovery, String runId,
+                                        long tenantId, long userId, long expectedDueAtMs, String recoveryMember,
+                                        RuntimeException ex) {
+        if (!recovery) {
+            throw ex;
+        }
+        log.warn("recovery discovery skipped one candidate runId={} tenantId={} userId={} dueAtMs={} recoveryMember={}",
+                runId, tenantId, userId, expectedDueAtMs, recoveryMember, ex);
+        out.add(recoverySkippedItem(runId, tenantId, userId, expectedDueAtMs, recoveryMember,
+                discoveryFailureCode(ex)));
     }
 
     private static String discoveryFailureCode(RuntimeException ex) {
@@ -654,11 +681,7 @@ public class ResumeService {
     /**
      * 单条列表项（在<b>该条记录身份</b>的作用域内构造；API 详情投影）。
      */
-    private Optional<RunListItem> listRun(String runId, long tenantId, long userId) {
-        RunSnapshot snapshot = this.store.get(runId, tenantId, userId);
-        if (snapshot == null) {
-            return Optional.empty();
-        }
+    private Optional<RunListItem> listRun(String runId, long tenantId, long userId, RunSnapshot snapshot) {
         // C2：续跑入口的清单用非抛读口；guard 读失败时仍能拿到原始条目并按 PENDING 保守处理。
         List<PendingToolCall> pendings = this.store.pendingsLenient(runId);
         Map<String, Object> item = new LinkedHashMap<>();
@@ -723,7 +746,19 @@ public class ResumeService {
      */
     public SseChatEmitter.TerminalReconcileResult reconcileTerminalFrame(String runId, long tenantId, long userId,
                                                                          String reason) {
-        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
+        RunSnapshot snapshot;
+        try {
+            snapshot = this.store.get(runId, tenantId, userId);
+        } catch (RuntimeException ex) {
+            log.warn("terminal frame reconcile snapshot read failed runId={} (fail closed)", runId, ex);
+            return SseChatEmitter.TerminalReconcileResult.UNKNOWN;
+        }
+        if (!RunStore.isSnapshotContextValid(snapshot)) {
+            log.warn("terminal frame reconcile refused: snapshot context missing or invalid runId={}", runId);
+            return SseChatEmitter.TerminalReconcileResult.UNKNOWN;
+        }
+        try (RunContextScope.Scope ignored = RunContextScope.open(
+                new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
             return reconcileTerminalFrameInScope(runId, reason);
         }
     }
@@ -772,11 +807,7 @@ public class ResumeService {
      * {@code activeAtMs}（业务活动锚点）与 {@code zombieRunning}（超龄 RUNNING）都在。
      */
     private Optional<RunListItem> recoveryRun(String runId, long tenantId, long userId, long expectedDueAtMs,
-                                              String recoveryMember) {
-        RunSnapshot snapshot = this.store.get(runId, tenantId, userId);
-        if (snapshot == null) {
-            return Optional.empty();
-        }
+                                              String recoveryMember, RunSnapshot snapshot) {
         List<PendingToolCall> pendings;
         boolean pendingUnknown = false;
         try {
@@ -1874,7 +1905,7 @@ public class ResumeService {
     }
 
     private ToolResponseMessage.ToolResponse resumeToolResponse(PendingToolCall effective, PendingToolCall source,
-                                                                 String text) {
+                                                                String text) {
         ToolResultEnvelope envelope = ToolResultEnvelope.fromPending(source, effective.getArguments(), text);
         return new ToolResponseMessage.ToolResponse(effective.getToolCallId(), effective.getName(),
                 envelope.toModelJson(this.limiter, effective.getName()));
@@ -2198,8 +2229,7 @@ public class ResumeService {
         List<Message> resumeHistory = state.history;
         final AiContext handoffContext = state.nextHopContext;
         try {
-            this.suspendExecutor.execute(() -> withRunIdentity(state.snapshot,
-                    () -> driveResumedTask(state, handoffContext, resumeHistory, out)));
+            this.suspendExecutor.execute(() -> driveResumedTask(state, handoffContext, resumeHistory, out));
             state.handedOff = true;
         } catch (RejectedExecutionException ex) {
             state.body.put("resumed", false);
@@ -2251,18 +2281,31 @@ public class ResumeService {
 
     private void driveResumedTask(ResumeState state, AiContext handoffContext, List<Message> resumeHistory,
                                   SseChatEmitter out) {
-        try {
-            this.chatService.driveResumed(state.runId, state.sessionId, handoffContext, resumeHistory, out);
-        } catch (Exception ex) {
-            log.error("resume uncaught exception runId={}", state.runId, ex);
-            markDriveFailure(state.snapshot, ex, message ->
-                    emitFailureErrorUnlessArchived(out, ErrorCodes.AI_RESUME_FAILED, message));
-        } finally {
-            removeResumedMutexQuietly(state);
-            closeResumedRegistryQuietly(state);
-            releaseResumedGateQuietly(state);
-            clearResumedTraceQuietly(state);
+        RunSnapshot snapshot = state.snapshot;
+        if (!RunStore.isSnapshotContextValid(snapshot)) {
+            log.error("resume drive refused: snapshot context is missing or invalid runId={}", state.runId);
+            cleanupResumedTask(state);
+            return;
         }
+        try (RunContextScope.Scope ignored = RunContextScope.open(
+                new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
+            try {
+                this.chatService.driveResumed(state.runId, state.sessionId, handoffContext, resumeHistory, out);
+            } catch (Exception ex) {
+                log.error("resume uncaught exception runId={}", state.runId, ex);
+                markDriveFailure(snapshot, ex, message ->
+                        emitFailureErrorUnlessArchived(out, ErrorCodes.AI_RESUME_FAILED, message));
+            } finally {
+                cleanupResumedTask(state);
+            }
+        }
+    }
+
+    private void cleanupResumedTask(ResumeState state) {
+        removeResumedMutexQuietly(state);
+        closeResumedRegistryQuietly(state);
+        releaseResumedGateQuietly(state);
+        clearResumedTraceQuietly(state);
     }
 
     private void removeResumedMutexQuietly(ResumeState state) {
@@ -2978,18 +3021,6 @@ public class ResumeService {
             } catch (RuntimeException ex) {
                 log.warn("cancel finalize session gate release failed sessionId={} runId={}", gateSessionId, runId, ex);
             }
-        }
-    }
-
-    /**
-     * 在执行线程上按本轮记录身份与语言建立作用域（记录身份 id 为任意 long 值均有效）。
-     *
-     * <p>执行器的 TTL 装饰只是第一层；恢复型任务的身份与语言第一来源永远是记录本身。
-     */
-    private static void withRunIdentity(RunSnapshot snapshot, Runnable action) {
-        try (RunContextScope.Scope ignored = RunContextScope.open(
-                new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
-            action.run();
         }
     }
 

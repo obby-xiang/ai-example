@@ -3,7 +3,10 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +30,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 
@@ -123,6 +127,72 @@ class SseChatEmitterDeliveryTest {
 		awaitSize(fast, 2, 5_000L);
 		assertThat(FrameWire.normalize(fast.frames())).extracting(frame -> frame.get("seq"))
 				.containsExactly(1L, 2L);
+	}
+
+	@Test
+	void deliveryTaskRestoresSnapshotIdentityAndLanguage() throws Exception {
+		InMemoryRunStore store = new InMemoryRunStore();
+		seedSnapshot(store, RequestContext.EN);
+		CountDownLatch sent = new CountDownLatch(1);
+		AtomicReference<TenantUser> seenIdentity = new AtomicReference<>();
+		AtomicReference<String> seenLanguage = new AtomicReference<>();
+		SseEmitter emitter = mock(SseEmitter.class);
+		doAnswer(invocation -> {
+			seenIdentity.set(RequestContextUtils.currentOrNull());
+			seenLanguage.set(RequestContextUtils.currentLocale());
+			sent.countDown();
+			return null;
+		}).when(emitter).send(anyString());
+
+		SseChatEmitter out;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.ZH)) {
+			out = emitter(store, new InMemoryFrameStore(), this.pool, 16);
+			out.attach(emitter);
+		}
+
+		out.delta("正文");
+		assertThat(sent.await(5, TimeUnit.SECONDS)).as("投递任务应在超时前写出首帧").isTrue();
+		assertThat(seenIdentity.get()).as("投递任务必须恢复记录身份").isEqualTo(new TenantUser(1L, 101L));
+		assertThat(seenLanguage.get()).as("投递任务必须恢复快照语言 EN，不回落池线程/请求提示 ZH")
+			.isEqualTo(RequestContext.EN);
+	}
+
+	@Test
+	void deliveryTaskBeforeSnapshotUsesCapturedRequestLanguageHint() throws Exception {
+		InMemoryRunStore store = new InMemoryRunStore();
+		CountDownLatch sent = new CountDownLatch(1);
+		AtomicReference<String> seenLanguage = new AtomicReference<>();
+		SseEmitter emitter = mock(SseEmitter.class);
+		doAnswer(invocation -> {
+			seenLanguage.set(RequestContextUtils.currentLocale());
+			sent.countDown();
+			return null;
+		}).when(emitter).send(anyString());
+
+		SseChatEmitter out;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.EN)) {
+			out = emitter(store, new InMemoryFrameStore(), this.pool, 16);
+			out.attach(emitter);
+		}
+
+		out.delta("正文");
+		assertThat(sent.await(5, TimeUnit.SECONDS)).as("首轮快照未建时应在超时前写出首帧").isTrue();
+		assertThat(seenLanguage.get()).as("首轮快照未建时投递任务使用创建时捕获的请求语言 EN")
+			.isEqualTo(RequestContext.EN);
+	}
+
+	private static void seedSnapshot(InMemoryRunStore store, String language) {
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), language)) {
+			RunSnapshot snapshot = store.seedRun(RUN_ID, "s-delivery-lang");
+			snapshot.setTenantId(1L);
+			snapshot.setUserId(101L);
+			snapshot.setLanguage(language);
+			snapshot.setStatus(RunSnapshot.RUNNING);
+			store.save(snapshot);
+		}
 	}
 
 	// ── 不变量①（实时段）：队列溢出 ⇒ 摘除 + 显式 complete（S2-1/R3） ─────────
@@ -227,7 +297,7 @@ class SseChatEmitterDeliveryTest {
 		List<String> liveTypes = new ArrayList<>();
 		for (Map<String, Object> frame : delivered) {
 			if ("tool_start".equals(frame.get("type"))) {
-				replaySeqs.add(((Number) frame.get("seq")).longValue());
+				replaySeqs.add(JsonValues.longValue(frame.get("seq")));
 			}
 			else {
 				liveTypes.add(String.valueOf(frame.get("type")));
@@ -240,7 +310,7 @@ class SseChatEmitterDeliveryTest {
 		Map<String, Object> liveDelta = delivered.stream()
 			.filter(frame -> "delta".equals(frame.get("type")))
 			.findFirst().orElseThrow();
-		assertThat(((Number) liveDelta.get("seq")).longValue())
+		assertThat(JsonValues.longValue(liveDelta.get("seq")))
 			.as("实时业务帧续接归档末帧号（归档末帧 3000 ⇒ 3001）").isEqualTo(3001L);
 	}
 

@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 条件创建口（{@link RunStore#isCreatedIfAbsent}）的<b>真实键形</b>用例：恢复路径"读无 → 创建"不得覆盖活快照。
@@ -83,6 +84,37 @@ class RunStoreCreateIfAbsentTest {
 			.isEqualTo(RequestContext.EN);
 		assertThat(afterSecond.getRound()).isEqualTo(1);
 		assertThat(afterSecond.getMessageJson()).containsExactly("first");
+	}
+
+	@Test
+	void conditionalCreateRejectsMissingOrInvalidContextBeforeSerialization() throws Exception {
+		List<RunSnapshot> candidates = new ArrayList<>();
+		RunSnapshot missingTenant = snapshot(NEW_RUN_ID, 1, 0, List.of(), RequestContext.EN);
+		missingTenant.setTenantId(null);
+		candidates.add(missingTenant);
+		RunSnapshot missingUser = snapshot(NEW_RUN_ID, 1, 0, List.of(), RequestContext.EN);
+		missingUser.setUserId(null);
+		candidates.add(missingUser);
+		RunSnapshot missingLanguage = snapshot(NEW_RUN_ID, 1, 0, List.of(), RequestContext.EN);
+		missingLanguage.setLanguage(null);
+		candidates.add(missingLanguage);
+		for (String language : List.of("", "   ", "zh", "en", "zh-CN", "en-US", " ZH", "FR")) {
+			RunSnapshot invalidLanguage = snapshot(NEW_RUN_ID, 1, 0, List.of(), RequestContext.EN);
+			invalidLanguage.setLanguage(language);
+			candidates.add(invalidLanguage);
+		}
+		String key = RunStore.runScopedKey(RunStore.RUN_PREFIX, RECORD_IDENTITY.tenantId(),
+				RECORD_IDENTITY.userId(), NEW_RUN_ID);
+		for (RunSnapshot candidate : candidates) {
+			assertThatThrownBy(() -> this.store.isCreatedIfAbsent(candidate))
+					.as("条件写必须在序列化前拒绝不完整快照上下文 language=" + candidate.getLanguage()
+							+ " tenantId=" + candidate.getTenantId() + " userId=" + candidate.getUserId())
+					.isInstanceOf(IllegalStateException.class)
+					.hasMessageContaining(NEW_RUN_ID);
+			assertThat(this.fake.strings).as("被拒条件写不得落库").doesNotContainKey(key);
+		}
+		assertThat(this.store.isCreatedIfAbsent(snapshot(NEW_RUN_ID, 1, 0, List.of(), RequestContext.EN)))
+				.as("完整上下文的条件写仍正常").isTrue();
 	}
 
 	private RunSnapshot snapshot(String runId, int round, int toolSteps, List<String> messageJson,

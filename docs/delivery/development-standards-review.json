@@ -850,6 +850,102 @@
           "reason": "逐文件逐 hunk 核对暂存 diff 与 repair.diff/repair.stat 内容一致、仅文件排序不同，git diff --check 通过；七类 134/134、静态与打包日志及真实浏览器 3/3 场景 123/123 断言均见真实日志；范围外 SseChatEmitterReasoningFramesTest 一项 BASE 失败与 NOT_RUN 边界如实记录；K31-FINAL-REVIEW APPROVED；提交前 check-d6-sync --standards 指纹匹配。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:b000509f3916c39a607718326c3c5844c66ad282f79ef368da8c21c58007036a",
+      "status": "reviewed",
+      "reason": "AI 对话上下文后端完整交付提交门禁逐文件逐 hunk 自检（主仓 cherry-pick 后按主仓索引生产 blob 重算指纹）：仅暂存 19 个任务文件（Task1 4 生产 + 7 测试，Task2 3 生产 + 5 测试；测试代码按 v4 排除）加本 ledger，不含未跟踪计划 docs/superpowers/plans/2026-12-24-ai-context-backend.md 或仓外证据。生产改动为 RunStore 快照写前上下文校验与 stored 原始 JSON 严格身份/语言 CAS 校验（parseSnapshotIdentity 十进制文本使用既有 Guava Longs.tryParse，移除 catch NumberFormatException 静默返回）、ResumeService/StartupResumeRunner/RedisRecoveryWorkQueue 先读快照再以快照身份+语言开作用域且缺失/无效/身份不符 fail-closed、ResilientChatService/SseChatEmitter/AiController 的 SSE 读取异常捕获请求语言、快照校准、完整投递作用域与 run 级错误语言。主仓 cherry-pick 时 ResumeService 保留本仓 5c594a54 的复核表/导入预检 park 顺序与 start_precheck 交棒、SseChatEmitter 保留本仓 899c362b 的 transcript 规范化/归档认领修复，并叠加本批改动，无冲突丢语义；最终暂存 diff/stat 为 19 files 1119+/194-，git diff --check 通过。7 个生产 Java 在 worktree 经 IDEA Reformat Code 2026.3.1（format.bat -allowDefaults，IDEA_PROPERTIES 指向仓外临时配置）返回 7/7 OK，机械格式差异 3 处（ResumeService 续行缩进、RunStore 两处 Javadoc 多行、SseChatEmitter Javadoc 空格）并逐项核对无行为变化。Task1 43/43+23/23、Task2 95/95 与合并 138/138、静态/package 成功；Task3 预检21/21、删除483键+63索引、残差0、6真实run、旧WARN清零见 REAL-VERIFY.md；独立 DeepSeek 与 K3.1 Pro K31-FINAL-REVIEW 均 APPROVED 0 阻断，范围内无未关闭缺陷。",
+      "reviewedAt": "2026-12-24T14:25:00+08:00",
+      "reviewer": "agent-301 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek DEEPSEEK-REVIEW/DEEPSEEK-B1-REVIEW 与 K3.1 Pro K31-FINAL-REVIEW APPROVED（阻断项 0）",
+      "specChanges": [
+        {
+          "change": "RunSnapshot 写口 save/create/条件写/saveSuspended/markTurnBudget 统一在序列化前校验 tenantId/userId 与 canonical language（ZH/EN），context CAS 写前对 stored 原始 JSON 严格解析身份、归属与 language 一致性，缺字段/非法类型/溢出/超长文本/归属不符一律拒绝且原 JSON 不变；解析十进制文本改用既有 Guava Longs.tryParse，不再以 catch NumberFormatException 静默返回 null。",
+          "reason": "项目未上线，缺 language 快照会持续引发恢复扫描 WARN 与恢复失败；写口与独立 context CAS 是唯一持久化边界，必须失败关闭且不得以异常控制流或默认身份/默认 ZH 掩盖坏数据。",
+          "impact": "仅影响 RunSnapshot 持久化写边界与 context CAS 校验；合法 ZH/EN 正常保存/续跑/取消路径、读侧 validateSnapshotLanguage 与 Redis 键结构不变；B1 由 RunStoreSnapshotReadTest 的 tenant/user 溢出、400 位超长文本与 JSON 大整数反证及原 JSON 不变断言覆盖。"
+        },
+        {
+          "change": "恢复发现/启动扫描/恢复队列与 driveResumed 先显式读取快照，按快照 tenantId/userId/language 开完整作用域后再执行恢复、续跑、失败回收与清理；无快照、上下文无效、身份不符或读取异常按既有 SNAPSHOT_MISSING/SNAPSHOT_INVALID/READ_FAILED/失败链收敛，不开默认 ZH 或默认身份。",
+          "reason": "恢复与续跑脱离原请求线程后必须从记录快照取得唯一权威身份与语言；无有效快照时继续执行或默认 ZH 会产生错误用户文案、错误归属与不可审计恢复。",
+          "impact": "影响 ResumeService、StartupResumeRunner、ResilientChatService、RedisRecoveryWorkQueue 的恢复/续跑入口及失败出口；有效快照的正常中英文恢复与取消路径保持，Task1 43/43 与直接相邻 23/23、Task3 重启恢复真实 run 证据覆盖。"
+        },
+        {
+          "change": "SseChatEmitter 在记录读取异常时使用捕获的请求语言 hint、快照建立后重新校准记录语言，并为投递/异步任务统一建立 identity+language 完整作用域；合成 AI_REDIS_UNAVAILABLE 错误帧按记录语言输出中/英文安全文案；AiController 的 confirm/frontend-tool-result/resume 等 run 级错误按快照 language 投影，快照不存在才回落请求语言。",
+          "reason": "英文 run 在读取异常、重挂、投递或 run 级错误响应时不得被请求语言或池线程默认 ZH 覆盖；错误码、HTTP 状态与 JSON 结构必须保持不变。",
+          "impact": "影响 SSE 合成降级/未归档终帧文案、投递任务上下文恢复与 run 级错误本地化；API/SSE 帧协议、前端、Redis 键、线程池结构不变；Task2 95/95、合并 138/138、真实英文降级错误帧与中英文新会话/UI 刷新证据覆盖。"
+        },
+        {
+          "change": "按冻结清单 invalid-runs.txt 的 21 个 1/101 runId 一次性删除本地 Redis 快照、run 级键、独占 session 关联键及全局/身份恢复索引与 run 列表索引成员；先全量只读预检，任一缺失/身份不符/language 并非缺失/额外坏候选/Redis 异常即零删除，不写迁移、不清全库、不删除其他 run。",
+          "reason": "缺失 language 的历史本地 run 无法按当前严格读侧恢复并持续产生启动/运行期 WARN；项目不会兼容读取旧坏快照，必须用限定范围、可复核的一次性清理消除本地脏数据。",
+          "impact": "仅影响本地 Redis 中冻结清单对应的 21 个 run 数据与索引；不改变生产逻辑、不新增迁移或兼容分支；Task3 预检 21/21、删除 483 键与 63 索引成员、残差 0、6 个真实 run 与最终干净启动/120s 扫描旧 WARN 清零证据见 REAL-VERIFY.md。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RedisRecoveryWorkQueue.java",
+          "status": "checked",
+          "reason": "runHandler 按 token 身份读取快照：读取异常走既有 HandlerOutcome.failed 失败链并保留 WARN，快照 null、上下文无效或身份不匹配时记 WARN 返回 failed 而不调用 handler、不开默认 ZH；有效快照使用快照 tenant/user/language 建立完整作用域，保留既有事务与重试边界。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "driveResumed 入口作用域改为 RunContextScope.open(new TenantUser(snapshot.tenantId, snapshot.userId), snapshot.language)，脱离外层包装直接运行时模型历史、工具链和失败文案均使用快照身份+语言；未扩散修改不产生用户文案的辅助查找作用域。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "appendDiscovered/reconcileTerminalFrame 先按显式身份读快照并校验 RunStore.isSnapshotContextValid，缺失/损坏按既有 SNAPSHOT_MISSING/SNAPSHOT_INVALID/READ_FAILED 分类，有效时以快照完整上下文执行 recoveryRun/listRun；driveResumedTask 自建快照完整作用域覆盖驱动、异常 markDriveFailure 与 finally 清理；主仓 cherry-pick 自动合并保留 5c594a54 的复核表/导入准备/导出顺序与 start_precheck 交棒；IDEA Reformat 仅续行对齐 1 处且无行为变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "serializeSnapshot 统一在写 JSON 前校验 RunStore.isSnapshotContextValid；contextUpdatedJson 的 validateStoredSnapshotWriteContext 先按 stored 原始 JSON 严格解析 tenantId/userId 并核对归属及 language；parseSnapshotIdentity 保留 JSON 整数 canConvertToLong，十进制文本使用既有 Guava Longs.tryParse 并移除 NumberFormatException catch 静默返回；IDEA Reformat 仅两处枚举/record Javadoc 改为多行，无行为变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "deliveryLanguage 读取异常使用构造时捕获的请求语言 hint，快照建立后通过 provisional 重校准记录语言；openDeliveryScope 及 18 处投递/异步任务统一恢复 identity+language；aiUnavailableMessage 按记录语言输出中英文 AI_REDIS_UNAVAILABLE 安全文案，保留错误码、帧结构、退避与收口顺序；主仓 cherry-pick 自动合并保留 899c362b 的 hasValidTranscriptCallIds/CollectionUtils 比较、canonicalTranscriptSegments 与 claimLocalTranscriptSegments 归档认领回填；IDEA Reformat 仅 Javadoc 空格 1 处。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "启动/运行期/取消/park 到期收敛入口改为先读快照、校验上下文与 token 身份后以快照完整上下文执行；缺失或无效快照失败关闭并保留原有预算、单飞、游标与扫描报告字段；未改调度周期、线程池或报告结构。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "新增 errorBodyForRun/localizeForRun/languageForRun/snapshotForRunLanguage 等 helper，使 confirm/frontend-tool-result/resume 及 session 过期/清理等 run 级响应的 message 优先取快照 language，快照缺失、空白或读取异常回落请求语言并记录 WARN；HTTP 状态、错误码和 JSON 结构保持不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；RunStore.parseSnapshotIdentity 复用项目既有 Guava Longs.tryParse（JsonValues 已使用同一依赖），其余复用 Apache Commons、Spring 与既有 RunContextScope/TenantUser/ReplyLanguage/AiJsonUtils，没有新工具类或平行实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "无新增公开 DTO/协议或集合返回 null；空值/长度/相等优先复用既有 Objects/StringUtils/CollectionUtils/ObjectUtils；B1 移除 NumberFormatException catch 控制流；7 个纳管生产 Java 经 IDEA Reformat Code 2026.3.1 返回 7/7 OK，仅 3 处机械格式变化（ResumeService 续行缩进、RunStore 两处 Javadoc、SseChatEmitter Javadoc 空格），Checkstyle 0、PMD 7.29.0；主仓 cherry-pick 自动合并两文件未改既有本仓方法命名与集合风格。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增 catch 均保留 WARN 与 Throwable；B1 移除 parseSnapshotIdentity 静默 NumberFormatException 返回，非法/溢出文本由 Longs.tryParse 返回 null 后由既有验证抛出 IllegalArgumentException 失败关闭；读取异常不伪装成功、Redis 读取异常按 READ_FAILED/既有退避处理，不记录密钥、原始 Prompt 或完整上游响应体。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "run 级错误文案与 SSE 合成错误帧按记录语言选择既有中英文安全短句，英文 run 不再因请求头/池线程回落 ZH；确认、回灌、续跑与前端卡片协议未改；Task3 中文/英文新会话、确认回灌、重连、UI 刷新与英文错误帧真实服务证据覆盖。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 键形/TTL/TTL 生命周期、SSE 帧类型或字段、JSON 结构、线程池与调度周期；恢复候选与投递任务在快照完整作用域内运行，无快照失败关闭；Task3 清理仅精确删除冻结21元组关联键与索引，重复运行因预检失败关闭，Task1/2 并发与恢复测试通过；主仓 cherry-pick 保留本仓 transcript 幂等与拒绝帧发送顺序修复。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未修改 UTF-8/UTF-16 编解码、SSE 分帧、流式解析或截断逻辑；仅复用既有 ReplyLanguage 归一与 messages_zh/messages_en 文案键；RunStore 对 JSON 文本/数字节点的严格解析和 Task3 中文/英文 SSE 实测均未引入二次转码或乱码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "门禁自检基于主仓当前 staged diff/stat（19 任务文件 1119+/194-）、git diff --check、worktree IDEA Reformat 记录 idea-reformat.log 与 idea-reformat-diff.patch；worktree 侧 check-d6-sync --standards 指纹 sha256:02e1fa4420bfa0af021625f7d250220733dea40ab1a78cf9a0f1dee0a5d75cb5 通过，主仓 cherry-pick 合并 ResumeService/SseChatEmitter 后按主仓索引生产 blob 重算本记录指纹，暂存任务 diff 与 worktree final-staged.diff 内容一致；Task1 43/43+23/23、Task2 95/95 与合并 138/138、静态/package、Task3 预检/删除/真实服务/重启/错误帧/缺快照/旧 WARN 清零证据均保留；独立 DeepSeek 与 K3.1 Pro 均 APPROVED 0 阻断，范围外失败与 NOT_RUN 未冒充通过。"
+        }
+      }
     }
   ]
 }

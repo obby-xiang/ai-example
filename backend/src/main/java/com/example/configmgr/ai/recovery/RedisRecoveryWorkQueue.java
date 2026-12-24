@@ -7,12 +7,12 @@ import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.RedisClusterScanSupport;
-import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -835,9 +835,16 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
                     token.runId(), chain.chainKey(), chain.type(), ex);
             return HandlerOutcome.failed(ex);
         }
-        String language = snapshot == null ? RequestContext.DEFAULT_LANGUAGE : snapshot.getLanguage();
+        if (snapshot == null || !RunStore.isSnapshotContextValid(snapshot)
+                || ObjectUtils.notEqual(identity, new TenantUser(snapshot.getTenantId(), snapshot.getUserId()))) {
+            log.warn("recovery work handler refused: snapshot context missing or invalid (fail closed, no default language) runId={} chainKey={} type={}",
+                    token.runId(), chain.chainKey(), chain.type());
+            return HandlerOutcome.failed(new IllegalStateException(
+                    "Recovery work snapshot context unavailable runId=" + token.runId()));
+        }
         RecoveryWorkContext context = new RecoveryWorkContext(this, token, chain);
-        try (RunContextScope.Scope ignored = RunContextScope.open(identity, language)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(
+                new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
             return invokeHandler(token, chain, handler, context);
         }
     }

@@ -37,9 +37,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 批次 C3：SSE 写出器的合成错误帧使用已缓存记录语言，不依赖当前线程语言，并覆盖三条实际出口：
- * 降级回放、终帧未归档的恢复链、离线重挂终帧宽限。另覆盖首次使用即解析与缓存、首轮请求语言提示、
- * 记录读取异常回退 ZH、记录确认后不被新请求头覆盖。
+ * SSE 写出器的合成错误帧使用已缓存记录语言，不依赖当前线程语言，并覆盖三条实际出口：
+ * 降级回放、终帧未归档的恢复链、离线重挂终帧宽限。另覆盖首次使用即解析与缓存、
+ * 首轮请求语言提示及快照建立后重新校准、记录读取异常使用已捕获请求语言、
+ * 记录确认后不被新请求头覆盖。
  */
 class SseChatEmitterRecordLanguageTest {
 
@@ -298,7 +299,7 @@ class SseChatEmitterRecordLanguageTest {
 	}
 
 	@Test
-	void firstTurnWithoutSnapshotUsesRequestLanguageHintAndCachesIt() throws Exception {
+	void firstTurnWithoutSnapshotUsesRequestHintThenRecalibratesToSnapshotLanguage() throws Exception {
 		CountingStore store = new CountingStore();
 		SseChatEmitter out;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(IDENTITY, RequestContext.EN)) {
@@ -308,16 +309,24 @@ class SseChatEmitterRecordLanguageTest {
 		assertThat(first).as("首轮快照尚未创建：使用构造请求语言 EN").isEqualTo(EN_MESSAGE);
 		assertThat(store.recordReads).hasValue(1);
 
-		String second;
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(IDENTITY, RequestContext.ZH)) {
-			second = aiUnavailableMessage(out);
+		seedRecord(store, RequestContext.ZH, RunSnapshot.SUSPENDED);
+		String afterSnapshot;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(IDENTITY, RequestContext.EN)) {
+			afterSnapshot = aiUnavailableMessage(out);
 		}
-		assertThat(second).as("首轮已落定请求语言 EN，后续请求头 ZH 不覆盖").isEqualTo(EN_MESSAGE);
-		assertThat(store.recordReads).hasValue(1);
+		assertThat(afterSnapshot).as("快照建立后必须重新校准为快照语言 ZH，不冻结首轮 hint EN").isEqualTo(ZH_MESSAGE);
+		assertThat(store.recordReads).hasValue(2);
+
+		String later;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(IDENTITY, RequestContext.EN)) {
+			later = aiUnavailableMessage(out);
+		}
+		assertThat(later).as("快照确认后新请求头 EN 不得覆盖记录 ZH").isEqualTo(ZH_MESSAGE);
+		assertThat(store.recordReads).as("快照校准后缓存命中，不新增读取").hasValue(2);
 	}
 
 	@Test
-	void recordReadFailureFallsBackToChineseWithoutFakingConfirmedRecordLanguage() throws Exception {
+	void recordReadFailureUsesRequestLanguageHintWithoutFakingConfirmedRecordLanguage() throws Exception {
 		CountingStore store = new CountingStore();
 		seedRecord(store, RequestContext.EN, RunSnapshot.SUSPENDED);
 		store.failOnRead = 1;
@@ -325,14 +334,33 @@ class SseChatEmitterRecordLanguageTest {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(IDENTITY, RequestContext.EN)) {
 			out = newEmitter(store, degradedReplayFrames(), Runnable::run);
 		}
-		assertThat(aiUnavailableMessage(out)).as("读取异常不得把请求语言 EN 冒充记录语言，安全回退 ZH")
-			.isEqualTo(ZH_MESSAGE);
+		assertThat(aiUnavailableMessage(out)).as("读取异常时使用创建时捕获的请求语言 EN，不回落默认 ZH")
+			.isEqualTo(EN_MESSAGE);
 		assertThat(store.recordReads).hasValue(1);
-		assertThat(aiUnavailableMessage(out)).as("退避窗口内仍不缓存伪造语言，继续回退 ZH").isEqualTo(ZH_MESSAGE);
+		assertThat(aiUnavailableMessage(out)).as("退避窗口内仍使用已捕获的请求语言 EN，不伪造记录语言")
+			.isEqualTo(EN_MESSAGE);
 		assertThat(store.recordReads).hasValue(1);
 
 		clearIdentityBackoff(out);
 		assertThat(aiUnavailableMessage(out)).as("退避到期后重新读取记录 EN").isEqualTo(EN_MESSAGE);
+		assertThat(store.recordReads).hasValue(2);
+	}
+
+	@Test
+	void reattachHintDiffersFromSnapshotAfterReadFailureFinallyUsesSnapshotLanguage() throws Exception {
+		CountingStore store = new CountingStore();
+		seedRecord(store, RequestContext.ZH, RunSnapshot.SUSPENDED);
+		store.failOnRead = 1;
+		SseChatEmitter out;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(IDENTITY, RequestContext.EN)) {
+			out = newEmitter(store, degradedReplayFrames(), Runnable::run);
+		}
+		assertThat(aiUnavailableMessage(out)).as("读取异常暂用重挂请求语言 EN").isEqualTo(EN_MESSAGE);
+		assertThat(store.recordReads).hasValue(1);
+
+		clearIdentityBackoff(out);
+		assertThat(aiUnavailableMessage(out)).as("记录可读后最终使用快照语言 ZH，不让重挂 hint 覆盖快照")
+			.isEqualTo(ZH_MESSAGE);
 		assertThat(store.recordReads).hasValue(2);
 	}
 

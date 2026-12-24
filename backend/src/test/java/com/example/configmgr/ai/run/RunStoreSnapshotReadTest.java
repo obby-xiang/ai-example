@@ -17,6 +17,9 @@ import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
+import java.util.List;
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -225,6 +228,114 @@ class RunStoreSnapshotReadTest {
 		assertThat(negativeRead).as("负数身份同样有效").isNotNull();
 		assertThat(negativeRead.getTenantId()).isEqualTo(-5L);
 		assertThat(negativeRead.getUserId()).isEqualTo(-7L);
+	}
+
+	@Test
+	void missingOrInvalidLanguageFailsClosedAtSnapshotWriteBoundaryBeforeSerialization() {
+		RunStore store = new RunStore(this.fake.redis, this.properties);
+		String key = store.runKey(RUN_ID);
+		store.save(snapshotForWrite(RequestContext.ZH));
+		assertThat(this.fake.strings).as("有效 ZH 快照仍可写入").containsKey(key);
+		this.fake.strings.clear();
+
+		for (String language : new String[] { null, "", "   ", "zh", "en", "Zh", "eN", "zh-CN", "en-US", " ZH",
+				"EN ", "FR" }) {
+			RunSnapshot candidate = snapshotForWrite(language);
+			assertThatThrownBy(() -> store.save(candidate))
+					.as("快照写口必须在序列化前拒绝 language=" + language)
+					.isInstanceOf(IllegalStateException.class)
+					.hasMessageContaining(RUN_ID);
+			assertThat(this.fake.strings).as("被拒快照不得写入 Redis language=" + language).doesNotContainKey(key);
+		}
+	}
+
+	@Test
+	void contextCasStrictlyValidatesStoredRawIdentityAndLanguageBeforeSerialization() throws Exception {
+		RunStore store = new RunStore(this.fake.redis, this.properties);
+		for (String language : List.of(RequestContext.ZH, RequestContext.EN)) {
+			String runId = RUN_ID + "-cas-valid-" + language;
+			RunSnapshot snapshot = seedCasSnapshot(store, runId, language);
+			assertThat(store.isContextUpdatedIfSuspended(snapshot, Map.of("page", "export")))
+					.as("合法 stored 身份与 language=" + language + " 仍允许 context patch")
+					.isTrue();
+			JsonNode patched = this.mapper.readTree(this.fake.strings.get(store.runKey(runId)));
+			assertThat(patched.path("language").asText()).isEqualTo(language);
+			assertThat(patched.path("context").path("page").asText()).isEqualTo("export");
+		}
+
+		int seq = 0;
+		for (String field : List.of("tenantId", "userId")) {
+			seq = rejectContextCas(store, seq, field, null, "missing " + field);
+			seq = rejectContextCas(store, seq, field, this.mapper.nullNode(), "null " + field);
+			seq = rejectContextCas(store, seq, field, this.mapper.getNodeFactory().textNode(""), "empty " + field);
+			seq = rejectContextCas(store, seq, field, this.mapper.getNodeFactory().textNode("   "), "blank " + field);
+			seq = rejectContextCas(store, seq, field, this.mapper.getNodeFactory().booleanNode(true),
+					"boolean " + field);
+			seq = rejectContextCas(store, seq, field, this.mapper.createObjectNode(), "object " + field);
+			seq = rejectContextCas(store, seq, field, this.mapper.createArrayNode(), "array " + field);
+			seq = rejectContextCas(store, seq, field, this.mapper.getNodeFactory().textNode("abc"),
+					"non-numeric " + field);
+			seq = rejectContextCas(store, seq, field, this.mapper.getNodeFactory().numberNode(1.5),
+					"fractional " + field);
+			seq = rejectContextCas(store, seq, field,
+					this.mapper.getNodeFactory().textNode("9223372036854775808"),
+					"overflow-long " + field);
+			seq = rejectContextCas(store, seq, field,
+					this.mapper.getNodeFactory().textNode("-9223372036854775809"),
+					"overflow-negative " + field);
+			seq = rejectContextCas(store, seq, field,
+					this.mapper.getNodeFactory().textNode("9".repeat(400)),
+					"overlong " + field);
+			seq = rejectContextCas(store, seq, field,
+					this.mapper.getNodeFactory().numberNode(new java.math.BigInteger("9223372036854775808")),
+					"overflow-json-integer " + field);
+			seq = rejectContextCas(store, seq, field, this.mapper.getNodeFactory().textNode("2"),
+					"owner-mismatch " + field);
+		}
+	}
+
+	private RunSnapshot seedCasSnapshot(RunStore store, String runId, String language) {
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(runId);
+		snapshot.setSessionId("s-" + runId);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		snapshot.setLanguage(language);
+		store.save(snapshot);
+		return snapshot;
+	}
+
+	private int rejectContextCas(RunStore store, int seq, String field, JsonNode value, String label)
+			throws Exception {
+		String runId = RUN_ID + "-cas-reject-" + seq;
+		RunSnapshot snapshot = seedCasSnapshot(store, runId, RequestContext.EN);
+		String key = store.runKey(runId);
+		ObjectNode raw = (ObjectNode) this.mapper.readTree(this.fake.strings.get(key));
+		if (value == null) {
+			raw.remove(field);
+		} else {
+			raw.set(field, value);
+		}
+		String rawJson = this.mapper.writeValueAsString(raw);
+		this.fake.strings.put(key, rawJson);
+		assertThatThrownBy(() -> store.isContextUpdatedIfSuspended(snapshot, Map.of("page", "export")))
+				.as(label)
+				.isInstanceOf(IllegalArgumentException.class)
+				.hasMessageContaining(runId);
+		assertThat(this.fake.strings.get(key)).as("拒绝后原始 JSON 未被改写: " + label).isEqualTo(rawJson);
+		return seq + 1;
+	}
+
+	private RunSnapshot snapshotForWrite(String language) {
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(RUN_ID);
+		snapshot.setSessionId("s-snapshot-write");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setLanguage(language);
+		snapshot.setStatus(RunSnapshot.RUNNING);
+		return snapshot;
 	}
 
 	private ObjectNode baseSnapshot() throws Exception {

@@ -56,7 +56,7 @@ class AiControllerErrorBodyLocaleTest {
 
         Map<String, Object> body = body();
         assertEquals(ErrorCodes.BAD_REQUEST, body.get("code"));
-        assertEquals("sessionId 为必填", body.get("message"));
+        assertEquals("sessionId 必须是正十进制 Long 字符串", body.get("message"));
         assertEquals(2, body.size(), "响应形态不变：只有 code + message 两个键");
     }
 
@@ -80,6 +80,6 @@ class AiControllerErrorBodyLocaleTest {
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(null, RequestContext.ZH)) {
             body = body();
         }
-        assertEquals("sessionId 为必填", body.get("message"));
+        assertEquals("sessionId 必须是正十进制 Long 字符串", body.get("message"));
     }
 }

@@ -5,24 +5,36 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.gate.ConfirmGate;
+import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
+import com.example.configmgr.common.ErrorBodyFactory;
+import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -213,6 +225,100 @@ class AiControllerFrontendResultTest {
 			.content("{}"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+	}
+
+	@Test
+	void runScopedFrontendResultErrorsUseSnapshotLanguageAndFallbackToRequestLanguage() {
+		AiController controller = localizedController();
+		when(this.runStore.instanceId()).thenReturn("test-instance");
+		when(this.runStore.get("r-snapshot-zh")).thenReturn(snapshot("r-snapshot-zh", RequestContext.ZH));
+		when(this.gate.submitFrontendResult("r-snapshot-zh", "c-1", "{\"ok\":true}", "frontend", false, null, null))
+			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.NOT_FOUND, null, false, null));
+		when(this.gate.submitFrontendResult("r-request-en", "c-1", "{\"ok\":true}", "frontend", false, null, null))
+			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.NOT_FOUND, null, false, null));
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.EN)) {
+			ResponseEntity<?> withSnapshot = controller.frontendToolResult(
+				new FrontendToolResultRequest("r-snapshot-zh", "c-1", "{\"ok\":true}", "frontend", false, null, null, null));
+			Map<String, Object> snapshotBody = (Map<String, Object>) withSnapshot.getBody();
+			assertThat(withSnapshot.getStatusCode().value()).isEqualTo(409);
+			assertThat(snapshotBody).containsEntry("code", ErrorCodes.UNKNOWN_TOOL_CALL);
+			assertThat(String.valueOf(snapshotBody.get("message")))
+				.as("run 级错误使用快照语言 ZH，不随请求语言 EN 改变")
+				.contains("这轮对话已失效")
+				.doesNotContain("no longer valid");
+
+			ResponseEntity<?> withoutSnapshot = controller.frontendToolResult(
+				new FrontendToolResultRequest("r-request-en", "c-1", "{\"ok\":true}", "frontend", false, null, null, null));
+			Map<String, Object> requestBody = (Map<String, Object>) withoutSnapshot.getBody();
+			assertThat(withoutSnapshot.getStatusCode().value()).isEqualTo(409);
+			assertThat(requestBody).containsEntry("code", ErrorCodes.UNKNOWN_TOOL_CALL);
+			assertThat(String.valueOf(requestBody.get("message")))
+				.as("快照不存在才使用请求语言 EN")
+				.contains("no longer valid");
+		}
+	}
+
+	@Test
+	void confirmRunScopedErrorsUseSnapshotLanguageAndFallbackToRequestLanguage() {
+		AiController controller = localizedController();
+		when(this.runStore.instanceId()).thenReturn("test-instance");
+		when(this.runStore.get("r-confirm-zh")).thenReturn(snapshot("r-confirm-zh", RequestContext.ZH));
+		PendingToolCall wrongKind = pending(PendingToolCall.PENDING);
+		wrongKind.setKind(PendingToolCall.KIND_FRONTEND);
+		when(this.runStore.pendingLenient("r-confirm-zh", "c-1")).thenReturn(wrongKind);
+		when(this.runStore.pendingLenient("r-confirm-en", "c-1")).thenReturn(wrongKind);
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.EN)) {
+			ResponseEntity<?> withSnapshot = controller.confirm(
+				new ConfirmRequest("r-confirm-zh", "c-1", true, null, null, null));
+			Map<String, Object> snapshotBody = (Map<String, Object>) withSnapshot.getBody();
+			assertThat(withSnapshot.getStatusCode().value()).isEqualTo(409);
+			assertThat(snapshotBody).containsEntry("code", ErrorCodes.TOOL_KIND_MISMATCH);
+			assertThat(String.valueOf(snapshotBody.get("message")))
+				.as("confirm 的 run 级错误使用快照语言 ZH")
+				.contains("该工具调用不属于本入口")
+				.doesNotContain("belongs to the other entry point");
+
+			ResponseEntity<?> withoutSnapshot = controller.confirm(
+				new ConfirmRequest("r-confirm-en", "c-1", true, null, null, null));
+			Map<String, Object> requestBody = (Map<String, Object>) withoutSnapshot.getBody();
+			assertThat(withoutSnapshot.getStatusCode().value()).isEqualTo(409);
+			assertThat(requestBody).containsEntry("code", ErrorCodes.TOOL_KIND_MISMATCH);
+			assertThat(String.valueOf(requestBody.get("message")))
+				.as("confirm 快照不存在才使用请求语言 EN")
+				.contains("belongs to the other entry point");
+		}
+	}
+
+	private AiController localizedController() {
+		AiController built = controller();
+		ReflectionTestUtils.setField(built, "errorBodyFactory", factory());
+		ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());
+		return built;
+	}
+
+	private static ErrorBodyFactory factory() {
+		ResourceBundleMessageSource source = new ResourceBundleMessageSource();
+		source.setBasename("messages");
+		source.setDefaultEncoding(StandardCharsets.UTF_8.name());
+		source.setFallbackToSystemLocale(false);
+		var beans = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+		beans.registerSingleton(org.springframework.context.MessageSource.class.getName(), source);
+		return new ErrorBodyFactory(beans.getBeanProvider(org.springframework.context.MessageSource.class));
+	}
+
+	private static RunSnapshot snapshot(String runId, String language) {
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(runId);
+		snapshot.setSessionId("s-" + runId);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setLanguage(language);
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		return snapshot;
 	}
 
 	private String body(String runId, String toolCallId, String result, String source, boolean cancelled)

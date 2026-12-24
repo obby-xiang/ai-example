@@ -28,6 +28,7 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.primitives.Longs;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -35,6 +36,7 @@ import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -1595,6 +1597,9 @@ public class RunStore {
      *
      * <p><b>边界</b>：这是"快照状态不得从取消态进其它状态"的原子守卫，<b>不是</b>分布式事务 ——
      * 记忆窗口的整窗写回不在这一个原子步内（见 {@code ResilientChatService#finishSuccess} 的落库后复读）。
+     *
+     * <p><b>写口上下文校验</b>：序列化前要求 {@code tenantId/userId} 非空且 {@code language} 精确为
+     * {@code ZH}/{@code EN}；缺失或非法直接拒绝且不落库。
      */
     public void save(RunSnapshot snapshot) {
         isPersisted(snapshot);
@@ -1637,12 +1642,7 @@ public class RunStore {
         if (epoch > 0L) {
             snapshot.setRunEpoch(epoch);
         }
-        String json;
-        try {
-            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
-        } catch (Exception ex) {
-            throw new IllegalStateException("Failed to serialize run snapshot " + runId, ex);
-        }
+        String json = serializeSnapshot(snapshot, runId);
         Duration ttl = ttlFor(runId);
         String state = stateOf(snapshot);
         // 条件创建同样预留创建节点的节流位：afterSnapshotWrite 的 RUNNING 节流拍据此跳过，
@@ -1748,7 +1748,7 @@ public class RunStore {
             if (stored == null) {
                 return false;
             }
-            String json = contextUpdatedJson(stored, context, runId);
+            String json = contextUpdatedJson(stored, context, snapshot, runId);
             if (!isContextCasWritten(runId, json, raw, expectedEpoch, expectedUpdatedAtMs)) {
                 return false;
             }
@@ -1782,7 +1782,9 @@ public class RunStore {
         return (ObjectNode) stored;
     }
 
-    private String contextUpdatedJson(ObjectNode stored, Map<String, Object> context, String runId) {
+    private String contextUpdatedJson(ObjectNode stored, Map<String, Object> context, RunSnapshot snapshot,
+                                      String runId) {
+        validateStoredSnapshotWriteContext(stored, snapshot, runId);
         if (MapUtils.isEmpty(context)) {
             stored.remove("context");
         } else {
@@ -1794,6 +1796,44 @@ public class RunStore {
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize run snapshot " + runId, ex);
         }
+    }
+
+    private static void validateStoredSnapshotWriteContext(ObjectNode stored, RunSnapshot snapshot, String runId) {
+        Long storedTenant = parseSnapshotIdentity(stored.get("tenantId"));
+        Long storedUser = parseSnapshotIdentity(stored.get("userId"));
+        if (storedTenant == null || storedUser == null) {
+            throw new IllegalArgumentException(
+                    "Stored run snapshot has missing or invalid tenant/user before context write runId=" + runId);
+        }
+        if (!RunContextScope.isUsable(snapshot.getTenantId(), snapshot.getUserId())
+                || ObjectUtils.notEqual(storedTenant, snapshot.getTenantId())
+                || ObjectUtils.notEqual(storedUser, snapshot.getUserId())) {
+            throw new IllegalArgumentException(
+                    "Stored run snapshot owner does not match caller snapshot before context write runId=" + runId);
+        }
+        JsonNode storedLanguage = stored.get("language");
+        validateSnapshotLanguage(storedLanguage, runId);
+        if (ObjectUtils.notEqual(storedLanguage.textValue(), snapshot.getLanguage())) {
+            throw new IllegalArgumentException(
+                    "Stored run snapshot language does not match caller snapshot before context write runId=" + runId);
+        }
+    }
+
+    private static Long parseSnapshotIdentity(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (node.isIntegralNumber() && node.canConvertToLong()) {
+            return node.longValue();
+        }
+        if (!node.isTextual()) {
+            return null;
+        }
+        String text = node.textValue();
+        if (StringUtils.isBlank(text) || !text.matches("-?[0-9]+")) {
+            return null;
+        }
+        return Longs.tryParse(text);
     }
 
     private boolean isContextCasWritten(String runId, String json, String raw, long expectedEpoch,
@@ -1874,12 +1914,7 @@ public class RunStore {
         if (epoch > 0L) {
             snapshot.setRunEpoch(epoch);
         }
-        String json;
-        try {
-            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
-        } catch (Exception ex) {
-            throw new IllegalStateException("Failed to serialize run snapshot " + runId, ex);
-        }
+        String json = serializeSnapshot(snapshot, runId);
         // 取消优先状态守卫的适用面：所有非取消状态（RUNNING / SUSPENDED / DONE / FAILED）。
         // CANCELLED 自己不受限（幂等重写取消态照常落库）；不变量 = 任何状态写入不得从 CANCELLED 转出。
         boolean guardedStatus = isGuardedStatus(snapshot.getStatus());
@@ -3338,8 +3373,40 @@ public class RunStore {
             throw new IllegalArgumentException("Run snapshot language must be a string runId=" + runId);
         }
         String value = language.textValue();
-        if (ObjectUtils.notEqual(RequestContext.ZH, value) && ObjectUtils.notEqual(RequestContext.EN, value)) {
+        if (!isCanonicalSnapshotLanguage(value)) {
             throw new IllegalArgumentException("Run snapshot language must be ZH or EN runId=" + runId);
+        }
+    }
+
+    /**
+     * 快照上下文完整性：租户、用户非 {@code null}，且语言精确为 {@code ZH}/{@code EN}。
+     * 写口在序列化前拒绝不完整上下文；恢复入口在开作用域前以同一判据失败关闭，不默认 ZH。
+     */
+    public static boolean isSnapshotContextValid(RunSnapshot snapshot) {
+        return snapshot != null
+                && RunContextScope.isUsable(snapshot.getTenantId(), snapshot.getUserId())
+                && isCanonicalSnapshotLanguage(snapshot.getLanguage());
+    }
+
+    private static boolean isCanonicalSnapshotLanguage(String language) {
+        return Strings.CS.equals(RequestContext.ZH, language) || Strings.CS.equals(RequestContext.EN, language);
+    }
+
+    private static String serializeSnapshot(RunSnapshot snapshot, String runId) {
+        validateSnapshotWriteContext(snapshot, runId);
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to serialize run snapshot " + runId, ex);
+        }
+    }
+
+    private static void validateSnapshotWriteContext(RunSnapshot snapshot, String runId) {
+        if (!isSnapshotContextValid(snapshot)) {
+            throw new IllegalStateException("Refusing to write run snapshot without complete tenant/user/language context runId="
+                    + runId + " (tenantId=" + (snapshot == null ? null : snapshot.getTenantId())
+                    + ", userId=" + (snapshot == null ? null : snapshot.getUserId())
+                    + ", language=" + (snapshot == null ? null : snapshot.getLanguage()) + ")");
         }
     }
 
@@ -4772,12 +4839,16 @@ public class RunStore {
         }
     }
 
-    /** 确认条目交接为前端执行的结果分类。 */
+    /**
+     * 确认条目交接为前端执行的结果分类。
+     */
     public enum ConfirmHandoffOutcome {
         TRANSITIONED, ALREADY_FRONTEND, NOT_MATCHING
     }
 
-    /** 原子交接结果（附带交接后的当前条目）。 */
+    /**
+     * 原子交接结果（附带交接后的当前条目）。
+     */
     public record ConfirmHandoffResult(ConfirmHandoffOutcome outcome, PendingToolCall pending) {
     }
 

@@ -769,9 +769,9 @@ public class ResilientChatService {
         try {
             // 续跑读取快照的<b>冻结生效参数</b>；缺失即失败（不允许采用当前默认模型/参数）。
             RunSnapshot snapshot = resumeSnapshot(runId);
-            // 恢复型入口：身份只从本轮记录恢复（交棒线程即使带着上一位调用者的 TTL 身份也以快照为准）。
+            // 恢复型入口：身份与语言都只从本轮记录恢复（交棒线程即使带着上一位调用者的 TTL 身份/语言也以快照为准）。
             try (RunContextScope.Scope ignored = RunContextScope.open(
-                    snapshot.getTenantId(), snapshot.getUserId())) {
+                    new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
                 driveResumedScoped(runId, sessionId, context, history, out, snapshot, turnStartedAtMs);
             }
         } finally {
@@ -791,7 +791,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 续跑主体（已在<b>本轮身份作用域</b>内；身份来自 {@code ai:run:<runId>} 快照）。
+     * 续跑主体（已在<b>本轮快照完整上下文作用域</b>内；身份与语言来自 {@code ai:run:<runId>} 快照）。
      */
     private void driveResumedScoped(String runId, String sessionId, AiContext context, List<Message> history,
                                     SseChatEmitter out, RunSnapshot snapshot, long turnStartedAtMs) {

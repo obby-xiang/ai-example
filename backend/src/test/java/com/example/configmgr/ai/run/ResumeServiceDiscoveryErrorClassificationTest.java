@@ -1,10 +1,14 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunKeyScope;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -14,6 +18,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -62,6 +68,7 @@ class ResumeServiceDiscoveryErrorClassificationTest {
 		ok.setStatus(RunSnapshot.DONE);
 		ok.setTenantId(TENANT_ID);
 		ok.setUserId(USER_ID);
+		ok.setLanguage(RequestContext.ZH);
 		ok.setUpdatedAtMs(1000L);
 		when(this.store.get(eq("run-ok"), eq(TENANT_ID), eq(USER_ID))).thenReturn(ok);
 		when(this.store.pendings("run-ok")).thenReturn(List.of());
@@ -88,6 +95,78 @@ class ResumeServiceDiscoveryErrorClassificationTest {
 			.containsEntry("status", RunSnapshot.DONE)
 			.containsEntry("recoveryMember", okMember)
 			.doesNotContainKey("discoveryError");
+	}
+
+	@Test
+	void recoveryDiscoveryReadsSnapshotThenOpensSnapshotFullContext() {
+		String runId = "run-discovery-en";
+		RunSnapshot en = new RunSnapshot();
+		en.setRunId(runId);
+		en.setSessionId("s-en");
+		en.setStatus(RunSnapshot.DONE);
+		en.setTenantId(TENANT_ID);
+		en.setUserId(USER_ID);
+		en.setLanguage(RequestContext.EN);
+		en.setUpdatedAtMs(1000L);
+		when(this.store.recoveryDueRecordsAfter(anyLong(), anyLong(), any(), anyInt()))
+			.thenReturn(List.of(new RunStore.RecoveryCandidate(
+					new RunKeyScope.IndexRef(TENANT_ID, USER_ID, runId), 500L, "1/101/" + runId)));
+		when(this.store.get(eq(runId), eq(TENANT_ID), eq(USER_ID))).thenReturn(en);
+		List<Observation> observations = new ArrayList<>();
+		when(this.store.pendings(runId)).thenAnswer(invocation -> {
+			observations.add(observe());
+			return List.of();
+		});
+		when(this.store.lastActivityAtMs(runId)).thenReturn(0L);
+		when(this.cancellations.cancelState(runId)).thenAnswer(invocation -> {
+			observations.add(observe());
+			return CancellationRegistry.CancelState.NOT_CANCELLED;
+		});
+
+		List<Map<String, Object>> items;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(TENANT_ID, USER_ID), RequestContext.ZH)) {
+			items = this.service.listRunsForRecoveryAfter(10, 0L, null);
+		}
+
+		assertThat(items).singleElement().satisfies(item -> assertThat(item).containsEntry("runId", runId));
+		assertThat(observations).as("恢复候选读取快照后必须按快照语言 EN 开完整作用域").isNotEmpty()
+			.allSatisfy(observation -> {
+				assertThat(observation.language()).isEqualTo(RequestContext.EN);
+				assertThat(observation.identity()).isEqualTo(new TenantUser(TENANT_ID, USER_ID));
+			});
+	}
+
+	@Test
+	void recoveryDiscoveryRejectsSnapshotWithoutValidContextWithoutOpeningScope() {
+		String runId = "run-discovery-invalid-context";
+		RunSnapshot invalid = new RunSnapshot();
+		invalid.setRunId(runId);
+		invalid.setSessionId("s-invalid");
+		invalid.setStatus(RunSnapshot.DONE);
+		invalid.setTenantId(TENANT_ID);
+		invalid.setUserId(USER_ID);
+		invalid.setLanguage(null);
+		invalid.setUpdatedAtMs(1000L);
+		when(this.store.recoveryDueRecordsAfter(anyLong(), anyLong(), any(), anyInt()))
+			.thenReturn(List.of(new RunStore.RecoveryCandidate(
+					new RunKeyScope.IndexRef(TENANT_ID, USER_ID, runId), 500L, "1/101/" + runId)));
+		when(this.store.get(eq(runId), eq(TENANT_ID), eq(USER_ID))).thenReturn(invalid);
+
+		List<Map<String, Object>> items = this.service.listRunsForRecoveryAfter(10, 0L, null);
+
+		assertThat(items).singleElement().satisfies(item -> assertThat(item)
+			.containsEntry("runId", runId)
+			.containsEntry("discoveryError", "SNAPSHOT_INVALID"));
+		verify(this.store, never()).pendings(runId);
+		verify(this.cancellations, never()).cancelState(runId);
+	}
+
+	private static Observation observe() {
+		return new Observation(RequestContextUtils.currentLocale(), RequestContextUtils.currentOrNull());
+	}
+
+	private record Observation(String language, TenantUser identity) {
 	}
 
 }

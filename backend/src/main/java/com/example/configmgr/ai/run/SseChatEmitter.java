@@ -395,11 +395,18 @@ public class SseChatEmitter {
      * 本轮记录的权威界面语言（与 {@link #deliveryIdentity} 同一次记录读取落定；{@code null} = 尚未确认）。
      *
      * <p>快照存在时取 {@code snapshot.getLanguage()}；首轮快照尚未创建时取构造线程的
-     * {@link #requestLanguageHint}。记录读取异常时不落定，合成错误帧按
-     * {@link RequestContext#DEFAULT_LANGUAGE} 安全回退。发布顺序固定为先语言、后身份：读取方看到
-     * 非空身份时语言已随 volatile 写可见，之后不再被新请求头改变。
+     * {@link #requestLanguageHint}，并在快照建立后重新读取校准。记录读取异常时不落定，合成错误帧使用
+     * 构造时捕获的 {@link #requestLanguageHint}（不默认 ZH、不把请求语言冒充已确认记录语言）。发布顺序固定
+     * 为先语言、后身份：读取方看到非空身份时语言已随 volatile 写可见，之后不再被新请求头改变。
      */
     private volatile String deliveryLanguage;
+
+    /**
+     * 当前 {@link #deliveryIdentity} 是否只是"快照尚未建立"的临时提示身份（{@code true}）。
+     *
+     * <p>临时身份不冻结语言：后续调用会再次按显式身份读记录，快照一旦建立即以快照身份与语言重新校准。
+     */
+    private volatile boolean deliveryIdentityProvisional;
 
     /**
      * 构造线程的显式请求身份（只用于"按身份拼键去读记录"，不作权威身份；null = 无法拼键）。
@@ -1170,7 +1177,7 @@ public class SseChatEmitter {
                         enterFastReconcile(System.currentTimeMillis());
                         return;
                     }
-                    try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+                    try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
                         checkWakeLiveness(from);
                     }
                 } finally {
@@ -1217,7 +1224,7 @@ public class SseChatEmitter {
             return;
         }
         RunSnapshot snapshot;
-        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+        try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
             snapshot = this.store.get(this.runId, identity.tenantId(), identity.userId());
         } catch (RuntimeException ex) {
             if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "sse-wake-liveness-snapshot")) {
@@ -1249,7 +1256,7 @@ public class SseChatEmitter {
         this.lastForceResubscribeAtMs.set(now);
         enterFastReconcile(now);
         boolean installed;
-        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+        try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
             installed = this.wakeListener != null
                     && this.wakeListener.isResubscribed(this.runId, this.wakeTarget);
         } catch (Exception ex) {
@@ -1324,7 +1331,7 @@ public class SseChatEmitter {
                     this.runId);
             return;
         }
-        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+        try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
             reconcileArchiveScoped();
         }
     }
@@ -1593,7 +1600,7 @@ public class SseChatEmitter {
             return;
         }
         boolean registered;
-        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+        try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
             registered = listener.isRegistered(this.runId, this.wakeTarget);
         } catch (Exception ex) {
             warnOnce(this.wakeSubscriptionWarned, "frame wake subscribe failed runId={}",
@@ -1925,7 +1932,7 @@ public class SseChatEmitter {
         }
         FrameStore.RawReadResult result;
         try {
-            try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+            try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
                 // 真实 COUNT=1（XRANGE + COUNT），不做整窗读后裁剪。
                 result = readRawWithStatus(lastSeq - 1L, 1);
             }
@@ -2033,7 +2040,7 @@ public class SseChatEmitter {
         TenantUser identity = deliveryIdentity();
         if (this.frames != null && identity != null) {
             try {
-                try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+                try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
                     OptionalLong last = this.frames.lastSeqIfKnown(this.runId);
                     if (last != null && last.isPresent()) {
                         floor = Math.max(0L, last.getAsLong());
@@ -2259,7 +2266,7 @@ public class SseChatEmitter {
         if (identity == null) {
             return new ReplayStart(List.of(), null, true, new FrameStore.ReadResult(List.of(), true, false, 0L, 0L));
         }
-        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+        try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
             return readReplayStartScoped(sub, lastSeq);
         }
     }
@@ -2866,7 +2873,7 @@ public class SseChatEmitter {
         if (identity == null) {
             return ArchiveScan.UNKNOWN;
         }
-        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+        try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
             return scanArchiveScoped(afterSeq, maxFrames, match);
         }
     }
@@ -3566,7 +3573,7 @@ public class SseChatEmitter {
      * 投影为 UNKNOWN；其他工具仍从参数 JSON 合并 {@code createdTaskId}/{@code createdJobId}，其中
      * {@code check_job_status} 成功时投影结构化 {@code target.jobStatus}。条目没有结构化事实时保持缺失，
      * 不从结果文本反解，非 {@code ok} 结局不暴露 {@code jobStatus}。{@code result} 仍是<b>全文</b>
-     *（人读通道，不受模型侧裁剪影响）。
+     * （人读通道，不受模型侧裁剪影响）。
      *
      * <p>
      * <b>resultView（S6 批 2）</b>：{@code tool_result} 的 <b>可选键</b>（帧类型集仍是 16，
@@ -5559,7 +5566,7 @@ public class SseChatEmitter {
             }
             TenantUser identity = deliveryIdentity();
             if (identity != null) {
-                try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+                try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
                     if (heartbeat) {
                         this.store.touchActivity(this.runId);
                     }
@@ -5634,7 +5641,7 @@ public class SseChatEmitter {
                 }
                 return false;
             }
-            try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+            try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
                 return isFrameArchivedInternal(frame);
             }
         } finally {
@@ -5847,7 +5854,7 @@ public class SseChatEmitter {
             snapshot = this.identityResolutionSnapshot;
             this.identityResolutionSnapshot = null;
         }
-        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+        try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
             return reconcileTerminalFrameScoped(identity, snapshot, reason);
         }
     }
@@ -6279,7 +6286,7 @@ public class SseChatEmitter {
         if (identity == null) {
             return;
         }
-        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+        try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
             onWakeScoped(Long.MAX_VALUE, -1L, true);
         }
     }
@@ -6654,7 +6661,7 @@ public class SseChatEmitter {
                     this.runId, seq);
             return;
         }
-        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+        try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
             bus.publish(this.runId, seq, terminal);
         } catch (Exception ex) {
             log.warn("frame wake publish failed runId={} seq={}", this.runId, seq, ex);
@@ -6695,7 +6702,7 @@ public class SseChatEmitter {
                     this.runId);
             return;
         }
-        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+        try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
             TerminalReconcileResult reconcile = reconcileTerminalFrame("wake");
             if (reconcile == TerminalReconcileResult.TERMINAL_PENDING
                     || reconcile == TerminalReconcileResult.TERMINAL_UNKNOWN) {
@@ -6974,7 +6981,7 @@ public class SseChatEmitter {
                 if (identity == null) {
                     return;
                 }
-                try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+                try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
                     onWakeScoped(upperBoundSeq, cursor);
                 }
             }));
@@ -7074,11 +7081,11 @@ public class SseChatEmitter {
      */
     private TenantUser resolveDeliveryIdentityLocked() {
         TenantUser known = this.deliveryIdentity;
-        if (known != null) {
+        if (known != null && !this.deliveryIdentityProvisional) {
             return known;
         }
         if (System.currentTimeMillis() < this.identityRetryAtMs.get()) {
-            return hintIdentity();
+            return known != null ? known : hintIdentity();
         }
         TenantUser hint = hintIdentity();
         if (hint == null) {
@@ -7099,18 +7106,22 @@ public class SseChatEmitter {
                 TenantUser resolved = new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
                 this.deliveryLanguage = ReplyLanguage.of(snapshot.getLanguage()).tag();
                 this.deliveryIdentity = resolved;
+                this.deliveryIdentityProvisional = false;
                 this.identityResolutionSnapshot = snapshot;
                 clearIdentityBackoff();
                 return resolved;
             }
             // 记录还没建：首轮的帧写在"即将创建这一轮"的显式请求身份下（不是覆盖记录）。
+            // 这是临时身份/语言（provisional）：后续调用会再读记录，快照建立后校准为快照权威语言。
             this.deliveryLanguage = this.requestLanguageHint;
             this.deliveryIdentity = hint;
+            this.deliveryIdentityProvisional = true;
             clearIdentityBackoff();
             return hint;
         } catch (RuntimeException ex) {
             // 读异常 = 不可知：不缓存、排有界退避；这一拍用显式提示身份（键形与本轮一致），
-            // 没有提示则由调用方按身份不可确认处理（不写任何身份键）。
+            // 没有提示则由调用方按身份不可确认处理（不写任何身份键）。语言同样不冒充已确认记录语言，
+            // 由 deliveryLanguage() 回退到构造时捕获的请求语言提示。
             long backoffMs = recordIdentityReadFailure();
             warnOnce(this.identityFailureWarned, "SSE delivery identity read failed runId={} (no cache, retry in {}ms; using explicit request identity this tick)",
                     "SSE delivery identity read failed runId={} (no cache, retry in {}ms; using explicit request identity this tick) (already warned) further occurrences may be suppressed",
@@ -7121,12 +7132,12 @@ public class SseChatEmitter {
 
     private TenantUser deliveryIdentity() {
         TenantUser known = this.deliveryIdentity;
-        if (known != null) {
+        if (known != null && !this.deliveryIdentityProvisional) {
             return known;
         }
         long now = System.currentTimeMillis();
         if (now < this.identityRetryAtMs.get()) {
-            return hintIdentity();
+            return known != null ? known : hintIdentity();
         }
         synchronized (this.identityLock) {
             return resolveDeliveryIdentityLocked();
@@ -7141,15 +7152,29 @@ public class SseChatEmitter {
     }
 
     /**
-     * 当前已缓存的本轮记录语言（供合成 SSE 错误帧选择文案）。
+     * 当前已缓存的本轮记录语言（供合成 SSE 错误帧与投递任务作用域选择语言）。
      *
-     * <p>先经 {@link #deliveryIdentity()} 触发同一 {@link #identityLock} 下的首次记录解析：身份与语言
-     * 在同一次记录读取中一致发布，缓存命中不新增 Redis 读；记录读取异常不缓存语言，尚无已确认语言时
-     * 安全回退 {@link RequestContext#DEFAULT_LANGUAGE}。
+     * <p>先经 {@link #deliveryIdentity()} 触发同一 {@link #identityLock} 下的首次/重新校准记录解析：
+     * 身份与语言在同一次记录读取中一致发布，快照确认后缓存命中不新增 Redis 读；快照尚未建立时
+     * 临时使用构造时捕获的 {@link #requestLanguageHint}，快照建立后下一次解析会以快照语言重新校准；
+     * 记录读取异常时不冒充已确认语言、回落已捕获的请求语言提示。
      */
     private String deliveryLanguage() {
         deliveryIdentity();
-        return ObjectUtils.defaultIfNull(this.deliveryLanguage, RequestContext.DEFAULT_LANGUAGE);
+        return currentDeliveryLanguage();
+    }
+
+    /**
+     * 已解析身份后打开投递作用域：身份 + 当前已确认/临时记录语言一次带入，避免作用域内再触发一次记录读。
+     */
+    private RunContextScope.Scope openDeliveryScope(TenantUser identity) {
+        return RunContextScope.open(identity, currentDeliveryLanguage());
+    }
+
+    private String currentDeliveryLanguage() {
+        return ReplyLanguage.of(ObjectUtils.defaultIfNull(
+                ObjectUtils.defaultIfNull(this.deliveryLanguage, this.requestLanguageHint),
+                RequestContext.DEFAULT_LANGUAGE)).tag();
     }
 
     /**
@@ -7213,7 +7238,7 @@ public class SseChatEmitter {
                     evict(sub, "identity unconfirmed before delivery");
                     return;
                 }
-                try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+                try (RunContextScope.Scope ignored = openDeliveryScope(identity)) {
                     drain(sub);
                 }
             }));
@@ -7378,7 +7403,7 @@ public class SseChatEmitter {
         try {
             this.writeBudget.writeAsync(() -> {
                 started.set(true);
-                try (RunContextScope.Scope ignored = RunContextScope.open(writeIdentity)) {
+                try (RunContextScope.Scope ignored = openDeliveryScope(writeIdentity)) {
                     sub.emitter.send(frame.payload);
                 } finally {
                     sub.writeInFlight.set(false);

@@ -65,7 +65,7 @@ import static org.mockito.Mockito.when;
  *   STARTUP_FOLLOW_UP、PARK_EXPIRY、CONFIRM_RETRY、NOTIFY_VERIFY 统一记录语言；
  * - HTTP external extras 经 {@code isChainHandledInline → runHandler} 内联执行时仍以记录语言为准，
  *   结束后恢复进入前的请求上下文；
- * - 快照不存在时仍执行原 handler 语义（完成/失败重试），语言缺省 ZH，不伪造记录；
+ * - 快照不存在或上下文无效时失败关闭：不调用 handler、不默认 ZH、按既有有界失败重试链收敛；
  * - RecoveryChain 不携带语言字段。
  */
 class RecoveryWorkQueueLanguageDefaultTest {
@@ -147,6 +147,7 @@ class RecoveryWorkQueueLanguageDefaultTest {
         RunStore runnerStore = mock(RunStore.class);
         when(runnerStore.instanceId()).thenReturn("inst-bg");
         when(runnerStore.leaseService()).thenReturn(null);
+        when(runnerStore.get(eq(RUN_ID), eq(TENANT_ID), eq(USER_ID))).thenReturn(record);
         StartupResumeRunner runner = new StartupResumeRunner(resumeService, runnerStore, new AiProperties(),
                 alwaysAvailable());
         runner.setRecoveryWorkQueue(queue);
@@ -276,49 +277,63 @@ class RecoveryWorkQueueLanguageDefaultTest {
     }
 
     @Test
-    void missingSnapshotFallsBackToZhAndPreservesHandlerTerminalAndFailureSemantics() throws Exception {
+    void missingSnapshotFailsClosedWithoutHandlerOrDefaultZh() throws Exception {
         long now = System.currentTimeMillis();
         RecoveryWorkStore backgroundStore = mock(RecoveryWorkStore.class);
         stubBackgroundStore(backgroundStore);
         RunStore missingRunStore = mock(RunStore.class);
         when(missingRunStore.get(anyString(), anyLong(), anyLong())).thenReturn(null);
         RedisRecoveryWorkQueue queue = backgroundQueue(backgroundStore, missingRunStore);
-        AtomicReference<Observation> completionObserved = new AtomicReference<>();
+        AtomicInteger handlerCalls = new AtomicInteger();
         queue.registerHandler(RecoveryChainType.STARTUP_FOLLOW_UP, context -> {
-            completionObserved.set(observe());
+            handlerCalls.incrementAndGet();
             context.complete();
         });
-        RecoveryChain completeChain = RecoveryChain.startupFollowUp(now + 1_000L, 0, false);
-        ClaimToken completeToken = new ClaimToken(RECORD_IDENTITY, RUN_ID, "owner-missing-complete", 5L,
+        RecoveryChain chain = RecoveryChain.startupFollowUp(now + 1_000L, 0, false);
+        ClaimToken token = new ClaimToken(RECORD_IDENTITY, RUN_ID, "owner-missing-fail", 6L,
                 now + 30_000L);
-        runOnPreloadedThread(RequestContext.EN, () -> ReflectionTestUtils.invokeMethod(queue, "runClaimedChain",
-                completeToken, completeChain));
-
-        assertThat(completionObserved.get().language()).as("缺快照时语言仅缺省 ZH").isEqualTo(RequestContext.ZH);
-        assertThat(completionObserved.get().identity()).isEqualTo(RECORD_IDENTITY);
-        verify(backgroundStore).removeChain(eq(RECORD_IDENTITY), eq(RUN_ID), eq("owner-missing-complete"),
-                eq(5L), eq(RecoveryChain.STARTUP_CHAIN_KEY), eq(RecoveryChain.STATIC_GENERATION), eq(0L));
-        verify(missingRunStore, never()).save(any(RunSnapshot.class));
-
-        AtomicReference<Observation> failureObserved = new AtomicReference<>();
-        queue.registerHandler(RecoveryChainType.STARTUP_FOLLOW_UP, context -> {
-            failureObserved.set(observe());
-            throw new IllegalStateException("snapshot missing handler failure");
-        });
-        RecoveryChain failChain = RecoveryChain.startupFollowUp(now + 1_000L, 0, false);
-        ClaimToken failToken = new ClaimToken(RECORD_IDENTITY, RUN_ID, "owner-missing-fail", 6L,
-                now + 30_000L);
-        RunClaimResult claim = new RunClaimResult(RunClaimResult.Status.CLAIMED, failToken, List.of(failChain), 0L);
+        RunClaimResult claim = new RunClaimResult(RunClaimResult.Status.CLAIMED, token, List.of(chain), 0L);
         runOnPreloadedThread(RequestContext.EN, () -> {
             ReflectionTestUtils.invokeMethod(queue, "executeClaimed", claim);
             return null;
         });
 
-        assertThat(failureObserved.get().language()).as("缺快照时 handler 失败路径同样缺省 ZH")
-                .isEqualTo(RequestContext.ZH);
-        assertThat(failureObserved.get().identity()).isEqualTo(RECORD_IDENTITY);
+        assertThat(handlerCalls.get()).as("无快照恢复工作不得在默认 ZH 下调用 handler").isZero();
+        verify(backgroundStore, never()).removeChain(any(), anyString(), anyString(), anyLong(), anyString(),
+                anyLong(), anyLong());
         verify(backgroundStore).retryChain(eq(RECORD_IDENTITY), eq(RUN_ID), eq("owner-missing-fail"), eq(6L), any());
         verify(missingRunStore, never()).save(any(RunSnapshot.class));
+    }
+
+    @Test
+    void invalidSnapshotContextFailsClosedWithoutHandlerOrDefaultZh() throws Exception {
+        long now = System.currentTimeMillis();
+        RecoveryWorkStore backgroundStore = mock(RecoveryWorkStore.class);
+        stubBackgroundStore(backgroundStore);
+        RunStore invalidRunStore = mock(RunStore.class);
+        RunSnapshot invalid = snapshot(RUN_ID, null);
+        when(invalidRunStore.get(eq(RUN_ID), eq(TENANT_ID), eq(USER_ID))).thenReturn(invalid);
+        RedisRecoveryWorkQueue queue = backgroundQueue(backgroundStore, invalidRunStore);
+        AtomicInteger handlerCalls = new AtomicInteger();
+        queue.registerHandler(RecoveryChainType.STARTUP_FOLLOW_UP, context -> {
+            handlerCalls.incrementAndGet();
+            context.complete();
+        });
+        RecoveryChain chain = RecoveryChain.startupFollowUp(now + 1_000L, 0, false);
+        ClaimToken token = new ClaimToken(RECORD_IDENTITY, RUN_ID, "owner-invalid-context", 7L,
+                now + 30_000L);
+        RunClaimResult claim = new RunClaimResult(RunClaimResult.Status.CLAIMED, token, List.of(chain), 0L);
+        runOnPreloadedThread(RequestContext.EN, () -> {
+            ReflectionTestUtils.invokeMethod(queue, "executeClaimed", claim);
+            return null;
+        });
+
+        assertThat(handlerCalls.get()).as("缺 language 的快照不得默认为 ZH 并调用 handler").isZero();
+        verify(backgroundStore, never()).removeChain(any(), anyString(), anyString(), anyLong(), anyString(),
+                anyLong(), anyLong());
+        verify(backgroundStore).retryChain(eq(RECORD_IDENTITY), eq(RUN_ID), eq("owner-invalid-context"), eq(7L),
+                any());
+        verify(invalidRunStore, never()).save(any(RunSnapshot.class));
     }
 
     @Test
@@ -365,6 +380,7 @@ class RecoveryWorkQueueLanguageDefaultTest {
         RunStore runnerStore = mock(RunStore.class);
         when(runnerStore.instanceId()).thenReturn("inst-manual");
         when(runnerStore.leaseService()).thenReturn(null);
+        when(runnerStore.get(eq(RUN_ID), eq(TENANT_ID), eq(USER_ID))).thenReturn(record);
         StartupResumeRunner runner = new StartupResumeRunner(resumeService, runnerStore, new AiProperties(),
                 alwaysAvailable());
         runner.setRecoveryWorkQueue(queue);
@@ -396,6 +412,34 @@ class RecoveryWorkQueueLanguageDefaultTest {
         assertThat(languages).containsExactly(RequestContext.EN, RequestContext.EN);
         assertThat(identities).containsExactly(RECORD_IDENTITY, RECORD_IDENTITY);
         verify(queue).offer(eq(RECORD_IDENTITY), eq(RUN_ID), any());
+    }
+
+    @Test
+    void manualScanOpensSnapshotFullContextWithoutOuterRequestContext() throws Exception {
+        RunSnapshot record = snapshot(RUN_ID, RequestContext.EN);
+        ResumeService resumeService = mock(ResumeService.class);
+        when(resumeService.listRunsForRecoveryAfter(anyInt(), anyLong(), any()))
+                .thenReturn(List.of(candidate(RUN_ID, System.currentTimeMillis())));
+        List<Observation> observations = Collections.synchronizedList(new ArrayList<>());
+        when(resumeService.resume(eq(RUN_ID), anyBoolean())).thenAnswer(invocation -> {
+            observations.add(observe());
+            return new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED,
+                    new LinkedHashMap<>(Map.of("runId", RUN_ID, "resumed", true)));
+        });
+        RunStore runnerStore = mock(RunStore.class);
+        when(runnerStore.instanceId()).thenReturn("inst-scan");
+        when(runnerStore.leaseService()).thenReturn(null);
+        when(runnerStore.get(eq(RUN_ID), eq(TENANT_ID), eq(USER_ID))).thenReturn(record);
+        StartupResumeRunner runner = new StartupResumeRunner(resumeService, runnerStore, new AiProperties(),
+                alwaysAvailable());
+
+        runOnPreloadedThread(RequestContext.ZH, () -> {
+            runner.scan(true);
+            return null;
+        });
+
+        assertThat(observations).as("恢复候选先读快照再开完整作用域，不继承扫描线程 ZH")
+                .singleElement().isEqualTo(new Observation(RequestContext.EN, RECORD_IDENTITY));
     }
 
     private static List<RecoveryChain> allChains(long dueAtMs) {

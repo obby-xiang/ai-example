@@ -756,8 +756,12 @@ public class StartupResumeRunner {
     }
 
     private int convergeStartupExpiry(RunKeyScope.IndexRef ref) {
-        try (RunContextScope.Scope ignored = RunContextScope.open(ref.tenantId(), ref.userId())) {
-            return this.confirmGate.convergeExpiredParkedFrontend(ref.runId());
+        try {
+            RunSnapshot snapshot = requireSnapshotContext(ref.runId(), ref.tenantId(), ref.userId());
+            try (RunContextScope.Scope ignored = RunContextScope.open(
+                    new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
+                return this.confirmGate.convergeExpiredParkedFrontend(ref.runId());
+            }
         } catch (RuntimeException ex) {
             log.warn("startup park expiry convergence failed for one run runId={} (startup recovery continues)", ref.runId(), ex);
             return 0;
@@ -1668,20 +1672,17 @@ public class StartupResumeRunner {
     /**
      * 以<b>该轮记录身份</b>执行一次续跑（启动扫描与运行期扫描的唯一入口）。
      *
-     * <p>扫描跑在定时线程上，那里没有请求身份；身份也不能从"当前线程"或默认租户补。
-     * 身份的<b>来源是 {@code ai:recovery:due} 的复合索引成员</b>（{@code tenantId/userId/runId}，
-     * 由 {@code ResumeService.listRunsForRecovery()} 随条目交下来）—— 不是"先读快照再猜身份"：
-     * 快照键本身由身份拼出，在无身份线程上先读只能读到 {@code null}（那条链会静默退化成空作用域）。
-     *
-     * <p>候选只来自 {@code ai:recovery:due} 的复合成员，记录身份随成员一起交下来；无归属成员在发现面
-     * （{@code ResumeService.listRunsForRecovery()} 的成员解析）就被丢弃，不会进入本方法。
-     * 因此本方法只处理带身份的记录。
+     * <p>扫描跑在定时线程上，那里没有请求身份；候选的身份来自 {@code ai:recovery:due} 的复合成员，
+     * 先按该身份显式读快照，再以快照完整上下文（身份 + 语言）开作用域。快照缺失或上下文无效时
+     * 失败关闭，不默认 ZH、不进入续跑。
      *
      * <p>作用域只包住这一次续跑调用，扫描循环（下一轮可能是另一个租户）不继承身份。
      */
     private ResumeService.ResumeResult resumeWithRunIdentity(String runId, boolean takeover, long tenantId,
                                                              long userId) {
-        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
+        RunSnapshot snapshot = requireSnapshotContext(runId, tenantId, userId);
+        try (RunContextScope.Scope ignored = RunContextScope.open(
+                new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
             return this.resumeService.resume(runId, takeover);
         }
     }
@@ -1689,11 +1690,12 @@ public class StartupResumeRunner {
     /**
      * 以该轮<b>记录身份</b>执行一次取消收尾（与 {@link #resumeWithRunIdentity} 同一条身份纪律）。
      *
-     * <p>扫描线程没有请求身份，而 {@code cancelConfirmed} 的第一步 {@code store.get(runId)} 就要按
-     * 快照键（身份拼出）读取 —— 不在记录身份作用域里调用，只会读到 {@code null}。
+     * <p>先按记录身份显式读快照，再以快照完整上下文开作用域；无有效快照失败关闭。
      */
     private ResumeService.CancelFinalize cancelWithRunIdentity(String runId, long tenantId, long userId) {
-        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
+        RunSnapshot snapshot = requireSnapshotContext(runId, tenantId, userId);
+        try (RunContextScope.Scope ignored = RunContextScope.open(
+                new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
             return this.resumeService.cancelConfirmed(runId);
         }
     }
@@ -1701,17 +1703,29 @@ public class StartupResumeRunner {
     /**
      * 以该轮<b>记录身份</b>消费持久化的 {@code expiresAt}（F2）：任何实例都可做，收敛动作本身
      * 由 {@link ConfirmGate#convergeExpiredParkedFrontend(String)} 用既有 {@code expireFrontend}
-     * + 决策 guard 完成（同一张卡只赢一次）。
+     * + 决策 guard 完成（同一张卡只赢一次）。先读快照再开快照完整上下文；无有效快照失败关闭。
      *
      * @return 本拍收敛的条目数（0 = 没有到期条目/读不可知）
      */
     private int expireParkedWithRunIdentity(String runId, long tenantId, long userId) {
-        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
-            return this.confirmGate == null ? 0 : this.confirmGate.convergeExpiredParkedFrontend(runId);
+        try {
+            RunSnapshot snapshot = requireSnapshotContext(runId, tenantId, userId);
+            try (RunContextScope.Scope ignored = RunContextScope.open(
+                    new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
+                return this.confirmGate == null ? 0 : this.confirmGate.convergeExpiredParkedFrontend(runId);
+            }
         } catch (RuntimeException ex) {
             log.warn("runtime scan park expiry convergence failed runId={} (no state change; retry next tick)", runId, ex);
             return 0;
         }
+    }
+
+    private RunSnapshot requireSnapshotContext(String runId, long tenantId, long userId) {
+        RunSnapshot snapshot = this.store.get(runId, tenantId, userId);
+        if (!RunStore.isSnapshotContextValid(snapshot)) {
+            throw new IllegalStateException("Recovery candidate snapshot context is missing or invalid runId=" + runId);
+        }
+        return snapshot;
     }
 
     /**
