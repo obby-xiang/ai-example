@@ -28,7 +28,8 @@ class SystemPromptNewTaskCreationTest {
                 .contains("用户明确给出的筛选条件必须保留，EXPORT 中多配置公共计税单元取并集，不因配置未确定而省略")
                 .contains("不猜测参数、编码、状态或结果")
                 .contains("不展示自我辩论或冗长核验过程")
-                .contains("必要的任务号、作业号和原始标识可以保留");
+                .contains("配置编码、任务号、作业号等原始标识必须与所依据工具结果逐字一致，不得改写")
+                .doesNotContain("必要的任务号、作业号和原始标识可以保留");
     }
 
     @Test
@@ -58,31 +59,36 @@ class SystemPromptNewTaskCreationTest {
     }
 
     @Test
-    void systemPromptMakesFinalFactSingleSummaryAuthority() {
+    void systemPromptMakesFinalTargetSingleSummaryAuthority() {
         String prompt = ResilientChatService.SYSTEM_PROMPT;
 
-        assertThat(prompt).contains("宿主启动工具成功结果中的 finalFact 是唯一最终事实")
-                .contains("只依据 finalFact 输出一段简洁总结")
-                .contains("配置、条件、文件、作业号（jobId）、状态（status）及启动返回时或对账时状态语义")
-                .contains("不要求重建任务、不重复确认、不补回未采用值、不追问无效初始值，不从初始候选补写")
+        assertThat(prompt).contains("宿主启动工具成功结果中的 target 是结构化最终事实，message 是同源人读回执")
+                .contains("只依据 target 输出一段简洁总结")
+                .contains("配置项逐字复制 target.configSummary，筛选逐字复制 target.conditionSummary，作业号复制 target.jobId，状态复制 target.status")
+                .contains("配置编码和名称保持 target.configSummary 原始内容与顺序，不得缩写、补全、拼接、纠错或重新组合")
+                .contains("只陈述 target 中的配置、条件、文件、作业号（jobId）、状态（status）及启动返回时或对账时状态语义")
+                .contains("不要求重建任务、不重复确认、不补回未采用值、不追问无效初始值，不从 create_task 初值、挂起 arguments、旧摘要或思考过程补写")
                 .contains("create_task 的 defCodes/conditions/conditionSummary、挂起 tool_call arguments 和旧摘要只是初始候选")
                 .contains("宿主选择卡/筛选卡最终提交覆盖初值")
-                .contains("后续问答同样优先 finalFact 等最新工具结果，而非初始候选")
-                .doesNotContain("重新创建任务", "第二次总结");
+                .contains("后续问答同样优先 target/message 等最新工具结果，而非初始候选")
+                .doesNotContain("finalFact", "重新创建任务", "第二次总结");
     }
 
     @Test
-    void rulePackFinalFactRulesCoverInitialCandidatesAndSingleSummary() {
+    void rulePackFinalTargetRulesCoverInitialCandidatesAndSingleSummary() {
         String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK));
 
-        assertThat(rules).contains("宿主启动工具成功结果中的 finalFact 是唯一最终事实")
+        assertThat(rules).contains("宿主启动工具成功结果中的 target 是结构化最终事实，message 是同源人读回执")
                 .contains("create_task 的初始配置候选、筛选候选与条件摘要、挂起 tool_call arguments 和旧摘要只是初始候选")
                 .contains("宿主选择卡/筛选卡最终提交覆盖初值")
-                .contains("只使用 finalFact 中的配置、条件、文件、作业号（jobId）、状态（status）及启动返回时状态/对账时状态语义")
-                .contains("不得从旧候选补写或补回未采用值")
+                .contains("启动后的总结只从 target 取值：配置项逐字复制 target.configSummary，筛选逐字复制 target.conditionSummary，作业号复制 target.jobId，状态复制 target.status")
+                .contains("只使用 target 中的配置、条件、文件、作业号（jobId）、状态（status）及启动返回时状态/对账时状态语义")
+                .contains("不得从 create_task 初值、挂起 arguments、旧摘要或思考过程补写或补回未采用值")
+                .contains("配置编码和名称保持 target.configSummary 原始内容与顺序，不得缩写、补全、拼接、纠错或重新组合")
                 .contains("不要求重建任务、不重复确认、不追问无效初始值")
                 .contains("不自动查询进度或下载")
                 .contains("只输出一段简洁总结")
-                .contains("后续问答同样优先 finalFact 等最新工具结果，而非初始候选");
+                .contains("后续问答同样优先 target/message 等最新工具结果，而非初始候选")
+                .doesNotContain("finalFact");
     }
 }

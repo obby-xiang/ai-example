@@ -56,10 +56,11 @@ final class PromptRulePacks {
     private static void appendFinalFactRules(StringBuilder sb) {
         sb.append("""
                 最终事实：
-                - 宿主启动工具成功结果中的 finalFact 是唯一最终事实。
+                - 宿主启动工具成功结果中的 target 是结构化最终事实，message 是同源人读回执。
                 - create_task 的初始配置候选、筛选候选与条件摘要、挂起 tool_call arguments 和旧摘要只是初始候选；宿主选择卡/筛选卡最终提交覆盖初值。
-                - 启动后的总结只使用 finalFact 中的配置、条件、文件、作业号（jobId）、状态（status）及启动返回时状态/对账时状态语义；不得从旧候选补写或补回未采用值，不要求重建任务、不重复确认、不追问无效初始值，也不自动查询进度或下载；只输出一段简洁总结。
-                - 后续问答同样优先 finalFact 等最新工具结果，而非初始候选。
+                - 启动后的总结只从 target 取值：配置项逐字复制 target.configSummary，筛选逐字复制 target.conditionSummary，作业号复制 target.jobId，状态复制 target.status；只使用 target 中的配置、条件、文件、作业号（jobId）、状态（status）及启动返回时状态/对账时状态语义；不得从 create_task 初值、挂起 arguments、旧摘要或思考过程补写或补回未采用值，不要求重建任务、不重复确认、不追问无效初始值，也不自动查询进度或下载；只输出一段简洁总结。
+                - 配置编码和名称保持 target.configSummary 原始内容与顺序，不得缩写、补全、拼接、纠错或重新组合。
+                - 后续问答同样优先 target/message 等最新工具结果，而非初始候选。
                 """);
     }
 }

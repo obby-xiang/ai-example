@@ -617,6 +617,62 @@
           "reason": "暂存 31 个 Batch B 代码/测试文件加本 ledger，与 batch-b-round2.diff 及合并后收敛断言核对；stash→ff-only→stash pop 自动合并保留 start_review 与 excel_edit 双方生产/测试/文案；ToolDefinitionConvergenceTest 20 工具与 ToolRegistryDisclosureTest everyRegisteredCallbackHasMetadataAndScope 定向 2/2 通过；IDEA Reformat 11 个生产 Java ok 无差异，compile/Checkstyle/PMD 与前端 build 通过；DeepSeek agent-294 与 K3.1 Pro agent-2094 APPROVED；提交后精确归档回归与真实浏览器/模型/Redis Cluster/NOT_RUN 边界记录于 BATCH-B-DELIVERY.md。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:4680c8faab3fdd720c0abaa97c5505d107a56fc4ac0e096dd994b9bb3de0e32e",
+      "status": "reviewed",
+      "reason": "启动总结提示修改提交门禁逐文件逐 hunk 自检：仅暂存 6 文件（2 生产提示 Java + 4 提示契约测试）加本 ledger；生产 hunk 仅位于 PromptRulePacks.appendFinalFactRules 与 ResilientChatService.SYSTEM_PROMPT 文本块字面量，将模型不可见概念 finalFact 对齐为 ToolResultEnvelope 实际可见的 target/message，并强制 target.configSummary/conditionSummary/jobId/status 逐字复制且禁止缩写、补全、拼接、纠错、重新组合及从 create_task 初值/挂起 arguments/旧摘要/思考补写；测试仅同步全文镜像与断言并增加 finalFact 负向断言。当前 staged diff/stat 与 review.diff/review.stat 字节一致且 git diff --check 通过；纳管生产 Java 2 文件执行 IDEA Reformat Code 返回 ok 且无格式差异；既有证据提示契约 52/52、浏览器 run-03..run-12 证据完整 PASS 共 10 次（run-02 核心 PASS 但 run.snapshot/pending NOT_RUN，run-01 驱动 FAIL 保留）。独立 DeepSeek 多轮复审与 K3.1 Pro K31-FINAL-REVIEW 均 APPROVED 0 阻断。",
+      "reviewedAt": "2026-12-24T09:14:00+08:00",
+      "reviewer": "agent-297 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek DEEPSEEK-REVIEW/DEEPSEEK-REREVIEW/DEEPSEEK-FORMAT-REVIEW APPROVED；K3.1 Pro K31-FINAL-REVIEW APPROVED（阻断项 0）",
+      "specChanges": [
+        {
+          "change": "模型可见启动总结提示的最终事实字段名由 finalFact 收敛为 target 结构化最终事实与 message 同源人读回执；要求配置项逐字复制 target.configSummary、筛选复制 target.conditionSummary、作业号复制 target.jobId、状态复制 target.status，并保持 configSummary 原始内容与顺序、原始标识与工具结果逐字一致。",
+          "reason": "原提示引用模型不可见概念 finalFact 且输出要求仅称原始标识可以保留，真实模型曾改写配置编码（漏 SS_ 或错误拼接）；改为模型实际可见的 target/message 并强制逐字复制以消除模型改写。",
+          "impact": "仅影响模型生成启动总结与后续问答的取值/文案约束；不改变工具协议结构、工具参数、控制逻辑、前端卡片、历史存储或数据库；由 PromptRulePacksTest/PromptOnlyAlignmentContractTest/SystemPromptNewTaskCreationTest/LanguagePolicyTest 全文契约锁定，真实浏览器证据为 run-03..run-12 共 10 次证据完整 PASS，run-02 run.snapshot/pending 为 NOT_RUN，run-01 驱动 FAIL 保留。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "appendFinalFactRules 的 Java 文本块由 finalFact 单一最终事实改为 target 结构化最终事实 + message 同源人读回执，新增 configSummary/conditionSummary/jobId/status 逐字复制、保持 target.configSummary 原始内容与顺序、不得缩写/补全/拼接/纠错/重新组合，以及不得从 create_task 初值/挂起 arguments/旧摘要/思考过程补写；仅字符串字面量 hunk，未改触发条件、段落顺序、渲染结构或控制流。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "SYSTEM_PROMPT 行动原则第 6 条、事实与安全第 8 条与输出要求同步改为 target/message 及原始标识逐字一致不得改写，保留立即简洁收尾、不追问未采用值、不自动查询进度/下载等原规则及其他段落；仅文本块字面量 hunk，未改方法、调用、异常或模型请求协议。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级任何依赖；仅修改既有 Java 文本块字符串字面量与 4 个既有测试的全文镜像/断言，未引入新库、新工具类或复制外部实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "未新增或修改 Java API、方法签名、record、字段或集合处理；提示保持既有 Java text block 写法，测试沿用既有 AssertJ 断言；IDEA Reformat Code 对 2 个生产 Java 返回 ok 且 diff 与 review.diff 字节一致无格式差异，Checkstyle/PMD 未受本文字面量变更影响。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批仅修改模型可见提示文案与提示契约测试断言，未改任何日志、catch、异常路径、超时、重试、降级或终态处理逻辑；不涉及日志脱敏或异常边界变化。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "启动总结对用户的取值规则改为只从模型实际可见 target 逐字复制配置/筛选/作业号/状态，明确不追问未采用值、不自动查询进度或下载；未新增卡片、确认或交互步骤，用户面简洁收尾规则保留。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "ToolResultEnvelope 的 target/message 协议字段本身未改，仅提示词对齐该既有字段；未改模型 HTTP/SSE 协议、JSON writer/reader、Redis 键、锁、线程池或并发路径。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "仅修改提示文本字面量与测试期望字符串，文件使用 UTF-8 且保持既有换行与拼接结构；未新增字节流/完整帧解析、代理对或字素簇截断、转码逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐文件逐 hunk 核对当前 staged diff 与 review.diff 字节一致、review.stat 为 6 files 46+/34-、git diff --check 通过；IDEA Reformat 2 个纳管生产 Java 返回 ok 无差异；实际测试证据引用 green.log 22/22 与 prompt-contracts.log 52/52，真实浏览器证据完整 PASS run-03..run-12 共 10 次，run-02 run.snapshot/pending 为 NOT_RUN 不计入 10 次，run-01 驱动 FAIL 保留，未修改提示或测试预期；提交前未执行项与 NOT_RUN 边界如实记录于 COMMIT-REPORT.md，独立 DeepSeek 与 K3.1 Pro 最终 APPROVED。"
+        }
+      }
     }
   ]
 }

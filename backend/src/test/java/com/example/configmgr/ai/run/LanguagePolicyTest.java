@@ -56,7 +56,7 @@ class LanguagePolicyTest {
 		String prompt = ResilientChatService.SYSTEM_PROMPT;
 		String directive = new ReplyLanguage(ReplyLanguage.ZH).directive();
 
-		assertThat(prompt).contains("必要的任务号、作业号和原始标识可以保留");
+		assertThat(prompt).contains("配置编码、任务号、作业号等原始标识必须与所依据工具结果逐字一致，不得改写");
 		assertThat(directive).as("必须显式禁止翻译，否则'随用户语言'会把协议标识一起翻掉")
 			.contains("API/工具名")
 			.contains("错误码")
