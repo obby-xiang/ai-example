@@ -197,7 +197,6 @@ public class ImportPrepareForm extends HostForm {
         }
         Task task = preloadedTask == null ? this.taskService.findById(taskId) : preloadedTask;
         boolean ready = task != null && task.getType() == Task.TaskType.IMPORT
-                && task.getStatus() == Task.TaskStatus.ACTIVE
                 && TaskSteps.UPLOAD.equals(task.getCurrentStep())
                 && CollectionUtils.isNotEmpty(task.getItems())
                 && TaskSlotResolver.isSelectionInitialized(task);

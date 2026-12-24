@@ -946,7 +946,7 @@ public class ToolPreflightService {
     }
 
     /**
-     * 准备阶段预检（挂起准备卡）：只校验 ACTIVE IMPORT、UPLOAD 步骤、选择已初始化且 items 非空、
+     * 准备阶段预检（挂起准备卡）：校验未取消且未成功发布的 IMPORT、UPLOAD 步骤、选择已初始化且 items 非空、
      * 无在途作业/runner 冲突与目标一致；缺 UPLOAD 仅作为卡片提示不阻断挂卡。{@code reportHash} 为
      * {@code preparationHash}（不含卡内可变上传内容/版本/数量）。
      */
@@ -1050,11 +1050,11 @@ public class ToolPreflightService {
 
     private static PreflightReport.Check precheckTypeStatusCheck(Long taskId, Task task, StartState state,
                                                                  boolean english) {
-        boolean valid = task != null && task.getType() == Task.TaskType.IMPORT
-                && task.getStatus() == Task.TaskStatus.ACTIVE && !state.finalized();
+        boolean valid = task != null && task.getType() == Task.TaskType.IMPORT && !state.finalized();
         return PreflightReport.check(CheckCode.TYPE_MATCH, valid,
                 argsOf("taskId", taskId, "taskType", task == null ? null : String.valueOf(task.getType())),
-                valid ? "" : english ? "Task must be an ACTIVE IMPORT task" : "任务必须是 ACTIVE 的 IMPORT 任务");
+                valid ? "" : english ? "Task must be an IMPORT task that is neither cancelled nor successfully published"
+                        : "任务必须是未取消且未成功发布的 IMPORT 任务");
     }
 
     private static PreflightReport.Check precheckUploadStepCheck(Long taskId, Task task, boolean english) {

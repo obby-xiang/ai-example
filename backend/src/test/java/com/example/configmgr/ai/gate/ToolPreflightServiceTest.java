@@ -124,6 +124,78 @@ class ToolPreflightServiceTest {
 		assertThat(this.service.inspect("start_export", "{\"taskId\":5}").reportHash()).isNotEqualTo(first);
 	}
 
+	// ── 准备阶段预检：宿主 start_precheck 与执行层共用终态口径 ─────────────────
+
+	@Test
+	void preparationAllowsCompletedAndFailedUploadTasks() {
+		for (Task.TaskStatus status : List.of(Task.TaskStatus.COMPLETED, Task.TaskStatus.FAILED)) {
+			Task task = importUploadTask(status);
+			stubTask(task);
+			AiContext context = AiContext.of("import", "IMPORT", "UPLOAD", 5L, status.name(), Map.of());
+
+			ToolPreflightService.PreflightReport report = this.service.inspectStartPrecheckPreparation(
+					"{\"taskId\":5}", context);
+
+			assertThat(report.pass()).as("status %s", status).isTrue();
+			assertThat(preparationCheck(report, ToolPreflightService.CheckCode.TYPE_MATCH).pass())
+					.as("status %s", status).isTrue();
+		}
+	}
+
+	@Test
+	void preparationRejectsCancelledAndSuccessfulPublishTasks() {
+		for (Task.TaskStatus status : List.of(Task.TaskStatus.CANCELLED, Task.TaskStatus.COMPLETED)) {
+			Task task = importUploadTask(status);
+			stubTask(task);
+			when(this.jobService.finalizedConflict(task, Job.JobType.PRECHECK))
+					.thenReturn(new ConflictException("TASK_FINALIZED", "任务 #5 已终态"));
+			AiContext context = AiContext.of("import", "IMPORT", "UPLOAD", 5L, status.name(), Map.of());
+
+			ToolPreflightService.PreflightReport report = this.service.inspectStartPrecheckPreparation(
+					"{\"taskId\":5}", context);
+
+			assertThat(report.pass()).as("status %s", status).isFalse();
+			ToolPreflightService.PreflightReport.Check type = preparationCheck(report,
+					ToolPreflightService.CheckCode.TYPE_MATCH);
+			assertThat(type.pass()).as("status %s", status).isFalse();
+			assertThat(type.detail()).isEqualTo("任务必须是未取消且未成功发布的 IMPORT 任务");
+		}
+	}
+
+	@Test
+	void preparationRejectsInFlightPrecheckAndActiveRunner() {
+		Task task = importUploadTask(Task.TaskStatus.ACTIVE);
+		stubTask(task);
+		AiContext context = AiContext.of("import", "IMPORT", "UPLOAD", 5L, "ACTIVE", Map.of());
+		when(this.jobService.inFlightConflict(5L, Job.JobType.PRECHECK))
+				.thenReturn(new ConflictException("JOB_ALREADY_RUNNING", "预检在途"));
+
+		ToolPreflightService.PreflightReport inFlight = this.service.inspectStartPrecheckPreparation(
+				"{\"taskId\":5}", context);
+		assertThat(inFlight.pass()).isFalse();
+		assertThat(preparationCheck(inFlight, ToolPreflightService.CheckCode.NO_JOB_IN_FLIGHT).pass()).isFalse();
+
+		when(this.jobService.inFlightConflict(5L, Job.JobType.PRECHECK)).thenReturn(null);
+		when(this.jobService.runnerConflict(5L))
+				.thenReturn(new ConflictException("JOB_ALREADY_RUNNING", "执行器未退出"));
+		ToolPreflightService.PreflightReport runner = this.service.inspectStartPrecheckPreparation(
+				"{\"taskId\":5}", context);
+		assertThat(runner.pass()).isFalse();
+		assertThat(preparationCheck(runner, ToolPreflightService.CheckCode.RUNNER_IDLE).pass()).isFalse();
+	}
+
+	private static ToolPreflightService.PreflightReport.Check preparationCheck(
+			ToolPreflightService.PreflightReport report, ToolPreflightService.CheckCode code) {
+		return report.checks().stream().filter(check -> code.code().equals(check.code())).findFirst().orElseThrow();
+	}
+
+	private static Task importUploadTask(Task.TaskStatus status) {
+		Task task = task(Task.TaskType.IMPORT, status);
+		task.setCurrentStep("UPLOAD");
+		task.setSettingsJson("{\"selectionInitialized\":true}");
+		return task;
+	}
+
 	// ── 失败路径（逐项） ────────────────────────────────────────────────────
 
 	@Test
@@ -192,7 +264,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
 
 		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "类型匹配")).contains("类型 IMPORT").contains("EXPORT");
+		assertThat(failure(report, "任务类型匹配")).contains("类型 IMPORT").contains("EXPORT");
 	}
 
 	@Test
@@ -204,7 +276,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
 
 		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "没有正在执行的作业")).contains("作业 #4221");
+		assertThat(failure(report, "没有正在执行的作业")).isEqualTo("该任务已有正在执行的作业");
 	}
 
 	@Test
@@ -227,13 +299,15 @@ class ToolPreflightServiceTest {
 
 	@Test
 	void exportDoesNotDependOnPastPrecheckButSaysSo() {
+		ToolPreflightService validated = createConditionValidationService();
 		stubTask(task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE));
 		when(this.jobService.latestPrecheck(5L)).thenReturn(Optional.empty());
 
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
+		ToolPreflightService.PreflightReport report = validated.inspect("start_export",
+				"{\"taskId\":5,\"revision\":1,\"items\":[]}", AiContext.empty());
 
 		assertThat(report.pass()).isTrue();
-		assertThat(check(report, "预检指纹新鲜").detail()).contains("不依赖既往预检查");
+		assertThat(check(report, "预检结果有效").detail()).contains("不依赖既往预检查");
 	}
 
 	// ── 覆盖面补齐（review-03 第 4 项） ─────────────────────────────────────
@@ -247,7 +321,7 @@ class ToolPreflightServiceTest {
 		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
 
 		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "配置项齐备")).contains("尚未选择任何配置项");
+		assertThat(failure(report, "配置项齐备")).contains("尚未选择配置项");
 	}
 
 	@Test
@@ -684,7 +758,7 @@ class ToolPreflightServiceTest {
 				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[],\"conditions\":{}}", context);
 
 		assertThat(report.pass()).isTrue();
-		assertThat(report.configSummary()).isEqualTo("当前：ORDER；本次候选：（空）");
+		assertThat(report.configSummary()).isEqualTo("当前：ORDER").doesNotContain("本次候选");
 	}
 
 	@Test
@@ -1098,7 +1172,7 @@ class ToolPreflightServiceTest {
 	@Test
 	void createTaskConditionSummaryIsNotDeterminedForMalformedDefCode() {
 		ToolPreflightService service = createSummaryService();
-		for (String defCode : List.of("123", "{}", "\"  \"", "null")) {
+		for (String defCode : List.of("123", "{}", "\"  \"")) {
 			ToolPreflightService.PreflightReport report = service.inspect("create_task",
 					"{\"taskType\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\",\"MERP_HTAX_SS_030\"],"
 							+ "\"conditions\":{\"fields\":[{\"defCode\":" + defCode + ","

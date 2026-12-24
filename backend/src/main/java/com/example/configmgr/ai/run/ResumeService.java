@@ -29,6 +29,7 @@ import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
@@ -1930,11 +1931,11 @@ public class ResumeService {
         if (result != null) {
             return result;
         }
-        result = parkImportForms(state);
+        result = parkReviewAssignmentForm(state);
         if (result != null) {
             return result;
         }
-        result = parkReviewAssignmentForm(state);
+        result = parkImportForms(state);
         if (result != null) {
             return result;
         }
@@ -1942,9 +1943,19 @@ public class ResumeService {
     }
 
     private ResumeResult parkReviewAssignmentForm(ResumeState state) {
-        if (this.reviewAssignmentForm == null
-                || !this.reviewAssignmentForm.hasParkedIfDue(state.runId, state.nextHopContext,
-                state.settledInBatch, state.history)) {
+        if (this.reviewAssignmentForm == null) {
+            return null;
+        }
+        com.example.configmgr.ai.form.ReviewAssignmentForm.ParkResult result =
+                this.reviewAssignmentForm.parkIfDue(state.runId, state.nextHopContext, state.settledInBatch,
+                        state.history);
+        if (result == com.example.configmgr.ai.form.ReviewAssignmentForm.ParkResult.PARK_FAILED) {
+            state.body.put("taskId", state.nextHopContext.getTaskId());
+            log.warn("host review assignment form park failed; resume will not hand off to the model runId={} taskId={}",
+                    state.runId, state.nextHopContext.getTaskId());
+            return resumeStatusWriteRefused(state.runId, state.body);
+        }
+        if (result != com.example.configmgr.ai.form.ReviewAssignmentForm.ParkResult.PARKED) {
             return null;
         }
         state.body.put("resumed", false);
@@ -1954,6 +1965,13 @@ public class ResumeService {
     }
 
     private ResumeResult parkImportForms(ResumeState state) {
+        boolean hasStartReview = CollectionUtils.emptyIfNull(state.settledInBatch).stream()
+                .anyMatch(pending -> pending != null && AiToolNames.START_REVIEW.equals(pending.getName()));
+        if (hasStartReview && !com.example.configmgr.ai.form.ReviewAssignmentForm.hasSuccessfulStartReview(
+                state.settledInBatch)) {
+            return null;
+        }
+        boolean precheckFallbackAllowed = hasStartReview || !isTerminalUploadTask(state.nextHopContext);
         String reason = null;
         if (this.importDefinitionSelectionForm != null
                 && this.importDefinitionSelectionForm.hasParkedSelectDefinitionsIfDue(state.runId,
@@ -1963,10 +1981,18 @@ public class ResumeService {
                 && this.importDefinitionSelectionForm.hasParkedIfDue(state.runId, state.nextHopContext,
                 state.settledInBatch, state.history)) {
             reason = "IMPORT_DEFINITION_FORM_PARKED";
-        } else if (this.importPrepareForm != null
-                && this.importPrepareForm.parkIfDueAtUpload(state.runId, state.nextHopContext, state.history)
-                == com.example.configmgr.ai.form.ImportPrepareForm.ParkResult.PARKED) {
-            reason = "IMPORT_PRECHECK_CONFIRM_PARKED";
+        } else if (this.importPrepareForm != null && precheckFallbackAllowed) {
+            com.example.configmgr.ai.form.ImportPrepareForm.ParkResult park =
+                    this.importPrepareForm.parkIfDueAtUpload(state.runId, state.nextHopContext, state.history);
+            if (park == com.example.configmgr.ai.form.ImportPrepareForm.ParkResult.PARK_FAILED) {
+                state.body.put("taskId", state.nextHopContext.getTaskId());
+                log.warn("host start_precheck park failed; resume will not hand off to the model runId={} taskId={}",
+                        state.runId, state.nextHopContext.getTaskId());
+                return resumeStatusWriteRefused(state.runId, state.body);
+            }
+            if (park == com.example.configmgr.ai.form.ImportPrepareForm.ParkResult.PARKED) {
+                reason = "IMPORT_PRECHECK_CONFIRM_PARKED";
+            }
         }
         if (reason == null) {
             return null;
@@ -1975,6 +2001,13 @@ public class ResumeService {
         state.body.put("reason", reason);
         state.body.put("taskId", state.nextHopContext.getTaskId());
         return new ResumeResult(Outcome.ACCEPTED, state.body);
+    }
+
+    private static boolean isTerminalUploadTask(AiContext context) {
+        String status = context == null ? null : context.getTaskStatus();
+        return Strings.CS.equals(status, com.example.configmgr.task.entity.Task.TaskStatus.COMPLETED.name())
+                || Strings.CS.equals(status, com.example.configmgr.task.entity.Task.TaskStatus.FAILED.name())
+                || Strings.CS.equals(status, com.example.configmgr.task.entity.Task.TaskStatus.CANCELLED.name());
     }
 
     private ResumeResult parkDefinitionForms(ResumeState state) {

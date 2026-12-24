@@ -214,3 +214,30 @@
 - 生产发布、提交与推送不在本测试用例范围。
 
 不构造“同名不同配置”夹具：业务保证名称与编码唯一，该场景不列为待跑项。
+
+## 10. 导入预检重跑、复核优先与失败关闭（import-ai-precheck-retry）
+
+本节仅覆盖 IMPORT 任务在 `UPLOAD` 步骤的 AI 宿主 `start_precheck` 重跑/重试、复核优先及执行层拒绝边界；真实浏览器正例必须经 AI 面板触发宿主卡片与真实 `start_review`，不得以手工 REST 重跑冒充 AI 宿主正例。除明确授权创建 PRE_CHECK/复核卡片的用例外，负例只验证“不产生新卡、不产生新作业、不出现新增 PENDING”，不修改既有任务状态。
+
+| 用例编号 | 场景 | 前置/输入 | 预期（真实浏览器与后端核对） |
+| --- | --- | --- | --- |
+| `import-reject-rerun` | 驳回后 AI 宿主预检重跑 | IMPORT 任务 `status=COMPLETED,currentStep=UPLOAD,reviewStatus=REJECTED`，最新旧 PRECHECK 早于 `rejectedAt`；浏览器 AI 面板发送“驳回后请重新开始预检，并在预检完成后提交复核。” | 真实模型调用 `start_review`；因旧 PRECHECK 不可分配，首轮/续跑宿主回退同一 `host-start-precheck-*` 准备卡（`KIND_CONFIRM`），不出现复核卡；点击准备卡批准并提交白名单 `importSubmission` 后创建新的 PRECHECK 作业（jobType=PRECHECK），旧 PRECHECK 不复用；PRECHECK 完成后 `start_review` 挂起宿主“提交复核”表单（`ASSIGN_REVIEWER`）；选择复核人提交后任务为 `PENDING_REVIEW` 且 `reviewPrecheckJobId=新 PRECHECK`；无重复 PENDING 宿主卡/作业 |
+| `import-completed-rerun` | COMPLETED 重跑 | IMPORT 任务 `status=COMPLETED,currentStep=UPLOAD`，不存在有效当前 PRECHECK（如旧 PRECHECK 已非当前轮次）；AI 面板请求重新预检/提交复核 | 成功结算的 `start_review` 且复核不可分配时进入预检 fallback，挂 `host-start-precheck-*` 准备卡；不得同时挂复核卡；批准后由既有 `JobService.createAndStartPrecheck` 创建新 PRECHECK，不新增 IMPORT 作业/不重复 PENDING；成功后复核卡流程正常 |
+| `import-failed-retry` | FAILED 重试 | IMPORT 任务 `status=FAILED,currentStep=UPLOAD`，选择已初始化且上传资产已齐备；AI 面板请求重新预检/提交复核 | 允许挂 `host-start-precheck-*` 准备卡（终态判据仅拒绝 CANCELLED/成功 PUBLISH）；批准后创建新 PRECHECK 并完成；不产生重复 PENDING 作业；历史 FAILED 记录保留 |
+| `import-valid-precheck-review` | 有效当前 PRECHECK 直接复核 | IMPORT 任务 `status=COMPLETED,currentStep=UPLOAD`，最新 PRECHECK 为 `COMPLETED` 且无错误、属于当前轮次（无 `rejectedAt` 或晚于 `rejectedAt`）；真实模型调用 `start_review` | 复核优先：只挂宿主“提交复核”表单，最终 pending 不含 `host-start-precheck`；不调用准备预检、不创建新 PRECHECK；提交复核人后任务 `PENDING_REVIEW` 且绑定当前 PRECHECK |
+| `import-start-review-failed` | failed `start_review` 负例 | 浏览器 AI 面板触发 `start_review` 工具失败结算 | 不挂复核卡、不挂 `host-start-precheck` 准备卡、不进入预检 fallback；不创建新 PRECHECK/PUBLISH/IMPORT 作业，不新增 PENDING 宿主卡 |
+| `import-start-review-cancelled` | cancelled `start_review` 负例 | 浏览器 AI 面板触发 `start_review` 在认领前取消（`status=CANCELLED/outcome=cancelled/code=RUN_CANCELLED`） | 不挂复核卡/准备卡、不创建作业、不 drive 后续模型交棒；pending 收敛为 CANCELLED/executed=false，不出现新增 PENDING 宿主卡 |
+| `import-park-failed` | 准备卡 `PARK_FAILED` 失败关闭 | 宿主准备卡挂起保存失败（`saveSuspended` 失败收敛 `BLOCKED/FAILED/HOST_FORM_PARK_FAILED`） | 首轮以异常终止、续跑返回 `STATE_UNKNOWN`（`resumed=false`）；准备卡真实终态为 `BLOCKED/FAILED/HOST_FORM_PARK_FAILED`；无第二张未决卡、无模型交棒、不创建作业；若真实浏览器无法在不改代码下注入故障，标 `NOT_RUN` 并保留单元/集成证据边界 |
+| `import-review-form-park-failed` | 有效当前 PRECHECK 下复核表 `PARK_FAILED` 失败关闭 | IMPORT 任务 `COMPLETED/UPLOAD` 且存在有效当前 PRECHECK；真实模型 `start_review` 后复核表 `saveSuspended` 失败收敛 `BLOCKED/FAILED/HOST_FORM_PARK_FAILED` | 复核表结果必须与普通 `NOT_DUE` 区分；首轮异常终止、续跑返回 `STATE_UNKNOWN`（`resumed=false`）；不得进入 `host-start-precheck` fallback、不调用准备 preflight、不挂准备卡、无模型交棒、不创建 PRECHECK/PUBLISH/IMPORT 作业；复核表真实失败终态保留且无第二张未决卡；真实浏览器无法注入故障时标 `NOT_RUN` 并保留自动化证据 |
+| `import-negative-cancelled` | CANCELLED 任务负例 | IMPORT 任务 `status=CANCELLED,currentStep=UPLOAD`；AI 面板请求提交复核/重新预检 | 不挂复核卡或准备卡；不创建 PRECHECK/PUBLISH/IMPORT 作业；原有 CANCELLED 任务与历史作业不变；无新增 PENDING |
+| `import-negative-published` | 成功 PUBLISH 任务负例 | IMPORT 任务已有成功 `PUBLISH=COMPLETED`（如 `APPROVED`/`PUBLISH` 任务）；AI 面板请求提交复核/重新预检 | 不挂复核卡或准备卡；不创建新作业、不复用旧 PRECHECK；无新增 PENDING；原任务/作业不变 |
+| `import-negative-inflight-runner` | 在途 PRECHECK / runner 负例 | 任务有在途 PRECHECK 或活跃 runner 未退出；AI 面板请求预检/复核 | 准备卡预检拒绝（NO_JOB_IN_FLIGHT/RUNNER_IDLE），不挂宿主卡、不创建新作业；无新增 PENDING；如无法在不影响共享环境的情况下稳定构造真实在途 runner，逐项标 `NOT_RUN`，不以静态或 mock 冒充真实浏览器通过 |
+| `import-negative-review-lock` | 复核锁负例 | 任务处于复核锁定（`PENDING_REVIEW`/已分配 reviewer）；AI 面板请求重新预检/提交复核 | 不挂新的复核卡或准备卡；不创建新 PRECHECK/PUBLISH/IMPORT 作业；任务原复核状态/复核人不变；无新增 PENDING |
+| `import-negative-drift` | 输入/UPLOAD/launchFactsHash 漂移负例 | 已挂 `host-start-precheck` 待确认卡后，在批准前改变任务输入、上传文件或 `launchFactsHash` 事实；点击批准 | 执行前复核拒绝（`PRECHECK_STALE` 等），不创建 PRECHECK/PUBLISH/IMPORT 作业；不出现新增 PENDING 作业；既有卡/任务按真实拒绝结果记录；无法实际构造的漂移分支标 `NOT_RUN` |
+
+共同核对口径：
+
+- 每条真实浏览器用例保留原始尝试、页面文本/截图、SSE/网络与 API 快照；失败不重试隐藏、不修改产品/测试/提示词。
+- 正例经真实 `start_precheck`/`start_review` 宿主流程与真实 `createAndStartPrecheck` 执行；手工向导或 REST 仅用于准备/读取证据，不冒充 AI 宿主正例。
+- 负例必须直接核对任务/作业列表与 pending，确认没有新增 `PENDING` 作业或宿主待决卡；未实际执行的负例标 `NOT_RUN`，不得以自动化单测替代真实浏览器结论。
+- 真实服务固定：worktree 后端 8081、前端 5202、Redis 6379、历史 htax DB、`deepseek-flash`、`keyRef=ENV`；禁止读取/打印 `model.env`。

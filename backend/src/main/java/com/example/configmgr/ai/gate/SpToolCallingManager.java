@@ -489,6 +489,13 @@ public class SpToolCallingManager implements ToolCallingManager {
         this.reviewAssignmentForm = reviewAssignmentForm;
     }
 
+    private ImportPrepareForm importPrepareForm;
+
+    @Autowired(required = false)
+    public void setImportPrepareForm(ImportPrepareForm importPrepareForm) {
+        this.importPrepareForm = importPrepareForm;
+    }
+
     @Autowired
     public SpToolCallingManager(RunStore store, RunRegistry registry, ConfirmGate gate, ToolRegistry toolRegistry,
                                 MessageJsonCodec codec, ToolActivityBeacon beacon, CancellationRegistry cancellations,
@@ -952,6 +959,10 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (parkedReviewForm != null) {
                 throw new RunParkedException(runId, parkedReviewForm, PendingToolCall.KIND_FRONTEND);
             }
+            String parkedImportPrecheck = parkImportPrepareFormIfDue(state, pendings);
+            if (parkedImportPrecheck != null) {
+                throw new RunParkedException(runId, parkedImportPrecheck, PendingToolCall.KIND_CONFIRM);
+            }
             return settleBatch(state, chatResponse, pendings);
         } finally {
             this.gate.disarm(runId, gateWaitIds);
@@ -963,21 +974,67 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private String parkReviewAssignmentFormIfDue(ToolBatchState state, List<PendingToolCall> pendings) {
         ReviewAssignmentForm form = this.reviewAssignmentForm;
-        if (form == null || state.budgetArmed || state.haltedBy != null) {
+        if (form == null) {
+            return null;
+        }
+        HostHandoff handoff = hostHandoffIfDue(state, pendings);
+        if (handoff == null || handoff.settled().stream()
+                .noneMatch(item -> AiToolNames.START_REVIEW.equals(item.getName()))) {
+            return null;
+        }
+        ReviewAssignmentForm.ParkResult result = form.parkIfDue(state.runId, handoff.context(),
+                handoff.settled(), handoff.history(), state.assistant.getText(), state.assistant.getMetadata());
+        if (result == ReviewAssignmentForm.ParkResult.PARK_FAILED) {
+            log.warn("host review assignment form park failed at first-round handoff runId={} taskId={}",
+                    state.runId, handoff.context().getTaskId());
+            throw new IllegalStateException("Review assignment form was not parked runId=" + state.runId);
+        }
+        if (result != ReviewAssignmentForm.ParkResult.PARKED) {
+            return null;
+        }
+        Long taskId = handoff.context().getTaskId();
+        if (taskId == null) {
+            throw new IllegalStateException("Review assignment form parked without taskId runId=" + state.runId);
+        }
+        return ReviewAssignmentForm.toolCallId(state.runId, taskId);
+    }
+
+    /**
+     * 首轮批间交棒点：复核未挂且批内存在成功结算的 start_review 时，回退同一个宿主 start_precheck 准备卡。
+     */
+    private String parkImportPrepareFormIfDue(ToolBatchState state, List<PendingToolCall> pendings) {
+        ImportPrepareForm form = this.importPrepareForm;
+        if (form == null) {
+            return null;
+        }
+        HostHandoff handoff = hostHandoffIfDue(state, pendings);
+        if (handoff == null || !ReviewAssignmentForm.hasSuccessfulStartReview(handoff.settled())) {
+            return null;
+        }
+        ImportPrepareForm.ParkResult result = form.parkIfDueAtUpload(state.runId, handoff.context(), handoff.history());
+        if (result == ImportPrepareForm.ParkResult.PARK_FAILED) {
+            log.warn("host start_precheck park failed at first-round handoff runId={} taskId={}",
+                    state.runId, handoff.context().getTaskId());
+            throw new IllegalStateException("Import precheck confirmation was not parked runId=" + state.runId);
+        }
+        if (result != ImportPrepareForm.ParkResult.PARKED) {
+            return null;
+        }
+        Long taskId = handoff.context().getTaskId();
+        if (taskId == null) {
+            throw new IllegalStateException("Import precheck parked without taskId runId=" + state.runId);
+        }
+        return ImportPrepareForm.toolCallId(state.runId, taskId);
+    }
+
+    private HostHandoff hostHandoffIfDue(ToolBatchState state, List<PendingToolCall> pendings) {
+        if (state.budgetArmed || state.haltedBy != null) {
             return null;
         }
         List<PendingToolCall> settled = new ArrayList<>(pendings.size());
-        boolean hasStartReview = false;
         for (PendingToolCall item : pendings) {
             PendingToolCall fresh = this.store.pendingLenient(state.runId, item.getToolCallId());
-            PendingToolCall source = ObjectUtils.getIfNull(fresh, item);
-            if (AiToolNames.START_REVIEW.equals(source.getName())) {
-                hasStartReview = true;
-            }
-            settled.add(source);
-        }
-        if (!hasStartReview) {
-            return null;
+            settled.add(ObjectUtils.getIfNull(fresh, item));
         }
         RunSnapshot fresh = this.store.get(state.runId);
         if (fresh == null) {
@@ -990,8 +1047,10 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (!state.responses.isEmpty()) {
             history.add(ToolResponseMessage.builder().responses(state.responses).build());
         }
-        return form.parkIfDue(state.runId, context, settled, history, state.assistant.getText(),
-                state.assistant.getMetadata());
+        return new HostHandoff(settled, context, history);
+    }
+
+    private record HostHandoff(List<PendingToolCall> settled, AiContext context, List<Message> history) {
     }
 
     private void bindPendingArguments(String runId, AiContext context, List<PendingToolCall> pendings) {

@@ -724,6 +724,76 @@
           "reason": "已核对 staged diff 仅含 2 个任务文件加本 ledger、git diff --check rc=0；最终定向测试 19/19 与 yarn build 成功（real-browser/final-tests.log、final-build.log）；真实 Chromium+DeepSeek 补验拒绝不改内容、新会话批准仅目标单元格替换且 contentVersion 1→2，DOM/截图/result.json 在 real-browser/evidence/，控制台与页面错误 0；全量测试、后端测试、IDEA Inspect Code 与归档回归为 NOT_RUN，外置历史 task-1-browser-not-run.log 已被真实补验取代。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:1d9cb7f5dbc2cfd7a84c9a3e5bc7bb1da0c9d83850c9eb84a3e293fecca38375",
+      "status": "reviewed",
+      "reason": "导入预检重跑与复核表失败关闭提交门禁逐文件逐 hunk 自检：暂存 12 个任务文件（5 个生产 Java、6 个测试、1 个固定测试文档 docs/test-cases/ai-conversation-create-task.md；测试文件按规则排除）加本 ledger，不含未跟踪计划 docs/superpowers/plans/2026-12-24-import-ai-precheck-retry.md；最终暂存 diff 与批准证据 task-2-repair3.diff（12 文件 1236+/70-）逐字节一致，Task1 生产改动与 task-1.diff 一致，task3-cumulative.diff 为修复前 11 文件 748+/40- 历史旧证据；5 个纳管生产 Java 经 IDEA Reformat Code 返回 ok 且格式化前后 diff 无差异；真实测试 task-2-repair3-green.log 63/63、task-2-repair3-full.log 167/167、task-2-repair3-adjacent.log 41/41，task-2-repair3-static.log clean compile 419 源文件、Checkstyle 0、PMD 7.29.0、BUILD SUCCESS；独立 DeepSeek 审查 agent-301 与 K3.1 Pro 终审 agent-2107 的 K31-STRICT-REVIEW.md 均 APPROVED 0 阻断；真实浏览器 4 正例 + 3 负例与故障注入 NOT_RUN 边界如实记录于 REAL-BROWSER-REPORT.md；提交前运行 check-d6-sync --standards 与本 ledger 指纹一致。",
+      "reviewedAt": "2026-12-24T11:52:28+08:00",
+      "reviewer": "agent-297 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek 审查 agent-301 与 K3.1 Pro 终审 agent-2107 均 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ImportPrepareForm.java",
+          "status": "checked",
+          "reason": "移除仅 ACTIVE 才触发的旧条件，保留 IMPORT/UPLOAD/items/selection 初始化与 hasJobConflict 对终态、在途、runner 的判定，使已完成或失败任务重跑导入预检时继续走 preparation 预检而非被旧状态短路；预算扣减、去重与错误文案未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "precheckTypeStatusCheck 改为 IMPORT 且 !state.finalized()，与 JobService.finalizedConflict 共用 CANCELLED 与成功 PUBLISH 判据，保留 UPLOAD 判定、选择校验、在途、runner、目标与指纹校验；未新增状态或分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ReviewAssignmentForm.java",
+          "status": "checked",
+          "reason": "新增 ParkResult {NOT_DUE,PARKED,PARK_FAILED} 三态与公共静态判据 hasSuccessfulStartReview；parkIfDue 顶部严格预检 store.pending，仅明确 null 才进入 argumentsIfDue，失败终态、读取异常或不可确认状态返回 PARK_FAILED，正常已有宿主 pending 去重返回 NOT_DUE；移除 argumentsIfDue 的 hasIssued 分支，非空参数 shouldPark=false 直接 PARK_FAILED，正常路径保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "新增可选 ImportPrepareForm 与批间交棒点：复核优先，仅当成功 start_review 且复核未挂起时 fallback 同一宿主 start_precheck；复核表 PARK_FAILED 抛 IllegalStateException 终止、准备卡 PARK_FAILED 抛异常，无 start_review 或 failed/cancelled 不 fallback；保留 budget/halted 守卫与 KIND_FRONTEND/KIND_CONFIRM 处理。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "parkResumeIfDue 顺序为定义选择、复核表、导入准备、导出启动；复核表 PARK_FAILED 经 resumeStatusWriteRefused 返回 STATE_UNKNOWN，failed/cancelled 的 start_review 不 fallback，终态无 start_review 不 fallback；保留新建导入与定义选择正常接点。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "第 10 节新增导入预检重跑、复核优先与失败关闭用例，含 import-review-form-park-failed，共 13 行用例；真实浏览器 4 正例 + 3 负例与 NOT_RUN 如实登记，并补记 #296 identity input not found 证据。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；复用 Spring、Apache Commons ObjectUtils/StringUtils/NumberUtils 及既有 HostForm/ImportPrepareForm/ExportStartForm 与 ResumeService.resumeStatusWriteRefused，未引入新解析器、状态框架或工具类。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ReviewAssignmentForm 新增嵌套 enum ParkResult 与公共静态方法 hasSuccessfulStartReview，严格 pending 读取使用显式判空分支与显式花括号，Javadoc 多行块同步当前行为；5 个纳管生产 Java 经 IDEA Reformat Code 返回 ok 且无格式差异，clean compile 419 源文件、Checkstyle 0、PMD 7.29.0、BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增 catch 均 WARN 级别并保留 Throwable 与上下文，无静默吞异常或降级重试；复核表 PARK_FAILED 在 SpToolCallingManager 抛 IllegalStateException、在 ResumeService 经 resumeStatusWriteRefused 返回 STATE_UNKNOWN，准备卡 PARK_FAILED 抛异常终止；日志不打印原始上游响应体或完整 Prompt。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "无前端、卡片 schema 或文案改动，后端复用既有宿主表单与确认卡；测试文档新增 13 行用例，真实浏览器 4 正例 + 3 负例通过，故障注入场景如实标记 NOT_RUN，未将未知结局包装成成功。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 键、TTL、线程池、API 或 JSON 协议；严格读取 pending、ParkResult 三态与 ResumeService 顺序及 STATE_UNKNOWN 保持单 Redis/Cluster 与多实例一致语义，不新增状态机、轮询或后台任务；Task2 真实回归 full 167/167 与 adjacent 41/41 通过。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "改动仅涉及后端状态判定、表单预检与测试文档文本，不触碰字节解码、字素截断、流式帧解析或二次转码逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "真实测试日志 task-2-repair3-green.log 63/63、task-2-repair3-full.log 167/167、task-2-repair3-adjacent.log 41/41，task-2-repair3-static.log clean compile 419、Checkstyle 0、PMD 7.29.0；K31-STRICT-REVIEW 与 K31-FINAL-REVIEW APPROVED；IDEA Reformat 无差异；暂存 diff 与 task-2-repair3.diff 一致，Task1 与 task-1.diff 一致；真实浏览器与 NOT_RUN 边界见 REAL-BROWSER-REPORT.md。"
+        }
+      }
     }
   ]
 }

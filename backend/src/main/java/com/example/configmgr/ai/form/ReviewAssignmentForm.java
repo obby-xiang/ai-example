@@ -76,38 +76,79 @@ public class ReviewAssignmentForm extends HostForm {
     }
 
     /**
-     * 满足条件则挂起复核人单选卡；返回已挂起的宿主 toolCallId，不满足返回 null。
+     * 复核表挂起结果：区分正常无需挂起（NOT_DUE）、已挂起（PARKED）与真实保存失败（PARK_FAILED）。
      */
-    public String parkIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
-                            List<Message> history) {
+    public enum ParkResult {
+        NOT_DUE, PARKED, PARK_FAILED
+    }
+
+    /**
+     * 满足条件则挂起复核人单选卡；返回三态结果：普通不满足为 NOT_DUE，成功为 PARKED；
+     * 已有持久化失败终态（{@code BLOCKED / FAILED / HOST_FORM_PARK_FAILED}）或已生成参数后
+     * {@code shouldPark} 返回 false（本次挂起保存失败）均为 PARK_FAILED，不再反查 pending 推断 NOT_DUE。
+     */
+    public ParkResult parkIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
+                                List<Message> history) {
         return parkIfDue(runId, context, settledBatch, history, null, null);
     }
 
     /**
      * 显式携带当前模型正文/元数据的挂起入口（首轮批间交棒点使用，避免挂起时丢失本段正文）。
      */
-    public String parkIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
-                            List<Message> history, String assistantContent, Map<String, Object> assistantMetadata) {
+    public ParkResult parkIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
+                                List<Message> history, String assistantContent,
+                                Map<String, Object> assistantMetadata) {
         if (runId == null || context == null || history == null || !isParkEnabled()) {
-            return null;
+            return ParkResult.NOT_DUE;
+        }
+        Long taskId = context.getTaskId();
+        if (taskId != null && taskId > 0L && hasSuccessfulStartReview(settledBatch)) {
+            ParkResult persisted = persistedReviewParkResult(runId, toolCallId(runId, taskId));
+            if (persisted != null) {
+                return persisted;
+            }
         }
         try {
             Optional<String> arguments = argumentsIfDue(runId, context, settledBatch);
             if (arguments.isEmpty()) {
-                return null;
+                return ParkResult.NOT_DUE;
             }
-            String id = toolCallId(runId, context.getTaskId());
+            String id = toolCallId(runId, taskId);
             return shouldPark(runId, history, frontendForm(id, arguments.get()), assistantContent,
-                    assistantMetadata) ? id : null;
+                    assistantMetadata) ? ParkResult.PARKED : ParkResult.PARK_FAILED;
         } catch (ConflictException | CodedIllegalArgumentException ex) {
             log.warn("host review assignment form not parked for business reason runId={}", runId, ex);
-            return null;
+            return ParkResult.NOT_DUE;
         }
     }
 
-    public boolean hasParkedIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
-                                  List<Message> history) {
-        return parkIfDue(runId, context, settledBatch, history) != null;
+    private ParkResult persistedReviewParkResult(String runId, String toolCallId) {
+        PendingToolCall pending;
+        try {
+            pending = this.store.pending(runId, toolCallId);
+        } catch (RuntimeException ex) {
+            log.warn("host review assignment form persisted pending read failed runId={} toolCallId={} (treating as failed closed)",
+                    runId, toolCallId, ex);
+            return ParkResult.PARK_FAILED;
+        }
+        if (pending == null) {
+            return null;
+        }
+        if (isParkFailedPending(pending)) {
+            return ParkResult.PARK_FAILED;
+        }
+        if (pending.isHostIssued()) {
+            return ParkResult.NOT_DUE;
+        }
+        log.warn("host review assignment form persisted pending state unverifiable runId={} toolCallId={} (treating as failed closed)",
+                runId, toolCallId);
+        return ParkResult.PARK_FAILED;
+    }
+
+    private static boolean isParkFailedPending(PendingToolCall pending) {
+        return PendingToolCall.BLOCKED.equals(pending.getStatus())
+                && pending.effectiveOutcome() == ToolOutcome.FAILED
+                && "HOST_FORM_PARK_FAILED".equals(pending.getCode());
     }
 
     Optional<String> argumentsIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch) {
@@ -118,11 +159,10 @@ public class ReviewAssignmentForm extends HostForm {
         if (taskId == null || taskId <= 0L) {
             return Optional.empty();
         }
-        if (!hasSettledStartReview(settledBatch)) {
+        if (!hasSuccessfulStartReview(settledBatch)) {
             return Optional.empty();
         }
-        String id = toolCallId(runId, taskId);
-        if (hasIssued(runId, id) || this.reviewService == null) {
+        if (this.reviewService == null) {
             return Optional.empty();
         }
         if (this.reviewService.assignablePrecheckForReview(taskId) == null) {
@@ -185,7 +225,10 @@ public class ReviewAssignmentForm extends HostForm {
         return StringUtils.left(trimmed, end);
     }
 
-    private static boolean hasSettledStartReview(List<PendingToolCall> settledBatch) {
+    /**
+     * 批次中是否存在成功结算的 {@code start_review}（resolved 且 outcome=OK）；首轮与续跑共用同一判据。
+     */
+    public static boolean hasSuccessfulStartReview(List<PendingToolCall> settledBatch) {
         for (PendingToolCall pending : CollectionUtils.emptyIfNull(settledBatch)) {
             if (pending != null && AiToolNames.START_REVIEW.equals(pending.getName())
                     && pending.isResolved() && pending.effectiveOutcome() == ToolOutcome.OK) {

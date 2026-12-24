@@ -33,6 +33,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -99,6 +100,26 @@ class ImportPrepareFormTest {
         assertThat(AiJsonUtils.OBJECT_MAPPER.readTree(parked.getArguments()).path("taskId").asLong())
                 .isEqualTo(TASK_ID);
         assertThat(parked.getPreflight()).containsEntry("reportHash", "hash-ok");
+    }
+
+    @Test
+    void completedAndFailedUploadTasksCanParkPrecheck() {
+        for (Task.TaskStatus status : List.of(Task.TaskStatus.COMPLETED, Task.TaskStatus.FAILED)) {
+            clearInvocations(this.store);
+            Task task = importTask();
+            task.setStatus(status);
+            when(this.taskService.findById(TASK_ID)).thenReturn(task);
+            AiContext context = AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, status.name(), Map.of());
+
+            ImportPrepareForm.ParkResult result = this.form.parkIfDueAtUpload(RUN_ID, context,
+                    List.of(new UserMessage("start")));
+
+            assertThat(result).as("status %s", status).isEqualTo(ImportPrepareForm.ParkResult.PARKED);
+            PendingToolCall parked = parkedPending();
+            assertThat(parked.getName()).isEqualTo(AiToolNames.START_PRECHECK);
+            assertThat(parked.getKind()).isEqualTo(PendingToolCall.KIND_CONFIRM);
+            assertThat(parked.getToolCallId()).isEqualTo(ImportPrepareForm.toolCallId(RUN_ID, TASK_ID));
+        }
     }
 
     @Test

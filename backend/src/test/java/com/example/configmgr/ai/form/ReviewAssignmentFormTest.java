@@ -30,13 +30,17 @@ import org.springframework.ai.chat.messages.UserMessage;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -88,10 +92,10 @@ class ReviewAssignmentFormTest {
         when(this.reviewService.listReviewers()).thenReturn(List.of(
                 reviewer("101", "当前用户"), reviewer("102", "复核人02"), reviewer("103", "")));
 
-        String parked = this.form.parkIfDue(RUN_ID, context(), List.of(settledStartReview()),
-                List.of(new UserMessage("提交复核")));
+        ReviewAssignmentForm.ParkResult parked = this.form.parkIfDue(RUN_ID, context(),
+                List.of(settledStartReview()), List.of(new UserMessage("提交复核")));
 
-        assertThat(parked).isEqualTo(ReviewAssignmentForm.toolCallId(RUN_ID, TASK_ID));
+        assertThat(parked).isEqualTo(ReviewAssignmentForm.ParkResult.PARKED);
         PendingToolCall pending = parkedPending();
         assertThat(pending.getName()).isEqualTo(GenerativeFormRules.TOOL_NAME);
         assertThat(pending.getKind()).isEqualTo(PendingToolCall.KIND_FRONTEND);
@@ -118,10 +122,10 @@ class ReviewAssignmentFormTest {
     void emptyCandidatesStillBuildDisplayableHostFormAndSubmissionFailsClosed() throws Exception {
         when(this.reviewService.listReviewers()).thenReturn(List.of(reviewer("101", "当前用户")));
 
-        String parked = this.form.parkIfDue(RUN_ID, context(), List.of(settledStartReview()),
-                List.of(new UserMessage("提交复核")));
+        ReviewAssignmentForm.ParkResult parked = this.form.parkIfDue(RUN_ID, context(),
+                List.of(settledStartReview()), List.of(new UserMessage("提交复核")));
 
-        assertThat(parked).isNotNull();
+        assertThat(parked).isEqualTo(ReviewAssignmentForm.ParkResult.PARKED);
         JsonNode formNode = AiJsonUtils.OBJECT_MAPPER.readTree(parkedPending().getArguments()).get("form");
         JsonNode field = formNode.path("fields").get(0);
         assertThat(field.path("options").isArray()).isTrue();
@@ -132,10 +136,11 @@ class ReviewAssignmentFormTest {
 
     @Test
     void doesNotParkWithoutSettledStartReviewOrWhenPrecheckIsNotAssignable() {
-        assertThat(this.form.parkIfDue(RUN_ID, context(), List.of(), List.of(new UserMessage("hi")))).isNull();
+        assertThat(this.form.parkIfDue(RUN_ID, context(), List.of(), List.of(new UserMessage("hi"))))
+                .isEqualTo(ReviewAssignmentForm.ParkResult.NOT_DUE);
         when(this.reviewService.assignablePrecheckForReview(TASK_ID)).thenReturn(null);
         assertThat(this.form.parkIfDue(RUN_ID, context(), List.of(settledStartReview()),
-                List.of(new UserMessage("hi")))).isNull();
+                List.of(new UserMessage("hi")))).isEqualTo(ReviewAssignmentForm.ParkResult.NOT_DUE);
         verify(this.store, never()).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), any(), any());
     }
 
@@ -147,8 +152,10 @@ class ReviewAssignmentFormTest {
         cancelled.setStatus(PendingToolCall.CANCELLED);
         cancelled.setOutcome(ToolOutcome.CANCELLED.wire());
 
-        assertThat(this.form.parkIfDue(RUN_ID, context(), List.of(failed), List.of(new UserMessage("hi")))).isNull();
-        assertThat(this.form.parkIfDue(RUN_ID, context(), List.of(cancelled), List.of(new UserMessage("hi")))).isNull();
+        assertThat(this.form.parkIfDue(RUN_ID, context(), List.of(failed), List.of(new UserMessage("hi"))))
+                .isEqualTo(ReviewAssignmentForm.ParkResult.NOT_DUE);
+        assertThat(this.form.parkIfDue(RUN_ID, context(), List.of(cancelled), List.of(new UserMessage("hi"))))
+                .isEqualTo(ReviewAssignmentForm.ParkResult.NOT_DUE);
 
         verify(this.store, never()).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), any(), any());
     }
@@ -162,7 +169,7 @@ class ReviewAssignmentFormTest {
         try {
             this.identity.close();
             assertThat(this.form.parkIfDue(RUN_ID, context(), List.of(settledStartReview()),
-                    List.of(new UserMessage("hi")))).isNull();
+                    List.of(new UserMessage("hi")))).isEqualTo(ReviewAssignmentForm.ParkResult.NOT_DUE);
         } finally {
             logger.detachAppender(logs);
         }
@@ -176,13 +183,125 @@ class ReviewAssignmentFormTest {
     @Test
     void doesNotParkWithoutTaskIdentityOrWhenHostFormAlreadyIssued() {
         assertThat(this.form.parkIfDue(RUN_ID, AiContext.of("import", "IMPORT", "PRECHECK", null, "COMPLETED",
-                Map.of()), List.of(settledStartReview()), List.of(new UserMessage("hi")))).isNull();
+                Map.of()), List.of(settledStartReview()), List.of(new UserMessage("hi"))))
+                .isEqualTo(ReviewAssignmentForm.ParkResult.NOT_DUE);
         PendingToolCall existing = new PendingToolCall();
         existing.setToolCallId(ReviewAssignmentForm.toolCallId(RUN_ID, TASK_ID));
         existing.setHostIssued(true);
+        when(this.store.pending(RUN_ID, existing.getToolCallId())).thenReturn(existing);
         when(this.store.pendings(RUN_ID)).thenReturn(List.of(existing));
         assertThat(this.form.parkIfDue(RUN_ID, context(), List.of(settledStartReview()),
-                List.of(new UserMessage("hi")))).isNull();
+                List.of(new UserMessage("hi")))).isEqualTo(ReviewAssignmentForm.ParkResult.NOT_DUE);
+    }
+
+    @Test
+    void parkFailedIsDistinctFromNotDueWhenPersistedReviewPendingConvergesToFailed() {
+        AtomicReference<PendingToolCall> persisted = new AtomicReference<>();
+        doThrow(new IllegalStateException("save suspended failed")).when(this.store)
+                .saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), any(), any());
+        doAnswer(invocation -> {
+            persisted.set(invocation.getArgument(1));
+            return null;
+        }).when(this.store).putPending(eq(RUN_ID), any(PendingToolCall.class));
+        when(this.store.pending(eq(RUN_ID), eq(ReviewAssignmentForm.toolCallId(RUN_ID, TASK_ID))))
+                .thenReturn(null);
+
+        ReviewAssignmentForm.ParkResult result = this.form.parkIfDue(RUN_ID, context(),
+                List.of(settledStartReview()), List.of(new UserMessage("提交复核")));
+
+        assertThat(result).isEqualTo(ReviewAssignmentForm.ParkResult.PARK_FAILED);
+        PendingToolCall failed = persisted.get();
+        assertThat(failed).isNotNull();
+        assertThat(failed.isHostIssued()).isTrue();
+        assertThat(failed.getStatus()).isEqualTo(PendingToolCall.BLOCKED);
+        assertThat(failed.effectiveOutcome()).isEqualTo(ToolOutcome.FAILED);
+        assertThat(failed.getCode()).isEqualTo("HOST_FORM_PARK_FAILED");
+        assertThat(failed.isExecuted()).isFalse();
+        verify(this.gate, never()).publishRequestsForParkedBatch(any(), anyList());
+    }
+
+    @Test
+    void shouldParkFalseWithNullPendingAndConvergenceFailureStillReturnsParkFailed() {
+        String toolCallId = ReviewAssignmentForm.toolCallId(RUN_ID, TASK_ID);
+        doThrow(new IllegalStateException("save suspended failed")).when(this.store)
+                .saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), any(), any());
+        doThrow(new IllegalStateException("convergence write failed")).when(this.store)
+                .putPending(eq(RUN_ID), any(PendingToolCall.class));
+        when(this.store.pending(eq(RUN_ID), eq(toolCallId))).thenReturn(null);
+
+        ReviewAssignmentForm.ParkResult result = this.form.parkIfDue(RUN_ID, context(),
+                List.of(settledStartReview()), List.of(new UserMessage("提交复核")));
+
+        assertThat(result).isEqualTo(ReviewAssignmentForm.ParkResult.PARK_FAILED);
+        verify(this.gate, never()).publishRequestsForParkedBatch(any(), anyList());
+    }
+
+    @Test
+    void shouldParkFalseDoesNotRequeryStrictPendingAfterAttempt() {
+        String toolCallId = ReviewAssignmentForm.toolCallId(RUN_ID, TASK_ID);
+        doThrow(new IllegalStateException("save suspended failed")).when(this.store)
+                .saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), any(), any());
+        when(this.store.pending(eq(RUN_ID), eq(toolCallId)))
+                .thenReturn(null)
+                .thenThrow(new IllegalStateException("pending re-query must not happen"));
+
+        ReviewAssignmentForm.ParkResult result = this.form.parkIfDue(RUN_ID, context(),
+                List.of(settledStartReview()), List.of(new UserMessage("提交复核")));
+
+        assertThat(result).isEqualTo(ReviewAssignmentForm.ParkResult.PARK_FAILED);
+        verify(this.store, times(1)).pending(eq(RUN_ID), eq(toolCallId));
+        verify(this.gate, never()).publishRequestsForParkedBatch(any(), anyList());
+    }
+
+    @Test
+    void strictPendingReadFailureReturnsParkFailedWithoutAttemptingPark() {
+        String toolCallId = ReviewAssignmentForm.toolCallId(RUN_ID, TASK_ID);
+        when(this.store.pending(eq(RUN_ID), eq(toolCallId)))
+                .thenThrow(new IllegalStateException("strict pending read failed"));
+
+        ReviewAssignmentForm.ParkResult result = this.form.parkIfDue(RUN_ID, context(),
+                List.of(settledStartReview()), List.of(new UserMessage("提交复核")));
+
+        assertThat(result).isEqualTo(ReviewAssignmentForm.ParkResult.PARK_FAILED);
+        verify(this.store, never()).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), any(), any());
+        verify(this.gate, never()).publishRequestsForParkedBatch(any(), anyList());
+    }
+
+    @Test
+    void existingFailedPendingReturnsParkFailedWithoutAttemptingPark() {
+        String toolCallId = ReviewAssignmentForm.toolCallId(RUN_ID, TASK_ID);
+        PendingToolCall failed = new PendingToolCall();
+        failed.setToolCallId(toolCallId);
+        failed.setName(GenerativeFormRules.TOOL_NAME);
+        failed.setKind(PendingToolCall.KIND_FRONTEND);
+        failed.setHostIssued(true);
+        failed.setStatus(PendingToolCall.BLOCKED);
+        failed.setOutcome(ToolOutcome.FAILED.wire());
+        failed.setCode("HOST_FORM_PARK_FAILED");
+        when(this.store.pending(eq(RUN_ID), eq(toolCallId))).thenReturn(failed);
+
+        ReviewAssignmentForm.ParkResult result = this.form.parkIfDue(RUN_ID, context(),
+                List.of(settledStartReview()), List.of(new UserMessage("提交复核")));
+
+        assertThat(result).isEqualTo(ReviewAssignmentForm.ParkResult.PARK_FAILED);
+        verify(this.store, never()).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), any(), any());
+        verify(this.gate, never()).publishRequestsForParkedBatch(any(), anyList());
+    }
+
+    @Test
+    void unconfirmableExistingPendingStateReturnsParkFailed() {
+        String toolCallId = ReviewAssignmentForm.toolCallId(RUN_ID, TASK_ID);
+        PendingToolCall forged = new PendingToolCall();
+        forged.setToolCallId(toolCallId);
+        forged.setHostIssued(false);
+        forged.setStatus(PendingToolCall.PENDING);
+        when(this.store.pending(eq(RUN_ID), eq(toolCallId))).thenReturn(forged);
+
+        ReviewAssignmentForm.ParkResult result = this.form.parkIfDue(RUN_ID, context(),
+                List.of(settledStartReview()), List.of(new UserMessage("提交复核")));
+
+        assertThat(result).isEqualTo(ReviewAssignmentForm.ParkResult.PARK_FAILED);
+        verify(this.store, never()).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), any(), any());
     }
 
     @Test
