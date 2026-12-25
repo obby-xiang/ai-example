@@ -79,6 +79,9 @@ public class InMemoryRunStore extends RunStore {
 	 */
 	private final Set<String> cancelledMarks = ConcurrentHashMap.newKeySet();
 
+	/** 受保护挂起轮（SUSPENDED + 非空 inFlight）的已提交快照副本：拒写时恢复权威视图。 */
+	private final Map<String, RunSnapshot> suspendedGuards = new ConcurrentHashMap<>();
+
 	/** 取消旗标（{@code ai:cancel:*}）的进程内播种口：仅测试使用，语义见 {@link #save} 的取消优先守卫。 */
 	void markCancelledForTest(String runId) {
 		this.cancelledMarks.add(runId);
@@ -333,11 +336,20 @@ public class InMemoryRunStore extends RunStore {
 
 	@Override
 	public void save(RunSnapshot snapshot) {
+		isSavedWithIntent(snapshot, "");
+	}
+
+	/**
+	 * 与真实 {@link RunStore} 同一挂起保护/取消吸收/租约与 fence 语义：普通写没有 bypass；
+	 * 显式 resume/provider-gone 仅当当前权威源为受保护挂起轮（已提交的 {@code SUSPENDED+非空 inFlight}）
+	 * 且目标匹配时放行；被拒时恢复权威快照副本且不推进 fence。
+	 */
+	private boolean isSavedWithIntent(RunSnapshot snapshot, String intent) {
 		snapshot.setUpdatedAtMs(System.currentTimeMillis());
 		// 续租 fencing 收口批：与真实 RunStore 同口径 —— LOST/UNAVAILABLE ⇒ 只读，不得覆盖新主人的终态。
 		com.example.configmgr.ai.run.LeaseService.LeaseAuthority authority = runLeaseAuthority(snapshot.getRunId());
 		if (authority.isReadOnly()) {
-			return;
+			return false;
 		}
 		// B23L1 批②a：与真实 RunStore 同语义 —— 持租走 fence 写（陈旧 epoch 拒写、fence 推进），
 		// 不持租保持 plain 写（E3 红线：无租约不拒写）。
@@ -345,21 +357,50 @@ public class InMemoryRunStore extends RunStore {
 		if (epoch > 0L) {
 			long fence = this.fenceEpochs.getOrDefault(snapshot.getRunId(), 0L);
 			if (fence > epoch) {
-				return;
+				return false;
 			}
-			snapshot.setRunEpoch(epoch);
-			this.fenceEpochs.put(snapshot.getRunId(), epoch);
 		}
 		// 批次2：与真实实现的"任何非取消状态不得从 CANCELLED 转出"同一不变量
 		// （真实实现由 Lua 的 cjson 复读当前快照；替身用写入过取消态的事实表）。
 		boolean incomingCancelled = RunSnapshot.CANCELLED.equals(snapshot.getStatus()) || snapshot.isCancelled();
 		if (!incomingCancelled && this.cancelledMarks.contains(snapshot.getRunId())) {
-			return;
+			return false;
+		}
+		String target = incomingCancelled ? RunSnapshot.CANCELLED : snapshot.getStatus();
+		if (!intent.isEmpty() && !"resume".equals(intent) && !"provider-gone".equals(intent)) {
+			return false;
+		}
+		if ("resume".equals(intent) && !RunSnapshot.RUNNING.equals(target)) {
+			return false;
+		}
+		if ("provider-gone".equals(intent) && !RunSnapshot.FAILED.equals(target)) {
+			return false;
+		}
+		boolean guarded = RunSnapshot.DONE.equals(target) || RunSnapshot.FAILED.equals(target)
+				|| RunSnapshot.RUNNING.equals(target);
+		boolean explicit = ("resume".equals(intent) && RunSnapshot.RUNNING.equals(target))
+				|| ("provider-gone".equals(intent) && RunSnapshot.FAILED.equals(target));
+		if (explicit) {
+			if (!this.suspendedGuards.containsKey(snapshot.getRunId())) {
+				return false;
+			}
+		}
+		else if (guarded && !incomingCancelled && this.suspendedGuards.containsKey(snapshot.getRunId())) {
+			RunSnapshot authoritative = this.suspendedGuards.get(snapshot.getRunId());
+			if (authoritative != null) {
+				this.runs.put(snapshot.getRunId(), copySnapshot(authoritative));
+			}
+			return false;
+		}
+		if (epoch > 0L) {
+			snapshot.setRunEpoch(epoch);
+			this.fenceEpochs.put(snapshot.getRunId(), epoch);
 		}
 		this.runs.put(snapshot.getRunId(), snapshot);
 		if (incomingCancelled) {
 			this.cancelledMarks.add(snapshot.getRunId());
 		}
+		recordSuspendedGuard(snapshot);
 		// 与真实实现同一联动口径（T2b-D#1）：SUSPENDED 建索引、终态清索引、RUNNING 保留
 		String status = snapshot.getStatus();
 		if (RunSnapshot.SUSPENDED.equals(status)) {
@@ -368,6 +409,26 @@ public class InMemoryRunStore extends RunStore {
 		else if (RunSnapshot.isTerminal(status)) {
 			clearSessionCurrent(snapshot.getSessionId(), snapshot.getRunId());
 			releaseRunLease(snapshot.getRunId());
+		}
+		return true;
+	}
+
+	private void recordSuspendedGuard(RunSnapshot snapshot) {
+		if (RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
+				&& !snapshot.getInFlightToolCalls().isEmpty()) {
+			this.suspendedGuards.put(snapshot.getRunId(), copySnapshot(snapshot));
+		}
+		else {
+			this.suspendedGuards.remove(snapshot.getRunId());
+		}
+	}
+
+	private static RunSnapshot copySnapshot(RunSnapshot snapshot) {
+		try {
+			return JSON.readValue(JSON.writeValueAsString(snapshot), RunSnapshot.class);
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException("快照深拷贝失败：" + snapshot.getRunId(), ex);
 		}
 	}
 
@@ -460,19 +521,17 @@ public class InMemoryRunStore extends RunStore {
 	 */
 	@Override
 	public boolean isStatusSavedUnlessCancelled(RunSnapshot snapshot) {
-		boolean incomingCancelled = RunSnapshot.CANCELLED.equals(snapshot.getStatus()) || snapshot.isCancelled();
-		if (!incomingCancelled && this.cancelledMarks.contains(snapshot.getRunId())) {
-			return false;
-		}
-		if (runLeaseAuthority(snapshot.getRunId()).isReadOnly()) {
-			return false;
-		}
-		long epoch = heldRunEpoch(snapshot.getRunId());
-		if (epoch > 0L && this.fenceEpochs.getOrDefault(snapshot.getRunId(), 0L) > epoch) {
-			return false;
-		}
-		save(snapshot);
-		return true;
+		return isSavedWithIntent(snapshot, "");
+	}
+
+	@Override
+	public boolean isResumeRunningSavedUnlessCancelled(RunSnapshot snapshot) {
+		return isSavedWithIntent(snapshot, "resume");
+	}
+
+	@Override
+	public boolean isProviderGoneFailedSavedUnlessCancelled(RunSnapshot snapshot) {
+		return isSavedWithIntent(snapshot, "provider-gone");
 	}
 
 	/**
@@ -765,6 +824,7 @@ public class InMemoryRunStore extends RunStore {
 	@Override
 	public void deleteRun(String runId) {
 		this.runs.remove(runId);
+		this.suspendedGuards.remove(runId);
 		this.pendings.remove(runId);
 		this.claims.remove(runId);
 		this.ledger.remove(runId);

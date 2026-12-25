@@ -1,13 +1,17 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiConfigService;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
@@ -21,6 +25,7 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
@@ -29,7 +34,11 @@ import java.util.concurrent.ScheduledExecutorService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -54,7 +63,7 @@ class ResilientChatServiceParkTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
+	private final ObjectMapper mapper = AiJsonUtils.OBJECT_MAPPER;
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
@@ -71,6 +80,8 @@ class ResilientChatServiceParkTest {
 
 	private final ChatMemory chatMemory = mock(ChatMemory.class);
 
+	private final ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
+
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
 	private final ContextBuilder contextBuilder = mock(ContextBuilder.class);
@@ -85,14 +96,26 @@ class ResilientChatServiceParkTest {
 
 	private ResilientChatService service;
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(java.util.Optional.of(this.runtime));
+		when(this.providerRegistry.target(any(), eq("model"))).thenReturn(java.util.Optional.of(
+				new AiConfigService.ChatTarget(new AiConfigService.ResolvedProvider(null, "prov", "http://localhost",
+						"/chat/completions", "model", "", "fp", false), "model")));
+		when(this.providerRegistry.forFrozenRequest(any(), eq("model"), any(), any(), anyBoolean(), any()))
+			.thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor();
 		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
+		ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
+		when(this.transcript.isAppended(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), eq(500)))
+			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
@@ -100,6 +123,12 @@ class ResilientChatServiceParkTest {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		// 真实 park 现场：saveSuspended 已把快照写成 SUSPENDED（park 只负责交还线程）
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setModelId("model");
+		long now = System.currentTimeMillis();
+		snapshot.setCreatedAtMs(now);
+		snapshot.setTurnStartedAtMs(now - 1L);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
 		this.store.seedArchive(RUN_ID, FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
@@ -108,6 +137,9 @@ class ResilientChatServiceParkTest {
 	@AfterEach
 	void tearDown() {
 		this.watchdogExecutor.shutdownNow();
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	@Test

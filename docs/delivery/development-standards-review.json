@@ -955,6 +955,92 @@
           "reason": "staged diff 与 approved task-2-full.diff 逐字节一致并含新增设计/计划文档；Task 1 RED 107/190→GREEN 102/195（目标通过、基线旧失败已披露）、Task 2 RED 109/277→GREEN 99/287（10 条 RED-only 全部转绿）、相关回归 62 failed 与主仓 BASE 基线失败集合一致；final-fix typecheck/build/lint exit 0；git diff --check clean；final-review.md I-1/I-2 已由 final-fix-report 闭环并通过 docs 登记；pre-commit 两道门禁待执行，推送后回归与真实浏览器/模型为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7fc2e4642ebb1f6c09bdfba08e54f80429d5a8b0e308e17c3e4e55251a547805",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2119 逐文件逐 hunk 审查最终暂存 17 文件（16 tracked 修改 + 新增计划文档）并追加本 standards 记录。生产 4 文件：ResilientChatService 读侧 ParkedRoundState 三态、可恢复 UNKNOWN 非归档出口、DONE/FAILED 拒写后按权威状态分流、终态快照写仅按最后一次尝试归因 writeThrew；RunStore 两 Lua 共享 helper 增加 is_non_empty_array 与显式 intent 源状态/非空 inFlight 校验，保留普通写 SUSPENDED+inFlight 保护、取消吸收、意图目标绑定及 Javadoc 同步；ResumeService 仅受保护挂起重用显式 resume/provider-gone，drive failure 拒写按权威状态分流；AiController 环外异常拒写统一可恢复未知。11 个测试文件按 v4 排除。IDEA Reformat Code 已在 main 真实执行于 4 个生产文件，仅 ResilientChatService 一处续行缩进与 RunStore 三处单行 Javadoc/结束注释缩进的机械差异，无行为变化。main 实际 mvn -DskipTests compile 编译 419 源文件 BUILD SUCCESS；RunStore 聚焦 63/0/0/0、Task 2 七类 185 run/1 既有 BASE 失败/0 errors（SpToolCallingManagerRecoveryTest.missingSnapshotIsRecoveredFromEnvelopeAndDangerToolWaitsForApproval）、Task 1 回归 30/0；本机单节点真实 Redis 生产 Lua EVAL 已执行且 Skipped:0（每脚本 33 例）；真实 Redis Cluster/多实例/受控滚动/真实浏览器/真实模型 NOT_RUN。计划与测试文档的 4 处本机绝对路径按 pre-commit DC-08 改为 <LOGIC_ITEMS>/<MVN_HOME> 占位符，未改证据或行为。最终独立审查 final-review.md 为 APPROVED / Ready Yes；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-25T20:45:00+08:00",
+      "reviewer": "提交门禁复核 agent-2119 逐文件逐 hunk；独立 DeepSeek 审查 task-1/task-2 及 fix 报告；K3.1 Pro 终审 final-review.md APPROVED / Ready Yes",
+      "specChanges": [
+        {
+          "change": "读侧挂起轮三态与可恢复 UNKNOWN：ResilientChatService 将挂起判定改为 PARKED/NOT_PARKED/UNKNOWN 单次读取，UNKNOWN 走非归档 unresolvedEnding(AI_REDIS_UNAVAILABLE, unconfirmed=true)，不写终态快照、不写终态 transcript、不归档 done/error 且不发起二次上游",
+          "reason": "挂起轮读取失败不得被折叠为未挂起后二次上游或覆盖快照；明确 false/异常与可恢复未知须分开，保证后续合法 resume 可继续出帧并完成唯一 DONE",
+          "impact": "仅后端读写判定与失败/取消出口；不改 SSE 帧字段、Redis 键/TTL、快照 schema、业务 API 或前端协议；失败写拒写后按权威 CANCELLED/DONE/FAILED/SUSPENDED/RUNNING/null/异常分流"
+        },
+        {
+          "change": "写侧原子守卫与显式意图：RunStore 两个 Lua 在同一脚本步读取状态键与当前快照，普通 DONE/FAILED/RUNNING 遇到 SUSPENDED+非空 inFlight 失败关闭；显式 resume->RUNNING 与 provider-gone->FAILED 仅当状态键与快照均为 SUSPENDED 且 inFlightToolCalls 为合法非空数组时放行；ResumeService 仅保护挂起源使用显式写口，InMemoryRunStore/FakeLeaseRedis 同步并保证拒写不推进 fence",
+          "reason": "防止普通终态写穿越受保护挂起轮和取消态；防止显式意图绕过缺失/坏快照、状态不一致或非挂起源；保证替身与生产 Lua 同判据且拒写无 fence 副作用",
+          "impact": "保留取消吸收、同状态 SUSPENDED/CANCELLED 写、stale fence 与合法恢复/provider-gone 语义；不新增通用 bypass、不新增 Redis 键或依赖；真实 Redis 仅本机单节点 EVAL 验证，Cluster/多实例/滚动 NOT_RUN"
+        },
+        {
+          "change": "AI 对话测试用例文档与实施计划：docs/test-cases/ai-conversation-create-task.md 增加 §12 读侧三态与 §13 写侧守卫用例及真实/NOT_RUN 口径；新增 2026-12-25-redis-suspended-read-guard 计划文档并登记固定测试文档；文档本机绝对路径改为占位符",
+          "reason": "AGENTS 要求 AI 对话测试用例只维护在固定文件，并且 pre-commit 的 DC-08 路径扫描不得豁免；计划记录 Task1/Task2 边界、TDD 与验证口径",
+          "impact": "仅文档与测试用例记录，不改产品行为；真实证据区分本机单节点真实 Redis EVAL 已执行与 Cluster/多实例/滚动/真实浏览器/模型 NOT_RUN；文档路径占位符不改变命令语义"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：读侧 ParkedRoundState 三态及单次读取，UNKNOWN 在重试/空回复/可见 LENGTH 分支走非归档可恢复出口；persistTerminalSnapshot 仅最后一次尝试决定 writeThrew；persistSuccessSnapshot、failLocked、emptyReplyLocked 等拒写后按权威状态分流；新增 Javadoc 与日志同步当前行为；IDEA 仅修正一处续行缩进。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：两 Lua 共享 SNAPSHOT_GUARD_JSON_SHAPE_HELPERS 与 is_non_empty_array；普通写 SUSPENDED+inFlight 保护、顶层对象/尾部/重复键失败关闭、cjson 空 table 歧义才扫描；显式 resume/provider-gone 源状态与非空数组校验；两个显式写口与 save/isStatusSavedUnlessCancelled Javadoc 同步；IDEA 展开三处单行 Javadoc 及缩进，无 Java 行为变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：completeToolRebuild/rebuildWithoutTools 在改写前捕获 protectedSuspendedSource 并仅对其使用显式 resume，compactResumeAttempt 改普通状态写，convergeProviderGoneLocked 对非保护源使用普通终态写；markDriveFailure 拒写后按权威状态分流；未改既有恢复/provider-gone 协议。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：环外异常写 FAILED 被拒后按权威状态分流，CANCELLED 不发帧、DONE/FAILED 走终帧对账、其余调用非归档 unresolvedEnding(AI_REDIS_UNAVAILABLE, unconfirmed=true)；与 fail/emptyReply/ResumeService 共用口径，未改 API 路径或请求协议。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-25-redis-suspended-read-guard.md",
+          "status": "checked",
+          "reason": "新增 117 行实施计划，记录 Task1 读侧三态/可恢复 UNKNOWN 与 Task2 写侧守卫、显式意图、拒写分流、RED/GREEN 与审查步骤；Spec/Review 的本机路径按 DC-08 改为 <LOGIC_ITEMS> 占位符，仅路径文本变化。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "新增 §12 读侧三态与可恢复 UNKNOWN、§13 写侧原子保护与显式意图用例表及证据/NOT_RUN 口径；明确本机单节点真实 Redis EVAL 已执行、Cluster/多实例/滚动/真实浏览器/模型 NOT_RUN；命令路径按 DC-08 改为 <MVN_HOME>/bin/mvn 占位符，未弱化证据。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；复用既有 CollectionUtils、AiJsonUtils.OBJECT_MAPPER、Jackson JsonParser 与项目既有 Lua/Redis 脚本通道；未新建 ObjectMapper 或第三方工具类。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增/修改方法保持非空集合、显式花括号与布尔前缀约定，Javadoc 同步当前行为；RunStore/ResilientChatService/ResumeService 触及方法经 IDEA Reformat 后实际 compile 419 源文件 BUILD SUCCESS；真实 Redis Lua 与 Java 写口签名未扩张外部 API。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增/调整日志均参数化且保留异常 WARN；persistTerminalSnapshot 保留早期尝试异常日志但仅按最后一次 attempt 归因；拒写分支不吞异常、不伪造成功；可恢复 UNKNOWN 走非归档 unconfirmed，不写终态 transcript。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "后端仅调整读写守卫、可恢复 unconfirmed 与拒写分流；当前订阅仍收到显式 AI_REDIS_UNAVAILABLE+unconfirmed=true，合法 resume 可完成普通帧与唯一 DONE，未改前端组件、i18n 或前端协议；真实浏览器 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "两 Lua 在同一原子步读取状态键与当前快照、校验意图与显式源、写入快照/状态键/fence，保持取消吸收与 stale fence；不新增 Redis 键/TTL/跨槽访问；FakeLeaseRedis 与 InMemoryRunStore 同步且拒写不推进 fence；真实 Redis EVAL 本机单节点执行，Cluster/多实例/滚动 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、文本截断、字素边界或流式帧切分逻辑；新增中文日志/文档均 UTF-8，SSE 帧类型与字段保持既有结构，unresolvedEnding 复用现有通道。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查最终暂存 17 文件；IDEA Reformat 在 main 真实执行并仅在 2 个生产文件产生空格/换行机械差异，已复核无行为变化；main 实际 compile 419 源文件 BUILD SUCCESS，RunStore 聚焦 63/0/0/0，Task2 七类 185 run/1 既有 BASE 失败/0 errors，Task1 回归 30/0，本机 127.0.0.1:6379 生产 Lua EVAL Skipped:0（每脚本 33 例）；既有失败与真实 Cluster/多实例/滚动/浏览器/模型 NOT_RUN 均保留披露；最终审查 APPROVED / Ready Yes；推送后回归在提交时为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

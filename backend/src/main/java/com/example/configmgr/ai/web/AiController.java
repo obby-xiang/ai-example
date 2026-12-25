@@ -731,7 +731,7 @@ public class AiController {
                 ? "本次对话已过期，请新建对话后重试"
                 : ErrorCodes.SESSION_PURGED.equals(errorCode)
                 ? "该会话已被销毁，请新建对话后重试" : "AI 服务暂时不可用，请稍后重试。";
-        writeOutsideTurnFailure(runId, errorCode, () -> {
+        writeOutsideTurnFailure(runId, errorCode, out, () -> {
             service.clearTerminalRunState(runId);
             if (BooleanUtils.isTrue(out.isTerminalFrameArchivedSinceDriveStart())) {
                 log.info("failure terminal frame already archived for this drive; skipping outside-turn error runId={}", runId);
@@ -775,7 +775,7 @@ public class AiController {
      *
      * @param emitError 失败终帧的发送动作（在<b>同一把</b> per-run 监视器内执行；{@code null} = 不发帧）
      */
-    private void writeOutsideTurnFailure(String runId, String code, Runnable emitError) {
+    private void writeOutsideTurnFailure(String runId, String code, SseChatEmitter out, Runnable emitError) {
         // 与取消收尾共用同一把 per-run 监视器（经
         // {@link ResilientChatService#finalizeMonitor(String)}），且<b>失败终帧也在锁内发出</b> ——
         // 否则取消的 done{cancelled:true} 可以插在"写完 FAILED"与"锁外 out.error"之间。
@@ -783,34 +783,34 @@ public class AiController {
         ResilientChatService service = this.chatService.getIfAvailable();
         Object monitor = service == null ? null : service.finalizeMonitor(runId);
         if (monitor == null) {
-            writeOutsideTurnFailureLocked(runId, code, emitError);
+            writeOutsideTurnFailureLocked(runId, code, out, emitError);
             return;
         }
         synchronized (monitor) {
-            writeOutsideTurnFailureLocked(runId, code, emitError);
+            writeOutsideTurnFailureLocked(runId, code, out, emitError);
         }
     }
 
-    private void writeOutsideTurnFailureLocked(String runId, String code, Runnable emitError) {
-        if (canWriteOutsideTurnFailureState(runId, code) && emitError != null) {
+    private void writeOutsideTurnFailureLocked(String runId, String code, SseChatEmitter out, Runnable emitError) {
+        if (canWriteOutsideTurnFailureState(runId, code, out) && emitError != null) {
             emitError.run();
         }
     }
 
     /**
      * 写失败状态并收敛失败历史（返回"调用方可否发失败终帧"），调用方必须已持有 per-run 监视器。
+     *
+     * <p>取消吸收先于新写；已是 DONE/FAILED 的权威终态走既有终帧对账；写口返回 false 后重读权威快照：
+     * 取消 ⇒ 不发失败帧；DONE/FAILED ⇒ 终帧对账；SUSPENDED/RUNNING/null/读异常 ⇒ 可恢复非归档未知结局。
      */
-    private boolean canWriteOutsideTurnFailureState(String runId, String code) {
+    private boolean canWriteOutsideTurnFailureState(String runId, String code, SseChatEmitter out) {
         try {
             RunSnapshot snapshot = this.runStore.get(runId);
             if (snapshot == null) {
                 return canEmitOutsideTurnFailureWithoutSnapshot(runId, code);
             }
-            if (RunSnapshot.isTerminal(snapshot.getStatus())) {
-                return false;
-            }
-            if (snapshot.isCancelled()) {
-                log.info("outside-turn exception leaves failure state unwritten: snapshot cancel flag set (cancel first) runId={}", runId);
+            if (RunSnapshot.isTerminal(snapshot.getStatus()) || snapshot.isCancelled()) {
+                handleExistingOutsideTurnTerminal(runId, snapshot, out);
                 return false;
             }
             String failureMessage = localize(code, "AI 服务暂时不可用，请稍后重试。");
@@ -825,8 +825,7 @@ public class AiController {
             snapshot.setError(code + "：" + failureMessage);
             boolean written = this.runStore.isTerminalSavedUnlessCancelled(snapshot);
             if (!written) {
-                log.info("outside-turn failure state rejected by cancel-first guard runId={} code={} (CANCELLED preserved, no error frame)", runId,
-                        code);
+                handleRefusedOutsideTurnFailure(runId, code, snapshot.getSessionId(), out);
             } else if (service != null && failureHistory != null) {
                 service.recordFailureTerminal(snapshot, failureHistory);
             }
@@ -836,6 +835,60 @@ public class AiController {
                     "outside-turn failure state write failed runId={} (error frame still sent; recovery falls back to snapshot/lease)",
                     runId, writeEx);
             return true;
+        }
+    }
+
+    private void handleExistingOutsideTurnTerminal(String runId, RunSnapshot snapshot, SseChatEmitter out) {
+        boolean cancelled = RunSnapshot.CANCELLED.equals(snapshot.getStatus()) || snapshot.isCancelled();
+        if (cancelled) {
+            log.info("outside-turn exception leaves failure state unwritten: snapshot cancel flag set (cancel first) runId={}", runId);
+            return;
+        }
+        log.info("outside-turn failure skipped: authoritative snapshot already terminal status={} runId={} (reconciling existing terminal frame)",
+                snapshot.getStatus(), runId);
+        reconcileOutsideTurnTerminal(runId, out, "outside-turn-existing-terminal");
+    }
+
+    private void handleRefusedOutsideTurnFailure(String runId, String code, String sessionId, SseChatEmitter out) {
+        RunSnapshot latest = readOutsideTurnSnapshotAfterRefusal(runId);
+        boolean cancelled = (latest != null && (latest.isCancelled()
+                || RunSnapshot.CANCELLED.equals(latest.getStatus()))) || isCancelledFlag(runId);
+        if (cancelled) {
+            log.info("outside-turn failure state rejected: authoritative cancelled runId={} code={} (CANCELLED preserved, no error frame)",
+                    runId, code);
+            return;
+        }
+        if (latest != null && (RunSnapshot.DONE.equals(latest.getStatus())
+                || RunSnapshot.FAILED.equals(latest.getStatus()))) {
+            log.info("outside-turn failure state rejected but authoritative snapshot is {} runId={} (reconciling existing terminal frame)",
+                    latest.getStatus(), runId);
+            reconcileOutsideTurnTerminal(runId, out, "outside-turn-write-refused");
+            return;
+        }
+        log.warn("outside-turn failure state rejected runId={} code={} authoritativeStatus={} (no cancel, no second write; recoverable unconfirmed ending)",
+                runId, code, latest == null ? "unknown" : latest.getStatus());
+        ResilientChatService.emitRecoverableUnknown(runId, sessionId, 0, out);
+    }
+
+    private RunSnapshot readOutsideTurnSnapshotAfterRefusal(String runId) {
+        try {
+            return this.runStore.get(runId);
+        } catch (RuntimeException ex) {
+            log.warn("authoritative snapshot read failed after outside-turn write refusal runId={} (treating as unknown: no cancel, no second write)",
+                    runId, ex);
+            return null;
+        }
+    }
+
+    private void reconcileOutsideTurnTerminal(String runId, SseChatEmitter out, String reason) {
+        if (out == null) {
+            return;
+        }
+        try {
+            out.reconcileTerminalFrame(reason);
+        } catch (RuntimeException ex) {
+            log.warn("terminal frame reconcile after outside-turn write refusal failed runId={} reason={} (bounded retry later)",
+                    runId, reason, ex);
         }
     }
 

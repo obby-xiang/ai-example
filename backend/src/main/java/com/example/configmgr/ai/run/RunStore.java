@@ -547,6 +547,21 @@ public class RunStore {
     }
 
     /**
+     * 普通快照写不携带显式意图（受挂起保护约束）。
+     */
+    private static final String SNAPSHOT_WRITE_INTENT_NONE = "";
+
+    /**
+     * 显式续跑意图：仅允许 {@code SUSPENDED+inFlight -> RUNNING}。
+     */
+    private static final String SNAPSHOT_WRITE_INTENT_RESUME = "resume";
+
+    /**
+     * 显式 provider-gone 意图：仅允许 {@code SUSPENDED+inFlight -> FAILED}。
+     */
+    private static final String SNAPSHOT_WRITE_INTENT_PROVIDER_GONE = "provider-gone";
+
+    /**
      * fence 写：{@code fence ≤ 本次 epoch} 才写快照并把 fence 推到该 epoch（否则 0 = 拒写）。
      */
     private static final RedisScript<Long> FENCED_SET_SCRIPT = new DefaultRedisScript<>("""
@@ -562,41 +577,261 @@ public class RunStore {
             """, Long.class);
 
     /**
-     * <b>取消优先状态守卫</b>（无租约分支）：先读轻量状态键（{@code ai:runstate:}，缺失才解析快照原文），
-     * 阻止取消态被任何<b>非取消</b>状态覆盖（不只终态：RUNNING / SUSPENDED 的写同样不得从 CANCELLED 转出）；
-     * 写入时快照与状态键在<b>同一步</b>落库（同 tag、同 TTL）。
+     * 两处快照守卫共用的受控 JSON 形态 helper（单一 Java 常量来源，避免两段 Lua 拷贝漂移）。
      *
-     * <p>守卫从"仅 DONE"扩到 <b>DONE + FAILED</b>（三条失败出口
-     * {@code fail()} / {@code emptyReply()} / {@code AiController} 环外异常共用
-     * {@link #isTerminalSavedUnlessCancelled(RunSnapshot)}），再扩到<b>所有非取消状态</b>
-     * （重跑/续跑的 RUNNING、池饱和回落的 SUSPENDED 同样不得把 {@code CANCELLED} 翻案）。
-     *
-     * <p><b>轻量状态键优先</b>（性能专项）：先读 {@code KEYS[2]}（{@code ai:runstate:<runId>}）——
-     * 它只装一个状态串，比 cjson 解析整份快照便宜得多。只有<b>状态键缺失</b>（写失败 / 已被淘汰）
-     * 才回退解析快照原文，判定口径与快照一致；两者都不可读时按"可用性优先"照常写。
-     * 写入时快照与状态键在同一脚本步里落库（同 TTL），状态键因此不会与快照分叉。
-     *
-     * @param KEYS[1] 快照键
-     * @param KEYS[2] 轻量状态键（与快照同槽）
-     * @param ARGV[1] 快照 JSON
-     * @param ARGV[2] TTL（毫秒）
-     * @param ARGV[3] 本次要落的状态串
+     * <p>只在 cjson 已证明当前快照是 JSON 对象、且普通写遇到 SUSPENDED 挂起保护、
+     * 且 {@code inFlightToolCalls} 经 cjson 解析为空 table（{@code []} 与 {@code {}} 歧义）时调用；
+     * 显式意图写口不走该扫描：它只用 cjson 结果校验源状态与非空数组（{@code is_non_empty_array}）。
+     * 扫描仅做有界的顶层成员/字符串跳过，不解释业务字段；遇到重复的 {@code inFlightToolCalls} 键、
+     * 非空数组、非数组值、尾部多余内容或任何扫描异常均返回 {@code protected} 失败关闭。
      */
+    private static final String SNAPSHOT_GUARD_JSON_SHAPE_HELPERS = """
+            local function skip_ws(s, i)
+              if i > #s then
+                return i
+              end
+              local _, e = string.find(s, '^%s*', i)
+              return e + 1
+            end
+            local function skip_string(s, i)
+              i = i + 1
+              while i <= #s do
+                local c = string.sub(s, i, i)
+                if string.byte(c) == 92 then
+                  i = i + 2
+                elseif c == '"' then
+                  return i + 1
+                else
+                  i = i + 1
+                end
+              end
+              return nil
+            end
+            local function skip_container(s, i, open_c, close_c)
+              local depth = 0
+              while i <= #s do
+                local c = string.sub(s, i, i)
+                if c == '"' then
+                  i = skip_string(s, i)
+                  if not i then
+                    return nil
+                  end
+                else
+                  if c == open_c then
+                    depth = depth + 1
+                  elseif c == close_c then
+                    depth = depth - 1
+                    if depth == 0 then
+                      return i + 1
+                    end
+                  end
+                  i = i + 1
+                end
+              end
+              return nil
+            end
+            local function skip_value(s, i)
+              i = skip_ws(s, i)
+              local c = string.sub(s, i, i)
+              if c == '"' then
+                return skip_string(s, i)
+              elseif c == '{' then
+                return skip_container(s, i, '{', '}')
+              elseif c == '[' then
+                return skip_container(s, i, '[', ']')
+              elseif c == '' then
+                return nil
+              end
+              while i <= #s do
+                c = string.sub(s, i, i)
+                if c == ',' or c == '}' or c == ']' or string.match(c, '%s') then
+                  return i
+                end
+                i = i + 1
+              end
+              return #s + 1
+            end
+            local function is_non_empty_array(t)
+              if type(t) ~= 'table' then
+                return false
+              end
+              local n = #t
+              if n == 0 then
+                return false
+              end
+              local count = 0
+              for k, _ in pairs(t) do
+                if type(k) ~= 'number' or k < 1 or k > n or k % 1 ~= 0 then
+                  return false
+                end
+                count = count + 1
+              end
+              return count == n
+            end
+            local function inflight_shape(raw)
+              local i = skip_ws(raw, 1)
+              if string.sub(raw, i, i) ~= '{' then
+                return 'protected'
+              end
+              i = i + 1
+              local shape = 'absent'
+              local seen_inflight = false
+              while i <= #raw do
+                i = skip_ws(raw, i)
+                local c = string.sub(raw, i, i)
+                if c == '}' then
+                  local rest = skip_ws(raw, i + 1)
+                  if rest <= #raw then
+                    return 'protected'
+                  end
+                  break
+                elseif c == ',' then
+                  i = i + 1
+                elseif c == '"' then
+                  local key_end = skip_string(raw, i)
+                  if not key_end then
+                    return 'protected'
+                  end
+                  local ok, key = pcall(cjson.decode, string.sub(raw, i, key_end - 1))
+                  if not ok or type(key) ~= 'string' then
+                    return 'protected'
+                  end
+                  i = skip_ws(raw, key_end)
+                  if string.sub(raw, i, i) ~= ':' then
+                    return 'protected'
+                  end
+                  i = skip_ws(raw, i + 1)
+                  local value_start = i
+                  local value_end = skip_value(raw, i)
+                  if not value_end then
+                    return 'protected'
+                  end
+                  if key == 'inFlightToolCalls' then
+                    if seen_inflight then
+                      return 'protected'
+                    end
+                    seen_inflight = true
+                    if string.sub(raw, value_start, value_start) ~= '[' then
+                      return 'protected'
+                    end
+                    local inner = string.sub(raw, value_start + 1, value_end - 2)
+                    if string.match(inner, '^%s*$') then
+                      shape = 'empty_array'
+                    else
+                      return 'protected'
+                    end
+                  end
+                  i = value_end
+                elseif c == '' then
+                  break
+                else
+                  return 'protected'
+                end
+              end
+              return shape
+            end
+            """;
+
+    /**
+     * <b>取消优先 + 挂起保护状态守卫</b>（无租约分支）：同一原子步内读取轻量状态键
+     * （{@code ai:runstate:<runId>}）与当前快照，阻止取消态被任何<b>非取消</b>状态覆盖，
+     * 并阻止普通 {@code DONE/FAILED/RUNNING} 覆盖 {@code SUSPENDED+inFlight} 的挂起工具轮。
+     *
+     * <p>判据（与持租分支同口径）：
+     * <ol>
+     * <li>取消吸收：状态键为 {@code CANCELLED}，或快照 {@code status=CANCELLED} /
+     *     {@code cancelled=true} ⇒ 拒写（同脚本总是读取并解析当前快照）；</li>
+     * <li>意图/目标核对：未知意图、{@code resume} 非 {@code RUNNING}、{@code provider-gone} 非
+     *     {@code FAILED} 一律拒写；普通写无绕过；</li>
+     * <li>显式意图源校验：仅当状态键与当前快照均为 {@code SUSPENDED}、且当前
+     *     {@code inFlightToolCalls} 为合法非空数组时，才放行 {@code resume->RUNNING} 与
+     *     {@code provider-gone->FAILED}；快照缺失/坏 JSON、状态键缺失/非 SUSPENDED/与快照不一致、
+     *     非挂起源状态或非法 {@code inFlightToolCalls} 即使显式意图也失败关闭。合法非空数组直接
+     *     使用 cjson 结果短路，不扫描 raw；</li>
+     * <li>挂起保护（普通写）：当前状态键或当前快照表明 {@code SUSPENDED} 时，解析 {@code inFlightToolCalls}：
+     *     缺省或 {@code []} = 非挂起工具轮（放行）；非空数组 = 受保护挂起轮；
+     *     非数组/对象/非法结构、或 SUSPENDED 下快照缺失/坏 JSON = 无法证明安全（失败关闭，拒写）；
+     *     状态键存在但快照存在且解不开同样失败关闭。目标 {@code CANCELLED}/{@code SUSPENDED} 放行；</li>
+     * <li>只有通过全部判据才在同一脚本步写入快照与状态键（同 TTL），脚本返回 1；否则返回 0。</li>
+     * </ol>
+     *
+     * <p><b>原始 JSON 形态边界</b>：Redis cjson 会把 {@code []} 与 {@code {}} 都解成空 table，顶层数组也解成
+     * table。脚本因此先要求顶层非空白首字符为 {@code '{'}。普通挂起保护只在 cjson 空 table 歧义时调用受控的
+     * 顶层成员扫描（跳过字符串/转义与嵌套值，不解释业务字段）：字段缺省或 cjson 已证非空数组/非 table
+     * 直接按类型判定，均不扫描 raw；显式意图仅在 cjson 已证 {@code SUSPENDED+非空数组} 后短路，同样不扫描 raw；
+     * 重复的 {@code inFlightToolCalls} 键一律失败关闭。仅字段缺省或显式空数组（允许空白）视为非挂起工具轮；
+     * 空对象、重复键、对象/标量/null 或扫描异常均失败关闭。合法 JSON 仍以 cjson 解析结果为准。
+     *
+     * @param KEYS[1] 快照键 / {@code KEYS[2]} 轻量状态键（与快照同槽）
+     * @param ARGV[1] 快照 JSON / {@code ARGV[2]} TTL（毫秒）/ {@code ARGV[3]} 目标状态串 /
+     * {@code ARGV[4]} 意图（空 = 普通写；{@code resume} / {@code provider-gone}）
+    */
     private static final RedisScript<Long> TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT = new DefaultRedisScript<>("""
             -- TERMINAL_SET_IF_NOT_CANCELLED
+            """ + SNAPSHOT_GUARD_JSON_SHAPE_HELPERS + """
             local state = redis.call('GET', KEYS[2])
             if state == 'CANCELLED' then
               return 0
             end
-            if not state then
-              local current = redis.call('GET', KEYS[1])
-              if current then
-                local ok, snapshot = pcall(cjson.decode, current)
-                -- 解不开的旧值不冒充取消态（本进程写出的快照恒为合法 JSON）：按可用性优先照常写
-                if ok and type(snapshot) == 'table'
-                    and (snapshot.status == 'CANCELLED' or snapshot.cancelled == true) then
-                  return 0
+            local current = redis.call('GET', KEYS[1])
+            local snapshot = nil
+            local decoded = false
+            if current then
+              local first = skip_ws(current, 1)
+              local object_json = string.sub(current, first, first) == '{'
+              local ok, obj = pcall(cjson.decode, current)
+              if ok and type(obj) == 'table' and object_json then
+                snapshot = obj
+                decoded = true
+              end
+            end
+            if decoded and (snapshot.status == 'CANCELLED' or snapshot.cancelled == true) then
+              return 0
+            end
+            local target = ARGV[3]
+            local intent = ARGV[4] or ''
+            if intent ~= '' and intent ~= 'resume' and intent ~= 'provider-gone' then
+              return 0
+            end
+            if intent == 'resume' and target ~= 'RUNNING' then
+              return 0
+            end
+            if intent == 'provider-gone' and target ~= 'FAILED' then
+              return 0
+            end
+            local explicit = (target == 'RUNNING' and intent == 'resume')
+                or (target == 'FAILED' and intent == 'provider-gone')
+            if explicit then
+              if state ~= 'SUSPENDED' or not decoded or snapshot.status ~= 'SUSPENDED'
+                  or not is_non_empty_array(snapshot.inFlightToolCalls) then
+                return 0
+              end
+            elseif target == 'DONE' or target == 'FAILED' or target == 'RUNNING' then
+              local suspended = (state == 'SUSPENDED') or (decoded and snapshot.status == 'SUSPENDED')
+              local protected = false
+              if suspended then
+                if decoded then
+                  local inflight = snapshot.inFlightToolCalls
+                  if inflight == nil then
+                    protected = false
+                  elseif type(inflight) ~= 'table' then
+                    protected = true
+                  elseif #inflight > 0 or next(inflight) ~= nil then
+                    protected = true
+                  else
+                    local shape = inflight_shape(current)
+                    if shape ~= 'absent' and shape ~= 'empty_array' then
+                      protected = true
+                    end
+                  end
+                else
+                  protected = true
                 end
+              elseif current and not decoded then
+                protected = true
+              end
+              if protected then
+                return 0
               end
             end
             redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
@@ -605,15 +840,18 @@ public class RunStore {
             """, Long.class);
 
     /**
-     * 取消优先状态守卫（持租分支）：同一原子段内同时校验原 fence 与取消态；非取消状态都走本脚本。
-     *
-     * <p>取消判据与无租约分支同源（{@link #TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT}）：状态键优先、
-     * 缺失才 cjson 解析快照；写快照的同时把状态键一并刷新（同 TTL）。
+     * 取消优先 + 挂起保护状态守卫（持租分支）：先校验 fence，再执行与无租约分支相同的
+     * 取消吸收、意图/目标核对、显式意图源校验与 {@code SUSPENDED+inFlight} 保护（判据、cjson 空 table/
+     * 顶层数组的原始 JSON 形态边界同 {@link #TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT}）；
+     * 通过后同一步写快照、fence 与状态键。
      *
      * @param KEYS[1] 快照键 / {@code KEYS[2]} fence / {@code KEYS[3]} 轻量状态键
+     * @param ARGV[1] 快照 JSON / {@code ARGV[2]} epoch / {@code ARGV[3]} TTL（毫秒）/
+     * {@code ARGV[4]} 目标状态串 / {@code ARGV[5]} 意图（空 = 普通写；{@code resume} / {@code provider-gone}）
      */
     private static final RedisScript<Long> FENCED_TERMINAL_SET_SCRIPT = new DefaultRedisScript<>("""
             -- FENCED_TERMINAL_SET
+            """ + SNAPSHOT_GUARD_JSON_SHAPE_HELPERS + """
             local fence = redis.call('GET', KEYS[2])
             if fence and tonumber(fence) > tonumber(ARGV[2]) then
               return 0
@@ -622,14 +860,65 @@ public class RunStore {
             if state == 'CANCELLED' then
               return 0
             end
-            if not state then
-              local current = redis.call('GET', KEYS[1])
-              if current then
-                local ok, snapshot = pcall(cjson.decode, current)
-                if ok and type(snapshot) == 'table'
-                    and (snapshot.status == 'CANCELLED' or snapshot.cancelled == true) then
-                  return 0
+            local current = redis.call('GET', KEYS[1])
+            local snapshot = nil
+            local decoded = false
+            if current then
+              local first = skip_ws(current, 1)
+              local object_json = string.sub(current, first, first) == '{'
+              local ok, obj = pcall(cjson.decode, current)
+              if ok and type(obj) == 'table' and object_json then
+                snapshot = obj
+                decoded = true
+              end
+            end
+            if decoded and (snapshot.status == 'CANCELLED' or snapshot.cancelled == true) then
+              return 0
+            end
+            local target = ARGV[4]
+            local intent = ARGV[5] or ''
+            if intent ~= '' and intent ~= 'resume' and intent ~= 'provider-gone' then
+              return 0
+            end
+            if intent == 'resume' and target ~= 'RUNNING' then
+              return 0
+            end
+            if intent == 'provider-gone' and target ~= 'FAILED' then
+              return 0
+            end
+            local explicit = (target == 'RUNNING' and intent == 'resume')
+                or (target == 'FAILED' and intent == 'provider-gone')
+            if explicit then
+              if state ~= 'SUSPENDED' or not decoded or snapshot.status ~= 'SUSPENDED'
+                  or not is_non_empty_array(snapshot.inFlightToolCalls) then
+                return 0
+              end
+            elseif target == 'DONE' or target == 'FAILED' or target == 'RUNNING' then
+              local suspended = (state == 'SUSPENDED') or (decoded and snapshot.status == 'SUSPENDED')
+              local protected = false
+              if suspended then
+                if decoded then
+                  local inflight = snapshot.inFlightToolCalls
+                  if inflight == nil then
+                    protected = false
+                  elseif type(inflight) ~= 'table' then
+                    protected = true
+                  elseif #inflight > 0 or next(inflight) ~= nil then
+                    protected = true
+                  else
+                    local shape = inflight_shape(current)
+                    if shape ~= 'absent' and shape ~= 'empty_array' then
+                      protected = true
+                    end
+                  end
+                else
+                  protected = true
                 end
+              elseif current and not decoded then
+                protected = true
+              end
+              if protected then
+                return 0
               end
             end
             redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
@@ -1489,7 +1778,7 @@ public class RunStore {
         snapshot.freezeReasoningEffort(reasoningEffort);
         registerSessionRun(runId, sessionId, identity);
         primeRunIndexRepair(snapshot, runId);
-        if (!isPersisted(snapshot)) {
+        if (!isPersisted(snapshot, SNAPSHOT_WRITE_INTENT_NONE)) {
             throw new AiStateUnavailableException("Failed to write run snapshot " + runId
                     + " (initial snapshot write refused: current snapshot is cancelled or this instance lacks resume authority)");
         }
@@ -1572,16 +1861,27 @@ public class RunStore {
      * <p>写终态时 best-effort 释放本实例持有的续跑租约（{@link #releaseRunLease}）—— 正常收尾的轮
      * 不该让下一个实例等 TTL。
      *
-     * <h2>取消优先状态 CAS（状态键优先）</h2>
+     * <h2>取消优先 + 挂起保护状态 CAS（同脚本读状态键与快照）</h2>
      * <b>所有非取消状态</b>（{@code RUNNING} / {@code SUSPENDED} / {@code DONE} / {@code FAILED}）的写
-     * 都走一次状态 CAS：Lua 在<b>同一个原子步</b>里先读轻量状态键 {@code ai:runstate:<runId>}
-     * （与快照<b>同 hash tag ⇒ 同槽</b>），读到 {@code CANCELLED} ⇒ <b>拒写并直接返回</b>（不覆盖取消终态，
-     * 也不执行后面的会话索引 / 租约副作用）；<b>状态键缺失</b>时才回退 {@code cjson} 解析<b>当前</b>快照
-     * （判 {@code status=CANCELLED} 或 {@code cancelled=true}，快照口径不变），两者都不可读则按
-     * "可用性优先"照常写。持租分支用 {@link #FENCED_TERMINAL_SET_SCRIPT}
+     * 都走一次状态 CAS：Lua 在<b>同一个原子步</b>里读取轻量状态键 {@code ai:runstate:<runId>}
+     * （与快照<b>同 hash tag ⇒ 同槽</b>）并<b>总是读取、解析当前快照</b>（不因状态键缺失而跳过解析）：
+     * 状态键为 {@code CANCELLED}，或当前快照解码为 {@code status=CANCELLED} / {@code cancelled=true}
+     * ⇒ <b>拒写并直接返回</b>（不覆盖取消终态，也不执行后面的会话索引 / 租约副作用）。
+     * <p><b>挂起工具轮保护</b>：同一脚本步内，当前快照为 {@code SUSPENDED} 且
+     * {@code inFlightToolCalls} 非空时，普通目标 {@code DONE} / {@code FAILED} / {@code RUNNING} 拒写；
+     * SUSPENDED 下快照缺失/坏 JSON、{@code inFlightToolCalls} 非数组或非法结构同样失败关闭；
+     * 非 SUSPENDED 状态下当前快照存在但不可解码同样失败关闭。
+     * 仅 {@link #isResumeRunningSavedUnlessCancelled(RunSnapshot)}（{@code resume -> RUNNING}）与
+     * {@link #isProviderGoneFailedSavedUnlessCancelled(RunSnapshot)}（{@code provider-gone -> FAILED}）
+     * 两个目标绑定写口可放行对应转换，且仅当状态键与当前快照均为 {@code SUSPENDED}、当前
+     * {@code inFlightToolCalls} 为合法非空数组；快照缺失/坏 JSON、状态键缺失或非 SUSPENDED、状态不一致、
+     * 非挂起源状态或非法 {@code inFlightToolCalls} 即使显式意图也拒绝。普通写没有 bypass。
+     * 目标 {@code CANCELLED}/{@code SUSPENDED} 放行。
+     * 持租分支用 {@link #FENCED_TERMINAL_SET_SCRIPT}
      * （fence 比较在同一脚本内），无租约分支用
      * {@link #TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT}；两条脚本都在<b>同一步里把快照与状态键一起写入</b>
      * （同 TTL），状态键因此不会与快照分叉，并随快照<b>同生同死</b>（{@link #deleteRun} 一并删）。
+     * 无租约脚本返回 {@code null} 按未写失败关闭（不执行成功联动、无 plain SET 回退）。
      * fence 语义不变；{@code CANCELLED} 自己的写不受限（幂等重写取消态照常落库）。
      *
      * <p><b>为什么 RUNNING / SUSPENDED 也在守卫内</b>：续跑入口都是先检查取消、
@@ -1602,7 +1902,7 @@ public class RunStore {
      * {@code ZH}/{@code EN}；缺失或非法直接拒绝且不落库。
      */
     public void save(RunSnapshot snapshot) {
-        isPersisted(snapshot);
+        isPersisted(snapshot, SNAPSHOT_WRITE_INTENT_NONE);
     }
 
     /**
@@ -1681,15 +1981,15 @@ public class RunStore {
     }
 
     /**
-     * 取消优先终态写的<b>可判定变体</b>：与 {@link #save} <b>同一条写路径、同一个
-     * 原子判据</b>，只是把"这一笔到底有没有落库"如实返回给调用方。
+     * 终态写的<b>可判定变体</b>：与 {@link #save} <b>同一条写路径、同一个原子判据</b>，
+     * 只是把"这一笔到底有没有落库"如实返回给调用方。
      *
      * <p>谁需要它：{@code fail()} / {@code emptyReply()} / {@code AiController} 的环外异常出口 ——
-     * 被守卫拒写（当前快照已是取消态）时，它们<b>不得</b>再发自己的失败终帧（取消侧会发
-     * {@code done{cancelled:true}}），否则一轮会出现两条终帧。
+     * 被守卫拒写时，它们不得直接发自己的失败终帧或一律取消：调用方必须重读当前权威快照再分流
+     * （只有取消态进入取消收尾；DONE/FAILED 走真实终局对账；SUSPENDED/RUNNING/未知走可恢复非归档未知）。
      *
-     * @return {@code true} = 已落库（或本就无需守卫生效）；{@code false} = 这一笔被拒写
-     * （当前快照是取消态，或本实例已无续跑权；也不改会话索引 / 租约）
+     * @return {@code true} = 已落库；{@code false} = 这一笔被拒写（取消吸收、挂起工具轮保护、
+     * 本实例无续跑权/fence 或权威不可确认；不改会话索引 / 租约）
      */
     public boolean isTerminalSavedUnlessCancelled(RunSnapshot snapshot) {
         return isStatusSavedUnlessCancelled(snapshot);
@@ -1706,15 +2006,49 @@ public class RunStore {
      *
      * <p>为什么重跑不能直接用 {@link #save}：入口的 {@code cancelStateOutcome} 检查与这笔记账之间
      * 没有原子性，而 {@code save} 的返回值是 void —— 即使守卫拒写，调用方也无从知道，仍会继续
-     * 交棒线程池驱动这一轮。本方法把拒写变成可分支的事实：{@code false} ⇒ 取消已先到，
-     * 调用方必须返回取消语义、<b>不得</b>再驱动。
+     * 交棒线程池驱动这一轮。本方法把拒写变成可分支的事实。
      *
-     * @return {@code true} = 已落库；{@code false} = 这一笔被拒写（当前快照是取消态，<b>或</b>
-     * 本实例已无续跑权 / fence 已推进到更高 epoch）。调用方必须复核后再决定取消语义
-     * 还是续跑权语义，不能一律当成"已取消"。
+     * <p><b>{@code false} 不还原历史原因</b>：它同时覆盖取消吸收、挂起工具轮保护、丢租/不可确认与
+     * fence 推进。调用方必须重读当前权威快照再分流：只有确认取消态才进入取消收尾；
+     * DONE/FAILED 走真实终局对账；SUSPENDED/RUNNING/null/读异常走可恢复未知。显式续跑恢复写 RUNNING
+     * 必须改用 {@link #isResumeRunningSavedUnlessCancelled(RunSnapshot)}，普通写没有 bypass。
+     *
+     * @return {@code true} = 已落库；{@code false} = 这一笔未写（取消态、挂起保护、无续跑权、fence 或
+     * 权威不可确认）。调用方不得一律当成"已取消"。
      */
     public boolean isStatusSavedUnlessCancelled(RunSnapshot snapshot) {
-        return isPersisted(snapshot);
+        return isPersisted(snapshot, SNAPSHOT_WRITE_INTENT_NONE);
+    }
+
+    /**
+     * <b>显式续跑意图</b>的 RUNNING 写口：只允许 {@code SUSPENDED+inFlight -> RUNNING} 这一条
+     * 受保护挂起轮的合法转换（与普通写同一原子守卫、同一读权重读路径）。
+     *
+     * <p>普通 {@code save} / {@link #isStatusSavedUnlessCancelled(RunSnapshot)} 没有 bypass：
+     * 对受保护挂起轮写 RUNNING 会被拒写。本方法仅供 {@code ResumeService} 的显式续跑恢复路径调用；
+     * 目标不是 RUNNING、意图与目标错配或未知意图在 Lua 内一律拒写；且仅当状态键与当前快照均为
+     * {@code SUSPENDED}、当前 {@code inFlightToolCalls} 为合法非空数组时才放行（快照缺失/坏 JSON、
+     * 状态键缺失或非 SUSPENDED、状态不一致或非法 inFlight 一律失败关闭）；脚本返回 null 同样失败关闭
+     * （不落库、无联动）。{@code false} 只代表"这一笔未写"，不还原历史原因；调用方须重读当前权威状态。
+     *
+     * @return {@code true} = 已落库；{@code false} = 未写（取消吸收 / 非法或非挂起源 / 挂起保护 / 陈旧 fence / 权威不可确认）
+     */
+    public boolean isResumeRunningSavedUnlessCancelled(RunSnapshot snapshot) {
+        return isPersisted(snapshot, SNAPSHOT_WRITE_INTENT_RESUME);
+    }
+
+    /**
+     * <b>显式 provider-gone 意图</b>的 FAILED 写口：只允许确定 provider-gone 路径执行
+     * {@code SUSPENDED+inFlight -> FAILED}。
+     *
+     * <p>普通写没有 bypass；与普通写共用 {@code SUSPENDED+inFlight} 保护、取消吸收与 fence 语义。
+     * 仅当状态键与当前快照均为 {@code SUSPENDED}、当前 {@code inFlightToolCalls} 为合法非空数组时
+     * 才放行；快照缺失/坏 JSON、状态键缺失或非 SUSPENDED、状态不一致或非法 inFlight 即使显式意图也拒绝。
+     * 意图/目标错配（例如 provider-gone + RUNNING）、未知意图或脚本 null 均拒写；
+     * {@code false} 后调用方须按当前权威状态分流，不一律当成取消。
+     */
+    public boolean isProviderGoneFailedSavedUnlessCancelled(RunSnapshot snapshot) {
+        return isPersisted(snapshot, SNAPSHOT_WRITE_INTENT_PROVIDER_GONE);
     }
 
     /**
@@ -1894,13 +2228,13 @@ public class RunStore {
         return RunContextScope.open(owner);
     }
 
-    private boolean isPersisted(RunSnapshot snapshot) {
+    private boolean isPersisted(RunSnapshot snapshot, String intent) {
         try (RunContextScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
-            return isPersistedInScope(snapshot);
+            return isPersistedInScope(snapshot, intent);
         }
     }
 
-    private boolean isPersistedInScope(RunSnapshot snapshot) {
+    private boolean isPersistedInScope(RunSnapshot snapshot, String intent) {
         snapshot.setUpdatedAtMs(System.currentTimeMillis());
         String runId = snapshot.getRunId();
         // 续租 fencing 收口批：写权限由 authority 判定，不再用 epoch==0 当"可写"。
@@ -1922,16 +2256,16 @@ public class RunStore {
         if (epoch > 0L) {
             // 持租：fenced 脚本已在同一步落快照 + fence + 状态键（取消态由脚本自身拒写），
             // 成功即完成本次写入 —— 不得再执行无 fence 的 plain 重写，否则旧视图会覆盖接管者的新 JSON。
-            if (!isFencedPersisted(runId, snapshot, guardedStatus, json, epoch, state)) {
+            if (!isFencedPersisted(runId, snapshot, guardedStatus, json, epoch, state, intent)) {
                 return false;
             }
         } else {
-            // 无租约（NEVER_HELD）：保留 plain 写与取消守卫；lease-less 观测只属于这一支。
+            // 无租约（NEVER_HELD）：保留 plain 写与守卫；lease-less 观测只属于这一支。
             warnIfFenceIsAhead(runId);
             try {
                 if (guardedStatus) {
-                    if (!isTerminalSetIfNotCancelled(runId, json, state)) {
-                        log.warn("{} refused snapshot write runId={} (snapshot already cancelled: not overwriting CANCELLED, no index/lease change)", snapshot.getStatus(), runId);
+                    if (!isTerminalSetIfNotCancelled(runId, json, state, intent)) {
+                        log.warn("{} refused snapshot write runId={} (cancel-first or suspended-round guard refused: no cancel overwrite, no parked overwrite, no index/lease change)", snapshot.getStatus(), runId);
                         return false;
                     }
                 } else {
@@ -1955,8 +2289,8 @@ public class RunStore {
     }
 
     private boolean isFencedPersisted(String runId, RunSnapshot snapshot, boolean guardedStatus, String json, long epoch,
-                                      String state) {
-        boolean written = guardedStatus ? isFencedTerminalSnapshotWritten(runId, json, epoch, state)
+                                      String state, String intent) {
+        boolean written = guardedStatus ? isFencedTerminalSnapshotWritten(runId, json, epoch, state, intent)
                 : isFencedSnapshotWritten(runId, json, epoch, state);
         if (written) {
             return true;
@@ -1967,7 +2301,7 @@ public class RunStore {
                 log.warn("STALE_EPOCH refused snapshot write runId={} status={} epoch={} fence={} (fence advanced to a higher epoch: another instance took over this run)", runId, snapshot.getStatus(),
                         epoch, fence);
             } else {
-                log.warn("{} refused snapshot write runId={} epoch={} (stale fence or snapshot already cancelled: not overwriting CANCELLED, no index/lease change)", snapshot.getStatus(), runId, epoch);
+                log.warn("{} refused snapshot write runId={} epoch={} (stale fence or cancel/suspended guard refused: snapshot already cancelled or parked round protected; no index/lease change)", snapshot.getStatus(), runId, epoch);
             }
         } else {
             log.warn("STALE_EPOCH refused snapshot write runId={} epoch={} (fence advanced to a higher epoch: another instance took over this run)", runId, epoch);
@@ -2112,20 +2446,6 @@ public class RunStore {
             this.redis.execute(RUN_STATE_CAS_DELETE_SCRIPT, List.of(runStateKey(runId)), expectedState);
         } catch (RuntimeException rollbackEx) {
             log.warn("lightweight state key rollback failed runId={} (leftover CANCELLED only rejects non-cancel writes more strictly)", runId, rollbackEx);
-        }
-    }
-
-    /**
-     * 轻量状态键的 best-effort 写（只服务"快照已单独落库"的补偿路径）。
-     *
-     * <p>状态键是判活/守卫的加速面：缺失时读侧回退解析快照（见 {@link #runStatus(String)} 与
-     * Lua 守卫），所以这里失败只记 WARN —— 不能把一次已落库的终态伪报成写失败。
-     */
-    private void writeRunStateBestEffort(String runId, String state) {
-        try {
-            this.redis.opsForValue().set(runStateKey(runId), state, ttlFor(runId));
-        } catch (RuntimeException ex) {
-            log.warn("lightweight state key write failed runId={} state={} (liveness/guards fall back to snapshot)", runId, state, ex);
         }
     }
 
@@ -2426,17 +2746,18 @@ public class RunStore {
     }
 
     /**
-     * 取消优先终态的持租写：fence 校验与 {@link #isFencedSnapshotWritten} 逐字相同，外加"当前快照已是取消态 ⇒ 拒写"
-     * （状态键优先、缺失才 {@code cjson} 解析快照，见 {@link #FENCED_TERMINAL_SET_SCRIPT}）。
+     * 取消优先 + 挂起保护的持租写：fence 校验与 {@link #isFencedSnapshotWritten} 逐字相同，外加
+     * 取消吸收（状态键与 {@code cjson} 解析后的当前快照同脚本核对）、意图/目标核对与
+     * {@code SUSPENDED+inFlight} 保护（见 {@link #FENCED_TERMINAL_SET_SCRIPT}）。
      *
-     * @return false = 陈旧 epoch <b>或</b> 当前快照是取消态（两者都不落库、不改索引）
+     * @return false = 陈旧 epoch、当前快照是取消态、挂起保护拒写或意图/目标不合法（都不落库、不改索引）
      */
-    private boolean isFencedTerminalSnapshotWritten(String runId, String json, long epoch, String state) {
+    private boolean isFencedTerminalSnapshotWritten(String runId, String json, long epoch, String state, String intent) {
         Duration ttl = ttlFor(runId);
         try {
             Long result = this.redis.execute(FENCED_TERMINAL_SET_SCRIPT,
                     List.of(runKey(runId), fenceKey(runId), runStateKey(runId)), json, String.valueOf(epoch),
-                    String.valueOf(ttl.toMillis()), state);
+                    String.valueOf(ttl.toMillis()), state, intent);
             return result != null && result > 0L;
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
@@ -2444,24 +2765,27 @@ public class RunStore {
     }
 
     /**
-     * 取消优先终态的无租约写（E3 plain 分支）：同一原子步内"当前快照已是取消态 ⇒ 拒写"，否则写快照
-     * 并把轻量状态键一并刷新（同 TTL）。不持租的路径没有别的原状态检查：守卫先读状态键、
-     * 缺失才解析快照，因此状态键缺失时仍按快照判据收敛。
+     * 取消优先 + 挂起保护的无租约写：同一原子步内执行取消吸收、意图/目标核对与
+     * {@code SUSPENDED+inFlight} 保护（见 {@link #TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT}）；
+     * 通过后写快照并把轻量状态键一并刷新（同 TTL）。
      *
-     * <p>也服务 FAILED（失败出口三条共用 {@link #isTerminalSavedUnlessCancelled}）。
+     * <p>脚本返回 {@code null}（未执行/替身未建模/包装层无返回值）按<b>未写失败关闭</b>：
+     * 不落快照、不写状态键、不执行任何成功联动，也不回退 plain SET。
      *
-     * @return false = 当前快照是取消态（不落库、不改索引）
+     * @return false = 取消吸收、挂起保护、意图/目标不合法或脚本未执行（不落库、不改索引）
      */
-    private boolean isTerminalSetIfNotCancelled(String runId, String json, String state) {
+    private boolean isTerminalSetIfNotCancelled(String runId, String json, String state, String intent) {
         Duration ttl = ttlFor(runId);
-        Long result = this.redis.execute(TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT,
-                List.of(runKey(runId), runStateKey(runId)), json, String.valueOf(ttl.toMillis()), state);
+        Long result;
+        try {
+            result = this.redis.execute(TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT,
+                    List.of(runKey(runId), runStateKey(runId)), json, String.valueOf(ttl.toMillis()), state, intent);
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
+        }
         if (result == null) {
-            // 生产脚本恒回 0/1；null 只可能来自"脚本没被执行"（替身未建模 / 包装层无返回值）。
-            // 不把"没判"折成"取消"（那会让一次成功轮的终态写凭空消失），按普通写落库。
-            this.redis.opsForValue().set(runKey(runId), json, ttl);
-            writeRunStateBestEffort(runId, state);
-            return true;
+            log.warn("snapshot guard script returned no result runId={} status={} (fail closed: not written, no plain fallback, no index/lease change)", runId, state);
+            return false;
         }
         return result > 0L;
     }
@@ -6077,7 +6401,7 @@ public class RunStore {
             }
             snapshot.setBudgetArmedAtMs(nextArmed);
             snapshot.setBudgetSkippedBatches(nextSkipped);
-            isPersisted(snapshot);
+            isPersisted(snapshot, SNAPSHOT_WRITE_INTENT_NONE);
         } catch (RuntimeException ex) {
             log.warn("in-turn budget armed snapshot write failed runId={} armedAtMs={} skippedBatches={} (tool loop not interrupted)", runId,
                     armedAtMs, skippedBatches, ex);

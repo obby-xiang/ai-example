@@ -285,6 +285,29 @@ class ResumeProviderGoneTerminalTest {
 	}
 
 	@Test
+	void providerGoneConvergenceUsesExplicitProviderGoneWriteIntentOnSuspendedToolRound() {
+		seedSuspendedSnapshot();
+		PendingToolCall pending = tool("c-provider-gone-intent", PendingToolCall.PENDING);
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setInFlightToolCalls(new java.util.ArrayList<>(List.of(pending)));
+		this.store.save(snapshot);
+		this.store.putPending(RUN_ID, pending);
+		when(this.chatService.failureHistory(any(RunSnapshot.class), any(), any(), anyString(), anyString()))
+			.thenAnswer(invocation -> this.codec.deserializeAll(
+					invocation.getArgument(0, RunSnapshot.class).getMessageJson()));
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.PROVIDER_GONE);
+		assertThat(this.store.providerGoneIntentCalls()).as("必须走显式 provider-gone 目标绑定写口")
+			.isEqualTo(1);
+		RunSnapshot after = this.store.get(RUN_ID);
+		assertThat(after.getStatus()).isEqualTo(RunSnapshot.FAILED);
+		assertThat(after.getInFlightToolCalls()).isEmpty();
+		assertThat(lastArchivedFrame().get("code")).isEqualTo(ErrorCodes.AI_PROVIDER_GONE);
+	}
+
+	@Test
 	void providerGoneFailureHistoryKeepsCreatedTaskAndJobIds() {
 		seedSuspendedSnapshot();
 		PendingToolCall settled = tool("c-create-task", PendingToolCall.EXECUTED);
@@ -509,8 +532,21 @@ class ResumeProviderGoneTerminalTest {
 
 		private volatile boolean failPendings;
 
+		private final java.util.concurrent.atomic.AtomicInteger providerGoneIntentCalls =
+				new java.util.concurrent.atomic.AtomicInteger();
+
 		void refuseWrites(LeaseService.LeaseAuthority authority) {
 			this.forced = authority;
+		}
+
+		int providerGoneIntentCalls() {
+			return this.providerGoneIntentCalls.get();
+		}
+
+		@Override
+		public boolean isProviderGoneFailedSavedUnlessCancelled(RunSnapshot snapshot) {
+			this.providerGoneIntentCalls.incrementAndGet();
+			return super.isProviderGoneFailedSavedUnlessCancelled(snapshot);
 		}
 
 		@Override

@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
@@ -15,11 +16,14 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolMeta;
+import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.client.ChatClient;
@@ -50,6 +54,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.SoftAssertions.assertSoftly;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -86,6 +91,12 @@ class EmptyReplyTerminalTest {
 
 	private static final String SESSION_ID = "s-empty-reply";
 
+	private static final String UNKNOWN_CALL_ID = "call-unknown";
+
+	private enum ParkedReadFault {
+		THROW, NULL, BAD_JSON
+	}
+
 	/**
 	 * 记录"失败终态已落库"的瞬间：并发用例用它把取消线程精确放到"写完 FAILED、还没发 error"这个窗口，
 	 * 从而区分"锁只包住写"与"锁包住写 + 终帧"两种实现。
@@ -95,6 +106,75 @@ class EmptyReplyTerminalTest {
 		private final CountDownLatch failedWritten = new CountDownLatch(1);
 
 		private boolean pendingReadFails;
+
+		private volatile ParkedReadFault parkedReadFault;
+
+		private boolean parkedFaultPending = true;
+
+		private final AtomicInteger parkedReads = new AtomicInteger();
+
+		private volatile java.util.function.Consumer<RunSnapshot> terminalRefusal;
+
+		private volatile String postRefusalRead;
+
+		void refuseTerminalWith(java.util.function.Consumer<RunSnapshot> refusal) {
+			this.terminalRefusal = refusal;
+		}
+
+		void failReadsAfterRefusal(String mode) {
+			this.postRefusalRead = mode;
+		}
+
+		void armParkedReadFault(ParkedReadFault fault) {
+			this.parkedReadFault = fault;
+			this.parkedFaultPending = true;
+			this.parkedReads.set(0);
+		}
+
+		void disarmParkedRead() {
+			this.parkedReadFault = null;
+		}
+
+		int parkedReads() {
+			return this.parkedReads.get();
+		}
+
+		@Override
+		public RunSnapshot get(String runId) {
+			if ("NULL".equals(this.postRefusalRead)) {
+				return null;
+			}
+			if ("THROW".equals(this.postRefusalRead)) {
+				throw new AiStateUnavailableException("post-refusal snapshot read failed");
+			}
+			ParkedReadFault current = this.parkedReadFault;
+			if (current == null) {
+				return super.get(runId);
+			}
+			this.parkedReads.incrementAndGet();
+			boolean inject = this.parkedFaultPending;
+			this.parkedFaultPending = false;
+			if (!inject) {
+				return super.get(runId);
+			}
+			if (current == ParkedReadFault.THROW) {
+				throw new AiStateUnavailableException("parked-round snapshot read unavailable");
+			}
+			if (current == ParkedReadFault.NULL) {
+				return null;
+			}
+			throw badSnapshotJson(runId);
+		}
+
+		private static IllegalStateException badSnapshotJson(String runId) {
+			try {
+				AiJsonUtils.OBJECT_MAPPER.readValue("{bad-json", RunSnapshot.class);
+			}
+			catch (Exception ex) {
+				return new IllegalStateException("Failed to read run snapshot " + runId, ex);
+			}
+			return new IllegalStateException("Failed to read run snapshot " + runId);
+		}
 
 		@Override
 		public List<PendingToolCall> pendings(String runId) {
@@ -114,6 +194,12 @@ class EmptyReplyTerminalTest {
 
 		@Override
 		public boolean isTerminalSavedUnlessCancelled(RunSnapshot snapshot) {
+			java.util.function.Consumer<RunSnapshot> refusal = this.terminalRefusal;
+			if (refusal != null) {
+				this.terminalRefusal = null;
+				refusal.accept(snapshot);
+				return false;
+			}
 			boolean written = super.isTerminalSavedUnlessCancelled(snapshot);
 			if (written && RunSnapshot.FAILED.equals(snapshot.getStatus())) {
 				this.failedWritten.countDown();
@@ -166,6 +252,8 @@ class EmptyReplyTerminalTest {
 	private ResilientChatService service;
 
 	private RequestContextUtils.SafeCloseable identity;
+
+	private List<String> suspendedMessageJson;
 
 	@BeforeEach
 	void setUp() {
@@ -807,7 +895,19 @@ class EmptyReplyTerminalTest {
 
 		FrameWire wire = runTurn();
 
-		assertThat(FrameContract.types(clientView(wire))).doesNotContain("retry").contains("error");
+		assertSoftly(softly -> {
+			List<String> archived = this.store.archivedTypes(RUN_ID);
+			softly.assertThat(archived).as("挂起工具轮不得重试、不得归档 FAILED/error")
+				.doesNotContain("retry", "error").doesNotContain("done");
+			RunSnapshot after = this.store.get(RUN_ID);
+			softly.assertThat(after.getStatus()).as("普通 emptyReply 不得覆盖 SUSPENDED+inFlight")
+				.isEqualTo(RunSnapshot.SUSPENDED);
+			softly.assertThat(after.getInFlightToolCalls()).hasSize(1);
+			softly.assertThat(FrameWire.normalize(wire.frames())).as("当前订阅收到可恢复非归档 unconfirmed")
+				.anySatisfy(frame -> assertThat(frame).containsEntry("type", "error")
+					.containsEntry("code", ErrorCodes.AI_REDIS_UNAVAILABLE)
+					.containsEntry("unconfirmed", true));
+		});
 		verify(this.chatModel).stream(any(Prompt.class));
 	}
 
@@ -908,6 +1008,49 @@ class EmptyReplyTerminalTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
 		assertThat(snapshot.getFinalText()).isEqualTo("半截正文");
+	}
+
+	@ParameterizedTest
+	@EnumSource(ParkedReadFault.class)
+	void unknownReadOnEmptyStopDoesNotRetryOrTerminalize(ParkedReadFault fault) {
+		List<String> beforeJson = seedSuspendedForUnknown();
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+			this.store.armParkedReadFault(fault);
+			return Flux.just(terminal("stop"));
+		});
+
+		FrameWire wire = runTurn();
+
+		assertUnknownEmptyOutcome(wire, beforeJson);
+	}
+
+	@ParameterizedTest
+	@EnumSource(ParkedReadFault.class)
+	void unknownReadOnEmptyLengthDoesNotRetryOrTerminalize(ParkedReadFault fault) {
+		List<String> beforeJson = seedSuspendedForUnknown();
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+			this.store.armParkedReadFault(fault);
+			return Flux.just(terminal("length"));
+		});
+
+		FrameWire wire = runTurn();
+
+		assertUnknownEmptyOutcome(wire, beforeJson);
+	}
+
+	@ParameterizedTest
+	@EnumSource(ParkedReadFault.class)
+	void unknownReadOnVisibleLengthDoesNotFailOrTerminalize(ParkedReadFault fault) {
+		this.properties.getResilience().setMaxAttempts(3);
+		List<String> beforeJson = seedSuspendedForUnknown();
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+			this.store.armParkedReadFault(fault);
+			return Flux.just(chunk("半截正文"), terminal("length"));
+		});
+
+		FrameWire wire = runTurn();
+
+		assertUnknownEmptyOutcome(wire, beforeJson);
 	}
 
 	// ── ② 纯空白 → FAILED + EMPTY_REPLY（且已开的正文段先收尾） ──
@@ -1227,7 +1370,221 @@ class EmptyReplyTerminalTest {
 		assertThat(RunSnapshot.isTerminal(status)).as("null/空串/未知串都不是终态").isFalse();
 	}
 
+	// ── Task 2: emptyReplyLocked 拒写后按权威状态分流 ─────────────────────────
+
+	@Test
+	void emptyReplyRefusalDispatchesToCancelledFinalize() {
+		this.store.refuseTerminalWith(s -> {
+			s.setStatus(RunSnapshot.CANCELLED);
+			s.setCancelled(true);
+			s.setError("AI_RUN_CANCELLED：本轮由用户取消");
+		});
+
+		FrameWire wire = runEmptyReplyRefusalDrive();
+
+		assertSoftly(softly -> {
+			softly.assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+			softly.assertThat(this.store.archivedTypes(RUN_ID)).contains("done").doesNotContain("error");
+			softly.assertThat(this.store.archivedTypes(RUN_ID).stream().filter("done"::equals).count()).isEqualTo(1);
+		});
+	}
+
+	@Test
+	void emptyReplyRefusalDispatchesToDoneTerminalReconcile() {
+		this.store.refuseTerminalWith(s -> {
+			s.setStatus(RunSnapshot.DONE);
+			s.setCancelled(false);
+			s.setFinalText("已有成功终局");
+			s.setError(null);
+			s.setAttempts(1);
+		});
+
+		FrameWire wire = runEmptyReplyRefusalDrive();
+
+		assertSoftly(softly -> {
+			softly.assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
+			softly.assertThat(this.store.archivedTypes(RUN_ID)).contains("done").doesNotContain("error");
+		});
+	}
+
+	@Test
+	void emptyReplyRefusalDispatchesToFailedTerminalReconcile() {
+		this.store.refuseTerminalWith(s -> {
+			s.setStatus(RunSnapshot.FAILED);
+			s.setCancelled(false);
+			s.setError("REAL_FAILED：真实失败");
+		});
+
+		FrameWire wire = runEmptyReplyRefusalDrive();
+
+		assertSoftly(softly -> {
+			softly.assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+			softly.assertThat(this.store.archivedTypes(RUN_ID)).contains("error");
+			softly.assertThat(FrameWire.normalize(wire.frames()))
+				.noneMatch(frame -> "error".equals(frame.get("type")) && Boolean.TRUE.equals(frame.get("unconfirmed")));
+		});
+	}
+
+	@Test
+	void emptyReplyRefusalOnSuspendedRoundKeepsParkedAndEmitsRecoverableUnconfirmed() {
+		this.store.refuseTerminalWith(s -> {
+			s.setStatus(RunSnapshot.SUSPENDED);
+			s.setCancelled(false);
+			s.setInFlightToolCalls(List.of(pendingFrontendCallForUnknown()));
+			s.setError(null);
+		});
+
+		FrameWire wire = runEmptyReplyRefusalDrive();
+
+		assertRecoverableEmptyRefusal(wire, RunSnapshot.SUSPENDED, 1);
+	}
+
+	@Test
+	void emptyReplyRefusalOnRunningRoundDoesNotCancelAndEmitsRecoverableUnconfirmed() {
+		this.store.refuseTerminalWith(s -> {
+			s.setStatus(RunSnapshot.RUNNING);
+			s.setCancelled(false);
+			s.setInFlightToolCalls(new ArrayList<>());
+			s.setError(null);
+		});
+
+		FrameWire wire = runEmptyReplyRefusalDrive();
+
+		assertRecoverableEmptyRefusal(wire, RunSnapshot.RUNNING, 0);
+	}
+
+	@Test
+	void emptyReplyRefusalOnNullAuthoritativeReadEmitsRecoverableUnconfirmed() {
+		this.store.refuseTerminalWith(s -> this.store.failReadsAfterRefusal("NULL"));
+
+		FrameWire wire = runEmptyReplyRefusalDrive();
+
+		assertSoftly(softly -> {
+			softly.assertThat(this.store.archivedTypes(RUN_ID)).as("权威读为 null 时不得取消或归档终帧")
+				.doesNotContain("done", "error");
+			softly.assertThat(FrameWire.normalize(wire.frames())).anySatisfy(frame -> assertThat(frame)
+				.containsEntry("type", "error").containsEntry("code", ErrorCodes.AI_REDIS_UNAVAILABLE)
+				.containsEntry("unconfirmed", true));
+		});
+	}
+
+	@Test
+	void emptyReplyRefusalOnThrowingAuthoritativeReadEmitsRecoverableUnconfirmed() {
+		this.store.refuseTerminalWith(s -> this.store.failReadsAfterRefusal("THROW"));
+
+		FrameWire wire = runEmptyReplyRefusalDrive();
+
+		assertSoftly(softly -> {
+			softly.assertThat(this.store.archivedTypes(RUN_ID)).as("权威读异常时不得取消或归档终帧")
+				.doesNotContain("done", "error");
+			softly.assertThat(FrameWire.normalize(wire.frames())).anySatisfy(frame -> assertThat(frame)
+				.containsEntry("type", "error").containsEntry("code", ErrorCodes.AI_REDIS_UNAVAILABLE)
+				.containsEntry("unconfirmed", true));
+		});
+	}
+
+	@Test
+	void concurrentCancelWinningDuringEmptyReplyRefusalArchivesSingleDone() {
+		this.store.refuseTerminalWith(s -> {
+			RunSnapshot cancelled = snapshotCancelled("并发取消已落库");
+			this.store.save(cancelled);
+		});
+
+		FrameWire wire = runEmptyReplyRefusalDrive();
+
+		assertSoftly(softly -> {
+			softly.assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+			List<String> archived = this.store.archivedTypes(RUN_ID);
+			softly.assertThat(archived).contains("done").doesNotContain("error");
+			softly.assertThat(archived.stream().filter("done"::equals).count())
+				.as("取消与未知并发只能有一个真实归档终局").isEqualTo(1);
+			softly.assertThat(FrameWire.normalize(wire.frames()))
+				.noneMatch(frame -> "error".equals(frame.get("type")));
+		});
+	}
+
+	private FrameWire runEmptyReplyRefusalDrive() {
+		this.properties.getResilience().setMaxAttempts(1);
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("stop")));
+		return runTurn();
+	}
+
+	private void assertRecoverableEmptyRefusal(FrameWire wire, String status, int inFlight) {
+		assertSoftly(softly -> {
+			RunSnapshot after = this.store.get(RUN_ID);
+			softly.assertThat(after.getStatus()).as("拒写后不得改写成其他状态").isEqualTo(status);
+			softly.assertThat(after.getInFlightToolCalls()).hasSize(inFlight);
+			softly.assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("done", "error");
+			List<Map<String, Object>> live = FrameWire.normalize(wire.frames());
+			softly.assertThat(live).anySatisfy(frame -> assertThat(frame)
+				.containsEntry("type", "error").containsEntry("code", ErrorCodes.AI_REDIS_UNAVAILABLE)
+				.containsEntry("unconfirmed", true));
+			softly.assertThat(live).noneMatch(frame -> "done".equals(frame.get("type")));
+		});
+	}
+
+	private RunSnapshot snapshotCancelled(String error) {
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setStatus(RunSnapshot.CANCELLED);
+		snapshot.setCancelled(true);
+		snapshot.setError(error);
+		return snapshot;
+	}
+
+	private static PendingToolCall pendingFrontendCallForUnknown() {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("call-concurrent");
+		pending.setName("navigate_to");
+		pending.setKind(PendingToolCall.KIND_FRONTEND);
+		pending.setStatus(PendingToolCall.PENDING);
+		return pending;
+	}
+
 	// ───────────────────────── 辅助 ─────────────────────────
+
+	private List<String> seedSuspendedForUnknown() {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(UNKNOWN_CALL_ID);
+		pending.setName("navigate_to");
+		pending.setKind(PendingToolCall.KIND_FRONTEND);
+		pending.setStatus(PendingToolCall.PENDING);
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		snapshot.setInFlightToolCalls(List.of(pending));
+		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("你好"))));
+		this.store.save(snapshot);
+		this.suspendedMessageJson = snapshot.getMessageJson();
+		this.store.putPending(RUN_ID, pending);
+		this.store.markRequestEmitted(RUN_ID, UNKNOWN_CALL_ID, 777L);
+		return this.suspendedMessageJson;
+	}
+
+	private void assertUnknownEmptyOutcome(FrameWire wire, List<String> beforeJson) {
+		this.store.disarmParkedRead();
+		verify(this.chatModel, org.mockito.Mockito.times(1)).stream(any(Prompt.class));
+		assertSoftly(softly -> {
+			softly.assertThat(this.store.parkedReads()).as("同次判定只读取一次三态").isEqualTo(1);
+			RunSnapshot after = this.store.get(RUN_ID);
+			softly.assertThat(after.getStatus()).as("UNKNOWN 不得写 FAILED/CANCELLED/DONE")
+				.isEqualTo(RunSnapshot.SUSPENDED);
+			softly.assertThat(after.getInFlightToolCalls()).hasSize(1);
+			softly.assertThat(after.getMessageJson()).isEqualTo(beforeJson);
+			softly.assertThat(after.getFinalText()).isNull();
+			softly.assertThat(after.getError()).isNull();
+			PendingToolCall pending = this.store.pending(RUN_ID, UNKNOWN_CALL_ID);
+			softly.assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+			softly.assertThat(pending.getReq()).isTrue();
+			softly.assertThat(pending.getReqAtMs()).isEqualTo(777L);
+			softly.assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("done", "error");
+			List<Map<String, Object>> live = FrameWire.normalize(wire.frames());
+			softly.assertThat(live).anySatisfy(frame -> assertThat(frame)
+				.containsEntry("type", "error")
+				.containsEntry("code", ErrorCodes.AI_REDIS_UNAVAILABLE)
+				.containsEntry("unconfirmed", true));
+			softly.assertThat(live).noneMatch(frame ->
+				"done".equals(frame.get("type")) || "retry".equals(frame.get("type")));
+		});
+	}
 
 	private void declareTool(String name, ToolMeta.RiskLevel risk) {
 		ToolMeta meta = new ToolMeta();

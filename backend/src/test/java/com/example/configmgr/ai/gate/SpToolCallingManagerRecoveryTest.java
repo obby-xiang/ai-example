@@ -44,6 +44,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -349,6 +350,34 @@ class SpToolCallingManagerRecoveryTest {
 		AssistantMessage suppressed = ReflectionTestUtils.invokeMethod(SpToolCallingManager.class,
 				"assistantWithTurnContent", withReasoning, "", "", true);
 		assertThat(suppressed.getMetadata()).doesNotContainKey("reasoningContent");
+	}
+
+	// ── Task 2: 普通工具跳写口默认受挂起轮保护 ───────────────────────────────
+
+	@Test
+	void settledToolHopCannotOverwriteSuspendedToolRound() {
+		RunSnapshot seeded = seedSnapshot();
+		seeded.setTenantId(1L);
+		seeded.setUserId(101L);
+		PendingToolCall inFlight = new PendingToolCall();
+		inFlight.setToolCallId("call-suspended-hop");
+		inFlight.setName("navigate_to");
+		inFlight.setKind(PendingToolCall.KIND_FRONTEND);
+		inFlight.setStatus(PendingToolCall.PENDING);
+		seeded.setStatus(RunSnapshot.SUSPENDED);
+		seeded.setInFlightToolCalls(List.of(inFlight));
+		int roundBefore = seeded.getRound();
+		this.store.save(seeded);
+
+		assertThatThrownBy(() -> this.manager.executeToolCalls(promptWithTools(List.of("runId", "sessionId")),
+				response(toolCall("call-recovery-read", "read_tasks_probe", "{\"filter\":\"\"}"))))
+			.isInstanceOf(com.example.configmgr.ai.run.StreamViolationException.class)
+			.hasMessageContaining("unconfirmed");
+
+		RunSnapshot after = this.store.get(RUN_ID);
+		assertThat(after.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(after.getInFlightToolCalls()).hasSize(1);
+		assertThat(after.getRound()).as("被拒写的工具跳不得推进 round").isEqualTo(roundBefore);
 	}
 
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────

@@ -231,6 +231,32 @@ class TerminalFrameRecoveryTest {
 	}
 
 	@Test
+	void recoverableUnknownEndingLeavesResumeFramesAndSingleDoneArchivable() {
+		InMemoryRunStore store = new InMemoryRunStore();
+		InMemoryFrameStore frames = new InMemoryFrameStore();
+		seedSnapshot(store, RunSnapshot.RUNNING, null, "model-u", Map.of(), 0);
+		SseChatEmitter out = emitter(store, frames, Runnable::run);
+		FrameWire first = FrameWire.attachTo(out);
+		out.unresolvedEnding("AI_REDIS_UNAVAILABLE", "unconfirmed", Map.of("unconfirmed", true));
+		assertThat(FrameWire.normalize(first.frames())).singleElement().satisfies(frame -> assertThat(frame)
+			.containsEntry("type", "error").containsEntry("code", "AI_REDIS_UNAVAILABLE")
+			.containsEntry("unconfirmed", true));
+		assertThat(frames.readFrom(RUN_ID, 0L, 0)).isEmpty();
+
+		out.delta("恢复后的回答");
+		out.done(Map.of(), "model-u", Map.of("attempts", 1));
+		List<Map<String, Object>> archived = frames.readFrom(RUN_ID, 0L, 0);
+		assertThat(archived).anyMatch(frame -> "delta".equals(frame.get("type")));
+		assertThat(archived).noneMatch(frame -> "error".equals(frame.get("type")));
+		assertThat(archived.stream().filter(frame -> "done".equals(frame.get("type"))).count()).isEqualTo(1);
+		FrameWire replay = new FrameWire();
+		out.replayAndAttachWithStatus(replay.emitter(), null, true);
+		List<Map<String, Object>> received = FrameWire.normalize(replay.frames());
+		assertThat(received).noneMatch(frame -> "error".equals(frame.get("type")));
+		assertThat(received.stream().filter(frame -> "done".equals(frame.get("type"))).count()).isEqualTo(1);
+	}
+
+	@Test
 	void archiveUnreadableBudgetExhaustionDeliversExplicitDegradedError() {
 		InMemoryRunStore store = new InMemoryRunStore();
 		seedSnapshot(store, RunSnapshot.DONE, null, "model", Map.of(), 0);

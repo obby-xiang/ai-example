@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.run;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lettuce.core.RedisFuture;
@@ -193,6 +195,17 @@ public final class FakeLeaseRedis {
 	/** 每次脚本执行的正文（按调用顺序），用于区分同一次写里的守卫/索引等多条 Lua。 */
 	public final java.util.List<String> scriptBodies = new java.util.concurrent.CopyOnWriteArrayList<>();
 
+	/** 原始 JSON 形态扫描次数（仅普通写遇 SUSPENDED 且 cjson 空 table 歧义时 +1；显式意图不进入扫描）。 */
+	private final AtomicInteger inflightShapeScans = new AtomicInteger();
+
+	int inflightShapeScans() {
+		return this.inflightShapeScans.get();
+	}
+
+	void resetInflightShapeScans() {
+		this.inflightShapeScans.set(0);
+	}
+
 	/** 脚本内 {@code SET} 次数（L3：可重入只能有一次 SET）。 */
 	final AtomicInteger sets = new AtomicInteger();
 
@@ -256,6 +269,9 @@ public final class FakeLeaseRedis {
 
 	/** 置 true = 模拟 Redis 宕机（所有命令抛出，租约降级为进程内互斥）。 */
 	volatile boolean down;
+
+	/** 置 true = 快照写类脚本（含守卫）返回 null（模拟脚本未执行/替身未建模），用于验证 null 无 plain 回退。 */
+	volatile boolean snapshotWriteScriptReturnsNull;
 
 	/**
 	 * 置 true = <b>只有续租脚本</b>抛异常（其它命令正常）。
@@ -838,6 +854,11 @@ public final class FakeLeaseRedis {
 				|| body.contains(TERMINAL_SET_IF_NOT_CANCELLED_MARK) || body.contains(FENCED_TERMINAL_SET_MARK)) {
 			runSnapshotWriteHook();
 		}
+		if (this.snapshotWriteScriptReturnsNull
+				&& (body.contains(TERMINAL_SET_IF_NOT_CANCELLED_MARK) || body.contains(FENCED_TERMINAL_SET_MARK)
+				|| body.contains(CREATE_IF_ABSENT_MARK) || body.contains(FENCED_CREATE_IF_ABSENT_MARK))) {
+			return null;
+		}
 		if (body.contains(CONTEXT_CAS_MARK)) {
 			return contextCasIfSuspended(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
 					Long.parseLong(str(args.get(1))), Long.parseLong(str(args.get(2))),
@@ -884,16 +905,20 @@ public final class FakeLeaseRedis {
 					Duration.ofMillis(Long.parseLong(str(args.get(1)))));
 		}
 		if (body.contains(FENCED_TERMINAL_SET_MARK)) {
-			return fenceTerminalSet(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
-					Long.parseLong(str(args.get(1))), Duration.ofMillis(Long.parseLong(str(args.get(2)))));
+			return fenceTerminalSet(str(keys.get(0)), str(keys.get(1)), str(keys.get(2)), str(args.get(0)),
+					Long.parseLong(str(args.get(1))), Duration.ofMillis(Long.parseLong(str(args.get(2)))),
+					str(args.get(3)), args.size() > 4 ? str(args.get(4)) : "");
 		}
 		if (body.contains(TERMINAL_SET_IF_NOT_CANCELLED_MARK)) {
-			return terminalSetIfNotCancelled(str(keys.get(0)), str(args.get(0)),
-					Duration.ofMillis(Long.parseLong(str(args.get(1)))));
+			return terminalSetIfNotCancelled(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
+					Duration.ofMillis(Long.parseLong(str(args.get(1)))), str(args.get(2)),
+					args.size() > 3 ? str(args.get(3)) : "");
 		}
 		if (body.contains(FENCE_MARK)) {
-			return fenceSet(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
-					Long.parseLong(str(args.get(1))), Duration.ofMillis(Long.parseLong(str(args.get(2)))));
+			return fenceSet(str(keys.get(0)), str(keys.get(1)), keys.size() > 2 ? str(keys.get(2)) : null,
+					str(args.get(0)), Long.parseLong(str(args.get(1))),
+					Duration.ofMillis(Long.parseLong(str(args.get(2)))),
+					args.size() > 3 ? str(args.get(3)) : null);
 		}
 		if (body.contains(IDEM_PUSH_MARK)) {
 			return idemPush(str(keys.get(0)), str(keys.get(1)), str(args.get(0)), str(args.get(1)), str(args.get(2)),
@@ -1474,7 +1499,8 @@ public final class FakeLeaseRedis {
 	 * {@code -- LEASE_FENCE_SET}：fence 现值 &gt; 本次 epoch ⇒ 0（拒写，原值不动）；
 	 * 否则写快照 + 把 fence 推到本次 epoch（同一 TTL）。
 	 */
-	private Long fenceSet(String runKey, String fenceKey, String json, long epoch, Duration ttl) {
+	private Long fenceSet(String runKey, String fenceKey, String stateKey, String json, long epoch, Duration ttl,
+						  String state) {
 		String fence = this.strings.get(fenceKey);
 		if (fence != null && Long.parseLong(fence) > epoch) {
 			return 0L;
@@ -1483,34 +1509,183 @@ public final class FakeLeaseRedis {
 		touchTtl(runKey, ttl);
 		this.strings.put(fenceKey, String.valueOf(epoch));
 		touchTtl(fenceKey, ttl);
+		if (stateKey != null && state != null) {
+			this.strings.put(stateKey, state);
+			touchTtl(stateKey, ttl);
+		}
 		this.sets.incrementAndGet();
 		return 1L;
 	}
 
 	/**
-	 * {@code -- FENCED_TERMINAL_SET}：fence 校验（与 {@link #fenceSet} 逐字相同）+ 当前快照是取消态 ⇒ 拒写。
-	 * 与 Lua 一样，先判 fence 再解当前 JSON。
+	 * {@code -- FENCED_TERMINAL_SET}：fence 校验（与 {@link #fenceSet} 逐字相同）+ 取消吸收 + 挂起保护 +
+	 * 意图/目标核对；通过后写快照、fence 与状态键（同 TTL）。与 Lua 一样先判 fence 再解当前 JSON。
 	 */
-	private Long fenceTerminalSet(String runKey, String fenceKey, String json, long epoch, Duration ttl) {
+	private Long fenceTerminalSet(String runKey, String fenceKey, String stateKey, String json, long epoch, Duration ttl,
+								  String targetState, String intent) {
 		String fence = this.strings.get(fenceKey);
 		if (fence != null && Long.parseLong(fence) > epoch) {
 			return 0L;
 		}
-		if (cancelledSnapshot(this.strings.get(runKey))) {
-			return 0L;
-		}
-		return fenceSet(runKey, fenceKey, json, epoch, ttl);
-	}
-
-	/** {@code -- TERMINAL_SET_IF_NOT_CANCELLED}：当前快照是取消态 ⇒ 拒写，否则普通 SET PX。 */
-	private Long terminalSetIfNotCancelled(String runKey, String json, Duration ttl) {
-		if (cancelledSnapshot(this.strings.get(runKey))) {
+		if (!isSnapshotWriteAllowed(runKey, stateKey, targetState, intent)) {
 			return 0L;
 		}
 		this.strings.put(runKey, json);
 		touchTtl(runKey, ttl);
+		this.strings.put(fenceKey, String.valueOf(epoch));
+		touchTtl(fenceKey, ttl);
+		this.strings.put(stateKey, targetState);
+		touchTtl(stateKey, ttl);
 		this.sets.incrementAndGet();
 		return 1L;
+	}
+
+	/** {@code -- TERMINAL_SET_IF_NOT_CANCELLED}：同一守卫判据（取消吸收、意图/目标、挂起保护），通过才 SET PX。 */
+	private Long terminalSetIfNotCancelled(String runKey, String stateKey, String json, Duration ttl,
+										   String targetState, String intent) {
+		if (!isSnapshotWriteAllowed(runKey, stateKey, targetState, intent)) {
+			return 0L;
+		}
+		this.strings.put(runKey, json);
+		touchTtl(runKey, ttl);
+		this.strings.put(stateKey, targetState);
+		touchTtl(stateKey, ttl);
+		this.sets.incrementAndGet();
+		return 1L;
+	}
+
+	/**
+	 * 两个守卫脚本的同一判据（与产品 Lua 逐条对应）：取消吸收 → 意图/目标核对 → 显式意图源校验 →
+	 * 普通 {@code SUSPENDED+inFlight} 保护（缺省/空数组不误拦；非空/非法结构、SUSPENDED 下快照缺失或
+	 * 坏 JSON、存在快照不可读均失败关闭）。
+	 *
+	 * <p>显式意图（{@code resume->RUNNING} / {@code provider-gone->FAILED}）仅在状态键与当前快照均为
+	 * {@code SUSPENDED} 且当前 {@code inFlightToolCalls} 为合法非空数组时放行，否则失败关闭；合法非空数组
+	 * 直接用 cjson 结果短路，不扫描 raw。
+	 *
+	 * <p>生产 Lua 用控制的前置 JSON 形态扫描区分空对象与空数组；替身用现有 Jackson {@code MAPPER} 的
+	 * {@link JsonParser} 严格校验顶层对象/无尾部 token、统计顶层重复 {@code inFlightToolCalls} 键，并用
+	 * {@code isArray}/{@code size} 对齐空表歧义判定（顶层必须对象；字段缺省或显式空数组才是非挂起工具轮；
+	 * 重复键一律失败关闭）。仅普通写遇到空 table 歧义时计一次原始扫描（{@link #inflightShapeScans()}），
+	 * 与生产 Lua 的短路条件一致；未知/错配 intent 在所有状态下均先拒绝。
+	 */
+	private boolean isSnapshotWriteAllowed(String runKey, String stateKey, String targetState, String intent) {
+		String state = this.strings.get(stateKey);
+		if (RunSnapshot.CANCELLED.equals(state)) {
+			return false;
+		}
+		String raw = this.strings.get(runKey);
+		java.util.concurrent.atomic.AtomicBoolean duplicateInflight =
+				new java.util.concurrent.atomic.AtomicBoolean(false);
+		JsonNode snapshot = raw == null ? null : readStrictObject(raw, duplicateInflight);
+		boolean decoded = snapshot != null;
+		if (decoded && cancelledSnapshotNode(snapshot)) {
+			return false;
+		}
+		if (!"".equals(intent) && !"resume".equals(intent) && !"provider-gone".equals(intent)) {
+			return false;
+		}
+		if ("resume".equals(intent) && !RunSnapshot.RUNNING.equals(targetState)) {
+			return false;
+		}
+		if ("provider-gone".equals(intent) && !RunSnapshot.FAILED.equals(targetState)) {
+			return false;
+		}
+		boolean explicit = (RunSnapshot.RUNNING.equals(targetState) && "resume".equals(intent))
+				|| (RunSnapshot.FAILED.equals(targetState) && "provider-gone".equals(intent));
+		if (explicit) {
+			return RunSnapshot.SUSPENDED.equals(state) && decoded
+					&& RunSnapshot.SUSPENDED.equals(snapshot.path("status").asText(null))
+					&& isNonEmptyArray(snapshot.get("inFlightToolCalls"));
+		}
+		if (RunSnapshot.DONE.equals(targetState) || RunSnapshot.FAILED.equals(targetState)
+				|| RunSnapshot.RUNNING.equals(targetState)) {
+			boolean suspended = RunSnapshot.SUSPENDED.equals(state)
+					|| (decoded && RunSnapshot.SUSPENDED.equals(snapshot.path("status").asText(null)));
+			boolean guarded = false;
+			if (suspended) {
+				if (decoded) {
+					JsonNode inflight = snapshot.get("inFlightToolCalls");
+					if (inflight != null) {
+						if (inflight.isArray() || inflight.isObject()) {
+							if (inflight.size() == 0) {
+								this.inflightShapeScans.incrementAndGet();
+								guarded = duplicateInflight.get() || !inflight.isArray();
+							}
+							else {
+								guarded = true;
+							}
+						}
+						else {
+							guarded = true;
+						}
+					}
+				}
+				else {
+					guarded = true;
+				}
+			}
+			else if (raw != null && !decoded) {
+				guarded = true;
+			}
+			if (guarded) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static boolean isNonEmptyArray(JsonNode node) {
+		return node != null && node.isArray() && node.size() > 0;
+	}
+
+	/**
+	 * 严格 JSON 解析替身：用现有 {@code MAPPER} 的官方 {@link JsonParser} 校验顶层对象、无尾部 token，
+	 * 并统计顶层重复 {@code inFlightToolCalls} 键（不修改任何 ObjectMapper 配置、不新建 mapper）。
+	 */
+	private static JsonNode readStrictObject(String raw, java.util.concurrent.atomic.AtomicBoolean duplicateInflight) {
+		try (JsonParser parser = MAPPER.getFactory().createParser(raw)) {
+			if (parser.nextToken() != JsonToken.START_OBJECT) {
+				return null;
+			}
+			int depth = 1;
+			int inflightKeys = 0;
+			while (true) {
+				JsonToken next = parser.nextToken();
+				if (next == null) {
+					return null;
+				}
+				if (next == JsonToken.FIELD_NAME) {
+					if (depth == 1 && "inFlightToolCalls".equals(parser.currentName())) {
+						inflightKeys++;
+					}
+				}
+				else if (next == JsonToken.START_OBJECT || next == JsonToken.START_ARRAY) {
+					depth++;
+				}
+				else if (next == JsonToken.END_OBJECT || next == JsonToken.END_ARRAY) {
+					depth--;
+					if (depth == 0) {
+						break;
+					}
+				}
+			}
+			if (parser.nextToken() != null) {
+				return null;
+			}
+			if (inflightKeys > 1) {
+				duplicateInflight.set(true);
+			}
+			return MAPPER.readTree(raw);
+		}
+		catch (Exception ex) {
+			return null;
+		}
+	}
+
+	private static boolean cancelledSnapshotNode(JsonNode snapshot) {
+		return RunSnapshot.CANCELLED.equals(snapshot.path("status").asText(null))
+				|| snapshot.path("cancelled").asBoolean(false);
 	}
 
 	/** {@code -- RUN_CONTEXT_CAS_IF_SUSPENDED}：原始哈希 + 状态/代次/时间戳全部匹配才写 context。 */
@@ -1546,21 +1721,6 @@ public final class FakeLeaseRedis {
 					.digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 		} catch (java.security.NoSuchAlgorithmException ex) {
 			throw new IllegalStateException("SHA-1 is unavailable", ex);
-		}
-	}
-
-	/** Lua 侧 {@code cjson.decode} 的替身：解不开的旧值不冒充取消态（与脚本的 pcall 口径一致）。 */
-	private static boolean cancelledSnapshot(String json) {
-		if (json == null) {
-			return false;
-		}
-		try {
-			JsonNode snapshot = MAPPER.readTree(json);
-			return snapshot != null && ("CANCELLED".equals(snapshot.path("status").asText())
-					|| snapshot.path("cancelled").asBoolean(false));
-		}
-		catch (Exception ex) {
-			return false;
 		}
 	}
 

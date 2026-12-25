@@ -1912,6 +1912,7 @@ public class ResumeService {
     }
 
     private ResumeResult completeToolRebuild(ResumeState state, List<ToolResponseMessage.ToolResponse> responses) {
+        boolean protectedSuspendedSource = isProtectedSuspendedSource(state.snapshot);
         state.nextHopContext = refreshRunContextAfterBatch(state.runId, state.snapshot, state.settledInBatch);
         state.nextHopContext = syncAuthorityForHandoff(state.runId, state.nextHopContext);
         state.history = rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId);
@@ -1925,7 +1926,10 @@ public class ResumeService {
         state.snapshot.setAssistantContent(null);
         state.snapshot.setStatus(RunSnapshot.RUNNING);
         markResumedByCurrentInstance(state);
-        if (!this.store.isStatusSavedUnlessCancelled(state.snapshot)) {
+        boolean written = protectedSuspendedSource
+                ? this.store.isResumeRunningSavedUnlessCancelled(state.snapshot)
+                : this.store.isStatusSavedUnlessCancelled(state.snapshot);
+        if (!written) {
             log.info("post-rebuild RUNNING transition refused by write gate runId={} (cancel/authority recheck then close, no drive)",
                     state.runId);
             return resumeStatusWriteRefused(state.runId, state.body);
@@ -1940,6 +1944,7 @@ public class ResumeService {
     }
 
     private ResumeResult rebuildWithoutTools(ResumeState state) {
+        boolean protectedSuspendedSource = isProtectedSuspendedSource(state.snapshot);
         state.nextHopContext = syncAuthorityForHandoff(state.runId, state.nextHopContext);
         List<Message> beforeRewrite = state.history;
         state.history = rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId);
@@ -1949,12 +1954,20 @@ public class ResumeService {
         }
         markResumedByCurrentInstance(state);
         state.snapshot.setStatus(RunSnapshot.RUNNING);
-        if (!this.store.isStatusSavedUnlessCancelled(state.snapshot)) {
+        boolean written = protectedSuspendedSource
+                ? this.store.isResumeRunningSavedUnlessCancelled(state.snapshot)
+                : this.store.isStatusSavedUnlessCancelled(state.snapshot);
+        if (!written) {
             log.info("resume RUNNING transition refused by write gate runId={} (cancel/authority recheck then close, no drive)",
                     state.runId);
             return resumeStatusWriteRefused(state.runId, state.body);
         }
         return null;
+    }
+
+    private static boolean isProtectedSuspendedSource(RunSnapshot snapshot) {
+        return snapshot != null && RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
+                && CollectionUtils.isNotEmpty(snapshot.getInFlightToolCalls());
     }
 
     private ResumeResult parkResumeIfDue(ResumeState state) {
@@ -2293,7 +2306,7 @@ public class ResumeService {
                 this.chatService.driveResumed(state.runId, state.sessionId, handoffContext, resumeHistory, out);
             } catch (Exception ex) {
                 log.error("resume uncaught exception runId={}", state.runId, ex);
-                markDriveFailure(snapshot, ex, message ->
+                markDriveFailure(snapshot, ex, out, message ->
                         emitFailureErrorUnlessArchived(out, ErrorCodes.AI_RESUME_FAILED, message));
             } finally {
                 cleanupResumedTask(state);
@@ -2679,7 +2692,7 @@ public class ResumeService {
      *
      * @param emitError 失败终帧的发送动作（在监视器内执行；调用方按旧口径决定是否发）
      */
-    private void markDriveFailure(RunSnapshot snapshot, Exception ex, Consumer<String> emitError) {
+    private void markDriveFailure(RunSnapshot snapshot, Exception ex, SseChatEmitter out, Consumer<String> emitError) {
         if (snapshot == null || snapshot.getRunId() == null) {
             if (emitError != null) {
                 emitError.accept(failureMessageFor(ex));
@@ -2689,15 +2702,15 @@ public class ResumeService {
         String runId = snapshot.getRunId();
         Object monitor = this.chatService == null ? null : this.chatService.finalizeMonitor(runId);
         if (monitor == null) {
-            markDriveFailureLocked(snapshot, ex, emitError);
+            markDriveFailureLocked(snapshot, ex, out, emitError);
             return;
         }
         synchronized (monitor) {
-            markDriveFailureLocked(snapshot, ex, emitError);
+            markDriveFailureLocked(snapshot, ex, out, emitError);
         }
     }
 
-    private void markDriveFailureLocked(RunSnapshot snapshot, Exception ex, Consumer<String> emitError) {
+    private void markDriveFailureLocked(RunSnapshot snapshot, Exception ex, SseChatEmitter out, Consumer<String> emitError) {
         boolean providerGone = ex instanceof ProviderGoneException;
         String failureCode = providerGone ? ErrorCodes.AI_PROVIDER_GONE : ErrorCodes.AI_RESUME_FAILED;
         String failureMessage = failureMessageFor(ex);
@@ -2721,8 +2734,7 @@ public class ResumeService {
             target.setError((providerGone ? "PROVIDER_GONE" : failureCode) + "：" + failureMessage);
             target.setInFlightToolCalls(new ArrayList<>());
             if (!this.store.isTerminalSavedUnlessCancelled(target)) {
-                log.info("resume failure terminal state refused by cancel-priority guard runId={} (no error frame; cancel finalize owns terminal state/frame)",
-                        snapshot.getRunId());
+                handleDriveFailureWriteRefused(snapshot.getRunId(), snapshot, out);
                 return;
             }
             // F：终态出口的进程内清理（与 cancel/finish 同一个统一出口；幂等）。
@@ -2740,6 +2752,51 @@ public class ResumeService {
             if (emitError != null) {
                 emitError.accept(failureMessage);
             }
+        }
+    }
+
+    /**
+     * drive failure 写 FAILED 被拒后的权威状态分流（不还原历史原因）：取消态不发帧；
+     * DONE/FAILED 走既有终帧对账；SUSPENDED/RUNNING/null/读异常走可恢复非归档未知结局。
+     */
+    private void handleDriveFailureWriteRefused(String runId, RunSnapshot snapshot, SseChatEmitter out) {
+        RunSnapshot latest = readSnapshotAfterRefusal(runId);
+        if (isDriveFailureCancelled(runId, latest)) {
+            log.info("drive failure terminal write refused: authoritative snapshot cancelled runId={} (no error frame; cancel finalize owns terminal state/frame)",
+                    runId);
+            return;
+        }
+        if (latest != null && (RunSnapshot.DONE.equals(latest.getStatus())
+                || RunSnapshot.FAILED.equals(latest.getStatus()))) {
+            log.info("drive failure terminal write refused but authoritative snapshot is {} runId={} (reconciling existing terminal frame)",
+                    latest.getStatus(), runId);
+            reconcileTerminalFrameBestEffort(runId, "drive-failure-write-refused");
+            return;
+        }
+        log.warn("drive failure terminal write refused runId={} authoritativeStatus={} (no cancel, no second write; recoverable unconfirmed ending)",
+                runId, latest == null ? "unknown" : latest.getStatus());
+        ResilientChatService.emitRecoverableUnknown(runId, snapshot.getSessionId(), snapshot.getAttempts(), out);
+    }
+
+    private RunSnapshot readSnapshotAfterRefusal(String runId) {
+        try {
+            return this.store.get(runId);
+        } catch (RuntimeException ex) {
+            log.warn("authoritative snapshot read failed after drive-failure write refusal runId={} (treating as unknown: no cancel, no second write)",
+                    runId, ex);
+            return null;
+        }
+    }
+
+    private boolean isDriveFailureCancelled(String runId, RunSnapshot latest) {
+        if (latest != null && (RunSnapshot.CANCELLED.equals(latest.getStatus()) || latest.isCancelled())) {
+            return true;
+        }
+        try {
+            return this.cancellations.cancelState(runId) == CancellationRegistry.CancelState.CANCELLED;
+        } catch (RuntimeException ex) {
+            log.warn("cancel state read failed after drive-failure write refusal runId={} (continuing as not cancelled)", runId, ex);
+            return false;
         }
     }
 
@@ -3281,6 +3338,7 @@ public class ResumeService {
             if (target == null || RunSnapshot.isTerminal(target.getStatus())) {
                 return;
             }
+            boolean protectedSource = isProtectedSuspendedSource(target);
             settleProviderGoneTools(runId);
             List<Message> failureHistory = providerGoneFailureHistory(target, failureMessage);
             if (failureHistory != null) {
@@ -3290,9 +3348,13 @@ public class ResumeService {
             target.setError("PROVIDER_GONE：" + failureMessage);
             target.setInFlightToolCalls(new ArrayList<>());
             target.setAssistantContent(null);
-            // 取消优先：取消已先到 ⇒ 不写 FAILED、不发 error（取消侧发 done{cancelled:true}）。
-            if (!this.store.isTerminalSavedUnlessCancelled(target)) {
-                log.info("resume hard negative yields to cancel runId={} (no FAILED, no error frame)", runId);
+            // 仅当前权威源确为受保护挂起轮时使用显式 provider-gone 意图；其它源状态走普通终态写。
+            // 取消吸收、非法源/快照与陈旧 fence 仍由同一脚本拒绝。
+            boolean written = protectedSource
+                    ? this.store.isProviderGoneFailedSavedUnlessCancelled(target)
+                    : this.store.isTerminalSavedUnlessCancelled(target);
+            if (!written) {
+                log.info("resume hard negative yields to cancel/fence/guard runId={} (no FAILED, no error frame)", runId);
                 return;
             }
             // F：终态出口的进程内清理（幂等；失败只影响内存卫生）。

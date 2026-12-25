@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -49,7 +50,7 @@ class ResumeDriveFailureTerminalTest {
 
 	private static final String SESSION_ID = "s-drive-failure";
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+	private final RefusingDriveStore store = new RefusingDriveStore();
 
 	/** run 级键/帧面按身份拼：种子快照与驱动失败终局都要处在显式身份作用域。 */
 	private RequestContextUtils.SafeCloseable identity;
@@ -75,6 +76,8 @@ class ResumeDriveFailureTerminalTest {
 
 	private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
+	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
+
 	private final AiProperties properties = new AiProperties();
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
@@ -84,7 +87,7 @@ class ResumeDriveFailureTerminalTest {
 	private final ToolResultLimiter limiter = new ToolResultLimiter(this.properties);
 
 	private final ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-			mock(SpToolCallingManager.class), this.executor, this.properties, this.cancellations,
+			this.toolCallingManager, this.executor, this.properties, this.cancellations,
 			this.limiter);
 
 	@BeforeEach
@@ -194,6 +197,210 @@ class ResumeDriveFailureTerminalTest {
 					+ ResumeService.AI_RESUME_FAILED_MESSAGE_EN);
 		verify(this.emitter).error(eq(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED),
 				eq(ResumeService.AI_RESUME_FAILED_MESSAGE_EN));
+	}
+
+	@Test
+	void resumeSuspendedToolRoundWithInFlightUsesExplicitResumeIntentThenDriveFailureLandsFailed() {
+		RunSnapshot seeded = this.store.get(RUN_ID);
+		seeded.setInFlightToolCalls(List.of(pending("call-resume-tool")));
+		this.store.save(seeded);
+		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(), any())).thenReturn("ok");
+		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class),
+				any(java.util.List.class))).thenReturn(new org.springframework.ai.chat.prompt.Prompt(List.of()));
+		org.mockito.Mockito.doThrow(new IllegalStateException("boom"))
+			.when(this.chatService)
+			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class),
+					org.mockito.ArgumentMatchers.<List<Message>>any(), eq(this.emitter));
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertThat(result.outcome()).as("显式 resume 意图必须放行 SUSPENDED+inFlight → RUNNING，随后 drive failure 落 FAILED")
+			.isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+		verify(this.emitter).error(eq(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED),
+				eq(ResumeService.AI_RESUME_FAILED_MESSAGE));
+	}
+
+	// ── Task 2: drive failure 拒写后按权威状态分流 ───────────────────────────
+
+	@Test
+	void driveFailureRefusalOnCancelledDoesNotEmitErrorOrUnconfirmed() {
+		this.store.refuseTerminalWith(s -> {
+			s.setStatus(RunSnapshot.CANCELLED);
+			s.setCancelled(true);
+			s.setError("AI_RUN_CANCELLED：本轮由用户取消");
+		});
+		org.mockito.Mockito.doThrow(new IllegalStateException("boom"))
+			.when(this.chatService)
+			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class),
+					org.mockito.ArgumentMatchers.<List<Message>>any(), eq(this.emitter));
+
+		this.service.resume(RUN_ID);
+
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+		verify(this.emitter, never()).error(anyString(), anyString());
+		verify(this.emitter, never()).unresolvedEnding(anyString(), anyString(), any());
+	}
+
+	@Test
+	void driveFailureRefusalOnDoneReconcilesExistingTerminal() {
+		this.store.refuseTerminalWith(s -> {
+			s.setStatus(RunSnapshot.DONE);
+			s.setCancelled(false);
+			s.setFinalText("已有成功终局");
+			s.setError(null);
+		});
+		org.mockito.Mockito.doThrow(new IllegalStateException("boom"))
+			.when(this.chatService)
+			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class),
+					org.mockito.ArgumentMatchers.<List<Message>>any(), eq(this.emitter));
+
+		this.service.resume(RUN_ID);
+
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
+		verify(this.emitter).reconcileTerminalFrame(anyString());
+		verify(this.emitter, never()).error(anyString(), anyString());
+		verify(this.emitter, never()).unresolvedEnding(anyString(), anyString(), any());
+	}
+
+	@Test
+	void driveFailureRefusalOnFailedReconcilesExistingTerminal() {
+		this.store.refuseTerminalWith(s -> {
+			s.setStatus(RunSnapshot.FAILED);
+			s.setCancelled(false);
+			s.setError("REAL_FAILED：真实失败");
+		});
+		org.mockito.Mockito.doThrow(new IllegalStateException("boom"))
+			.when(this.chatService)
+			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class),
+					org.mockito.ArgumentMatchers.<List<Message>>any(), eq(this.emitter));
+
+		this.service.resume(RUN_ID);
+
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+		verify(this.emitter).reconcileTerminalFrame(anyString());
+		verify(this.emitter, never()).error(anyString(), anyString());
+		verify(this.emitter, never()).unresolvedEnding(anyString(), anyString(), any());
+	}
+
+	@Test
+	void driveFailureRefusalOnSuspendedEmitsRecoverableUnconfirmed() {
+		this.store.refuseTerminalWith(s -> {
+			s.setStatus(RunSnapshot.SUSPENDED);
+			s.setCancelled(false);
+			s.setInFlightToolCalls(List.of(pending("call-drive-refusal")));
+			s.setError(null);
+		});
+		org.mockito.Mockito.doThrow(new IllegalStateException("boom"))
+			.when(this.chatService)
+			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class),
+					org.mockito.ArgumentMatchers.<List<Message>>any(), eq(this.emitter));
+
+		this.service.resume(RUN_ID);
+
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(this.store.get(RUN_ID).getInFlightToolCalls()).hasSize(1);
+		verify(this.emitter).unresolvedEnding(eq(com.example.configmgr.common.ErrorCodes.AI_REDIS_UNAVAILABLE),
+				anyString(), eq(java.util.Map.of("unconfirmed", true)));
+		verify(this.emitter, never()).error(anyString(), anyString());
+	}
+
+	@Test
+	void driveFailureRefusalOnRunningEmitsRecoverableUnconfirmed() {
+		this.store.refuseTerminalWith(s -> {
+			s.setStatus(RunSnapshot.RUNNING);
+			s.setCancelled(false);
+			s.setInFlightToolCalls(new java.util.ArrayList<>());
+			s.setError(null);
+		});
+		org.mockito.Mockito.doThrow(new IllegalStateException("boom"))
+			.when(this.chatService)
+			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class),
+					org.mockito.ArgumentMatchers.<List<Message>>any(), eq(this.emitter));
+
+		this.service.resume(RUN_ID);
+
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.RUNNING);
+		verify(this.emitter).unresolvedEnding(eq(com.example.configmgr.common.ErrorCodes.AI_REDIS_UNAVAILABLE),
+				anyString(), eq(java.util.Map.of("unconfirmed", true)));
+		verify(this.emitter, never()).error(anyString(), anyString());
+	}
+
+	@Test
+	void driveFailureRefusalOnNullReadEmitsRecoverableUnconfirmed() {
+		this.store.refuseTerminalWith(s -> this.store.failReadsAfterRefusal("NULL"));
+		org.mockito.Mockito.doThrow(new IllegalStateException("boom"))
+			.when(this.chatService)
+			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class),
+					org.mockito.ArgumentMatchers.<List<Message>>any(), eq(this.emitter));
+
+		this.service.resume(RUN_ID);
+
+		verify(this.emitter).unresolvedEnding(eq(com.example.configmgr.common.ErrorCodes.AI_REDIS_UNAVAILABLE),
+				anyString(), eq(java.util.Map.of("unconfirmed", true)));
+		verify(this.emitter, never()).error(anyString(), anyString());
+	}
+
+	@Test
+	void driveFailureRefusalOnThrowingReadEmitsRecoverableUnconfirmed() {
+		this.store.refuseTerminalWith(s -> this.store.failReadsAfterRefusal("THROW"));
+		org.mockito.Mockito.doThrow(new IllegalStateException("boom"))
+			.when(this.chatService)
+			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class),
+					org.mockito.ArgumentMatchers.<List<Message>>any(), eq(this.emitter));
+
+		this.service.resume(RUN_ID);
+
+		verify(this.emitter).unresolvedEnding(eq(com.example.configmgr.common.ErrorCodes.AI_REDIS_UNAVAILABLE),
+				anyString(), eq(java.util.Map.of("unconfirmed", true)));
+		verify(this.emitter, never()).error(anyString(), anyString());
+	}
+
+	private static PendingToolCall pending(String toolCallId) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(toolCallId);
+		pending.setName("navigate_to");
+		pending.setKind(PendingToolCall.KIND_FRONTEND);
+		pending.setStatus(PendingToolCall.PENDING);
+		return pending;
+	}
+
+	private static final class RefusingDriveStore extends InMemoryRunStore {
+
+		private volatile java.util.function.Consumer<RunSnapshot> terminalRefusal;
+
+		private volatile String postRefusalRead;
+
+		void refuseTerminalWith(java.util.function.Consumer<RunSnapshot> refusal) {
+			this.terminalRefusal = refusal;
+		}
+
+		void failReadsAfterRefusal(String mode) {
+			this.postRefusalRead = mode;
+		}
+
+		@Override
+		public boolean isTerminalSavedUnlessCancelled(RunSnapshot snapshot) {
+			java.util.function.Consumer<RunSnapshot> refusal = this.terminalRefusal;
+			if (refusal != null) {
+				this.terminalRefusal = null;
+				refusal.accept(snapshot);
+				return false;
+			}
+			return super.isTerminalSavedUnlessCancelled(snapshot);
+		}
+
+		@Override
+		public RunSnapshot get(String runId) {
+			if ("NULL".equals(this.postRefusalRead)) {
+				return null;
+			}
+			if ("THROW".equals(this.postRefusalRead)) {
+				throw new com.example.configmgr.common.AiStateUnavailableException("post-refusal read failed");
+			}
+			return super.get(runId);
+		}
+
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────

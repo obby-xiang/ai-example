@@ -6,9 +6,11 @@ import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.StartupResumeRunner;
@@ -31,6 +33,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -174,6 +177,138 @@ class AiControllerSessionExpiryTest {
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.GONE);
 		assertThat(response.getBody().toString()).contains("SESSION_PURGED");
 		verify(this.sessionGate, never()).acquire(anyString(), anyString());
+	}
+
+	// ── Task 2: 环外失败拒写后按权威状态分流 ─────────────────────────────────
+
+	@Test
+	void outsideTurnRefusalOnCancelledDoesNotEmitErrorOrUnconfirmed() {
+		RunSnapshot initial = outsideSnapshot(RunSnapshot.RUNNING, false);
+		RunSnapshot cancelled = outsideSnapshot(RunSnapshot.CANCELLED, true);
+		when(this.runStore.get("run-sse")).thenReturn(initial, cancelled);
+		when(this.runStore.isTerminalSavedUnlessCancelled(initial)).thenReturn(false);
+		com.example.configmgr.ai.run.SseChatEmitter out = mock(com.example.configmgr.ai.run.SseChatEmitter.class);
+
+		ReflectionTestUtils.invokeMethod(this.controller, "handleOutsideTurnException", this.chatService, out,
+				"1001", "run-sse", new RuntimeException("boom"));
+
+		verify(out, never()).error(anyString(), anyString());
+		verify(out, never()).unresolvedEnding(anyString(), anyString(), any());
+		verify(out, never()).reconcileTerminalFrame(anyString());
+	}
+
+	@Test
+	void outsideTurnRefusalOnDoneReconcilesExistingTerminal() {
+		RunSnapshot initial = outsideSnapshot(RunSnapshot.RUNNING, false);
+		RunSnapshot done = outsideSnapshot(RunSnapshot.DONE, false);
+		when(this.runStore.get("run-sse")).thenReturn(initial, done);
+		when(this.runStore.isTerminalSavedUnlessCancelled(initial)).thenReturn(false);
+		com.example.configmgr.ai.run.SseChatEmitter out = mock(com.example.configmgr.ai.run.SseChatEmitter.class);
+
+		ReflectionTestUtils.invokeMethod(this.controller, "handleOutsideTurnException", this.chatService, out,
+				"1001", "run-sse", new RuntimeException("boom"));
+
+		verify(out).reconcileTerminalFrame(anyString());
+		verify(out, never()).error(anyString(), anyString());
+		verify(out, never()).unresolvedEnding(anyString(), anyString(), any());
+	}
+
+	@Test
+	void outsideTurnRefusalOnFailedReconcilesExistingTerminal() {
+		RunSnapshot initial = outsideSnapshot(RunSnapshot.RUNNING, false);
+		RunSnapshot failed = outsideSnapshot(RunSnapshot.FAILED, false);
+		when(this.runStore.get("run-sse")).thenReturn(initial, failed);
+		when(this.runStore.isTerminalSavedUnlessCancelled(initial)).thenReturn(false);
+		com.example.configmgr.ai.run.SseChatEmitter out = mock(com.example.configmgr.ai.run.SseChatEmitter.class);
+
+		ReflectionTestUtils.invokeMethod(this.controller, "handleOutsideTurnException", this.chatService, out,
+				"1001", "run-sse", new RuntimeException("boom"));
+
+		verify(out).reconcileTerminalFrame(anyString());
+		verify(out, never()).error(anyString(), anyString());
+		verify(out, never()).unresolvedEnding(anyString(), anyString(), any());
+	}
+
+	@Test
+	void outsideTurnRefusalOnSuspendedEmitsRecoverableUnconfirmed() {
+		RunSnapshot initial = outsideSnapshot(RunSnapshot.RUNNING, false);
+		RunSnapshot suspended = outsideSnapshot(RunSnapshot.SUSPENDED, false);
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("call-outside");
+		pending.setName("navigate_to");
+		pending.setStatus(PendingToolCall.PENDING);
+		suspended.setInFlightToolCalls(java.util.List.of(pending));
+		when(this.runStore.get("run-sse")).thenReturn(initial, suspended);
+		when(this.runStore.isTerminalSavedUnlessCancelled(initial)).thenReturn(false);
+		com.example.configmgr.ai.run.SseChatEmitter out = mock(com.example.configmgr.ai.run.SseChatEmitter.class);
+
+		ReflectionTestUtils.invokeMethod(this.controller, "handleOutsideTurnException", this.chatService, out,
+				"1001", "run-sse", new RuntimeException("boom"));
+
+		verify(out).unresolvedEnding(eq(ErrorCodes.AI_REDIS_UNAVAILABLE), anyString(),
+				eq(java.util.Map.of("unconfirmed", true)));
+		verify(out, never()).error(anyString(), anyString());
+	}
+
+	@Test
+	void outsideTurnRefusalOnRunningEmitsRecoverableUnconfirmed() {
+		RunSnapshot initial = outsideSnapshot(RunSnapshot.RUNNING, false);
+		RunSnapshot running = outsideSnapshot(RunSnapshot.RUNNING, false);
+		when(this.runStore.get("run-sse")).thenReturn(initial, running);
+		when(this.runStore.isTerminalSavedUnlessCancelled(initial)).thenReturn(false);
+		com.example.configmgr.ai.run.SseChatEmitter out = mock(com.example.configmgr.ai.run.SseChatEmitter.class);
+
+		ReflectionTestUtils.invokeMethod(this.controller, "handleOutsideTurnException", this.chatService, out,
+				"1001", "run-sse", new RuntimeException("boom"));
+
+		verify(out).unresolvedEnding(eq(ErrorCodes.AI_REDIS_UNAVAILABLE), anyString(),
+				eq(java.util.Map.of("unconfirmed", true)));
+		verify(out, never()).error(anyString(), anyString());
+	}
+
+	@Test
+	void outsideTurnRefusalOnNullReadEmitsRecoverableUnconfirmed() {
+		RunSnapshot initial = outsideSnapshot(RunSnapshot.RUNNING, false);
+		when(this.runStore.get("run-sse")).thenReturn(initial, (RunSnapshot) null);
+		when(this.runStore.isTerminalSavedUnlessCancelled(initial)).thenReturn(false);
+		com.example.configmgr.ai.run.SseChatEmitter out = mock(com.example.configmgr.ai.run.SseChatEmitter.class);
+
+		ReflectionTestUtils.invokeMethod(this.controller, "handleOutsideTurnException", this.chatService, out,
+				"1001", "run-sse", new RuntimeException("boom"));
+
+		verify(out).unresolvedEnding(eq(ErrorCodes.AI_REDIS_UNAVAILABLE), anyString(),
+				eq(java.util.Map.of("unconfirmed", true)));
+		verify(out, never()).error(anyString(), anyString());
+	}
+
+	@Test
+	void outsideTurnRefusalOnThrowingReadEmitsRecoverableUnconfirmed() {
+		RunSnapshot initial = outsideSnapshot(RunSnapshot.RUNNING, false);
+		when(this.runStore.get("run-sse")).thenReturn(initial)
+				.thenThrow(new AiStateUnavailableException("post-refusal read failed"));
+		when(this.runStore.isTerminalSavedUnlessCancelled(initial)).thenReturn(false);
+		com.example.configmgr.ai.run.SseChatEmitter out = mock(com.example.configmgr.ai.run.SseChatEmitter.class);
+
+		ReflectionTestUtils.invokeMethod(this.controller, "handleOutsideTurnException", this.chatService, out,
+				"1001", "run-sse", new RuntimeException("boom"));
+
+		verify(out).unresolvedEnding(eq(ErrorCodes.AI_REDIS_UNAVAILABLE), anyString(),
+				eq(java.util.Map.of("unconfirmed", true)));
+		verify(out, never()).error(anyString(), anyString());
+	}
+
+	private static RunSnapshot outsideSnapshot(String status, boolean cancelled) {
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId("run-sse");
+		snapshot.setSessionId("1001");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setModelId("test-model");
+		snapshot.setLanguage("ZH");
+		snapshot.setStatus(status);
+		snapshot.setCancelled(cancelled);
+		snapshot.setMessageJson(java.util.List.of());
+		return snapshot;
 	}
 
 	@Test
