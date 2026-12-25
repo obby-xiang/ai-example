@@ -61,9 +61,6 @@ export const REVIEWER_FIELD_KEY = 'reviewerId'
 /** 选择提交的展示快照键（不是表单字段，不参与业务校验）。 */
 export const DEFINITION_DISPLAY_SNAPSHOT_KEY = 'definitionDisplaySnapshot'
 
-/** 固定筛选 text 控件的本地长度上限（与既有渲染口径一致）。 */
-export const MAX_TEXT_VALUE_CHARS = 200
-
 /** 生成式表单唯一字段键。 */
 export const SELECTION_FIELD_KEY = 'defCodes'
 
@@ -340,8 +337,6 @@ function fieldValueIssues(
     case 'text': {
       if (!isString(value)) {
         push('VALUE_TYPE_MISMATCH', `「${field.label}」应为文本`)
-      } else if (value.length > MAX_TEXT_VALUE_CHARS) {
-        push('VALUE_TOO_LONG', `「${field.label}」过长：${value.length} 字符（上限 ${MAX_TEXT_VALUE_CHARS}）`)
       }
       break
     }

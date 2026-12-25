@@ -319,6 +319,9 @@ public class KbTools {
             throw disabled();
         }
         if (StringUtils.isNotEmpty(result.error())) {
+            if (StringUtils.isBlank(KbText.normalizeTerm(term))) {
+                throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT, result.error());
+            }
             throw incomplete("KB term lookup");
         }
         if (!result.found()) {

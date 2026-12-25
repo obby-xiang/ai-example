@@ -107,6 +107,17 @@ describe('最小GF契约校验', () => {
     expect(checkFormIssues(spec, {defCodes: ['B', 'A']})).toEqual([])
   })
 
+  it('文本字段不设 200 字符固定上限，类型与必填校验不变', () => {
+    const spec: FormSpec = {
+      fields: [{key: 'note', label: '备注', type: 'text', required: true}]
+    }
+    const longText = 'x'.repeat(201)
+
+    expect(checkFormIssues(spec, {note: longText})).toEqual([])
+    expect(checkFormIssues(spec, {note: 42}).map((issue) => issue.code)).toEqual(['VALUE_TYPE_MISMATCH'])
+    expect(checkFormIssues(spec, {}).map((issue) => issue.code)).toEqual(['VALUE_REQUIRED_MISSING'])
+  })
+
   it('完整目录不按旧 50 上限截断', () => {
     const options = Array.from({length: 51}, (_, index) => ({value: `D${index}`}))
     const raw = selection()

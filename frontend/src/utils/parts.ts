@@ -294,16 +294,6 @@ export function userTextArgsOf(part: Pick<ToolPart, 'userTextArgs' | 'target'>):
   return isObjectLike(target) ? target as Record<string, unknown> : null
 }
 
-/** 结构化插值里的数值参数（`12` 与 `"12"` 同义）；非整正数一律 `null`。 */
-export function numericArgOf(args: Record<string, unknown> | null, key: string): number | null {
-  if (args === null) {
-    return null
-  }
-  const raw = args[key]
-  const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' && !isEmpty(trim(raw)) ? Number(raw) : Number.NaN
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
-}
-
 /** 作业号只读结构化 `target.jobId`；展示文本与旧 history 均不参与关联。 */
 export function jobIdOfToolResult(
   _result: unknown,

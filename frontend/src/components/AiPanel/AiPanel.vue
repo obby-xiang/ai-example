@@ -1350,6 +1350,7 @@ import {ElMessageBox} from 'element-plus'
 import {useAiStore} from '@/stores/ai'
 import {useI18n} from 'vue-i18n'
 import {formatProgressiveTs} from '@/utils/format'
+import {toTaskIdText} from '@/utils/task-id'
 import {cardFieldLabel, localizedCardFieldValue, canShowCardField} from '@/utils/card-content'
 import {
   COPY_ICON_BTN_CLASS,
@@ -1392,7 +1393,6 @@ import {
 import {
   deriveCopyText,
   followingAiSummaryText,
-  numericArgOf,
   partDiagnosticOf,
   isPartResultInternal,
   isSystemRejectPhantom,
@@ -4215,13 +4215,7 @@ function formBodyTitle(part: ToolPart): string {
  * hasFailedExportExecution 使用同一 jobId 口径核对导出工具段。
  */
 function jobIdOf(value: unknown): string | null {
-  if (typeof value === 'number' && isFinite(value)) {
-    return String(value)
-  }
-  if (typeof value === 'string' && !isEmpty(trim(value))) {
-    return trim(value)
-  }
-  return null
+  return toTaskIdText(value)
 }
 
 function structuredJobIdOf(part: ToolPart): string | null {
@@ -4452,7 +4446,7 @@ function toolResultText(part: ToolPart): string {
     return preflightResultText(args)
   }
   const createdTaskId = ['CREATE_TASK_TURN_LIMIT', 'CREATE_TASK_SUCCESS', 'CREATE_TASK_CREATE_ONLY'].includes(code)
-      ? numericArgOf(args, 'taskId')
+      ? toTaskIdText(args.taskId)
       : null
   const key = code === 'CREATE_TASK_TURN_LIMIT' && createdTaskId !== null
       ? 'ai.panel.toolResult.CREATE_TASK_TURN_LIMIT_WITH_ID'

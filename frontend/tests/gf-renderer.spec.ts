@@ -85,6 +85,17 @@ describe('FormRenderer 共用可访问性', () => {
     wrapper.unmount()
   })
 
+  it('文本输入不设 200 maxlength，超过 200 的值原样 emit', async () => {
+    const wrapper = mountForm()
+    const input = wrapper.get('#gf-field-name')
+    expect(input.attributes('maxlength')).toBeUndefined()
+    const longText = 'x'.repeat(201)
+    await input.setValue(longText)
+    const draft = (wrapper.emitted('draft') ?? []).at(-1)?.[0] as Record<string, unknown>
+    expect(draft.name).toBe(longText)
+    wrapper.unmount()
+  })
+
   it('初始草稿值回填到控件', () => {
     const wrapper = mountForm({initialValues: {name: '已填草稿', mode: 'safe'}})
     expect((wrapper.get('#gf-field-name').element as HTMLInputElement).value).toBe('已填草稿')

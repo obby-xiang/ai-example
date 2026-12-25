@@ -385,6 +385,34 @@ class DefinitionSelectionFormTest {
 		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
 
+	@Test
+	void optionLabelsTrimThenTruncateOnlyAtGraphemeBoundaries() {
+		String surrogate = "a".repeat(99) + "😀tail";
+		String combining = "a".repeat(99) + "e\u0301tail";
+		String zwj = "a".repeat(95) + "👨‍👩‍👧‍👦tail";
+		String exactLimit = "b".repeat(98) + "😀tail";
+		this.catalogEntries.clear();
+		this.catalogEntries.add(new SlotDefinition("SURROGATE", "  " + surrogate + "  ", List.of()));
+		this.catalogEntries.add(new SlotDefinition("COMBINING", combining, List.of()));
+		this.catalogEntries.add(new SlotDefinition("ZWJ", zwj, List.of()));
+		this.catalogEntries.add(new SlotDefinition("EXACT", exactLimit, List.of()));
+
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
+				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
+
+		assertThat(parked).isTrue();
+		JsonNode options = parse(capturedPending().getArguments()).path("form").path("fields").get(0)
+			.path("options");
+		List<String> labels = options.findValuesAsText("label");
+		assertThat(labels).containsExactly(
+			"a".repeat(99),
+			"a".repeat(99),
+			"a".repeat(95),
+			"b".repeat(98) + "😀");
+		assertThat(labels).allSatisfy(label ->
+			assertThat(label.length()).isLessThanOrEqualTo(GenerativeFormRules.MAX_OPTION_TEXT_CHARS));
+	}
+
 	// ── ④ 目录空 / 读取失败 / 超上限：不得生成空表单 ─────────────────────────
 
 	@Test

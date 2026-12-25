@@ -1791,6 +1791,102 @@ describe('ImportPrepareCard：server-only ZIP 权威组聚合与提交', () => {
     wrapper.unmount()
   })
 
+  it('缺失配置项导致禁止提交时在单错误区列出具体缺失编码', async () => {
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    api.getFiles.mockResolvedValue([serverRow('CURRENCY', 'CURRENCY.xlsx')])
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    expect(globalError(wrapper)).toContain('COUNTRY')
+    expect(globalError(wrapper)).not.toContain('CURRENCY')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+    await clickSubmit(wrapper)
+    await flushPromises()
+    expect(submitHandler).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('多个缺失配置项全部列出，完整上传不显示缺失错误且仍可提交', async () => {
+    api.getTask.mockResolvedValue(taskOf(['A', 'B', 'C']))
+    api.getFiles.mockResolvedValue([serverRow('A', 'A.xlsx')])
+    const incomplete = mountCard()
+    await flushPromises()
+    expect(globalError(incomplete)).toContain('B')
+    expect(globalError(incomplete)).toContain('C')
+    expect(globalError(incomplete)).not.toContain('A')
+    incomplete.unmount()
+
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    api.getFiles.mockResolvedValue(uploadFiles(['CURRENCY', 'COUNTRY']))
+    const complete = mountCard()
+    await flushPromises()
+    expect(complete.find('[data-testid="import-prepare-error"]').exists()).toBe(false)
+    expect(cardTestId(complete, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+    complete.unmount()
+  })
+
+  it('更高优先级的加载错误不被缺失配置项原因覆盖', async () => {
+    api.getTask.mockRejectedValue(new Error('load failed'))
+    api.getFiles.mockResolvedValue([])
+    const wrapper = mountCard()
+    await flushPromises()
+
+    expect(globalError(wrapper)).toContain('读取失败')
+    expect(globalError(wrapper)).not.toContain('COUNTRY')
+    wrapper.unmount()
+  })
+
+  it('缺失配置项在存在待上传文件（retryable）时保持既有允许提交路径与载荷不变', async () => {
+    const uploaded: TaskFile[] = [serverRow('CURRENCY', 'CURRENCY.xlsx')]
+    api.getTask.mockResolvedValue(taskOf(['CURRENCY', 'COUNTRY']))
+    api.uploadFile.mockImplementation(async (_taskId: string, file: File) => {
+      const result = successResult(file)
+      const matched = result.matchedFiles[0]
+      uploaded.push(serverRow(matched!.defCode, file.name))
+      return result
+    })
+    api.getFiles.mockImplementation(async () => [...uploaded])
+    const submitHandler = vi.fn(async () => undefined)
+    const wrapper = mountCard({ submitHandler })
+    await flushPromises()
+
+    expect(globalError(wrapper)).toContain('COUNTRY')
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
+
+    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
+    expect(wrapper.find('[data-testid="import-prepare-error"]').exists()).toBe(false)
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+
+    await clickSubmit(wrapper)
+    await flushPromises()
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    expect(submitHandler).toHaveBeenCalledWith({
+      mode: 'EXCEL',
+      defCodes: ['CURRENCY', 'COUNTRY'],
+      files: [
+        {
+          uploadFileId: 'upload-COUNTRY',
+          fileName: 'COUNTRY.xlsx',
+          size: 1,
+          type: 'xlsx',
+          coveredDefCodes: ['COUNTRY']
+        },
+        {
+          uploadFileId: 'upload-CURRENCY',
+          fileName: 'CURRENCY.xlsx',
+          type: 'xlsx',
+          coveredDefCodes: ['CURRENCY']
+        }
+      ],
+      serverFiles: [
+        { defCode: 'CURRENCY', fileName: 'CURRENCY.xlsx', fileType: 'UPLOAD', storageKey: 'storage-CURRENCY' },
+        { defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx', fileType: 'UPLOAD', storageKey: 'storage-COUNTRY' }
+      ]
+    })
+    wrapper.unmount()
+  })
+
   it('缺 uploadFileId 的 UPLOAD 行：不构造候选，提交失败关闭且不调用 submitHandler', async () => {
     api.getTask.mockResolvedValue(taskOf(['COUNTRY']))
     api.getFiles.mockResolvedValue([serverRow('COUNTRY', 'COUNTRY.xlsx', '')])

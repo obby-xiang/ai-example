@@ -148,14 +148,14 @@ describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被�
     expect(toolPart(message, 'c2')).toMatchObject({ status: 'succeeded', outcome: 'ok' })
   })
 
-  it('outcome 八态映射表（timeout→expired / cancelled→cancelled / unknown→failed / skipped→skipped）', () => {
+  it('outcome 八态映射表（timeout→expired / cancelled→cancelled / unknown→unknown / skipped→skipped）', () => {
     expect(outcomeStatus('ok')).toBe('succeeded')
     expect(outcomeStatus('failed')).toBe('failed')
     expect(outcomeStatus('rejected')).toBe('rejected')
     expect(outcomeStatus('blocked')).toBe('blocked')
     expect(outcomeStatus('timeout')).toBe('expired')
     expect(outcomeStatus('cancelled')).toBe('cancelled')
-    expect(outcomeStatus('unknown')).toBe('failed')
+    expect(outcomeStatus('unknown')).toBe('unknown')
     expect(outcomeStatus('skipped')).toBe('skipped')
     // 缺失 / 域外值 ⇒ null（调用方回落旧口径）
     expect(outcomeStatus(undefined)).toBeNull()

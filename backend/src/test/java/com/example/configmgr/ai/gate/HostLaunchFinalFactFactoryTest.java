@@ -287,6 +287,109 @@ class HostLaunchFinalFactFactoryTest {
         assertThat(fact.message()).contains("上传方式：EXCEL").doesNotContain("EXCEL ");
     }
 
+    @Test
+    void exportAndImportAcceptNineteenDigitAndLongMaxIds() {
+        String nineteen = "1234567890123456789";
+        long nineteenId = Long.parseLong(nineteen);
+        HostLaunchFinalFact export = HostLaunchFinalFactFactory.export(
+                job(nineteenId, nineteenId, Job.JobType.EXPORT, Job.JobStatus.RUNNING),
+                new ExportJobInput(nineteenId,
+                        List.of(new ExportJobInput.Item("MERP_HTAX_SS_140", Map.of())), 2L, "sha256:abc"),
+                false, "不筛选（全部数据）", "{\"taskId\":\"" + nineteen + "\",\"schema\":[]}", false);
+        assertThat(export.target()).containsEntry("taskId", nineteen).containsEntry("jobId", nineteen);
+
+        String longMax = Long.toString(Long.MAX_VALUE);
+        HostLaunchFinalFact exportMax = HostLaunchFinalFactFactory.export(
+                job(Long.MAX_VALUE, Long.MAX_VALUE, Job.JobType.EXPORT, Job.JobStatus.RUNNING),
+                new ExportJobInput(Long.MAX_VALUE,
+                        List.of(new ExportJobInput.Item("MERP_HTAX_SS_140", Map.of())), 2L, "sha256:abc"),
+                false, "不筛选（全部数据）", "{\"taskId\":\"" + longMax + "\",\"schema\":[]}", false);
+        assertThat(exportMax.target()).containsEntry("taskId", longMax).containsEntry("jobId", longMax);
+
+        HostLaunchFinalFact importFact = importFactWithIds(nineteen, nineteen);
+        assertThat(importFact.target()).containsEntry("taskId", nineteen).containsEntry("jobId", nineteen);
+
+        HostLaunchFinalFact importMax = importFactWithIds(longMax, longMax);
+        assertThat(importMax.target()).containsEntry("taskId", longMax).containsEntry("jobId", longMax);
+    }
+
+    @Test
+    void exportAndImportRejectOverflowAsIllegalArgumentNotNumberFormat() {
+        for (Map<String, Object> source : List.of(validExportMap(), validImportMap())) {
+            for (String field : List.of("taskId", "jobId")) {
+                Map<String, Object> overflow = new LinkedHashMap<>(source);
+                overflow.put(field, "9223372036854775808");
+                assertThatThrownBy(() -> HostLaunchFinalFact.fromMap(Map.of("target", overflow, "message", "ok")))
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .isNotInstanceOf(NumberFormatException.class);
+            }
+        }
+    }
+
+    @Test
+    void decimalIdTextSemanticsAndRawIdentityMatchingStayUnchanged() {
+        for (Map<String, Object> source : List.of(validExportMap(), validImportMap())) {
+            long expectedTask = Long.parseLong((String) source.get("taskId"));
+            long expectedJob = Long.parseLong((String) source.get("jobId"));
+            String leadingTask = "000" + expectedTask;
+            String leadingJob = "000" + expectedJob;
+            Map<String, Object> leadingZeros = withIds(source, leadingTask, leadingJob);
+            HostLaunchFinalFact leadingFact = HostLaunchFinalFact.fromMap(
+                    Map.of("target", leadingZeros, "message", "ok"));
+            assertThat(leadingFact.target()).containsEntry("taskId", leadingTask).containsEntry("jobId", leadingJob);
+            assertThat(HostLaunchFinalFact.isIdentityMatched(leadingZeros, expectedTask, expectedJob)).isFalse();
+
+            String unicodeTask = unicodeDigits(String.valueOf(expectedTask));
+            String unicodeJob = unicodeDigits(String.valueOf(expectedJob));
+            Map<String, Object> unicode = withIds(source, unicodeTask, unicodeJob);
+            HostLaunchFinalFact unicodeFact = HostLaunchFinalFact.fromMap(Map.of("target", unicode, "message", "ok"));
+            assertThat(unicodeFact.target()).containsEntry("taskId", unicodeTask).containsEntry("jobId", unicodeJob);
+            assertThat(HostLaunchFinalFact.isIdentityMatched(unicode, expectedTask, expectedJob)).isFalse();
+
+            assertThat(HostLaunchFinalFact.isIdentityMatched(source, expectedTask, expectedJob)).isTrue();
+
+            List<Object> invalidValues = new ArrayList<>(List.of("", " ", "0", "-1", "abc", "+10001", " 10001",
+                    "10001 ", "1.0", "1e3", 10001, true));
+            invalidValues.add(null);
+            for (Object invalid : invalidValues) {
+                Map<String, Object> bad = new LinkedHashMap<>(source);
+                bad.put("taskId", invalid);
+                assertThatThrownBy(() -> HostLaunchFinalFact.fromMap(Map.of("target", bad, "message", "ok")))
+                        .as("invalid taskId=%s", invalid)
+                        .isInstanceOf(IllegalArgumentException.class);
+            }
+        }
+    }
+
+    private static String unicodeDigits(String decimal) {
+        StringBuilder out = new StringBuilder(decimal.length());
+        for (int index = 0; index < decimal.length(); index++) {
+            out.append((char) ('\u0660' + (decimal.charAt(index) - '0')));
+        }
+        return out.toString();
+    }
+
+    private static HostLaunchFinalFact importFactWithIds(String taskIdText, String jobIdText) {
+        long taskId = Long.parseLong(taskIdText);
+        long jobId = Long.parseLong(jobIdText);
+        Job job = job(jobId, taskId, Job.JobType.PRECHECK, Job.JobStatus.RUNNING);
+        ImportPrepareSubmission submission = new ImportPrepareSubmission("EXCEL", List.of("A"),
+                List.of(new ImportPrepareSubmission.File("upload-01", "A.xlsx", 12L, "xlsx", List.of("A"))),
+                List.of(new ImportPrepareSubmission.ServerFile("A", "A.xlsx", "UPLOAD", "secret/storage/key")));
+        Map<String, Object> preflight = new LinkedHashMap<>();
+        preflight.put("configSummary", "A（配置A）");
+        preflight.put("submission", submission.toWhitelistMap());
+        return HostLaunchFinalFactFactory.precheck(job, preflight,
+                "{\"taskId\":\"" + taskIdText + "\"}", false);
+    }
+
+    private static Map<String, Object> withIds(Map<String, Object> source, Object taskId, Object jobId) {
+        Map<String, Object> out = new LinkedHashMap<>(source);
+        out.put("taskId", taskId);
+        out.put("jobId", jobId);
+        return out;
+    }
+
     private static Map<String, Object> validExportMap() {
         Map<String, Object> target = new LinkedHashMap<>();
         target.put("taskId", "10001");

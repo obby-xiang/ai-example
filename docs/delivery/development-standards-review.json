@@ -439,6 +439,122 @@
           "reason": "当前暂存 diff/stat 与批准 implementation.diff/stat 一致（4 files, +244/-10，2 生产 + 2 测试），v4 指纹 sha256:d19f14a8af61e782e3c0d3ada0afc92a0e515e2fa0a5edf2f6f57f5556d4c75d 与暂存内容匹配；main 实际 yarn build 执行 vue-tsc --noEmit && node scripts/build.mjs 退出 0（✓ built in 39.49s）；逐 hunk 核对两个生产 hunk；Task1 RED/GREEN 与 Task2 RED/GREEN/watchdog 原始日志真实，Task1 95 项与 Task2 C3-02/I-02 为基线既有失败，未修复、未写成通过；独立 DeepSeek agent-297 与 K3.1 Pro agent-2130 均 APPROVED；全量测试、真实浏览器/SSE/服务与推送后回归在提交时为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:218acd48deb0f7f87ab177791d5ed33f6997b06e2bc6b46556d42357badc329c",
+      "status": "reviewed",
+      "reason": "当前暂存 diff 仅含批准的定点校验批次 22 文件（4 后端生产、4 后端测试、7 前端生产含两 locale、7 前端测试），与批准快照 480 insertions(+), 49 deletions(-) 逐 hunk 一致：HostLaunchFinalFact 删除18位ID上限并改用 BigInteger 校验、ReviewController 精确整数解析、KbTools 空 term 错误分类、DefinitionSelectionForm 字素截断、AiPanel taskId/jobId 字符串精确读取、ImportPrepareCard 缺项提示、删除前端200字符文本上限与两处过期测试修正；无额外生产改动。后端 IDEA Reformat Code 对4个纳管Java文件返回 ok（无格式差异）；后端实际 mvn -o -s maven-settings.xml -DskipTests compile 编译419源文件 BUILD SUCCESS（clean 因 main target/config-mgr.jar 正被运行进程占用而未执行）；前端 yarn build 退出0（✓ built in 41.49s）；既有16项失败/错误均与 main 或修改前 RED 基线同名同集且未写成通过。独立 DeepSeek DEEPSEEK-REVIEW.md、返修复审 DEEPSEEK-REVIEW-2.md、K3.1 Pro 终审 K3-FINAL-REVIEW.md 均 APPROVED。",
+      "reviewedAt": "2026-12-25T15:03:00+08:00",
+      "reviewer": "提交/施工自检 agent-2118 逐文件逐 hunk；独立 DeepSeek 审查 agent-2118 与返修复审 agent-297 均 APPROVED；K3.1 Pro 终审 agent-2132 APPROVED",
+      "specChanges": [
+        {
+          "change": "HostLaunchFinalFact 的 taskId/jobId 校验删除18位长度上限，改为先判 String 与 StringUtils.isNumeric 后用 BigInteger 校验正数和 Long.MAX_VALUE 上限",
+          "reason": "用户批准仅移除任意18位上限，使合法19位 ID 与 Long.MAX_VALUE 可通过同时保持原文本语法",
+          "impact": "EXPORT/IMPORT 构造与恢复接受19位及 Long.MAX_VALUE 合法ID；非String、空/空白、0、负数、非数字、前导+、首尾空白和超 Long 值仍以既有 IllegalArgumentException 拒绝，溢出不再抛 NumberFormatException，isIdentityMatched 保持原始文本比较"
+        },
+        {
+          "change": "ReviewController.parseReviewerId 改用 JsonValues.longValueExact，非精确整数、溢出和非数值统一返回 REVIEWER_INVALID",
+          "reason": "用户批准修正 Number.longValue 将102.9等小数截断为整数参与权限校验的问题",
+          "impact": "合法整数、精确整数浮点102.0和整数字符串保持原分配；102.9、字符串102.0、数值或字符串溢出、布尔、null和空串失败关闭为 REVIEWER_INVALID，service 归属与状态逻辑不变"
+        },
+        {
+          "change": "KbTools 空归一化 term lookup 改抛 ConflictException(CODE_ILLEGAL_ARGUMENT)，DefinitionSelectionForm 选项 label 改按字素边界截断",
+          "reason": "用户批准修正空term错误分类，并复用 GraphemeText 避免截断代理对或组合字符",
+          "impact": "空/空白/null term 返回 ILLEGAL_ARGUMENT，真实内部错误仍为 incomplete，notReady/disabled 优先；label 在100 UTF-16预算内不劈开字素，短名称、trim和空名回落不变"
+        },
+        {
+          "change": "前端 taskId/jobId 统一复用 toTaskIdText 精确读取；ImportPrepareCard 增 missingDefCodes 提示；删除文本字段200字符上限、前端常量、长度分支和 maxlength",
+          "reason": "用户批准修复19位ID精度与非法宽收、为缺项禁提交说明具体编码，并明确批准删除200字符任意文本上限",
+          "impact": "合法小ID和19位字符串显示/匹配不变，非法或非规范值不再进入失败导出匹配；缺项提示不改变 canSubmit/submit 与 retryable 允许路径；类型、必填、选项、重复、未知字段和 payload 校验保留"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "新增 GraphemeText import，label() 两个 hunk 将 StringUtils.truncate(trimmed,100) 改为 GraphemeText.precedingBoundary(trimmed,100) 后 StringUtils.left；trim、空名称回落 code 和100上限不变，无其他逻辑改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/HostLaunchFinalFact.java",
+          "status": "checked",
+          "reason": "新增 BigInteger import，validateDecimalId 单 hunk 删除18位长度条件和 Long.parseLong，先保留 instanceof String 与 StringUtils.isNumeric，再以 BigInteger signum 和 compareTo(Long.MAX_VALUE) 判正数及上限；溢出与非法统一抛既有 IllegalArgumentException，isIdentityMatched 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTools.java",
+          "status": "checked",
+          "reason": "kbLookupTerm 的 error 分支新增3行：仅在 KbText.normalizeTerm(term) 为空时抛 ConflictException(CODE_ILLEGAL_ARGUMENT, result.error())，非空 term 的真实错误仍走 incomplete；notReady/disabled 检查顺序和正常 search/read 路径未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/ReviewController.java",
+          "status": "checked",
+          "reason": "import 替换 StringUtils/NumberUtils 为 JsonValues；parseReviewerId 单 hunk 改用 JsonValues.longValueExact，null 时抛既有 CodedIllegalArgumentException(REVIEWER_INVALID)；assignReviewer、reject、approve 与 service 调用路径未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "导入 toTaskIdText 并移除 numericArgOf；jobIdOf 改为 toTaskIdText，toolResultText 的 createdTaskId 改为 toTaskIdText(args.taskId)；仅影响任务/作业ID的显示与失败导出匹配，target/args 回退、状态机、模板与提交逻辑未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/FormRenderer.vue",
+          "status": "checked",
+          "reason": "删除文本输入 :maxlength、MAX_TEXT_VALUE_CHARS import 及 issueText 的 limit 参数；类型/必填等其他表单校验、模板结构与通用错误翻译未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "GlobalErrorKey 增 errorMissingDefCodes；activeErrorKey 在既有高优先错误与 emptyPick 之后，仅当存在展示文件、确有缺项且 !validation.retryable 时返回新键；activeErrorText 增加 {codes} 文案；canSubmit 的 retryable 分支、submit守卫与载荷未改。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "仅新增 ai.importPrepare.errorMissingDefCodes 英文词条并带 {codes} 参数，未改其他键、顺序或文案。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "仅新增 ai.importPrepare.errorMissingDefCodes 中文词条并带 {codes} 参数，与英文同键，未改其他键或文案。"
+        },
+        {
+          "path": "frontend/src/types/form-schema.ts",
+          "status": "checked",
+          "reason": "两处 hunk 删除 MAX_TEXT_VALUE_CHARS 常量与 text 类型 >200 的 VALUE_TOO_LONG 分支；类型不匹配、必填、枚举/多选、重复与未知字段校验保持，当前 main 后续提交对 KEY_PATTERN 的清理未被覆盖。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "删除失去生产消费者的 numericArgOf 导出及相关10行；全仓已无引用，其他 parts 导出、结果解析与复制文案逻辑未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖，package.json 与 yarn.lock 未改；复用既有 JDK BigInteger、JsonValues.longValueExact、GraphemeText.precedingBoundary、StringUtils 与前端 toTaskIdText/lodash join，未引入第二套工具库或手写同义替换。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "4个后端纳管Java文件执行 IDEA Reformat Code 返回 ok（无格式差异）；HostLaunchFinalFact.validateDecimalId、ReviewController.parseReviewerId、KbTools.kbLookupTerm（46行）与DefinitionSelectionForm.label均保持方法规模与复杂度，无新增集合/Map/Optional/Boolean/JSON/Lombok问题；git diff --cached --check通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ReviewController沿用 CodedIllegalArgumentException 与 REVIEWER_INVALID；KbTools空白lookup以既有 ConflictException(CODE_ILLEGAL_ARGUMENT) 返回结果错误，真实内部error保留 incomplete 的既有 ERROR 日志；未新增catch、未改日志格式/级别/限流/脱敏，无异常吞没。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "前端仅增缺项参数化文案、移除text 200字符上限与maxlength、收窄taskId/jobId字符串读取；不改卡片结构、滚动、布局、其他i18n文案或提交交互状态，中英文locale同键。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改API字段/路由、SSE协议、Redis键/Lua/TTL、并发锁、状态机、重试或幂等；ReviewController仅收窄reviewerId解析，AiPanel仅收窄前端ID匹配，ImportPrepareCard保持canSubmit/submit守卫与retryable允许路径，未引入拓扑或本地状态作为跨请求事实。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "DefinitionSelectionForm使用既有GraphemeText.precedingBoundary避免代理对、组合字符与ZWJ被截断，100 UTF-16预算与StringUtils.left不变；前端仅移除200字符上限，未改UTF-8编解码、SSE/JSON流解析、二次转码或其他字素截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存22文件 +480/-49与批准 implementation.diff/stat 一致（main后续提交保留），v4指纹 sha256:218acd48deb0f7f87ab177791d5ed33f6997b06e2bc6b46556d42357badc329c 匹配；IDEA Reformat 4文件返回ok；后端实际 mvn compile 419源文件 BUILD SUCCESS（clean因运行中jar占用改用compile）；前端 yarn build 退出0（✓ built in 41.49s）；定向/最终/main基线日志齐全，16项保留失败同名同集未写成通过；DEEPSEEK-REVIEW.md、DEEPSEEK-REVIEW-2.md、K3-FINAL-REVIEW.md 均 APPROVED；推送后回归与全量测试在提交时为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

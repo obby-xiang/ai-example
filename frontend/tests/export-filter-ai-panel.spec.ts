@@ -653,6 +653,90 @@ describe('AI export filter terminal rendering', () => {
     expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('执行失败')
   })
 
+  it('matches 19 digit jobId and rejects non-canonical jobId text', async () => {
+    const longJobId = '1234567890123456789'
+    const current = message('succeeded')
+    const start = current.parts[0] as ToolPart
+    start.args = args(finalItems)
+    start.decision = 'approved'
+    start.submittedValues = { taskId: 7, items: finalItems }
+    start.target = { taskId: '47', jobId: longJobId }
+    const validCheck: ToolPart = {
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'job-status-long',
+      name: 'check_job_status',
+      kind2: 'BACKEND',
+      status: 'succeeded',
+      args: '{"jobId":41}',
+      result: '作业 #1234567890123456789 [EXPORT] 状态:FAILED 进度:4/4 错误:1',
+      target: { jobId: longJobId, jobStatus: 'FAILED' },
+      outcome: 'ok',
+      requiresAction: false
+    }
+    const store = useAiStore()
+    store.messages = [current, {
+      id: 'message-job-status-long',
+      role: 'assistant',
+      content: '',
+      parts: [validCheck],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: true
+    }]
+    store.historyLoaded = true
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="ro-badge-export-terminal"]').text()).toBe('执行失败')
+    wrapper.unmount()
+
+    const invalidCases: Array<{ name: string; jobId: unknown }> = [
+      { name: 'whitespace', jobId: ' 41 ' },
+      { name: 'decimal', jobId: 41.5 },
+      { name: 'negative', jobId: -41 },
+      { name: 'leading-zero', jobId: '0041' },
+      { name: 'unsafe-number', jobId: 9007199254740992 }
+    ]
+    for (const { name, jobId } of invalidCases) {
+      const invalid = message('succeeded')
+      const invalidStart = invalid.parts[0] as ToolPart
+      invalidStart.args = args(finalItems)
+      invalidStart.decision = 'approved'
+      invalidStart.submittedValues = { taskId: 7, items: finalItems }
+      invalidStart.target = { taskId: '47', jobId }
+      const invalidCheck: ToolPart = {
+        kind: 'tool',
+        seg: 0,
+        toolCallId: `job-status-${name}`,
+        name: 'check_job_status',
+        kind2: 'BACKEND',
+        status: 'succeeded',
+        args: JSON.stringify({ jobId }),
+        result: '作业 #41 [EXPORT] 状态:FAILED 进度:4/4 错误:1',
+        target: { jobId, jobStatus: 'FAILED' },
+        outcome: 'ok',
+        requiresAction: false
+      }
+      store.messages = [invalid, {
+        id: `message-job-status-${name}`,
+        role: 'assistant',
+        content: '',
+        parts: [invalidCheck],
+        reasoning: '',
+        toolRuns: [],
+        pendingCall: null,
+        streaming: false,
+        done: true
+      }]
+      const invalidWrapper = mount(AiPanel)
+      await flushPromises()
+      expect(invalidWrapper.get('[data-testid="ro-badge-export-terminal"]').text(), name).toBe('已提交')
+      invalidWrapper.unmount()
+    }
+  })
+
   it('does not treat non-ok check_job_status as post execution failure', async () => {
     const current = message('succeeded')
     const start = current.parts[0] as ToolPart

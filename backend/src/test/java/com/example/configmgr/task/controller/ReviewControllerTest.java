@@ -132,6 +132,35 @@ class ReviewControllerTest {
     }
 
     @Test
+    void assignAcceptsExactIntegerFloatReviewerId() throws Exception {
+        long taskId = assignableTask("review-controller-float-integral");
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", taskId), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102.0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewStatus").value("PENDING_REVIEW"))
+                .andExpect(jsonPath("$.data.reviewerName").value("复核人02"));
+    }
+
+    @Test
+    void assignRejectsFractionalOverflowAndNonIntegerReviewerIds() throws Exception {
+        long taskId = assignableTask("review-controller-invalid-reviewer");
+        for (String body : List.of(
+                "{\"reviewerId\":102.9}",
+                "{\"reviewerId\":\"102.0\"}",
+                "{\"reviewerId\":9223372036854775808}",
+                "{\"reviewerId\":\"9223372036854775808\"}",
+                "{\"reviewerId\":true}",
+                "{\"reviewerId\":null}",
+                "{\"reviewerId\":\"\"}")) {
+            mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", taskId), 101)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("REVIEWER_INVALID"));
+        }
+    }
+
+    @Test
     void approveReturnsCreatedPublishJobAndApprovedTask() throws Exception {
         long taskId = assignableTask("review-controller-approve");
         mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", taskId), 101)

@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.kb;
 
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.ConflictException;
 import org.junit.jupiter.api.Test;
 
@@ -9,6 +10,9 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 矩阵 M5/M7/M15/M16/M18：工具渲染、三态、fail-open、注入定界、8000 字符闸。
@@ -72,6 +76,35 @@ class KbToolsTest {
         assertThatThrownBy(() -> tools.kbSearch("  ", 5))
                 .isInstanceOf(ConflictException.class)
                 .hasMessageContaining("检索词");
+    }
+
+    @Test
+    void blankLookupTermIsRejectedAsIllegalArgument() throws Exception {
+        KbTools tools = new KbTools(KbTestSupport.samplesService());
+
+        for (String term : List.of("", "  ", "\t\n")) {
+            Throwable thrown = catchThrowable(() -> tools.kbLookupTerm(term));
+            assertThat(thrown).as("term=%s", term)
+                    .isInstanceOf(ConflictException.class)
+                    .hasMessageContaining("检索词");
+            assertThat(((ConflictException) thrown).getCode()).isEqualTo(ToolOutcome.CODE_ILLEGAL_ARGUMENT);
+        }
+        assertThatThrownBy(() -> tools.kbLookupTerm(null))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("检索词");
+    }
+
+    @Test
+    void lookupInternalErrorStillReportsIncomplete() {
+        KbService service = mock(KbService.class);
+        when(service.lookup("boom")).thenReturn(KbLookupResult.error("boom", "boom",
+                "Knowledge base term lookup failed; retry later"));
+        when(service.status()).thenReturn(new KbStatus(true, true, "local", "", 0, 0, null, null, ""));
+        KbTools tools = new KbTools(service);
+
+        assertThatThrownBy(() -> tools.kbLookupTerm("boom"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("未完成");
     }
 
     @Test

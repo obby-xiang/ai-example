@@ -47,7 +47,6 @@
               type="text"
               :class="fieldClass(field)"
               :value="textValue(field.key)"
-              :maxlength="MAX_TEXT_VALUE_CHARS"
               :disabled="isDisabled()"
               :aria-invalid="!isEmpty(fieldIssues(field))"
               :aria-required="isRequired(field)"
@@ -356,7 +355,6 @@ import {
   ASSIGN_REVIEWER_FORM_PURPOSE,
   DEFINITION_DISPLAY_SNAPSHOT_KEY,
   EMPTY_FORM_FIELD_OPTIONS,
-  MAX_TEXT_VALUE_CHARS,
   REVIEWER_FIELD_KEY,
   SELECTION_FORM_PURPOSE,
   buildInitialValues,
@@ -991,7 +989,7 @@ function fieldIssues(field: FormFieldSpec): FormValueIssue[] {
 function issueText(field: FormFieldSpec, issue: FormValueIssue): string {
   const key = `ai.gf.errors.${issue.code}`
   if (te(key)) {
-    return t(key, {label: field.label, limit: MAX_TEXT_VALUE_CHARS})
+    return t(key, {label: field.label})
   }
   return t('ai.gf.errors.UNKNOWN_ERROR')
 }

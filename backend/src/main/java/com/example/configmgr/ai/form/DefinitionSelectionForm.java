@@ -14,6 +14,7 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolOutcome;
+import com.example.configmgr.common.GraphemeText;
 import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskSteps;
@@ -645,7 +646,8 @@ public class DefinitionSelectionForm extends HostForm {
             return definition.code();
         }
         String trimmed = StringUtils.trim(name);
-        return StringUtils.truncate(trimmed, GenerativeFormRules.MAX_OPTION_TEXT_CHARS);
+        int end = GraphemeText.precedingBoundary(trimmed, GenerativeFormRules.MAX_OPTION_TEXT_CHARS);
+        return StringUtils.left(trimmed, end);
     }
 
 }

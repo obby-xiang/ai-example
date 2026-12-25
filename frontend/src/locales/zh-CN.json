@@ -392,6 +392,7 @@
       "statusUploading": "上传中…",
       "statusUploaded": "已上传",
       "errorChooseFile": "请选择文件。",
+      "errorMissingDefCodes": "以下配置项尚未上传文件：{codes}",
       "errorTooManyFiles": "文件数量超出上限。",
       "errorModeMismatch": "文件与当前上传方式不匹配，请删除后重新选择。",
       "errorLocalInvalid": "存在不能上传的文件，请处理后再提交。",

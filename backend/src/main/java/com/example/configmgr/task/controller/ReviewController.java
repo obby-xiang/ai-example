@@ -5,13 +5,12 @@ import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.task.entity.Reviewer;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.ReviewService;
 import lombok.RequiredArgsConstructor;
-import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -64,15 +63,9 @@ public class ReviewController {
     }
 
     private static Long parseReviewerId(Map<String, Object> body) {
-        Object raw = body == null ? null : body.get("reviewerId");
-        if (raw instanceof Number number) {
-            return number.longValue();
-        }
-        if (raw instanceof String text) {
-            Long parsed = NumberUtils.createLong(StringUtils.trim(text));
-            if (parsed != null) {
-                return parsed;
-            }
+        Long parsed = JsonValues.longValueExact(body == null ? null : body.get("reviewerId"));
+        if (parsed != null) {
+            return parsed;
         }
         throw new CodedIllegalArgumentException(ErrorCodes.REVIEWER_INVALID,
                 "reviewerId must be a configured reviewer id");

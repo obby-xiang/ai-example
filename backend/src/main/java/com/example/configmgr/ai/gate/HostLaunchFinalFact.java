@@ -8,6 +8,7 @@ import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -301,8 +302,11 @@ public record HostLaunchFinalFact(@JsonProperty("target") Map<String, Object> ta
     }
 
     private static void validateDecimalId(Object raw, String label) {
-        if (!(raw instanceof String text) || StringUtils.length(text) > 18 || !StringUtils.isNumeric(text)
-                || Long.parseLong(text) <= 0L) {
+        if (!(raw instanceof String text) || !StringUtils.isNumeric(text)) {
+            throw new IllegalArgumentException("Host launch final fact " + label + " must be a positive decimal id");
+        }
+        BigInteger value = new BigInteger(text);
+        if (value.signum() <= 0 || value.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
             throw new IllegalArgumentException("Host launch final fact " + label + " must be a positive decimal id");
         }
     }

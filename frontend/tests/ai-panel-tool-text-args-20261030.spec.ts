@@ -16,6 +16,7 @@ import type { ChatMessage, ToolPart } from '@/types/ai'
 const api = vi.hoisted(() => ({
   health: vi.fn(),
   history: vi.fn(),
+  getContext: vi.fn(),
   runsCurrent: vi.fn(),
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
@@ -62,6 +63,7 @@ beforeEach(() => {
     checkedAt: '2026-01-01T00:00:00Z'
   })
   api.history.mockResolvedValue({ count: 0, messages: [] })
+  api.getContext.mockResolvedValue({ source: 'none' })
   api.runsCurrent.mockResolvedValue({ found: false, runId: null, awaitingExternal: false, pendingEntries: [] })
   api.chat.mockResolvedValue(undefined)
   installIdentityFixture()
@@ -134,6 +136,53 @@ describe('2026-10-30 复审 I-①：结构化 taskId 驱动 WITH_ID 文案', { t
     // ② `target.taskId` 生效（帧目标落段后的兜底通道），回执里的 #98 不得冒充
     expect(outputs[1]?.text()).toContain('#13')
     expect(outputs[1]?.text()).not.toContain('#98')
+  })
+
+  it('19 位 taskId 字符串完整插值，非法 taskId 不产生伪编号', async () => {
+    const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
+    const wrapper = mount(AiPanel, { global: { stubs } })
+    await wrapper.vm.$nextTick()
+    await flushPromises()
+    const store = useAiStore()
+    const longTaskId = '1234567890123456789'
+
+    const success = createTaskLimitMessage('m-long-success', '回执 #99', { target: { taskId: longTaskId } })
+    const createOnly = createTaskLimitMessage('m-long-create-only', '回执 #98', {
+      userTextArgs: { taskId: longTaskId }
+    })
+    const turnLimitLong = createTaskLimitMessage('m-long-turn-limit', '回执 #97', {
+      userTextArgs: { taskId: longTaskId }
+    })
+    const turnLimitSmall = createTaskLimitMessage('m-small-turn-limit', '回执 #96', {
+      userTextArgs: { taskId: 12 }
+    })
+    const invalid = createTaskLimitMessage('m-invalid', '回执 #95', { userTextArgs: { taskId: '0012' } })
+    const cases: Array<[ChatMessage, 'CREATE_TASK_SUCCESS' | 'CREATE_TASK_CREATE_ONLY' | 'CREATE_TASK_TURN_LIMIT']> = [
+      [success, 'CREATE_TASK_SUCCESS'],
+      [createOnly, 'CREATE_TASK_CREATE_ONLY'],
+      [turnLimitLong, 'CREATE_TASK_TURN_LIMIT'],
+      [turnLimitSmall, 'CREATE_TASK_TURN_LIMIT'],
+      [invalid, 'CREATE_TASK_TURN_LIMIT']
+    ]
+    for (const [message, code] of cases) {
+      const part = message.parts[0] as ToolPart
+      part.status = 'succeeded'
+      part.userTextCode = code
+    }
+    store.messages = cases.map(([message]) => message)
+    store.historyLoaded = true
+    await wrapper.vm.$nextTick()
+    await flushPromises()
+
+    const outputs = wrapper.findAll('[data-testid="tool-output-text"]')
+    expect(outputs).toHaveLength(5)
+    expect(outputs[0]?.text()).toBe(`任务 #${longTaskId} 已创建`)
+    expect(outputs[1]?.text()).toBe(`任务 #${longTaskId} 已创建`)
+    expect(outputs[2]?.text()).toBe(`本轮已创建任务 #${longTaskId}；同一轮只允许创建一次任务，这一次没有再创建。`)
+    expect(outputs[3]?.text()).toBe('本轮已创建任务 #12；同一轮只允许创建一次任务，这一次没有再创建。')
+    expect(outputs[4]?.text()).toBe('同一轮只允许创建一次任务，这一次没有再创建；需要新任务请在下一轮提出。')
+    expect(outputs[4]?.text()).not.toContain('#12')
+    expect(outputs[4]?.text()).not.toContain('#0012')
   })
 
   it('英文创建成功与 create-only 按稳定摘要码和 target.taskId 渲染，不信回执编号', async () => {

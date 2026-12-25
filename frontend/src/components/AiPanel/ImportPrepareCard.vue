@@ -262,6 +262,7 @@ type UploadFailureState = 'failed' | 'unknown'
 type LocalErrorKey = 'uploadFailed' | 'uploadUnknown' | 'invalidRequirements'
 type GlobalErrorKey = 'loadFailed' | 'errorTooManyFiles' | 'errorModeMismatch' | 'errorLocalInvalid'
   | 'reconcileUnknown' | 'errorUploadFailed' | 'errorPrecheckFailed' | 'errorChooseFile'
+  | 'errorMissingDefCodes'
 type FileErrorKey = 'fileErrorUnsupportedType' | 'fileErrorSizeExceeded' | 'fileErrorEmptyFile'
   | 'fileErrorModeMismatch' | 'fileErrorRequirements' | 'fileErrorUploadFailed'
 
@@ -808,6 +809,9 @@ const activeErrorKey = computed<GlobalErrorKey | null>(() => {
   if (emptyPick.value) {
     return 'errorChooseFile'
   }
+  if (displayFiles.value.length > 0 && missingDefCodes.value.length > 0 && !validation.value.retryable) {
+    return 'errorMissingDefCodes'
+  }
   return null
 })
 
@@ -840,6 +844,9 @@ const activeErrorText = computed(() => {
     if (!isEmpty(detail)) {
       return detail
     }
+  }
+  if (key === 'errorMissingDefCodes') {
+    return t(`ai.importPrepare.${key}`, {codes: join(missingDefCodes.value, '、')})
   }
   return t(`ai.importPrepare.${key}`)
 })

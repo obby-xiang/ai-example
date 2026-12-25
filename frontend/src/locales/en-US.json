@@ -392,6 +392,7 @@
       "statusUploading": "Uploading…",
       "statusUploaded": "Uploaded",
       "errorChooseFile": "Select a file.",
+      "errorMissingDefCodes": "No uploaded file for these configuration items: {codes}",
       "errorTooManyFiles": "The number of files exceeds the limit.",
       "errorModeMismatch": "The files do not match the current upload mode. Remove them and choose again.",
       "errorLocalInvalid": "Some files cannot be uploaded. Resolve them before submitting.",
