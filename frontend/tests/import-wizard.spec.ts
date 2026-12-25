@@ -170,7 +170,7 @@ afterEach(() => {
 })
 
 describe('导入向导静默消费与复核入口', () => {
-  it('检查配置页无独立 IMPORT 面板/启动导入，预检成功直接打开复核弹窗', async () => {
+  it('检查配置页无独立 IMPORT 面板/启动导入，人工点击下一步打开复核弹窗', async () => {
     api.listJobs.mockResolvedValue([
       makeJob(11, 'PRECHECK', 'COMPLETED', {errorCount: 0, resultJson: PRECHECK_RESULT_JSON,
         createdAt: '2026-12-20T02:01:00'})

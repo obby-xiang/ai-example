@@ -473,7 +473,7 @@ import {useI18n} from 'vue-i18n'
  *    在同一 PRECHECK 内静默消费本轮实际 staged 的暂存行并推进状态（不重新解析 Excel、不重写 UPLOAD
  *    或暂存）；不再存在独立 IMPORT 作业；PUBLISH 按暂存消费发布；不是请求体里的行数组；Excel 在线编辑
  *    已移至独立编辑页（`/excel-editor`），由编辑页通过 UPLOAD 专用接口读写；
- * 2. 准备保存成功后自动启动预检；预检通过且文件/任务绑定一致时直接打开原复核弹窗，仅指定复核人可
+ * 2. 准备保存成功后自动启动预检；预检完成后由用户点击下一步打开原复核弹窗，仅指定复核人可
  *    驳回或通过并发布（approve 接口创建 PUBLISH 作业）；
  * 3. 发布冲突按 **Q4 异步形态**处理：`POST .../jobs` 恒 201，冲突表现为作业 FAILED +
  *    `GET /jobs/{id}/issues` 文案 —— 前端只盯作业终态，绝不按同步错误判错；
@@ -2439,10 +2439,6 @@ function beginWatchJob(
         })
         if (generation !== taskGeneration || taskId.value !== forTask) {
           return
-        }
-        if (kind === 'check' && job.status === 'COMPLETED' && (job.errorCount ?? 0) === 0
-            && canSubmitReview.value && !reviewDialogVisible.value) {
-          openReviewDialog()
         }
       }
     })

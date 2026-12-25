@@ -6785,3 +6785,118 @@ describe('Task 4 · 成功启动工具最终事实展示', () => {
     wrapper.unmount()
   })
 })
+
+describe('2026-12-25 · start_review 成功内部受理卡不展示，异常结局仍可见', () => {
+  const ASSIGN_ARGS = JSON.stringify({
+    form: {
+      purpose: 'ASSIGN_REVIEWER',
+      title: '提交复核',
+      fields: [{
+        key: 'reviewerId',
+        label: '审核人',
+        type: 'single_select',
+        required: true,
+        options: [{ value: '102', label: '复核人02' }]
+      }]
+    }
+  })
+
+  it('成功 start_review 内部卡不渲染；正文、其他成功工具卡与 ASSIGN_REVIEWER 复核表单仍显示', async () => {
+    const wrapper = await mountPanel([buildMessage([
+      { kind: 'text', seg: 0, text: '已提交复核。', streaming: false },
+      {
+        kind: 'tool', seg: 1, toolCallId: 'sr-ok', name: 'start_review', kind2: 'BACKEND', status: 'succeeded',
+        args: '{"taskId":3}', result: '已受理提交复核，等待复核人处理', requiresAction: false
+      },
+      {
+        kind: 'tool', seg: 2, toolCallId: 'other-ok', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded',
+        args: '{}', result: '任务清单', requiresAction: false
+      },
+      {
+        kind: 'tool', seg: 3, toolCallId: 'gf-review', name: 'generative_form', kind2: 'FRONTEND', status: 'succeeded',
+        args: ASSIGN_ARGS, result: '', requiresAction: false, submittedValues: { reviewerId: '102' }
+      }
+    ])])
+
+    expect(wrapper.find('[data-testid="tool-card-sr-ok"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('其他操作')
+    expect(wrapper.find('[data-testid="msg-bubble-a-1"]').text()).toContain('已提交复核。')
+    expect(wrapper.find('[data-testid="tool-card-other-ok"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('列出任务')
+    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="card-title-gf-review"]').text()).toBe('提交复核')
+  })
+
+  it('start_review 真实失败/取消/未知段仍可见并保留状态与原因', async () => {
+    const wrapper = await mountPanel([buildMessage([
+      {
+        kind: 'tool', seg: 0, toolCallId: 'sr-failed', name: 'start_review', kind2: 'BACKEND', status: 'failed',
+        args: '{"taskId":3}', result: '提交复核失败', reason: '复核人不可用', requiresAction: false
+      },
+      {
+        kind: 'tool', seg: 1, toolCallId: 'sr-cancelled', name: 'start_review', kind2: 'BACKEND', status: 'cancelled',
+        args: '{}', result: '已取消', reason: '用户取消', requiresAction: false
+      },
+      {
+        kind: 'tool', seg: 2, toolCallId: 'sr-unknown', name: 'start_review', kind2: 'BACKEND', status: 'unknown',
+        args: '{}', result: '结果待确认', reason: '服务响应超时', requiresAction: false
+      }
+    ])])
+
+    expect(wrapper.find('[data-testid="tool-card-sr-failed"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="card-status-sr-failed"]').text()).toBe('失败')
+    expect(wrapper.find('[data-testid="tool-card-sr-failed"]').text()).toContain('复核人不可用')
+    expect(wrapper.find('[data-testid="tool-card-sr-cancelled"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="card-status-sr-cancelled"]').text()).toBe('已取消')
+    expect(wrapper.find('[data-testid="tool-card-sr-cancelled"]').text()).toContain('用户取消')
+    expect(wrapper.find('[data-testid="tool-card-sr-unknown"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="card-status-sr-unknown"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tool-card-sr-unknown"]').text()).toContain('服务响应超时')
+  })
+
+  it('实时 running → succeeded 后 start_review 内部卡从界面消失', async () => {
+    const store = useAiStore()
+    const message = buildMessage([{
+      kind: 'tool', seg: 0, toolCallId: 'sr-live', name: 'start_review', kind2: 'BACKEND', status: 'running',
+      args: '{"taskId":3}', result: '', requiresAction: false
+    }])
+    const wrapper = await mountPanel([message])
+    expect(wrapper.find('[data-testid="tool-card-sr-live"]').exists()).toBe(true)
+
+    const liveParts = store.messages[0]!.parts
+    const segment = liveParts.find((part) => part.kind === 'tool' && part.toolCallId === 'sr-live') as ToolPart
+    const updated: MessagePart = { ...segment, status: 'succeeded', result: '已受理提交复核，等待复核人处理' }
+    liveParts.splice(liveParts.indexOf(segment), 1, updated)
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('[data-testid="tool-card-sr-live"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('其他操作')
+    expect(store.messages[0]?.parts.some((part) => part.kind === 'tool' && part.toolCallId === 'sr-live')).toBe(true)
+  })
+
+  it('历史成功 start_review 经 buildHistoryMessages 后渲染仍不显示内部卡且保留正文', async () => {
+    const store = useAiStore()
+    store.sessionId = 'sess-start-review-history'
+    const messages = store.buildHistoryMessages([{
+      type: 'ASSISTANT',
+      text: '已提交复核。',
+      runId: 'run-1',
+      entryId: 'entry-sr-history',
+      segments: [
+        { kind: 'text', text: '已提交复核。', seq: '1' },
+        { kind: 'tool', toolCallId: 'sr-history', seq: '2' }
+      ],
+      toolCalls: [{ id: 'sr-history', type: 'function', name: 'start_review', arguments: '{"taskId":3}' }],
+      toolCallStates: { 'sr-history': { status: 'EXECUTED', kind: 'BACKEND', outcome: 'ok' } }
+    }] as never)
+    const historyPart = messages
+      .flatMap((message) => message.parts)
+      .find((part) => part.kind === 'tool' && part.toolCallId === 'sr-history')
+    expect(historyPart).toMatchObject({ name: 'start_review', status: 'succeeded' })
+
+    const wrapper = await mountPanel(messages)
+    expect(wrapper.find('[data-testid="tool-card-sr-history"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('已提交复核。')
+    expect(wrapper.text()).not.toContain('其他操作')
+  })
+})

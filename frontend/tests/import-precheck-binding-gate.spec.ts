@@ -466,7 +466,7 @@ describe('作业刷新时重拉文件与最新作业；预检期间编辑被捕�
     expect(state.precheckBindingState).toBe('stale')
   })
 
-  it('预检运行期间文件版本变化：final 后 stale、禁用下一步且不挂复核卡；重检通过后恢复 fresh 并直接打开复核弹窗', async () => {
+  it('预检运行期间文件版本变化：final 后 stale、禁用下一步且不挂复核卡；重检通过后恢复 fresh 且不自动打开复核弹窗', async () => {
     api.listJobs.mockResolvedValue([
       makeJob(11, 'PRECHECK', 'RUNNING', {createdAt: '2026-12-20T02:01:00'})
     ])
@@ -505,6 +505,8 @@ describe('作业刷新时重拉文件与最新作业；预检期间编辑被捕�
     expect(state.precheckBindingState).toBe('fresh')
     expect(state.precheckBindingReason).toBeNull()
     expect(state.isPrecheckBindingFresh).toBe(true)
+    expect(state.reviewDialogVisible).toBe(false)
+    expect(view.find('[data-testid="review-dialog"]').exists()).toBe(false)
     expect(api.createJob.mock.calls.map((call) => call[1])).toEqual(['PRECHECK'])
   })
 

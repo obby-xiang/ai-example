@@ -2,7 +2,7 @@
  * Task C：四步向导与复核交互直接测试。
  *
  * 覆盖：
- * - 准备保存成功 → 自动进入 PRECHECK 并启动预检 → 预检成功直接打开复核弹窗（无独立 IMPORT 作业、无 SSE）；
+ * - 准备保存成功 → 自动进入 PRECHECK 并启动预检 → 预检完成不自动打开复核弹窗，人工点击下一步才打开（无独立 IMPORT 作业、无 SSE）；
  * - 预检未完成/未通过时不得进入/提交复核；
  * - 提交复核候选人来自后端并过滤当前测试身份，必填单选；
  * - 分配后提交人只读，仅指定复核人可驳回或通过并发布；
@@ -278,7 +278,7 @@ afterEach(() => {
 })
 
 describe('Task C：导入向导自动预检、静默暂存与无 SSE', () => {
-  it('准备保存成功后自动进入 PRECHECK 并启动预检；预检成功直接打开复核弹窗且不创建 IMPORT', async () => {
+  it('准备保存成功后自动进入 PRECHECK 并启动预检；预检完成不自动打开复核弹窗且不创建 IMPORT，人工下一步才打开原弹窗', async () => {
     api.createJob.mockResolvedValue(makeJob(11, 'PRECHECK', 'RUNNING'))
     api.getJob.mockResolvedValue(makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0 }))
     api.listJobs.mockResolvedValue([])
@@ -295,14 +295,24 @@ describe('Task C：导入向导自动预检、静默暂存与无 SSE', () => {
     expect(api.getJob).toHaveBeenCalledWith('11', expect.objectContaining({ useTestIdentity: true }))
     expect(setupState(view).stepIndex).toBe(1)
     expect(setupState(view).checkJob?.status).toBe('COMPLETED')
-    expect(setupState(view).reviewDialogVisible).toBe(true)
-    expect(view.find('[data-testid="review-dialog"]').exists()).toBe(true)
+    expect(setupState(view).reviewDialogVisible).toBe(false)
+    expect(view.find('[data-testid="review-dialog"]').exists()).toBe(false)
+    expect(api.listReviewers).not.toHaveBeenCalled()
     expect(view.find('[data-testid="import-import-panel"]').exists()).toBe(false)
     expect(findButton(view, '启动导入')).toBeUndefined()
     expect(EventSourceStub.instances).toHaveLength(0)
+
+    await (setupState(view).nextStep as () => Promise<void>)()
+    await flushMany()
+
+    expect(setupState(view).stepIndex).toBe(1)
+    expect(setupState(view).reviewDialogVisible).toBe(true)
+    expect(view.find('[data-testid="review-dialog"]').exists()).toBe(true)
+    expect(api.listReviewers).toHaveBeenCalledWith(expect.objectContaining({ useTestIdentity: true }))
+    expect(api.assignReviewer).not.toHaveBeenCalled()
   })
 
-  it('预检完成前禁止进入/提交复核，完成后才允许进入并直接弹复核卡', async () => {
+  it('预检完成前禁止进入/提交复核，完成后人工 goStep(2) 才允许进入并打开复核弹窗', async () => {
     api.listJobs.mockResolvedValue([
       makeJob(11, 'PRECHECK', 'RUNNING', { errorCount: 0 })
     ])
@@ -321,6 +331,7 @@ describe('Task C：导入向导自动预检、静默暂存与无 SSE', () => {
     ])
     const readyView = await mountWizard(importTask({ currentStep: 'PRECHECK' }))
     const readyState = setupState(readyView)
+    expect(readyState.reviewDialogVisible).toBe(false)
     const passed = await readyState.goStep(2) as { ok: boolean }
     expect(passed.ok).toBe(true)
     expect(readyState.stepIndex).toBe(1)
@@ -432,6 +443,13 @@ describe('Task C：指定复核人驳回、重新预检导入与重新分配', (
     expect(api.createJob.mock.calls.map((call) => [call[0], call[1]])).toEqual([['3', 'PRECHECK']])
     expect(api.createJob.mock.calls.every((call) => call[2]?.useTestIdentity === true)).toBe(true)
     expect(state.checkJob?.id).toBe(21)
+    expect(state.reviewDialogVisible).toBe(false)
+    expect(view.find('[data-testid="review-dialog"]').exists()).toBe(false)
+
+    await (state.nextStep as () => Promise<void>)()
+    await flushMany()
+
+    expect(state.stepIndex).toBe(1)
     expect(state.reviewDialogVisible).toBe(true)
     expect(view.find('[data-testid="review-dialog"]').exists()).toBe(true)
   })
@@ -540,7 +558,7 @@ describe('Task C：指定复核人通过并发布（仅 approve + PUBLISH 轮询
 })
 
 describe('Task C 返修：轮次顺序、重复 PRECHECK 与失败/驳回刷新恢复', () => {
-  it('重复执行 PRECHECK 后新 PRECHECK 完成直接打开复核弹窗，不再创建 IMPORT', async () => {
+  it('重复执行 PRECHECK 后新 PRECHECK 完成不自动打开复核弹窗，人工下一步才打开且不再创建 IMPORT', async () => {
     setIdentity('101')
     api.listJobs.mockResolvedValue([
       makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T02:01:00' })
@@ -569,12 +587,19 @@ describe('Task C 返修：轮次顺序、重复 PRECHECK 与失败/驳回刷新�
     expect(api.createJob.mock.calls.map((call) => call[1])).toEqual(['PRECHECK'])
     const state = setupState(view)
     expect(state.checkJob?.id).toBe(21)
+    expect(state.reviewDialogVisible).toBe(false)
+    expect(view.find('[data-testid="review-dialog"]').exists()).toBe(false)
+    expect(view.find('[data-testid="import-import-panel"]').exists()).toBe(false)
+
+    await (state.nextStep as () => Promise<void>)()
+    await flushMany()
+
+    expect(state.stepIndex).toBe(1)
     expect(state.reviewDialogVisible).toBe(true)
     expect(view.find('[data-testid="review-dialog"]').exists()).toBe(true)
-    expect(view.find('[data-testid="import-import-panel"]').exists()).toBe(false)
   })
 
-  it('从准备配置再次点下一步会创建新 PRECHECK，完成后直接打开复核弹窗', async () => {
+  it('从准备配置再次点下一步会创建新 PRECHECK，完成后不自动打开，人工下一步才打开复核弹窗', async () => {
     setIdentity('101')
     api.listJobs.mockResolvedValue([
       makeJob(11, 'PRECHECK', 'COMPLETED', { errorCount: 0, createdAt: '2026-12-20T02:01:00' })
@@ -595,10 +620,16 @@ describe('Task C 返修：轮次顺序、重复 PRECHECK 与失败/驳回刷新�
 
     expect(api.createJob.mock.calls.map((call) => call[1])).toEqual(['PRECHECK'])
     expect(state.checkJob?.id).toBe(21)
+    expect(state.reviewDialogVisible).toBe(false)
+
+    await (state.nextStep as () => Promise<void>)()
+    await flushMany()
+
+    expect(state.stepIndex).toBe(1)
     expect(state.reviewDialogVisible).toBe(true)
   })
 
-  it('PRECHECK FAILED 刷新不打开复核弹窗，点击启动预检查可重试并成功后打开复核', async () => {
+  it('PRECHECK FAILED 刷新不打开复核弹窗，点击启动预检查重试成功后不自动打开，人工下一步才打开复核', async () => {
     setIdentity('101')
     api.listJobs.mockResolvedValue([
       makeJob(11, 'PRECHECK', 'FAILED', { errorCount: 2, createdAt: '2026-12-20T02:01:00' })
@@ -616,7 +647,15 @@ describe('Task C 返修：轮次顺序、重复 PRECHECK 与失败/驳回刷新�
     await flushMany(10)
     expect(api.createJob.mock.calls.map((call) => call[1])).toEqual(['PRECHECK'])
     expect(setupState(view).checkJob?.id).toBe(21)
+    expect(setupState(view).reviewDialogVisible).toBe(false)
+    expect(view.find('[data-testid="review-dialog"]').exists()).toBe(false)
+
+    await (setupState(view).nextStep as () => Promise<void>)()
+    await flushMany()
+
+    expect(setupState(view).stepIndex).toBe(1)
     expect(setupState(view).reviewDialogVisible).toBe(true)
+    expect(view.find('[data-testid="review-dialog"]').exists()).toBe(true)
   })
 
   it('驳回后刷新恢复：新 PRECHECK 在 rejectedAt 之后即可提交复核，无旧 IMPORT 依赖', async () => {

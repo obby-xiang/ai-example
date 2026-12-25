@@ -3644,6 +3644,9 @@ function isBlockPartSignatureMatch(part: MessagePart, signature: BlockPartSignat
 }
 
 function shouldShowToolPart(part: ToolPart): boolean {
+  if (part.name === 'start_review' && part.status === 'succeeded') {
+    return false
+  }
   if (isSystemRejectPhantom(part.name, part.userTextCode)) {
     return false
   }
