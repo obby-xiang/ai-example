@@ -550,30 +550,37 @@ const streamRenders = new Map<string, { text: string; renderedAt: number; render
 
 /** flush 回调（调用方注册：窗口静默满后重入渲染一次）；null = 无消费者（测试/纯函数场景）。 */
 let streamFlushHandler: (() => void) | null = null
-const streamFlushTimers = new Set<ReturnType<typeof setTimeout>>()
+/** 全局唯一挂起 flush timer：窗口内多块/多增量共享最早到期任务。 */
+let streamFlushTimer: ReturnType<typeof setTimeout> | null = null
 
 /**
  * 注册「防抖窗口静默满」回调。窗口内被合并掉的增量靠它落地 —— 否则上游停吐（未闭合围栏中途停顿）
- * 时最后一帧内容会一直不现身。调用方在卸载时传 null 注销。
+ * 时最后一帧内容会一直不现身。调用方在卸载时传 null 注销；传 null 同时清掉挂起定时器，旧窗口不再触发。
  */
 export function setStreamFlushHandler(handler: (() => void) | null): void {
+  if (handler === null && streamFlushTimer !== null) {
+    clearTimeout(streamFlushTimer)
+    streamFlushTimer = null
+  }
   streamFlushHandler = handler
 }
 
 function scheduleStreamFlush(delay: number): void {
-  const timer = setTimeout(() => {
-    streamFlushTimers.delete(timer)
+  if (streamFlushTimer !== null) {
+    return
+  }
+  streamFlushTimer = setTimeout(() => {
+    streamFlushTimer = null
     streamFlushHandler?.()
   }, Math.max(1, delay))
-  streamFlushTimers.add(timer)
 }
 
 /** 清空防抖记账与挂起定时器（测试用；不触发 flush）。 */
 export function resetStreamDebounce(): void {
-  for (const timer of streamFlushTimers) {
-    clearTimeout(timer)
+  if (streamFlushTimer !== null) {
+    clearTimeout(streamFlushTimer)
+    streamFlushTimer = null
   }
-  streamFlushTimers.clear()
   streamRenders.clear()
 }
 

@@ -389,6 +389,56 @@
           "reason": "实际暂存 diff/stat 与 implementation.diff/stat 一致（7 files,+6/-55，指纹 sha256:5a1fbbde5b18cf5eaec6b13a82f62f2ecac3c5428d103dbf6735e29d0a1c5db4 匹配）；commit-backend-compile.log 显示 419 source files 实际编译 BUILD SUCCESS；既有基线/最终测试为 111 tests（105 pass/4 failures/2 errors，同失败集）与前端 30/30 pass，未冒充全绿；独立 DeepSeek agent-2119 与 K3.1 Pro agent-2125 APPROVED；全量测试、真实服务/浏览器与提交前真实模型回归 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:d19f14a8af61e782e3c0d3ada0afc92a0e515e2fa0a5edf2f6f57f5556d4c75d",
+      "status": "reviewed",
+      "reason": "当前暂存 diff 仅含批准的 4 个前端文件（2 生产 + 2 测试），git diff --cached 与批准 implementation.diff 逐字节一致（4 files, 244 insertions, 10 deletions），本记录 v4 指纹 sha256:d19f14a8af61e782e3c0d3ada0afc92a0e515e2fa0a5edf2f6f57f5556d4c75d 覆盖 frontend/src/api/sse.ts 与 frontend/src/utils/markdown.ts 两个纳管生产文件，两个 .spec.ts 测试文件按 v4 规则排除；生产改动仅为 Markdown 防抖单 timer 收敛（含注销清理与 reset 适配）及 SSE consumeFrame 的 onFrame/onTerminal 独立异常隔离，正常行为、文案、SSE 协议、重连配置与业务状态不变；main 实际执行 yarn build（vue-tsc --noEmit && node scripts/build.mjs）退出 0，✓ built in 39.49s；Task1 的 95 项与 Task2 的 C3-02/I-02 为基线既有同集失败且如实保留、未写成通过；独立 DeepSeek agent-297 与 K3.1 Pro agent-2130 均 APPROVED。",
+      "reviewedAt": "2026-12-25T14:53:00+08:00",
+      "reviewer": "施工者 agent-2119 逐文件逐 hunk 自检；独立 DeepSeek 审查 agent-297 APPROVED；K3.1 Pro 终审 agent-2130 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/api/sse.ts",
+          "status": "checked",
+          "reason": "仅 @@ -476,10 +476,18 @@ 单 hunk：将 consumeFrame 中 handlers.onFrame?.(frame) 包入独立 try/catch，catch 调用既有 reportCallbackError(handlers, error, 'onFrame')；onFrame 捕获后不提前返回，仍执行既有 isTerminalFrame 判定与 state.terminal=true；handlers.onTerminal?.(frame) 同样包入独立 try/catch 并调用 reportCallbackError(..., 'onTerminal')。解析、runId 归属闸、lastFrame/lastSeq/awaitsInput 更新、readStream catch、abort/超时/reader 与重连配置均未改；onError 二次异常由既有 notifyError 捕获记录。"
+        },
+        {
+          "path": "frontend/src/utils/markdown.ts",
+          "status": "checked",
+          "reason": "仅 @@ -550,30 +550,37 @@ 单 hunk：将 streamFlushTimers: Set 收敛为单个 streamFlushTimer 引用；scheduleStreamFlush 已有挂起 timer 时直接复用最早到期任务，回调先置空引用再调用 handler 以支持重入登记后续 timer；setStreamFlushHandler(null) 时 clearTimeout 并置空；resetStreamDebounce 同步清理单 timer 后清 streamRenders 且不触发 flush。75ms 常量、renderMarkdown 签名、首帧立即渲染、窗口内返回上次渲染、净化、前缀缓存与 streamRenders 上限未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖，package.json 与 yarn.lock 未改；markdown.ts 复用既有 setTimeout/clearTimeout 与单 timer 生命周期，sse.ts 复用既有 reportCallbackError/notifyError/logCaughtError，无新工具库、无 lodash 语义变化、无 Tailwind 改动。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 或后端代码改动，仅前端 TypeScript 的 markdown.ts 定时器与 sse.ts 回调异常隔离，不涉及 Java 集合、Optional、BooleanUtils、50 行方法或圈复杂度规则。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "sse.ts 新增的两个 try/catch 均调用既有 reportCallbackError 记录 Throwable 并经 notifyError 通知 onError，onError 二次异常由既有 notifyError 捕获并记录，无静默吞没；未新增或改写日志格式、级别、限流或脱敏；markdown.ts 未新增 catch 或日志。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "markdown.ts 仅收敛流式防抖 timer 调度与注销清理，75ms 窗口、首帧立即渲染、窗口内返回上次渲染、净化与缓存上限不变；sse.ts 仅隔离回调异常，不改变任何 ToC 文案、卡片、动态字段、i18n 或渲染内容。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "sse.ts 未修改 SSE 协议解析、帧类型白名单、runId 归属闸、终帧闸门、lastFrame/lastSeq/awaitsInput 状态、abort、超时、reader、readStream catch 或 reconnect/probe 配置，仅让 onFrame/onTerminal 异常改走既有 reportCallbackError；markdown.ts 不涉及 Redis、并发锁或 API 协议。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 编解码、SSE/JSON 流解析、代理对、字素簇或截断逻辑；sse.ts 仅包裹 onFrame/onTerminal 回调，parseSseFrame 与 SseChunkParser 未变，markdown.ts 未改文本净化或截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存 diff/stat 与批准 implementation.diff/stat 一致（4 files, +244/-10，2 生产 + 2 测试），v4 指纹 sha256:d19f14a8af61e782e3c0d3ada0afc92a0e515e2fa0a5edf2f6f57f5556d4c75d 与暂存内容匹配；main 实际 yarn build 执行 vue-tsc --noEmit && node scripts/build.mjs 退出 0（✓ built in 39.49s）；逐 hunk 核对两个生产 hunk；Task1 RED/GREEN 与 Task2 RED/GREEN/watchdog 原始日志真实，Task1 95 项与 Task2 C3-02/I-02 为基线既有失败，未修复、未写成通过；独立 DeepSeek agent-297 与 K3.1 Pro agent-2130 均 APPROVED；全量测试、真实浏览器/SSE/服务与推送后回归在提交时为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

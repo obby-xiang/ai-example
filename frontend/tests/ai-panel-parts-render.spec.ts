@@ -5619,6 +5619,108 @@ describe('问题1 偏差修正批：7 项走样补齐', () => {
       nowSpy.mockRestore()
     }
   })
+
+  it('窗口内多增量只保留一个全局挂起 timer，并在最早到期点真实重入后不丢末帧', async () => {
+    const mod = await import('@/utils/markdown')
+    vi.useFakeTimers()
+    let now = 1_000
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const flushes: Array<{ a: string; b: string }> = []
+    let latestA = 'A0'
+    let latestB = 'B0'
+    try {
+      mod.resetStreamDebounce()
+      mod.setStreamFlushHandler(null)
+      mod.setStreamFlushHandler(() => {
+        flushes.push({
+          a: mod.renderMarkdown(latestA, true, 'block-a').html,
+          b: mod.renderMarkdown(latestB, true, 'block-b').html
+        })
+      })
+
+      now = 1_000
+      const aFirst = mod.renderMarkdown(latestA, true, 'block-a')
+      expect(vi.getTimerCount()).toBe(0)
+
+      now = 1_010
+      latestA = 'A1'
+      mod.renderMarkdown(latestA, true, 'block-a')
+      expect(vi.getTimerCount()).toBe(1)
+      latestA = 'A2'
+      mod.renderMarkdown(latestA, true, 'block-a')
+      expect(vi.getTimerCount()).toBe(1)
+      latestA = 'A3'
+      mod.renderMarkdown(latestA, true, 'block-a')
+      expect(vi.getTimerCount()).toBe(1)
+
+      now = 1_030
+      const bFirst = mod.renderMarkdown(latestB, true, 'block-b')
+      expect(vi.getTimerCount()).toBe(1)
+
+      now = 1_040
+      latestB = 'B1'
+      const bMerged = mod.renderMarkdown(latestB, true, 'block-b')
+      expect(bMerged.html).toBe(bFirst.html)
+      expect(vi.getTimerCount()).toBe(1)
+
+      // A 的首帧窗口在 1000+75=1075 到期；B 的增量在同一次真实重入里登记剩余 30ms。
+      now = 1_075
+      vi.advanceTimersByTime(65)
+      expect(flushes).toHaveLength(1)
+      expect(flushes[0]?.a).toContain('A3')
+      expect(flushes[0]?.b).toBe(bFirst.html)
+      expect(flushes[0]?.b).not.toContain('B1')
+      expect(vi.getTimerCount()).toBe(1)
+
+      // B 的窗口在 1075+30=1105 到期：末帧落地、flush 恰好 2 次、timer 归零。
+      now = 1_105
+      vi.advanceTimersByTime(30)
+      expect(flushes).toHaveLength(2)
+      expect(flushes[1]?.a).toContain('A3')
+      expect(flushes[1]?.b).toContain('B1')
+      expect(vi.getTimerCount()).toBe(0)
+      expect(aFirst.html).toContain('A0')
+    } finally {
+      mod.setStreamFlushHandler(null)
+      mod.resetStreamDebounce()
+      nowSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('注销回调清除挂起 timer，旧窗口到期前重注册的新 handler 不接收旧窗口 flush', async () => {
+    const mod = await import('@/utils/markdown')
+    vi.useFakeTimers()
+    let now = 2_000
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    let oldFlushes = 0
+    let newFlushes = 0
+    try {
+      mod.resetStreamDebounce()
+      mod.setStreamFlushHandler(null)
+      mod.setStreamFlushHandler(() => { oldFlushes += 1 })
+      mod.renderMarkdown('首帧', true, 'block-unregister')
+      now = 2_010
+      mod.renderMarkdown('首帧 + 窗口内增量', true, 'block-unregister')
+      expect(vi.getTimerCount()).toBe(1)
+
+      mod.setStreamFlushHandler(null)
+      expect(vi.getTimerCount()).toBe(0)
+
+      now = 2_020
+      mod.setStreamFlushHandler(() => { newFlushes += 1 })
+      now = 2_120
+      vi.advanceTimersByTime(200)
+      expect(oldFlushes).toBe(0)
+      expect(newFlushes).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      mod.setStreamFlushHandler(null)
+      mod.resetStreamDebounce()
+      nowSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
 })
 
 /**

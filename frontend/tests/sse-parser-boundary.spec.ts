@@ -471,3 +471,120 @@ describe('集成位（streamChat + fetch mock ReadableStream）', () => {
     expect(store.runSeq).toMatchObject({ 'run-A': '6', 'run-B': '9' })
   })
 })
+
+// ── Task2：帧回调异常隔离 ────────────────────────────────────────────────────
+
+describe('Task2 帧回调异常隔离', () => {
+  it('onFrame 异常不误判为断流', async () => {
+    vi.useFakeTimers()
+    try {
+      const eventsUrls: string[] = []
+      vi.stubGlobal('fetch', vi.fn((input: string | URL) => {
+        const url = String(input)
+        if (url.startsWith('/api/ai/events/')) {
+          eventsUrls.push(url)
+          if (url.includes('probe=1')) {
+            return Promise.resolve({
+              ok: false,
+              status: 503,
+              headers: { get: () => null },
+              body: null,
+              json: async () => ({})
+            })
+          }
+          return Promise.resolve({ ok: false, status: 503, body: byteStream([]) })
+        }
+        return Promise.resolve({
+          ok: true,
+          body: byteStream([
+            sseLine({ type: 'start', runId: 'run-cb', seq: '1' })
+            + sseLine({ type: 'delta', runId: 'run-cb', seq: '2', text: 'A' })
+            + sseLine({ type: 'delta', runId: 'run-cb', seq: '3', text: 'B' })
+            + sseLine({ type: 'done', runId: 'run-cb', seq: '4', cancelled: false })
+          ])
+        })
+      }))
+
+      const controller = new AbortController()
+      const seen: SseFrame[] = []
+      const onError = vi.fn((_error: unknown) => {
+        throw new Error('onError boom')
+      })
+      const pending = streamChat(
+        { sessionId: 's-v3', message: 'q' } as never,
+        {
+          onFrame: (incoming: SseFrame) => {
+            seen.push(incoming)
+            if (incoming.type === 'delta' && incoming.text === 'A') {
+              throw new Error('onFrame boom')
+            }
+          },
+          onError
+        },
+        { signal: controller.signal, random: () => 0 }
+      )
+
+      await vi.advanceTimersByTimeAsync(0)
+      // 旧实现把回调异常误当断流并进入 reattach 退避；有界推进一轮既有重连序列后收尾。
+      await vi.advanceTimersByTimeAsync(reconnectDelayMs(1, () => 0))
+      controller.abort()
+      await vi.advanceTimersByTimeAsync(0)
+      const info = await pending
+
+      expect(seen.map((item) => item.type)).toEqual(['start', 'delta', 'delta', 'done'])
+      expect(seen.flatMap((item) => (item.type === 'delta' ? [item.text] : []))).toEqual(['A', 'B'])
+      expect(onError).toHaveBeenCalledTimes(1)
+      const reported = onError.mock.calls[0]?.[0] as { message?: string } | undefined
+      expect(reported?.message).toContain('onFrame callback failed')
+      expect(info.terminal).toBe(true)
+      expect(info.reconnects).toBe(0)
+      expect(info.reason).toBeUndefined()
+      expect(eventsUrls).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('onTerminal 异常不撤销终态', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+        ok: true,
+        body: byteStream([
+          sseLine({ type: 'start', runId: 'run-term', seq: '1' })
+          + sseLine({ type: 'done', runId: 'run-term', seq: '2', cancelled: false })
+        ])
+      }))
+      const onError = vi.fn((_error: unknown) => {
+        throw new Error('onError boom')
+      })
+      const seen: SseFrame[] = []
+      const pending = streamChat(
+        { sessionId: 's-v3', message: 'q' } as never,
+        {
+          onFrame: (incoming: SseFrame) => seen.push(incoming),
+          onTerminal: () => {
+            throw new Error('onTerminal boom')
+          },
+          onError
+        },
+        { random: () => 0 }
+      )
+
+      await vi.advanceTimersByTimeAsync(0)
+      const info = await pending
+
+      expect(seen.map((item) => item.type)).toEqual(['start', 'done'])
+      expect(onError).toHaveBeenCalledTimes(1)
+      const reported = onError.mock.calls[0]?.[0] as { message?: string } | undefined
+      expect(reported?.message).toContain('onTerminal callback failed')
+      expect(info.terminal).toBe(true)
+      expect(info.reconnects).toBe(0)
+      expect(info.reason).toBeUndefined()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

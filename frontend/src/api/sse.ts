@@ -476,10 +476,18 @@ function consumeFrame(
     || frame.type === 'frontend_tool_result') {
     state.awaitsInput = false
   }
-  handlers.onFrame?.(frame)
+  try {
+    handlers.onFrame?.(frame)
+  } catch (error) {
+    reportCallbackError(handlers, error, 'onFrame')
+  }
   if (isTerminalFrame(frame)) {
     state.terminal = true
-    handlers.onTerminal?.(frame)
+    try {
+      handlers.onTerminal?.(frame)
+    } catch (error) {
+      reportCallbackError(handlers, error, 'onTerminal')
+    }
   }
 }
 
