@@ -747,6 +747,57 @@
           "reason": "当前暂存 15 文件 +1505/-120 与批准 implementation.diff/stat 逐字节一致（SHA-256 7c2ea873...），v4 指纹 sha256:701fc875868e5abd41b406bbf6173a9cf621f56b424dd872fb334d6c8ee2b252 匹配；3 个生产文件 IDEA Reformat ok；mvn compile 实际编译 419 源文件 BUILD SUCCESS（clean 因运行中 config-mgr.jar 占用失败有日志）；DEEPSEEK-REVIEW-3.md 与 K3-FINAL-REVIEW-2.md 均 APPROVED；既有 ResumeRecovery 1 项基线失败有 main 基线日志（11-baseline-short-chain-main.log），真实 Cluster/多实例/受控滚动与推送后回归在提交时为 NOT_RUN，未写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f1510c48d28ac0c4098c3febe94361691f22cbe4471c1819d23f1931161b719c",
+      "status": "reviewed",
+      "reason": "启动消息热修复（PLAN Task1）提交门禁逐文件逐 hunk 自检：暂存 4 文件 = 1 个生产 Java（HostLaunchFinalFactFactory.java）+ 3 个指定测试类（按 v4 规则为 excluded test code，不计入指纹与 files）+ 本 ledger；待提交热修复 diff 与 worktree 批准 evidence implementation.diff/stat 逐字节一致（4 files 28+/13-，SHA-256 e90b41e1...），已精确落到 main 并保留后续提交 2c867819（Redis 修复），无范围外/未跟踪改动。生产改动仅删除 EXPORT_SUFFIX/PRECHECK_SUFFIX 内部行为指令并保留唯一用户事实后缀 PROGRESS_FACT_SUFFIX=\"；进度由页面展示。\"；作业号、状态、配置项、筛选、上传方式、reconciled 启动返回/对账时语义与 target 均未改；PromptRulePacks/ResilientChatService.SYSTEM_PROMPT 未改。HostLaunchFinalFactFactory.java 仅 worktree 目标路径执行 IDEA Reformat Code 返回 ok 且无格式差异（未对 main/其他 worktree 调用 IDEA）；主仓实际 mvn -o -s maven-settings.xml compile 编译 419 源文件 BUILD SUCCESS（clean 因运行中 target/config-mgr.jar 占用失败，日志保留）。独立 DEEPSEEK-REVIEW.md（agent-370）与 K3-FINAL-REVIEW.md（agent-2135）均 APPROVED 0 阻断；RED 33 tests/8 failures 全为旧指令断言，GREEN 92 tests/0 failures/0 errors/0 skipped 含 3 直接类 33 与启动卡 59；真实浏览器/模型/服务/E2E NOT_RUN，未外推。",
+      "reviewedAt": "2026-12-25T16:13:15+08:00",
+      "reviewer": "agent-297 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek 审查 agent-370（DEEPSEEK-REVIEW.md APPROVED）；K3.1 Pro 终审 agent-2135（K3-FINAL-REVIEW.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "HostLaunchFinalFactFactory 的 EXPORT/PRECHECK 启动最终事实 message 改为仅保留用户事实后缀“；进度由页面展示。”，移除“本轮收尾/不自动查询进度或下载/不查询或等待终态/不就预检追问或再次请求确认/不追问或建议补回未采用值”等内部行为指令",
+          "reason": "按已批准 PLAN Task1 F1/F2，把当前用户 message 中的模型行为指令迁回既有 PromptRulePacks/SYSTEM_PROMPT/提示层承载，启动最终事实消息只保留同源业务事实",
+          "impact": "仅影响启动最终事实 message 文案；作业号、状态、配置项摘要、筛选摘要、上传方式、reconciled 时点语义、target 字段与失败/取消/安全校验不变；提示层与前端卡片协议未改；3 个直接测试类与 2 个启动卡回归类共 92 tests 通过"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/HostLaunchFinalFactFactory.java",
+          "status": "checked",
+          "reason": "仅移除 EXPORT_SUFFIX/PRECHECK_SUFFIX 两个内部行为指令常量并新增 PROGRESS_FACT_SUFFIX=\"；进度由页面展示。\"；exportMessage/precheckMessage 仅替换末尾后缀，保留作业号/状态/配置项/筛选/上传方式与 reconciled 状态时点，target 构造、校验、敏感键剥离与提示层均未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；复用既有常量/消息拼接与同一文件现有结构，未引入工具类、解析器或新库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅私有常量收敛为 PROGRESS_FACT_SUFFIX 并替换两处拼接后缀，方法签名/可见性/返回值与显式花括号不变；HostLaunchFinalFactFactory.java 在 worktree 目标路径经 IDEA Reformat Code 返回 ok 且无格式差异；main 同名文件未调用 IDEA 且 diff 与 worktree 批准内容一致；main 实际 compile 419 源文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改任何日志、catch、异常出口、失败/取消校验或敏感键剥离逻辑；仅启动成功最终事实 message 的文本后缀变化。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "启动结果对用户/模型只陈述真实事实（作业已创建、作业号、状态、配置项、筛选/上传方式、进度由页面展示），不再夹带模型行为指令；未改前端组件、卡片 schema、i18n 或交互状态。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE/Redis/锁/队列/状态机或 JSON 协议字段；HostLaunchFinalFact target 与 envelope 结构不变，仅 message 后缀文本变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "仅调整 Java 字符串常量与消息后缀，UTF-8 文本、字素边界、流式帧解析与转码逻辑均未改。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "待提交 4 文件 28+/13- 与 worktree implementation.diff/stat 逐字节一致（SHA-256 e90b41e1...），v4 指纹 sha256:f1510c48d28ac0c4098c3febe94361691f22cbe4471c1819d23f1931161b719c 与暂存一致；RED 33 tests/8 failures 全为旧指令断言，GREEN 92 tests/0 failures/0 errors/0 skipped（HostLaunchFinalFactFactoryTest 13、SpToolCallingManagerLaunchFactsTest 7、SpToolCallingManagerImportPrecheckTest 13、SpToolCallingManagerHostStartCallbackTest 37、ImportPrecheckTwoStageIntegrationTest 22）；main compile 419 BUILD SUCCESS；DEEPSEEK-REVIEW.md 与 K3-FINAL-REVIEW.md 均 APPROVED 0 阻断；真实浏览器/模型/服务/E2E 与推送后回归在提交时为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -28,10 +28,7 @@ public final class HostLaunchFinalFactFactory {
 
     private static final String CONFIRMED_PREFIX = "经用户确认，";
 
-    private static final String EXPORT_SUFFIX = "；进度由页面展示。本轮收尾，不自动查询进度或下载，不就预检和启动确认已处理的筛选条件"
-            + "追问或再次请求确认，也不追问或建议补回未采用值。";
-
-    private static final String PRECHECK_SUFFIX = "；进度由页面展示。本轮收尾，不查询或等待终态。";
+    private static final String PROGRESS_FACT_SUFFIX = "；进度由页面展示。";
 
     private static final String NO_FILTER = "不筛选（全部数据）";
 
@@ -369,13 +366,13 @@ public final class HostLaunchFinalFactFactory {
                                         boolean reconciled) {
         return CONFIRMED_PREFIX + "导出作业已创建（作业 #" + job.getId() + "），"
                 + timeStatusLabel(reconciled) + job.getStatus().name() + "。配置项：" + configSummary
-                + "；筛选：" + conditionSummary + EXPORT_SUFFIX;
+                + "；筛选：" + conditionSummary + PROGRESS_FACT_SUFFIX;
     }
 
     private static String precheckMessage(Job job, String mode, String configSummary, boolean reconciled) {
         return CONFIRMED_PREFIX + "预检作业已创建（作业 #" + job.getId() + "），"
                 + timeStatusLabel(reconciled) + job.getStatus().name() + "。配置项：" + configSummary
-                + "；上传方式：" + mode + PRECHECK_SUFFIX;
+                + "；上传方式：" + mode + PROGRESS_FACT_SUFFIX;
     }
 
     private static String timeStatusLabel(boolean reconciled) {
