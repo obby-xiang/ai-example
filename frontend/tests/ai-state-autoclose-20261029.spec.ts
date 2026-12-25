@@ -591,7 +591,7 @@ describe('R1 · I-1 缺口只清"读快照能解决"的那一类', () => {
       host.runId = 'run-arch'
       host.recoveryGap = true
       store.activeRunId = 'run-arch'
-      store.recoveryGap = { reason, fromSeq: 3, toSeq: 5, at: 1 }
+      store.recoveryGap = { reason, fromSeq: '3', toSeq: '5', at: 1 }
       api.runsCurrent.mockResolvedValue(runningRun('run-arch', '6'))
       vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
 

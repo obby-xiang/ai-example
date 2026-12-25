@@ -114,7 +114,7 @@ export const FRONTEND_TOOLS: readonly FrontendToolDescriptor[] = [
         riskLevel: 'READ',
         scopePatterns: ['task:EXPORT/EXPORT'],
         args: [
-            {name: 'taskId', type: 'number', required: true, description: '任务ID'},
+            {name: 'taskId', type: 'string', required: true, description: '任务 ID 十进制字符串'},
             {name: 'defCodes', type: 'string[]', required: true, description: '配置定义编码列表（必填非空）'}
         ]
     },

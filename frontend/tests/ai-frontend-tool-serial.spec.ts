@@ -264,7 +264,7 @@ describe('同一助手消息内 frontend_tool_request 串行', () => {
 })
 
 describe('P10 前端工具参数值域（Y-1/Y-4/Y-6/Y-9）', () => {
-  it('number 收窄、非法数字拒绝、0 仍已提供；非有限预算回落默认；畸形 handler 返回落 unknown', async () => {
+  it('number 收窄、非法数字拒绝、0 不再视为已提供；非有限预算回落默认；畸形 handler 返回落 unknown', async () => {
     const seen: unknown[] = []
     registerFrontendToolExecutor('download_export_files', async (call) => {
       seen.push(call.args.taskId)
@@ -277,14 +277,23 @@ describe('P10 前端工具参数值域（Y-1/Y-4/Y-6/Y-9）', () => {
       budgetMs: 1000
     })
     expect(ok.outcome).toBe('ok')
-    expect(seen).toEqual([7])
+    expect(seen).toEqual(['7'])
+
+    const numeric = await executeFrontendTool({
+      name: 'download_export_files',
+      args: {taskId: 7, defCodes: ['A']},
+      budgetMs: 1000
+    })
+    expect(numeric.outcome).toBe('ok')
+    expect(seen).toEqual(['7', '7'])
 
     const zero = await executeFrontendTool({
       name: 'download_export_files',
       args: {taskId: 0, defCodes: ['A']},
       budgetMs: 1000
     })
-    expect(zero.outcome).toBe('ok')
+    expect(zero.outcome).toBe('failed')
+    expect(zero.result).toContain('参数不合法')
 
     const bad = await executeFrontendTool({
       name: 'download_export_files',
@@ -309,6 +318,57 @@ describe('P10 前端工具参数值域（Y-1/Y-4/Y-6/Y-9）', () => {
     expect(malformed.result).toContain('未确认')
 
     unregisterPageHandler('probe.p10-outcome')
+    unregisterFrontendToolExecutor('download_export_files')
+  })
+
+  it('download_export_files.taskId 只接受正安全整数与十进制正整数字符串，非法值失败关闭', async () => {
+    const seen: unknown[] = []
+    registerFrontendToolExecutor('download_export_files', async (call) => {
+      seen.push(call.args.taskId)
+      return 'ok'
+    })
+    enterExport()
+    const large = '9007199254740993'
+    const accepted = await executeFrontendTool({
+      name: 'download_export_files',
+      args: {taskId: large, defCodes: ['A']},
+      budgetMs: 1000
+    })
+    expect(accepted.outcome).toBe('ok')
+    expect(seen).toEqual([large])
+
+    const maxSafe = await executeFrontendTool({
+      name: 'download_export_files',
+      args: {taskId: Number.MAX_SAFE_INTEGER, defCodes: ['A']},
+      budgetMs: 1000
+    })
+    expect(maxSafe.outcome).toBe('ok')
+    expect(seen).toEqual([large, String(Number.MAX_SAFE_INTEGER)])
+
+    const rejected: Array<Record<string, unknown>> = [
+      {taskId: Number.MAX_SAFE_INTEGER + 1, defCodes: ['A']},
+      {taskId: 7.5, defCodes: ['A']},
+      {taskId: -7, defCodes: ['A']},
+      {taskId: '07', defCodes: ['A']},
+      {taskId: '7.0', defCodes: ['A']},
+      {taskId: 'abc', defCodes: ['A']},
+      {taskId: '0', defCodes: ['A']},
+      {taskId: 0, defCodes: ['A']},
+      {taskId: null, defCodes: ['A']},
+      {taskId: undefined, defCodes: ['A']},
+      {taskId: true, defCodes: ['A']},
+      {defCodes: ['A']}
+    ]
+    for (const args of rejected) {
+      const result = await executeFrontendTool({
+        name: 'download_export_files',
+        args,
+        budgetMs: 1000
+      })
+      expect(result.outcome, JSON.stringify(args)).toBe('failed')
+      expect(result.result, JSON.stringify(args)).toContain('参数不合法')
+    }
+    expect(seen).toEqual([large, String(Number.MAX_SAFE_INTEGER)])
     unregisterFrontendToolExecutor('download_export_files')
   })
 })

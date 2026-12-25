@@ -272,11 +272,13 @@ function errorCardText(code: string, base: string, message: string): ErrorCardTe
 
 /** 建立错误卡；返回 `null` = 本错误不内联出卡（专属 Alert 承载 / 通知槽承载）。 */
 export function buildErrorCard(code: string, message: string): ErrorCard | null {
-    const {base, derived} = splitErrorCode(code)
+    const safeCode = typeof code === 'string' ? code : ''
+    const safeMessage = typeof message === 'string' ? message : ''
+    const {base, derived} = splitErrorCode(safeCode)
     if (base !== '' && DEDICATED_ALERT_CODES.has(base)) {
         return null
     }
-    const text = errorCardText(code, base, message)
+    const text = errorCardText(safeCode, base, safeMessage)
     if (derived !== null) {
         const derivedText = DERIVED_TEXT_KEY[derived]
         text.title = `${text.title} · ${translate(derivedText.label)}`
@@ -284,8 +286,8 @@ export function buildErrorCard(code: string, message: string): ErrorCard | null 
     }
     return {
         ...text,
-        detail: message,
-        code,
+        detail: safeMessage,
+        code: safeCode,
         baseCode: base,
         derived
     }

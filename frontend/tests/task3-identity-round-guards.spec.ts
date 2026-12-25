@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
-import { reattach } from '@/api/sse'
+import { archiveTrimSignalOfHeaders, reattach } from '@/api/sse'
 import { OWNERSHIP_CHANNEL_NAME, RETURN_INTENT_KEY, useAiStore } from '@/stores/ai'
 import { formDraftStorageKey, sessionLockName, writeAiIdentity } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
@@ -512,7 +512,53 @@ describe('Task 3 · 归档裁剪只认后端明确状态', () => {
 
     expect(info.terminal).toBe(true)
     expect(onArchiveTrim).toHaveBeenCalledTimes(1)
-    expect(onArchiveTrim).toHaveBeenCalledWith({ fromSeq: 6, toSeq: 8 })
+    expect(onArchiveTrim).toHaveBeenCalledWith({ fromSeq: '6', toSeq: '8' })
+  })
+
+  it('archive-from/to 超过 2^53 时逐字保留，缺失/非数字归 null', () => {
+    expect(archiveTrimSignalOfHeaders(new Headers({
+      'archive-trimmed': 'true',
+      'archive-from': '9007199254740993',
+      'archive-to': '9007199254740995'
+    }))).toEqual({ fromSeq: '9007199254740993', toSeq: '9007199254740995' })
+    expect(archiveTrimSignalOfHeaders(new Headers({
+      'archive-trimmed': 'true',
+      'archive-from': 'abc',
+      'archive-to': ''
+    }))).toEqual({ fromSeq: null, toSeq: null })
+    expect(archiveTrimSignalOfHeaders(new Headers({'archive-trimmed': 'true'})))
+      .toEqual({ fromSeq: null, toSeq: null })
+    expect(archiveTrimSignalOfHeaders(new Headers({
+      'archive-trimmed': 'true', 'archive-from': '6', 'archive-to': '8'
+    }))).toEqual({ fromSeq: '6', toSeq: '8' })
+  })
+
+  it('reattach 响应头的大归档序号逐字透传', async () => {
+    const encoder = new TextEncoder()
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(
+          'data: {"type":"done","runId":"run-big","seq":"9007199254740999","cancelled":false}\n\n'))
+        controller.close()
+      }
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream',
+        'archive-trimmed': 'true',
+        'archive-from': '9007199254740993',
+        'archive-to': '9007199254740995'
+      }
+    })))
+
+    const onArchiveTrim = vi.fn()
+    await reattach('run-big', { onArchiveTrim, onFrame: () => undefined })
+
+    expect(onArchiveTrim).toHaveBeenCalledWith({
+      fromSeq: '9007199254740993',
+      toSeq: '9007199254740995'
+    })
   })
 })
 

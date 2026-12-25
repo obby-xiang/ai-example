@@ -346,7 +346,7 @@ public class AiSessionPurgeService {
     /**
      * 销毁一个会话的全部 AI 数据（身份取当前上下文；<b>无身份即失败</b>）。
      *
-     * @param sessionId   会话 id（前端页签级；允许特殊字符，所有目标均按精确键/索引处理）
+     * @param sessionId   正十进制 Long 会话号（由入口严格校验）
      * @param requestedBy 发起方（写进取消标志与守卫，便于取证；null = unknown）
      * @return 幂等结果；{@code complete=false} 表示有延后/部分失败，可重试
      */

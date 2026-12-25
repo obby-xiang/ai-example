@@ -90,8 +90,12 @@ public class TaskSlotResolver {
         }
         // 自然语言不经这里：可信事实只有任务已持久化选择与 create_task 结构化候选。
         // 页面选择只承载编辑与展示，不得覆盖已保存草稿。
+        SelectionMarker marker = selectionMarker(task);
+        if (marker == SelectionMarker.CORRUPT) {
+            return TaskSlots.unavailable(taskType);
+        }
         List<String> taskDefCodes = taskDefCodes(task);
-        boolean persisted = hasPersistedSelection(task);
+        boolean persisted = marker == SelectionMarker.INITIALIZED || CollectionUtils.isNotEmpty(taskDefCodes);
         // 显式续接带来的草稿更新优先于旧持久化集合：选择卡必须预填“最新集合 + 本次新增”，
         // 用户提交后才写回任务；无本次更新时仍以任务持久化选择为权威。
         boolean selectionUpdate = isSelectionUpdatePending(ctx);
@@ -169,19 +173,37 @@ public class TaskSlotResolver {
      * 任务是否已显式初始化过选择（含用户明确清空的空集）。
      */
     public static boolean isSelectionInitialized(Task task) {
+        return selectionMarker(task) == SelectionMarker.INITIALIZED;
+    }
+
+    private enum SelectionMarker {
+        BLANK,
+        INITIALIZED,
+        UNINITIALIZED,
+        CORRUPT
+    }
+
+    /**
+     * 区分空白 settings、合法标记（true/false 或缺失）与损坏的非空 settings。
+     */
+    private static SelectionMarker selectionMarker(Task task) {
         if (task == null || StringUtils.isBlank(task.getSettingsJson())) {
-            return false;
+            return SelectionMarker.BLANK;
         }
         try {
             Map<String, Object> settings = AiJsonUtils.OBJECT_MAPPER.readValue(task.getSettingsJson(),
                     new TypeReference<LinkedHashMap<String, Object>>() {
                     });
-            return settings != null && settings.get("selectionInitialized") instanceof Boolean value
-                    && BooleanUtils.isTrue(value);
+            if (settings == null) {
+                log.warn("could not read the selection marker of task #{}; settings is not an object",
+                        task.getId());
+                return SelectionMarker.CORRUPT;
+            }
+            return settings.get("selectionInitialized") instanceof Boolean value && BooleanUtils.isTrue(value)
+                    ? SelectionMarker.INITIALIZED : SelectionMarker.UNINITIALIZED;
         } catch (Exception ex) {
-            log.warn("could not read the selection marker of task #{}; treating the selection as uninitialized",
-                    task.getId(), ex);
-            return false;
+            log.warn("could not read the selection marker of task #{}", task.getId(), ex);
+            return SelectionMarker.CORRUPT;
         }
     }
 

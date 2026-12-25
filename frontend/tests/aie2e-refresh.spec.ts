@@ -377,6 +377,38 @@ describe('R-13（P0）：历史 + 镜像合并（不整替、不重复气泡）'
   }, 20_000)
 })
 
+describe('G15：镜像 runSeq 归一', () => {
+  it('合法大序号保留、非法值不进入 runSeq，后续帧比较不抛 BigInt 异常且消息仍恢复', async () => {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    api.history.mockResolvedValue({ sessionId: SESSION, count: 0, messages: [] })
+    writeMirrorFixture(SESSION, {
+      inFlight: true,
+      lastRunId: 'run-mix',
+      runSeq: {
+        'run-ok': '9007199254740994',
+        'run-small': '42',
+        'run-bad': {x: 1},
+        'run-num': 5,
+        'run-blank': '   ',
+        'run-arr': ['1'],
+        'run-empty': ''
+      } as unknown as Record<string, string>,
+      messages: [
+        textMessage('u-mix', 'user', '问'),
+        textMessage('a-mix', 'assistant', '答', { streaming: true, done: false })
+      ]
+    })
+
+    await store.loadHistory()
+
+    expect(store.runSeq).toEqual({'run-ok': '9007199254740994', 'run-small': '42'})
+    expect(store.messages.map((message) => message.content)).toContain('答')
+    expect(() => store.handleFrame(frame({ type: 'delta', runId: 'run-bad', seq: '7', text: '补' }))).not.toThrow()
+    expect(store.runSeq['run-bad']).toBe('7')
+  }, 20_000)
+})
+
 describe('R-14（P1）：镜像落盘时机（切后台 + 全文比例 + lastRunId/runSeq）', () => {
   /**
    * 判据：镜像助手段 `text` 长度 ≥ 屏上正文的 80%；`lastRunId` 与 `runSeq` 均已写入。

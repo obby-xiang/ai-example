@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tool;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.kb.KbService;
 import com.example.configmgr.ai.kb.KbTools;
@@ -9,6 +10,7 @@ import com.example.configmgr.ai.tools.AiTools;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.service.TaskService;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -19,7 +21,9 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -42,7 +46,7 @@ class ToolDefinitionConvergenceTest {
     private static final String EXPECTED_BASELINE = """
             check_job_status|desc=e205dfe08fa95c6910c31abd80448791fd292d6a289d7d2a6d10e7feb39e8373|schema=10e43a4ceac450daad0cd36316bad276785844b8d4088a1fd16f26cfaa9028b8|scope=[page:tasks, task:*]|risk=READ|channel=BACKEND|category=R
             create_task|desc=dcfc7d59d86ecef2fb1129625e85fc1cb3adf57dba103811f164a9fec2b58316|schema=69681e40e797c1361a94d706e7ce3cf0a51455735b0fca20c906ef0608634e1c|scope=[*]|risk=DANGER|channel=BACKEND|category=W
-            download_export_files|desc=709bbcb9a2dff154783e5854c9124ab609b0cdf2663d00185b58adf197286169|schema=f2fe1b15731d20f9aafdadc38494ec407c5083f35dbc87d16d72788d6174b3bc|scope=[task:EXPORT/EXPORT]|risk=READ|channel=FRONTEND|category=F
+            download_export_files|desc=709bbcb9a2dff154783e5854c9124ab609b0cdf2663d00185b58adf197286169|schema=345f5c8317acf673951b32da1b7f728114168df34c7dc7f16b966b3b51bb4b22|scope=[task:EXPORT/EXPORT]|risk=READ|channel=FRONTEND|category=F
             excel_edit|desc=adc17adf96cae02e92a1de80ebf9790d597a05eae36f6841d86df43de33c15e2|schema=e67acb359e8f5c54e95a7b910b77dffc758440219bd9d3e9a4d7a8de6650e2c6|scope=[page:excel-editor]|risk=DANGER|channel=FRONTEND|category=W
             excel_find|desc=37a47d9c79f84340c4e1c671eabffab0f4a168f5ac6070472fc5980f29da6da8|schema=3f68f7f17a4aced9202db278a460bac5ebd45bd3225ee18dd69840c7dfb02bc1|scope=[page:excel-editor]|risk=READ|channel=FRONTEND|category=R
             excel_history|desc=6acba7a71abe4255d66460215a49026d9a962cc623af92a9eeee6c6abb8b65f8|schema=a21eee130614e01cc38959d71504e5ca73843ab0353d04b2b0a7d0e0bd7b443a|scope=[page:excel-editor]|risk=DANGER|channel=FRONTEND|category=U
@@ -68,36 +72,26 @@ class ToolDefinitionConvergenceTest {
         assertThat(baseline).isEqualTo(EXPECTED_BASELINE);
     }
 
+    @Test
+    void downloadExportFilesSchemaUsesDecimalStringTaskId() throws Exception {
+        ToolCallback download = disclosedCallbacks().stream()
+                .filter(callback -> AiToolNames.DOWNLOAD_EXPORT_FILES.equals(
+                        callback.getToolDefinition().name()))
+                .findFirst()
+                .orElseThrow();
+        JsonNode schema = AiJsonUtils.OBJECT_MAPPER.readTree(download.getToolDefinition().inputSchema());
+        JsonNode taskId = schema.path("properties").path("taskId");
+        assertThat(taskId.path("type").asText()).isEqualTo("string");
+        assertThat(taskId.path("description").asText()).isEqualTo("任务 ID 十进制字符串");
+        JsonNode defCodes = schema.path("properties").path("defCodes");
+        assertThat(defCodes.path("type").asText()).isEqualTo("array");
+        assertThat(defCodes.path("items").path("type").asText()).isEqualTo("string");
+    }
+
     private static String renderedBaseline() {
-        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
-            DefinitionService definitionService = mock(DefinitionService.class);
-            TaskService taskService = mock(TaskService.class);
-            JobService jobService = mock(JobService.class);
-            RunStore runStore = mock(RunStore.class);
-            DefinitionSlotCatalog slotCatalog = mock(DefinitionSlotCatalog.class);
-            KbService kbService = mock(KbService.class);
-            when(kbService.isEnabled()).thenReturn(true);
-
-            context.registerBean(AiTools.class,
-                    () -> new AiTools(definitionService, taskService, jobService, runStore, slotCatalog));
-            context.registerBean(KbTools.class, () -> new KbTools(kbService, new ToolResultLimiter(new AiProperties())));
-            context.registerBean(ToolRegistry.class);
-            context.refresh();
-
+        try (AnnotationConfigApplicationContext context = registeredContext()) {
             ToolRegistry registry = context.getBean(ToolRegistry.class);
-            java.util.Map<String, ToolCallback> byName = new java.util.LinkedHashMap<>();
-            for (ToolCallback callback : registry.forContext(AiContext.of("tasks", "EXPORT", "EXPORT", null, null))) {
-                byName.putIfAbsent(callback.getToolDefinition().name(), callback);
-            }
-            for (ToolCallback callback : registry.forContext(
-                    AiContext.of("excel-editor", "EXPORT", "EXPORT", null, null))) {
-                byName.putIfAbsent(callback.getToolDefinition().name(), callback);
-            }
-            for (ToolCallback callback : registry.forContext(
-                    AiContext.of("import", "IMPORT", "PRECHECK", null, null))) {
-                byName.putIfAbsent(callback.getToolDefinition().name(), callback);
-            }
-            List<ToolCallback> disclosed = new ArrayList<>(byName.values());
+            List<ToolCallback> disclosed = disclosedCallbacks(registry);
             List<String> names = disclosed.stream().map(callback -> callback.getToolDefinition().name()).sorted().toList();
             assertThat(names).hasSize(20).containsExactlyInAnyOrderElementsOf(AiToolNames.ALL);
             List<String> lines = new ArrayList<>();
@@ -115,6 +109,45 @@ class ToolDefinitionConvergenceTest {
             lines.sort(null);
             return String.join("\n", lines);
         }
+    }
+
+    private static List<ToolCallback> disclosedCallbacks() {
+        try (AnnotationConfigApplicationContext context = registeredContext()) {
+            return disclosedCallbacks(context.getBean(ToolRegistry.class));
+        }
+    }
+
+    private static List<ToolCallback> disclosedCallbacks(ToolRegistry registry) {
+        Map<String, ToolCallback> byName = new LinkedHashMap<>();
+        for (ToolCallback callback : registry.forContext(AiContext.of("tasks", "EXPORT", "EXPORT", null, null))) {
+            byName.putIfAbsent(callback.getToolDefinition().name(), callback);
+        }
+        for (ToolCallback callback : registry.forContext(
+                AiContext.of("excel-editor", "EXPORT", "EXPORT", null, null))) {
+            byName.putIfAbsent(callback.getToolDefinition().name(), callback);
+        }
+        for (ToolCallback callback : registry.forContext(
+                AiContext.of("import", "IMPORT", "PRECHECK", null, null))) {
+            byName.putIfAbsent(callback.getToolDefinition().name(), callback);
+        }
+        return new ArrayList<>(byName.values());
+    }
+
+    private static AnnotationConfigApplicationContext registeredContext() {
+        AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
+        DefinitionService definitionService = mock(DefinitionService.class);
+        TaskService taskService = mock(TaskService.class);
+        JobService jobService = mock(JobService.class);
+        RunStore runStore = mock(RunStore.class);
+        DefinitionSlotCatalog slotCatalog = mock(DefinitionSlotCatalog.class);
+        KbService kbService = mock(KbService.class);
+        when(kbService.isEnabled()).thenReturn(true);
+        context.registerBean(AiTools.class,
+                () -> new AiTools(definitionService, taskService, jobService, runStore, slotCatalog));
+        context.registerBean(KbTools.class, () -> new KbTools(kbService, new ToolResultLimiter(new AiProperties())));
+        context.registerBean(ToolRegistry.class);
+        context.refresh();
+        return context;
     }
 
     private static String digest(String text) {

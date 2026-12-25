@@ -2555,7 +2555,7 @@ type ToolTaskGate = { ok: true; isSwitched: boolean } | { ok: false; message: st
  *
  * 因此：不一致时先完成绑定与导出结果加载（复用绑定链路 {@link applyTaskBinding}），
  * 再做 `exportResults` 检查。三类失败互不相同：
- * 1. 未提供有效 taskId ⇒ 沿用当前绑定（与改动前一致，不误伤只传 defCode 的调用）；
+ * 1. 未提供有效 taskId ⇒ 失败关闭，不沿用当前绑定（缺失/非法/失真 number 均不得回退当前任务）；
  * 2. 任务不存在/加载不了 ⇒ **不改绑、不改路由**，向导停在原任务，AI 应改用 list_tasks 核对；
  * 3. 已切换但文件列表读取失败 ⇒ 已改绑，但结论不可用，AI 应稍后重试或让用户在界面上确认。
  *
@@ -2565,7 +2565,13 @@ type ToolTaskGate = { ok: true; isSwitched: boolean } | { ok: false; message: st
  */
 async function ensureTaskBoundForTool(rawTaskId: unknown): Promise<ToolTaskGate> {
   const target = toTaskIdText(rawTaskId)
-  if (target === null || target === taskId.value) {
+  if (target === null) {
+    return {
+      ok: false,
+      message: '缺少有效的任务 ID（正十进制整数）：未执行本动作。请核对传入的 taskId 后重试'
+    }
+  }
+  if (target === taskId.value) {
     const pending = inFlightBinding
     if (pending !== null && pending.taskId === target) {
       const outcome = await pending.promise

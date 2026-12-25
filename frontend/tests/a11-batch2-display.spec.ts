@@ -298,7 +298,7 @@ describe('批次2 · 历史恢复错误出口', () => {
     reply.recoveryGap = true
     const wrapper = await mountPanel([reply], {
       manualRecovery: {scope: 'history', reason: 'archive-window', error: null},
-      recoveryGap: { reason: 'archive-window', fromSeq: 4, toSeq: 6, at: Date.now() }
+      recoveryGap: { reason: 'archive-window', fromSeq: '4', toSeq: '6', at: Date.now() }
     })
     const bar = wrapper.find('[data-testid="alert-history-error"]')
     expect(bar.exists()).toBe(true)

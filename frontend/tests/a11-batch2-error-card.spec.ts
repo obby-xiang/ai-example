@@ -113,4 +113,28 @@ describe('批次2 · 错误卡派生码与两层文案', () => {
     expect(card?.detail).toBe('upstream stream ended')
     expect(card?.guide).toContain('try again')
   })
+
+  it('normalizes runtime non-string code/message to empty strings without throwing', () => {
+    applyLocale('zh-CN')
+    const generic = buildErrorCard({} as unknown as string, 123 as unknown as string)
+    expect(generic).not.toBeNull()
+    expect(generic?.variant).toBe('generic')
+    expect(generic?.code).toBe('')
+    expect(generic?.baseCode).toBe('')
+    expect(generic?.derived).toBeNull()
+    expect(generic?.detail).toBe('')
+    expect(generic?.summary).toBe(buildErrorCard('', '')?.summary)
+
+    const dedicated = buildErrorCard('UPSTREAM_STREAM_ERROR', {bad: true} as unknown as string)
+    expect(dedicated?.code).toBe('UPSTREAM_STREAM_ERROR')
+    expect(dedicated?.baseCode).toBe('UPSTREAM_STREAM_ERROR')
+    expect(dedicated?.derived).toBeNull()
+    expect(dedicated?.detail).toBe('')
+
+    const normal = buildErrorCard('UPSTREAM_STREAM_INCOMPLETE_AFTER_PARTIAL', '缺终帧')
+    expect(normal?.code).toBe('UPSTREAM_STREAM_INCOMPLETE_AFTER_PARTIAL')
+    expect(normal?.baseCode).toBe('UPSTREAM_STREAM_INCOMPLETE')
+    expect(normal?.derived).toBe('partial')
+    expect(normal?.detail).toBe('缺终帧')
+  })
 })

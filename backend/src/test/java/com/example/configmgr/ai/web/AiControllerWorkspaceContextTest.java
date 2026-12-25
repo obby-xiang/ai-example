@@ -16,6 +16,7 @@ import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -431,6 +433,64 @@ class AiControllerWorkspaceContextTest {
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
 		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+	}
+
+	@Test
+	void pendingArgumentTaskIdTreatsExactIntegralJsonNumberAsSameTask() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		snapshot.setContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", null, null,
+				Map.of("pageId", "export")).toMap());
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
+		pending.setArguments("{\"taskId\":7.0}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, contextWithTask(7L), null))))
+			.andExpect(status().isOk());
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(7L);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+	}
+
+	@Test
+	void pendingTaskIdsAcceptOnlyExactPositiveIntegersAcrossArgumentsAndPreflight() throws Exception {
+		JsonNode decimal = this.mapper.readTree("{\"taskId\":7.0}");
+		Object decimalTaskId = ReflectionTestUtils.invokeMethod(this.controller, "argumentTaskId", decimal, "taskId");
+		assertThat(decimalTaskId).isEqualTo(7L);
+		JsonNode text = this.mapper.readTree("{\"taskId\":\"7\"}");
+		Object textTaskId = ReflectionTestUtils.invokeMethod(this.controller, "argumentTaskId", text, "taskId");
+		assertThat(textTaskId).isEqualTo(7L);
+		Map<String, Object> decimalPreflight = Map.of("target", Map.of("taskId", 7.0));
+		Object decimalPreflightTaskId = ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId",
+			decimalPreflight);
+		assertThat(decimalPreflightTaskId).isEqualTo(7L);
+		Map<String, Object> textPreflight = Map.of("target", Map.of("taskId", "7"));
+		Object textPreflightTaskId = ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId",
+			textPreflight);
+		assertThat(textPreflightTaskId).isEqualTo(7L);
+
+		assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(this.controller, "argumentTaskId",
+			this.mapper.readTree("{\"taskId\":7.5}"), "taskId")).isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(this.controller, "argumentTaskId",
+			this.mapper.readTree("{\"taskId\":true}"), "taskId")).isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(this.controller, "argumentTaskId",
+			this.mapper.readTree("{\"taskId\":9223372036854775808}"), "taskId"))
+			.isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId",
+			Map.of("target", Map.of("taskId", 7.5)))).isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId",
+			Map.of("target", Map.of("taskId", true)))).isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId",
+			Map.of("target", Map.of("taskId", new java.math.BigInteger("9223372036854775808")))))
+			.isInstanceOf(IllegalStateException.class);
+		Object missingArgument = ReflectionTestUtils.invokeMethod(this.controller, "argumentTaskId",
+			this.mapper.readTree("{}"), "taskId");
+		assertThat(missingArgument).isNull();
+		Object missingPreflight = ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId", Map.of());
+		assertThat(missingPreflight).isNull();
 	}
 
 	@Test

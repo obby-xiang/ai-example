@@ -1033,10 +1033,10 @@ export type AiRecoveryGapReason = 'history-unavailable' | 'snapshot-unavailable'
  */
 export interface AiRecoveryGap {
   reason: AiRecoveryGapReason
-  /** 缺失区间起点（含）；null = 区间不可知 */
-  fromSeq: number | null
-  /** 缺失区间终点（含）；null = 区间不可知 */
-  toSeq: number | null
+  /** 缺失区间起点（含，十进制字符串原样保留）；null = 区间不可知 */
+  fromSeq: string | null
+  /** 缺失区间终点（含，十进制字符串原样保留）；null = 区间不可知 */
+  toSeq: string | null
   /** 检出时刻（epoch 毫秒） */
   at: number
 }

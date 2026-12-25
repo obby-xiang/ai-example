@@ -470,6 +470,35 @@ describe('集成位（streamChat + fetch mock ReadableStream）', () => {
 
     expect(store.runSeq).toMatchObject({ 'run-A': '6', 'run-B': '9' })
   })
+
+  it('I-04 畸形错误帧（非字符串 code/message）经 streamChat→handleFrame 安全成卡且不误报断流', async () => {
+    setActivePinia(createPinia())
+    const store = useAiStore()
+    store.sessionId = 's-malformed'
+    store.messages = [textMessage('a-malformed', 'assistant', '', { streaming: true, done: false, runId: 'run-mal' })]
+    const seen: SseFrame[] = []
+    mockBody([
+      sseLine({ type: 'start', runId: 'run-mal', seq: '1' })
+      + sseLine({ type: 'error', runId: 'run-mal', seq: '2', code: {}, message: 123 })
+    ])
+
+    const info = await streamChat(
+      { sessionId: 's-malformed', message: 'q' } as never,
+      { onFrame: (incoming: SseFrame) => { seen.push(incoming); store.handleFrame(incoming) } }
+    )
+
+    const host = store.messages[0]
+    expect(info.terminal).toBe(true)
+    expect(seen.map((item) => item.type)).toEqual(['start', 'error'])
+    expect(host?.streaming).toBe(false)
+    expect(host?.done).toBe(true)
+    expect(host?.errorCard ?? null).not.toBeNull()
+    expect(host?.errorCard?.variant).toBe('generic')
+    expect(host?.errorCard?.code).toBe('')
+    expect(host?.errorCard?.detail).toBe('')
+    expect(store.streamInterrupted).toBe(false)
+    expect(store.lastRoundOutcome).toBe('error')
+  })
 })
 
 // ── Task2：帧回调异常隔离 ────────────────────────────────────────────────────

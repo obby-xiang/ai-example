@@ -257,6 +257,14 @@ function validateArgs(
             }
             continue
         }
+        if (descriptor.name === 'download_export_files' && spec.name === 'taskId') {
+            const taskId = toTaskIdText(value)
+            if (taskId === null) {
+                return {ok: false, reason: `参数 ${spec.name} 应为正十进制任务 ID 字符串，实际为 ${String(value)}`}
+            }
+            coerced[spec.name] = taskId
+            continue
+        }
         const result = coerceArgValue(spec, value)
         if (!result.ok) {
             return result

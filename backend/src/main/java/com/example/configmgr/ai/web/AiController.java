@@ -79,7 +79,6 @@ import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
-import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -1036,8 +1035,8 @@ public class AiController {
         if (value == null) {
             return null;
         }
-        long taskId = NumberUtils.toLong(value.asText(), -1L);
-        if (taskId <= 0L) {
+        Long taskId = JsonValues.longValueExact(value);
+        if (taskId == null || taskId.longValue() <= 0L) {
             throw new IllegalStateException("pending tool " + field + " is not a positive integer");
         }
         return taskId;
@@ -1055,8 +1054,8 @@ public class AiController {
         if (raw == null) {
             return null;
         }
-        long taskId = NumberUtils.toLong(String.valueOf(raw), -1L);
-        if (taskId <= 0L) {
+        Long taskId = JsonValues.longValueExact(raw);
+        if (taskId == null || taskId.longValue() <= 0L) {
             throw new IllegalStateException("pending tool preflight taskId is not a positive integer");
         }
         return taskId;

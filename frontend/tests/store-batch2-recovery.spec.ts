@@ -354,23 +354,45 @@ describe('批次2 · 归档窗口缺口（Task 3：只认后端明确的响应�
     const host = store.appendAssistantMessage()
     api.reattachRun.mockImplementation((_runId: string, handlers: {
       onFrame?: (frame: SseFrame) => void
-      onArchiveTrim?: (signal: { fromSeq: number | null; toSeq: number | null }) => void
+      onArchiveTrim?: (signal: { fromSeq: string | null; toSeq: string | null }) => void
     }) => {
       // Task 3：缺帧只能由后端明确告知（reattach 响应头 → onArchiveTrim）；
       // 生产多实例发号正常跳号（seq 9 / 锚点 5）本身不是证据。
       handlers.onFrame?.({ type: 'delta', runId: 'run-gap', seq: '9', text: '后半段' } as SseFrame)
-      handlers.onArchiveTrim?.({ fromSeq: 6, toSeq: 8 })
+      handlers.onArchiveTrim?.({ fromSeq: '6', toSeq: '8' })
       return new Promise(() => {})
     })
 
     void store.resumeSnapshotStream('run-gap', '5', host.id)
     await Promise.resolve()
 
-    expect(store.recoveryGap).toMatchObject({ reason: 'archive-window', fromSeq: 6, toSeq: 8 })
+    expect(store.recoveryGap).toMatchObject({ reason: 'archive-window', fromSeq: '6', toSeq: '8' })
     expect(host.recoveryGap).toBe(true)
     // 缺口不是轮失败：消息上不得出现错误卡/未确认终态
     expect(host.errorCard ?? null).toBeNull()
     expect(host.unconfirmed ?? false).toBe(false)
+  })
+
+  it('归档裁剪大序号在 recoveryGap 中逐字保留为字符串', async () => {
+    const store = freshStore()
+    store.historyLoaded = true
+    const host = store.appendAssistantMessage()
+    api.reattachRun.mockImplementation((_runId: string, handlers: {
+      onFrame?: (frame: SseFrame) => void
+      onArchiveTrim?: (signal: { fromSeq: string | null; toSeq: string | null }) => void
+    }) => {
+      handlers.onArchiveTrim?.({ fromSeq: '9007199254740993', toSeq: '9007199254740995' })
+      return new Promise(() => {})
+    })
+
+    void store.resumeSnapshotStream('run-big-gap', '5', host.id)
+    await Promise.resolve()
+
+    expect(store.recoveryGap).toMatchObject({
+      reason: 'archive-window',
+      fromSeq: '9007199254740993',
+      toSeq: '9007199254740995'
+    })
   })
 })
 

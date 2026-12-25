@@ -29,6 +29,73 @@ class TaskSlotResolverTest {
     private final TaskSlotResolver withTasks = new TaskSlotResolver(this.taskService);
 
     @Test
+    void corruptSettingsJsonFailsClosedAsUnavailable() {
+        Task task = taskWithItems();
+        task.setSettingsJson("{\"selectionInitialized\":");
+        when(this.taskService.findById(any())).thenReturn(task);
+
+        TaskSlots slots = this.withTasks.resolve(AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of()));
+
+        assertThat(slots.isUnavailable()).isTrue();
+        assertThat(slots.taskType()).isEqualTo("EXPORT");
+        assertThat(slots.defCodes()).isEmpty();
+        assertThat(slots.selectionInitialized()).isFalse();
+        AiContext enriched = this.withTasks.enrich(AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of()));
+        assertThat(TaskSlots.fromExtra(enriched.getExtra()).toMap()).containsEntry("unavailable", true);
+    }
+
+    @Test
+    void blankAndLegalMarkerSettingsKeepExistingSemantics() {
+        Task blank = taskWithItems();
+        blank.setSettingsJson("   ");
+        when(this.taskService.findById(any())).thenReturn(blank);
+        TaskSlots blankSlots = this.withTasks.resolve(
+                AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of()));
+        assertThat(blankSlots.isUnavailable()).isFalse();
+        assertThat(blankSlots.defCodes()).isEmpty();
+        assertThat(blankSlots.selectionInitialized()).isFalse();
+
+        Task missingMarker = taskWithItems();
+        missingMarker.setSettingsJson("{\"other\":true}");
+        when(this.taskService.findById(any())).thenReturn(missingMarker);
+        TaskSlots missingSlots = this.withTasks.resolve(
+                AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of()));
+        assertThat(missingSlots.isUnavailable()).isFalse();
+        assertThat(missingSlots.defCodes()).isEmpty();
+        assertThat(missingSlots.selectionInitialized()).isFalse();
+
+        Task falseMarker = taskWithItems("CURRENCY");
+        falseMarker.setSettingsJson("{\"selectionInitialized\":false}");
+        when(this.taskService.findById(any())).thenReturn(falseMarker);
+        TaskSlots falseSlots = this.withTasks.resolve(
+                AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of()));
+        assertThat(falseSlots.isUnavailable()).isFalse();
+        assertThat(falseSlots.defCodes()).containsExactly("CURRENCY");
+        assertThat(falseSlots.selectionInitialized()).isTrue();
+
+        Task trueMarker = taskWithItems();
+        trueMarker.setSettingsJson("{\"selectionInitialized\":true}");
+        when(this.taskService.findById(any())).thenReturn(trueMarker);
+        TaskSlots trueSlots = this.withTasks.resolve(
+                AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of()));
+        assertThat(trueSlots.isUnavailable()).isFalse();
+        assertThat(trueSlots.defCodes()).isEmpty();
+        assertThat(trueSlots.selectionInitialized()).isTrue();
+    }
+
+    @Test
+    void normalItemsWithoutSettingsRemainAvailable() {
+        when(this.taskService.findById(any())).thenReturn(taskWithItems("CURRENCY"));
+
+        TaskSlots slots = this.withTasks.resolve(
+                AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of()));
+
+        assertThat(slots.isUnavailable()).isFalse();
+        assertThat(slots.defCodes()).containsExactly("CURRENCY");
+        assertThat(slots.selectionInitialized()).isTrue();
+    }
+
+    @Test
     void createTaskCandidatesStandInForTheNewTask() {
         TaskSlots slots = this.resolver.resolve(createTaskContext(TASK_ID, "CURRENCY", "ROLE_DICT"));
 

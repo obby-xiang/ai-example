@@ -2280,6 +2280,21 @@ function persistExpanded(expanded: boolean): void {
     }
 }
 
+/** 镜像 runSeq 归一：只保留非空 runId 键与合法十进制序号字符串。 */
+function normalizedMirrorRunSeq(value: unknown): Record<string, string> | null {
+    if (!isObjectLike(value) || Array.isArray(value)) {
+        return null
+    }
+    const normalized: Record<string, string> = {}
+    for (const [runId, seq] of Object.entries(value as Record<string, unknown>)) {
+        const identity = seqIdentityOf(seq)
+        if (trim(runId) !== '' && identity !== null) {
+            normalized[runId] = identity
+        }
+    }
+    return normalized
+}
+
 function readMirror(sessionId: string): AiSessionMirror | null {
     const identity = currentAiIdentity()
     if (identity === null) {
@@ -2292,7 +2307,17 @@ function readMirror(sessionId: string): AiSessionMirror | null {
         if (isEmpty(raw)) {
             return null
         }
-        return JSON.parse(raw) as AiSessionMirror
+        const parsed = JSON.parse(raw) as AiSessionMirror
+        if (!isObjectLike(parsed)) {
+            return parsed
+        }
+        const runSeq = normalizedMirrorRunSeq((parsed as {runSeq?: unknown}).runSeq)
+        if (runSeq === null) {
+            delete (parsed as {runSeq?: unknown}).runSeq
+        } else {
+            parsed.runSeq = runSeq
+        }
+        return parsed
     } catch (error) {
         logCaughtError(error, 'stores/ai.ts:1760', {dedupe: true})
         return null
@@ -7740,7 +7765,7 @@ export const useAiStore = defineStore('ai', {
         /** 登记恢复完整性内部台账；archive-window 一旦存在即保持最高优先级。 */
         markRecoveryGap(
             reason: AiRecoveryGapReason,
-            span: { fromSeq: number | null; toSeq: number | null } = {fromSeq: null, toSeq: null}
+            span: { fromSeq: string | null; toSeq: string | null } = {fromSeq: null, toSeq: null}
         ): void {
             if (reason !== 'archive-window' && this.recoveryGap?.reason === 'archive-window') {
                 return

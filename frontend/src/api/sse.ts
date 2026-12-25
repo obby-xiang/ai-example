@@ -22,7 +22,7 @@ import { translate } from '@/composables/useCopy'
 import { identityHeaders } from '@/utils/ai-identity'
 import { logCaughtError } from '@/utils/log-caught-error'
 import { toSafeEpochMs } from '@/utils/safe-time'
-import { frameSeq, isTerminalFrame, maxSeq, toSseFrame } from '@/types/sse'
+import { frameSeq, isTerminalFrame, maxSeq, seqIdentityOf, toSseFrame } from '@/types/sse'
 import type { SseDoneFrame, SseErrorFrame, SseFrame } from '@/types/sse'
 import type { AiChatRequest, AuthoritativeTerminalFacts, StreamCloseInfo } from '@/types/ai'
 
@@ -169,10 +169,10 @@ export interface ReattachProbe extends AuthoritativeTerminalFacts {
  * 与解析，store 不需要动。不得回到按帧序号推断。
  */
 export interface ArchiveTrimSignal {
-  /** 缺口起始序号（含）；null = 不可知 */
-  fromSeq: number | null
-  /** 缺口结束序号（含）；null = 不可知 */
-  toSeq: number | null
+  /** 缺口起始序号（含，十进制字符串原样保留）；null = 不可知 */
+  fromSeq: string | null
+  /** 缺口结束序号（含，十进制字符串原样保留）；null = 不可知 */
+  toSeq: string | null
 }
 
 /** 归档截断响应头（Task 2 契约；大小写不敏感）。 */
@@ -191,13 +191,8 @@ export function archiveTrimSignalOfHeaders(headers: Headers | null | undefined):
   if (trimmed !== 'true' && trimmed !== '1') {
     return null
   }
-  const seqOf = (name: string): number | null => {
-    const raw = (headers.get(name) ?? '').trim()
-    if (!/^\d+$/.test(raw)) {
-      return null
-    }
-    return Number(raw)
-  }
+  const seqOf = (name: string): string | null =>
+    seqIdentityOf((headers.get(name) ?? '').trim())
   return { fromSeq: seqOf(ARCHIVE_TRIM_HEADERS.from), toSeq: seqOf(ARCHIVE_TRIM_HEADERS.to) }
 }
 

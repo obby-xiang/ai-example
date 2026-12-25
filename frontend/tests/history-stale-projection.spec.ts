@@ -66,7 +66,7 @@ describe('C-167 · 过期 history 响应的原子提交', () => {
     store.historyWindowEntries = [oldEntry]
     store.historyLoaded = false
     store.historyError = { scope: 'history', code: 'KEEP', status: 500, at: 1 }
-    store.recoveryGap = { reason: 'history-unavailable', fromSeq: 2, toSeq: 4, at: 1 }
+    store.recoveryGap = { reason: 'history-unavailable', fromSeq: '2', toSeq: '4', at: 1 }
 
     const stale = store.loadHistory()
     await Promise.resolve()
@@ -91,7 +91,7 @@ describe('C-167 · 过期 history 响应的原子提交', () => {
     expect(store.historyWindowEntries).toEqual([nextEntry, oldEntry])
     expect(store.historyLoaded).toBe(false)
     expect(store.historyError).toEqual({ scope: 'history', code: 'KEEP', status: 500, at: 1 })
-    expect(store.recoveryGap).toEqual({ reason: 'history-unavailable', fromSeq: 2, toSeq: 4, at: 1 })
+    expect(store.recoveryGap).toEqual({ reason: 'history-unavailable', fromSeq: '2', toSeq: '4', at: 1 })
   })
 
   it('等待期间登记新缺口：慢响应不得清除缺口或提交历史投影', async () => {
@@ -114,7 +114,7 @@ describe('C-167 · 过期 history 响应的原子提交', () => {
 
     const stale = store.loadHistory()
     await Promise.resolve()
-    store.markRecoveryGap('history-unavailable', { fromSeq: 2, toSeq: 4 })
+    store.markRecoveryGap('history-unavailable', { fromSeq: '2', toSeq: '4' })
     const newGap = store.recoveryGap
     slow.resolve({
       total: '999', hasMore: true, nextCursor: '999', revision: '99',
@@ -123,7 +123,7 @@ describe('C-167 · 过期 history 响应的原子提交', () => {
     await stale
 
     expect(store.recoveryGap).toEqual(newGap)
-    expect(store.recoveryGap).toMatchObject({ reason: 'history-unavailable', fromSeq: 2, toSeq: 4 })
+    expect(store.recoveryGap).toMatchObject({ reason: 'history-unavailable', fromSeq: '2', toSeq: '4' })
     expect(store.historyTotal).toBe(10)
     expect(store.historyOffset).toBe(5)
     expect(store.historyHasMore).toBe(true)

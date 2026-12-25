@@ -201,7 +201,8 @@ class ToolRegistryDisclosureTest {
     void wizardToolBodiesAreSentinelStubs() {
         // 后端桩体永不执行：任何直接调用都只能拿到哨兵文本，绝不产生副作用
         assertThat(aiTools.navigateTo("export", 1L)).isEqualTo(AiTools.FRONTEND_STUB);
-        assertThat(aiTools.downloadExportFiles(1L, new String[] { "CURRENCY" })).isEqualTo(AiTools.FRONTEND_STUB);
+        assertThat(aiTools.downloadExportFiles("1", new String[] { "CURRENCY" }))
+                .isEqualTo(AiTools.FRONTEND_STUB);
     }
 
     // ── S4.4e 裁决②：create_task 的披露范围与风险 ───────────────────────────────

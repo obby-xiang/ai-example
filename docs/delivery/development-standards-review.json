@@ -555,6 +555,122 @@
           "reason": "当前暂存22文件 +480/-49与批准 implementation.diff/stat 一致（main后续提交保留），v4指纹 sha256:218acd48deb0f7f87ab177791d5ed33f6997b06e2bc6b46556d42357badc329c 匹配；IDEA Reformat 4文件返回ok；后端实际 mvn compile 419源文件 BUILD SUCCESS（clean因运行中jar占用改用compile）；前端 yarn build 退出0（✓ built in 41.49s）；定向/最终/main基线日志齐全，16项保留失败同名同集未写成通过；DEEPSEEK-REVIEW.md、DEEPSEEK-REVIEW-2.md、K3-FINAL-REVIEW.md 均 APPROVED；推送后回归与全量测试在提交时为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:fb4da3714ae1d05de9bbb1a72dcebec27e50729e673645b41ef94739e0dadedf",
+      "status": "reviewed",
+      "reason": "当前暂存 diff 仅含批准的剩余可控缺陷批次 27 文件（生产 11、测试 16），与批准 implementation.diff/stat 逐 hunk 一致（27 files changed, 582 insertions(+), 85 deletions(-)）；覆盖 G4 统一挂起任务ID精确整数解析、G7 下载任务ID前端原始值保护与后端模型 schema Long→String/描述闭环、G12 损坏选择配置失败关闭、G15 镜像 runSeq 归一、G16 畸形错误帧安全成卡、G18 purge Javadoc 修正、G6 归档序号字符串化。补丁经 git apply --check 后叠加到 main 当前工作区，保留后续提交对 DefinitionSelectionFormTest/sse.ts/sse-parser-boundary 的既有改动，无范围外变更或未跟踪文件；后端4个纳管Java文件 IDEA Reformat Code 返回 ok；实际 mvn -o -s maven-settings.xml -DskipTests compile 编译419源文件 BUILD SUCCESS（clean 因运行中 target/config-mgr.jar 占用改用 compile）；前端 yarn build 退出0（✓ built in 42.20s）；G7 schema 基线/RED/GREEN/clean compile 与前次 G4/G6等直接测试日志齐全，后端5项、前端34项及 G7 Disclosure 9项基线失败均同名同集且未写成通过；DEEPSEEK-REVIEW.md、DEEPSEEK-REVIEW-2.md、K3-FINAL-REVIEW.md 均 APPROVED；真实模型/浏览器下载链、推送后回归与全量测试在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-25T15:35:00+08:00",
+      "reviewer": "提交/施工自检 agent-2118 逐文件逐 hunk；独立 DeepSeek 审查 agent-2119（DEEPSEEK-REVIEW.md）与返修 agent-2118（DEEPSEEK-REVIEW-2.md）均 APPROVED；K3.1 Pro 终审 agent-2133 APPROVED",
+      "specChanges": [
+        {
+          "change": "AiController 挂起任务 arguments/preflight 的 taskId 改用 JsonValues.longValueExact 精确整数解析",
+          "reason": "修复跨层对 7.0 等数学精确整数浮点表示不一致，同时保持正整数、字符串与失败关闭语义",
+          "impact": "7.0 与 7 进入同意路径；7.5、布尔、溢出仍失败并保留既有 IllegalArgumentException/IllegalStateException 文案；缺失返回 null"
+        },
+        {
+          "change": "download_export_files.taskId 前端披露类型改 string 且后端 AiTools.downloadExportFiles 参数由 Long 改为 String、描述统一为“任务 ID 十进制字符串”",
+          "reason": "修复19位任务ID精度与非法输入宽收，并使模型真实 inputSchema 与前端执行侧契约一致",
+          "impact": "模型 schema taskId 由 integer 变为 string，其他19工具基线不变；合法 number/string 下载绑定保持，原始不安全 number、小数、负数、前导零、非数字、缺失/null 失败且不回退当前任务；方法体仍为 FRONTEND_STUB"
+        },
+        {
+          "change": "TaskSlotResolver 对非空但损坏的 settingsJson 返回 TaskSlots.unavailable 失败关闭，不再按未初始化默认全选",
+          "reason": "损坏选择配置不应生成默认全选表单，空白/合法 false/true/显式空集语义保持",
+          "impact": "损坏配置经既有 unavailable 跳过通道不弹表单；isSelectionInitialized 外部布尔语义不变，解析失败保留 WARN 与 Throwable/任务号"
+        },
+        {
+          "change": "前端镜像读取 runSeq 归一、畸形 error 帧 code/message 安全归一并保持错误卡专用码，归档序号 fromSeq/toSeq 改 string|null 且不转 Number",
+          "reason": "隔离非法镜像序号避免 BigInt 异常，防止畸形错误帧抛 TypeError，并保留超过 2^53 的归档序号精度",
+          "impact": "合法 runSeq 与消息恢复保持，坏值丢弃；正常错误卡文案/派生码/detail/baseCode 不变；归档响应头名与协议不变，小值仅内部表示改字符串，缺失/非数字仍 null"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "单行 Javadoc 修正：将 purge 的 sessionId 说明由允许特殊字符改为正十进制 Long 会话号，与 requireValidSessionId 校验一致，无运行时逻辑变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java",
+          "status": "checked",
+          "reason": "新增私有 SelectionMarker 与解析 helper，区分 BLANK/INITIALIZED/UNINITIALIZED/CORRUPT；仅 CORRUPT 在 resolve 返回 TaskSlots.unavailable，解析异常保留 WARN+Throwable+任务号，isSelectionInitialized 与正常条目语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "downloadExportFiles 单行参数改为 @ToolParam(description=\"任务 ID 十进制字符串\") String taskId；方法体仍返回 FRONTEND_STUB，@Tool 描述、scope/risk/channel/category 与 defCodes 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "argumentTaskId 与 preflightTaskId 两处改用 JsonValues.longValueExact，删除失去消费者的 NumberUtils import；null/非法/非正保留既有异常与文案，正整数与字符串路径不变。"
+        },
+        {
+          "path": "frontend/src/api/sse.ts",
+          "status": "checked",
+          "reason": "ArchiveTrimSignal 的 fromSeq/toSeq 改 string|null，archiveTrimSignalOfHeaders 复 seqIdentityOf 去除 Number 转换；响应头名/值与既有 SSE 回调隔离逻辑均未改，main后续提交的 onFrame/onTerminal 处理保持。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "新增 normalizedMirrorRunSeq 归一镜像 runSeq 仅保留合法十进制字符串键值，readMirror/loadHistory 接入归一结果；markRecoveryGap span与canNoteArchiveTrim 透传 string|null；不改镜像版本、消息恢复及其他字段。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "AiRecoveryGap 的 fromSeq/toSeq 由 number|null 改 string|null，类型与其他字段不变。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "FRONTEND_TOOLS 的 download_export_files.taskId 改 type:'string'、description:'任务 ID 十进制字符串'，required 仍 true，其他工具描述不变。"
+        },
+        {
+          "path": "frontend/src/utils/error-card.ts",
+          "status": "checked",
+          "reason": "buildErrorCard 入口仅将运行时非字符串 code/message 归一为 ''，后续拆分与文案映射使用安全局部值；正常专用码、派生后缀、detail/baseCode 与 SSE 白名单未改。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "validateArgs 在 download_export_files.taskId 进入通用 string coercion 前调用 toTaskIdText，非法返回既有参数失败并写回规范字符串；不改其他工具字段、通用校验与执行器。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "ensureTaskBoundForTool 对 toTaskIdText 为 null 直接失败关闭，不再等同当前任务；合法当前任务/目标任务绑定与既有注释同步，下载执行流程其余不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "无新增或升级依赖，package.json/yarn.lock未改；复用既有 JsonValues.longValueExact、toTaskIdText、seqIdentityOf、TaskSlots.unavailable 与 error-card 既有错误通道，未引入第二套工具库或框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "4个后端纳管Java文件执行 IDEA Reformat Code 返回 ok（无格式差异）；AiController/JsonValues解析保留 null 语义与既有异常，TaskSlotResolver 私有枚举/helper规模小且显式{}，AiTools 仅参数 String 化且 body 仍 FRONTEND_STUB；无新增 Optional/Boolean/集合或 JSON 逻辑，git diff --cached --check通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "TaskSlotResolver 损坏配置解析失败保留 WARN 与 Throwable/任务号上下文，不吞异常不降级成功；AiController 与 TASK 工具保留既有异常消息；误码卡入口仅安全归一畸形字段不新增 catch/日志格式/限流，不掩盖真实错误。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "G12 损坏配置经既有 unavailable 通道跳过默认全选表单，无新增错误卡/重试；G7 前端仅收窄下载任务ID参数校验与失败文案，不改页面布局、卡片或正常文案；G6/G15/G16 不改UI结构。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改API路径/字段契约、SSE解析白名单、Redis键/Lua/TTL、并发锁或任务状态机；G6 仅归档序号内部表示改字符串且响应头协议不变，G7 仅参数 schema/校验，G4 仅精确整数解析，均不引入本地状态作为跨请求事实。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "归档序号经 seqIdentityOf 原样保留十进制字符串不经 Number/BigInt 截断；G16 安全归一畸形错误字段不扩大SSE白名单；未改 UTF-8 解码、SSE 事件切分、代理对或字素截断逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存27文件 +582/-85 与批准 implementation.diff/stat 一致（main后续提交保留），v4指纹 sha256:fb4da3714ae1d05de9bbb1a72dcebec27e50729e673645b41ef94739e0dadedf 匹配；后端实际 compile 419源文件 BUILD SUCCESS（clean因运行中jar占用改用compile），前端 yarn build 退出0（✓ built in 42.20s）；G7 schema 基线/RED/GREEN/compile 及各任务直接测试日志齐全，后端5项/前端34项/G7 Disclosure 9项基线失败同名同集未写成通过；DEEPSEEK-REVIEW.md、DEEPSEEK-REVIEW-2.md、K3-FINAL-REVIEW.md 均 APPROVED；真实模型/浏览器下载链与推送后回归在提交时为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

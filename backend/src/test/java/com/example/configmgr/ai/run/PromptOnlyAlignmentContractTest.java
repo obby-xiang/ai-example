@@ -268,9 +268,10 @@ class PromptOnlyAlignmentContractTest {
         assertThat(toolParam(createTaskMethod.getParameters()[6]))
                 .isEqualTo("EXPORT 或 IMPORT；省略按 EXPORT。IMPORT 不使用 conditions/clearDefinitions。");
 
-        Method download = AiTools.class.getMethod("downloadExportFiles", Long.class, String[].class);
+        Method download = AiTools.class.getMethod("downloadExportFiles", String.class, String[].class);
+        assertThat(download.getParameterTypes()[0]).isEqualTo(String.class);
         assertThat(download.getAnnotation(Tool.class).description()).isEqualTo(DOWNLOAD_EXPORT_FILES_DESCRIPTION);
-        assertThat(toolParam(download.getParameters()[0])).isEqualTo("当前绑定且包含目标导出文件的 EXPORT 任务 ID。");
+        assertThat(toolParam(download.getParameters()[0])).isEqualTo("任务 ID 十进制字符串");
         assertThat(toolParam(download.getParameters()[1]))
                 .isEqualTo("要下载的配置定义编码数组，必填非空；每个编码必须在当前可下载文件清单中。");
 

@@ -136,6 +136,48 @@ beforeEach(() => {
   })
 })
 
+describe('download_export_files 任务号精确绑定', () => {
+  it('19 位字符串任务号原样用于目标任务绑定，不丢位', async () => {
+    await mountWizard()
+    const large = '9007199254740993'
+    api.getTask.mockResolvedValue({ id: large, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
+    api.getFiles.mockResolvedValue(FILES)
+    api.getTask.mockClear()
+    api.getFiles.mockClear()
+
+    await runTool({ taskId: large, defCodes: ['DEMO'] })
+    await flushPromises()
+
+    expect(api.getTask).toHaveBeenCalledWith(large)
+    expect(api.getFiles).toHaveBeenCalledWith(large)
+    expect(useWorkspaceStore().taskId).toBe(large)
+  })
+
+  it('缺失/null/失真 number/非数字文本均失败关闭，不回退当前任务绑定', async () => {
+    await mountWizard()
+    api.getTask.mockClear()
+    api.getFiles.mockClear()
+    const invalidArgs: Array<Record<string, unknown>> = [
+      {taskId: Number.MAX_SAFE_INTEGER + 1, defCodes: ['DEMO']},
+      {taskId: 7.5, defCodes: ['DEMO']},
+      {taskId: -7, defCodes: ['DEMO']},
+      {taskId: '07', defCodes: ['DEMO']},
+      {taskId: 'abc', defCodes: ['DEMO']},
+      {taskId: '0', defCodes: ['DEMO']},
+      {taskId: null, defCodes: ['DEMO']},
+      {defCodes: ['DEMO']}
+    ]
+    for (const args of invalidArgs) {
+      const execution = await runTool(args)
+      await flushPromises()
+      expect(execution.outcome, JSON.stringify(args)).toBe('failed')
+      expect(execution.result, JSON.stringify(args)).toContain('参数不合法')
+    }
+    expect(api.getTask).not.toHaveBeenCalled()
+    expect(useWorkspaceStore().taskId).toBe('7')
+  })
+})
+
 describe('R-156 ①：1 码 ⇒ 既有单文件 xlsx 路径（数量分流不改变单码行为）', () => {
   it('下载文件名仍是该配置的导出结果文件名，且不打包', async () => {
     await mountWizard()

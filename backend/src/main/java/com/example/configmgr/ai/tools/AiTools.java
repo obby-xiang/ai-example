@@ -668,7 +668,7 @@ public class AiTools {
     @ToolCategory(ToolMeta.Category.F)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
     public String downloadExportFiles(
-            @ToolParam(description = "当前绑定且包含目标导出文件的 EXPORT 任务 ID。") Long taskId,
+            @ToolParam(description = "任务 ID 十进制字符串") String taskId,
             @ToolParam(description = "要下载的配置定义编码数组，必填非空；每个编码必须在当前可下载文件清单中。") String[] defCodes) {
         return FRONTEND_STUB;
     }

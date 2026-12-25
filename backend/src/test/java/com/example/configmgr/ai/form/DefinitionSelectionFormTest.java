@@ -10,9 +10,12 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
+import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
+import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -236,6 +239,26 @@ class DefinitionSelectionFormTest {
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK))))
 			.as("读取不可用不是配置缺失，宿主不得据此生成新表")
 			.isEmpty();
+	}
+
+	@Test
+	void corruptSettingsJsonNeverPopsTheDefaultSelectAllForm() {
+		TaskService taskService = mock(TaskService.class);
+		Task task = new Task();
+		task.setId(TASK_ID);
+		task.setType(Task.TaskType.EXPORT);
+		task.setCurrentStep("SELECT_DEFS");
+		task.setStatus(Task.TaskStatus.ACTIVE);
+		task.setSettingsJson("{\"selectionInitialized\":");
+		when(taskService.findById(any())).thenReturn(task);
+		AiContext enriched = new TaskSlotResolver(taskService).enrich(selectionStepContext(Map.of()));
+
+		Optional<String> arguments = this.form.argumentsIfDue(RUN_ID, enriched,
+				List.of(navigateTo(TASK_ID, ToolOutcome.OK)));
+
+		assertThat(TaskSlotResolver.hasPersistedSelection(task)).isFalse();
+		assertThat(TaskSlots.fromExtra(enriched.getExtra()).isUnavailable()).isTrue();
+		assertThat(arguments).as("损坏配置必须失败关闭，不得按默认全选生成选择表").isEmpty();
 	}
 
 	@Test
