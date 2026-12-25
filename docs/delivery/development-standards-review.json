@@ -258,6 +258,62 @@
           "reason": "实际暂存 diff/stat 与 implementation.diff/stat 一致且 git diff --cached --check 通过；日志复算 RED-INTERNAL-CARD 3 failed/1 passed→GREEN-INTERNAL-CARD 4 passed、wizard5 63 passed、全文件 95 failed/139 passed 中 95 项为既有失败未计通过、BUILD-FINAL exit 0；真实 Chromium+DeepSeek 提交前按用户最新指令 NOT_RUN，改为提交后精确回归，部分尝试仅保留未计通过；独立 DeepSeek agent-2119 与 K3.1 Pro agent-2122 均 APPROVED。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:641f561791d5085d92ac4a059e37047995b00c9e43447d9d367c34d47fcf5dcb",
+      "status": "reviewed",
+      "reason": "当前暂存 diff 仅替换 AGENTS.md:77 与 docs/delivery/agent-collaboration.md:25 两处协作文档文字：DeepSeek 子智能体默认复用当前任务已初始化实例，并保留 K3.1 Pro 独立审查新建短实例、身份自证、七域审查与提交门禁；逐 hunk 核对未夹带其他规则或代码/测试改动。独立 DeepSeek agent-2119 与 K3.1 Pro agent-2126 均 APPROVED；纯文档动态验证 NOT_RUN。",
+      "reviewedAt": "2026-12-25T14:07:00+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检；独立 DeepSeek agent-2119 与 K3.1 Pro agent-2126 均 APPROVED；纯文档动态验证 NOT_RUN",
+      "specChanges": [
+        {
+          "change": "DeepSeek 子智能体由可按需新建或复用占位池，改为默认复用当前任务已初始化的既有实例；同一连续任务盘点、施工、返修、回归不得无必要重复新建，仅不存在可复用实例、任务隔离或独立审查、模型不符、上下文不可用时新建，新建须显式指定模型且独立审查者独立于施工者。",
+          "reason": "用户明确要求 DeepSeek 复用之前的子智能体并写入 AGENTS.md，避免同一连续任务无必要重复初始化。",
+          "impact": "仅影响 DeepSeek 子智能体实例选择与连续任务复用规则；K3.1 Pro 独立审查默认新建短实例、身份自证、七域审查、独立审查顺序、提交门禁及测试/代码行为均不变；本批为纯文档，测试/构建/服务动态验证 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "仅 @@ -74,7 +74,7 @@ 单行 hunk：将第 77 行 DeepSeek 实例策略概述替换为默认复用当前任务既有实例，其余模型分工、K3.1 Pro 短实例、K3.1 Pro 终审、身份自证与提交门禁文字不变。"
+        },
+        {
+          "path": "docs/delivery/agent-collaboration.md",
+          "status": "checked",
+          "reason": "仅 @@ -22,7 +22,7 @@ 单行 hunk：将第 25 行 DeepSeek 实例策略替换为默认复用当前任务已初始化实例及例外新建规则，保留新建显式模型要求与独立审查独立性；第 24 行 K3.1 Pro 短实例及相邻权威顺序、身份自证、七域审查、提交门禁未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改 AGENTS.md 与 agent-collaboration.md 两份协作文档的实例复用条款，无依赖声明、构建配置、工具库使用或代码改动。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java/后端代码或 API 改动，仅替换两份 Markdown 文档中的 DeepSeek 实例策略文字，不涉及集合、类型、Optional、日志或复杂度规则。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改日志格式、异常捕获、重试或错误响应逻辑，仅调整协作文档中 DeepSeek 子智能体默认复用与例外新建的描述。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批不涉及 ToC 界面、文案、卡片、渲染或交互行为，仅修改两份协作文档的智能体实例复用规则。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批未修改 API、SSE、Redis、并发锁、状态机、作业或超时协议；文档只调整 DeepSeek 子智能体复用范围与新建例外，不改变运行时协议。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅替换两份 Markdown 文档的单行中文规则文字，未触及 UTF-8 编解码、JSON/流解析、代理对、字素簇或截断处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对当前暂存 diff 仅为 AGENTS.md:77 与 agent-collaboration.md:25 两处规则替换，指纹 sha256:641f561791d5085d92ac4a059e37047995b00c9e43447d9d367c34d47fcf5dcb 与暂存内容一致；独立 DeepSeek agent-2119 与 K3.1 Pro agent-2126 终审均 APPROVED；纯文档无测试/构建，动态验证 NOT_RUN。"
+        }
+      }
     }
   ]
 }
