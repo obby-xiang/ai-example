@@ -47,7 +47,7 @@ public class ImportDefinitionSelectionForm extends HostForm {
 
     public static final String FIELD_KEY = "defCodes";
 
-    public static final String TITLE = "选择配置项";
+    public static final String TITLE = "选择要导入的配置项";
 
     public static final String FIELD_LABEL = "配置项";
 

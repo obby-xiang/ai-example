@@ -1041,6 +1041,77 @@
           "reason": "逐文件逐 hunk 审查最终暂存 17 文件；IDEA Reformat 在 main 真实执行并仅在 2 个生产文件产生空格/换行机械差异，已复核无行为变化；main 实际 compile 419 源文件 BUILD SUCCESS，RunStore 聚焦 63/0/0/0，Task2 七类 185 run/1 既有 BASE 失败/0 errors，Task1 回归 30/0，本机 127.0.0.1:6379 生产 Lua EVAL Skipped:0（每脚本 33 例）；既有失败与真实 Cluster/多实例/滚动/浏览器/模型 NOT_RUN 均保留披露；最终审查 APPROVED / Ready Yes；推送后回归在提交时为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:a4c4d5357b314287cd1d4c01f9da73eb56d5e06d79f9b0f4524dd5dc4a5bcbf8",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2118 逐文件逐 hunk 审查最终暂存 6 文件（4 个纳管 + 2 个测试文件按 v4 排除）：生产 ImportDefinitionSelectionForm.java:50 仅将 TITLE 常量改为“选择要导入的配置项”，:265 既有 form.put(title, TITLE) 输出新值；AGENTS.md:81 新增常驻进程/长期后台命令任务清理规则并保留用户当次明确要求保留的例外；docs/test-cases/ai-conversation-create-task.md:324-330 新增 §14 用例并记录真实浏览器/真实模型 PASS（使用 <LOGIC_ITEMS> 占位符）；新增计划文档 25 行记录 Task1 边界与 TDD 时序。main 真实执行 IDEA Reformat Code（ImportDefinitionSelectionForm.java 返回 ok 无格式差异）；mvn -o -s maven-settings.xml -DskipTests compile 实际编译 419 源文件 BUILD SUCCESS；ImportDefinitionSelectionFormTest 17/0/0/0；前端 vitest ai-import-flow.spec.ts 9 passed；typecheck/build/lint exit 0。独立 DeepSeek 审查 agent-2119 APPROVED，K3.1 Pro 终审 agent-2146 APPROVED，真实浏览器 REAL-BROWSER.md PASS；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-25T23:56:18+08:00",
+      "reviewer": "提交门禁复核 agent-2118（DeepSeek/deepseek-flash）逐文件逐 hunk 审查最终暂存；独立 DeepSeek 审查 agent-2119 与 K3.1 Pro 终审 agent-2146 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "导入选择卡卡内标题：ImportDefinitionSelectionForm.TITLE 由“选择配置项”改为“选择要导入的配置项”，卡头仍为“选择配置项”，经既有 formBodyTitle/FormRenderer 渲染 gf-full-title",
+          "reason": "用户 2026-12-25 明确指定导入卡内文案与导出“选择要导出的配置项”对齐，批准方案 PLAN-REVIEW 已 APPROVED；卡头、DefSelector、选择逻辑不变",
+          "impact": "仅导入选择卡表单 title 与卡内标题展示变化；选择字段、默认值、提交链与导入预检后续流程保持不变，后端 17/17、前端 9/9 与真实浏览器 REAL-BROWSER.md PASS"
+        },
+        {
+          "change": "AGENTS.md 新增常驻任务清理规则：子智能体因验证启动的常驻进程或长期后台命令须在验收结束（含失败、异常）停止并确认退出，除用户当次明确要求保留外不得继续保持服务",
+          "reason": "用户本次明确要求规范常驻任务清理，避免已完成任务因常驻命令长期保持 running",
+          "impact": "仅协作与交付约束文档变化，不改变产品运行逻辑；例外仅限用户当次明确授权，终审已核对"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 1 行（AGENTS.md:81）：常驻进程/长期后台命令纳入任务清理，验收结束含失败/异常停止并确认退出，保留用户当次明确要求保留的例外；未改其他条款，文档 UTF-8。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ImportDefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对唯一生产改动 ImportDefinitionSelectionForm.java:50：TITLE 常量由“选择配置项”改为“选择要导入的配置项”，:265 既有 form.put(title, TITLE) 输出新值；无新增分支/方法/依赖/协议字段，卡头与选择逻辑文件无 diff；IDEA Reformat Code 在 main 真实执行返回 ok 无格式差异；main 实际 compile 419 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-25-import-selection-title.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增计划文档 25 行：Task 1 记录 RED/GREEN 时序、允许修改文件与验证命令；文档不含本机绝对路径与用户名，与批准方案一致；未改产品行为。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 §14（:324-330）：用例 import-selection-card-full-title 记录后端 ImportDefinitionSelectionFormTest、前端 ai-import-flow.spec.ts 与真实浏览器/真实模型 PASS（真实 IMPORT 任务 #481，路径使用 <LOGIC_ITEMS> 占位符）；固定测试文档维护位置符合 AGENTS.md，未改其他章节。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批未新增或升级依赖，仅替换既有常量字符串并更新测试与文档；未新增工具方法或 lodash/Tailwind 用法。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "仅修改 ImportDefinitionSelectionForm.TITLE 常量值，未新增或修改方法、集合返回、空值/转换/相等调用、Optional/BooleanUtils/日志或 JSON 字段；IDEA Reformat 无格式差异，compile BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改任何日志、catch、异常类型、错误消息、重试或脱敏逻辑；仅表单标题字符串常量与协作/测试文档变化。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "导入选择卡 form.title 改为“选择要导入的配置项”，与卡头 i18n 文案“选择配置项”不同，经既有 formBodyTitle/FormRenderer 渲染 gf-full-title；卡头、DefSelector、字段默认值与提交链均无 diff；前端 ai-import-flow.spec.ts 9/9 与真实浏览器 REAL-BROWSER.md PASS。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE 帧结构、Redis 键/TTL/脚本、并发控制或取消/状态机逻辑；仅表单 title 常量、测试断言与文档。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、文本截断、字素边界或流式帧解析；新增中文常量与文档均为 UTF-8，pre-commit 扫描通过。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查最终暂存 6 文件（4 纳管 + 2 测试排除）；main 真实执行 IDEA Reformat Code（ImportDefinitionSelectionForm.java 返回 ok 无差异）、mvn -o -s maven-settings.xml -DskipTests compile（419 源文件 BUILD SUCCESS）、ImportDefinitionSelectionFormTest 17/0/0/0、前端 vitest ai-import-flow.spec.ts 9 passed、typecheck/build/lint exit 0；独立 DeepSeek（agent-2119）与 K3.1 Pro（agent-2146）APPROVED，真实浏览器 REAL-BROWSER.md PASS；推送后回归在提交时为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

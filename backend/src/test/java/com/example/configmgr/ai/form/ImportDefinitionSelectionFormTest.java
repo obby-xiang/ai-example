@@ -54,7 +54,7 @@ class ImportDefinitionSelectionFormTest {
 
         assertThat(defaults(args)).containsExactly("ROLE");
         assertThat(args.path("purpose").asText()).isEqualTo("SELECT_DEFINITIONS");
-        assertThat(args.path("title").asText()).isEqualTo("选择配置项");
+        assertThat(args.path("title").asText()).isEqualTo("选择要导入的配置项");
         verifyNoInteractions(this.draftStore);
     }
 

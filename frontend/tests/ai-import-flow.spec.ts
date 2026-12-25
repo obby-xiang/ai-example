@@ -208,7 +208,7 @@ function selectionFormArgs(defaults: string[]): string {
   return JSON.stringify({
     form: {
       purpose: 'SELECT_DEFINITIONS',
-      title: '选择配置项',
+      title: '选择要导入的配置项',
       fields: [{
         key: 'defCodes',
         label: '配置项',
@@ -483,6 +483,7 @@ async function runFullImportFlow(knownDefaults: boolean): Promise<{
   await flushPromises()
   await waitUntil(() => wrapper.findComponent({name: 'DefSelector'}).exists())
   expect(wrapper.get('[data-testid="card-title-gf-sel-1"]').text()).toBe('选择配置项')
+  expect(wrapper.get('[data-testid="gf-full-title"]').text()).toBe('选择要导入的配置项')
   const selector = wrapper.findComponent({name: 'DefSelector'})
   expect(selector.props('modelValue')).toEqual(defaults)
   // 提交前后端持久化选择（权威任务条目）

@@ -320,3 +320,11 @@
 - RED 对照：原始 `task-2-red.log` `Tests run: 157, Failures: 35, Errors: 1`（其中 34 条新用例失败 + 1 条 BASE 既有 SpTool 失败；1 error 为旧实现异常穿透）；fix1 `task-2-fix1-red.log` 32 run / 8 failures（空对象/顶层数组/伪键，由暂按生产缺陷复刻的 `FakeLeaseRedis` 得到替身 RED）；fix2 `task-2-fix2-red.log` 37 run / 5 failures（非法尾部/重复键）。生产 Lua 的语义在 fix1 为静态核验，fix2 以真实 Redis EVAL 小矩阵验证。
 - 真实 Redis（本机 127.0.0.1:6379）：fix2 的 `RunStoreTerminalGuardTest.productionLuaScriptsExecuteExpectedShapeMatrixWhenLocalRedisAvailable` 仅在 `PING` 成功时运行（不可用则 JUnit skip），用唯一临时键 `g13:t2:fix2:<uuid>:*` 直接 `EVAL` 两个生产脚本，覆盖合法 `[]`/空白 `[]`/缺省字段/非空数组/`{}`/顶层 `[]`/`[1]`/坏 JSON/非法尾部/重复 `{}`+`[]` 与 `[]`+`[]`/`null` 字段/显式 resume/provider-gone 放行/未知 intent；每例后 `DEL` 临时键并断言 `EXISTS=0`，不读取或修改任何业务键（`task-2-fix2-runstore-focused.log` 40/0，`Skipped: 0`；`task-2-fix2-green.log` 180/1，`Skipped: 0`）。
 - 真实 Redis Cluster、多实例、受控滚动与真实恢复运维流程、真实浏览器与真实模型：`NOT_RUN`（未做循环压测）。
+
+## 14. 导入选择卡卡内标题（import-selection-title）
+
+本节验收导入选择卡卡内 `fullTitle` 文案“选择要导入的配置项”，卡头仍为“选择配置项”，DefSelector、字段与选择逻辑不变。**本节实际证据为后端 JUnit、前端 Vitest 与真实浏览器/真实模型验收。**
+
+| 用例编号 | 场景 | 前置/输入 | 预期 | 实际证据 |
+| --- | --- | --- | --- | --- |
+| `import-selection-card-full-title` | 导入选择卡卡内标题 | IMPORT 任务下发表单 `purpose=SELECT_DEFINITIONS` | 后端表单 `title` 为“选择要导入的配置项”；卡头仍为“选择配置项”；卡内 `FormRenderer` 渲染 `data-testid="gf-full-title"` 文本“选择要导入的配置项”；选择控件与提交逻辑不变 | `ImportDefinitionSelectionFormTest.knownDefinitionsArePreselectedWhenCatalogIsComplete`、`frontend/tests/ai-import-flow.spec.ts`；真实浏览器/真实模型 **PASS**（真实 IMPORT 任务 #481，证据见 `<LOGIC_ITEMS>/import-selection-title/REAL-BROWSER.md`） |
