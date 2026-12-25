@@ -849,6 +849,112 @@
           "reason": "当前暂存纳管生产变更 1 个文件，v4 指纹 sha256:101a04e0ad9823ba38f91ad4b80eac00569f712297b814842d45cf23979c1dd3 与验证器计算一致；回退前已核对代码/测试暂存与 09f 逆 diff 逐字节一致（5 文件 +13/-79，含原 ledger 移除），提交前按 append-only 恢复 09f 历史条目并仅追加本回退记录；main 实测原 92 项测试 92/0/0/0 与 compile 419 源文件 BUILD SUCCESS（clean 因 jar 占用失败已保留日志）；DEEPSEEK-REVIEW-2.md 与 K3-FINAL-REVIEW.md 均 APPROVED；推送后回归与真实环境验收在提交时为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:d24169e78cfa660243cdf44e3715822119826a2065047cdbe0a292834b81fd47",
+      "status": "reviewed",
+      "reason": "start-review-card-fallback 提交门禁逐文件逐 hunk 自检：按已批准并终审 APPROVED 的最终 diff 审查 17 个文件（15 个 tracked 修改 + 2 个新增设计/计划文档），另追加本 standards 记录。核心为 AiPanel 可见块过滤 start_review 全状态与未登记非 form 通用工具、独立复制谓词与 start_export/start_precheck 复制保留、两个专用卡组件删除 finalFactMessage 接口/文本区与 AiPanel memo 清理、toolSummary 无映射返回空串及中英文未知兜底文案删除、测试用例文档 §11 与 Task 2 计划登记；前端测试代码按 v4 排除不计入指纹。暂存 diff 与 approved task-2-full.diff 及设计/计划逐字节一致，pre-commit 两道门禁待执行；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-25T18:28:00+08:00",
+      "reviewer": "提交门禁复核 agent-2119 逐文件逐 hunk；独立 DeepSeek 审查 task-1-review.md/task-2 审阅 APPROVED；K3.1 Pro 终审 final-review.md APPROVED；final fix 与 docs 报告见 SDD",
+      "specChanges": [
+        {
+          "change": "内部工具与通用卡收口：AiPanel.shouldShowToolPart 全状态排除 start_review，并对未登记且非 form 的工具过滤；toolLabel/toolSummary 未登记返回空串，删除中英文 tool.unknown/tool.fallback；messageCopyText 改用独立 canCopyToolPart 保留原复制资格",
+          "reason": "start_review 为后端结构化意图工具，不能包装为普通内部工具卡；未登记通用工具不得显示“其他操作”或空白卡，专用 form（start_precheck/ImportPrepareCard）需保留；复制资格与显示过滤解耦以保持 start_export/start_precheck 复制内容不变",
+          "impact": "仅前端展示层与文案：AiPanel、tool-summaries.ts、zh-CN.json/en-US.json；ToolPart/store/errorCard 与复制链保持可恢复；测试锁定 start_review 全状态、未登记 CONFIRM、form 豁免与复制规则，真实浏览器/模型 NOT_RUN"
+        },
+        {
+          "change": "导出/导入专用表单移除自由文本 message：删除 ExportFilterLaunchDialog 与 ImportPrepareCard 的 finalFactMessage prop/默认值/文本区/派生计算，删除 AiPanel final-fact-message 传参、readOnlyFinalFactMessage、memo finalFact 依赖与 parts.ts#shouldShowStartLaunchFinalFact；保留 startLaunchResultMessage/followingAiSummaryText/startLaunchCopyContribution",
+          "reason": "导出启动卡与导入预检卡只展示结构化筛选/任务事实，不直接展示 HostLaunchFinalFact.message 自由文本；复制链与 part.result 仍承担最终事实输出",
+          "impact": "仅前端组件接口、卡面与显示 memo 依赖；后端 HostLaunchFinalFact.message、SSE、part.result、history responseData、模型总结输入及复制规则不变；测试验证卡面无 final-fact、结构化字段/result/responseData 保留与复制结果不变"
+        },
+        {
+          "change": "测试用例文档登记：docs/test-cases/ai-conversation-create-task.md 新增 §11 两类验收用例，计划 Task 2 Files 与 Step 1 登记该文档",
+          "reason": "AGENTS 要求 AI 对话测试用例只维护在固定文件，计划需与实际交付一致",
+          "impact": "仅文档；实际证据标注 Vitest，真实浏览器/真实模型 NOT_RUN；未修改旧测试文档与其他计划正文"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/superpowers/plans/2026-12-25-start-review-card-fallback.md",
+          "status": "checked",
+          "reason": "新增本批实施计划：Task 1 内部工具与通用卡收口、Task 2 专用表单移除自由文本 message；Task 2 Files 与 Step 1 补登记 docs/test-cases/ai-conversation-create-task.md，其余步骤与设计及实际 diff 一致。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-25-start-review-card-fallback-design.md",
+          "status": "checked",
+          "reason": "新增本批设计规格：明确 start_review 全状态隐藏、未登记通用工具仅非 form 过滤、toolLabel/toolSummary 空串与 locale 删除、finalFact 卡面接口移除、复制资格独立及后端数据不变；与实际实现和测试一致。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "仅在文末追加 §11 登记 start-review 状态/历史/ASSIGN_REVIEWER/未登记 CONFIRM 与 start_export/start_precheck 自由文本及接口 7 个用例，均标注 Vitest 实际证据与真实浏览器/真实模型 NOT_RUN；旧章节和旧测试文档未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：shouldShowToolPart 先排除 start_review 再过滤未登记非 form；canCopyToolPart 独立保留原复制资格；删除两处 final-fact-message 传参、readOnlyFinalFactMessage、followingAiSummaryText/startLaunchResultMessage/shouldShowStartLaunchFinalFact 失效 import 与 partMemo finalFact 分支并清理 message 形参；同步多行注释，未改 store/错误卡/复制贡献函数。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：删除只读 finalFactMessage prop/默认值、import-prepare-final-fact 文本区与 finalFactText 派生计算；只读配置项/文件/模式/提交快照与 cancel/submit 链路未改，trim 仍被其他逻辑使用。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：删除只读 finalFactMessage prop/默认值、export-filter-final-fact 文本区与 finalFactText 派生计算；移除不再使用的 lodash trim import；筛选 schema/字段/提交/取消链路不变。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "仅删除 tool.unknown 与 tool.fallback 共 5 行英文文案；其它 tool 标题/摘要键未改，JSON 结构合法。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "仅删除 tool.unknown 与 tool.fallback 共 5 行中文文案；其它 tool 标题/摘要键未改，JSON 结构合法。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "仅删除失去卡面消费者的 shouldShowStartLaunchFinalFact 函数及注释；startLaunchResultMessage、followingAiSummaryText、startLaunchCopyContribution 与 result 读取保留供复制链使用。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "toolSummary 无静态映射由 tool.fallback 回退改为返回空串；summaryFor 注释同步现状并移除失效 toolSummaryOrNull 渲染侧描述；已登记模板与参数生成逻辑未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；前端沿用既有 Vue/Tailwind/lodash，ExportFilterLaunchDialog 仅删除不再使用的 lodash trim import；未引入自写工具类、解析器或平行实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "无 Java 文件变更；前端删除失去消费者的组件 prop/私有读取函数与 memo 参数，保留显式花括号与既有布尔命名，canCopyToolPart 等注释已改为多行块并同步当前行为；未新增废弃引用、集合/Boolean 语义变化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增或修改日志、catch、异常出口、失败/取消校验或敏感信息处理；copyText 仍沿用既有 logCaughtError 路径，消息 errorCard 与失败/未知卡链未改。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "ToC 展示按设计收口：start_review 全状态不出普通卡，未登记非 form 工具不出“其他操作”或空白卡，专用 ASSIGN_REVIEWER/start_precheck/导出筛选卡仍显示；导出/导入只读卡不再展示 finalFact 自由文本，结构化字段保留；中英文删除兜底文案；测试用例文档已登记，真实浏览器验收 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE/Redis/队列/状态机/JSON 协议或并发控制；后端 HostLaunchFinalFact.message、part.result、history responseData 与模型总结输入均不变，只在前端展示层过滤与移除卡面 prop。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改流式解析、UTF-8 解码、字素边界或截断逻辑；仅删除两个 i18n 键、调整前端卡片展示与复制资格，locale JSON 保持 UTF-8。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "staged diff 与 approved task-2-full.diff 逐字节一致并含新增设计/计划文档；Task 1 RED 107/190→GREEN 102/195（目标通过、基线旧失败已披露）、Task 2 RED 109/277→GREEN 99/287（10 条 RED-only 全部转绿）、相关回归 62 failed 与主仓 BASE 基线失败集合一致；final-fix typecheck/build/lint exit 0；git diff --check clean；final-review.md I-1/I-2 已由 final-fix-report 闭环并通过 docs 登记；pre-commit 两道门禁待执行，推送后回归与真实浏览器/模型为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

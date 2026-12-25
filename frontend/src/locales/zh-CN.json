@@ -1049,11 +1049,6 @@
       "skipped": "已跳过",
       "unknown": "需人工核对"
     },
-    "unknown": {
-      "title": "其他操作",
-      "summary": "执行其他操作"
-    },
-    "fallback": "其他操作 · {status}",
     "export": {
       "selectDefs": {
         "title": "选择配置项"

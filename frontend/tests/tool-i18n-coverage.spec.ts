@@ -70,10 +70,15 @@ describe('工具文案 i18n（M7-1/M7-2）', () => {
     }
   })
 
-  it('M7-2 缺 key 时回落业务化兜底，不渲染 key 片段或内部工具名', () => {
-    const fallback = i18n.global.t('tool.mystery_tool.title')
-    expect(fallback).toBe('tool.mystery_tool.title')
-    expect(toolSummary(part('mystery_tool', '{}', 'failed'))).toBe('其他操作 · 失败')
+  it('M7-2 未登记工具摘要为空，中英文不再有 unknown/fallback 文案', () => {
+    const missing = i18n.global.t('tool.mystery_tool.title')
+    expect(missing).toBe('tool.mystery_tool.title')
+    expect(toolSummary(part('mystery_tool', '{}', 'failed'))).toBe('')
+    for (const locale of ['zh-CN', 'en-US'] as const) {
+      const messages = i18n.global.getLocaleMessage(locale) as { tool?: Record<string, unknown> }
+      expect(messages.tool, locale).not.toHaveProperty('unknown')
+      expect(messages.tool, locale).not.toHaveProperty('fallback')
+    }
   })
 
   it('状态词随语言切换，且 zh 与迁移前一致', () => {
@@ -111,7 +116,7 @@ describe('工具文案 i18n（M7-1/M7-2）', () => {
   it('en 下的摘要不是中文（模板已外置）', () => {
     useLocaleStore().setLocale('en-US')
     expect(toolSummary(part('start_export', '{"taskId":7}'))).toBe('Start export job (task #7)')
-    expect(toolSummary(part('mystery_tool', '{}', 'failed'))).toBe('Other action · Failed')
+    expect(toolSummary(part('mystery_tool', '{}', 'failed'))).toBe('')
   })
 })
 

@@ -64,13 +64,12 @@ function summaryArgsOf(part: ToolPart): ToolArgs {
 }
 
 /**
- * 工具名 → 摘要模板。返回 null = 无静态映射（走兜底）。
+ * 工具名 → 摘要模板。返回 null = 无静态映射（toolSummary 返回空串）。
  * 每个模板一行自然语言，参数缺失时省略该片段（不臆造）。
  *
  * 工具卡头重名约束：卡头 mono 槽渲**工具中文名**（`tool.<name>.title`），而模板的
  * 首词常与它同义 ⇒ 卡头读作「启动导出作业　启动导出作业（任务 #12）」两段同义相邻。
- * 口径统一为：**模板以工具中文名打头**，接在名字后的是「参数信息」；渲染侧
- * （`AiPanel.toolSummaryOrNull`）按前缀剥掉名字 —— 剥后为空则不渲摘要位（只留工具名一行）。
+ * 口径统一为：**模板以工具中文名打头**，接在名字后的是「参数信息」。
  */
 function summaryFor(name: string, args: ToolArgs): string | null {
   const taskId = num(args, 'taskId')
@@ -153,13 +152,9 @@ function summaryFor(name: string, args: ToolArgs): string | null {
 
 /**
  * 工具卡折叠态一行摘要（T0 交付）。已决失败/未知态也走具体模板（args 仍是事实），
- * 无映射工具与解析失败态使用业务化兜底，不暴露内部工具名。
+ * 未登记或无映射工具返回空串，不回退通用“其他操作”文案。
  */
 export function toolSummary(part: ToolPart): string {
   const args = summaryArgsOf(part)
-  const mapped = summaryFor(part.name, args)
-  if (mapped) {
-    return mapped
-  }
-  return translate('tool.fallback', { status: toolStatusWord(part.status) })
+  return summaryFor(part.name, args) ?? ''
 }

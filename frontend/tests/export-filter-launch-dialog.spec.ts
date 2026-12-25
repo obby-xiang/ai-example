@@ -1771,7 +1771,7 @@ describe('Task 4 · 只读最终事实与提交中防重', () => {
     conditions: {taxRegimeCode: 'R1', taxCalcCommunityCode: ['TU0001']}
   }]
 
-  it('只读实例显示 finalFactMessage 一次；空值不渲染伪造总结', async () => {
+  it('只读实例不展示 finalFactMessage 自由文本；结构化字段保留且组件无该 prop', async () => {
     const wrapper = mount(ExportFilterLaunchDialog, {
       props: {
         open: true,
@@ -1783,16 +1783,15 @@ describe('Task 4 · 只读最终事实与提交中防重', () => {
         revision: '4',
         fingerprint: 'fp-4',
         finalFactMessage: '导出作业 #20001 已启动（任务 #7）'
-      }
+      } as never
     })
     await flushPromises()
-    const summaries = wrapper.findAll('[data-testid="export-filter-final-fact"]')
-    expect(summaries).toHaveLength(1)
-    expect(summaries[0]?.text()).toBe('导出作业 #20001 已启动（任务 #7）')
-
-    await wrapper.setProps({finalFactMessage: '   '})
-    await flushPromises()
-    expect(wrapper.find('[data-testid="export-filter-final-fact"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('导出作业 #20001 已启动（任务 #7）')
+    expect(wrapper.props()).not.toHaveProperty('finalFactMessage')
+    expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(true)
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0001'])
+    expect((wrapper.get('[data-testid$="-def0_taxRegimeCode"]').element as HTMLInputElement).value).toBe('R1')
   })
 
   it('提交中/业务写阻断时 submit 不重复发起 launch', async () => {

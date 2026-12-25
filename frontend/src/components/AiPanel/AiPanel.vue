@@ -422,7 +422,7 @@
                       <!-- 思考卡保留轻量灰底、真实计时与单一正文滚动区。 -->
                       <article
                           v-if="part.kind === 'reasoning' && part.text"
-                          v-memo="partMemo(part, block, m)"
+                          v-memo="partMemo(part, block)"
                           :class="['overflow-hidden rounded-[10px] border border-solid border-[#e3e6ea] bg-[#f6f7f9]', blockSpacingClass(blocksOf(m), bi)]"
                       >
                         <ReasoningHeader
@@ -453,7 +453,7 @@
                       <template v-else-if="part.kind === 'tool'">
                         <!-- 普通工具、HITL 与主面板 GF 共用卡头；卡体沿用各自真实业务状态。 -->
                         <article
-                            v-memo="partMemo(part, block, m)"
+                            v-memo="partMemo(part, block)"
                             :class="[cardShellClass(part), blockSpacingClass(blocksOf(m), bi)]"
                             :data-testid="cardTestId(part)"
                         >
@@ -494,7 +494,6 @@
                                   :fingerprint="exportFilterPending(part)!.fingerprint"
                                   :read-only-reason="readOnlyReasonText(part) || null"
                                   :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
-                                  :final-fact-message="readOnlyFinalFactMessage(part, m)"
                               />
                             </template>
                             <template v-else-if="importPreparePending(part)">
@@ -507,7 +506,6 @@
                                   :server-error="part.reason"
                                   :read-only-reason="readOnlyReasonText(part) || null"
                                   :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
-                                  :final-fact-message="readOnlyFinalFactMessage(part, m)"
                                   :submit-handler="readonlyImportPrepareSubmitHandler"
                               />
                             </template>
@@ -1286,7 +1284,7 @@
  * - **消息体按段渲染（对话时序包 批2 权威翻转）**：`parts` 段序列（text / reasoning / tool）
  *   是渲染唯一真值，按真实时序自上而下排列 —— "正文 → 工具卡 → 正文"夹心轮次才显出真实顺序；
  *   挂起卡跟随其工具段位置（③b 把两者并成一卡前的过渡形态）；复制按同一 parts 契约：
- *   `deriveCopyText` 正文 + 启动工具最终事实/可见工具摘要按段级规则组合，段间空行；
+ *   `deriveCopyText` 正文 + 复制资格独立的工具段贡献（成功启动工具的 `part.result` 最终事实与已登记工具摘要）按段级规则组合，段间空行；
  * - 工具卡四态（调用中/成功/失败/待执行·待确认按通道）并展示参数与结果 —— 蓝本是"已执行工具 X"单标签；
  * - 生成式表单挂起卡（GF-B）：generative_form 帧渲染 FormRenderer 等用户填写，取消/超时带
  *   cancelled:true 回灌 —— 蓝本无此前端工具通道；
@@ -1294,8 +1292,8 @@
  * - 409/503 降级提示与恢复最终失败提示（自动重试、对账与续收过程静默）；
  * - 头部「新建对话」文字按钮 + 空态页签语义小字（苞 A 项 1）：确认后清空当前会话并换新 sessionId
  *   （旧会话由 `DELETE /api/ai/session/{sessionId}` 完整销毁）—— 蓝本无"重开"入口；
- * - 逐条复制（苞 B 项 2）：消息 hover/聚焦时显现「复制」，复制正文与可见工具卡摘要；
- *   不含思考链、工具原始参数/结果诊断及普通 skipped 卡；
+ * - 逐条复制（苞 B 项 2）：消息 hover/聚焦时显现「复制」，复制正文与按独立复制资格选入的工具段贡献
+ *   （成功启动工具的最终事实与已登记工具摘要）；不含思考链、工具原始参数、诊断详情及普通 skipped 卡；
  *   统一走 Clipboard API；不可用或权限拒绝时不复制：消息复制显示 copyFailed 提示，
  *   代码块 / mermaid 注入式复制钮仅不显示成功绿勾（沿用既有反馈，不新增提示）；
  * - 历史对账期骨架屏（苞 B 项 4）：消费 store 的 `historyLoaded`，与空态互斥 —— 蓝本无骨架屏。
@@ -1392,13 +1390,10 @@ import {
 } from '@/utils/blocks'
 import {
   deriveCopyText,
-  followingAiSummaryText,
   partDiagnosticOf,
   isPartResultInternal,
   isSystemRejectPhantom,
-  shouldShowStartLaunchFinalFact,
   startLaunchCopyContribution,
-  startLaunchResultMessage,
   userTextArgsOf,
   type PartDiagnostic
 } from '@/utils/parts'
@@ -3644,6 +3639,28 @@ function isBlockPartSignatureMatch(part: MessagePart, signature: BlockPartSignat
 }
 
 function shouldShowToolPart(part: ToolPart): boolean {
+  if (part.name === 'start_review') {
+    return false
+  }
+  if (isSystemRejectPhantom(part.name, part.userTextCode)) {
+    return false
+  }
+  if (cardTypeOf(part) !== 'form' && toolLabel(part.name) === '') {
+    return false
+  }
+  if (part.status === 'skipped') {
+    return part.decision !== undefined || part.requiresAction
+  }
+  return part.status !== 'blocked'
+      || part.decision !== undefined
+      || part.userTextCode !== 'TOOL_ALREADY_CLAIMED'
+}
+
+/**
+ * 复制资格与可见块过滤独立：按工具段自身语义判定是否进入复制；
+ * 仅成功的 start_review 不参与复制。
+ */
+function canCopyToolPart(part: ToolPart): boolean {
   if (part.name === 'start_review' && part.status === 'succeeded') {
     return false
   }
@@ -3880,7 +3897,7 @@ function toggleBlock(block: Block): void {
  * 更新（末条消息的呼吸点、挂起等待、卡展开态、继续入口都在）。
  * 输入框 `inputText` 是组件本地态，不在这些依赖里 —— 打字只重渲 composer，不重渲消息列表。
  */
-function partMemo(part: MessagePart, block: Block, message: ChatMessage): unknown[] {
+function partMemo(part: MessagePart, block: Block): unknown[] {
   const deps: unknown[] = [
     part.kind,
     part.seg,
@@ -3953,10 +3970,6 @@ function partMemo(part: MessagePart, block: Block, message: ChatMessage): unknow
       // 过期/销毁由异步 status 探测置位：本行已渲染时只有并入 memo，控件才会随横幅一起失效/恢复。
       isSessionExpiredReadOnly.value
   )
-  if (part.name === 'start_export' || part.name === 'start_precheck') {
-    // 段级总结判据依赖工具之后的 AI 正文：流式/历史切换时更新 finalFact 显示。
-    deps.push(followingAiSummaryText(message, part.toolCallId))
-  }
   if (part.name === GENERATIVE_FORM_TOOL) {
     // 队列面只入**标量**（本卡位次 + 队列总数）：整条 `queuedForms` 数组身份入 memo，
     // 会让任意一次入队/出队把全部历史 GF 行一起失效。
@@ -3986,7 +3999,7 @@ function blockMemo(block: Block, message: ChatMessage): unknown[] {
     isUserMsgCollapsed(message.id)
   ]
   for (const part of block.parts) {
-    deps.push(...partMemo(part, block, message))
+    deps.push(...partMemo(part, block))
   }
   return deps
 }
@@ -4041,7 +4054,7 @@ function messageMemo(message: ChatMessage, index: number): unknown[] {
   for (const block of blocksOf(message)) {
     deps.push(block.id, block.kind, isBlockExpanded(block))
     for (const part of block.parts) {
-      deps.push(...partMemo(part, block, message))
+      deps.push(...partMemo(part, block))
     }
   }
   return deps
@@ -4552,12 +4565,12 @@ function faceReasonText(part: ToolPart): string {
 
 /**
  * 工具展示名：`tool.<name>.title` 是唯一来源（zh 值与既有 `TOOL_LABELS` 逐字一致）。
- * 缺键时使用业务化通用名称，不渲染内部工具名或资源键。
+ * 未登记工具返回空串，不再回退“其他操作”。
  */
 function toolLabel(name: string): string {
   const key = `tool.${name}.title`
   const value = t(key)
-  return value === key ? t('tool.unknown.title') : value
+  return value === key ? '' : value
 }
 
 /**
@@ -5135,7 +5148,7 @@ async function isCopiedToClipboard(text: string): Promise<boolean> {
 function messageCopyText(message: ChatMessage): string {
   const sections = [deriveCopyText(message)]
   for (const part of message.parts) {
-    if (part.kind !== 'tool' || !shouldShowToolPart(part)) {
+    if (part.kind !== 'tool' || !canCopyToolPart(part)) {
       continue
     }
     const contribution = startLaunchCopyContribution(message, part)
@@ -5155,7 +5168,10 @@ function setCopyFeedback(id: string, ok: boolean, empty = false): void {
   }, 2000)
 }
 
-/** 普通复制只接收正文与可见工具摘要，不读取工具原始参数、结果与诊断详情。 */
+/**
+ * 普通复制只接收正文与按独立复制资格选入的工具段贡献（已登记工具摘要与成功启动工具的最终事实 `part.result`），
+ * 不复制工具原始参数或诊断详情。
+ */
 async function copyText(id: string, text: string): Promise<void> {
   if (isEmpty(trim(text))) {
     setCopyFeedback(id, false, true)
@@ -5269,11 +5285,6 @@ async function decide(approved: boolean, toolCallId: string, input?: ExportJobIn
 /** 只读导入准备卡取值：有效 submittedValues 优先，其次完整 preflight 的严格 submission。 */
 function importPrepareSubmissionOf(part: ToolPart): ImportPrepareSubmission | null {
   return parseImportPrepareSubmission(part.submittedValues) ?? importPreflightSubmission(part.preflight)
-}
-
-/** 只读启动卡最终事实：仅 OK 启动工具且工具后无 AI 正文时显示一次。 */
-function readOnlyFinalFactMessage(part: ToolPart, message: ChatMessage): string {
-  return shouldShowStartLaunchFinalFact(message, part) ? startLaunchResultMessage(part) : ''
 }
 
 /** GF-B：表单提交（值已由 FormRenderer 按 schema 做过客户端复核）。 */

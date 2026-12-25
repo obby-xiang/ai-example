@@ -1248,14 +1248,6 @@ export function startLaunchResultMessage(part: ToolPart): string {
   return part.result ?? ''
 }
 
-/** 当前启动工具段之后的 AI 正文为空白时，显示一次 finalFact.message；否则隐藏。 */
-export function shouldShowStartLaunchFinalFact(message: ChatMessage, part: ToolPart): boolean {
-  if (startLaunchResultMessage(part) === '') {
-    return false
-  }
-  return isBlankText(followingAiSummaryText(message, part.toolCallId))
-}
-
 /**
  * 复制时启动工具的替换贡献：
  * - null ⇒ 非成功启动工具，沿用既有 toolSummary；

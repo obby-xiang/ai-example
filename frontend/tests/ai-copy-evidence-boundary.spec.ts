@@ -8,7 +8,6 @@ import {
   followingAiSummaryText,
   isPartResultInternal,
   partDiagnosticOf,
-  shouldShowStartLaunchFinalFact,
   startLaunchCopyContribution,
   startLaunchResultMessage
 } from '@/utils/parts'
@@ -85,37 +84,33 @@ describe('Task 4 · 段级总结与复制判据', () => {
     expect(followingAiSummaryText(messageOf([startToolPart()]), 'missing')).toBe('')
   })
 
-  it('工具前有文、工具后空白：finalFact.message 仍显示一次，复制保留前文并追加一次', () => {
+  it('工具前有文、工具后空白：复制保留前文并追加一次', () => {
     const message = messageOf([textPart(0, '工具前正文'), startToolPart()])
     const tool = message.parts[1] as ToolPart
-    expect(shouldShowStartLaunchFinalFact(message, tool)).toBe(true)
     expect(startLaunchResultMessage(tool)).toBe('导出作业 #20001 已启动（任务 #7）')
+    expect(tool.result).toBe('导出作业 #20001 已启动（任务 #7）')
     expect(startLaunchCopyContribution(message, tool)).toBe('导出作业 #20001 已启动（任务 #7）')
 
     const whitespaceAfter = messageOf([textPart(0, '工具前正文'), startToolPart(), textPart(2, '   \n ')])
-    expect(shouldShowStartLaunchFinalFact(whitespaceAfter, whitespaceAfter.parts[1] as ToolPart)).toBe(true)
     expect(startLaunchCopyContribution(whitespaceAfter, whitespaceAfter.parts[1] as ToolPart))
       .toBe('导出作业 #20001 已启动（任务 #7）')
   })
 
-  it('工具后正文非空：隐藏 finalFact.message，复制跳过 finalFact 与 args 模板摘要', () => {
+  it('工具后正文非空：复制跳过 finalFact 与 args 模板摘要', () => {
     const message = messageOf([textPart(0, '工具前正文'), startToolPart(), textPart(2, 'AI 总结')])
     const tool = message.parts[1] as ToolPart
     expect(followingAiSummaryText(message, tool.toolCallId)).toBe('AI 总结')
-    expect(shouldShowStartLaunchFinalFact(message, tool)).toBe(false)
     expect(startLaunchCopyContribution(message, tool)).toBe('')
   })
 
-  it('工具前后均空白且 finalFact.message 非空：只显示一次；finalFact 为空不伪造也不追加工具摘要', () => {
+  it('工具前后均空白且 finalFact.message 非空：复制仍追加一次；finalFact 为空不伪造也不追加工具摘要', () => {
     const onlyTool = messageOf([startToolPart()])
     const tool = onlyTool.parts[0] as ToolPart
-    expect(shouldShowStartLaunchFinalFact(onlyTool, tool)).toBe(true)
     expect(startLaunchCopyContribution(onlyTool, tool)).toBe('导出作业 #20001 已启动（任务 #7）')
 
     const emptyFact = messageOf([startToolPart({result: '   '})])
     const emptyTool = emptyFact.parts[0] as ToolPart
     expect(startLaunchResultMessage(emptyTool)).toBe('')
-    expect(shouldShowStartLaunchFinalFact(emptyFact, emptyTool)).toBe(false)
     expect(startLaunchCopyContribution(emptyFact, emptyTool)).toBe('')
   })
 
@@ -123,7 +118,6 @@ describe('Task 4 · 段级总结与复制判据', () => {
     const failed = messageOf([startToolPart({status: 'failed', outcome: 'failed', result: '失败回执不应作为最终事实展示'})])
     const tool = failed.parts[0] as ToolPart
     expect(startLaunchResultMessage(tool)).toBe('')
-    expect(shouldShowStartLaunchFinalFact(failed, tool)).toBe(false)
     expect(startLaunchCopyContribution(failed, tool)).toBeNull()
   })
 

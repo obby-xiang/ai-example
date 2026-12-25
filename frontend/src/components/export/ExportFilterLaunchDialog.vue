@@ -67,17 +67,12 @@
         </button>
       </div>
     </form>
-    <p
-        v-if="props.readonly && finalFactText"
-        class="mt-[8px] whitespace-pre-wrap break-words rounded-[8px] border border-solid border-[#eef0f3] bg-[#f6f7f9] px-[10px] py-[7px] text-[12.1px] leading-[1.6] text-[#606266] [overflow-wrap:anywhere]"
-        data-testid="export-filter-final-fact"
-    >{{ finalFactText }}</p>
   </component>
 </template>
 
 <script setup lang="ts">
 import {computed, nextTick, onMounted, ref, watch} from 'vue'
-import {cloneDeep, isEmpty, isArray, isEqual, trim, uniq} from 'lodash'
+import {cloneDeep, isEmpty, isArray, isEqual, uniq} from 'lodash'
 import {useI18n} from 'vue-i18n'
 import ExportFilterFields from './ExportFilterFields.vue'
 import ExportFilterForm from './ExportFilterForm.vue'
@@ -106,8 +101,6 @@ const props = withDefaults(defineProps<{
   businessWriteBlocked?: boolean
   readOnlyReason?: string | null
   readOnlyReasonTone?: 'neutral' | 'error'
-  /** 已受理成功启动的最终事实回执（仅只读且无后续 AI 正文时由宿主传入）。 */
-  finalFactMessage?: string | null
 }>(), {
   schema: undefined,
   currentValues: () => [],
@@ -120,8 +113,7 @@ const props = withDefaults(defineProps<{
   readonly: false,
   businessWriteBlocked: false,
   readOnlyReason: null,
-  readOnlyReasonTone: 'error',
-  finalFactMessage: null
+  readOnlyReasonTone: 'error'
 })
 
 const emit = defineEmits<{
@@ -157,7 +149,6 @@ const launching = ref(false)
 const launchError = ref('')
 const visibleLaunchError = computed(() => launchError.value || props.serverError || '')
 const actionHintText = computed(() => props.readonly ? '' : t('exportFilter.actionHint'))
-const finalFactText = computed(() => trim(props.finalFactMessage ?? ''))
 let launchOwner: object | null = null
 let schemaLoaded = props.schema !== undefined
 let schemaRequestSeq = 0

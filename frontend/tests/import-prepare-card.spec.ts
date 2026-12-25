@@ -1960,21 +1960,20 @@ describe('ImportPrepareCard：提交后果提示行', () => {
   })
 })
 
-describe('Task 4 · 只读导入准备卡最终事实', () => {
-  it('只读实例显示 finalFactMessage 一次；空值不伪造总结', async () => {
+describe('Task 4 · 只读导入准备卡不展示自由文本最终事实', () => {
+  it('只读实例不展示 finalFactMessage 自由文本；结构化字段保留且组件无该 prop', async () => {
     const wrapper = mountCard({
       readonly: true,
       finalFactMessage: '预检作业 #20002 已启动（任务 #7）'
     })
     await flushPromises()
 
-    const summaries = wrapper.findAll('[data-testid="import-prepare-final-fact"]')
-    expect(summaries).toHaveLength(1)
-    expect(summaries[0]?.text()).toBe('预检作业 #20002 已启动（任务 #7）')
-
-    await wrapper.setProps({finalFactMessage: '   '})
-    await flushPromises()
-    expect(wrapper.find('[data-testid="import-prepare-final-fact"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="import-prepare-final-fact"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('预检作业 #20002 已启动（任务 #7）')
+    expect(wrapper.props()).not.toHaveProperty('finalFactMessage')
+    expect(wrapper.find('[data-testid="import-prepare-readonly"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="import-prepare-defs"]').exists()).toBe(true)
+    expect((wrapper.get('[data-testid="import-prepare-mode-EXCEL"]').element as HTMLInputElement).checked).toBe(true)
     wrapper.unmount()
   })
 })

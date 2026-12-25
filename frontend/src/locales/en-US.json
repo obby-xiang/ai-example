@@ -1049,11 +1049,6 @@
       "skipped": "Skipped",
       "unknown": "Manual review"
     },
-    "unknown": {
-      "title": "Other action",
-      "summary": "Perform another action"
-    },
-    "fallback": "Other action · {status}",
     "export": {
       "selectDefs": {
         "title": "Select definitions"

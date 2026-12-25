@@ -241,3 +241,30 @@
 - 正例经真实 `start_precheck`/`start_review` 宿主流程与真实 `createAndStartPrecheck` 执行；手工向导或 REST 仅用于准备/读取证据，不冒充 AI 宿主正例。
 - 负例必须直接核对任务/作业列表与 pending，确认没有新增 `PENDING` 作业或宿主待决卡；未实际执行的负例标 `NOT_RUN`，不得以自动化单测替代真实浏览器结论。
 - 真实服务固定：worktree 后端 8081、前端 5202、Redis 6379、历史 htax DB、`deepseek-flash`、`keyRef=ENV`；禁止读取/打印 `model.env`。
+
+## 11. 内部工具卡收口与专用表单自由文本（start-review-card-fallback）
+
+本节验收两类展示层行为：`start_review` 内部意图工具不生成普通工具卡；导出启动与导入预检专用卡不展示 finalFact 自由文本。**本节用例的实际证据为 Vitest 自动化测试；本批未执行真实模型验收，也未执行真实浏览器验收，真实浏览器与真实模型均标 `NOT_RUN`。**
+
+### 11.1 `start_review` 内部意图与未登记通用工具
+
+| 用例编号 | 场景 | 前置/输入 | 预期 | 实际证据 |
+| --- | --- | --- | --- | --- |
+| `start-review-status-matrix` | 实时全状态 `start_review` | 同一消息依次含 `start_review` 的 running / succeeded / failed / cancelled / unknown（并覆盖 pending / rejected / expired / blocked / skipped 既有状态矩阵） | 不出现普通内部工具卡；不出现“其他操作”、空白标题或内部工具名；原 ToolPart 数据段与消息 errorCard 保留；已登记工具卡仍正常显示 | Vitest `frontend/tests/ai-panel-parts-render.spec.ts`；真实浏览器 `NOT_RUN`、真实模型 `NOT_RUN` |
+| `start-review-history` | 历史 `start_review` | 历史消息含 `start_review`（历史成功路径及同一过滤谓词的其余状态） | 与实时一致：不出现普通内部工具卡和“其他操作”；正文保留；原 ToolPart 保留 | Vitest `frontend/tests/ai-panel-parts-render.spec.ts`（历史成功路径）；其余历史状态未单独执行，真实浏览器 `NOT_RUN`、真实模型 `NOT_RUN` |
+| `start-review-assign-reviewer` | `ASSIGN_REVIEWER` 专用复核表单对照 | `generative_form`（`purpose=ASSIGN_REVIEWER`）成功回执或待填写表单 | 专用复核表单正常显示（标题“提交复核”/审批回执），不受 `start_review` 普通卡过滤影响 | Vitest `frontend/tests/ai-panel-parts-render.spec.ts`；真实浏览器 `NOT_RUN` |
+| `unregistered-confirm-failed-pending` | 未登记通用 CONFIRM 失败/待决输入 | 未登记工具名、`kind2=CONFIRM`、`status=failed`（带 reason/result）以及 `pending/requiresAction`；消息携带 errorCard | 不生成普通工具卡、待决卡、只读回执或“其他操作”空白卡；原 ToolPart 保留；消息 `errorCard` 保留并正常渲染 | Vitest `frontend/tests/ai-panel-parts-render.spec.ts`；真实浏览器 `NOT_RUN`、真实模型 `NOT_RUN` |
+
+### 11.2 导出启动 `start_export` 与导入预检 `start_precheck` 自由文本
+
+| 用例编号 | 场景 | 前置/输入 | 预期 | 实际证据 |
+| --- | --- | --- | --- | --- |
+| `export-start-final-fact-readonly` | 导出启动成功只读/历史卡，工具前后有/无后续 AI 正文 | `start_export` 成功只读（带结构化筛选 schema、提交快照、`part.result`）；覆盖工具前正文、工具后空白、工具后 AI 正文、工具前后均空白、流式切换与历史恢复 | 卡面不渲染 `export-filter-final-fact` 自由文本；结构化筛选字段/提交值保留；`part.result`、历史 `responseData` 与模型总结输入不变；复制规则不变：无后续 AI 正文时追加最终事实一次，有后续 AI 正文时跳过且不复制参数模板摘要 | Vitest `frontend/tests/export-filter-ai-panel.spec.ts`、`frontend/tests/export-filter-launch-dialog.spec.ts`、`frontend/tests/ai-panel-parts-render.spec.ts`、`frontend/tests/ai-copy-evidence-boundary.spec.ts`；真实浏览器 `NOT_RUN`、真实模型 `NOT_RUN` |
+| `import-start-final-fact-readonly` | 导入预检成功只读/历史卡，工具前后有/无后续 AI 正文 | `start_precheck` 成功只读（带导入准备提交快照与 `part.result`）；覆盖无后续 AI 正文、有后续 AI 正文、历史恢复与待决宿主对照 | `ImportPrepareCard` 正常显示；卡面不渲染 `import-prepare-final-fact` 自由文本；配置项/上传文件/模式等结构化字段与提交快照保留；`part.result`、历史 `responseData` 与模型总结输入不变；复制规则不变：无后续 AI 正文时追加最终事实一次，有后续 AI 正文时跳过 | Vitest `frontend/tests/export-filter-ai-panel.spec.ts`、`frontend/tests/import-prepare-card.spec.ts`、`frontend/tests/ai-panel-parts-render.spec.ts`、`frontend/tests/ai-copy-evidence-boundary.spec.ts`；真实浏览器 `NOT_RUN`、真实模型 `NOT_RUN` |
+| `start-final-fact-interface` | 两个专用卡组件接口 | 向 `ExportFilterLaunchDialog` / `ImportPrepareCard` 只读实例传入历史 `finalFactMessage` 字段（仅用于回归旧接口） | 组件不再声明该 prop；卡面不出现自由文本区域或原文；结构化字段与只读视图保持 | Vitest `frontend/tests/export-filter-launch-dialog.spec.ts`、`frontend/tests/import-prepare-card.spec.ts`；真实浏览器 `NOT_RUN` |
+
+### 11.3 共同证据与 NOT_RUN 口径
+
+- 上述用例均为展示层与复制行为的 Vitest/jsdom 自动化验收；不得据此外推真实浏览器渲染、真实模型调用或后端端到端已执行。
+- 真实浏览器、真实模型、后端接口/SSE、真实 Redis 与多实例验收均标 `NOT_RUN`；后续若执行真实浏览器验收，应按项目历史启动规则记录日志、健康检查与真实调用证据，并沿用本节用例编号。
+- 选择配置项卡与审核人卡正常状态不展示自由文本，不新增展示逻辑；后端 `HostLaunchFinalFact.message`、SSE、`part.result`、历史 `responseData` 与模型总结输入保持不变。

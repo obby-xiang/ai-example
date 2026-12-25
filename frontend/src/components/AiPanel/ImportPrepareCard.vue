@@ -11,11 +11,6 @@
           data-testid="import-prepare-readonly-reason"
       >{{ readOnlyReasonText }}
       </div>
-      <p
-          v-if="isReadonlyView && finalFactText"
-          class="mb-[8px] whitespace-pre-wrap break-words rounded-[8px] border border-solid border-[#eef0f3] bg-[#f6f7f9] px-[10px] py-[7px] text-[12.1px] leading-[1.6] text-[#606266] [overflow-wrap:anywhere]"
-          data-testid="import-prepare-final-fact"
-      >{{ finalFactText }}</p>
       <div
           v-if="!isReadonlyView && !isTaskActive"
           class="mb-[8px] text-[12.2px] leading-[1.6] text-[#9a6700]"
@@ -365,8 +360,6 @@ const props = withDefaults(defineProps<{
   businessWriteBlocked?: boolean
   readOnlyReason?: string | null
   readOnlyReasonTone?: 'error' | 'neutral'
-  /** 已受理成功启动的最终事实回执（仅只读且无后续 AI 正文时由宿主传入）。 */
-  finalFactMessage?: string | null
 }>(), {
   defCodes: () => [],
   submission: null,
@@ -374,8 +367,7 @@ const props = withDefaults(defineProps<{
   serverError: null,
   businessWriteBlocked: false,
   readOnlyReason: null,
-  readOnlyReasonTone: 'error',
-  finalFactMessage: null
+  readOnlyReasonTone: 'error'
 })
 
 const emit = defineEmits<{
@@ -743,7 +735,6 @@ const defsSummary = computed(() => join(defCodes.value.map((code) => {
  * 只读卡（已决 / 会话过期 / 历史恢复）不读取当前任务：参数只带 taskId 时配置项不可知，
  * 必须给中性准确的“以任务记录为准”，不得冒充“尚未选择配置项”，也不为该历史卡误加载当前任务。
  */
-const finalFactText = computed(() => trim(props.finalFactMessage ?? ''))
 const readonlyDefsLabel = computed(() => defCodes.value.length > 0
   ? defsSummary.value
   : t('ai.importPrepare.defsFromTaskRecord'))

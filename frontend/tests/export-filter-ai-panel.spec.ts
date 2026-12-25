@@ -23,6 +23,10 @@ const api = vi.hoisted(() => ({
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
 const taxUnitApi = vi.hoisted(() => ({ list: vi.fn() }))
+const prepareTasksApi = vi.hoisted(() => ({ getTask: vi.fn(), getFiles: vi.fn() }))
+const prepareDefinitionsApi = vi.hoisted(() => ({ listDefinitions: vi.fn() }))
+vi.mock('@/api/tasks', () => ({ tasksApi: prepareTasksApi }))
+vi.mock('@/api/definitions', () => ({ definitionsApi: prepareDefinitionsApi }))
 const streamFlush = vi.hoisted(() => ({ handler: null as (() => void) | null }))
 vi.mock('@/api/export-filter', () => ({ exportFilterApi: { taxUnits: taxUnitApi.list } }))
 vi.mock('@/utils/markdown', async (importOriginal) => ({
@@ -46,6 +50,12 @@ beforeEach(() => {
   api.health.mockResolvedValue({ available: true })
   api.history.mockResolvedValue({ messages: [] })
   taxUnitApi.list.mockReset()
+  prepareTasksApi.getTask.mockReset()
+  prepareTasksApi.getFiles.mockReset()
+  prepareDefinitionsApi.listDefinitions.mockReset()
+  prepareTasksApi.getTask.mockResolvedValue({ id: 7, items: [{ defCode: 'CURRENCY' }] })
+  prepareTasksApi.getFiles.mockResolvedValue([])
+  prepareDefinitionsApi.listDefinitions.mockResolvedValue([{ code: 'CURRENCY', name: '币种' }])
   taxUnitApi.list.mockResolvedValue([{
     taxCalcCommunityCode: 'TU0001',
     taxCalcCommunityName: 'Synthetic Tax Unit 0001',
@@ -1155,7 +1165,7 @@ describe('Task 4 · 提交三态、总结去重与复制', () => {
     expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
   })
 
-  it('工具前有文、工具后空白：finalFact 仅显示一次，复制保留前文并追加一次', async () => {
+  it('工具前有文、工具后空白：卡面无 finalFact 自由文本，结构化字段与 part.result 保留；复制保留前文并追加一次', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
     const store = useAiStore()
@@ -1165,9 +1175,12 @@ describe('Task 4 · 提交三态、总结去重与复制', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('工具前正文')
-    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="export-filter-final-fact"]').text()).toBe(T4_FACT)
-    expect(wrapper.text().split(T4_FACT).length - 1).toBe(1)
+    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(T4_FACT)
+    expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(true)
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
+    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
+    expect(t4FindPart(store, 'export-summary')?.result).toBe(T4_FACT)
 
     await wrapper.get('[data-testid="copy-msg-a-task4"]').trigger('click')
     await flushPromises()
@@ -1178,7 +1191,7 @@ describe('Task 4 · 提交三态、总结去重与复制', () => {
     expect(copied.split(T4_FACT)).toHaveLength(2)
   })
 
-  it('工具后 AI 正文非空：隐藏 finalFact，复制保留前文与后文并跳过 args 模板摘要', async () => {
+  it('工具后 AI 正文非空：卡面无 finalFact，复制保留前文与后文并跳过 args 模板摘要', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
     const store = useAiStore()
@@ -1190,6 +1203,8 @@ describe('Task 4 · 提交三态、总结去重与复制', () => {
     expect(wrapper.find('[data-testid="export-filter-final-fact"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('AI 后续总结')
     expect(wrapper.text()).not.toContain(T4_FACT)
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
+    expect(t4FindPart(store, 'export-summary')?.result).toBe(T4_FACT)
 
     await wrapper.get('[data-testid="copy-msg-a-task4"]').trigger('click')
     await flushPromises()
@@ -1197,7 +1212,7 @@ describe('Task 4 · 提交三态、总结去重与复制', () => {
     expect(writeText.mock.calls[0]?.[0]).not.toContain('启动导出作业（任务 #7）')
   })
 
-  it('工具前后均空白：仅显示 finalFact 一次；finalFact 为空不伪造也不追加工具摘要', async () => {
+  it('工具前后均空白：仅保留 result 数据；卡面无 finalFact；finalFact 为空不伪造也不追加工具摘要', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
     const store = useAiStore()
@@ -1205,7 +1220,9 @@ describe('Task 4 · 提交三态、总结去重与复制', () => {
     store.historyLoaded = true
     const wrapper = mount(AiPanel)
     await flushPromises()
-    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(T4_FACT)
+    expect(t4FindPart(store, 'export-summary')?.result).toBe(T4_FACT)
     await wrapper.get('[data-testid="copy-msg-a-task4"]').trigger('click')
     await flushPromises()
     expect(writeText).toHaveBeenCalledWith(T4_FACT)
@@ -1234,9 +1251,10 @@ describe('Task 4 · 提交三态、总结去重与复制', () => {
 
     expect(wrapper.find('[data-testid="export-filter-final-fact"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('失败结果不应作为最终事实展示')
+    expect(t4FindPart(store, 'export-summary')?.result).toBe('失败结果不应作为最终事实展示')
   })
 
-  it('流式切换：tool_result 先显示 finalFact，空白 delta 继续显示，首个非空白 delta 隐藏且不双显', async () => {
+  it('流式切换：tool_result 后卡面始终不显示 finalFact，非空白 delta 后正文正常显示', async () => {
     const store = useAiStore()
     store.historyLoaded = true
     store.activeRunId = 'run-stream'
@@ -1274,11 +1292,13 @@ describe('Task 4 · 提交三态、总结去重与复制', () => {
       seq: '3'
     } as never)
     await flushPromises()
-    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(T4_FACT)
+    expect(t4FindPart(store, 'export-stream')?.result).toBe(T4_FACT)
 
     store.handleFrame({type: 'delta', runId: 'run-stream', seq: '4', text: '   '})
     await flushPromises()
-    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(0)
 
     store.handleFrame({type: 'delta', runId: 'run-stream', seq: '5', text: '导出作业已启动。'})
     // 与真实流式 75ms 落地一致：越过防抖窗口后触发流式 flush 回调。
@@ -1296,7 +1316,7 @@ describe('Task 4 · 提交三态、总结去重与复制', () => {
     expect(wrapper.text()).not.toContain(T4_FACT)
   })
 
-  it('history 同 run 合并后使用同一段级判据（显示与复制一致）', async () => {
+  it('history 同 run 合并后卡面无 finalFact；结构化字段与 result 保留，复制跳过后续正文', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
     const store = useAiStore()
@@ -1340,9 +1360,235 @@ describe('Task 4 · 提交三态、总结去重与复制', () => {
 
     expect(wrapper.find('[data-testid="export-filter-final-fact"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('AI 后续总结')
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
+    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
+    expect(t4FindPart(store, 'hist-export')?.result).toBe(T4_FACT)
     await wrapper.get('[data-testid="copy-msg-assistant-run-history"]').trigger('click')
     await flushPromises()
     expect(writeText).toHaveBeenCalledWith('工具前正文\n\nAI 后续总结')
     expect(writeText.mock.calls[0]?.[0]).not.toContain(T4_FACT)
+  })
+
+  it('history 无后续 AI 正文：卡面无 finalFact；结构化字段与 result 保留，复制保留 fact 一次', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
+    const store = useAiStore()
+    const built = store.buildHistoryMessages([
+      {
+        type: 'ASSISTANT',
+        text: '工具前正文',
+        runId: 'run-history-only',
+        toolCalls: [{id: 'hist-export-only', type: 'function', name: 'start_export', arguments: args(finalItems)}],
+        toolCallStates: {
+          'hist-export-only': {
+            status: 'EXECUTED',
+            outcome: 'ok',
+            kind: 'CONFIRM',
+            decision: 'approved',
+            submittedValues: JSON.stringify({taskId: '7', items: finalItems, revision: '4', fingerprint: 'fp-pending'})
+          }
+        },
+        segments: [
+          {kind: 'text', text: '工具前正文', seq: '1'},
+          {kind: 'tool', toolCallId: 'hist-export-only', seq: '2'}
+        ]
+      },
+      {
+        type: 'TOOL',
+        text: '',
+        toolResponses: [{id: 'hist-export-only', name: 'start_export', responseData: T4_FACT}]
+      }
+    ])
+    expect(built).toHaveLength(1)
+    store.messages = built
+    store.historyLoaded = true
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-testid="export-filter-final-fact"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(T4_FACT)
+    expect(wrapper.find('[data-testid="export-filter-inline"]').exists()).toBe(true)
+    expect(wrapper.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
+    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
+    expect(t4FindPart(store, 'hist-export-only')?.result).toBe(T4_FACT)
+    await wrapper.get(`[data-testid="copy-msg-${built[0]!.id}"]`).trigger('click')
+    await flushPromises()
+    const copied = String(writeText.mock.calls[0]?.[0] ?? '')
+    const base = deriveCopyText(built[0] as ChatMessage)
+    expect(copied).toBe(`${base}\n\n${T4_FACT}`)
+    expect(copied.split(T4_FACT)).toHaveLength(2)
+  })
+})
+
+const PRECHECK_FACT = '预检作业 #88 已启动（任务 #7）'
+const PRECHECK_SUBMISSION = {
+  mode: 'EXCEL' as const,
+  defCodes: ['CURRENCY'],
+  files: [{
+    uploadFileId: 'upload-1',
+    fileName: 'CURRENCY.xlsx',
+    size: 12,
+    type: 'UPLOAD',
+    coveredDefCodes: ['CURRENCY']
+  }],
+  serverFiles: [{
+    defCode: 'CURRENCY',
+    fileName: 'CURRENCY.xlsx',
+    fileType: 'UPLOAD',
+    storageKey: 'storage-1'
+  }]
+}
+const PRECHECK_ARGS = JSON.stringify({ taskId: '7', defCodes: ['CURRENCY'] })
+
+function t5PrecheckPart(overrides: Partial<ToolPart> = {}): ToolPart {
+  return {
+    kind: 'tool',
+    seg: 1,
+    toolCallId: 'precheck-summary',
+    name: 'start_precheck',
+    kind2: 'CONFIRM',
+    status: 'succeeded',
+    outcome: 'ok',
+    decision: 'approved',
+    args: PRECHECK_ARGS,
+    result: PRECHECK_FACT,
+    submittedValues: PRECHECK_SUBMISSION,
+    requiresAction: false,
+    ...overrides
+  } as ToolPart
+}
+
+describe('Task 1 · start_precheck 专用宿主与复制对照', () => {
+  it('待决宿主：ImportPrepareCard 显示，未被未登记通用卡过滤；结构化参数保留', async () => {
+    const workspace = useWorkspaceStore()
+    workspace.enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: 7})
+    const store = useAiStore()
+    store.messages = [t4Message([{
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'precheck-pending',
+      name: 'start_precheck',
+      kind2: 'CONFIRM',
+      status: 'pending',
+      args: PRECHECK_ARGS,
+      requiresAction: true
+    } as ToolPart], 'a-precheck-pending')]
+    store.historyLoaded = true
+
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="card-title-precheck-pending"]').text()).toBe('上传配置并开始预检')
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('其他操作')
+    expect((wrapper.get('[data-testid="import-prepare-mode-EXCEL"]').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.find('[data-testid="import-prepare-file"]').exists()).toBe(true)
+    expect(prepareTasksApi.getTask).toHaveBeenCalledWith('7')
+    expect(prepareTasksApi.getFiles).toHaveBeenCalledWith('7')
+    const part = t4FindPart(store, 'precheck-pending')
+    expect(part).toMatchObject({ name: 'start_precheck', status: 'pending', args: PRECHECK_ARGS, requiresAction: true })
+  })
+
+  it('成功只读无后续 AI 正文：卡面无 finalFact，结构化字段与 result 保留，复制仍追加 finalFact 一次', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
+    const store = useAiStore()
+    store.messages = [t4Message([t4Text(0, '工具前正文'), t5PrecheckPart()], 'a-precheck-copy')]
+    store.historyLoaded = true
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="import-prepare-readonly"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="card-title-precheck-summary"]').text()).toBe('上传配置并开始预检')
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('其他操作')
+    expect(wrapper.findAll('[data-testid="import-prepare-final-fact"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(PRECHECK_FACT)
+    expect(wrapper.get('[data-testid="import-prepare-defs"]').text()).toContain('CURRENCY')
+    expect(wrapper.get('[data-testid="import-prepare-file-card"]').text()).toContain('CURRENCY.xlsx')
+    expect(t4FindPart(store, 'precheck-summary')?.result).toBe(PRECHECK_FACT)
+
+    await wrapper.get('[data-testid="copy-msg-a-precheck-copy"]').trigger('click')
+    await flushPromises()
+    const copied = String(writeText.mock.calls[0]?.[0] ?? '')
+    const base = deriveCopyText(store.messages[0] as ChatMessage)
+    expect(copied).toBe(`${base}\n\n${PRECHECK_FACT}`)
+    expect(copied.split(PRECHECK_FACT)).toHaveLength(2)
+  })
+
+  it('成功只读有后续 AI 正文：卡面无 finalFact，复制保留前后文并跳过 finalFact', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
+    const store = useAiStore()
+    store.messages = [t4Message([t4Text(0, '工具前正文'), t5PrecheckPart(), t4Text(2, 'AI 后续总结')], 'a-precheck-after')]
+    store.historyLoaded = true
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="import-prepare-final-fact"]')).toHaveLength(0)
+    expect(wrapper.text()).toContain('AI 后续总结')
+    expect(wrapper.text()).not.toContain(PRECHECK_FACT)
+    expect(t4FindPart(store, 'precheck-summary')?.result).toBe(PRECHECK_FACT)
+    await wrapper.get('[data-testid="copy-msg-a-precheck-after"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith('工具前正文\n\nAI 后续总结')
+    expect(writeText.mock.calls[0]?.[0]).not.toContain(PRECHECK_FACT)
+    expect(writeText.mock.calls[0]?.[0]).not.toContain('其他操作')
+  })
+
+  it('历史恢复：卡面无 finalFact，只读卡结构化字段与 result 保留，复制按原规则追加 finalFact 一次', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
+    const store = useAiStore()
+    const built = store.buildHistoryMessages([
+      {
+        type: 'ASSISTANT',
+        text: '工具前正文',
+        runId: 'precheck-history',
+        toolCalls: [{id: 'hist-precheck', type: 'function', name: 'start_precheck', arguments: PRECHECK_ARGS}],
+        toolCallStates: {
+          'hist-precheck': {
+            status: 'EXECUTED',
+            outcome: 'ok',
+            kind: 'CONFIRM',
+            decision: 'approved',
+            submittedValues: JSON.stringify(PRECHECK_SUBMISSION)
+          }
+        },
+        segments: [
+          {kind: 'text', text: '工具前正文', seq: '1'},
+          {kind: 'tool', toolCallId: 'hist-precheck', seq: '2'}
+        ]
+      },
+      {
+        type: 'TOOL',
+        text: '',
+        toolResponses: [{id: 'hist-precheck', name: 'start_precheck', responseData: PRECHECK_FACT}]
+      }
+    ] as never)
+    expect(built).toHaveLength(1)
+    store.messages = built
+    store.historyLoaded = true
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="import-prepare-readonly"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('其他操作')
+    expect(wrapper.findAll('[data-testid="import-prepare-final-fact"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain(PRECHECK_FACT)
+    expect(wrapper.get('[data-testid="import-prepare-defs"]').text()).toContain('CURRENCY')
+    expect(wrapper.get('[data-testid="import-prepare-file-card"]').text()).toContain('CURRENCY.xlsx')
+    expect(t4FindPart(store, 'hist-precheck')?.result).toBe(PRECHECK_FACT)
+    await wrapper.get(`[data-testid="copy-msg-${built[0]!.id}"]`).trigger('click')
+    await flushPromises()
+    const copied = String(writeText.mock.calls[0]?.[0] ?? '')
+    const base = deriveCopyText(built[0] as ChatMessage)
+    expect(copied).toBe(`${base}\n\n${PRECHECK_FACT}`)
+    expect(copied.split(PRECHECK_FACT)).toHaveLength(2)
   })
 })
