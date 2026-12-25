@@ -52,9 +52,8 @@ class HostLaunchFinalFactFactoryTest {
         assertThat(fact.message())
                 .contains("经用户确认，导出作业已创建（作业 #20001），启动返回时状态：RUNNING。")
                 .contains("MERP_HTAX_SS_140")
-                .contains("配置项：MERP_HTAX_SS_140（配置甲）、MERP_HTAX_SS_141（配置乙）；筛选：计税单元：0031；配置甲 regionCode：CN-A；进度由页面展示。")
+                .contains("计税单元：0031；配置甲 regionCode：CN-A")
                 .doesNotContain("对账时状态");
-        assertNoBehaviorInstructions(fact.message());
         assertNoSensitiveKeys(fact.target());
         assertThatThrownBy(() -> fact.target().put("other", 1))
                 .isInstanceOf(UnsupportedOperationException.class);
@@ -71,9 +70,7 @@ class HostLaunchFinalFactFactoryTest {
 
         assertThat(fact.message())
                 .contains("经用户确认，导出作业已创建（作业 #20001），对账时状态：RUNNING。")
-                .contains("配置项：MERP_HTAX_SS_140；筛选：不筛选（全部数据）；进度由页面展示。")
                 .doesNotContain("启动返回时状态");
-        assertNoBehaviorInstructions(fact.message());
         assertThat(fact.target()).containsEntry("conditionSummary", "不筛选（全部数据）")
                 .containsEntry("conditions", conditions());
     }
@@ -144,9 +141,7 @@ class HostLaunchFinalFactFactoryTest {
                 Map.of("defCode", "MERP_HTAX_SS_140", "fileName", "input.xlsx", "fileType", "UPLOAD")));
         assertThat(fact.message())
                 .contains("经用户确认，预检作业已创建（作业 #20002），启动返回时状态：RUNNING。")
-                .contains("配置项：MERP_HTAX_SS_140（配置甲）；上传方式：EXCEL；进度由页面展示。")
                 .doesNotContain("对账时状态");
-        assertNoBehaviorInstructions(fact.message());
         assertNoSensitiveKeys(fact.target());
     }
 
@@ -167,9 +162,7 @@ class HostLaunchFinalFactFactoryTest {
                 "zip", List.of("A"))));
         assertThat(fact.message())
                 .contains("经用户确认，预检作业已创建（作业 #20002），对账时状态：COMPLETED。")
-                .contains("配置项：A（配置A）；上传方式：ZIP；进度由页面展示。")
                 .doesNotContain("启动返回时状态");
-        assertNoBehaviorInstructions(fact.message());
         assertNoSensitiveKeys(fact.target());
     }
 
@@ -479,13 +472,6 @@ class HostLaunchFinalFactFactoryTest {
         job.setJobType(type);
         job.setStatus(status);
         return job;
-    }
-
-    private static void assertNoBehaviorInstructions(String message) {
-        assertThat(message)
-                .contains("；进度由页面展示。")
-                .doesNotContain("本轮收尾", "不自动查询", "不就预检", "不查询或等待", "不追问",
-                        "再次请求确认", "建议补回未采用值");
     }
 
     private static void assertNoSensitiveKeys(Object value) {

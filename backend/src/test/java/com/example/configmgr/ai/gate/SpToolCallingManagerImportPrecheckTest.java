@@ -132,9 +132,9 @@ class SpToolCallingManagerImportPrecheckTest {
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
         assertThat(text).contains("经用户确认，预检作业已创建（作业 #" + JOB_ID + "），启动返回时状态：RUNNING。")
-                .contains("配置项：COUNTRY（配置）；上传方式：EXCEL；进度由页面展示。")
+                .contains("本轮收尾，不查询或等待终态")
                 .contains("COUNTRY（配置）")
-                .doesNotContain("对账时状态", "本轮收尾", "不查询或等待", "不自动查询", "不就预检", "不追问");
+                .doesNotContain("对账时状态");
         verify(this.jobService, times(1)).createAndStartPrecheck(eq(TASK_ID), eq("h1"), any(LongConsumer.class));
         PendingToolCall settled = this.store.pending(RUN_ID, pending.getToolCallId());
         assertThat(settled.isExecuted()).isTrue();
@@ -292,8 +292,7 @@ class SpToolCallingManagerImportPrecheckTest {
         String text = this.boundedManager.resolvePending(RUN_ID, prompt(), pending);
 
         assertThat(text).contains("经用户确认，预检作业已创建（作业 #" + JOB_ID + "），对账时状态：RUNNING。")
-                .contains("配置项：COUNTRY（配置）；上传方式：EXCEL；进度由页面展示。")
-                .doesNotContain("启动返回时状态", "本轮收尾", "不查询或等待", "不自动查询", "不就预检", "不追问");
+                .doesNotContain("启动返回时状态");
         PendingToolCall settled = this.store.pending(RUN_ID, pending.getToolCallId());
         assertThat(settled.getCreatedJobId()).isEqualTo(JOB_ID);
         assertThat(settled.getJobStatus()).isEqualTo("RUNNING");

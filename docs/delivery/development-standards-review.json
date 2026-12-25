@@ -798,6 +798,57 @@
           "reason": "待提交 4 文件 28+/13- 与 worktree implementation.diff/stat 逐字节一致（SHA-256 e90b41e1...），v4 指纹 sha256:f1510c48d28ac0c4098c3febe94361691f22cbe4471c1819d23f1931161b719c 与暂存一致；RED 33 tests/8 failures 全为旧指令断言，GREEN 92 tests/0 failures/0 errors/0 skipped（HostLaunchFinalFactFactoryTest 13、SpToolCallingManagerLaunchFactsTest 7、SpToolCallingManagerImportPrecheckTest 13、SpToolCallingManagerHostStartCallbackTest 37、ImportPrecheckTwoStageIntegrationTest 22）；main compile 419 BUILD SUCCESS；DEEPSEEK-REVIEW.md 与 K3-FINAL-REVIEW.md 均 APPROVED 0 阻断；真实浏览器/模型/服务/E2E 与推送后回归在提交时为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:101a04e0ad9823ba38f91ad4b80eac00569f712297b814842d45cf23979c1dd3",
+      "status": "reviewed",
+      "reason": "回退 09f81944 的提交门禁逐文件逐 hunk 自检：用户明确授权撤销“给模型的行为指令硬编码进 message”的 09f 提交；暂存逆向改动恢复 HostLaunchFinalFactFactory.java 的 EXPORT_SUFFIX/PRECHECK_SUFFIX 旧 message 后缀与 3 个指定测试类的旧断言（测试代码按 v4 排除），撤销前已核对代码/测试逐字节等于 09f 逆 diff。standards ledger 按 append-only 保留 09f 历史条目并新增本回退记录（新指纹不复用 09f 条目，不以其冒充本次记录）。回退前在 main 实测原 92 项直接/启动卡测试 92/0/0/0、后端实际 compile 419 源文件 BUILD SUCCESS；因运行中 config-mgr.jar 占用 clean 失败已保留原始日志。独立 DEEPSEEK-REVIEW-2.md 与 K3-FINAL-REVIEW.md 均 APPROVED 0 阻断；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-25T16:45:00+08:00",
+      "reviewer": "提交门禁复核 agent-2119 逐文件逐 hunk；独立 DeepSeek 审查 agent-370（DEEPSEEK-REVIEW-2.md APPROVED）；K3.1 Pro 终审 agent-2137（K3-FINAL-REVIEW.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "撤销 09f81944：HostLaunchFinalFactFactory 的 EXPORT/PRECHECK 启动最终事实 message 恢复旧行为指令后缀（EXPORT_SUFFIX/PRECHECK_SUFFIX），并恢复 HostLaunchFinalFactFactoryTest、SpToolCallingManagerLaunchFactsTest、SpToolCallingManagerImportPrecheckTest 的旧断言",
+          "reason": "用户明确要求回退“给模型的行为指令硬编码进 message”的本次修改，按精确范围撤销已推送提交 09f81944 并丢弃未提交消息分层改动",
+          "impact": "仅恢复 09f 前启动最终事实 message 文案与对应测试断言；作业号、状态、配置项/筛选/上传方式与 target 构造、其他提交（Redis/校验/Markdown/SSE）及未提交方案均未改；92 项直接/启动卡测试与 419 源文件编译通过"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/HostLaunchFinalFactFactory.java",
+          "status": "checked",
+          "reason": "逆 09f 两处 hunk：移除 PROGRESS_FACT_SUFFIX，恢复 EXPORT_SUFFIX 与 PRECHECK_SUFFIX 常量及 exportMessage/precheckMessage 后缀拼接；作业号、状态时点语义、配置摘要、筛选/上传方式、target 与校验逻辑均未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖；仅恢复既有字符串常量与消息拼接，未引入工具类、解析器或新库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅恢复两个私有字符串常量与两处方法末尾拼接，方法签名、可见性、显式花括号与返回合同不变；未改集合/Optional/Boolean 用法；后端实际 compile 编译 419 源文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改任何日志、catch、异常出口、失败/取消校验或敏感键剥离逻辑；仅恢复启动成功最终事实 message 的文本后缀。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "恢复 09f 前用户/模型可见启动结果文案（含旧行为后缀），满足用户明确回退要求；未改前端组件、卡片 schema、i18n 或交互状态。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE/Redis/锁/队列/状态机或 JSON 协议字段；HostLaunchFinalFact target 与 envelope 结构不变，仅 message 后缀文本恢复。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "仅恢复 Java 字符串常量文本，UTF-8 编码、字素边界、流式帧切分与解析逻辑均未改。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存纳管生产变更 1 个文件，v4 指纹 sha256:101a04e0ad9823ba38f91ad4b80eac00569f712297b814842d45cf23979c1dd3 与验证器计算一致；回退前已核对代码/测试暂存与 09f 逆 diff 逐字节一致（5 文件 +13/-79，含原 ledger 移除），提交前按 append-only 恢复 09f 历史条目并仅追加本回退记录；main 实测原 92 项测试 92/0/0/0 与 compile 419 源文件 BUILD SUCCESS（clean 因 jar 占用失败已保留日志）；DEEPSEEK-REVIEW-2.md 与 K3-FINAL-REVIEW.md 均 APPROVED；推送后回归与真实环境验收在提交时为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

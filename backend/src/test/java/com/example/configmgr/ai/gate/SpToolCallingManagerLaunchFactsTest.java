@@ -149,9 +149,7 @@ class SpToolCallingManagerLaunchFactsTest {
 
         PendingToolCall settled = settled(pending);
         assertThat(text).contains("经用户确认，导出作业已创建（作业 #" + JOB_ID + "），启动返回时状态：RUNNING。")
-                .contains("MERP_HTAX_SS_140", "计税单元：0001")
-                .contains("；筛选：计税单元：0001；进度由页面展示。")
-                .doesNotContain("本轮收尾", "不自动查询", "不就预检", "不查询或等待", "不追问");
+                .contains("MERP_HTAX_SS_140", "计税单元：0001");
         assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
         assertThat(settled.isExecuted()).isTrue();
         assertThat(settled.getJobStatus()).isEqualTo("RUNNING");
@@ -172,9 +170,8 @@ class SpToolCallingManagerLaunchFactsTest {
 
         String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
-        assertThat(text).contains("；筛选：不筛选（全部数据）；进度由页面展示。");
-        assertThat(text).doesNotContain("暂未确定", "已设置筛选条件", "本轮收尾", "不自动查询", "不就预检",
-                "不查询或等待", "不追问", "再次请求确认", "建议补回未采用值");
+        assertThat(text).contains("；筛选：不筛选（全部数据）；进度由页面展示。本轮收尾，不自动查询进度或下载，不就预检和启动确认已处理的筛选条件追问或再次请求确认，也不追问或建议补回未采用值。");
+        assertThat(text).doesNotContain("暂未确定", "已设置筛选条件");
         HostLaunchFinalFact fact = HostLaunchFinalFact.fromMap(settled(pending).getPreflight().get("finalFact"));
         assertThat(fact.target()).containsEntry("conditionSummary", "不筛选（全部数据）")
                 .containsEntry("conditions", Map.of("fields", List.of()));
