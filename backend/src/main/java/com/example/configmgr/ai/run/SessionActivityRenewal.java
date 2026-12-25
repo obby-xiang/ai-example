@@ -281,8 +281,7 @@ public class SessionActivityRenewal {
     }
 
     public Result renewActivity(long tenantId, long userId, String sessionId, String runId, String dataKey) {
-        if (!TenantKeyScope.hasIdentity(tenantId, userId) || !AiSessionService.isValidSessionId(sessionId)
-                || StringUtils.isBlank(dataKey)) {
+        if (!AiSessionService.isValidSessionId(sessionId) || StringUtils.isBlank(dataKey)) {
             return Result.FAILED;
         }
         try {

@@ -67,8 +67,6 @@ export const MAX_TEXT_VALUE_CHARS = 200
 /** 生成式表单唯一字段键。 */
 export const SELECTION_FIELD_KEY = 'defCodes'
 
-const KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
-const FORBIDDEN_FIELD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const FORM_KEYS = new Set(['purpose', 'title', 'fields'])
 const FIELD_KEYS = new Set(['key', 'label', 'type', 'required', 'options', 'defaultValue'])
 const REVIEW_FIELD_KEYS = new Set(['key', 'label', 'type', 'required', 'options'])
@@ -176,7 +174,7 @@ export function parseFormSchema(raw: unknown): FormSpec | null {
     return null
   }
   const field = parseSelectionField(head(raw.fields))
-  if (field === null || !KEY_PATTERN.test(field.key) || FORBIDDEN_FIELD_KEYS.has(field.key)) {
+  if (field === null) {
     return null
   }
   return {

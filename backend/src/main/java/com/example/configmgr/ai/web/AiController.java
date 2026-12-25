@@ -391,8 +391,7 @@ public class AiController {
      * 必填校验 → clientRequestId 形状 → Redis 探活 → 重复请求预读，顺序与原入口一致。
      */
     private ChatPreRead preReadChat(AiChatRequest request) {
-        if (request == null || !AiSessionService.isValidSessionId(request.sessionId())
-                || StringUtils.isBlank(request.message())) {
+        if (StringUtils.isBlank(request.message())) {
             deny(HttpStatus.BAD_REQUEST, ErrorCodes.BAD_REQUEST, request == null ? null : request.sessionId(), null,
                     "reason", "invalid_session_id_or_missing_message");
             return new ChatPreRead(json(HttpStatus.BAD_REQUEST,
@@ -1038,7 +1037,7 @@ public class AiController {
             return null;
         }
         long taskId = NumberUtils.toLong(value.asText(), -1L);
-        if ((!value.isNumber() && !value.isTextual()) || taskId <= 0L) {
+        if (taskId <= 0L) {
             throw new IllegalStateException("pending tool " + field + " is not a positive integer");
         }
         return taskId;
@@ -1905,7 +1904,7 @@ public class AiController {
      */
     private void renewSessionActivity(String sessionId, String runId) {
         SessionActivityRenewal renewal = this.sessionActivityRenewal;
-        if (renewal == null || StringUtils.isBlank(sessionId) || !AiSessionService.isValidSessionId(sessionId)) {
+        if (renewal == null || !AiSessionService.isValidSessionId(sessionId)) {
             return;
         }
         TenantUser identity = RequestContextUtils.currentOrNull();

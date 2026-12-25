@@ -340,12 +340,6 @@ public class ConversationTranscriptStore {
      * runEpoch 来自写者已读取的快照；旧 epoch 的迟到写不得覆盖新主人的规范条目。
      */
     public boolean isAppended(String sessionId, long tenantId, long userId, List<TranscriptEntry> entries, long runEpoch) {
-        if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
-            if (log.isDebugEnabled()) {
-                log.debug("transcript append skipped: no usable identity sessionId={}", sessionId);
-            }
-            return false;
-        }
         List<TranscriptEntry> filtered = filter(entries);
         if (filtered.isEmpty()) {
             return true;
@@ -375,9 +369,6 @@ public class ConversationTranscriptStore {
     }
 
     public boolean isRemoved(String sessionId, long tenantId, long userId, Collection<String> entryIds, long runEpoch) {
-        if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
-            return false;
-        }
         List<String> ids = new ArrayList<>();
         for (String entryId : CollectionUtils.emptyIfNull(entryIds)) {
             if (StringUtils.isNotBlank(entryId) && !ids.contains(entryId)) {
@@ -426,8 +417,7 @@ public class ConversationTranscriptStore {
     }
 
     public ReadPage readPage(String sessionId, long tenantId, long userId, Long before, Integer limit) {
-        if (!TenantKeyScope.hasIdentity(tenantId, userId) || this.ttl == null || this.ttl.isZero()
-                || this.ttl.isNegative()) {
+        if (this.ttl == null || this.ttl.isZero() || this.ttl.isNegative()) {
             return ReadPage.EMPTY;
         }
         int pageSize = Math.min(MAX_PAGE_SIZE, Math.max(0, ObjectUtils.getIfNull(limit, DEFAULT_PAGE_SIZE)));

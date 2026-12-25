@@ -60,9 +60,6 @@ public final class RunKeyScope {
     }
 
     private static String tagContent(String identitySegment, String runId) {
-        if (StringUtils.isEmpty(identitySegment)) {
-            throw new IllegalArgumentException("Tenant/user identity is required; identity-less run keys are forbidden");
-        }
         if (StringUtils.isBlank(runId)) {
             throw new IllegalArgumentException("runId must not be blank; a run key hash tag consists of identity and runId");
         }
@@ -108,9 +105,6 @@ public final class RunKeyScope {
     private static String indexMember(String identitySegment, String runId) {
         if (StringUtils.isBlank(runId)) {
             throw new IllegalArgumentException("runId must not be blank; a global index member consists of identity and runId");
-        }
-        if (StringUtils.isEmpty(identitySegment)) {
-            throw new IllegalArgumentException("Tenant/user identity is required; identity-less index members are forbidden");
         }
         // segment 形如 "<tenantId>:<userId>:" → 成员形如 "<tenantId>/<userId>/<runId>"
         return identitySegment.replace(':', INDEX_SEPARATOR.charAt(0)) + runId;

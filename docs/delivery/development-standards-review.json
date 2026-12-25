@@ -314,6 +314,81 @@
           "reason": "逐 hunk 核对当前暂存 diff 仅为 AGENTS.md:77 与 agent-collaboration.md:25 两处规则替换，指纹 sha256:641f561791d5085d92ac4a059e37047995b00c9e43447d9d367c34d47fcf5dcb 与暂存内容一致；独立 DeepSeek agent-2119 与 K3.1 Pro agent-2126 终审均 APPROVED；纯文档无测试/构建，动态验证 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:5a1fbbde5b18cf5eaec6b13a82f62f2ecac3c5428d103dbf6735e29d0a1c5db4",
+      "status": "reviewed",
+      "reason": "当前暂存 diff 仅清理 7 个批准生产文件（RunKeyScope.java、SessionActivityRenewal.java、ConversationTranscriptStore.java、AiController.java、form-schema.ts、ai.ts、ui-receipt.ts）中的恒真/不可达校验与无消费者死代码，7 files +6/-55，逐 hunk 与 implementation.diff 一致，指纹 sha256:5a1fbbde5b18cf5eaec6b13a82f62f2ecac3c5428d103dbf6735e29d0a1c5db4 匹配；未改输入范围、文案、错误码、状态机、Redis 键/Lua/TTL 或 API/JSON 契约，未新增依赖。独立 DeepSeek agent-2119 七域 PASS/APPROVED，K3.1 Pro agent-2125 终审七域 PASS/APPROVED；后端实际 compile 419 source files BUILD SUCCESS，前端构建与基线/最终测试 111 tests、30 tests 计数核对（4 failures/2 errors 为 BASE 既有同集，未冒充通过）；后端 4 文件 IDEA Reformat Code 返回 ok 无差异。",
+      "reviewedAt": "2026-12-25T14:11:30+08:00",
+      "reviewer": "施工者 agent-2118 逐文件逐 hunk 自检；独立 DeepSeek 审查 agent-2119 APPROVED；K3.1 Pro 终审 agent-2125 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java",
+          "status": "checked",
+          "reason": "仅删除 isAppended、isRemoved、readPage 中 primitive long 恒真的 hasIdentity 分支；保留 entries/ids 空集合返回、TTL 判断、purgeGuard、Lua、runEpoch 与异常传播；对应该文件 3 个删除 hunk（-342,-6、-369,-3、-417,+1）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "仅删除 renewActivity 中 primitive long 恒真的 hasIdentity 子条件；保留 isValidSessionId、dataKey、purgeGuard、节流窗口与 owner 释放/Redis 续期逻辑；对应 @@ -281,5 +281,4 @@ 单 hunk。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "仅删除 tagContent、indexMember 中由 TenantKeyScope 保证非空的 identitySegment 判空；保留 runId blank/花括号校验、身份段拼接与 Redis hash tag；对应两处删除 hunk。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "preReadChat 删除同 chat 已保证的 request null/sessionId 条件并保留 message blank 校验与文案；argumentTaskId 删除 toLong 后等价的 number/textual 类型子条件；renewSessionActivity 删除 isValidSessionId 前重复 isBlank；三处 @@ hunk 未改解析、错误码、日志或状态。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "删除无消费者 summarizeHistory、孤立 AiHistorySnapshot 及仅服务它的 toUpper import；保留 AiHistory 等历史类型与其他导出，全仓无消费者引用；对应 -17,-1 与 -1086,-25 hunk。"
+        },
+        {
+          "path": "frontend/src/types/form-schema.ts",
+          "status": "checked",
+          "reason": "删除仅服务不可达判断的 KEY_PATTERN、FORBIDDEN_FIELD_KEYS，parseFormSchema 收敛为仅判 field === null；defCodes 固定键、字段闭集、选项与 defaultValue 及其他 purpose 校验不变；对应两处 hunk。"
+        },
+        {
+          "path": "frontend/src/utils/ui-receipt.ts",
+          "status": "checked",
+          "reason": "删除无消费者 UI_CODE_PATTERN 及专属注释；保留 UI_CODES 闭集、UiCode、isUiCode、sanitizeUiCode 与回执/状态映射；对应 @@ -28,6 +28,3 @@ 单 hunk。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖、公共能力或工具库：仅删除恒真/不可达校验与无消费者常量/函数，package.json 与 yarn.lock 未改，符合 development-standards.md §2.1/§2.2 的复用与死代码删除边界。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "后端 4 个 Java 文件已执行 IDEA Reformat Code 返回 ok（无格式差异）；仅删除条件分支，方法行数/复杂度未增，无新增集合/Map/类型/Optional/Boolean/JSON 逻辑；git diff --cached --check 通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增或修改 catch、日志格式、异常类型/消息或重试；ConversationTranscriptStore 删除的是恒真身份 debug 分支，其他 WARN、Lua 与瞬时异常重抛保持原样，无异常吞没。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未修改 ToC 文案、卡片、渲染或交互流程；前端仅删除无消费者函数/常量与固定 defCodes 后不可达的 schema 常量判断，合法/非法 schema 解析结果由既有测试核对。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未修改 API/SSE、Redis 键、Lua、TTL、状态机、幂等或并发；RunKeyScope 键字节、ConversationTranscriptStore TTL/purgeGuard/Lua、AiController 会话/任务入口及 SessionActivityRenewal 续期语义保持不变，仅删除恒真/不可达分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 编解码、SSE/JSON 流解析、代理对或字素簇；form-schema.ts 只删除固定 defCodes 后恒过的 KEY_PATTERN/FORBIDDEN_FIELD_KEYS 判断，defCodes 及标签解析不变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "实际暂存 diff/stat 与 implementation.diff/stat 一致（7 files,+6/-55，指纹 sha256:5a1fbbde5b18cf5eaec6b13a82f62f2ecac3c5428d103dbf6735e29d0a1c5db4 匹配）；commit-backend-compile.log 显示 419 source files 实际编译 BUILD SUCCESS；既有基线/最终测试为 111 tests（105 pass/4 failures/2 errors，同失败集）与前端 30/30 pass，未冒充全绿；独立 DeepSeek agent-2119 与 K3.1 Pro agent-2125 APPROVED；全量测试、真实服务/浏览器与提交前真实模型回归 NOT_RUN。"
+        }
+      }
     }
   ]
 }

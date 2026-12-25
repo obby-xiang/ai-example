@@ -17,7 +17,6 @@ import type {
   ToolPreflightSummary,
   TruncationNoticeCode
 } from './sse'
-import { toUpper } from 'lodash'
 import type { FormSpec, FormValueIssue } from './form-schema'
 import type { TaskStatus } from './task'
 import type { ResultView } from './resultview'
@@ -1085,31 +1084,6 @@ export interface StreamCloseInfo extends AuthoritativeTerminalFacts {
    * 建连超时走 `ApiError.code`（`CHAT_CONNECT_TIMEOUT`），不落本字段。
    */
   timeoutStage?: SseTimeoutStage
-}
-
-/** 前端开发期读取 Spring AI 历史时使用的宽松消息快照（供对账比较）。 */
-export interface AiHistorySnapshot {
-  sessionId: string
-  count: number
-  /** 与镜像对比用：回答条数 */
-  assistantCount: number
-  /** 用户条数 */
-  userCount: number
-}
-
-/** 由历史条目抽取对账摘要。 */
-export function summarizeHistory(history: AiHistory): AiHistorySnapshot {
-  let assistantCount = 0
-  let userCount = 0
-  for (const message of history.messages) {
-    const type = toUpper(message.type ?? '')
-    if (type === 'ASSISTANT') {
-      assistantCount += 1
-    } else if (type === 'USER') {
-      userCount += 1
-    }
-  }
-  return { sessionId: history.sessionId, count: history.count, assistantCount, userCount }
 }
 
 /** 待决条目的固定键（供工具卡与确认卡复用）。 */

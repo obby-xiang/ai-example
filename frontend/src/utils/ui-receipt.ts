@@ -28,9 +28,6 @@ export const UI_CODES = [
 
 export type UiCode = (typeof UI_CODES)[number]
 
-/** 入口白名单形态（与后端 `FrontendToolResultRequest` 的校验正则同源）。 */
-export const UI_CODE_PATTERN = /^UI_[A-Z_]{2,40}$/
-
 /** 是否为本模块声明的机器码（闭集判定）。 */
 export function isUiCode(value: unknown): value is UiCode {
     return typeof value === 'string' && (UI_CODES as readonly string[]).includes(value)
