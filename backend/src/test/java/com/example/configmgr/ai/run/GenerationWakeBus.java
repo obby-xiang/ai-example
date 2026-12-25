@@ -49,6 +49,9 @@ final class GenerationWakeBus implements FrameWakeBus {
 	/** 被阻塞那次订阅的结局（false = 订阅失败、不安装）。 */
 	volatile boolean blockedSubscribeSucceeds = true;
 
+	/** true = 被阻塞那次订阅以异常失败（与返回 null 的首订失败路径并列）。 */
+	volatile boolean blockedSubscribeThrows;
+
 	/** true = 下一次 unsubscribe 阻塞在 {@link #unsubscribeEntered}，直到 {@link #releaseUnsubscribe()}。 */
 	volatile boolean blockUnsubscribe;
 
@@ -58,6 +61,8 @@ final class GenerationWakeBus implements FrameWakeBus {
 
 	/** 订阅/退订流水（诊断用）。 */
 	final List<String> journal = new CopyOnWriteArrayList<>();
+
+	private volatile LongConsumer lastAttemptCallback;
 
 	@Override
 	public void publish(String runId, long upperBoundSeq, boolean terminal) {
@@ -70,12 +75,16 @@ final class GenerationWakeBus implements FrameWakeBus {
 	@Override
 	public Subscription subscribeHandle(String runId, long generation, LongConsumer onWake) {
 		int call = this.subscribeCalls.incrementAndGet();
+		this.lastAttemptCallback = onWake;
 		this.journal.add("subscribe:" + generation);
 		if (this.blockSubscribeCall == call) {
 			this.subscribeEntered.countDown();
 			await(this.subscribeGate);
 			if (!this.blockedSubscribeSucceeds) {
 				this.journal.add("failed:" + generation);
+				if (this.blockedSubscribeThrows) {
+					throw new IllegalStateException("subscribe failure");
+				}
 				return null;
 			}
 		}
@@ -125,6 +134,20 @@ final class GenerationWakeBus implements FrameWakeBus {
 		Sub sub = this.subscriptions.get(runId);
 		if (sub != null) {
 			sub.onWake().accept(upperBoundSeq);
+		}
+	}
+
+	/** 模拟失败/在途尝试期间的迟到回调（即使该次 subscribe 返回 null 或抛异常）。 */
+	void injectIntoCurrentAttempt(long upperBoundSeq) {
+		LongConsumer callback = this.lastAttemptCallback;
+		if (callback != null) {
+			callback.accept(upperBoundSeq);
+		}
+	}
+
+	int activeSubscriptionCount() {
+		synchronized (this.subscriptions) {
+			return this.subscriptions.size();
 		}
 	}
 

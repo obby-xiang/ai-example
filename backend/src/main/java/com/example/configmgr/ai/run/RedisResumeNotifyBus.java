@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.recovery.RecoveryShutdownClock;
 import com.example.configmgr.ai.tenant.TenantUser;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -24,6 +25,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
 /**
@@ -51,15 +53,23 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
 
     private final AtomicLong rejectedUnsubscribeTasks = new AtomicLong();
 
+    private final ReentrantLock lifecycleLock = new ReentrantLock();
+
+    private final RecoveryShutdownClock shutdownClock;
+
     private volatile RedisMessageListenerContainer container;
 
     private volatile boolean closed;
 
+    private volatile boolean destroyPending;
+
     @Autowired
     public RedisResumeNotifyBus(StringRedisTemplate redis,
-                                @Qualifier("recoveryNotifyExecutor") Executor dispatchExecutor) {
+                                @Qualifier("recoveryNotifyExecutor") Executor dispatchExecutor,
+                                RecoveryShutdownClock shutdownClock) {
         this.redis = redis;
         this.dispatchExecutor = dispatchExecutor;
+        this.shutdownClock = shutdownClock;
     }
 
     @Override
@@ -85,53 +95,75 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
         }
         String channel = ResumeNotifyBus.channel(identity, runId);
         MessageListener listener = listenerFor(runId, onNotify);
-        RedisMessageListenerContainer target = container();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SUBSCRIBE_WAIT_MS);
+        RedisMessageListenerContainer target = container(deadline);
         if (target == null) {
             return null;
         }
         ListenerHandle handle = new ListenerHandle(listener, channel, runId);
-        if (!isListenerAttached(target, handle)) {
+        if (!isListenerAttached(target, handle, deadline)) {
             return null;
         }
         return handle;
     }
 
-    private boolean isListenerAttached(RedisMessageListenerContainer target, ListenerHandle handle) {
+    private boolean isListenerAttached(RedisMessageListenerContainer target, ListenerHandle handle, long deadline) {
         CompletableFuture<Boolean> attached = new CompletableFuture<>();
         try {
-            this.dispatchExecutor.execute(() -> runAttach(target, handle, attached));
+            this.dispatchExecutor.execute(() -> runAttach(target, handle, attached, deadline));
         } catch (RejectedExecutionException ex) {
             this.rejectedSubscribeTasks.incrementAndGet();
             log.warn("resume notify subscribe task rejected by bounded executor channel={} runId={} (not established)",
                     handle.channel, handle.runId, ex);
             return false;
         }
-        return isAttachAwaited(attached, handle);
+        return isAttachAwaited(attached, handle, deadline);
     }
 
     private void runAttach(RedisMessageListenerContainer target, ListenerHandle handle,
-                           CompletableFuture<Boolean> attached) {
+                           CompletableFuture<Boolean> attached, long deadline) {
         if (handle.abandoned.get()) {
             attached.complete(false);
             return;
         }
+        boolean locked = false;
         try {
+            locked = this.lifecycleLock.tryLock(remainingNanos(deadline), TimeUnit.NANOSECONDS);
+            if (!locked) {
+                log.warn("resume notify subscribe lock wait timed out channel={} runId={} (not established)",
+                        handle.channel, handle.runId);
+                attached.complete(false);
+                return;
+            }
+            if (handle.abandoned.get() || this.closed || this.container != target) {
+                attached.complete(false);
+                return;
+            }
             target.addMessageListener(handle.listener, new ChannelTopic(handle.channel));
-            if (handle.abandoned.get()) {
+            if (handle.abandoned.get() || this.closed || this.container != target) {
                 safeRemove(target, handle);
                 attached.complete(false);
                 return;
             }
             attached.complete(true);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            log.warn("resume notify subscribe lock wait interrupted channel={} runId={}", handle.channel, handle.runId, ex);
+            attached.complete(false);
         } catch (Exception ex) {
             log.warn("resume notify subscribe failed channel={} runId={}", handle.channel, handle.runId, ex);
             attached.complete(false);
+        } finally {
+            if (locked) {
+                destroyPendingLockedIfNeeded();
+                this.lifecycleLock.unlock();
+            }
         }
     }
 
-    private boolean isAttachAwaited(CompletableFuture<Boolean> attached, ListenerHandle handle) {
+    private boolean isAttachAwaited(CompletableFuture<Boolean> attached, ListenerHandle handle, long deadline) {
         try {
-            boolean ok = BooleanUtils.isTrue(attached.get(SUBSCRIBE_WAIT_MS, TimeUnit.MILLISECONDS));
+            boolean ok = BooleanUtils.isTrue(attached.get(remainingNanos(deadline), TimeUnit.NANOSECONDS));
             if (!ok) {
                 handle.abandoned.set(true);
             }
@@ -189,25 +221,51 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
         if (handle.closed.get()) {
             return;
         }
+        boolean locked = false;
         try {
+            locked = this.lifecycleLock.tryLock(SUBSCRIBE_WAIT_MS, TimeUnit.MILLISECONDS);
+            if (!locked) {
+                log.warn("resume notify unsubscribe lock wait timed out channel={} runId={} (handle kept open for retry)",
+                        handle.channel, handle.runId);
+                return;
+            }
+            if (handle.closed.get()) {
+                return;
+            }
+            if (this.closed || this.container != current) {
+                return;
+            }
             current.removeMessageListener(handle.listener);
             handle.closed.set(true);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            log.warn("resume notify unsubscribe lock wait interrupted channel={} runId={} (handle kept open for retry)",
+                    handle.channel, handle.runId, ex);
         } catch (Exception ex) {
             log.warn("resume notify unsubscribe failed channel={} runId={} (handle kept open for retry)",
                     handle.channel, handle.runId, ex);
+        } finally {
+            if (locked) {
+                destroyPendingLockedIfNeeded();
+                this.lifecycleLock.unlock();
+            }
         }
     }
 
+    /**
+     * 在 runAttach 已持有的可重入生命周期锁内清理 abandoned 订阅，不另投任务、不自等待。
+     */
     private void safeRemove(RedisMessageListenerContainer target, ListenerHandle handle) {
         try {
             target.removeMessageListener(handle.listener);
+            handle.closed.set(true);
         } catch (Exception ex) {
             log.warn("resume notify abandoned subscribe cleanup failed channel={} runId={}", handle.channel,
                     handle.runId, ex);
         }
     }
 
-    private RedisMessageListenerContainer container() {
+    private RedisMessageListenerContainer container(long deadline) {
         if (this.closed) {
             return null;
         }
@@ -215,7 +273,13 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
         if (current != null) {
             return current;
         }
-        synchronized (this) {
+        boolean locked = false;
+        try {
+            locked = this.lifecycleLock.tryLock(remainingNanos(deadline), TimeUnit.NANOSECONDS);
+            if (!locked) {
+                log.warn("resume notify subscribe container lock wait timed out (not established)");
+                return null;
+            }
             if (this.closed) {
                 return null;
             }
@@ -223,6 +287,40 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
                 this.container = startContainer();
             }
             return this.container;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            log.warn("resume notify subscribe container lock wait interrupted", ex);
+            return null;
+        } finally {
+            if (locked) {
+                destroyPendingLockedIfNeeded();
+                this.lifecycleLock.unlock();
+            }
+        }
+    }
+
+    private static long remainingNanos(long deadline) {
+        return Math.max(0L, deadline - System.nanoTime());
+    }
+
+    /**
+     * 锁持有者在 finally 解锁前完成 stop 挂起的容器 destroy。
+     */
+    private void destroyPendingLockedIfNeeded() {
+        if (!this.destroyPending) {
+            return;
+        }
+        RedisMessageListenerContainer current = this.container;
+        if (current == null) {
+            this.destroyPending = false;
+            return;
+        }
+        try {
+            current.destroy();
+            this.container = null;
+            this.destroyPending = false;
+        } catch (Throwable ex) {
+            log.warn("resume notify listener container close failed", ex);
         }
     }
 
@@ -283,23 +381,30 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
     }
 
     /**
-     * 停机：先阻止新发布/订阅，再销毁按需启动的监听容器。
+     * 停机：先阻止新发布/订阅，复用 RecoveryShutdownClock 的同一 deadline 争生命周期锁并收尾；
+     * 预算内未获锁只 WARN 返回，禁止锁外 destroy，由当前持有者在 finally 内完成。
      */
     @PreDestroy
     public void stop() {
-        RedisMessageListenerContainer current;
-        synchronized (this) {
-            this.closed = true;
-            current = this.container;
-            this.container = null;
-        }
-        if (current == null) {
-            return;
-        }
+        this.closed = true;
+        this.destroyPending = true;
+        long deadline = this.shutdownClock.startDeadline();
+        boolean locked = false;
         try {
-            current.destroy();
-        } catch (Exception ex) {
-            log.warn("resume notify listener container close failed", ex);
+            long remaining = remainingNanos(deadline);
+            if (remaining > 0L && this.lifecycleLock.tryLock(remaining, TimeUnit.NANOSECONDS)) {
+                locked = true;
+                destroyPendingLockedIfNeeded();
+            } else {
+                log.warn("resume notify listener container close not completed; waiting for current lifecycle holder to finish cleanup");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            log.warn("resume notify listener container close interrupted waiting for lifecycle lock", ex);
+        } finally {
+            if (locked) {
+                this.lifecycleLock.unlock();
+            }
         }
     }
 

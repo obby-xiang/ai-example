@@ -1,9 +1,11 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.recovery.RecoveryShutdownClock;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import java.time.Duration;
 import java.util.concurrent.Executor;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -21,7 +23,8 @@ class RedisResumeNotifyBusTest {
 
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
     private final Executor direct = Runnable::run;
-    private final RedisResumeNotifyBus bus = new RedisResumeNotifyBus(this.redis, this.direct);
+    private final RedisResumeNotifyBus bus = new RedisResumeNotifyBus(this.redis, this.direct,
+            new RecoveryShutdownClock(Duration.ofSeconds(5)));
 
     @Test
     void channelUsesDedicatedIdentityScopedPrefixAndNotWakeChannel() {

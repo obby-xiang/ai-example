@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.recovery.RecoveryShutdownClock;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,6 +10,7 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Duration;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -49,7 +51,8 @@ class RedisResumeNotifyBusRejectionTest {
         this.redis = new StringRedisTemplate(this.factory);
         this.redis.afterPropertiesSet();
         this.executor = new SwitchableExecutor();
-        this.bus = new RedisResumeNotifyBus(this.redis, this.executor);
+        this.bus = new RedisResumeNotifyBus(this.redis, this.executor,
+                new RecoveryShutdownClock(Duration.ofSeconds(5)));
     }
 
     @AfterEach

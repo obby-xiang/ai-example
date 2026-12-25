@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.recovery.RecoveryShutdownClock;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -85,7 +86,8 @@ class ResumeRecoveryRedisIntegrationTest {
         this.redis = new StringRedisTemplate(this.connectionFactory);
         this.redis.afterPropertiesSet();
         this.notifyExecutor = Executors.newFixedThreadPool(2);
-        this.bus = new RedisResumeNotifyBus(this.redis, this.notifyExecutor);
+        this.bus = new RedisResumeNotifyBus(this.redis, this.notifyExecutor,
+                new RecoveryShutdownClock(Duration.ofSeconds(5)));
     }
 
     @AfterEach

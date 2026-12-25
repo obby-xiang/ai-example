@@ -25,6 +25,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongConsumer;
 
 /**
@@ -77,6 +78,21 @@ public class RedisFrameWakeBus implements FrameWakeBus {
     }
 
     private volatile RedisMessageListenerContainer container;
+
+    /**
+     * 同一容器的 add/remove/start/destroy 生命周期互斥锁：所有映射更新与底层订阅/退订同区执行。
+     */
+    private final ReentrantLock lifecycleLock = new ReentrantLock();
+
+    /**
+     * stop 已请求 destroy、等待当前锁持有者在 finally 解锁前收尾。
+     */
+    private volatile boolean destroyPending;
+
+    /**
+     * 唤醒容器与两个执行器共享的单调关闭预算（锁等待、destroy、两池关闭总预算 4s）。
+     */
+    private static final long SHUTDOWN_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(4L);
 
     /**
      * 唤醒派发的<b>有界</b>执行器。
@@ -348,35 +364,76 @@ public class RedisFrameWakeBus implements FrameWakeBus {
             return null;
         }
         String channel = channel(identity, runId);
-        MessageListener listener = (Message message, byte[] pattern) -> {
+        MessageListener listener = listenerFor(identity, onWake);
+        if (!this.lifecycleLock.tryLock()) {
+            log.debug("frame wake subscribe skipped runId={} (lifecycle busy; reattach retries)", runId);
+            return null;
+        }
+        try {
+            if (this.closed) {
+                return null;
+            }
+            RedisMessageListenerContainer target = containerLocked();
+            if (target == null || this.container != target) {
+                return null;
+            }
+            if (!addListener(runId, channel, listener, target)) {
+                return null;
+            }
+            return subscriptionHandle(runId, listener, target);
+        } finally {
+            destroyPendingLockedIfNeeded();
+            this.lifecycleLock.unlock();
+        }
+    }
+
+    private static MessageListener listenerFor(TenantUser identity, LongConsumer onWake) {
+        return (Message message, byte[] pattern) -> {
             long upper = parseUpperBound(message == null ? null : message.getBody());
             try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
                 onWake.accept(upper);
             }
         };
-        RedisMessageListenerContainer target = container();
-        if (target == null) {
-            return null;
-        }
+    }
+
+    private boolean addListener(String runId, String channel, MessageListener listener,
+                                RedisMessageListenerContainer target) {
         try {
             target.addMessageListener(listener, new ChannelTopic(channel));
+            return !this.closed;
         } catch (Exception ex) {
             log.warn("frame wake subscribe failed runId={} (cross-instance wake unavailable; reattach replays)", runId, ex);
-            return null;
+            return false;
         }
+    }
+
+    private Subscription subscriptionHandle(String runId, MessageListener listener,
+                                            RedisMessageListenerContainer installedOn) {
         AtomicBoolean closed = new AtomicBoolean();
         return () -> {
-            if (!closed.compareAndSet(false, true)) {
+            if (closed.get()) {
                 return;
             }
-            RedisMessageListenerContainer current = this.container;
-            if (current == null) {
+            if (!this.lifecycleLock.tryLock()) {
+                log.debug("frame wake unsubscribe skipped runId={} (lifecycle busy; handle retained for retry)", runId);
                 return;
             }
             try {
-                current.removeMessageListener(listener);
-            } catch (Exception ex) {
-                log.warn("frame wake unsubscribe failed runId={}", runId, ex);
+                if (closed.get()) {
+                    return;
+                }
+                if (this.closed || this.container != installedOn) {
+                    return;
+                }
+                try {
+                    installedOn.removeMessageListener(listener);
+                    closed.set(true);
+                } catch (Exception ex) {
+                    log.warn("frame wake unsubscribe failed runId={}", runId, ex);
+                }
+            } finally {
+                destroyPendingLockedIfNeeded();
+                this.lifecycleLock.unlock();
             }
         };
     }
@@ -394,23 +451,17 @@ public class RedisFrameWakeBus implements FrameWakeBus {
         return CHANNEL_PREFIX + identity.tenantId() + ":" + identity.userId() + ":" + runId;
     }
 
-    private RedisMessageListenerContainer container() {
+    /**
+     * 持有生命周期锁时按需创建/启动容器；stop 置 closed 后不再新建。
+     */
+    private RedisMessageListenerContainer containerLocked() {
         if (this.closed) {
             return null;
         }
-        RedisMessageListenerContainer current = this.container;
-        if (current != null) {
-            return current;
+        if (this.container == null) {
+            this.container = startContainer();
         }
-        synchronized (this) {
-            if (this.closed) {
-                return null;
-            }
-            if (this.container == null) {
-                this.container = startContainer();
-            }
-            return this.container;
-        }
+        return this.closed ? null : this.container;
     }
 
     private RedisMessageListenerContainer startContainer() {
@@ -453,42 +504,45 @@ public class RedisFrameWakeBus implements FrameWakeBus {
     /**
      * <b>应用停机</b>：destroy 按需启动的订阅容器与两个有界执行器（派发、订阅）。
      *
-     * <p>C1：与 {@link #container()} 的创建路径<b>同一把锁</b>（{@code synchronized(this)}）并复查
-     * {@code closed}，避免"stop 读到 null → 并发创建路径把容器建起来并 start"后容器无人 destroy。
-     *
-     * <p>容器/连接/派发线程必须随 Spring Context 释放（多上下文/嵌入式部署）。
-     * 停机顺序：先置 closed 拦新发布/订阅，再
-     * destroy 容器（停止订阅连接、释放监听器），最后关闭订阅与派发执行器（等在飞任务有界收尾）。
+     * <p>先原子置 closed/destroyPending 阻止新入口；在 4 秒单调总预算内争生命周期锁，
+     * 获锁后在锁内 destroy 当前容器并清状态。预算内未获锁只 WARN 返回，禁止锁外 destroy；
+     * 当前锁持有者在 finally 解锁前检查 destroyPending 并完成 destroy。
      */
     @PreDestroy
     void stop() {
-        RedisMessageListenerContainer current;
-        synchronized (this) {
-            // 与 container() 的创建互斥：拿到锁时要么创建已完成，要么之后创建方看到 closed=true。
-            this.closed = true;
-            current = this.container;
-            this.container = null;
-        }
+        long deadline = System.nanoTime() + SHUTDOWN_BUDGET_NANOS;
+        this.closed = true;
+        this.destroyPending = true;
         for (PublishState state : this.publishStates.values()) {
             synchronized (state) {
                 state.notifyAll();
             }
         }
+        boolean locked = false;
         try {
-            if (current != null) {
-                try {
-                    current.destroy();
-                } catch (Throwable ex) {
-                    log.warn("frame wake container close failed", ex);
-                }
+            long waitNanos = remainingNanos(deadline);
+            if (waitNanos > 0L && this.lifecycleLock.tryLock(waitNanos, TimeUnit.NANOSECONDS)) {
+                locked = true;
+                destroyPendingLockedIfNeeded();
+            } else {
+                log.warn("frame wake container close not completed; waiting for current lifecycle holder to finish cleanup");
             }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            log.warn("frame wake container close interrupted waiting for lifecycle lock", ex);
+        } finally {
+            if (locked) {
+                this.lifecycleLock.unlock();
+            }
+        }
+        try {
             try {
-                shutdownBounded(this.subscriptionExecutor, "subscription");
+                shutdownBounded(this.subscriptionExecutor, "subscription", remainingNanos(deadline));
             } catch (Throwable ex) {
                 log.warn("frame wake subscription close failed", ex);
             }
             try {
-                shutdownBounded(this.dispatchExecutor, "dispatch");
+                shutdownBounded(this.dispatchExecutor, "dispatch", remainingNanos(deadline));
             } catch (Throwable ex) {
                 log.warn("frame wake dispatch close failed", ex);
             }
@@ -498,17 +552,43 @@ public class RedisFrameWakeBus implements FrameWakeBus {
     }
 
     /**
-     * 有界停机：Guava 在 2 秒总预算内先 {@code shutdown()}（不中断在飞任务），半预算未收尾才
+     * 锁持有者在 finally 解锁前完成 stop 挂起的容器 destroy。
+     */
+    private void destroyPendingLockedIfNeeded() {
+        if (!this.destroyPending) {
+            return;
+        }
+        RedisMessageListenerContainer current = this.container;
+        if (current == null) {
+            this.destroyPending = false;
+            return;
+        }
+        try {
+            current.destroy();
+            this.container = null;
+            this.destroyPending = false;
+        } catch (Throwable ex) {
+            log.warn("frame wake container close failed", ex);
+        }
+    }
+
+    private static long remainingNanos(long deadline) {
+        return Math.max(0L, deadline - System.nanoTime());
+    }
+
+    /**
+     * 有界停机：Guava 在剩余单调预算内先 {@code shutdown()}（不中断在飞任务），半预算未收尾才
      * {@code shutdownNow()} 并恢复中断标记；未终止记 WARN。
      */
-    private static void shutdownBounded(ThreadPoolExecutor executor, String role) {
+    private static void shutdownBounded(ThreadPoolExecutor executor, String role, long remainingNanos) {
         if (executor == null) {
             return;
         }
-        boolean terminated = MoreExecutors.shutdownAndAwaitTermination(executor, 2L, TimeUnit.SECONDS);
+        long budgetNanos = Math.max(0L, remainingNanos);
+        boolean terminated = MoreExecutors.shutdownAndAwaitTermination(executor, budgetNanos, TimeUnit.NANOSECONDS);
         if (!terminated) {
             log.warn("Frame wake executor did not terminate within shutdown budget pool={} role={} budgetMs={}",
-                    "frame-wake-" + role, role, TimeUnit.SECONDS.toMillis(2L));
+                    "frame-wake-" + role, role, TimeUnit.NANOSECONDS.toMillis(budgetNanos));
         }
     }
 

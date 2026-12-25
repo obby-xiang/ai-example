@@ -33,6 +33,16 @@ class RedisFrameWakeBusShutdownTest {
     }
 
     @Test
+    void subscriptionRuntimeFailureDoesNotBlockDispatchShutdownOrCleanupAndIsLogged() throws Exception {
+        assertFirstExecutorShutdownFailureIsolated(new IllegalStateException("subscription close failed"));
+    }
+
+    @Test
+    void subscriptionErrorDoesNotBlockDispatchShutdownOrCleanupAndIsLogged() throws Exception {
+        assertFirstExecutorShutdownFailureIsolated(new AssertionError("subscription close error"));
+    }
+
+    @Test
     void unterminatedExecutorsAreBoundedInterruptedAndWarnWithPoolRoleAndBudget() throws Exception {
         RedisFrameWakeBus bus = new RedisFrameWakeBus(mock(StringRedisTemplate.class));
         ThreadPoolExecutor subscription = (ThreadPoolExecutor) ReflectionTestUtils.getField(
@@ -61,17 +71,18 @@ class RedisFrameWakeBusShutdownTest {
                 bus.stop();
 
                 long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
-                assertThat(elapsedMs).as("两个池各自 2 秒总预算（Guava 半预算强停）")
-                        .isBetween(3_500L, 7_000L);
+                assertThat(elapsedMs).as("锁、destroy 与两池共享同一 4 秒单调关闭预算")
+                        .isBetween(3_500L, 6_000L);
                 assertThat(subscriptionInterrupted).isTrue();
                 assertThat(dispatchInterrupted).isTrue();
                 assertThat(subscription.isShutdown()).isTrue();
                 assertThat(dispatch.isShutdown()).isTrue();
                 List<String> warnings = logs.messages(Level.WARN);
                 assertThat(warnings).anySatisfy(message -> assertThat(message)
-                        .contains("frame-wake-subscription").contains("subscription").contains("2000"));
+                        .contains("frame-wake-subscription").contains("role=subscription")
+                        .containsPattern("budgetMs=[1-9]\\d{3,}"));
                 assertThat(warnings).anySatisfy(message -> assertThat(message)
-                        .contains("frame-wake-dispatch").contains("dispatch").contains("2000"));
+                        .contains("frame-wake-dispatch").contains("role=dispatch").contains("budgetMs="));
             }
         } finally {
             release.countDown();
@@ -123,6 +134,35 @@ class RedisFrameWakeBusShutdownTest {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    private static void assertFirstExecutorShutdownFailureIsolated(Throwable failure) throws Exception {
+        LogRateLimits.clear();
+        RedisFrameWakeBus bus = new RedisFrameWakeBus(mock(StringRedisTemplate.class));
+        ThrowingShutdownExecutor subscription = new ThrowingShutdownExecutor(failure);
+        ThreadPoolExecutor dispatch = (ThreadPoolExecutor) ReflectionTestUtils.getField(
+                bus, "dispatchExecutor");
+        ReflectionTestUtils.setField(bus, "subscriptionExecutor", subscription);
+        Map<String, Object> publishStates = (Map<String, Object>) ReflectionTestUtils.getField(
+                bus, "publishStates");
+        publishStates.put("state", publishState());
+        try (TestLogCapture logs = TestLogCapture.attachTo(RedisFrameWakeBus.class)) {
+            assertThatCode(bus::stop).doesNotThrowAnyException();
+
+            assertThat(subscription.shutdownAttempts.get()).as("subscription 池已尝试关闭").isEqualTo(1);
+            assertThat(dispatch.isShutdown()).as("subscription 关闭异常不得跳过 dispatch 池关闭").isTrue();
+            assertThat(publishStates).as("publishStates 清理不得被前项关闭异常跳过").isEmpty();
+            assertThat(logs.events(Level.WARN)).anySatisfy(event -> {
+                assertThat(event.getFormattedMessage()).contains("frame wake subscription close failed");
+                assertThat(event.getThrowableProxy()).isNotNull();
+                assertThat(event.getThrowableProxy().getClassName()).isEqualTo(failure.getClass().getName());
+            });
+        } finally {
+            logsDetachAndFlush();
+            subscription.cleanup();
+            dispatch.shutdownNow();
+        }
+    }
+
     private static void logsDetachAndFlush() {
         LogRateLimits.clear();
     }
@@ -135,6 +175,32 @@ class RedisFrameWakeBusShutdownTest {
             return constructor.newInstance();
         } catch (ReflectiveOperationException ex) {
             throw new IllegalStateException("failed to create PublishState", ex);
+        }
+    }
+
+    private static final class ThrowingShutdownExecutor extends ThreadPoolExecutor {
+
+        private final Throwable failure;
+
+        private final java.util.concurrent.atomic.AtomicInteger shutdownAttempts =
+                new java.util.concurrent.atomic.AtomicInteger();
+
+        ThrowingShutdownExecutor(Throwable failure) {
+            super(1, 1, 60L, TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+            this.failure = failure;
+        }
+
+        @Override
+        public void shutdown() {
+            this.shutdownAttempts.incrementAndGet();
+            if (this.failure instanceof Error error) {
+                throw error;
+            }
+            throw (RuntimeException) this.failure;
+        }
+
+        void cleanup() {
+            super.shutdownNow();
         }
     }
 }

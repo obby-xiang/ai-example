@@ -222,8 +222,9 @@ public class FrameWakeListener {
      *     但此刻不能宣称"已订阅"且不安装第二句柄，返回 <b>false（未确认）</b>；</li>
      * <li>既有非 live 桶且无安装在途（失败清理后的 SUBSCRIBING 或句柄丢失）⇒ 进入单飞安装路径，
      *     安装成功返回 true；失败清理并保留目标/待补投上界后返回 false；</li>
-     * <li>首次订阅失败 ⇒ <b>按桶完整回滚</b>（含在途期间加入的目标），失败方留在表里会让后来者
-     *     被当成"已有订阅"。</li>
+     * <li>首次订阅失败（null/异常） ⇒ 同 bucket/generation 且目标非空时<b>保留</b> bucket、targets、
+     *     registrations 与 pending upper，清 subscription/installing/resubscribing 并回到
+     *     SUBSCRIBING 等待既有 reattach 重试；目标已空才回收空桶。</li>
      * </ul>
      *
      * <p>身份取<b>登记线程</b>的当前显式身份（出帧/挂起路径按本轮记录身份建立作用域），并随句柄
@@ -231,7 +232,7 @@ public class FrameWakeListener {
      * 没有身份 ⇒ <b>不登记</b>（没有可判定的桶/频道，调用方下一拍重试），绝不退回裸 runId。
      *
      * @return true = 订阅已生效且本目标已在桶里（<b>已确认</b>）；false = <b>未确认</b>（目标已保留、
-     * 订阅尚未建立或安装/重建在途）、安装失败（既有桶保留待重试或首次桶已回滚）或身份缺失（未登记）。
+     * 订阅尚未建立或安装/重建在途）、安装失败（既有桶保留目标与 pending upper 待重试）或身份缺失（未登记）。
      * 各情形调用方都可安全重试
      */
     public boolean isRegistered(String runId, WakeTarget target) {
@@ -443,17 +444,32 @@ public class FrameWakeListener {
         }
     }
 
+    /**
+     * 首订失败（null/异常）后保留非空目标与 registration、pending upper，回到可重试 SUBSCRIBING；
+     * 仅目标已空时回收空桶。迟到失败只在 bucket 身份与 generation 仍匹配时修改状态。
+     */
     private void rollbackInitial(String key, Bucket bucket, String runId, TenantUser identity, long generation) {
+        boolean retained = false;
         boolean dropped = false;
         synchronized (this) {
             if (this.buckets.get(key) == bucket && bucket.generation == generation
                     && bucket.state == State.SUBSCRIBING && !bucket.resubscribing) {
-                dropBucket(key, bucket);
-                dropped = true;
+                bucket.subscription = null;
+                bucket.resubscribing = false;
+                bucket.installing = false;
+                if (bucket.targets.isEmpty()) {
+                    dropBucket(key, bucket);
+                    dropped = true;
+                } else {
+                    retained = true;
+                }
             }
         }
-        if (dropped) {
-            log.warn("frame wake subscription setup failed runId={} identity={} (bucket rolled back; next attach retries)",
+        if (retained) {
+            log.warn("frame wake subscription setup failed runId={} identity={} (targets retained; next attach retries)",
+                    runId, identity);
+        } else if (dropped) {
+            log.warn("frame wake subscription setup failed runId={} identity={} (empty bucket dropped)",
                     runId, identity);
         }
     }

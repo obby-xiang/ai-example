@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.recovery.RecoveryShutdownClock;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.junit.jupiter.api.AfterEach;
@@ -9,6 +10,7 @@ import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -47,7 +49,8 @@ class RedisResumeNotifyRedisTest {
         this.redis = new StringRedisTemplate(this.connectionFactory);
         this.redis.afterPropertiesSet();
         this.executor = Executors.newFixedThreadPool(2);
-        this.bus = new RedisResumeNotifyBus(this.redis, this.executor);
+        this.bus = new RedisResumeNotifyBus(this.redis, this.executor,
+                new RecoveryShutdownClock(Duration.ofSeconds(5)));
     }
 
     @AfterEach
@@ -98,6 +101,35 @@ class RedisResumeNotifyRedisTest {
         assertThat(calls).isNotEmpty().allMatch(call -> call.equals(runId + ":false:true"));
         assertThat(scopes).containsOnly(IDENTITY);
         listener.shutdown();
+    }
+
+    @Test
+    void explicitCloseRemovesListenerAndStopsFurtherDelivery() throws Exception {
+        String runId = "notify-close-" + UUID.randomUUID();
+        CountDownLatch delivered = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        ResumeNotifyBus.Subscription handle = this.bus.subscribe(IDENTITY, runId, payload -> {
+            calls.incrementAndGet();
+            delivered.countDown();
+        });
+        assertThat(handle).isNotNull();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (delivered.getCount() > 0 && System.nanoTime() < deadline) {
+            this.bus.publish(IDENTITY, runId);
+            delivered.await(100, TimeUnit.MILLISECONDS);
+        }
+        assertThat(delivered.await(1, TimeUnit.SECONDS)).isTrue();
+        assertThat(calls.get()).isEqualTo(1);
+
+        handle.close();
+        long closeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!handle.isClosed() && System.nanoTime() < closeDeadline) {
+            Thread.sleep(20L);
+        }
+        assertThat(handle.isClosed()).as("退订完成才关闭句柄").isTrue();
+        this.bus.publish(IDENTITY, runId);
+        Thread.sleep(300L);
+        assertThat(calls.get()).as("remove 后不再投递").isEqualTo(1);
     }
 
 }

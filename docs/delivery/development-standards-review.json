@@ -671,6 +671,82 @@
           "reason": "当前暂存27文件 +582/-85 与批准 implementation.diff/stat 一致（main后续提交保留），v4指纹 sha256:fb4da3714ae1d05de9bbb1a72dcebec27e50729e673645b41ef94739e0dadedf 匹配；后端实际 compile 419源文件 BUILD SUCCESS（clean因运行中jar占用改用compile），前端 yarn build 退出0（✓ built in 42.20s）；G7 schema 基线/RED/GREEN/compile 及各任务直接测试日志齐全，后端5项/前端34项/G7 Disclosure 9项基线失败同名同集未写成通过；DEEPSEEK-REVIEW.md、DEEPSEEK-REVIEW-2.md、K3-FINAL-REVIEW.md 均 APPROVED；真实模型/浏览器下载链与推送后回归在提交时为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:701fc875868e5abd41b406bbf6173a9cf621f56b424dd872fb334d6c8ee2b252",
+      "status": "reviewed",
+      "reason": "当前暂存 diff 仅含批准的 Redis Pub/Sub 订阅生命周期并发竞态修复 15 文件（生产 3、测试/夹具 12），与批准 implementation.diff/stat 逐 hunk 一致（15 files changed, 1505 insertions(+), 120 deletions(-)，SHA-256 7c2ea873...）；补丁经 git apply --check 后精确落到 main（保留后续提交，无范围外变更或未跟踪文件）。覆盖：FrameWakeListener 首订失败保留目标/pending upper 待重试；RedisFrameWakeBus/RedisResumeNotifyBus 生命周期 ReentrantLock、锁内 destroy/remove、锁外消息派发、destroy 失败保留 pending/container 进 finally 重试、stop 预算内争锁与逐池 try/catch(Throwable) 关闭、ResumeNotifyBus 复用 RecoveryShutdownClock 2s deadline。3 个后端纳管 Java 文件 IDEA Reformat Code 返回 ok；实际 mvn -o -s maven-settings.xml -DskipTests compile 编译 419 源文件 BUILD SUCCESS（clean 因运行中 target/config-mgr.jar 占用失败，日志保留）；独立 DEEPSEEK-REVIEW-3.md 与 K3-FINAL-REVIEW-2.md 均 APPROVED；既有 ResumeRecovery 1 项基线失败有 main 基线日志；真实 Cluster/多实例/受控滚动与推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-25T16:05:00+08:00",
+      "reviewer": "提交门禁复核 agent-2118 逐文件逐 hunk；独立 DeepSeek 审查 agent-370（DEEPSEEK-REVIEW.md 返修 → DEEPSEEK-REVIEW-2.md → DEEPSEEK-REVIEW-3.md APPROVED）；K3.1 Pro 终审 agent-2134（K3-FINAL-REVIEW.md B1 阻断 → K3-FINAL-REVIEW-2.md APPROVED）",
+      "specChanges": [
+        {
+          "change": "FrameWakeListener.rollbackInitial 在首订失败（null/异常）时不再按桶整体回滚，改为保留非空 bucket/targets/registrations 与 pending upper，清 subscription/installing/resubscribing 并回到 SUBSCRIBING；仅目标为空时 dropBucket",
+          "reason": "修复首订失败即丢目标导致 pending upper 补投丢失、后续重试无法继承在途上界的并发竞态；单飞安装与既有 reattach 重试路径保持",
+          "impact": "首订 null/异常后目标保留并在后续唯一安装成功后补投合并 upper 恰一次（测试 55/66），空目标桶仍回收；正常首订、已有桶保留与 reattach 重试行为不变"
+        },
+        {
+          "change": "RedisFrameWakeBus 生命周期改为单一 ReentrantLock，container 创建/add/remove/stop 与锁内 destroyPending 同锁；subscription handle 在 remove 成功后才标记 closed，stop 在 4s 单调预算内争锁且仅 destroy 成功后才清 container/destroyPending，destroy 失败保留待 finally 重试；消息派发保持锁外",
+          "reason": "消除容器关闭与 add/remove 并发导致的已关闭订阅上 subscribe/checkPulse（RedisInvalidSubscriptionException）竞态，并避免 stop 与在途生命周期持有者锁外并发 destroy",
+          "impact": "正常发布/订阅/精确句柄与执行器预算行为不变；并发 close/subscribe 不再命中已关闭订阅；destroy 抛出 Throwable 时保留 pending/container 并由后续持有者重试，不伪报释放；stop 拿不到锁只 WARN 返回"
+        },
+        {
+          "change": "RedisFrameWakeBus.stop 恢复 subscription 与 dispatch 两个执行器各自的 try/catch(Throwable) 与带 role 的 WARN，仍复用同一 4s deadline 的 remainingNanos，publishStates.clear 保持 finally",
+          "reason": "修复 K3 终审唯一阻断 B1：subscription 执行器关闭抛 RuntimeException/Error 会跳过 dispatch 关闭，违反开发规范 §6.11 逐项异常保护",
+          "impact": "任一执行器关闭失败都不再阻断另一执行器关闭与状态清理，WARN 保留 Throwable 与 role；总预算仍为单次 4s deadline，不追加等待"
+        },
+        {
+          "change": "RedisResumeNotifyBus 注入既有 RecoveryShutdownClock，subscribe/attach/unsubscribe/container 与 stop 使用同一可重入 lifecycleLock 和 2s attach 总预算 deadline；runAttach 锁内复查 abandoned/closed/container，abandoned safeRemove 在锁内完成；destroyPendingLockedIfNeeded 在 destroy 成功后才清 container/destroyPending，失败记录 WARN 并保留",
+          "reason": "让恢复通知总线的容器生命周期与 stop 复用同一时钟/锁，避免容器关闭与在途 attach/remove 竞态及 destroy 失败后丢失未确认状态",
+          "impact": "正常订阅/取消/拒绝计数与既有 2s 窗口语义保持；stop 预算内在锁内收尾，未获锁只 WARN 由持有者 finally 完成 destroy；attach 超时/中断/拒绝均返回未建立；destroy 失败保留待重试"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameWakeListener.java",
+          "status": "checked",
+          "reason": "仅 rollbackInitial 与 Javadoc 两处 hunk：首订失败（null/异常）在 bucket identity/generation 匹配时清 subscription/installing/resubscribing 并回 SUBSCRIBING，目标非空则保留 targets/registrations/pending upper 并 WARN，空目标才 dropBucket；未改正常首订、已有桶、单飞与 reattach 路径。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameWakeBus.java",
+          "status": "checked",
+          "reason": "新增 ReentrantLock lifecycleLock/destroyPending/SHUTDOWN_BUDGET_NANOS/remainingNanos；subscribe 与 subscriptionHandle 用零等待 tryLock 并在锁内复查 closed/container、remove 成功才 closed；containerLocked 取代 synchronized；stop 置 closed/destroyPending 后在 4s deadline 内 tryLock 并在锁内 destroyPendingLockedIfNeeded，恢复两执行器各自 try/catch(Throwable) WARN 与 remainingNanos，publishStates.clear 留 finally；destroyPending 仅在 destroy 成功后清状态，失败 WARN 保留；消息 listener 回调不变且在锁外派发。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisResumeNotifyBus.java",
+          "status": "checked",
+          "reason": "构造器新增既有 RecoveryShutdownClock；container/runAttach/ListenerHandle.close/stop 统一 tryLock(剩余预算/deadline)+锁内复查 abandoned/closed/container，attach 失败/超时/中断均完成 false；safeRemove 锁内执行并置 closed；destroyPendingLockedIfNeeded 仅在 destroy 成功后清 container/destroyPending，失败 catch(Throwable) WARN 保留；stop 不再锁外 destroy，isAttachAwaited 复用剩余预算。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；仅复用 JDK ReentrantLock、项目既有 RecoveryShutdownClock 与既有 MoreExecutors.shutdownAndAwaitTermination/Guava 用法，未新增执行器/线程/队列或第二套并发设施。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "3 个后端纳管 Java 文件执行 IDEA Reformat Code 返回 ok（无格式差异）；listenerFor/addListener/subscriptionHandle/remainingNanos/destroyPendingLockedIfNeeded 等私有 helper 规模小且显式 {}；无新增 Optional/Boolean/集合返回合同变化；import 仅增 ReentrantLock 与 RecoveryShutdownClock。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增/保留的 catch 均记录 WARN 并保留 Throwable 与 runId/role/channel 上下文：destroy 失败保留 pending/container 与 destroyPending 待重试，subscription/dispatch 执行器关闭分别 catch(Throwable) 记带 role WARN 不互相阻断；stop 锁等待超时/中断与 attach/unsubscribe 失败均有 WARN，不吞异常不伪报释放。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "仅后端 Redis Pub/Sub 容器生命周期、订阅句柄与执行器停机并发修复（FrameWakeListener/RedisFrameWakeBus/RedisResumeNotifyBus），未改 ToC 文案、i18n、卡片、渲染或前端交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "核心变更即并发/Redis 生命周期：单一 ReentrantLock 保护 add/remove/start/destroy，锁内 destroy、锁外派发，stop 复用 4s 单调 deadline 且不锁外 destroy，ResumeNotifyBus 复用 RecoveryShutdownClock 2s deadline；未改 Redis 键/频道名(channel 前缀与 topic 不变)、Lua/TTL、SSE/API/状态机，无新线程/队列，单实例与 Cluster 同路径。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 帧切分与解析、parseUpperBound 文本解析或任何字符串/字素处理；改动限于 FrameWakeListener 首订失败保留与两个 Redis 总线的锁/关闭生命周期。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存 15 文件 +1505/-120 与批准 implementation.diff/stat 逐字节一致（SHA-256 7c2ea873...），v4 指纹 sha256:701fc875868e5abd41b406bbf6173a9cf621f56b424dd872fb334d6c8ee2b252 匹配；3 个生产文件 IDEA Reformat ok；mvn compile 实际编译 419 源文件 BUILD SUCCESS（clean 因运行中 config-mgr.jar 占用失败有日志）；DEEPSEEK-REVIEW-3.md 与 K3-FINAL-REVIEW-2.md 均 APPROVED；既有 ResumeRecovery 1 项基线失败有 main 基线日志（11-baseline-short-chain-main.log），真实 Cluster/多实例/受控滚动与推送后回归在提交时为 NOT_RUN，未写成通过。"
+        }
+      }
     }
   ]
 }
