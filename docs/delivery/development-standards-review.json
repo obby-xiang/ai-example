@@ -1010,6 +1010,62 @@
           "reason": "逐文件逐 hunk 核对最终暂存 3 文件（2 纳管 + 1 测试排除 + ledger 排除），fingerprint=sha256:ebeb86170250807ea33da01dab28362f4cfd118376ad75bc1a512ee328b492d5；主仓 clean compile 419 源文件 BUILD SUCCESS，批准范围回归 ResilientChatServiceMemoryWriteTest 17/0、RunScopedAdvisorConvergenceTest 2/0（ReasoningMemoryConvergenceTest 7/2 与基线 task-3-baseline-reasoning.log 一致）；IDEA Reformat Code ResilientChatService.java 返回 ok；RED 7/1、聚焦 7/0 与真实 rev/real-task3 降级/刷新/Turn2 证据沿用；独立审查 task-3-independent-review.md 与 K3.1 Pro 终审 task-3-final-review.md 均 APPROVED；git diff --cached --check EXIT=0；除 APPEND fence 冲突外的其他 Redis 故障、真实 Redis Cluster/多实例、有界面人工观察、其他页面/工具场景 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:8f94bc1a9cfda675ca5b4c96c3183e396c5ec99f9d886f52f1282587bd7f28e1",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 4 文件（2 纳管：AiTools.java、docs/test-cases/ai-conversation-create-task.md；1 测试代码 PromptOnlyAlignmentContractTest.java 按 v4 测试规则排除指纹与 files；ledger 自身排除）：AiTools.java 仅重写 create_task 描述与 defCodes 参数说明两行，加入常见中英文及全角列表分隔符拆分、逐项识别全部包含保序去重、混合/连续/末尾不得漏项或并入编码、经 list_config_defs 校准引用逐字复制目录 code、无法逐字对应不得写入/无法识别省略交选择卡、不得编造或静默保留部分错误集合、准确配置编码直建不强制先调用 list_config_defs 且逐字复制仅限校准引用；未加入 Task1 NFKC 或 Task3 下载说明；PromptOnlyAlignmentContractTest 仅更新 CREATE_TASK_DESCRIPTION 与 CREATE_TASK_DEF_CODES_DESCRIPTION 两全文常量，和实际说明逐字一致；docs/test-cases 仅在 §25 后追加 §26/§26.1（587-614 行），保留 D1-D4 修正、3 次失败记录（smoke-plus 1 + full-52 2）与 18,641 行后端日志计数，证据路径用 <LOGIC_ITEMS>/<REPO> 占位。IDEA Reformat Code AiTools.java 返回 ok 且 diff 未变；目标 worktree 实际编译 419 源文件 BUILD SUCCESS、聚焦 PromptOnlyAlignmentContractTest/CreateTaskOpenWizardPromptContractTest/AiToolsToolSchemaTest 14/0、相关 6 类 32/0；真实矩阵沿用源 worktree 批准证据（13x3 39/39、full-52 50/52、full-52b 52/52、smoke-plus 0/1 失败保留、smoke-plus2 1/1、142 次 G13 resume + 3 次直建正常 park）并保留 NOT_RUN 边界；独立 DeepSeek INDEPENDENT-REVIEW 与 K3.1 Pro FINAL-REVIEW 均 APPROVED；git diff --cached --check EXIT=0；无本机绝对路径；origin/main 48114e38 已同步且未改写其文档。",
+      "reviewedAt": "2026-12-26T14:48:00+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2114）；独立 DeepSeek 审查 INDEPENDENT-REVIEW APPROVED；K3.1 Pro 终审 FINAL-REVIEW APPROVED",
+      "specChanges": [
+        {
+          "change": "AiTools.java 的 create_task 描述与 defCodes 参数说明新增 Task 2 多配置分隔与目录编码规则：通用中英文/全角列表分隔符拆分、逐项识别全部包含保序去重、经 list_config_defs 校准引用逐字复制目录 code 且无法识别交选择卡、准确配置编码直建不强制目录调用；PromptOnlyAlignmentContractTest 同步两处最终文案常量；docs/test-cases 追加 §26 用例/证据与 D1-D4 修正。",
+          "reason": "用户批准计划要求将多配置分隔与目录 code 逐字复制规则写入模型可见契约，避免真实模型在分隔输入上漏项或编造目录外编码，同时保持准确编码直建路径不受强制目录调用影响；本独立批次只保留 Task 2，不混入 Task 1 resolver 或 Task 3 下载规则。",
+          "impact": "仅影响 AI 对话 create_task 工具描述、defCodes 参数说明、对应全文契约测试与统一测试文档；不修改 CreateTaskReferenceResolver、状态机、API/SSE/Redis、下载链、前端或依赖；真实矩阵证据沿用源 worktree 且仅复用与当前 Task 2 规则一致的部分；ToolDefinitionConvergenceTest 契约哈希、Task 1 resolver/测试、Task 3 下载链与全量后端测试按报告 NOT_RUN/排除。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 :503 create_task 描述与 :514 defCodes 参数说明：保留 origin/main 既有准确编码直建、目录校准、全部包含去重、EXPORT 条件与选择卡规则；新增分隔符拆分/逐项全部包含保序去重/混合连续末尾不得漏项或并入编码、经 list_config_defs 校准引用每个 defCodes 元素逐字复制目录 code、无法逐字对应不写入且无法识别省略交选择卡、不得编造或静默保留部分错误集合、准确编码直建不强制先调用 list_config_defs 且逐字复制仅限校准引用；无 NFKC/Normalizer、download_export_files 或 taskId 规则；IDEA Reformat Code 返回 ok 且未产生格式 diff；目标编译 419 源文件 BUILD SUCCESS、聚焦 14/0、相关契约 32/0。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "仅追加 §26 多配置分隔与目录编码（Task 2 独立交付）及 §26.1 共同证据（:587-614），不改既有 §1-§25；保留 D1-D4 修正（MERP_HTAX_SS_090、源聚焦 4 类 15/0 与相关 7 类 34/0 及 ToolDefinitionConvergenceTest 仅相关归属、smoke-plus 0/1 失败保留与 smoke-plus2 1/1、142 次 G13 resume + 3 次直建正常 park）；K3-D1 为含 3 次失败记录（smoke-plus 1 + full-52 2），K3-D2 为 backend-task2.log 18,641 行；证据路径统一 <LOGIC_ITEMS>/conversation-coding-rules 与 <REPO> 占位，无本机绝对路径或用户名；明确本独立分支仅跑离线 Maven、真实矩阵沿用源 worktree 证据与 NOT_RUN 边界。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅修改 AiTools 工具描述/参数说明文本与对应契约测试/文档，未新增或升级依赖、import、工具方法、lodash/Tailwind 用法或配置键。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "AiTools.java 仅变更 Java 文本块字符串内容，无方法签名、集合/Map/数组返回、Optional、BooleanUtils、命名、行数复杂度、JSON 字段或 Lombok 变化；契约测试仅更新两处字符串常量。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改 catch、日志、异常出口、重试或错误提示；只改模型可见提示词文本与测试期望常量，不打印 Prompt 或上游响应。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "模型可见 create_task/defCodes 规则明确分隔符拆分、全部包含保序去重、目录 code 逐字复制，无法识别省略交选择卡，不编造或静默保留部分错误集合；保留准确编码直建豁免与既有选择卡兜底，不含具体业务编码/测试话术硬编码；PromptOnlyAlignmentContractTest 对两处最终文本使用全文 isEqualTo，聚焦 14/0 与相关 32/0 通过。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批只改模型提示词与契约/文档，未修改 API/SSE/Redis/取消幂等/状态机/并发锁/租约 fence；CreateTaskReferenceResolver 既有目录权威编码、未知引用 DROPPED_NOT_FOUND 与歧义 AMBIGUOUS 审计语义保持。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "提示词与文档新增全角分隔符及中文标点（＋、，、顿号、竖线全角等）均为 UTF-8 字面量，未改流式分帧、截断、代理对或字素簇逻辑；文档 §26 为 UTF-8 中文并采用占位符无本机路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 4 文件（2 纳管 + PromptOnlyAlignmentContractTest 测试排除 + ledger 自身排除），fingerprint=sha256:8f94bc1a9cfda675ca5b4c96c3183e396c5ec99f9d886f52f1282587bd7f28e1；当前 git diff 与 TASK2-ISOLATED-DIFF.patch 字节一致，git diff --cached --check EXIT=0；IDEA Reformat Code AiTools.java 返回 ok 且 diff 未变；目标 worktree 实际编译 419 源文件 BUILD SUCCESS、聚焦 14/0、相关契约 32/0；D1-D4 与 K3-D1/K3-D2（3 次失败记录、18,641 行）已修正；真实矩阵 39/39、full-52 50/52、full-52b 52/52、smoke-plus 0/1 与 smoke-plus2 1/1、142 次 G13 resume + 3 次直建正常 park 沿用源批准证据；独立审查 INDEPENDENT-REVIEW 与 K3.1 Pro FINAL-REVIEW 均 APPROVED；ToolDefinitionConvergenceTest 契约哈希、Task 1 resolver/测试、Task 3 下载链、全量后端测试与本独立分支真实服务启动 NOT_RUN。"
+        }
+      }
     }
   ]
 }
