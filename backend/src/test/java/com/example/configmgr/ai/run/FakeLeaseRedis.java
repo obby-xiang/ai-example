@@ -168,6 +168,9 @@ public final class FakeLeaseRedis {
 	/** 挂起 context 条件写（状态/代次/时间戳 + 原始 JSON 哈希）。 */
 	static final String CONTEXT_CAS_MARK = "RUN_CONTEXT_CAS_IF_SUSPENDED";
 
+	/** 挂起期 reasoning 回填（原 toolCallId + 取消状态 + 原始 JSON 哈希 CAS，只保留有效 PTTL）。 */
+	static final String REASONING_RESTORE_MARK = "RUN_REASONING_RESTORE_IF_SUSPENDED";
+
 	/** STRING 键面（快照 JSON、租约现值、全局 epoch 计数）。 */
 	final Map<String, String> strings = new ConcurrentHashMap<>();
 
@@ -412,6 +415,12 @@ public final class FakeLeaseRedis {
 	 */
 	volatile BiConsumer<String, String> afterPendingGet;
 
+	/**
+	 * 读 STRING 值之后、返回旧值之前的并发注入点（参数 = 键、读到的旧值）。
+	 * 仅用于验证 reasoning 回填读取后原文漂移时被 SHA-1 CAS 拒绝。
+	 */
+	volatile BiConsumer<String, String> afterValueGet;
+
 	public final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
 	private final ValueOperations<String, String> values = mock(ValueOperations.class);
@@ -634,9 +643,15 @@ public final class FakeLeaseRedis {
 		});
 		when(this.values.get(anyString())).thenAnswer(invocation -> {
 			this.valueGets.incrementAndGet();
-			this.getCounts.merge((String) invocation.getArgument(0), 1, Integer::sum);
+			String key = invocation.getArgument(0);
+			this.getCounts.merge(key, 1, Integer::sum);
 			checkAlive();
-			return this.strings.get((String) invocation.getArgument(0));
+			String value = this.strings.get(key);
+			BiConsumer<String, String> hook = this.afterValueGet;
+			if (hook != null && value != null) {
+				hook.accept(key, value);
+			}
+			return value;
 		});
 		doAnswer(invocation -> {
 			checkAlive();
@@ -887,6 +902,10 @@ public final class FakeLeaseRedis {
 			return contextCasIfSuspended(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
 					Long.parseLong(str(args.get(1))), Long.parseLong(str(args.get(2))),
 					Duration.ofMillis(Long.parseLong(str(args.get(3)))), str(args.get(4)));
+		}
+		if (body.contains(REASONING_RESTORE_MARK)) {
+			return reasoningRestoreIfSuspended(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
+					str(args.get(1)));
 		}
 		if (body.contains(ACQUIRE_UNTAGGED_MARK)) {
 			runAcquireHook();
@@ -2046,6 +2065,37 @@ public final class FakeLeaseRedis {
 		touchTtl(runKey, ttl);
 		this.strings.put(stateKey, RunSnapshot.SUSPENDED);
 		touchTtl(stateKey, ttl);
+		return 1L;
+	}
+
+	/**
+	 * {@code -- RUN_REASONING_RESTORE_IF_SUSPENDED}：runstate 非 CANCELLED、原文哈希一致、快照 SUSPENDED 且
+	 * cancelled 非 true、PTTL 有效才替换原文；不推进 runstate TTL、fence、lease 与快照 runEpoch/updatedAtMs。
+	 */
+	private Long reasoningRestoreIfSuspended(String runKey, String stateKey, String json, String expectedHash) {
+		if (RunSnapshot.CANCELLED.equals(this.strings.get(stateKey))) {
+			return 0L;
+		}
+		String raw = this.strings.get(runKey);
+		if (raw == null || !sha1Hex(raw).equals(expectedHash)) {
+			return 0L;
+		}
+		try {
+			JsonNode snapshot = MAPPER.readTree(raw);
+			if (snapshot == null || !snapshot.isObject()
+					|| !RunSnapshot.SUSPENDED.equals(snapshot.path("status").asText(null))
+					|| snapshot.path("cancelled").asBoolean(false)) {
+				return 0L;
+			}
+		} catch (Exception ex) {
+			return 0L;
+		}
+		long pttl = pttlMs(runKey);
+		if (pttl <= 0L) {
+			return 0L;
+		}
+		this.strings.put(runKey, json);
+		touchTtl(runKey, Duration.ofMillis(pttl));
 		return 1L;
 	}
 

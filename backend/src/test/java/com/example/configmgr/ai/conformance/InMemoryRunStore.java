@@ -450,6 +450,35 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	/**
+	 * 挂起 reasoning 回填的进程内复刻：runstate/快照非取消、SUSPENDED、原 toolCallId 在 inFlightToolCalls、
+	 * reasoning 尚未存在时只更新 assistantMetadata.reasoningContent 与 presence；不推进 updatedAtMs/索引。
+	 */
+	@Override
+	public boolean isAssistantReasoningRestoredIfSuspended(String runId, String toolCallId, String reasoning) {
+		if (runId == null || runId.isBlank() || toolCallId == null || toolCallId.isBlank()
+				|| reasoning == null || reasoning.isEmpty()) {
+			return false;
+		}
+		RunSnapshot stored = this.runs.get(runId);
+		if (stored == null || this.cancelledMarks.contains(runId)
+				|| !RunSnapshot.SUSPENDED.equals(stored.getStatus()) || stored.isCancelled()) {
+			return false;
+		}
+		if (stored.getInFlightToolCalls().stream()
+				.noneMatch(call -> call != null && toolCallId.equals(call.getToolCallId()))) {
+			return false;
+		}
+		Object existing = stored.getAssistantMetadata().get("reasoningContent");
+		if (existing instanceof String text && !text.isEmpty()) {
+			return false;
+		}
+		Map<String, Object> restored = new LinkedHashMap<>(stored.getAssistantMetadata());
+		restored.put("reasoningContent", reasoning);
+		stored.setAssistantMetadata(restored);
+		return true;
+	}
+
+	/**
 	 * 挂起 context 条件写的进程内复刻：仍 SUSPENDED 且 runEpoch/updatedAtMs 与读取值一致才替换 context。
 	 */
 	@Override

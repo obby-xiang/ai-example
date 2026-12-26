@@ -1551,6 +1551,67 @@
           "reason": "逐文件逐 hunk 核对最终暂存 73 项+ledger（纳管 28、v4 排除 45 测试/测试脚本、ledger 自身除外）；fingerprint 与最终暂存 index 一致；证据：final-fix-2 RED 22/2F EXIT=1 与 probe EXIT=1、GREEN focused 22/0/EXIT=0、41 类 500/0/0/EXIT=0、SessionKeyRegistry 9/0/EXIT=0、真实 Cluster PROBE ALL PASS/cleanup 0/EXIT=0、package 419+983 BUILD SUCCESS/EXIT=0、jar sha256 bb1a789d…f55c51、node-check 三脚本 EXIT=0；真实模型本轮 NOT_RUN（沿用 final-fix-1）；独立 DeepSeek agent-2114 与 K3.1 Pro agent-2177 均 APPROVED；IDEA Reformat 23 生产文件无 diff；git diff --cached --check 退出 0。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:716702b514525da4f8ac5af3637eeea119d18a6232109a368a0a14becacbf52c",
+      "status": "reviewed",
+      "reason": "本批为 lease-less write 修复（followup lease-less write）：挂起收尾 reasoning 回填由还租后整快照 store.save 改为原 park toolCallId + 取消状态 + 原始 JSON SHA-1 CAS 的双键同槽局部字段写；逐文件逐 hunk 核对最终暂存 7 项（3 个纳管：RunStore.java 7 hunks +183、ResilientChatService.java 5 hunks +7/−17、docs/test-cases §35 1 hunk +20；4 个测试/替身按 v4 排除），确认未改 releaseCreatorLease/parkAwait/恢复队列/其他快照写、未新增依赖或 ObjectMapper；指纹 716702b5…bf52c 与最终 index 一致。",
+      "reviewedAt": "2026-12-26T23:58:10+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2115）；独立 DeepSeek 复审 agent-2114（INDEPENDENT-REVIEW）与 K3.1 Pro 终审 agent-2180（FINAL-REVIEW）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "挂起收尾 reasoning 回填改为 RunStore.isAssistantReasoningRestoredIfSuspended（原 park toolCallId、runstate 非 CANCELLED、快照 SUSPENDED 且 cancelled 非 true、原 toolCallId 在 inFlightToolCalls、原文 SHA-1 CAS、有效 PTTL 保持的局部字段写，只改 assistantMetadata.reasoningContent 与 assistantMetadataPresent，不推进 runEpoch/updatedAtMs/fence/lease/runstate，不调用 afterSnapshotWrite；双键同槽 Lua RUN_REASONING_RESTORE_IF_SUSPENDED）。",
+          "reason": "修复真实运行 lease-less write 根因：park 还租后原 restore 走 store.get+store.save 的 NEVER_HELD plain 写，可能覆盖新 owner 的 RUNNING/DONE/FAILED 或更新后的 SUSPENDED；同时保留 reasoning 回填语义与协议 JSON 字段保真。",
+          "impact": "仅影响挂起收尾 reasoning 回填这一内部持久化写入路径；CONFIRM 与前端工具共用出口、正常回填结果、租约/park/恢复/取消/固定收尾、SSE/模型协议/用户文案不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "7 hunks（+183/−0）：新增 ProtocolJson/JsonNodeFactory/ObjectReader 相关常量 ASSISTANT_REASONING_METADATA_KEY 与 PROTOCOL_SNAPSHOT_READER（从既有 ProtocolJson.EXTRA_BODY_READER 派生只读 reader + JsonNodeFactory.withExactBigDecimals(true)，未新建/配置 ObjectMapper）；新增双键同槽 Lua REASONING_RESTORE_IF_SUSPENDED_SCRIPT（runstate 非 CANCELLED → raw 存在 → redis.sha1hex 与读取原文一致 → status=SUSPENDED 且 cancelled 非 true → PTTL>0 → SET PX 剩余 PTTL；不写 runstate/fence/lease、不推进状态、不调用 afterSnapshotWrite）；新增 26 行公开方法 isAssistantReasoningRestoredIfSuspended 及短辅助：单次 GET raw [+ runstate、validateSnapshotRecord/SNAPSHOT_READER/openSnapshotWriteScope/validateStoredSnapshotWriteContext 完整校验、toolCallId inFlight 校验、已有非空 reasoning 不覆盖、ProtocolJson 协议树仅改 reasoningContent 与 assistantMetadataPresent 后 ProtocolJson.write、Redis/解析/身份/序列化异常抛 AiStateUnavailableException/IllegalStateException、脚本 null 结果抛基础设施异常；IDEA Reformat 无 diff；git diff --cached --check 0。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "5 hunks（+7/−17）：handleAttemptError 的 RunParkedException 分支改传 parked.toolCallId()；restoreParkedReasoning 删除 store.get/metadata 复制/store.save，仅在既有 RunContextScope.open(state.upstreamContext.identity()) 中调用 RunStore.isAssistantReasoningRestoredIfSuspended(state.runId, toolCallId, reasoning)；保留 reasoning 为空直接返回、异常 WARN+Throwable（新增 toolCallId 上下文），park 收尾不发终帧/不写终态；Javadoc 更新为原 toolCallId/取消状态/原文 CAS；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "1 hunk（+20/−0）：新增 §35 挂起 reasoning 回填 lease-less write 修复用例表与共同证据，覆盖原 toolCallId/协议保真/取消与状态守卫/CAS 交错/服务与前端共用路径/相关回归/真实 Cluster Lua/最终打包，如实登记 RED、中间失败、既有基线失败与真实模型 NOT_RUN；无本机绝对路径或用户名。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "无新增依赖；复用既有 ProtocolJson.EXTRA_BODY_READER 派生只读 reader 与 ProtocolJson.write、JsonNodeFactory.withExactBigDecimals(true)、CollectionUtils.isEmpty、StringUtils、Objects.equals 及既有 RunContextScope/validateSnapshotRecord/openSnapshotWriteScope/validateStoredSnapshotWriteContext；Lua 仅用 Redis 原生命令，无 Java 重复工具实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新公开方法 26 行（≤50）、私有辅助短小；布尔口命名 is 前缀；显式 {} 块；CollectionUtils.isEmpty/Objects.equals 正向复用；import 无通配/static；未新增 ObjectMapper 或改 AiJsonUtils/ProtocolJson；未使用 Lombok 隐式 equals/hashCode；无 Tab；协议字段仍显式 reasoningContent/assistantMetadataPresent。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "仅调整既有 WARN 参数增加 toolCallId 并保持 Throwable 最后参数，英文参数化且只含 runId/toolCallId；RunStore 新异常保留 cause 并包装 AiStateUnavailableException/IllegalStateException，脚本无结果按基础设施异常而非 false；不打印原始快照/协议/提示词/密钥；false 仅用于预期状态/版本/已有 reasoning 分流。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无前端组件、样式、卡片、i18n 或用户可见文案改动；仅内部 Redis 快照条件写与服务端 WARN 日志，SSE 帧/终帧协议不变；测试文档 §35 为内部测试证据，不改变用户交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "快照与 runstate 双键同槽 Lua 在一次原子执行中校验 runstate CANCELLED、raw 存在、SHA-1 CAS、SUSPENDED/cancelled、PTTL>0，Cover GET 后新 owner 改写与取消竞态；只以剩余 PTTL 重设快照，不推进 runEpoch/updatedAtMs/fence/lease/runstate、不调用 afterSnapshotWrite；协议 JSON 经既有协议 reader/writer 保留 decimal scale、大整数、JSON null、未知嵌套与空容器，不做 cjson 全量往返；无拓扑判断、线程、无界扫描或永久键。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无 UTF-8 流解码、SSE 帧、代理对/字素簇截断或 Excel 工作表名改动；只对已存储快照 JSON 做通用协议树编辑，保留原有字符串/未知键文本，不新增用户可见文本。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 7 项（纳管 3：RunStore、ResilientChatService、§35 文档；v4 排除 4 个测试/替身：InMemoryRunStore、FakeLeaseRedis、ResilientChatServiceParkTest、新增 RunStoreAssistantReasoningRestoreTest，ledger 自身除外）；fingerprint 与最终暂存 index 一致；证据：RED-unit EXIT=1（缺少方法编译失败）、GREEN-focused-1 22/0/EXIT=0、GREEN-regression-clean 21 类 265/0/0/EXIT=0、GREEN-regression-1 26 类 291 tests 5F8E 全为既有基线失败类、真实 Cluster probe COMPILE_EXIT=0/PROBE ALL PASS/cleanup 0/EXIT=0、package 419+984 BUILD SUCCESS/EXIT=0/jar sha256 1acc5010…f62ed；真实模型 NOT_RUN；独立 DeepSeek agent-2114 与 K3.1 Pro agent-2180 APPROVED；IDEA Reformat 2 生产文件无 diff；git diff --cached --check 0。"
+        }
+      }
     }
   ]
 }

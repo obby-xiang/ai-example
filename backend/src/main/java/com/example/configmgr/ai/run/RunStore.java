@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.gate.HostLaunchFinalFact;
 import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.ai.observe.RedisDegradation;
@@ -22,11 +23,13 @@ import com.example.configmgr.common.GraphemeText;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.primitives.Longs;
 import lombok.extern.slf4j.Slf4j;
@@ -66,6 +69,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -192,6 +196,19 @@ public class RunStore {
      */
     private static final ObjectReader SNAPSHOT_READER = AiJsonUtils.OBJECT_MAPPER
             .readerFor(RunSnapshot.class);
+
+    /**
+     * 挂起中 assistant 的推理元数据键（与 Spring AI 流式转换写入的 metadata 键一致）。
+     */
+    private static final String ASSISTANT_REASONING_METADATA_KEY = "reasoningContent";
+
+    /**
+     * 协议快照写入树读取器：沿用 {@link ProtocolJson#EXTRA_BODY_READER}（无尾随 token + BigDecimal），
+     * 并以 exact-decimal 节点工厂保留小数原始位数（默认节点工厂会裁掉 {@code 1.2300} 的尾零）。
+     * 只派生只读 reader 与节点工厂，不创建或配置 ObjectMapper。
+     */
+    private static final ObjectReader PROTOCOL_SNAPSHOT_READER = ProtocolJson.EXTRA_BODY_READER
+            .with(JsonNodeFactory.withExactBigDecimals(true));
 
     /**
      * 列表单页默认条数（也是缺省上限的基准）：列表读取与逐条投影必须同时有界。
@@ -1023,6 +1040,42 @@ public class RunStore {
             end
             redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[4])
             redis.call('SET', KEYS[2], 'SUSPENDED', 'PX', ARGV[4])
+            return 1
+            """, Long.class);
+
+    /**
+     * 挂起期 assistant reasoning 回填（双键同槽）：runstate 不得为 CANCELLED、快照必须 SUSPENDED 且
+     * cancelled 非 true、原始 JSON 哈希一致且仍有有效 PTTL 时才替换原文；不推进 runstate、fence、
+     * lease、updatedAtMs 与 runEpoch，只用读取时的剩余 PTTL 重设快照过期。
+     *
+     * @param KEYS[1] 快照键 / {@code KEYS[2]} 轻量状态键（与快照同槽）
+     * @param ARGV[1] 仅更新 reasoning/presence 的快照 JSON / {@code ARGV[2]} 读取时的原始 JSON SHA-1
+     */
+    private static final RedisScript<Long> REASONING_RESTORE_IF_SUSPENDED_SCRIPT = new DefaultRedisScript<>("""
+            -- RUN_REASONING_RESTORE_IF_SUSPENDED
+            local state = redis.call('GET', KEYS[2])
+            if state == 'CANCELLED' then
+              return 0
+            end
+            local raw = redis.call('GET', KEYS[1])
+            if not raw then
+              return 0
+            end
+            if redis.sha1hex(raw) ~= ARGV[2] then
+              return 0
+            end
+            local ok, snapshot = pcall(cjson.decode, raw)
+            if not ok or type(snapshot) ~= 'table' then
+              return 0
+            end
+            if snapshot.status ~= 'SUSPENDED' or snapshot.cancelled == true then
+              return 0
+            end
+            local pttl = redis.call('PTTL', KEYS[1])
+            if pttl <= 0 then
+              return 0
+            end
+            redis.call('SET', KEYS[1], ARGV[1], 'PX', pttl)
             return 1
             """, Long.class);
 
@@ -2755,6 +2808,136 @@ public class RunStore {
             throw new AiStateUnavailableException("Failed to write suspended context " + runId, ex);
         }
         return written != null && written > 0L;
+    }
+
+    /**
+     * 挂起收尾的 assistant reasoning 回填：按原 park toolCallId、取消状态与原文 CAS 写入。
+     *
+     * <p>只读一次快照原文并复用既有记录校验（{@link #validateSnapshotRecord}、{@link #SNAPSHOT_READER}、
+     * {@link #openSnapshotWriteScope}、{@link #validateStoredSnapshotWriteContext}）：runstate 已 CANCELLED、
+     * 快照非 SUSPENDED 或 cancelled、原 toolCallId 不在 inFlightToolCalls、reasoning 已有非空字符串或版本
+     * 已漂移均返回 false 且不写；缺失/过期/无有效 PTTL 返回 false。读取后的任何变化由原始 JSON SHA-1 的
+     * 双键 Lua CAS 拒绝。协议树经 {@link ProtocolJson#EXTRA_BODY_READER} 保留 decimal scale、大整数、
+     * JSON null、未知嵌套与空容器，只改 assistantMetadata.reasoningContent 与 assistantMetadataPresent；
+     * 不推进 runEpoch/updatedAtMs/fence/lease/runstate，不调用 afterSnapshotWrite。
+     *
+     * <p>Redis 读写失败、快照损坏/校验失败、身份归属或序列化失败按异常上抛，不伪装成普通 false。
+     *
+     * @return true = 已按原文 CAS 写入 reasoning；false = 目标不适用或状态/版本已变化，未写
+     */
+    public boolean isAssistantReasoningRestoredIfSuspended(String runId, String toolCallId, String reasoning) {
+        if (StringUtils.isBlank(runId) || StringUtils.isBlank(toolCallId) || StringUtils.isEmpty(reasoning)) {
+            return false;
+        }
+        String raw = readRunSnapshotRawForReasoning(runId);
+        if (raw == null) {
+            return false;
+        }
+        String runState = readRunStateRawForReasoning(runId);
+        RunSnapshot snapshot = parseRunSnapshotForReasoning(raw, runId);
+        try (RunContextScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
+            ObjectNode stored = protocolSnapshotTreeForReasoning(raw, runId);
+            validateStoredSnapshotWriteContext(stored, snapshot, runId);
+            if (RunSnapshot.CANCELLED.equals(runState) || !RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
+                    || snapshot.isCancelled()
+                    || !containsInFlightToolCall(snapshot.getInFlightToolCalls(), toolCallId)) {
+                return false;
+            }
+            Object existing = snapshot.getAssistantMetadata().get(ASSISTANT_REASONING_METADATA_KEY);
+            if (existing instanceof String text && StringUtils.isNotEmpty(text)) {
+                return false;
+            }
+            String json = reasoningRestoredJson(stored, reasoning, runId);
+            return isReasoningRestoredCasWritten(runId, json, raw);
+        }
+    }
+
+    private String readRunSnapshotRawForReasoning(String runId) {
+        try {
+            return this.redis.opsForValue().get(runKey(runId));
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to read run snapshot for reasoning restore " + runId, ex);
+        }
+    }
+
+    private String readRunStateRawForReasoning(String runId) {
+        try {
+            return this.redis.opsForValue().get(runStateKey(runId));
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to read run state for reasoning restore " + runId, ex);
+        }
+    }
+
+    private static RunSnapshot parseRunSnapshotForReasoning(String raw, String runId) {
+        try {
+            validateSnapshotRecord(raw, runId);
+            RunSnapshot snapshot = SNAPSHOT_READER.readValue(raw);
+            if (snapshot == null) {
+                throw new IllegalArgumentException("Run snapshot must be a JSON object runId=" + runId);
+            }
+            return snapshot;
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to read run snapshot " + runId, ex);
+        }
+    }
+
+    private static ObjectNode protocolSnapshotTreeForReasoning(String raw, String runId) {
+        JsonNode tree;
+        try {
+            tree = PROTOCOL_SNAPSHOT_READER.readTree(raw);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to parse run snapshot " + runId, ex);
+        }
+        if (!(tree instanceof ObjectNode object)) {
+            throw new IllegalStateException("Run snapshot must be a JSON object " + runId);
+        }
+        return object;
+    }
+
+    private static boolean containsInFlightToolCall(List<PendingToolCall> toolCalls, String toolCallId) {
+        if (CollectionUtils.isEmpty(toolCalls)) {
+            return false;
+        }
+        for (PendingToolCall call : toolCalls) {
+            if (call != null && Objects.equals(call.getToolCallId(), toolCallId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String reasoningRestoredJson(ObjectNode stored, String reasoning, String runId) {
+        JsonNode metadataNode = stored.get("assistantMetadata");
+        ObjectNode metadata;
+        if (metadataNode == null || metadataNode.isNull()) {
+            metadata = ProtocolJson.newObjectNode();
+            stored.set("assistantMetadata", metadata);
+        } else if (metadataNode.isObject()) {
+            metadata = (ObjectNode) metadataNode;
+        } else {
+            throw new IllegalStateException("Stored run snapshot assistantMetadata is not an object runId=" + runId);
+        }
+        metadata.put(ASSISTANT_REASONING_METADATA_KEY, reasoning);
+        stored.put("assistantMetadataPresent", true);
+        try {
+            return ProtocolJson.write(stored);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize run snapshot " + runId, ex);
+        }
+    }
+
+    private boolean isReasoningRestoredCasWritten(String runId, String json, String raw) {
+        Long written;
+        try {
+            written = this.redis.execute(REASONING_RESTORE_IF_SUSPENDED_SCRIPT,
+                    List.of(runKey(runId), runStateKey(runId)), json, sha1Hex(raw));
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to restore parked reasoning " + runId, ex);
+        }
+        if (written == null) {
+            throw new AiStateUnavailableException("Reasoning restore script returned no result " + runId);
+        }
+        return written > 0L;
     }
 
     private static long exactSnapshotLong(JsonNode snapshot, String field) {

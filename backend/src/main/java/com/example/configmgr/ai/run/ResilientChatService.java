@@ -1438,7 +1438,7 @@ public class ResilientChatService {
     private AttemptStep handleAttemptError(AttemptLoopState state, AttemptRound round, Throwable error) {
         flushCorrectionPrefixBeforeFailure(state, round, error);
         if (error instanceof RunParkedException parked) {
-            restoreParkedReasoning(state, round);
+            restoreParkedReasoning(state, round, parked.toolCallId());
             stopKeepalive(state.keepalive);
             parkTurn(state.runId, state.sessionId, parked);
             return AttemptStep.RETURN;
@@ -6612,29 +6612,19 @@ public class ResilientChatService {
      * 与工具调用同批到达的最后一个 reasoning 分片（ChatClient 的 {@code publishOn} 会让消费落后于
      * 模型内部的工具执行），于是快照 metadata 的 {@code reasoningContent} 为空；但本轮累加器已经
      * 拿到完整 B。这里只把<b>当前尝试</b>的 B 回填到仍为空的 metadata，供续跑重建；
-     * 不复制上一响应、不跨源，写入沿用 {@link RunStore#save} 的租约/fence 守卫。
+     * 不复制上一响应、不跨源，写入按原 park toolCallId、取消状态和原文 CAS 回填
+     * （{@link RunStore#isAssistantReasoningRestoredIfSuspended(String, String, String)}），不整快照 save。
      */
-    private void restoreParkedReasoning(AttemptLoopState state, AttemptRound round) {
+    private void restoreParkedReasoning(AttemptLoopState state, AttemptRound round, String toolCallId) {
         String reasoning = round.accumulator.reasoningText();
         if (StringUtils.isEmpty(reasoning)) {
             return;
         }
         try (RunContextScope.Scope ignored = RunContextScope.open(state.upstreamContext.identity())) {
-            RunSnapshot snapshot = this.store.get(state.runId);
-            if (snapshot == null || !RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
-                return;
-            }
-            Map<String, Object> metadata = snapshot.getAssistantMetadata();
-            Object existing = metadata.get(REASONING_METADATA_KEY);
-            if (existing instanceof String text && StringUtils.isNotEmpty(text)) {
-                return;
-            }
-            Map<String, Object> restored = new LinkedHashMap<>(metadata);
-            restored.put(REASONING_METADATA_KEY, reasoning);
-            snapshot.setAssistantMetadata(restored);
-            this.store.save(snapshot);
+            this.store.isAssistantReasoningRestoredIfSuspended(state.runId, toolCallId, reasoning);
         } catch (RuntimeException ex) {
-            log.warn("failed to restore parked assistant reasoning runId={}", state.runId, ex);
+            log.warn("failed to restore parked assistant reasoning runId={} toolCallId={}", state.runId, toolCallId,
+                    ex);
         }
     }
 

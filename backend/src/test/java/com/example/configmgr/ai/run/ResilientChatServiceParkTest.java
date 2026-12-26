@@ -21,14 +21,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
@@ -183,6 +187,53 @@ class ResilientChatServiceParkTest {
 			.isEqualTo(RunSnapshot.RUNNING);
 	}
 
+	/** 挂起前累加到的 reasoning 必须按原 park toolCallId 回填到成功快照。 */
+	@Test
+	void parkedReasoningIsRestoredForOriginalParkToolCall() {
+		seedParkedSnapshot("call-1", null);
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.concat(
+				Flux.just(reasoningChunk("完整思考")),
+				Flux.error(new RunParkedException(RUN_ID, "call-1", PendingToolCall.KIND_CONFIRM))));
+		SseChatEmitter out = this.registry.of(RUN_ID);
+		FrameWire wire = FrameWire.attachTo(out);
+
+		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
+
+		assertThat(this.store.get(RUN_ID).getAssistantMetadata()).containsEntry("reasoningContent", "完整思考");
+		assertThat(wire.types()).doesNotContain("done", "error");
+	}
+
+	/** 新 park（不同 toolCallId，即使 reasoning 为空）不得被旧 park 的 reasoning 回填。 */
+	@Test
+	void parkedReasoningIsNotWrittenIntoNewerParkForAnotherToolCall() {
+		seedParkedSnapshot("call-newer", null);
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.concat(
+				Flux.just(reasoningChunk("旧思考")),
+				Flux.error(new RunParkedException(RUN_ID, "call-older", PendingToolCall.KIND_CONFIRM))));
+		SseChatEmitter out = this.registry.of(RUN_ID);
+
+		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
+
+		assertThat(this.store.get(RUN_ID).getAssistantMetadata()).doesNotContainKey("reasoningContent");
+	}
+
+	/** 前端工具挂起走同一个 RunParkedException 出口：按自己的 toolCallId 回填 reasoning 且不发终帧。 */
+	@Test
+	void parkedFrontendTurnRestoresReasoningForItsOwnToolCallWithoutTerminalFrame() {
+		seedParkedSnapshot("call-fe", null);
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.concat(
+				Flux.just(reasoningChunk("表单思考")),
+				Flux.error(new RunParkedException(RUN_ID, "call-fe", PendingToolCall.KIND_FRONTEND))));
+		SseChatEmitter out = this.registry.of(RUN_ID);
+		FrameWire wire = FrameWire.attachTo(out);
+
+		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
+
+		assertThat(this.store.get(RUN_ID).getAssistantMetadata()).containsEntry("reasoningContent", "表单思考");
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(wire.types()).doesNotContain("done", "error");
+	}
+
 	/** 非 park 的正常错误仍按失败收尾（本批没有把失败路径一起改掉）。 */
 	@Test
 	void ordinaryFailureStillEndsWithAnErrorFrame() {
@@ -195,6 +246,27 @@ class ResilientChatServiceParkTest {
 
 		assertThat(wire.types()).contains("error");
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+	}
+
+	private void seedParkedSnapshot(String toolCallId, String metadataReasoning) {
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(toolCallId);
+		pending.setName("create_task");
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setStatus(PendingToolCall.PENDING);
+		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(pending)));
+		snapshot.setAssistantMetadata(metadataReasoning == null ? null : Map.of("reasoningContent", metadataReasoning));
+		this.store.save(snapshot);
+	}
+
+	private static ChatResponse reasoningChunk(String reasoning) {
+		AssistantMessage message = AssistantMessage.builder()
+			.content("")
+			.properties(Map.of("reasoningContent", reasoning))
+			.build();
+		return new ChatResponse(List.of(new Generation(message)));
 	}
 
 }
