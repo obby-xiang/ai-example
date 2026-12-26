@@ -954,6 +954,62 @@
           "reason": "逐文件逐 hunk 核对最终暂存 3 文件（2 纳管 + 1 测试排除 + ledger 排除），fingerprint=sha256:8dd567eefa2d5a9920a6f27ee2a4e434ad7e29cb4f7eac2f5e061f31ee1b8285；主仓 clean compile 419 源文件 BUILD SUCCESS，批准范围回归 269/0/0/0（TerminalTranscriptRecoveryTest 78/0）；IDEA Reformat Code ResilientChatService.java 返回 ok；RED 6/1、聚焦 6/0 与真实 #801/#835/#834 沿用批准证据；独立审查 task-2-independent-review.md 与 K3.1 Pro 终审 task-2-final-review.md 均 APPROVED；git diff --cached --check EXIT=0；真实 Redis Cluster/多实例、有界面人工观察、真实旧故障归档生产数据回放 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ebeb86170250807ea33da01dab28362f4cfd118376ad75bc1a512ee328b492d5",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2119 逐文件逐 hunk 审查最终暂存 3 文件（2 个纳管：ResilientChatService.java、docs/test-cases/ai-conversation-create-task.md；1 个测试文件 ResilientChatServiceMemoryWriteTest.java 按 v4 排除；ledger 自身排除）：生产仅在 persistSuccessSnapshot 的 !transcriptResult.isSuccess() 分支内新增 1 行 convergeMemory(runId, sessionId, history)，位于 emitTranscriptDegradedTerminal 之前；其他 terminalHandled 分支、正常成功出口、convergeMemory 内部 isPersistAllowed 复核与既有 catch/重试均未改；文档新增 §25（:564 起），路径为 <LOGIC_ITEMS> 占位符。提交前对主仓 ResilientChatService.java 执行 IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS，批准范围回归 ResilientChatServiceMemoryWriteTest 17/0、RunScopedAdvisorConvergenceTest 2/0（ReasoningMemoryConvergenceTest 7/2 与基线一致）；独立审查 task-3-independent-review.md 与 K3.1 Pro 终审 task-3-final-review.md 均 APPROVED；git diff --cached --check EXIT=0。",
+      "reviewedAt": "2026-12-26T14:08:00+08:00",
+      "reviewer": "提交门禁复核 agent-2119（DeepSeek/deepseek-flash）逐文件逐 hunk 审查最终暂存；独立审查 task-3-independent-review.md 与 K3.1 Pro 终审 task-3-final-review.md 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "ResilientChatService.persistSuccessSnapshot 在权威 DONE 已确认且 recordTerminalTranscript 失败的分支，于 emitTranscriptDegradedTerminal 前新增一次既有 convergeMemory(runId, sessionId, history) 调用；其他 terminalHandled 分支、正常成功出口与既有 isPersistAllowed 复核不变。",
+          "reason": "修复成功终态快照已落 DONE 但终态 Transcript 写失败时跳过按轮记忆收敛（A-1），保证下一轮模型上下文仍可见本轮最终 assistant；PLAN Task 3 与 PLAN-REVIEW-5 APPROVED 均批准。",
+          "impact": "仅影响 DONE 已确认但 Transcript 写失败的降级分支：记忆写恰好一次且先于降级 error 终帧；正常成功仍先记忆后 done 且总计一次；丢租、取消、FAILED、DONE 写拒、失败终态既有次数与终帧不变；ResilientChatServiceMemoryWriteTest 17/0、RunScopedAdvisorConvergenceTest 2/0；ReasoningMemoryConvergenceTest 7/2 为与基线一致的既有失败；真实构造 APPEND fence 冲突降级验证 Turn1 记忆 2 条、刷新 history 0 条一致、Turn2 正常并复述上一轮答案、记忆 4 条；真实 Redis Cluster/多实例与其他 Redis 故障 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅新增 1 行（:1998）convergeMemory(runId, sessionId, history)，位于 !transcriptResult.isSuccess() 分支内、emitTranscriptDegradedTerminal 之前；未改其他 terminalHandled 分支、finishSuccess 正常成功出口、convergeMemory 内部 isPersistAllowed 复核，未新增 catch/重试/日志；方法规模与复杂度未越限；IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 §25（:564 起）：记录降级记忆正向、正常成功/丢租/取消/FAILED/DONE 写拒控制、真实 fence 冲突降级与刷新/Turn2 记忆证据、RED 7/1、聚焦 7/0、批 17/0 与 2/0、ReasoningMemoryConvergenceTest 7/2 基线边界、编译打包与 NOT_RUN；路径为 <LOGIC_ITEMS>/transcript-terminal-integrity/... 占位符，无本机绝对路径，§24 及以前全文保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖，未新增 import 或工具类；直接复用既有 convergeMemory 与 persistMemory，不涉及字符串/集合/默认值/转换或工具库语义变化。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "单行调用既有方法，未改变空值、Boolean 三态、Optional、集合/Map 返回或命名；persistSuccessSnapshot 与 convergeMemory 既有方法规模/复杂度未越限；IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增或修改日志、catch、异常出口、重试或脱敏；降级 error 终帧由既有 emitTranscriptDegradedTerminal 产生，convergeMemory 内部既有写权复核与异常记录未改；测试证明丢租/FAILED/DONE 写拒 0 次、取消与失败终态自身各 1 次。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "改动为后端成功降级分支的记忆收敛与统一测试文档，未改前端组件、卡片、i18n 或终端用户文案；降级展示沿用既有 transcriptDegraded 语义。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "改动仅在 DONE 已确认后的记忆写口，未改 Redis 脚本/键/TTL/租约/fence 或恢复流程；convergeMemory 仍经 isPersistAllowed(runId, \"memory convergence\") 复核，旧驱动/丢租不写；真实构造以 Transcript APPEND fence 冲突触发降级，快照保持 DONE 且记忆收敛供下一轮使用；TerminalTranscriptRecoveryTest 等既有恢复链未改，真实 Redis Cluster/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、截断或字素处理；新增 §25 为 UTF-8 中文文档且无本机路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 3 文件（2 纳管 + 1 测试排除 + ledger 排除），fingerprint=sha256:ebeb86170250807ea33da01dab28362f4cfd118376ad75bc1a512ee328b492d5；主仓 clean compile 419 源文件 BUILD SUCCESS，批准范围回归 ResilientChatServiceMemoryWriteTest 17/0、RunScopedAdvisorConvergenceTest 2/0（ReasoningMemoryConvergenceTest 7/2 与基线 task-3-baseline-reasoning.log 一致）；IDEA Reformat Code ResilientChatService.java 返回 ok；RED 7/1、聚焦 7/0 与真实 rev/real-task3 降级/刷新/Turn2 证据沿用；独立审查 task-3-independent-review.md 与 K3.1 Pro 终审 task-3-final-review.md 均 APPROVED；git diff --cached --check EXIT=0；除 APPEND fence 冲突外的其他 Redis 故障、真实 Redis Cluster/多实例、有界面人工观察、其他页面/工具场景 NOT_RUN。"
+        }
+      }
     }
   ]
 }

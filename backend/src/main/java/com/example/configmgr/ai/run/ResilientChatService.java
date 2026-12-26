@@ -1995,6 +1995,7 @@ public class ResilientChatService {
         }
         TerminalTranscriptResult transcriptResult = recordTerminalTranscript(runId, sessionId, history);
         if (!transcriptResult.isSuccess()) {
+            convergeMemory(runId, sessionId, history);
             emitTranscriptDegradedTerminal(runId, sessionId, accumulator, attempts, out, turn, persisted,
                     transcriptResult.errorCode());
             return new SuccessPersistence(null, history, true);

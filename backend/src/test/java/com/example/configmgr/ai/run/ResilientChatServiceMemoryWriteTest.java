@@ -11,12 +11,14 @@ import com.example.configmgr.ai.context.ContextCompactor;
 import com.example.configmgr.ai.context.ContextLimitResolver;
 import com.example.configmgr.ai.context.InMemoryContextStateStore;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.MemoryTurn;
 import com.example.configmgr.ai.memory.MemoryWindowSnapshot;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.memory.RunUpsertChatMemoryRepository;
 import com.example.configmgr.ai.observe.RedisDegradation;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
@@ -52,6 +54,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -99,7 +103,7 @@ class ResilientChatServiceMemoryWriteTest {
 
 	private RequestContextUtils.SafeCloseable identityScope;
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+	private final ControlledWriteStore store = new ControlledWriteStore();
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -131,6 +135,8 @@ class ResilientChatServiceMemoryWriteTest {
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
+	private ConversationTranscriptStore transcript;
+
 	private ScheduledExecutorService watchdogExecutor;
 
 	private ResilientChatService service;
@@ -157,12 +163,12 @@ class ResilientChatServiceMemoryWriteTest {
 		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.repository, this.codec,
 				this.store, this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
-		// 终态 transcript 写点已进入生产路径：注入永远接受的替身，否则终帧会被 AI_TRANSCRIPT_WRITE_FAILED 拒绝，
-		// 连带跳过记忆收敛（本类要断言的是记忆写回，不是 transcript 的持久化实现）。
-		com.example.configmgr.ai.history.ConversationTranscriptStore transcript = mock(
-				com.example.configmgr.ai.history.ConversationTranscriptStore.class);
-		when(transcript.isAppended(any(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
-		ReflectionTestUtils.setField(this.service, "transcript", transcript);
+		// 终态 transcript 写点已进入生产路径：默认注入永远接受写且可读空页的替身，个别用例可改桩为拒绝写。
+		this.transcript = mock(ConversationTranscriptStore.class);
+		when(this.transcript.isAppended(any(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), any()))
+			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
+		ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
@@ -341,6 +347,140 @@ class ResilientChatServiceMemoryWriteTest {
 		assertThat(RunMemoryMerge.runIdOf(window.get(3))).isEqualTo(RUN_B_ID);
 	}
 
+	@Test
+	void transcriptDegradedSuccessConvergesMemoryOnceBeforeDegradedTerminal() {
+		RunSnapshot seeded = this.store.get(RUN_ID);
+		seeded.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("第一轮问题"))));
+		this.store.save(seeded);
+		when(this.transcript.isAppended(any(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(false);
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("答案"), terminal("stop")));
+		List<Map<String, Object>> framesAtMemoryWrite = new ArrayList<>();
+		AtomicReference<FrameWire> wireRef = new AtomicReference<>();
+		this.repository.onUpsert = () -> framesAtMemoryWrite.addAll(wireRef.get().frames());
+
+		FrameWire wire = driveCapturingFrames(wireRef);
+
+		assertThat(this.repository.writes).as("Transcript 降级时按轮记忆写恰好一次").isEqualTo(1);
+		assertThat(this.repository.ops).containsExactly("upsertRun");
+		assertThat(FrameContract.types(framesAtMemoryWrite)).as("先记忆、后降级终帧").doesNotContain("error", "done");
+		List<Message> written = this.repository.findByConversationId(SESSION_ID);
+		assertThat(written).extracting(Message::getText).containsExactly("第一轮问题", "答案");
+		assertThat(written.getLast()).isInstanceOf(AssistantMessage.class);
+		assertThat(this.store.get(RUN_ID).getStatus()).as("权威 DONE 快照保留").isEqualTo(RunSnapshot.DONE);
+		List<Map<String, Object>> finalFrames = wire.frames();
+		assertThat(FrameContract.types(finalFrames)).contains("error").doesNotContain("done");
+		assertThat(FrameContract.oneOfType(finalFrames, "error"))
+			.containsEntry("code", ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED)
+			.containsEntry("transcriptDegraded", true)
+			.containsEntry("historyComplete", false)
+			.containsEntry("runStatus", RunSnapshot.DONE);
+	}
+
+	@Test
+	void normalSuccessStillWritesMemoryOnceBeforeDoneFrame() {
+		RunSnapshot seeded = this.store.get(RUN_ID);
+		seeded.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("第一轮问题"))));
+		this.store.save(seeded);
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("答案"), terminal("stop")));
+		List<Map<String, Object>> framesAtMemoryWrite = new ArrayList<>();
+		AtomicReference<FrameWire> wireRef = new AtomicReference<>();
+		this.repository.onUpsert = () -> framesAtMemoryWrite.addAll(wireRef.get().frames());
+
+		FrameWire wire = driveCapturingFrames(wireRef);
+
+		assertThat(this.repository.writes).isEqualTo(1);
+		assertThat(FrameContract.types(framesAtMemoryWrite)).doesNotContain("done", "error");
+		assertThat(this.repository.findByConversationId(SESSION_ID)).extracting(Message::getText)
+			.containsExactly("第一轮问题", "答案");
+		assertThat(FrameContract.types(wire.frames())).contains("done").doesNotContain("error");
+	}
+
+	@Test
+	void lostTerminalWriteAuthorityDoesNotAddMemoryWriteOrDoneFrame(CapturedOutput output) {
+		RunSnapshot seeded = this.store.get(RUN_ID);
+		seeded.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("第一轮问题"))));
+		this.store.save(seeded);
+		this.store.denyTerminalSnapshot = true;
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("答案"), terminal("stop")));
+
+		FrameWire wire = driveCapturingFrames();
+
+		assertThat(this.repository.writes).as("丢租时既有记忆收敛 0 次，不得被新增").isZero();
+		assertThat(output.getAll()).contains("cannot confirm authoritative state after success terminal write");
+		assertThat(FrameContract.types(wire.frames())).contains("error").doesNotContain("done");
+		assertThat(FrameContract.oneOfType(wire.frames(), "error"))
+			.containsEntry("code", ErrorCodes.AI_REDIS_UNAVAILABLE)
+			.containsEntry("unconfirmed", true);
+	}
+
+	@Test
+	void cancelledSuccessKeepsSingleLegalMemoryConvergence() {
+		RunSnapshot seeded = this.store.get(RUN_ID);
+		seeded.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("第一轮问题"))));
+		this.store.save(seeded);
+		AtomicBoolean cancelRequested = new AtomicBoolean();
+		when(this.cancellations.cancelState(RUN_ID)).thenAnswer(invocation -> cancelRequested.get()
+			? CancellationRegistry.CancelState.CANCELLED : CancellationRegistry.CancelState.NOT_CANCELLED);
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("答案"), terminal("stop"))
+			.doOnComplete(() -> cancelRequested.set(true)));
+
+		FrameWire wire = driveCapturingFrames();
+
+		assertThat(this.repository.writes).as("取消自身合法记忆收敛仍恰好一次").isEqualTo(1);
+		assertThat(this.repository.ops).containsExactly("upsertRun");
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+		assertThat(FrameContract.types(wire.frames())).contains("done").doesNotContain("error");
+		assertThat(FrameContract.oneOfType(wire.frames(), "done")).containsEntry("cancelled", true);
+	}
+
+	@Test
+	void authoritativeFailedSnapshotOnDoneWriteKeepsExistingMemorySemantics() {
+		RunSnapshot seeded = this.store.get(RUN_ID);
+		seeded.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("第一轮问题"))));
+		this.store.save(seeded);
+		this.store.turnDoneWriteIntoFailed = true;
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("答案"), terminal("stop")));
+
+		FrameWire wire = driveCapturingFrames();
+
+		assertThat(this.repository.writes).as("既有 FAILED 裁决路径不新增记忆写").isZero();
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+		assertThat(FrameContract.types(wire.frames())).doesNotContain("done");
+	}
+
+	@Test
+	void failureTerminalConvergesMemoryExactlyOnce() {
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setStatus(RunSnapshot.FAILED);
+		this.store.save(snapshot);
+		List<Message> history = List.of(new UserMessage("第一轮问题"),
+				AssistantMessage.builder().content("失败回答").build());
+
+		this.service.recordFailureTerminal(snapshot, history);
+
+		assertThat(this.repository.writes).as("失败自身合法记忆收敛仍恰好一次").isEqualTo(1);
+		assertThat(this.repository.findByConversationId(SESSION_ID)).extracting(Message::getText)
+			.containsExactly("第一轮问题", "失败回答");
+	}
+
+	@Test
+	void doneWriteRefusalKeepsMemoryUntouchedAndEmitsRecoverableUnknown() {
+		RunSnapshot seeded = this.store.get(RUN_ID);
+		seeded.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("第一轮问题"))));
+		this.store.save(seeded);
+		this.store.refuseDoneWrite = true;
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("答案"), terminal("stop")));
+
+		FrameWire wire = driveCapturingFrames();
+
+		assertThat(this.repository.writes).as("DONE 写拒路径既有记忆次数 0，不得被新增").isZero();
+		assertThat(this.store.get(RUN_ID).getStatus()).isNotEqualTo(RunSnapshot.DONE);
+		assertThat(FrameContract.types(wire.frames())).contains("error").doesNotContain("done");
+		assertThat(FrameContract.oneOfType(wire.frames(), "error"))
+			.containsEntry("code", ErrorCodes.AI_REDIS_UNAVAILABLE)
+			.containsEntry("unconfirmed", true);
+	}
+
 	private void drive(String runId, String question) {
 		RunSnapshot snapshot = this.store.get(runId);
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage(question))));
@@ -428,6 +568,21 @@ class ResilientChatServiceMemoryWriteTest {
 		return out;
 	}
 
+	private FrameWire driveCapturingFrames() {
+		return driveCapturingFrames(new AtomicReference<>());
+	}
+
+	private FrameWire driveCapturingFrames(AtomicReference<FrameWire> wireRef) {
+		this.store.seedArchive(RUN_ID, FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
+		SseChatEmitter out = this.registry.of(RUN_ID);
+		FrameWire wire = FrameWire.attachTo(out);
+		wireRef.set(wire);
+		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(),
+				List.of(new UserMessage("第一轮问题")), out);
+		wire.frames();
+		return wire;
+	}
+
 	private static ChatResponse chunk(String text) {
 		return new ChatResponse(List.of(new Generation(AssistantMessage.builder().content(text).build())));
 	}
@@ -435,6 +590,44 @@ class ResilientChatServiceMemoryWriteTest {
 	private static ChatResponse terminal(String finishReason) {
 		return new ChatResponse(List.of(new Generation(AssistantMessage.builder().content("").build(),
 				ChatGenerationMetadata.builder().finishReason(finishReason).build())));
+	}
+
+	/** 终态写权/裁决控制：丢租、DONE 写拒、FAILED 权威状态三条既有出口的逐用例夹具。 */
+	private static final class ControlledWriteStore extends InMemoryRunStore {
+
+		private boolean denyTerminalSnapshot;
+
+		private boolean refuseDoneWrite;
+
+		private boolean turnDoneWriteIntoFailed;
+
+		@Override
+		public boolean isWritePermitted(String runId, String action) {
+			if (this.denyTerminalSnapshot && "terminal snapshot/memory".equals(action)) {
+				return false;
+			}
+			return super.isWritePermitted(runId, action);
+		}
+
+		@Override
+		public void save(RunSnapshot snapshot) {
+			if (this.refuseDoneWrite && RunSnapshot.DONE.equals(snapshot.getStatus())) {
+				RunSnapshot running = new RunSnapshot();
+				running.setRunId(snapshot.getRunId());
+				running.setSessionId(snapshot.getSessionId());
+				running.setTenantId(snapshot.getTenantId());
+				running.setUserId(snapshot.getUserId());
+				running.setModelId(snapshot.getModelId());
+				running.setCreatedAtMs(snapshot.getCreatedAtMs());
+				running.setStatus(RunSnapshot.RUNNING);
+				super.save(running);
+				return;
+			}
+			if (this.turnDoneWriteIntoFailed && RunSnapshot.DONE.equals(snapshot.getStatus())) {
+				snapshot.setStatus(RunSnapshot.FAILED);
+			}
+			super.save(snapshot);
+		}
 	}
 
 	/** 记录型仓储：按轮合并（真合并，不是打桩），并能注失败以验证旧历史保留。 */
@@ -455,6 +648,8 @@ class ResilientChatServiceMemoryWriteTest {
 		/** 会话级合并版本（与真实仓储同口径：每次成功写入 +1，供整窗写回的 CAS 基线用）。 */
 		private long version;
 
+		private Runnable onUpsert;
+
 		void seed(String conversationId, List<Message> messages) {
 			this.store.put(conversationId, new ArrayList<>(messages));
 		}
@@ -474,6 +669,9 @@ class ResilientChatServiceMemoryWriteTest {
 				boolean replaceRunBlock) {
 			this.ops.add("upsertRun");
 			this.writes++;
+			if (this.onUpsert != null) {
+				this.onUpsert.run();
+			}
 			if (this.failOnWrite) {
 				throw new IllegalStateException("redis down");
 			}

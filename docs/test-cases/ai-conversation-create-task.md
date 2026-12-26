@@ -560,3 +560,26 @@
 - 真实服务/模型（worktree 同步 `origin/main` `8daae1f1` 后）：按 htax 库、8081/5202、`deepseek-flash`、`keyRef=ENV`、`redis.available=true` 启动并核查日志/健康（`rev/real-task2/health.json`）；日志 `ERROR=0`、`AI_TRANSCRIPT_INCOMPLETE=0`、无 HTTP 400；WARN 仅既有 `ResumeNotifyListener` 未确认退订、工具结果非 JSON 按纯文本回退与 `RedisFrameStore` 事件日志字节预算裁剪（预算保护，字节上限内不影响 delta 读取）。
 - 清理：任务启动的后端/前端进程已终止，8081/5202 无监听，主仓临时 `backend/target/config-mgr.jar` 已删除恢复；未读取/打印 `model.env`，未使用 CU。
 - NOT_RUN：真实 Redis Cluster/多实例、有界面人工观察、真实旧故障归档生产数据回放（静态与构造夹具已覆盖）；自动恢复逻辑的广泛场景仍按既有边界登记。
+
+## 25. 成功 DONE 但 Transcript 降级时的记忆收敛（transcript-terminal-integrity Task 3）
+
+本节验收 `persistSuccessSnapshot` 已确认权威 `DONE` 快照但 `recordTerminalTranscript` 失败的唯一分支：在 `emitTranscriptDegradedTerminal` 前调用同一 `convergeMemory(runId, sessionId, history)`，保持正常成功“先记忆、后终帧”且总计一次；不改其他 `terminalHandled` 分支，不新增 catch/重试。
+
+| 用例编号 | 场景 | 前置/输入 | 预期 | 实际证据 |
+| --- | --- | --- | --- | --- |
+| `transcript-degraded-success-memory-once` | Transcript 写失败时成功轮收敛记忆 | 模型成功返回“答案”、DONE 快照已落，转录 `isAppended=false`；走 `driveResumed` | 权威 DONE 保留；按轮记忆写恰好一次且含最终 assistant“答案”；先记忆后降级终帧；终帧为 `error`（`AI_TRANSCRIPT_WRITE_FAILED`、`transcriptDegraded=true`、`historyComplete=false`、`runStatus=DONE`），无 `done` | `ResilientChatServiceMemoryWriteTest.transcriptDegradedSuccessConvergesMemoryOnceBeforeDegradedTerminal`；`task-3-red.log`（修复前写 0 次 RED）、`task-3-green-focused.log`、`task-3-green-batch.log` |
+| `normal-success-memory-once` | 正常成功控制 | Transcript 写成功 | 记忆写仍恰好一次、先记忆后 `done`、无 `error` | `ResilientChatServiceMemoryWriteTest.normalSuccessStillWritesMemoryOnceBeforeDoneFrame`、既有 `normalFinishWritesOnceThroughTheRunScopedEntryAndNeverClearsChatMemory` |
+| `lost-authority-control` | 丢租控制 | `isWritePermitted(runId, "terminal snapshot/memory")=false` | 既有记忆次数 0（不被新增）；无 `done`，error `AI_REDIS_UNAVAILABLE` + `unconfirmed=true`，日志“cannot confirm authoritative state after success terminal write” | `ResilientChatServiceMemoryWriteTest.lostTerminalWriteAuthorityDoesNotAddMemoryWriteOrDoneFrame` |
+| `cancelled-control` | 取消控制 | 模型流完成后取消成立 | 取消自身合法记忆收敛仍恰好一次（不得误写 0 或增至 2）；终帧 `done{cancelled:true}`、无 `error`；快照 `CANCELLED` | `ResilientChatServiceMemoryWriteTest.cancelledSuccessKeepsSingleLegalMemoryConvergence` |
+| `failed-control` | FAILED 控制 | ① DONE 写被权威裁决为 FAILED；② 失败终态 `recordFailureTerminal` | ① 既有裁决路径记忆 0 次、快照 FAILED、无 `done`；② 失败终态自身记忆收敛仍恰好一次 | `ResilientChatServiceMemoryWriteTest.authoritativeFailedSnapshotOnDoneWriteKeepsExistingMemorySemantics`、`failureTerminalConvergesMemoryExactlyOnce` |
+| `done-write-refused-control` | DONE 写拒控制 | 写门放行但 `save(DONE)` 被拒、权威保持 RUNNING | 既有记忆次数 0 不被新增；无 `done`，error `AI_REDIS_UNAVAILABLE` + `unconfirmed=true` | `ResilientChatServiceMemoryWriteTest.doneWriteRefusalKeepsMemoryUntouchedAndEmitsRecoverableUnknown` |
+| `real-degraded-transcript-refresh-next-turn` | 真实构造一次 Transcript 降级、刷新与下一轮记忆 | 真实 htax 库、8081/5202、DeepSeek `deepseek-flash`；真实浏览器会话 `1798264528131`，在 Turn1 运行中向 `ai:tx:1:101:{1798264528131}:meta` 写入 `fence:<runId>:user=999999` 制造真实 APPEND fence 冲突 | Turn1：error 帧 `code=AI_TRANSCRIPT_WRITE_FAILED`、`transcriptDegraded=true`、`historyComplete=false`、`runStatus=DONE`，`/history` 0 条（transcript 缺本轮），**记忆窗口 2 条含最终答案“苹果是一种常见水果……”**；刷新后 history 仍 0 且 `historyEqual=true`、页面不崩；Turn2 正常 `outcome=ok`、无 error/incomplete、模型复述上一轮答案，记忆 4 条、`/history` 2 条；注入口令 `HDEL` 清理 | `<LOGIC_ITEMS>/transcript-terminal-integrity/rev/real-task3/result.json`、`history-after-turn1.json`、`history-after-reload.json`、`memory-after-turn1.json`、`memory-after-turn2.json`、`backend.log`、`run.log` |
+
+共同证据与 NOT_RUN 口径：
+
+- RED（修复前）：`task-3-red.log` 7 run / 1 failure——仅新增 `transcriptDegradedSuccessConvergesMemoryOnceBeforeDegradedTerminal` 记忆写期望 1 实为 0；正常成功与丢租/取消/FAILED/DONE 写拒控制通过。
+- GREEN（修复后）：聚焦 `task-3-green-focused.log` 7/0；`task-3-green-batch.log` 中 `ResilientChatServiceMemoryWriteTest` 17/0（原 10 + 新 7）、`RunScopedAdvisorConvergenceTest` 2/0；`ReasoningMemoryConvergenceTest` 7 run / 2 failures 与剔除本批单行生产改动的基线对照 `task-3-baseline-reasoning.log` 完全一致（同为 `finishWithLengthMarksTruncatedInMemorySnapshotAndDoneFrame`、`finishWritesTheWholeReasoningIntoMemoryAndSnapshot`，失败点为 reasoning 展示帧与 length 截断语义，不经过本次 `persistSuccessSnapshot` Transcript 降级分支），属 BASE 既有失败边界，本批未修改该域。
+- 编译与打包：`task-3-compile.log` 419 源文件 BUILD SUCCESS；`task-3-package.log` 退出码 0、`BUILD SUCCESS`（真实回归启动 jar）。
+- 真实服务/模型：按 htax 库、8081/5202、`deepseek-flash`、`keyRef=ENV`、`redis.available=true` 启动并核查（`rev/real-task3/health.json`）；`backend.log` 中 `ERROR=0`、`AI_TRANSCRIPT_INCOMPLETE=0`、无 HTTP 400；WARN 仅预期的 `terminal transcript rejected ... AI_TRANSCRIPT_WRITE_FAILED`（本次注入的 fence 冲突）与既有 `ResumeNotifyListener` 未确认退订。
+- 清理：注入的 `fence:<runId>:user` 字段已 HDEL；任务启动的后端/前端进程已终止，8081/5202 无监听，主仓临时 `backend/target/config-mgr.jar` 已删除恢复；未读取/打印 `model.env`，未使用 CU。
+- NOT_RUN：真实 Redis Cluster/多实例、除本案 APPEND fence 冲突外的其他 Redis 故障（断连/超时/OOM/只读等）、有界面人工观察、其他页面/工具场景；真实构造只覆盖本案一种 Transcript 写失败，不外推到所有 Redis 故障。
