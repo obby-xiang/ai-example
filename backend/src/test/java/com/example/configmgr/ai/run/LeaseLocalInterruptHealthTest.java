@@ -49,20 +49,20 @@ import static org.mockito.Mockito.when;
  */
 class LeaseLocalInterruptHealthTest {
 
-	/** 生产键形：run 租约带 {@code {run:<runId>}} tag（三键同槽脚本才可能成立）。 */
-	private static final String LEASE_A = "ai:lease:run:{run:cancel-a}";
+	/** 生产键形：run 租约带 {@code {<tenantId>:<userId>}} tag（三键同槽脚本才可能成立）。 */
+	private static final String LEASE_A = "ai:lease:run:{1:101}:run:cancel-a";
 
 	/** 与租约键同槽的 fence 键（{@link LeaseService#acquireFenced} 的第三键）。 */
-	private static final String FENCE_A = "ai:fence:run:{run:cancel-a}";
+	private static final String FENCE_A = "ai:fence:run:{1:101}:run:cancel-a";
 
 	/** 同实例上另一个正常轮次（从未持租、也没有墓碑）。 */
-	private static final String LEASE_B = "ai:lease:run:{run:cancel-b}";
+	private static final String LEASE_B = "ai:lease:run:{1:101}:run:cancel-b";
 
 	/** 第二个正常轮次（"中断之后的下一拍"）。 */
-	private static final String LEASE_C = "ai:lease:run:{run:cancel-c}";
+	private static final String LEASE_C = "ai:lease:run:{1:101}:run:cancel-c";
 
 	/** 只用来把"设施刚被 PING 证过一遍"铺成前置状态。 */
-	private static final String LEASE_PROBE = "ai:lease:run:{run:cancel-probe}";
+	private static final String LEASE_PROBE = "ai:lease:run:{1:101}:run:cancel-probe";
 
 	/**
 	 * 资源锁（{@code ai:lock:task|job:*}）：<b>无 hash tag、无 fence</b>，owner 由调用方给出，

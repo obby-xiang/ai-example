@@ -8,6 +8,7 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -928,6 +929,75 @@ class SpToolCallingManagerHostStartCallbackTest {
 				.containsEntry("jobStatus", "RUNNING");
 	}
 
+	@Test
+	void exportClaimUnavailableKeepsApprovedUnclaimedAndRecoversToSingleJob() {
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+		this.store.exportClaimFailure = new com.example.configmgr.common.AiStateUnavailableException("redis down");
+
+		org.assertj.core.api.Assertions.assertThatThrownBy(
+						() -> this.manager.resolvePending(RUN_ID, prompt(), pending))
+				.isInstanceOfSatisfying(com.example.configmgr.ai.run.StreamViolationException.class, ex -> {
+					assertThat(ex.getCode())
+							.isEqualTo(com.example.configmgr.ai.run.StreamViolationException.STATE_UNAVAILABLE);
+					assertThat(ex.getCause()).isInstanceOf(com.example.configmgr.common.AiStateUnavailableException.class);
+				});
+		PendingToolCall afterFailure = settled(pending);
+		assertThat(afterFailure.getStatus()).isEqualTo(PendingToolCall.APPROVED);
+		assertThat(afterFailure.isExecuted()).isFalse();
+		assertThat(afterFailure.getCreatedJobId()).isNull();
+		assertThat(afterFailure.getResolvedAtMs()).isZero();
+		assertThat(this.store.idemFor(RUN_ID, pending.getToolCallId())).isNull();
+		verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
+
+		String text = this.manager.resolvePending(RUN_ID, prompt(), settled(pending));
+
+		assertThat(text).contains("作业 #" + JOB_ID);
+		verify(this.launchService, times(1)).launch(any(ExportJobInput.class), any());
+		assertThat(this.store.claimAttempts.get()).isEqualTo(2);
+		PendingToolCall executed = settled(pending);
+		assertThat(executed.isExecuted()).isTrue();
+		assertThat(executed.getCreatedJobId()).isEqualTo(JOB_ID);
+		assertThat(executed.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+	}
+
+	@Test
+	void staleExportClaimSettlesBlockedWithoutClaimOrJob() {
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+		this.store.exportClaimResult = new RunStore.ClaimResult(RunStore.ClaimOutcome.STALE, 0L, 0L);
+
+		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).contains("PRECHECK_STALE");
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.getStatus()).isEqualTo(PendingToolCall.BLOCKED);
+		assertThat(settled.effectiveCode()).isEqualTo(com.example.configmgr.common.ErrorCodes.PRECHECK_STALE);
+		assertThat(settled.isExecuted()).isFalse();
+		assertThat(this.store.claimAttempts.get()).isEqualTo(1);
+		assertThat(this.store.idemFor(RUN_ID, pending.getToolCallId())).isNull();
+		verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
+		verify(this.preflight, never()).inspect(eq(AiToolNames.START_EXPORT), anyString(), any(),
+				any(), any(), anyBoolean());
+	}
+
+	@Test
+	void missingConfirmedDraftFailsUnavailableWithoutSettleClaimOrJob() {
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+		when(this.draftStore.readConfirmed(eq(RUN_ID), anyString())).thenReturn(null);
+
+		org.assertj.core.api.Assertions.assertThatThrownBy(
+						() -> this.manager.resolvePending(RUN_ID, prompt(), pending))
+				.isInstanceOfSatisfying(com.example.configmgr.ai.run.StreamViolationException.class,
+						ex -> assertThat(ex.getCode())
+								.isEqualTo(com.example.configmgr.ai.run.StreamViolationException.STATE_UNAVAILABLE));
+		PendingToolCall afterFailure = settled(pending);
+		assertThat(afterFailure.getStatus()).isEqualTo(PendingToolCall.APPROVED);
+		assertThat(afterFailure.isExecuted()).isFalse();
+		assertThat(afterFailure.getCreatedJobId()).isNull();
+		assertThat(this.store.claimAttempts.get()).isZero();
+		assertThat(this.store.idemFor(RUN_ID, pending.getToolCallId())).isNull();
+		verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
+	}
+
 	private void timeoutLaunch(boolean notifyCreatedJob) {
 		when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
 			if (notifyCreatedJob) {
@@ -1022,6 +1092,9 @@ class SpToolCallingManagerHostStartCallbackTest {
 	 */
 	private static final class TestRunStore extends InMemoryRunStore {
 
+		private final java.util.concurrent.atomic.AtomicInteger claimAttempts =
+				new java.util.concurrent.atomic.AtomicInteger();
+
 		private volatile boolean failLedgerRead;
 
 		private volatile Map<String, Object> deferredLedger;
@@ -1031,6 +1104,10 @@ class SpToolCallingManagerHostStartCallbackTest {
 		/** 结算读回的 fresh 副本（null = 与 pending 同实例）。 */
 		private volatile PendingToolCall settlementCopy;
 
+		private volatile RunStore.ClaimResult exportClaimResult;
+
+		private volatile RuntimeException exportClaimFailure;
+
 		@Override
 		public PendingToolCall pendingLenient(String runId, String toolCallId) {
 			PendingToolCall copy = this.settlementCopy;
@@ -1038,6 +1115,29 @@ class SpToolCallingManagerHostStartCallbackTest {
 				return copy;
 			}
 			return super.pendingLenient(runId, toolCallId);
+		}
+
+		@Override
+		public RunStore.ClaimResult tryClaimExecution(String runId, String toolCallId, String executedBy) {
+			this.claimAttempts.incrementAndGet();
+			return super.tryClaimExecution(runId, toolCallId, executedBy);
+		}
+
+		@Override
+		public RunStore.ClaimResult tryClaimExportExecution(String runId, String toolCallId, String executedBy,
+				String confirmedKey, String latestKey) {
+			RuntimeException failure = this.exportClaimFailure;
+			if (failure != null) {
+				this.exportClaimFailure = null;
+				this.claimAttempts.incrementAndGet();
+				throw failure;
+			}
+			RunStore.ClaimResult override = this.exportClaimResult;
+			if (override != null) {
+				this.claimAttempts.incrementAndGet();
+				return override;
+			}
+			return super.tryClaimExportExecution(runId, toolCallId, executedBy, confirmedKey, latestKey);
 		}
 
 		@Override

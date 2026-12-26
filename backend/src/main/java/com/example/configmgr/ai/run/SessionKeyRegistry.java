@@ -56,7 +56,7 @@ import java.util.function.Function;
  * <h2>hash tag 口径（Cluster 同槽要求）</h2>
  * 判定标准 = <b>"它是不是 {@code deleteRun} 手里那一轮 14 键中的一员"</b>（这一族全部同 tag ⇒ 同槽）：
  * <ul>
- * <li><b>带 {@code {<tenantId>:<userId>:run:<runId>}} tag</b>（14 键，全在 {@link RunStore}/{@link AiTaskCreationStore} 的键方法里；
+ * <li><b>带 {@code {<tenantId>:<userId>}} tag（runId 在 tag 外）</b>（14 键，全在 {@link RunStore}/{@link AiTaskCreationStore} 的键方法里；
  * 无身份上下文 = 拼键失败，不存在无身份键形）：
  * {@code ai:run:} / {@code ai:runstate:} / {@code ai:pending:} / {@code ai:claim:} /
  * {@code ai:ledger:} / {@code ai:idem:} /
@@ -83,7 +83,7 @@ import java.util.function.Function;
  * 本表是<b>声明</b>，不是"续期执行器"：执行点仍在 {@link RunStore}（它持有 Redis 与 TTL 配置），
  * 但 run 级键的取键由 {@link #renewalKeys(Renewal)} 派生；会话级键及本表未登记的键（如
  * {@code ai:session:runs} / {@code ai:session:active} / {@code ai:tx:} / {@code chat:mem} /
- * {@code ai:export:draft/confirmed} / {@code ai:creq:} 等）由对应续期路径显式维护，新增键需同步
+ * {@code ai:export:draft/confirmed/latest} / {@code ai:creq:} 等）由对应续期路径显式维护，新增键需同步
  * 核对本表与这些路径。
  */
 public final class SessionKeyRegistry {
@@ -242,7 +242,7 @@ public final class SessionKeyRegistry {
                 || SettlementObservationStore.KEY_PREFIX.equals(prefix)) {
             return TenantKeyScope.scoped(prefix, 1L, 1L, "<runId>");
         }
-        return RunKeyScope.scoped(prefix, 1L, 1L, "<runId>");
+        return RunKeyScope.tenantUserScoped(prefix, 1L, 1L, "<runId>");
     }
 
     /**

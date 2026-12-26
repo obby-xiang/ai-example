@@ -1,11 +1,13 @@
 package com.example.configmgr.ai.session;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.gate.ToolTargetResolver;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ClientRequestRegistry;
 import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.FrameStore;
+import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
@@ -15,6 +17,7 @@ import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.job.entity.Job;
 import io.lettuce.core.RedisFuture;
 import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import lombok.extern.slf4j.Slf4j;
@@ -1296,8 +1299,14 @@ public class AiSessionPurgeService {
         try {
             this.exportFilterDraftStore.delete(sessionId, runId);
             for (var pending : this.runStore.pendingsLenient(runId)) {
-                if (pending != null && StringUtils.isNotBlank(pending.getToolCallId())) {
+                if (pending == null || StringUtils.isBlank(pending.getToolCallId())) {
+                    continue;
+                }
+                Long taskId = exportTaskIdOf(pending);
+                if (taskId == null) {
                     this.exportFilterDraftStore.deleteConfirmed(runId, pending.getToolCallId());
+                } else {
+                    this.exportFilterDraftStore.deleteConfirmed(runId, pending.getToolCallId(), taskId);
                 }
             }
         } catch (RuntimeException ex) {
@@ -1305,6 +1314,13 @@ public class AiSessionPurgeService {
                     sessionId, runId, safeLogThrowable(ex));
             errors.add("run[" + runId + "]: export filter draft deletion failed (retryable): " + safeFailure());
         }
+    }
+
+    private static Long exportTaskIdOf(PendingToolCall pending) {
+        if (ToolTargetResolver.jobTypeOf(pending.getName()) != Job.JobType.EXPORT) {
+            return null;
+        }
+        return ToolTargetResolver.taskIdOf(pending.getArguments());
     }
 
     /**

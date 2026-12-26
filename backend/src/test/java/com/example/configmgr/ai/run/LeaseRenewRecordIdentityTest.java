@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <h2>被钉住的缺陷</h2>
  * {@code markDriving(lease, alive)} 的判据（"这一轮还需要我活着吗"）跑在 {@link LeaseService} 自建的
  * <b>裸单线程续租调度器</b>上，那里没有请求身份；而判据读的快照/租约键<b>由身份拼出</b>
- * （{@code ai:run:{<t>:<u>:run:<id>}}）。因此：
+ * （{@code ai:run:{<t>:<u>}:run:<id>}）。因此：
  * <ul>
  * <li>判据在续租线程上用线程身份读 ⇒ 恒命中 legacy 键 ⇒ 恒 {@code null} ⇒ 判"驱动者已不在"；</li>
  * <li>结果 = <b>第一拍就主动还租</b> + 停续租 ⇒ fence 不再推进，另一实例可接管 ⇒ <b>双驱动窗口</b>。</li>

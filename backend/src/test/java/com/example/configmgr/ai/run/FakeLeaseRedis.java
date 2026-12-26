@@ -2,8 +2,11 @@ package com.example.configmgr.ai.run;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.lettuce.core.RedisFuture;
 import io.lettuce.core.ScanArgs;
 import io.lettuce.core.ScanCursor;
@@ -84,6 +87,9 @@ public final class FakeLeaseRedis {
 	/** 解析快照 JSON（复刻 Lua 侧 {@code cjson.decode}；只读 status / cancelled 两个字段）。 */
 	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
+	private static final ObjectReader STRICT_TREE_READER = MAPPER.reader()
+			.with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
+
 	/** 脚本分派标记（必须与 {@link LeaseService} 脚本正文里的注释一致）。 */
 	static final String ACQUIRE_MARK = "LEASE_ACQUIRE";
 
@@ -126,6 +132,12 @@ public final class FakeLeaseRedis {
 
 	/** 决策 guard 与完整 pending 的同槽原子写（与 {@code RunStore#DECIDE_PENDING_SCRIPT} 注释一致）。 */
 	static final String DECIDE_PENDING_MARK = "DECIDE_PENDING";
+
+	/** EXPORT 批准：guard、pending 与 task latest 同槽原子写（五键）。 */
+	static final String EXPORT_DECIDE_MARK = "EXPORT_DECIDE_ATOMIC";
+
+	/** EXPORT 认领：claim、pending、fence、cancel、confirmed、latest 同槽原子校验与认领（六键）。 */
+	static final String EXPORT_CLAIM_MARK = "EXPORT_CLAIM_ATOMIC";
 
 	/** 取消收敛：原 epoch 内未认领未执行的 PENDING/APPROVED 同槽写取消结局。 */
 	static final String CANCEL_PENDING_MARK = "CANCEL_PENDING";
@@ -370,6 +382,10 @@ public final class FakeLeaseRedis {
 
 	volatile boolean claimTtlWriteFails;
 
+	volatile String exportDecisionFailureOutcome;
+
+	volatile String exportClaimFailureOutcome;
+
 	public void failClaimFenceRead() {
 		this.claimFenceReadFails = true;
 	}
@@ -380,6 +396,14 @@ public final class FakeLeaseRedis {
 
 	public void failClaimTtlWrite() {
 		this.claimTtlWriteFails = true;
+	}
+
+	public void failExportDecisionWith(String outcome) {
+		this.exportDecisionFailureOutcome = outcome;
+	}
+
+	public void failExportClaimWith(String outcome) {
+		this.exportClaimFailureOutcome = outcome;
 	}
 
 	/**
@@ -1057,6 +1081,12 @@ public final class FakeLeaseRedis {
 			touchTtl(key, Duration.ofMillis(Long.parseLong(str(args.get(2)))));
 			return 1L;
 		}
+		if (body.contains(EXPORT_DECIDE_MARK)) {
+			return exportDecidePending(new ArrayList<>(keys), new ArrayList<>(args));
+		}
+		if (body.contains(EXPORT_CLAIM_MARK)) {
+			return exportClaimExecution(new ArrayList<>(keys), new ArrayList<>(args));
+		}
 		if (body.contains(CANCEL_PENDING_MARK)) {
 			// 取消脚本（{@code RunStore.CANCEL_PENDING_SCRIPT}）：fence(epoch) → pending 状态/证据
 			// → claim 位 → decided 前置；成功才同槽写 pending/decided 并续三键 TTL。
@@ -1217,6 +1247,262 @@ public final class FakeLeaseRedis {
 			touchTtl(claimKey, ttl);
 		}
 		return List.of(1L, "CANCELLED");
+	}
+
+	/**
+	 * {@code -- EXPORT_DECIDE_ATOMIC}：逐行复刻 {@code RunStore#EXPORT_DECIDE_PENDING_SCRIPT}。
+	 */
+	private List<Object> exportDecidePending(List<?> keys, List<Object> args) {
+		String pendingKey = str(keys.get(0));
+		String decidedKey = str(keys.get(1));
+		String claimKey = str(keys.get(2));
+		String confirmedKey = str(keys.get(3));
+		String latestKey = str(keys.get(4));
+		String field = str(args.get(0));
+		String fullPendingJson = str(args.get(1));
+		String decidedValue = str(args.get(2));
+		Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(3))));
+		String runId = str(args.get(4));
+		Map<String, String> pending = table(pendingKey);
+		String raw = pending.get(field);
+		if (raw == null) {
+			return List.of(0L, "", "MISSING");
+		}
+		Map<String, Object> obj;
+		try {
+			obj = MAPPER.readValue(raw, Map.class);
+		}
+		catch (Exception ex) {
+			return List.of(0L, "", "BAD_PENDING");
+		}
+		if (!"PENDING".equals(String.valueOf(obj.get("status")))) {
+			return List.of(0L, "", "CONFLICT_STATUS");
+		}
+		String prev = table(decidedKey).get(field);
+		if (prev != null) {
+			return List.of(0L, prev, "CONFLICT_DECIDED");
+		}
+		boolean evidence = Boolean.TRUE.equals(obj.get("executed")) || number(obj.get("claimedAtMs")) > 0L
+				|| number(obj.get("claimedEpoch")) > 0L || number(obj.get("executedAtMs")) > 0L
+				|| obj.get("executedBy") != null;
+		Map<String, String> claim = this.hashTables.get(claimKey);
+		if ((claim != null && claim.containsKey(field)) || evidence) {
+			return List.of(0L, "", "CONFLICT_CLAIMED");
+		}
+		String confirmedRaw = this.strings.get(confirmedKey);
+		if (confirmedRaw == null) {
+			return List.of(0L, "", "CONFIRMED_MISSING");
+		}
+		JsonNode confirmed = readStrictTree(confirmedRaw);
+		if (confirmed == null || !validDraftNode(confirmed)) {
+			return List.of(0L, "", "CONFIRMED_INVALID");
+		}
+		long confirmedPttl = pttlMs(confirmedKey);
+		if (confirmedPttl <= 0L) {
+			return List.of(0L, "", "CONFIRMED_EXPIRED");
+		}
+		long nextSequence = 1L;
+		String latestRaw = this.strings.get(latestKey);
+		if (latestRaw != null) {
+			JsonNode latest = readStrictTree(latestRaw);
+			if (latest == null || !validLatestNode(latest)) {
+				return List.of(0L, "", "LATEST_INVALID");
+			}
+			nextSequence = latest.get("sequence").longValue() + 1L;
+		}
+		if (this.exportDecisionFailureOutcome != null) {
+			return List.of(0L, "", this.exportDecisionFailureOutcome);
+		}
+		ObjectNode latest = ((ObjectNode) confirmed).deepCopy();
+		latest.put("ownerRunId", runId);
+		latest.put("ownerToolCallId", field);
+		latest.put("sequence", nextSequence);
+		try {
+			this.strings.put(latestKey, MAPPER.writeValueAsString(latest));
+			touchTtl(latestKey, Duration.ofMillis(confirmedPttl));
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException(ex);
+		}
+		pending.put(field, fullPendingJson);
+		table(decidedKey).put(field, decidedValue);
+		touchTtl(pendingKey, ttl);
+		touchTtl(decidedKey, ttl);
+		if (claim != null) {
+			touchTtl(claimKey, ttl);
+		}
+		return List.of(1L, decidedValue, "APPLIED");
+	}
+
+	/**
+	 * {@code -- EXPORT_CLAIM_ATOMIC}：逐行复刻 {@code RunStore#CLAIM_EXPORT_EXECUTION_SCRIPT}。
+	 */
+	private List<Object> exportClaimExecution(List<?> keys, List<Object> args) {
+		String claimKey = str(keys.get(0));
+		String pendingKey = str(keys.get(1));
+		String fenceKey = str(keys.get(2));
+		String cancelKey = str(keys.get(3));
+		String confirmedKey = str(keys.get(4));
+		String latestKey = str(keys.get(5));
+		String field = str(args.get(0));
+		long epoch = Long.parseLong(str(args.get(1)));
+		String instance = str(args.get(2));
+		long claimedAtMs = Long.parseLong(str(args.get(3)));
+		Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(4))));
+		String runId = str(args.get(5));
+		if (this.claimFenceReadFails) {
+			throw new IllegalStateException("模拟 CLAIM_EXECUTION fence 读失败");
+		}
+		long fence = parseOrZero(this.strings.getOrDefault(fenceKey, "0"));
+		if (epoch > 0L && fence > epoch) {
+			return List.of(0L, "STALE_EPOCH", fence);
+		}
+		if (this.strings.containsKey(cancelKey) || this.setsByKey.containsKey(cancelKey)
+				|| this.hashTables.containsKey(cancelKey)) {
+			return List.of(0L, "CANCELLED", fence);
+		}
+		if (this.claimPendingReadFails) {
+			throw new IllegalStateException("模拟 CLAIM_EXECUTION pending 读失败");
+		}
+		Map<String, String> pending = table(pendingKey);
+		String raw = pending.get(field);
+		if (raw == null) {
+			return List.of(0L, "MISSING", fence);
+		}
+		Map<String, Object> obj;
+		try {
+			obj = MAPPER.readValue(raw, Map.class);
+		}
+		catch (Exception ex) {
+			return List.of(0L, "BAD_PENDING", fence);
+		}
+		String status = String.valueOf(obj.get("status"));
+		if (!"APPROVED".equals(status) && !"PENDING".equals(status) && !"EXECUTED".equals(status)) {
+			return List.of(0L, "CONFLICT_STATUS", fence);
+		}
+		boolean evidence = Boolean.TRUE.equals(obj.get("executed")) || number(obj.get("claimedAtMs")) > 0L
+				|| number(obj.get("claimedEpoch")) > 0L || number(obj.get("executedAtMs")) > 0L
+				|| obj.get("executedBy") != null;
+		Map<String, String> claim = this.hashTables.get(claimKey);
+		if (evidence || (claim != null && claim.containsKey(field))) {
+			return List.of(0L, "ALREADY_CLAIMED", fence);
+		}
+		String confirmedRaw = this.strings.get(confirmedKey);
+		if (confirmedRaw == null) {
+			return List.of(0L, "STALE", fence);
+		}
+		JsonNode confirmed;
+		JsonNode latest;
+		confirmed = readStrictTree(confirmedRaw);
+		String latestRaw = this.strings.get(latestKey);
+		if (latestRaw == null) {
+			return List.of(0L, "STALE", fence);
+		}
+		latest = readStrictTree(latestRaw);
+		if (confirmed == null || latest == null
+				|| !validDraftNode(confirmed) || !validLatestNode(latest)) {
+			return List.of(0L, "STALE", fence);
+		}
+		if (pttlMs(confirmedKey) <= 0L || pttlMs(latestKey) <= 0L) {
+			return List.of(0L, "STALE", fence);
+		}
+		if (!runId.equals(latest.path("ownerRunId").asText(null))
+				|| !field.equals(latest.path("ownerToolCallId").asText(null))) {
+			return List.of(0L, "STALE", fence);
+		}
+		if (!revisionKey(confirmed.get("revision")).equals(revisionKey(latest.get("revision")))
+				|| !confirmed.path("items").equals(latest.path("items"))) {
+			return List.of(0L, "STALE", fence);
+		}
+		if (this.exportClaimFailureOutcome != null) {
+			return List.of(0L, this.exportClaimFailureOutcome, fence);
+		}
+		obj.put("claimedAtMs", claimedAtMs);
+		obj.put("claimedEpoch", epoch);
+		obj.put("executed", true);
+		obj.put("executedBy", instance);
+		table(claimKey).put(field, epoch + "|" + instance);
+		try {
+			pending.put(field, MAPPER.writeValueAsString(obj));
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException(ex);
+		}
+		if (this.claimTtlWriteFails) {
+			throw new IllegalStateException("模拟 CLAIM_EXECUTION TTL 写失败（HSET 已生效、不回滚）");
+		}
+		touchTtl(claimKey, ttl);
+		touchTtl(pendingKey, ttl);
+		return List.of(1L, "WON", fence);
+	}
+
+	private static JsonNode readStrictTree(String raw) {
+		try {
+			return STRICT_TREE_READER.readTree(raw);
+		}
+		catch (Exception ex) {
+			return null;
+		}
+	}
+
+	private static boolean validDraftNode(JsonNode node) {
+		if (node == null || !node.isObject()) {
+			return false;
+		}
+		if (node.has("ownerRunId") || node.has("ownerToolCallId") || node.has("sequence")) {
+			return false;
+		}
+		JsonNode items = node.get("items");
+		if (items == null || !items.isArray() || !validRevisionNode(node.get("revision"))) {
+			return false;
+		}
+		for (JsonNode item : items) {
+			if (item == null || !item.isObject()) {
+				return false;
+			}
+			JsonNode defCode = item.get("defCode");
+			if (defCode == null || !defCode.isTextual() || defCode.asText().isEmpty()) {
+				return false;
+			}
+			JsonNode conditions = item.get("conditions");
+			if (conditions == null || !conditions.isObject()) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static boolean validLatestNode(JsonNode node) {
+		if (node == null || !node.isObject()) {
+			return false;
+		}
+		JsonNode items = node.get("items");
+		if (items == null || !items.isArray() || !validRevisionNode(node.get("revision"))) {
+			return false;
+		}
+		JsonNode ownerRunId = node.get("ownerRunId");
+		JsonNode ownerToolCallId = node.get("ownerToolCallId");
+		if (ownerRunId == null || !ownerRunId.isTextual() || ownerRunId.asText().isEmpty()
+				|| ownerToolCallId == null || !ownerToolCallId.isTextual() || ownerToolCallId.asText().isEmpty()) {
+			return false;
+		}
+		JsonNode sequence = node.get("sequence");
+		return sequence != null && sequence.isIntegralNumber() && sequence.canConvertToLong()
+				&& sequence.longValue() > 0L;
+	}
+
+	private static boolean validRevisionNode(JsonNode revision) {
+		if (revision == null) {
+			return false;
+		}
+		if (revision.isIntegralNumber() && revision.canConvertToLong()) {
+			return revision.longValue() > 0L;
+		}
+		return revision.isTextual() && revision.asText().matches("[1-9][0-9]*");
+	}
+
+	private static String revisionKey(JsonNode revision) {
+		return revision.isTextual() ? revision.asText() : String.valueOf(revision.longValue());
 	}
 
 	/**
@@ -1863,6 +2149,52 @@ public final class FakeLeaseRedis {
 		return this.strings.get(key);
 	}
 
+	/** 铺一个带 TTL 的 STRING 键（测试语料：confirmed/latest 等）。 */
+	void seedString(String key, String value, Duration ttl) {
+		this.strings.put(key, value);
+		touchTtl(key, ttl);
+	}
+
+	/** 铺一个无 TTL 的 STRING 键（用于"无过期"非法语料）。 */
+	void seedStringWithoutTtl(String key, String value) {
+		this.expiries.remove(key);
+		this.deadlines.remove(key);
+		this.strings.put(key, value);
+	}
+
+	/** Redis {@code PTTL} 语义：不存在 -2，无过期 -1，否则剩余毫秒。 */
+	long pttlMs(String key) {
+		if (!this.strings.containsKey(key)) {
+			return -2L;
+		}
+		Long deadline = this.deadlines.get(key);
+		if (deadline == null) {
+			return -1L;
+		}
+		long remaining = deadline - this.clockMs.get();
+		return remaining > 0L ? remaining : -2L;
+	}
+
+	private static Long positiveLong(JsonNode node) {
+		if (node == null || node.isNull() || node.isMissingNode()) {
+			return null;
+		}
+		if (node.isIntegralNumber()) {
+			long value = node.asLong();
+			return value >= 1L ? value : null;
+		}
+		if (node.isTextual()) {
+			try {
+				long value = Long.parseLong(node.asText());
+				return value >= 1L ? value : null;
+			}
+			catch (NumberFormatException ex) {
+				return null;
+			}
+		}
+		return null;
+	}
+
 	/** 键当前记录的 TTL（未设置返回 null；续租会写回配置的租约 TTL）。 */
 	public Duration expiry(String key) {
 		return this.expiries.get(key);
@@ -1915,7 +2247,7 @@ public final class FakeLeaseRedis {
 		this.epochCounter.set(value);
 	}
 
-	/** 铺某个<b>per-run 计数器</b>的当前值（新口径：{@code ai:lease:epoch:{run:<runId>}}）。 */
+	/** 铺某个<b>per-run 计数器</b>的当前值（{@code ai:lease:epoch:{<tenantId>:<userId>}:run:<runId>}）。 */
 	void seedEpoch(String epochKey, long value) {
 		this.strings.put(epochKey, String.valueOf(value));
 	}

@@ -3,6 +3,7 @@ package com.example.configmgr.ai.tools;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
@@ -83,6 +84,29 @@ class AiToolsWorkspaceStateSelectionTest {
         assertThat(text).contains("已初始化选择: false")
                 .contains("已保存配置项: （未初始化）")
                 .doesNotContain("已明确清空");
+    }
+
+    @Test
+    void workspaceStateShowsSelectionAndExplicitNoFilterTogether() {
+        Task task = task();
+        task.setItems(List.of(item("CURRENCY")));
+        task.setSettingsJson("{\"selectionInitialized\":true}");
+        TaskService localTasks = mock(TaskService.class);
+        JobService localJobs = mock(JobService.class);
+        when(localTasks.findById(TASK_ID)).thenReturn(task);
+        when(localTasks.getFiles(TASK_ID)).thenReturn(List.of());
+        when(localJobs.findByTaskId(TASK_ID)).thenReturn(List.of());
+        ExportFilterDraftStore store = mock(ExportFilterDraftStore.class);
+        when(store.readLatestConfirmed(TASK_ID)).thenReturn(List.of());
+        AiTools localTools = new AiTools(mock(DefinitionService.class), localTasks, localJobs,
+                mock(RunStore.class), mock(DefinitionSlotCatalog.class));
+        localTools.setExportFilterDraftStore(store);
+
+        String text = localTools.getWorkspaceState(TASK_ID);
+
+        assertThat(text).contains("已初始化选择: true")
+                .contains("已保存配置项: CURRENCY")
+                .contains("已确认筛选条件: 用户确认不筛选（全部数据）");
     }
 
     private static TaskItem item(String defCode) {

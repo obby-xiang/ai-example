@@ -145,8 +145,8 @@ class ClusterSlotTest {
 			.as("幂等索引与台账同一个原子步落库").containsKey(RunStore.idemField(RUN_ID, "call-1"));
 		assertThat(this.store.idemFor(RUN_ID, "call-1")).as("读口命中索引").isNotNull();
 
-		// 键名解释：两族各自同槽（hash tag = {run:<runId>}），且 tag 用的就是 runId 本身。
-		assertThat(this.store.runKey(RUN_ID)).contains("{1:101:run:" + RUN_ID + "}");
+		// 键名解释：两族各自同槽（hash tag = {<tenantId>:<userId>}），runId 在 tag 外。
+		assertThat(this.store.runKey(RUN_ID)).contains("{1:101}:run:" + RUN_ID);
 		assertThat(FakeLeaseRedis.slot(this.store.runKey(RUN_ID)))
 			.as("FENCED_SET：快照与 fence 必须同槽").isEqualTo(FakeLeaseRedis.slot(this.store.fenceKey(RUN_ID)));
 		assertThat(FakeLeaseRedis.slot(this.store.ledgerKey(RUN_ID)))
@@ -156,7 +156,7 @@ class ClusterSlotTest {
 	// ── R1-05：deleteRun 的 14 键同槽，一条 DEL 原子清空 ─────────────────────
 
 	/**
-	 * 一轮的<b>14 个键必须落同一槽</b>（tag = {@code {<tenantId>:<userId>:run:<runId>}}，且不许留旧裸键形）。
+	 * 一轮的<b>14 个键必须落同一槽</b>（tag = {@code {<tenantId>:<userId>}}，runId 在 tag 外，且不许留旧裸键形）。
 	 *
 	 * <p>为什么是"全部 14"而不是"多键脚本用到的那几个"：{@code deleteRun} 用<b>一条</b>
 	 * {@code DEL} 清这一轮的全部键 —— 只要有一个键在别的槽上，这条命令在 Cluster 下就会被拆成
@@ -172,8 +172,8 @@ class ClusterSlotTest {
 				AiTaskCreationStore.runSlotKey(RUN_ID)));
 
 		assertThat(keys).as("14 个键两两不同（拼接口没把两个键名合成一个）").hasSize(14);
-		assertThat(keys).allSatisfy(key -> assertThat(key).as("键形必须带 {1:101:run:<runId>} tag")
-			.contains("{1:101:run:" + RUN_ID + "}"));
+		assertThat(keys).allSatisfy(key -> assertThat(key).as("键形必须带 {1:101} tag 且 runId 在 tag 外")
+			.contains("{1:101}:run:" + RUN_ID));
 		int slot = FakeLeaseRedis.slot(this.store.runKey(RUN_ID));
 		assertThat(keys).allSatisfy(key -> assertThat(FakeLeaseRedis.slot(key)).as("同槽：%s", key).isEqualTo(slot));
 
@@ -222,13 +222,15 @@ class ClusterSlotTest {
 				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
 			leaseKey = this.store.runLeaseKey(RUN_ID);
 		}
-		assertThat(leaseKey).as("键形带含身份的 hash tag").contains("{1:101:run:" + RUN_ID + "}");
+		assertThat(leaseKey).as("键形带含身份的 hash tag").contains("{1:101}:run:" + RUN_ID);
 		assertThat(RunStore.runIdFromLeaseKey(leaseKey)).as("带身份的当前键形")
 			.isEqualTo(RUN_ID);
 		assertThat(RunStore.runIdFromLeaseKey(RunStore.LEASE_RUN_PREFIX + RUN_ID)).as("无身份裸键不得被猜成 runId")
 			.isNull();
 		assertThat(RunStore.runIdFromLeaseKey(RunStore.LEASE_RUN_PREFIX + "{run:" + RUN_ID + "}"))
 			.as("不含身份段的 tag 同样不得被猜成 runId").isNull();
+		assertThat(RunStore.runIdFromLeaseKey(RunStore.LEASE_RUN_PREFIX + "{1:101:run:" + RUN_ID + "}"))
+			.as("旧 tag 内含 runId 的键形不再被接受").isNull();
 		assertThat(RunStore.runIdFromLeaseKey("ai:lock:task:7")).as("不是租约键 ⇒ null（判据退化，不误判）").isNull();
 	}
 

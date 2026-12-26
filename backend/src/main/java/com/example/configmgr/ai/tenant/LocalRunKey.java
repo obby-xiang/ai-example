@@ -10,9 +10,9 @@ package com.example.configmgr.ai.tenant;
  * A 的工具计数让 B 被判成"有副作用"。
  *
  * <h2>键形</h2>
- * 与 Redis run 级键<b>同一个 tag</b>（{@link RunKeyScope#tag(String)}）：
- * {@code {<tenantId>:<userId>:run:<runId>}}。无身份时拼键直接失败 —— 没有无身份本地桶，
- * 也不把调用者的身份借给无记录身份的轮次。
+ * 使用 {@link RunKeyScope#tag(TenantUser, String)} 的旧形 {@code {<tenantId>:<userId>:run:<runId>}}
+ * （身份与 runId 同在 tag 内，与 RunStore 系列新形 {@code {<tenantId>:<userId>}:run:<runId>} 不同）。
+ * 无身份时拼键直接失败 —— 没有无身份本地桶，也不把调用者的身份借给无记录身份的轮次。
  *
  * <h2>键由谁提供</h2>
  * 每个调用点<b>已经</b>在自己的记录身份作用域里（{@link RunContextScope}：续跑/交棒/看门狗节拍/

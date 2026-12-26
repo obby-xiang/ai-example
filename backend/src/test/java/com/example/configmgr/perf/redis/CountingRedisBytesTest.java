@@ -11,9 +11,9 @@ class CountingRedisBytesTest {
 	@Test
 	void requestEstimateIncludesScriptAndArguments() {
 		long withArgs = CountingRedis.estimateRequestBytes("return redis.call('DEL', KEYS[1])",
-				List.of("ai:run:{1:101:run:r1}"), List.of("payload-value-0123456789"));
+				List.of("ai:run:{1:101}:run:r1"), List.of("payload-value-0123456789"));
 		long withoutArgs = CountingRedis.estimateRequestBytes("return redis.call('DEL', KEYS[1])",
-				List.of("ai:run:{1:101:run:r1}"), List.of());
+				List.of("ai:run:{1:101}:run:r1"), List.of());
 		assertTrue(withArgs > withoutArgs, "ARGV bytes must be included");
 	}
 

@@ -134,7 +134,7 @@ class AiSessionPurgeControllerTest {
 				new ContextView(true, true, true, 0),
 				new SessionView(false, false),
 				new ClientCleanup("ai-mirror:1001", "cm.ai.form.draft.", List.of("call-1")),
-				List.of("run[r-1]: 14 键删除失败（可重试）：操作失败 ai:xevents:{1:101:run:r-1}"),
+				List.of("run[r-1]: 14 键删除失败（可重试）：操作失败 ai:xevents:{1:101}:run:r-1"),
 				List.of("run[r-2]: 取消标志未能写入 Redis（仅进程内生效） snapshotIdentity=1:101"));
 		when(this.service.purge(eq("1001"), anyString())).thenReturn(partial);
 
@@ -149,7 +149,7 @@ class AiSessionPurgeControllerTest {
 			.andExpect(jsonPath("$.deferred[0].reason").value("RUN_ACTIVE"));
 
 		assertThat(partial.errors()).hasSize(1);
-		assertThat(partial.errors().getFirst()).contains("14 键", "ai:xevents:{1:101:run:r-1}");
+		assertThat(partial.errors().getFirst()).contains("14 键", "ai:xevents:{1:101}:run:r-1");
 		assertThat(partial.warnings()).hasSize(1);
 		assertThat(partial.warnings().getFirst()).contains("Redis", "snapshotIdentity=1:101");
 		assertThat(partial.complete()).isFalse();

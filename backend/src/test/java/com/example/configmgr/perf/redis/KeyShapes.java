@@ -6,7 +6,7 @@ import java.util.List;
 /**
  * 候选协议的键形（与生产键形逐字对齐；候选新增键单独标注）。
  *
- * <p>所有 run 级键共享 {@code &#123;<tenantId>:<userId>:run:<runId>&#125;} hash tag；
+ * <p>所有 run 级键共享 {@code &#123;<tenantId>:<userId>&#125;} hash tag，runId 位于 tag 外；
  * 会话级 staging / 记忆 / purge 租约共享 {@code &#123;<sessionId>&#125;}。
  * legacy archive 键在生产里没有 hash tag（只能按前缀 SCAN 发现），候选协议增加同会话索引
  * {@code ai:ctx:archive:idx:...}，删除时读索引、对存档键走单键 pipeline（不假设同槽）。
@@ -53,11 +53,12 @@ public final class KeyShapes {
 
 	public static String tag(long tenantId, long userId, String runId) {
 		requireSafe(runId, "runId");
-		return "{" + tenantId + ":" + userId + ":run:" + runId + "}";
+		return "{" + tenantId + ":" + userId + "}";
 	}
 
 	public static String runKey(String prefix, long tenantId, long userId, String runId) {
-		return prefix + tag(tenantId, userId, runId);
+		requireSafe(runId, "runId");
+		return prefix + tag(tenantId, userId, runId) + ":run:" + runId;
 	}
 
 	public static List<String> runBaseKeys(long tenantId, long userId, String runId) {
@@ -81,7 +82,7 @@ public final class KeyShapes {
 
 	public static String frameAckKey(long tenantId, long userId, String runId, String token) {
 		requireSafe(token, "token");
-		return "ai:xack:" + token + ":" + tag(tenantId, userId, runId);
+		return runKey("ai:xack:", tenantId, userId, runId);
 	}
 
 	public static String xtrimKey(long tenantId, long userId, String runId) {

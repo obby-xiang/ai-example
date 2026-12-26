@@ -798,7 +798,7 @@ function parseRedisJson(raw, label) {
 }
 
 function redisKeysFor({sessionId, runId}) {
-    const runTag = `{${tenantId}:${userId}:run:${runId}}`
+    const runTag = `{${tenantId}:${userId}}:run:${runId}`
     const escapedSession = sessionId.replaceAll('%', '%25').replaceAll('{', '%7B').replaceAll('}', '%7D')
     const sessionTag = `{${escapedSession}}`
     const identity = `${tenantId}:${userId}:`

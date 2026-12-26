@@ -1355,6 +1355,202 @@
           "reason": "逐文件逐 hunk 核对最终暂存 18 文件（15 修改 + 3 新增），纳管 7、v4 排除 11 测试与 ledger 自身；fingerprint 与最终暂存 index 一致；证据沿用已批准 final-review-fix-1/ 与 review-fix-2/（compile 419 BUILD SUCCESS EXIT=0、package EXIT=0 jar 28a1591e…、RED 4/3F、GREEN 41/0、regression 15 类 124/5F/13E 含 3 既有基线、真实导出 #1249/预检 #1250/取消 #1251–#1253、backend.log 861 行 0 ERROR/28 WARN）；NOT_RUN 边界如实披露；独立 DeepSeek agent-2118 与 K3.1 Pro agent-2176 均 APPROVED；IDEA Reformat 4 生产文件无 diff；git diff --cached --check 退出 0。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:d4b6885838677928c760abd2a45d8b2356e45f63ba420ddb3094635dda5fbf22",
+      "status": "reviewed",
+      "reason": "本批为 filter-condition-facts Task 1（权威筛选事实读取与 get_workspace_state 三态）与 atomic-decision（RunStore 新键形、EXPORT 五键原子决策/六键原子认领、严格 JSON schema/类型保留深比较、写后 pcall 恢复、删除 confirmationFence/补偿发布）结合 K3 终审与二次复核 I1（confirmed 写前拒绝服务端保留字段 ownerRunId/ownerToolCallId/sequence）的最终提交；逐文件逐 hunk 核对最终暂存 69 tracked+4 新增=73 项与本次 ledger 追加记录，重点审查生产 23、cluster3-probe 脚本、3 份文档与 run-expiry 注释；确认保留已批准正常路径、未新增依赖/构建配置/越界实现；45 项后端测试与测试脚本按 v4 排除；本轮未重跑真实模型。",
+      "reviewedAt": "2026-12-26T21:51:30+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2115）；独立 DeepSeek 复审 agent-2114（ATOMIC-FINAL-INDEPENDENT-REVIEW-3）与 K3.1 Pro 终审 agent-2177（ATOMIC-FINAL-REVIEW-3）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "EXPORT 确认改为同槽原子决策/六键原子认领并新增任务最新确认索引 ai:export:latest:{tenantId:userId}:task:<taskId>；删除 confirmationFence、补偿发布与 fence 计数；确认缺失/过期/被新确认取代时返回 STALE 且不执行并输出 PRECHECK_STALE 固定文案。",
+          "reason": "K3 终审 C1/I1/I2 与已批准方案 PLAN-ATOMIC-DECISION：latest 只能由原子决策写，避免补偿发布与非原子状态；二次复核 I1 要求 confirmed 含服务端保留字段时写前失败。",
+          "impact": "RunStore/ConfirmGate/SpToolCallingManager/ExportFilterDraftStore/SessionActivityRenewal/AiSessionPurgeService 及 EXPORT 相关单测、真实 Cluster 探针与 §34 测试文档。"
+        },
+        {
+          "change": "get_workspace_state 新增已确认筛选条件三态输出（无已确认筛选记录、用户确认不筛选（全部数据）、完整 items JSON 或无法确认），并同步工具披露描述。",
+          "reason": "Task 1 用户规格要求模型读取权威已确认筛选事实，且无记录与明确不筛选必须分开。",
+          "impact": "AiTools 输出与描述、AiToolsWorkspaceFactsTest/PromptOnlyAlignmentContractTest/ToolDefinitionConvergenceTest 的锁定副本，行为仅影响 EXPORT 任务的工作区事实输出。"
+        },
+        {
+          "change": "RunStore 系列 run 级键形改为 prefix{tenantId:userId}:run:<runId>（身份进 tag、runId 在 tag 外），RecoveryWorkStore/LocalRunKey 保留旧形；LeaseService 取号键按 runRef 显式拼出。",
+          "reason": "同用户不同 run 共享 {tenantId:userId} 槽，使 EXPORT 决策/认领能把 pending/decided/claim 与 confirmed/latest 放进同一 Lua；旧形能力按批准保留给无关模块。",
+          "impact": "RunStore/RunKeyScope/LeaseService/AiTaskCreationStore/SessionKeyRegistry/ExportFilterDraftStore/RedisFrameStore 及键形脚本、运维文档与测试。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅 Javadoc 键形示例改为 ai:lease:epoch:{<tenantId>:<userId>}:run:<runId>，与 RunStore/LeaseService 新键形一致；无代码行为变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "12 hunks（+25/−15）：EXPORT 批准改调 tryApplyExportDecision（pending/decided/claim/confirmed/latest 五键），prepareExportConfirmation 返回 ExportSubmission(taskId) 并透传给决策；非 EXPORT 仍 tryApplyDecision；hasSameDefinitions 用 CollectionUtils.size 并对双侧空返回 true（空对空合法）；4 处注释与日志固定文案键形改为 {t:u}:run:<runId>（日志仍英文参数化 runId，不打印响应体）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "5 hunks（+32/−6）：新增 CONFIRMED_EXPORT_STALE_TEXT（PRECHECK_STALE 固定用户文案）；ensureConfirmedExportInput 读取异常改为抛 StreamViolationException(STATE_UNAVAILABLE) 保留 cause 并记 WARN；claimAtomically 对 START_EXPORT 调 tryClaimExportExecution（confirmed/latest 同槽六键，AiStateUnavailableException 包装 STATE_UNAVAILABLE），普通工具仍 tryClaimExecution；settleLostClaim 对 STALE 走 PRECHECK_STALE 并记 WARN。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/RedisDegradation.java",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅 Javadoc 键形示例更新为 ai:fence:run:{<tenantId>:<userId>}:run:<runId>。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/SettlementObservationStore.java",
+          "status": "checked",
+          "reason": "2 hunks（+2/−2）：仅 Javadoc 键形 tag 说明更新为 {<tenantId>:<userId>} tag（runId 在 tag 外）；无代码变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/AiTaskCreationStore.java",
+          "status": "checked",
+          "reason": "3 hunks（+3/−3）：runSlotKey 改调 RunKeyScope.tenantUserScoped（新键形，与 RunStore 同槽）；类注释同步新键形；无其他逻辑变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java",
+          "status": "checked",
+          "reason": "2 hunks（+2/−2）：仅注释键形示例更新为 ai:cancel:{<tenantId>:<userId>}:run:<runId>；cancelKey 行为未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅 Javadoc 键形示例同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅类注释取消键形示例同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseKeys.java",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅 Javadoc 键形示例同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "17 hunks（+42/−32）：epochKeyFor 改按 RunStore.runRefFromLeaseKey 显式拼 EPOCH_PREFIX 键（不再按 hash tag 推导，不同 run 独立计数器）；acquire 带 fence 入口闸对 RunStore 租约比较 tenant/user/runId（fence 用 parseTenantUserScopedKey），其它带 tag 租约保持同 tag 校验；epochKey 为 null 抛 IllegalArgumentException；4 处 notify 解析改 RunStore.runRefFromLeaseKey；注释同步，无新算子/线程/依赖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "6 hunks（+7/−7）：仅注释键形/tag 说明更新为 {<tenantId>:<userId>}:run:<runId>，trimKey/ackKey 仍走 RunStore.runScopedKey。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "2 hunks（+2/−2）：仅注释键形示例同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "32 hunks（+615/−28）：新增 EXPORT_JSON_LUA（严格原始 JSON 节点解析、重复键拒绝、decoded_array_valid、json_validate_draft 含 I1 拒绝 ownerRunId/ownerToolCallId/sequence 三保留字段、json_validate_latest、类型保留 json_equal、restore_string/restore_hash_field 与 redis.pcall 写后回滚）；EXPORT_DECIDE_PENDING_SCRIPT 五键原子写 guard/pending/latest（追加 owner 与 sequence，TTL=confirmed PTTL，失败 CONFIRMED_INVALID/LATEST_INVALID/WRITE_FAILED/ROLLBACK_FAILED）；CLAIM_EXPORT_EXECUTION_SCRIPT 六键认领校验 confirmed/latest schema/owner/items/revision，STALE 零 claim；tryApplyExportDecision/tryClaimExportExecution 映射 AiStateUnavailableException；ClaimOutcome 增 STALE；runScopedKey 改 RunKeyScope.tenantUserScoped，runRefFromLeaseKey 改 parseTenantUserScopedKey；其余为键形注释更新；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "25 hunks（+128/−31）：FormPending record（toolCallId/taskId 显式 @JsonProperty）替代纯 toolCallId 列表并随页状态编码；HSCAN 从有界 pending 值读取 EXPORT 权威 taskId（非 EXPORT/缺失/坏值仅续 confirmed 并 WARN 带 runId+Throwable）；addFormKeys 同时续 confirmed 与 EXPORT latest（不重建缺失键）；canFitFormPending 用 CollectionUtils.size 与字节预算；未改节流/游标推进顺序/缺失跳过语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "3 hunks（+3/−3）：键形说明同步新 tag，样例拼键改调 RunKeyScope.tenantUserScoped；续期面登记逻辑未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅 Javadoc 键形示例更新；终态逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "6 hunks（+17/−1）：清理 confirmed 时按 EXPORT pending 的 ToolTargetResolver.taskIdOf 得到 taskId，调 deleteConfirmed(runId,toolCallId,taskId) 同槽删 confirmed 与 owner 匹配 latest；非 EXPORT/无 taskId 保持两参删除；新增 exportTaskIdOf 私有方法，沿用既有 purge 循环。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/LocalRunKey.java",
+          "status": "checked",
+          "reason": "1 hunk（+3/−3）：仅 Javadoc 说明 LocalRunKey 使用 RunKeyScope.tag 旧形 {t:u:run:<runId>}，与 RunStore 新形不同；键拼法未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "7 hunks（+94/−12）：新增 tenantUserScoped 三载与 parseTenantUserScopedKey（身份 tag {t:u}、runId 在 tag 外，校验空白/花括号/身份段）；旧 scoped/tag/parseScopedKey 保留给 RecoveryWorkStore/LocalRunKey；类 Javadoc 同步新旧两形；数字解析失败 WARN 保留 Throwable 并返回 null。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "9 hunks（+50/−1）：新增可选 ExportFilterDraftStore 注入与 appendConfirmedFilter（EXPORT 任务读 latest：null=无已确认筛选记录、空=用户确认不筛选（全部数据）、非空用 ProtocolJson.WRITER 输出完整 items、异常/序列化失败输出无法确认并记英文 WARN 带 taskId+Throwable）；get_workspace_state 描述同步三态；未改其他工具输出。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "2 hunks（+2/−2）：仅 Javadoc 键形示例更新为 {<tenantId>:<userId>}:run:<runId>。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDraftStore.java",
+          "status": "checked",
+          "reason": "13 hunks（+79/−8）：draft/confirmed/latest 键改为 {t:u}:run:<runId> 与 {t:u}:task:<taskId> 新键形（TenantKeyScope.currentSegment 校验）；CONFIRM_SCRIPT 增加 cjson 结构校验（items/revision 存在）失败返回 nil 不写；新增 DELETE_CONFIRMED_SCRIPT 同槽按 owner 匹配删除 latest 并删 confirmed 与 deleteConfirmed(runId,toolCallId,taskId)；新增 readLatestConfirmed 与 Latest record（@JsonProperty、@JsonFormat STRING revision、sequence>0）及 latestKey；无 fence 计数/补偿发布。"
+        },
+        {
+          "path": "docs/AI对话日志链路追踪手册.md",
+          "status": "checked",
+          "reason": "2 hunks（+2/−2）：键形示例更新为 ai:run:{<tenantId>:<userId>}:run:<runId>；无本机绝对路径/用户名。"
+        },
+        {
+          "path": "docs/delivery/06-新项目复用与落地指南.md",
+          "status": "checked",
+          "reason": "5 hunks（+6/−6）：键族表 run 域改新形、LocalRunKey 标注旧形、核心 14 键+2 辅助键与 Cluster 同槽说明、create_task 槽键示例、F4 排障条同步；无本机路径。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "1 hunk（+28/−0）：新增 §34（filter-condition-facts Task 1 + atomic-decision）用例表与共同证据，登记 final-fix-2 证据、I1 保留字段反例、RED/GREEN/41 类 500/0、Cluster/打包/jar sha/node-check、真实模型未重跑、WARN90 分析、7 个 isolation attempt、NOT_RUN/既有失败/未提交边界；只维护该测试文档。"
+        },
+        {
+          "path": "frontend/src/utils/run-expiry.ts",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅 JSDoc 键形示例更新为 ai:run:{<tenantId>:<userId>}:run:<runId>；运行逻辑未变。"
+        },
+        {
+          "path": "scripts/ci/cluster3-probe.mjs",
+          "status": "checked",
+          "reason": "25 hunks（+37/−36）：探针夹具/自检键形更新为 {<tenantId>:<userId>}:run:<runId>（idem/cancel/claim/run/pending 键与 identityScopedRunKey），selfTestL150GridContract 改为断言 RunStore.runScopedKey 调 RunKeyScope.tenantUserScoped 并校验 parseTenantUserScopedKey；无新增网络操作或敏感输出；node --check EXIT=0。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "无新增依赖；ConfirmGate/AiTools/SessionActivityRenewal 新 hunk 用 CollectionUtils.size/isEmpty、ObjectUtils.notEqual、StringUtils/Strings.CS 既有公共方法；AiTools 序列化复用 ProtocolJson.WRITER；Lua 侧为 Redis 脚本内解析/校验，无 Java 重复工具实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新 Java 方法保持短小（AiTools.appendConfirmedFilter、RunKeyScope.parseTenantUserScopedKey、SpToolCallingManager.claimAtomically、RunStore.tryApplyExportDecision/tryClaimExportExecution 等均不超过 50 行）；FormPending/Latest 显式 @JsonProperty，Latest 紧凑构造校验非空与 sequence>0；CollectionUtils.size/isEmpty 正向复用；新增布尔方法/命名沿用既有；import 无通配/static；未新增 ObjectMapper 配置（FakeLeaseRedis 仅测试代码且使用独立 ObjectReader）。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增日志均英文参数化并保留 Throwable 末参（AiTools 读取/序列化失败、SessionActivityRenewal pending 不可读、SpToolCallingManager STALE/write failed、RunStore STALE_EPOCH/STALE/WRITE_FAILED），含 runId/taskId/toolCallId 上下文；异常保留 cause 并映射既有 AiStateUnavailableException/StreamViolationException(STATE_UNAVAILABLE)；不打印原始响应体/Prompt/实体 JSON；固定用户文案走常量与 i18n 业务码（PRECHECK_STALE）；风险 A/B 两条既有新观察 WARN 在 §34/报告如实登记。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "仅新增固定用户可见文案 CONFIRMED_EXPORT_STALE_TEXT（PRECHECK_STALE）与模型工具输出文本；无前端组件/样式/卡片/i18n 键改动，frontend/src/utils/run-expiry.ts 仅 JSDoc 注释；真实模型证据沿用 final-fix-1（本轮未重跑）。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "RunStore 系列键形改为 {t:u}:run:<runId>，14 键、EXPORT 决策五键与认领六键同槽；EXPORT 决策/认领 Lua 解析与 schema/类型校验全部在写命令前；写命令 redis.pcall 并按旧 raw/field/PTTL 恢复返回 WRITE_FAILED/ROLLBACK_FAILED；STALE 不写 claim/executed；LeaseService epochKeyFor 按 runRef 显式拼键避免同用户跨 run 共用计数器；TTL 沿用既有 ttlFor/session-ttl 不新增永久键；无新线程/拓扑判断/无界扫描。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无 UTF-8 流解码、代理对/字素簇截断、SSE/JSON 帧边界或 Excel 工作表名改动；JSON 为 Redis 内严格原始节点解析（控制字符拒绝）属通用格式校验。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 73 项+ledger（纳管 28、v4 排除 45 测试/测试脚本、ledger 自身除外）；fingerprint 与最终暂存 index 一致；证据：final-fix-2 RED 22/2F EXIT=1 与 probe EXIT=1、GREEN focused 22/0/EXIT=0、41 类 500/0/0/EXIT=0、SessionKeyRegistry 9/0/EXIT=0、真实 Cluster PROBE ALL PASS/cleanup 0/EXIT=0、package 419+983 BUILD SUCCESS/EXIT=0、jar sha256 bb1a789d…f55c51、node-check 三脚本 EXIT=0；真实模型本轮 NOT_RUN（沿用 final-fix-1）；独立 DeepSeek agent-2114 与 K3.1 Pro agent-2177 均 APPROVED；IDEA Reformat 23 生产文件无 diff；git diff --cached --check 退出 0。"
+        }
+      }
     }
   ]
 }

@@ -31,12 +31,14 @@ class RedisSlotsTest {
 	@Test
 	void taggedKeysShareSlot() {
 		List<String> keys = List.of(
-				"ai:run:{1:101:run:r1}",
-				"ai:seq:{1:101:run:r1}",
-				"ai:xevents:{1:101:run:r1}",
-				"ai:xack:t1:{1:101:run:r1}");
+				"ai:run:{1:101}:run:r1",
+				"ai:seq:{1:101}:run:r1",
+				"ai:xevents:{1:101}:run:r1",
+				"ai:xack:{1:101}:run:r1");
 		assertTrue(RedisSlots.sameSlot(keys));
-		assertFalse(RedisSlots.sameSlot(List.of("ai:run:{1:101:run:r1}", "ai:run:{1:101:run:r2}")));
+		assertTrue(RedisSlots.sameSlot(List.of("ai:run:{1:101}:run:r1", "ai:run:{1:101}:run:r2")),
+				"同用户不同 run 共用槽（tag 只含 tenant/user，runId 在 tag 外）");
+		assertFalse(RedisSlots.sameSlot(List.of("ai:run:{1:101}:run:r1", "ai:run:{2:202}:run:r1")));
 	}
 
 }

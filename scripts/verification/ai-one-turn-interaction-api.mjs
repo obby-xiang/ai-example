@@ -1660,7 +1660,7 @@ function redisKeys(context) {
   const tenant = context.config.tenantId
   const user = context.config.userId
   const identity = `${tenant}:${user}:`
-  const runTag = `{${identity}run:${context.runId}}`
+  const runTag = `{${tenant}:${user}}:run:${context.runId}`
   const sessionTag = `{${context.sessionId}}`
   const keys = new Map()
   for (const prefix of ['ai:run:', 'ai:runstate:', 'ai:pending:', 'ai:claim:', 'ai:ledger:', 'ai:idem:', 'ai:seq:',

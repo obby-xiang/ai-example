@@ -2,10 +2,11 @@ package com.example.configmgr.export.filter;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.tenant.RunKeyScope;
+import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -23,6 +24,8 @@ public class ExportFilterDraftStore {
     private static final String DRAFT_PREFIX = "ai:export:draft:";
 
     private static final String CONFIRMED_PREFIX = "ai:export:confirmed:";
+
+    private static final String LATEST_PREFIX = "ai:export:latest:";
 
     private static final RedisScript<Long> WRITE_SCRIPT = new DefaultRedisScript<>("""
             -- EXPORT_DRAFT_WRITE
@@ -59,13 +62,30 @@ public class ExportFilterDraftStore {
             if not source then
               return nil
             end
+            local ok, draft = pcall(cjson.decode, source)
+            if not ok or type(draft) ~= 'table' or draft.items == nil or draft.revision == nil then
+              return nil
+            end
             redis.call('SET', KEYS[2], source, 'PX', ARGV[1])
             redis.call('PEXPIRE', KEYS[1], ARGV[1])
             return source
             """, String.class);
 
-    private final StringRedisTemplate redis;
+    private static final RedisScript<Long> DELETE_CONFIRMED_SCRIPT = new DefaultRedisScript<>("""
+            -- EXPORT_DRAFT_DELETE_CONFIRMED
+            local removed = 0
+            local latest = redis.call('GET', KEYS[2])
+            if latest then
+              local ok, indexed = pcall(cjson.decode, latest)
+              if ok and type(indexed) == 'table' and indexed.ownerRunId == ARGV[1] and indexed.ownerToolCallId == ARGV[2] then
+                removed = redis.call('DEL', KEYS[2])
+              end
+            end
+            redis.call('DEL', KEYS[1])
+            return removed
+            """, Long.class);
 
+    private final StringRedisTemplate redis;
 
     private final Duration ttl;
 
@@ -102,12 +122,10 @@ public class ExportFilterDraftStore {
     }
 
     public Draft confirm(String sessionId, String runId, String toolCallId) {
-        String sourceKey = draftKey(sessionId, runId);
+        List<String> keys = List.of(draftKey(sessionId, runId), confirmedKey(runId, toolCallId));
         String raw;
         try {
-            String targetKey = confirmedKey(runId, toolCallId);
-            raw = this.redis.execute(CONFIRM_SCRIPT, List.of(sourceKey, targetKey),
-                    Long.toString(this.ttl.toMillis()));
+            raw = this.redis.execute(CONFIRM_SCRIPT, keys, Long.toString(this.ttl.toMillis()));
         } catch (RuntimeException ex) {
             throw new IllegalStateException("Failed to confirm export filter draft", ex);
         }
@@ -122,6 +140,17 @@ public class ExportFilterDraftStore {
             throw new IllegalStateException("Failed to read confirmed export filter draft", ex);
         }
         return raw == null ? null : readValue(raw, Draft.class, "confirmed export filter draft");
+    }
+
+    public List<ExportJobInput.Item> readLatestConfirmed(long taskId) {
+        String raw;
+        try {
+            raw = this.redis.opsForValue().get(latestKey(taskId));
+        } catch (RuntimeException ex) {
+            throw new IllegalStateException("Failed to read latest confirmed export filter draft", ex);
+        }
+        return raw == null ? null
+                : readValue(raw, Latest.class, "latest confirmed export filter draft").items();
     }
 
     public void delete(String sessionId, String runId) {
@@ -140,18 +169,42 @@ public class ExportFilterDraftStore {
         }
     }
 
+    public void deleteConfirmed(String runId, String toolCallId, long taskId) {
+        List<String> keys = List.of(confirmedKey(runId, toolCallId), latestKey(taskId));
+        try {
+            this.redis.execute(DELETE_CONFIRMED_SCRIPT, keys, runId, toolCallId);
+        } catch (RuntimeException ex) {
+            throw new IllegalStateException("Failed to delete confirmed export filter draft", ex);
+        }
+    }
+
     public static String draftKey(String sessionId, String runId) {
         if (StringUtils.isBlank(sessionId) || StringUtils.isBlank(runId)) {
             throw new IllegalArgumentException("sessionId and runId must not be blank");
         }
-        return RunKeyScope.scoped(DRAFT_PREFIX, runId) + ":session:" + escape(sessionId);
+        return DRAFT_PREFIX + tenantUserTag() + ":run:" + escape(runId) + ":session:" + escape(sessionId);
     }
 
     public static String confirmedKey(String runId, String toolCallId) {
         if (StringUtils.isBlank(runId) || StringUtils.isBlank(toolCallId)) {
             throw new IllegalArgumentException("runId and toolCallId must not be blank");
         }
-        return RunKeyScope.scoped(CONFIRMED_PREFIX, runId) + ":toolCall:" + escape(toolCallId);
+        return CONFIRMED_PREFIX + tenantUserTag() + ":run:" + escape(runId) + ":toolCall:" + escape(toolCallId);
+    }
+
+    public static String latestKey(long taskId) {
+        if (taskId <= 0L) {
+            throw new IllegalArgumentException("taskId must be positive");
+        }
+        return LATEST_PREFIX + tenantUserTag() + ":task:" + taskId;
+    }
+
+    private static String tenantUserTag() {
+        String segment = TenantKeyScope.currentSegment();
+        if (!Strings.CS.endsWith(segment, ":") || segment.length() < 4) {
+            throw new IllegalStateException("Tenant/user identity segment is malformed");
+        }
+        return "{" + Strings.CS.removeEnd(segment, ":") + "}";
     }
 
     private static String escape(String value) {
@@ -185,6 +238,24 @@ public class ExportFilterDraftStore {
 
         public Draft {
             Objects.requireNonNull(items, "items");
+            items = List.copyOf(items);
+        }
+
+    }
+
+    private record Latest(@JsonProperty("items") @NonNull List<ExportJobInput.Item> items,
+                          @JsonProperty("revision") @JsonFormat(shape = JsonFormat.Shape.STRING) long revision,
+                          @JsonProperty("sequence") long sequence,
+                          @JsonProperty("ownerRunId") @NonNull String ownerRunId,
+                          @JsonProperty("ownerToolCallId") @NonNull String ownerToolCallId) {
+
+        private Latest {
+            Objects.requireNonNull(items, "items");
+            if (sequence <= 0L) {
+                throw new IllegalArgumentException("sequence must be positive");
+            }
+            Objects.requireNonNull(ownerRunId, "ownerRunId");
+            Objects.requireNonNull(ownerToolCallId, "ownerToolCallId");
             items = List.copyOf(items);
         }
 

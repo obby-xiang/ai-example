@@ -99,7 +99,7 @@ public class InMemoryRunStore extends RunStore {
 	/** B23L1 批②a：fence（键 = runId → 已落库的最大 epoch）。 */
 	private final Map<String, Long> fenceEpochs = new ConcurrentHashMap<>();
 
-	/** 取号器（与真实的 per-run 计数器 {@code INCR ai:lease:epoch:{run:<runId>}} 同口径：只增不减）。 */
+	/** 取号器（与真实的 per-run 计数器 {@code INCR ai:lease:epoch:{<tenantId>:<userId>}:run:<runId>} 同口径：只增不减）。 */
 	private final java.util.concurrent.atomic.AtomicLong epochSeq = new java.util.concurrent.atomic.AtomicLong();
 
 	/** 与真实 Redis 对齐的往返模式（见类注"对象同一性"）：开启后 {@link #pending} 返回深拷贝。 */
@@ -750,6 +750,12 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	@Override
+	public DecisionClaim tryApplyExportDecision(String runId, PendingToolCall pending, String confirmedKey,
+			String latestKey) {
+		return applyDecisionInMemory(runId, pending, null);
+	}
+
+	@Override
 	public DecisionClaim tryRepairDecision(String runId, PendingToolCall pending, String expectedGuard) {
 		if (expectedGuard == null || expectedGuard.isBlank()) {
 			return new DecisionClaim(false, null);
@@ -1167,6 +1173,12 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	// ── 认领与台账 ──────────────────────────────────────────────────────────
+
+	@Override
+	public ClaimResult tryClaimExportExecution(String runId, String toolCallId, String executedBy,
+			String confirmedKey, String latestKey) {
+		return tryClaimExecution(runId, toolCallId, executedBy);
+	}
 
 	@Override
 	public ClaimResult tryClaimExecution(String runId, String toolCallId, String executedBy) {

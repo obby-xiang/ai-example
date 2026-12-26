@@ -307,7 +307,7 @@ class SseChatEmitterIdentityTest {
 	 * 旧实现把"读取抛异常"和"这一轮确实没有身份"折叠成同一个结果：catch 里
 	 * {@code resolved = null}，随后 {@code deliveryIdentity = null; identityResolved = true}
 	 * —— 一次 Redis 抖动就把整个写出器<b>永久</b>钉在"无身份"上，此后每一帧/每个唤醒都按 legacy 键族
-	 * 走（{@code ai:xevents:{run:<id>}} 裸 tag）。重挂回放与跨实例唤醒读的是身份键族，于是整轮帧
+	 * 走（旧形 {@code ai:xevents:{run:<id>}} 裸 tag）。重挂回放与跨实例唤醒读的是身份键族，于是整轮帧
 	 * 既写不进本轮的键、也读不出来（看起来像"这一轮没有帧"）。
 	 *
 	 * <h2>本批口径</h2>

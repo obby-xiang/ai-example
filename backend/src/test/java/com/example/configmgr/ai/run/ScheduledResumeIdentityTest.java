@@ -28,7 +28,7 @@ import static org.mockito.Mockito.when;
  *
  * <h2>为什么必须是真实 {@link RunStore}</h2>
  * 旧用例用 {@code mock(RunStore)}，{@code store.get(runId)} 恒返回快照 —— 于是"无身份线程上读不到
- * 带身份的轮次"这个真实故障被掩盖成全绿。本用例用真实 RunStore + 真实键形（{@code ai:run:{1:101:run:…}}），
+ * 带身份的轮次"这个真实故障被掩盖成全绿。本用例用真实 RunStore + 真实键形（{@code ai:run:{1:101}:run:…}），
  * 锁两点：
  * <ol>
  * <li><b>发现面</b>：扫描线程（无身份）能看见这条带身份的 SUSPENDED 轮次（来自 {@code ai:runs} 的

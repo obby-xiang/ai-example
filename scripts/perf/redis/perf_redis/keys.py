@@ -118,7 +118,7 @@ def session_hash_tag(session_id: str) -> str:
 
 
 def run_tag(run_id: str, tenant_id: int, user_id: int) -> str:
-    return "{" + segment(tenant_id, user_id) + "run:" + run_id + "}"
+    return "{" + str(int(tenant_id)) + ":" + str(int(user_id)) + "}:run:" + run_id
 
 
 def run_scoped(prefix: str, run_id: str, tenant_id: int, user_id: int) -> str:
@@ -447,7 +447,7 @@ def background_probe_keys(namespace: str, bucket: str, count: int) -> List[str]:
 
 
 def xack_pattern(run_id: str, t: int, u: int) -> str:
-    return "ai:xack:*:" + run_tag(run_id, t, u)
+    return run_scoped(XACK_PREFIX, run_id, t, u)
 
 
 def run_tag_scan_pattern(run_id: str, t: int, u: int) -> str:

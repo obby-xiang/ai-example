@@ -25,7 +25,7 @@ import static org.mockito.Mockito.verify;
  * 比对与删除之间租约可能已经过期并被别的实例重抢，于是<b>删掉别人的租约</b>（本类 L6 锁的就是它）。
  * 抢/续/放三条路径因此全部收敛成一次 {@code redis.execute(RedisScript, keys, args)}（L7）。
  *
- * <p>epoch 取号是<b>与租约键同槽</b>的 per-run 计数器（{@code ai:lease:epoch:{run:<runId>}}），
+ * <p>epoch 取号是<b>与租约键同槽</b>的 per-run 计数器（{@code ai:lease:epoch:{<tenantId>:<userId>}:run:<runId>}），
  * {@code INCR + SET} 在同一条 Lua 里（评审 I-1：取号与占用一旦分开，迟到者会用更小的号占租、
  * 让这一轮永久写不进去）。计数器与 fence 同面同寿：TTL 只约束"这一任/这一轮活多久"，
  * 但不允许比 fence 先过期（否则号从 1 重来又被残留 fence 拒死）。L4 锁"新 epoch 严格更大"。
@@ -33,17 +33,17 @@ import static org.mockito.Mockito.verify;
 class LeaseServiceTest {
 
 	/**
-	 * 生产键形（run 租约带 {@code {run:<runId>}} tag）：取号走<b>与租约键同槽</b>的 per-run 计数器，
-	 * {@code INCR + SET} 在同一条 Lua 里 —— 这才是线上跑的那条路径（评审 I-1）。
+	 * 生产键形（run 租约带 {@code {<tenantId>:<userId>}} tag、runId 在 tag 外）：取号走<b>与租约键同槽</b>的
+	 * per-run 计数器，{@code INCR + SET} 在同一条 Lua 里 —— 这才是线上跑的那条路径（评审 I-1）。
 	 * 无 tag 的资源锁路径由 {@code LeaseServiceDistinctOwnerTest} 覆盖。
 	 */
-	private static final String KEY = "ai:lease:run:{run:r-1}";
+	private static final String KEY = "ai:lease:run:{1:101}:run:r-1";
 
-	/** 与 {@link #KEY} 同槽的取号计数器（LeaseService 按 tag 推导，这里直写以免测试自证）。 */
-	private static final String EPOCH_KEY = "ai:lease:epoch:{run:r-1}";
+	/** 与 {@link #KEY} 同槽的取号计数器（LeaseService 按 runRef 推导，这里直写以免测试自证）。 */
+	private static final String EPOCH_KEY = "ai:lease:epoch:{1:101}:run:r-1";
 
 	/** 与 {@link #KEY} 同槽的 fence（生产路径的第三个键：取号时与它对齐）。 */
-	private static final String FENCE_KEY = "ai:fence:run:{run:r-1}";
+	private static final String FENCE_KEY = "ai:fence:run:{1:101}:run:r-1";
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 

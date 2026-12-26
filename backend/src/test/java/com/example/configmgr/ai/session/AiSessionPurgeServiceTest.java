@@ -320,6 +320,68 @@ class AiSessionPurgeServiceTest {
 	}
 
 	@Test
+	void purgeDeletesLatestOnlyForAuthoritativeExportTaskAndMatchingOwner() throws Exception {
+		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedPending("run-a", "call-a", "start_export", "{\"taskId\":7}");
+		ExportFilterDraftStore exportDrafts = new ExportFilterDraftStore(this.fixture.fake.redis,
+				this.fixture.properties);
+		ReflectionTestUtils.setField(this.fixture.service, "exportFilterDraftStore", exportDrafts);
+		String draft = ExportFilterDraftStore.draftKey(SESSION_A, "run-a");
+		String confirmed = ExportFilterDraftStore.confirmedKey("run-a", "call-a");
+		String latest = ExportFilterDraftStore.latestKey(7L);
+		String otherTaskLatest = ExportFilterDraftStore.latestKey(8L);
+		this.fixture.fake.strings.put(draft, "{}");
+		this.fixture.fake.strings.put(confirmed, "{\"items\":[],\"revision\":\"1\"}");
+		this.fixture.fake.strings.put(latest, latestJson("run-a", "call-a"));
+		this.fixture.fake.strings.put(otherTaskLatest, latestJson("run-a", "call-a"));
+
+		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
+
+		assertThat(result.complete()).isTrue();
+		assertThat(this.fixture.fake.strings).doesNotContainKey(draft).doesNotContainKey(confirmed)
+			.doesNotContainKey(latest).containsKey(otherTaskLatest);
+	}
+
+	@Test
+	void purgeKeepsNewerLatestWhenAnotherRunConfirmedSamePayload() throws Exception {
+		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedPending("run-a", "call-a", "start_export", "{\"taskId\":7}");
+		ExportFilterDraftStore exportDrafts = new ExportFilterDraftStore(this.fixture.fake.redis,
+				this.fixture.properties);
+		ReflectionTestUtils.setField(this.fixture.service, "exportFilterDraftStore", exportDrafts);
+		String oldConfirmed = ExportFilterDraftStore.confirmedKey("run-a", "call-a");
+		String newConfirmed = ExportFilterDraftStore.confirmedKey("run-b", "call-b");
+		String latest = ExportFilterDraftStore.latestKey(7L);
+		this.fixture.fake.strings.put(oldConfirmed, "{\"items\":[],\"revision\":\"1\"}");
+		this.fixture.fake.strings.put(newConfirmed, "{\"items\":[],\"revision\":\"1\"}");
+		this.fixture.fake.strings.put(latest, latestJson("run-b", "call-b"));
+
+		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
+
+		assertThat(result.complete()).isTrue();
+		assertThat(this.fixture.fake.strings).doesNotContainKey(oldConfirmed)
+			.containsKey(newConfirmed).containsKey(latest);
+	}
+
+	@Test
+	void purgeDoesNotConstructOrDeleteLatestForNonExportPending() throws Exception {
+		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedPending("run-a", "call-a", "list_tasks", "{\"taskId\":7}");
+		ExportFilterDraftStore exportDrafts = new ExportFilterDraftStore(this.fixture.fake.redis,
+				this.fixture.properties);
+		ReflectionTestUtils.setField(this.fixture.service, "exportFilterDraftStore", exportDrafts);
+		String confirmed = ExportFilterDraftStore.confirmedKey("run-a", "call-a");
+		String latest = ExportFilterDraftStore.latestKey(7L);
+		this.fixture.fake.strings.put(confirmed, "{\"items\":[],\"revision\":\"1\"}");
+		this.fixture.fake.strings.put(latest, latestJson("run-a", "call-a"));
+
+		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
+
+		assertThat(result.complete()).isTrue();
+		assertThat(this.fixture.fake.strings).doesNotContainKey(confirmed).containsKey(latest);
+	}
+
+	@Test
 	void exportDraftDeleteFailureKeepsRunDiscoverableForRetry() throws Exception {
 		seedFullSession(SESSION_A, "run-a", "call-a");
 		ExportFilterDraftStore exportDrafts = new ExportFilterDraftStore(this.fixture.fake.redis,
@@ -1109,14 +1171,24 @@ class AiSessionPurgeServiceTest {
 	}
 
 	private void seedPending(String runId, String toolCallId) throws Exception {
+		seedPending(runId, toolCallId, "start_export", null);
+	}
+
+	private void seedPending(String runId, String toolCallId, String name, String arguments) throws Exception {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(toolCallId);
-		pending.setName("start_export");
+		pending.setName(name);
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		pending.setStatus(PendingToolCall.PENDING);
+		pending.setArguments(arguments);
 		Map<String, String> table = new LinkedHashMap<>();
 		table.put(toolCallId, this.fixture.mapper.writeValueAsString(pending));
 		this.fixture.fake.hashes.put(this.fixture.store.pendingKey(runId), table);
+	}
+
+	private static String latestJson(String ownerRunId, String ownerToolCallId) {
+		return "{\"items\":[],\"revision\":\"1\",\"sequence\":1,\"ownerRunId\":\"" + ownerRunId
+				+ "\",\"ownerToolCallId\":\"" + ownerToolCallId + "\"}";
 	}
 
 	private List<String> fourteenKeys(String runId) {

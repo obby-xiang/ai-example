@@ -489,6 +489,31 @@ final class PurgeFakeRedis {
 			}
 			String body = script.getScriptAsString();
 			String key = String.valueOf(keys.get(0));
+			if (body.contains("EXPORT_DRAFT_DELETE_CONFIRMED")) {
+				String confirmedKey = String.valueOf(keys.get(0));
+				String latestKey = String.valueOf(keys.get(1));
+				Object[] scriptArgs = tail(raw, 2);
+				String ownerRunId = String.valueOf(scriptArgs[0]);
+				String ownerToolCallId = String.valueOf(scriptArgs[1]);
+				long removed = 0L;
+				String latestRaw = this.strings.get(latestKey);
+				if (latestRaw != null) {
+					try {
+						Map<String, Object> latest = this.json.readValue(latestRaw, Map.class);
+						if (ownerRunId.equals(String.valueOf(latest.get("ownerRunId")))
+								&& ownerToolCallId.equals(String.valueOf(latest.get("ownerToolCallId")))) {
+							if (Boolean.TRUE.equals(remove(latestKey))) {
+								removed = 1L;
+							}
+						}
+					}
+					catch (Exception unreadable) {
+						// 不可解析的 latest 保留，不误删。
+					}
+				}
+				remove(confirmedKey);
+				return removed;
+			}
 			if (body.contains("PURGE_PENDING_REGISTER")) {
 				String current = this.strings.get(key);
 				if (current != null) {

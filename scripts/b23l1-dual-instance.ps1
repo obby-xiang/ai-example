@@ -127,11 +127,11 @@ function Test-AiDataPath([string]$path) {
     return $true
 }
 
-# run 级键的 hash tag：租户任务 2 起<b>同时含身份与 runId</b>（`{<tenant>:<user>:run:<runId>}`）。
-# harness 的每个 AI 请求都带身份，故直接取证时也必须用带身份的 tag —— 否则读到的是
+# run 级键的 hash tag：tag 只含租户与用户身份，runId 位于 tag 外（`{<tenant>:<user>}:run:<runId>`）。
+# harness 的每个 AI 请求都带身份，故直接取证时也必须用带身份的键形 —— 否则读到的是
 # legacy 命名空间里不存在的键（表现为"取号未落"之类的假红），或误判同槽。
 function Get-RunTag($runId) {
-    return '{' + $script:AiTenantId + ':' + $script:AiUserId + ':run:' + $runId + '}'
+    return '{' + $script:AiTenantId + ':' + $script:AiUserId + '}:run:' + $runId
 }
 
 function Add-AiIdentityHeaders($req) {
@@ -1361,7 +1361,7 @@ function Case-Lease-Scripts {
     Say ("  租约已存在：" + $leaseKey + " = " + $leaseVal)
 
     # 批① Cluster 硬阻断取证（R1-01 + 评审 I-1）：epoch 取号在<b>与租约键同槽的 per-run 计数器</b>上
-    # （`ai:lease:epoch:<tag>`，tag = `{<tenant>:<user>:run:<runId>}`），`INCR + SET` 在<b>同一条 Lua</b> 里 —— 号与占用必然同序。
+    # （`ai:lease:epoch:{<tenant>:<user>}:run:<runId>`），`INCR + SET` 在<b>同一条 Lua</b> 里 —— 号与占用必然同序。
     # 判据三条：① 租约值仍是 `<epoch>|<owner>` 且 > 0；② 计数器键存在且 == 该租约 epoch
     # （脚本内的 INCR 是这一任的唯一号源）；③ 旧全局 `ai:lease:epoch` <b>不再</b>参与 run 租约
     # （资源锁仍会用它，所以它可能存在，但不能等于/小于本租约 epoch 的"号源校验"）。
@@ -1381,7 +1381,7 @@ function Case-Lease-Scripts {
 
     # ── 批① 收口：一轮 13 键同槽 + 真实写读（R1-05 / R1-02 / R1-03 / 评审 I-1） ──────────────
     # 判据三条：① slot 算法自检（Redis 官方示例 foo=12182）；② 13 个键全部带带身份的 run tag
-    # （`{<tenant>:<user>:run:<runId>}`，租户任务 2）
+    # （`{<tenant>:<user>}:run:<runId>`）
     # 且落同一槽（deleteRun 的那条 13 键 DEL 才可能原子生效）；③ 帧/序号/req 位真的写在 tagged 键上
     # —— 写方（RedisFrameStore / RunStore）与删方键形不一致时，第 ③ 条必红。
     # 说明：deleteRun 目前**没有生产调用点**（池饱和回滚用），所以"13 键一条 DEL 原子生效"的取证

@@ -83,7 +83,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * {@code status=APPROVED, executed=false} → 唤醒循环内的等待 → 由循环执行工具并记台账；</li>
  * <li><b>拒绝</b>：{@code status=REJECTED}，保留"用户拒绝 + 原因"作为决策事实，<b>不执行</b>；
  * 管理器结果边界以 CANCELLED 终止当前 run，拒绝文本不交给官方模型循环；</li>
- * <li><b>取消</b>：整轮被取消（{@code ai:cancel:{<tenantId>:<userId>:run:<runId>}}）→ {@code status=CANCELLED}，不执行。</li>
+ * <li><b>取消</b>：整轮被取消（{@code ai:cancel:{<tenantId>:<userId>}:run:<runId>}）→ {@code status=CANCELLED}，不执行。</li>
  * </ul>
  *
  * <h2>等待没有时限</h2>
@@ -140,7 +140,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 多实例下"谁在等这张卡 / 谁能推进这一轮"必须有<b>跨进程</b>的答案，进程内的 {@code latches}
  * 与提交锁（{@link #submitLockFor(String)} 的 run 条带）都只是实例内事实。两条接线的落点：
  * <ul>
- * <li><b>等待方持租</b>（{@link #await}）：进入挂起等待即抢 {@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}}，
+ * <li><b>等待方持租</b>（{@link #await}）：进入挂起等待即抢 {@code ai:lease:run:{<tenantId>:<userId>}:run:<runId>}，
  * 心跳按 {@code lease.renew-interval} 续租；决策到达时<b>交棒不释放</b>（原循环接手驱动），
  * 取消/中断/前端超时等"本轮不驱动"的出口才释放（epoch scoped，错 epoch 不删别人的租约）；</li>
  * <li><b>触发方抢租</b>（{@link #maybeTriggerResume}）：死卡兜底派发前先抢同一把租约，
@@ -1216,10 +1216,10 @@ public class ConfirmGate {
     }
 
     /**
-     * 租约键 → runId（键形 {@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}}；不匹配返回 null = 判据退化为恒真）。
+     * 租约键 → runId（键形 {@code ai:lease:run:{<tenantId>:<userId>}:run:<runId>}；不匹配返回 null = 判据退化为恒真）。
      *
      * <p>反解一律交给 {@link RunStore#runIdFromLeaseKey(String)} —— 键形知识只留在 RunStore 一处。
-     * 这里若自己 {@code substring(前缀长度)}，在租约键带 {@code {<tenantId>:<userId>:run:<runId>}} tag 之后，
+     * 这里若自己 {@code substring(前缀长度)}，在租约键带 {@code {<tenantId>:<userId>}} tag、runId 位于 tag 外之后，
      * 那个写法会把 runId 反解成 tag ⇒ 存活判据读不到快照 ⇒ 每拍"判据转假"并释放
      * 租约（续跑权静默丢失）。键形一变就要跟着改的反解点，只应存在于拼键的那个类里。
      */
@@ -1351,7 +1351,7 @@ public class ConfirmGate {
             boolean handed = this.cancelFinalizer.isHandedOff(runId, CancelledRunFinalizer.CAUSE_PARK_EXIT);
             log.warn("park cancel: no write access in this process, cancel closeout handed off (receiver re-acquires the lease and writes CANCELLED plus the final frame; this thread emits no more frames) runId={} handed={}", runId, handed);
         } catch (RuntimeException ex) {
-            log.warn("park cancel hand-off failed (cancel fact remains in ai:cancel:{<tenantId>:<userId>:run:<runId>}) runId={}", runId, ex);
+            log.warn("park cancel hand-off failed (cancel fact remains in ai:cancel:{<tenantId>:<userId>}:run:<runId>) runId={}", runId, ex);
         }
     }
 
@@ -2066,18 +2066,23 @@ public class ConfirmGate {
             return new Submission(Outcome.DUPLICATE, pending, false, null);
         }
         rejectUnexpectedImportSubmission(runId, pending, approved, importSubmission);
+        ExportSubmission exportSubmission = null;
         if (approved && AiToolNames.START_EXPORT.equals(pending.getName())) {
-            Submission rejected = prepareExportConfirmation(runId, pending, input);
-            if (rejected != null) {
-                return rejected;
-            }
+            exportSubmission = prepareExportConfirmation(runId, pending, input);
         }
         if (approved && AiToolNames.START_PRECHECK.equals(pending.getName())) {
             requireImportSubmission(runId, pending, importSubmission);
             verifyImportPrecheckConfirmation(runId, pending, importSubmission);
         }
         applyPendingDecision(runId, pending, approved, reason);
-        RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending);
+        RunStore.DecisionClaim claim;
+        if (exportSubmission != null) {
+            claim = this.store.tryApplyExportDecision(runId, pending,
+                    ExportFilterDraftStore.confirmedKey(runId, pending.getToolCallId()),
+                    ExportFilterDraftStore.latestKey(exportSubmission.taskId()));
+        } else {
+            claim = this.store.tryApplyDecision(runId, pending);
+        }
         if (claim != null && !claim.won()) {
             return convergeOnDecided(runId, toolCallId, claim.recorded());
         }
@@ -2127,7 +2132,7 @@ public class ConfirmGate {
         markDecisionRecoveryDue(runId);
     }
 
-    private Submission prepareExportConfirmation(String runId, PendingToolCall pending, ExportJobInput input) {
+    private ExportSubmission prepareExportConfirmation(String runId, PendingToolCall pending, ExportJobInput input) {
         try {
             ToolPreflightService.SchemaSnapshotContext schemaContext = this.preflight == null ? null
                     : this.preflight.newSchemaSnapshotContext();
@@ -2136,7 +2141,7 @@ public class ConfirmGate {
                     pending.getToolCallId());
             assertConfirmedDraft(prepared.taskId(), prepared.written(), confirmed);
             refreshExportDraft(runId, pending, confirmed, schemaContext);
-            return null;
+            return prepared;
         } catch (RuntimeException ex) {
             RunSnapshot snapshot = null;
             try {
@@ -2335,11 +2340,16 @@ public class ConfirmGate {
     }
 
     private static boolean hasSameDefinitions(List<ExportJobInput.Item> expected, List<ExportJobInput.Item> actual) {
-        if (CollectionUtils.isEmpty(expected) || CollectionUtils.isEmpty(actual)
-                || expected.size() != actual.size()) {
+        if (expected == null || actual == null) {
             return false;
         }
-        for (int index = 0; index < expected.size(); index++) {
+        if (CollectionUtils.isEmpty(expected) && CollectionUtils.isEmpty(actual)) {
+            return true;
+        }
+        if (CollectionUtils.size(expected) != CollectionUtils.size(actual)) {
+            return false;
+        }
+        for (int index = 0; index < CollectionUtils.size(expected); index++) {
             if (ObjectUtils.notEqual(expected.get(index).defCode(), actual.get(index).defCode())) {
                 return false;
             }

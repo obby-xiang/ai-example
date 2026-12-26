@@ -2,7 +2,7 @@
  * 本轮运行态（Redis 24h 滑动保留期）的**后台对账**口径。
  *
  * <p>数据来源唯一：后端 {@code GET /api/ai/runs/current} 的 {@code snapshotRemainingMs}
- * 是对 {@code ai:run:<runId>} 做 {@code PTTL} 的只读推导。前端**不**使用 24h 常量、
+ * 是对 {@code ai:run:{<tenantId>:<userId>}:run:<runId>} 做 {@code PTTL} 的只读推导。前端**不**使用 24h 常量、
  * 也**不**另推一套到期时间 —— 只按"收到该响应的时刻 + 服务端给的剩余毫秒"递减。
  *
  * <p>C 端界面不再展示保留期倒计时；本模块只服务 store 的"运行态是否已按保留期消失"

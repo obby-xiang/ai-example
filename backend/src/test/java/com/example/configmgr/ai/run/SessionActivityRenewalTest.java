@@ -4,7 +4,9 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -154,6 +156,103 @@ class SessionActivityRenewalTest {
         assertThat(renewed).contains(ExportFilterDraftStore.confirmedKey("run-0", "call-0"),
                 ExportFilterDraftStore.confirmedKey("run-0", "call-1"));
         assertThat(fake.maxKeysPerPage).as("每页键预算 ≤ 1024").isLessThanOrEqualTo(1024);
+    }
+
+    @Test
+    void exportPendingRenewsLatestAlongsideConfirmedAndSkipsLatestForNonExportPending() {
+        RenewalFake fake = new RenewalFake();
+        fake.currentRunId = "run-a";
+        fake.setIndex(runsKey(), List.of("run-a"), 8);
+        Map<String, String> entries = new LinkedHashMap<>();
+        entries.put("call-a", pendingJson(AiToolNames.START_EXPORT, 7L));
+        entries.put("call-b", pendingJson("check_job_status", 9L));
+        entries.put("call-c", "{}");
+        fake.hashSinglePage(RunStore.runScopedKey(RunStore.PENDING_PREFIX, "run-a"), entries);
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
+
+        assertThat(fake.renewed).contains(
+                ExportFilterDraftStore.confirmedKey("run-a", "call-a"),
+                ExportFilterDraftStore.latestKey(7L),
+                ExportFilterDraftStore.confirmedKey("run-a", "call-b"),
+                ExportFilterDraftStore.confirmedKey("run-a", "call-c"))
+                .doesNotContain(ExportFilterDraftStore.latestKey(9L));
+        assertThat(fake.cursorState).isEmpty();
+    }
+
+    @Test
+    void missingLatestKeyRenewalSucceedsAndDoesNotRebuildLatest() {
+        RenewalFake fake = new RenewalFake();
+        fake.currentRunId = "run-a";
+        fake.setIndex(runsKey(), List.of("run-a"), 8);
+        fake.hashSinglePage(RunStore.runScopedKey(RunStore.PENDING_PREFIX, "run-a"),
+                Map.of("call-a", pendingJson(AiToolNames.START_EXPORT, 7L)));
+        fake.missingKey = ExportFilterDraftStore.latestKey(7L);
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
+                .as("latest 缺失只是 PEXPIRE 跳过，不把整拍判失败")
+                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
+
+        assertThat(fake.renewed).contains(
+                ExportFilterDraftStore.confirmedKey("run-a", "call-a"),
+                ExportFilterDraftStore.latestKey(7L));
+        assertThat(fake.cursorState).isEmpty();
+    }
+
+    @Test
+    void persistedFormPendingBacklogKeepsTaskIdMappingAcrossSlices() {
+        RenewalFake fake = new RenewalFake();
+        fake.setSinglePage(runsKey(), List.of("run-a"));
+        fake.cursorState.put("formCursor:run-a", "0");
+        fake.cursorState.put("formNext:run-a", "2");
+        fake.cursorState.put("formPending:run-a", formBacklogJson(100L, 8));
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
+        Set<String> renewed = new LinkedHashSet<>(fake.takeRenewed());
+
+        assertThat(fake.cursorState).isEmpty();
+        assertThat(fake.maxKeysPerPage).isLessThanOrEqualTo(1024);
+        for (int index = 0; index < 8; index++) {
+            String call = "call-" + index;
+            assertThat(renewed).contains(ExportFilterDraftStore.confirmedKey("run-a", call),
+                    ExportFilterDraftStore.latestKey(100L + index));
+        }
+    }
+
+    @Test
+    void multiPageFormScanRenewsLatestForEveryExportPendingAndClearsCursors() {
+        RenewalFake fake = new RenewalFake();
+        fake.setSinglePage(runsKey(), List.of("run-a"));
+        List<Map<String, String>> pages = new ArrayList<>();
+        Map<String, String> first = new LinkedHashMap<>();
+        Map<String, String> second = new LinkedHashMap<>();
+        for (int index = 0; index < 6; index++) {
+            first.put("call-" + index, pendingJson(AiToolNames.START_EXPORT, 20L + index));
+        }
+        for (int index = 6; index < 8; index++) {
+            second.put("call-" + index, pendingJson(AiToolNames.START_EXPORT, 20L + index));
+        }
+        pages.add(first);
+        pages.add(second);
+        fake.hashIndex(RunStore.runScopedKey(RunStore.PENDING_PREFIX, "run-a"), pages);
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
+        Set<String> renewed = new LinkedHashSet<>(fake.takeRenewed());
+
+        assertThat(fake.cursorState).isEmpty();
+        assertThat(fake.maxKeysPerPage).isLessThanOrEqualTo(1024);
+        for (int index = 0; index < 8; index++) {
+            String call = "call-" + index;
+            assertThat(renewed).contains(ExportFilterDraftStore.confirmedKey("run-a", call),
+                    ExportFilterDraftStore.latestKey(20L + index));
+        }
     }
 
     /**
@@ -659,6 +758,32 @@ class SessionActivityRenewalTest {
 
     private static String runsKey() {
         return TenantKeyScope.scoped(RunStore.SESSION_RUNS_PREFIX, TENANT, USER, SESSION);
+    }
+
+    private static String pendingJson(String name, long taskId) {
+        PendingToolCall pending = new PendingToolCall();
+        pending.setName(name);
+        pending.setArguments("{\"taskId\":" + taskId + "}");
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending);
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private static String formBacklogJson(long firstTaskId, int count) {
+        List<Map<String, Object>> entries = new ArrayList<>();
+        for (int index = 0; index < count; index++) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("toolCallId", "call-" + index);
+            entry.put("taskId", firstTaskId + index);
+            entries.add(entry);
+        }
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(entries);
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     private static String stagingKey(String token) {

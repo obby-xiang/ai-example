@@ -60,8 +60,8 @@
  *     不新造产品能力；B 身份在实例 B 对 `frontend-tool-result` 也不可见，A 身份在 C 回灌成功并按
  *     前端通道的帧册断言（有 `frontend_tool_result`，**无** `tool_result`/`confirm_decision`）。
  *   - 零副作用的**两面**都测：① A 身份观察到的运行态指纹（状态/归档末号/待决条目/台账）不变；
- *     ② 直接读 Redis 的 `PTTL`：B 的请求不得给 A 的 `ai:run:{1:101:run:<id>}` /
- *     `ai:pending:{1:101:run:<id>}` **续期**（读侧 `touchActiveRun` 必须按当前身份定键）。
+ *     ② 直接读 Redis 的 `PTTL`：B 的请求不得给 A 的 `ai:run:{1:101}:run:<id>` /
+ *     `ai:pending:{1:101}:run:<id>` **续期**（读侧 `touchActiveRun` 必须按当前身份定键）。
  *   - 身份头来源：A/B 都在 `--self-check` 里静态断言"已登记在同租户"（未登记的组合会被 HTTP 边界 400，
  *     用例会变成假红）。
  *   - **边界口径**（HTTP 边界收紧后）：`/api/ai` 下只有 `health`/`tools`/`tenants`（精确）与
@@ -3412,9 +3412,9 @@ async function caseIdempotencyCrossInstance() {
   checkEq(Number(detail1.ledgerCounts.create_task), 1, '重复决策后台账 create_task 仍为 1')
   const jobs1 = await jobsOf('c', task1.id)
   checkEq(jobs1.length, 0, '重复决策后仍无导出作业')
-  // 幂等索引键：`RunStore#runScopedKey(IDEM_PREFIX, runId)`，tag = `{<tenant>:<user>:run:<runId>}`
-  // （租户任务 2：身份进 tag，否则同 runId 跨身份会落到同一个哈希上）。
-  const idemKey = `ai:idem:{${AI_TENANT_ID}:${AI_USER_ID}:run:${run1.runId}}`
+  // 幂等索引键：`RunStore#runScopedKey(IDEM_PREFIX, runId)`，键形 `ai:idem:{<tenant>:<user>}:run:<runId>`
+  // （身份进 tag，否则同 runId 跨身份会落到同一个哈希上）。
+  const idemKey = `ai:idem:{${AI_TENANT_ID}:${AI_USER_ID}}:run:${run1.runId}`
   const idemField = `${run1.runId}:${run1.toolCallId}`
   const idemValue = redisHget(idemKey, idemField)
   check(idemValue && idemValue.length > 0, `幂等索引缺失：HGET ${idemKey} ${idemField}`)
@@ -4760,7 +4760,7 @@ async function caseRedisOutageRecovery() {
  *     被取消语义拒绝（`DUPLICATE_TOOL_CALL_ID` / `ALREADY_CANCELLED`）：认领表不得出现该条目、
  *     台账不得有执行记录、作业数不变。</li>
  * <li><b>R-3 claim 哈希-only 不得伪未执行</b>：条目是 `APPROVED` 且**零**执行证据，只有认领表
- *     （`ai:claim:{run:<runId>}` 的某个 field）有值。取消收尾的判据格（`hasExecutionEvidence` 含认领表）
+ *     （`ai:claim:{<t>:<u>}:run:<runId>` 的某个 field）有值。取消收尾的判据格（`hasExecutionEvidence` 含认领表）
  *     必须**不**把条目改写成 `CANCELLED`/"未执行"，也不得回滚认领证据。
  *     R-2 是同一取消路径的**对照组**（无认领 ⇒ 收敛为 `CANCELLED`），两格只差"认领表有没有值"。</li>
  * </ul>
@@ -4799,23 +4799,23 @@ const R1_REPLAY_OBSERVE_MS = 10000
 
 function cancelFlagKey(runId) {
   // 取消标志与认领表同为 **run 级作用域键**：产品 `CancellationRegistry#cancelKey`
-  // = `RunStore.runScopedKey(CANCEL_PREFIX, runId)` = `RunKeyScope.scoped`，
-  // 形如 `ai:cancel:{<tenantId>:<userId>:run:<runId>}`（带 hash tag、与 claim/pending/fence 同槽）。
-  return `${CANCEL_KEY_PREFIX}{${AI_TENANT_ID}:${AI_USER_ID}:run:${runId}}`
+  // = `RunStore.runScopedKey(CANCEL_PREFIX, runId)`，键形
+  // `ai:cancel:{<tenantId>:<userId>}:run:<runId>`（带身份 hash tag、与 claim/pending/fence 同槽）。
+  return `${CANCEL_KEY_PREFIX}{${AI_TENANT_ID}:${AI_USER_ID}}:run:${runId}`
 }
 
 /**
- * 认领表键：产品用 `RunStore.runScopedKey(CLAIM_PREFIX, runId)` = `ai:claim:{run:<runId>}`。
+ * 认领表键：产品用 `RunStore.runScopedKey(CLAIM_PREFIX, runId)` = `ai:claim:{t:u}:run:<runId>`。
  *
  * <p>为什么钉死：早期夹具写成裸 `${CLAIM_KEY_PREFIX}${runId}`（把取消标志的裸前缀形态套到认领表上），
  * 注入落在没人读的键上 ⇒ 产品读不到认领证据 ⇒ 取消收尾把已批准条目收敛成 `CANCELLED`，
  * R-3 假红（run 40681954172：条目 APPROVED+零证据+认领表注入，取消后仍被改写为 CANCELLED）。
- * `--self-check` 里同时钉产品侧的 `runScopedKey(CLAIM_PREFIX, runId)` 与 `runTag` 形态。
+ * `--self-check` 里同时钉产品侧的 `runScopedKey(CLAIM_PREFIX, runId)` 与 run 级键形。
  */
 function executionClaimKey(runId) {
-  // 租户任务 2：run 级键 tag 同时含身份与 runId（`{<tenant>:<user>:run:<runId>}`）。
+  // run 级键 tag 只含身份，runId 在 tag 外（`{<tenant>:<user>}:run:<runId>`）。
   // 身份取探针统一身份（AI_TENANT_ID / AI_USER_ID），与请求头一致；否则注入落在别人的键上。
-  return `${CLAIM_KEY_PREFIX}{${AI_TENANT_ID}:${AI_USER_ID}:run:${runId}}`
+  return `${CLAIM_KEY_PREFIX}{${AI_TENANT_ID}:${AI_USER_ID}}:run:${runId}`
 }
 
 function executionClaimPresent(runId, toolCallId) {
@@ -5645,12 +5645,12 @@ async function probeIdentityInvisible(key, { runId, sessionId, toolCallId, evide
 }
 
 /**
- * 身份作用域的 run 级键（与产品 `RunKeyScope.tag` 同形：`<prefix>{<tenantId>:<userId>:run:<runId>}`）。
+ * 身份作用域的 run 级键（与产品 `RunKeyScope.tenantUserScoped` 同形：`<prefix>{<tenantId>:<userId>}:run:<runId>`）。
  *
  * <p>只用于**只读**取证（`PTTL`）：证明"另一个身份的请求没有给这一轮续期"。
  */
 function identityScopedRunKey(prefix, identity, runId) {
-  return `${prefix}{${identity.tenantId}:${identity.userId}:run:${runId}}`
+  return `${prefix}{${identity.tenantId}:${identity.userId}}:run:${runId}`
 }
 
 /** 直接问 Redis 要键的剩余寿命（毫秒；`-1` = 无 TTL，`-2` = 键不存在）。 */
@@ -6471,8 +6471,8 @@ function parkedFixture() {
       toolCalls: [
         { toolCallId: SELF_TOOL_CALL_ID, name: SELF_TOOL_NAME, kind: 'CONFIRM', status: 'PENDING', arguments: SELF_ARGS }
       ],
-      stateKey: 'ai:run:r-park',
-      pendingKey: 'ai:pending:r-park',
+      stateKey: 'ai:run:{1:101}:run:r-park',
+      pendingKey: 'ai:pending:{1:101}:run:r-park',
       writtenBy: 'instance-self'
     },
     cardFrame(3),
@@ -7307,28 +7307,29 @@ function selfTestL150GridContract() {
   ])
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/run/RunStore.java', [
     'CLAIM_PREFIX = "ai:claim:"',
-    // 认领表是 **run 级作用域键**：`claimKey` 必须经 `runScopedKey`，tag 由 `RunKeyScope` 拼
-    // （租户任务 2 起 tag 同时含身份与 runId：`{<tenant>:<user>:run:<runId>}`）。
+    // 认领表是 **run 级作用域键**：`claimKey` 必须经 `runScopedKey`，键形由 `RunKeyScope.tenantUserScoped` 拼
+    // （`{<tenant>:<user>}:run:<runId>`）。
     // 只钉前缀会让夹具把裸 `ai:claim:<runId>` 当成产品键（run 40681954172 的 R-3 假红），
-    // 只钉 `{run:<id>}` 同样会漏：身份进 tag 后旧形态落到另一个键上。
+    // 只钉旧形态 `{run:<id>}` 或 `{<t>:<u>:run:<id>}` 同样会漏：新键形 tag 只含身份、runId 在 tag 外，旧形态落到另一个键上。
     'public String claimKey(String runId)',
     'runScopedKey(CLAIM_PREFIX, runId)',
-    'return RunKeyScope.tag(runId)',
     'public boolean hasExecutionEvidence(',
     'public boolean cancellableBeforeExecution('
   ])
+  assertSourceContains('backend/src/main/java/com/example/configmgr/ai/run/RunStore.java', [
+    'RunKeyScope.tenantUserScoped(prefix, runId)'
+  ])
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java', [
-    'public static String tag(String runId)',
-    'private static String tagContent(String identitySegment, String runId)',
-    'RUN_MARK'
+    'public static String tenantUserScoped(String prefix, String runId)',
+    'public static RunRef parseTenantUserScopedKey(String prefix, String key)'
   ])
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java', [
     'private String settleIfCancelledBeforeClaim(',
     'CancelState.UNKNOWN'
   ])
   // 夹具自身的键形态：认领表与取消标志都必须是 **run 作用域 + 身份段 + hash tag** 的同一拼接口。
-  checkEq(executionClaimKey('l150-probe'), `ai:claim:{${AI_TENANT_ID}:${AI_USER_ID}:run:l150-probe}`, 'R-3 夹具的认领表键必须带身份 + run 作用域')
-  checkEq(cancelFlagKey('l150-probe'), `ai:cancel:{${AI_TENANT_ID}:${AI_USER_ID}:run:l150-probe}`,
+  checkEq(executionClaimKey('l150-probe'), `ai:claim:{${AI_TENANT_ID}:${AI_USER_ID}}:run:l150-probe`, 'R-3 夹具的认领表键必须带身份 + run 作用域')
+  checkEq(cancelFlagKey('l150-probe'), `ai:cancel:{${AI_TENANT_ID}:${AI_USER_ID}}:run:l150-probe`,
     'R-1 夹具的取消标志键必须与产品 RunKeyScope 同一拼接口（身份段 + run 作用域 + hash tag）')
   // 产品侧键形实证：取消标志经 RunStore.runScopedKey / RunKeyScope 拼身份段与 run tag。
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java', [
@@ -7581,8 +7582,8 @@ function selfTestProbeIdentities() {
 
   // run 级键形必须与产品 `RunKeyScope.tag` 一致，且两个身份**落在不同的键**上
   // （零副作用侧证靠 PTTL 直接读这两个键，键拼错就会读到别人的/读不到）。
-  checkEq(identityScopedRunKey('ai:run:', whoA, 'run-self'), 'ai:run:{1:101:run:run-self}', 'A 的 run 级键形')
-  checkEq(identityScopedRunKey('ai:pending:', whoB, 'run-self'), `ai:pending:{${whoB.tenantId}:${whoB.userId}:run:run-self}`, 'B 的 run 级键形')
+  checkEq(identityScopedRunKey('ai:run:', whoA, 'run-self'), 'ai:run:{1:101}:run:run-self', 'A 的 run 级键形')
+  checkEq(identityScopedRunKey('ai:pending:', whoB, 'run-self'), `ai:pending:{${whoB.tenantId}:${whoB.userId}}:run:run-self`, 'B 的 run 级键形')
   checkEq(
     identityScopedRunKey('ai:run:', whoA, 'run-self') === identityScopedRunKey('ai:run:', whoB, 'run-self'),
     false,
@@ -7593,7 +7594,7 @@ function selfTestProbeIdentities() {
     () =>
       assertNoCrossIdentityRenewal(
         '自检',
-        { snapshot: 'ai:run:{1:101:run:r}' },
+        { snapshot: 'ai:run:{1:101}:run:r' },
         { snapshot: 8000 },
         { snapshot: 24000 }
       ),
@@ -7603,7 +7604,7 @@ function selfTestProbeIdentities() {
     () =>
       assertNoCrossIdentityRenewal(
         '自检',
-        { snapshot: 'ai:run:{1:101:run:r}' },
+        { snapshot: 'ai:run:{1:101}:run:r' },
         { snapshot: 8000 },
         { snapshot: -2 }
       ),
@@ -7613,7 +7614,7 @@ function selfTestProbeIdentities() {
     () =>
       assertNoCrossIdentityRenewal(
         '自检',
-        { snapshot: 'ai:run:{1:101:run:wrong}' },
+        { snapshot: 'ai:run:{1:101}:run:wrong' },
         { snapshot: -2 },
         { snapshot: -2 }
       ),
@@ -7623,17 +7624,17 @@ function selfTestProbeIdentities() {
     () =>
       assertNoCrossIdentityRenewal(
         '自检',
-        { snapshot: 'ai:run:{1:101:run:r}' },
+        { snapshot: 'ai:run:{1:101}:run:r' },
         { snapshot: -1 },
         { snapshot: -1 },
         { ttlRequired: ['snapshot'] }
       ),
     '自检：要求 TTL 的键没有 TTL 必须红'
   )
-  assertNoCrossIdentityRenewal('自检正例', { snapshot: 'ai:run:{1:101:run:r}' }, { snapshot: 8000 }, { snapshot: 6500 })
+  assertNoCrossIdentityRenewal('自检正例', { snapshot: 'ai:run:{1:101}:run:r' }, { snapshot: 8000 }, { snapshot: 6500 })
   assertNoCrossIdentityRenewal(
     '自检正例（无 TTL 键）',
-    { pending: 'ai:pending:{1:101:run:r}' },
+    { pending: 'ai:pending:{1:101}:run:r' },
     { pending: -1 },
     { pending: -1 }
   )
@@ -7845,8 +7846,8 @@ function frontendLedgerFixture() {
       seq: 2,
       runId: 'r-self-fe',
       toolCalls: [{ toolCallId: 'tc-fe', name: 'navigate_to', kind: 'FRONTEND', arguments: args }],
-      stateKey: 'ai:run:1:101:{run:r-self-fe}',
-      pendingKey: 'ai:pending:1:101:{run:r-self-fe}',
+      stateKey: 'ai:run:{1:101}:run:r-self-fe',
+      pendingKey: 'ai:pending:{1:101}:run:r-self-fe',
       writtenBy: 'instance-self'
     },
     { type: 'tool_start', seq: 3, toolCallId: 'tc-fe', name: 'navigate_to', kind: 'FRONTEND', args },

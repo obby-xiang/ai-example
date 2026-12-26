@@ -5,6 +5,7 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.CheckJobStatusResult;
@@ -27,11 +28,15 @@ import com.example.configmgr.data.service.ConditionOperators;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.service.TaskService;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -99,6 +104,7 @@ import java.util.stream.Collectors;
  * 配置定义目录（{@link #listConfigDefs}）遵循<b>完整目录 + 总数 + 稳定顺序</b>；未知编码
  * （{@link #getConfigDef}）以"稳定码 + 入参编码"进统一信封的 {@code target}，不靠中文关键字表达。
  */
+@Slf4j
 @Component
 public class AiTools {
 
@@ -112,6 +118,8 @@ public class AiTools {
 
     private final DefinitionSlotCatalog definitionSlotCatalog;
 
+    private ExportFilterDraftStore exportFilterDraftStore;
+
     @Autowired
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService,
                    RunStore runStore, DefinitionSlotCatalog definitionSlotCatalog) {
@@ -120,6 +128,11 @@ public class AiTools {
         this.jobService = jobService;
         this.runStore = runStore;
         this.definitionSlotCatalog = definitionSlotCatalog;
+    }
+
+    @Autowired(required = false)
+    public void setExportFilterDraftStore(ExportFilterDraftStore exportFilterDraftStore) {
+        this.exportFilterDraftStore = exportFilterDraftStore;
     }
 
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService, RunStore runStore) {
@@ -319,7 +332,7 @@ public class AiTools {
     }
 
     @Tool(name = AiToolNames.GET_WORKSPACE_STATE, description = """
-            读取当前页面与宿主绑定任务的快照，用于核对任务类型/步骤/状态、最近一条作业、EXPORT 文件数量与编码、选择是否初始化及已保存配置项。无作业或无文件会明确返回；选择初始化为空与未初始化分别返回。未打开任务时不查询任务、作业或文件。
+            读取当前页面与宿主绑定任务的快照，用于核对任务类型/步骤/状态、最近一条作业、EXPORT 文件数量与编码、选择是否初始化及已保存配置项、EXPORT 当前任务最近一次已确认的筛选条件（无记录、明确不筛选或完整条件）。无作业或无文件会明确返回；选择初始化为空与未初始化、无已确认筛选记录与用户确认不筛选（全部数据）分别返回。未打开任务时不查询任务、作业或文件。
             结果不含 storagePath、全部历史作业、文件内容或页面实时未提交选择。需要查找任务用 list_tasks，需要指定作业的最新详情用 check_job_status。只读，不创建或选择任务，不推进步骤。\
             """,
             resultConverter = PlainTextToolResultConverter.class)
@@ -359,6 +372,7 @@ public class AiTools {
         appendLatestJob(sb, taskId);
         appendExportFiles(sb, taskId);
         appendSelection(sb, task);
+        appendConfirmedFilter(sb, task);
         return sb.toString();
     }
 
@@ -405,6 +419,41 @@ public class AiTools {
         } else {
             sb.append("已保存配置项: （未初始化）\n");
         }
+    }
+
+    private void appendConfirmedFilter(StringBuilder sb, Task task) {
+        if (task.getType() != Task.TaskType.EXPORT) {
+            return;
+        }
+        if (this.exportFilterDraftStore == null) {
+            sb.append("已确认筛选条件: 无法确认（筛选记录存储不可用）\n");
+            return;
+        }
+        List<ExportJobInput.Item> items;
+        try {
+            items = this.exportFilterDraftStore.readLatestConfirmed(task.getId());
+        } catch (RuntimeException ex) {
+            log.warn("Failed to read latest confirmed export filter taskId={}", task.getId(), ex);
+            sb.append("已确认筛选条件: 无法确认（读取已确认筛选记录失败）\n");
+            return;
+        }
+        if (items == null) {
+            sb.append("已确认筛选条件: 无已确认筛选记录\n");
+            return;
+        }
+        if (CollectionUtils.isEmpty(items)) {
+            sb.append("已确认筛选条件: 用户确认不筛选（全部数据）\n");
+            return;
+        }
+        String json;
+        try {
+            json = ProtocolJson.WRITER.writeValueAsString(items);
+        } catch (JsonProcessingException ex) {
+            log.warn("Failed to serialize latest confirmed export filter taskId={}", task.getId(), ex);
+            sb.append("已确认筛选条件: 无法确认（筛选条件序列化失败）\n");
+            return;
+        }
+        sb.append("已确认筛选条件: ").append(json).append("\n");
     }
 
     @Tool(name = AiToolNames.CHECK_JOB_STATUS, description = """

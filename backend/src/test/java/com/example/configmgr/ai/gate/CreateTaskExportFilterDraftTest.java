@@ -25,6 +25,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -97,6 +98,7 @@ class CreateTaskExportFilterDraftTest {
 
         verify(this.draftStore).delete(SESSION_ID, RUN_ID);
         verify(this.draftStore, never()).deleteConfirmed(anyString(), anyString());
+        verify(this.draftStore, never()).deleteConfirmed(anyString(), anyString(), anyLong());
         assertThat(switched.getExtra()).doesNotContainKey(RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED);
     }
 

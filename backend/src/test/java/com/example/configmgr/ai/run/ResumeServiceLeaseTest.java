@@ -712,7 +712,7 @@ class ResumeServiceLeaseTest {
 			.as("租约与其余 11 键同 tag（一轮 12 键同槽）")
 			.isEqualTo(RunStore.runScopedKey(RunStore.LEASE_RUN_PREFIX, RUN_ID));
 		assertThat(this.store.fenceKey(RUN_ID))
-			.as("fence 与快照同槽（{run:<runId>} tag）")
+			.as("fence 与快照同槽（{<tenantId>:<userId>} tag，runId 在 tag 外）")
 			.isEqualTo(RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, RUN_ID));
 	}
 

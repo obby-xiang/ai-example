@@ -96,8 +96,8 @@ class StartupResumeRunnerLeaseProbeFailureTest {
 		when(redis.hasKey(anyString())).thenThrow(failure);
 		LeaseService leases = new LeaseService(redis, this.properties, new FakeRenewScheduler(), "inst-probe");
 
-		assertThat(leases.isHeld("ai:lease:run:{run:r-1}")).as("对账口保持旧口径").isFalse();
-		assertThatThrownBy(() -> leases.isHeldStrict("ai:lease:run:{run:r-1}"))
+		assertThat(leases.isHeld("ai:lease:run:{1:101}:run:r-1")).as("对账口保持旧口径").isFalse();
+		assertThatThrownBy(() -> leases.isHeldStrict("ai:lease:run:{1:101}:run:r-1"))
 			.as("严格口不得把'不知道'折叠成'没人持有'")
 			.isSameAs(failure);
 	}

@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>键形：
  * <ul>
- * <li>有 runId：{@code ai:task:create:{<tenantId>:<userId>:run:<runId>}}（与 run 键同 tag，进入
+ * <li>有 runId：{@code ai:task:create:{<tenantId>:<userId>}:run:<runId>}（与 RunStore 新键形同 tag，进入
  * {@link SessionKeyRegistry} 的 READ 续期面与 {@link RunStore#deleteRun(String)} 的 14 键原子删除）；</li>
  * <li>无 runId NEW：{@code ai:task:create:key:{<tenantId>:<userId>:key:<createIdempotencyKey>}}，
  * 只按租户+用户+幂等键隔离，不进入任何 run/全局索引。</li>
@@ -382,10 +382,10 @@ public class AiTaskCreationStore implements DisposableBean {
     }
 
     /**
-     * run 级创建槽键（带当前身份与 runId 的同槽 tag）。
+     * run 级创建槽键（RunStore 新键形 {@code prefix{tenantId:userId}:run:<runId>}）。
      */
     public static String runSlotKey(String runId) {
-        return RunKeyScope.scoped(PREFIX, runId);
+        return RunKeyScope.tenantUserScoped(PREFIX, runId);
     }
 
     /**

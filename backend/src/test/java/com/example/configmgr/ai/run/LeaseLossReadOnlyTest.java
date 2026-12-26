@@ -64,7 +64,7 @@ class LeaseLossReadOnlyTest {
 	private final InMemoryFrameStore frames = new InMemoryFrameStore();
 
 	/**
-	 * run 级键在租户改造后由<b>身份</b>拼出（{@code ai:run:{1:101:run:<id>}}）：本组用例直调真实
+	 * run 级键在租户改造后由<b>身份</b>拼出（{@code ai:run:{1:101}:run:<id>}）：本组用例直调真实
 	 * {@link RunStore}，必须显式进入身份作用域 —— 否则 {@code create} 缺身份 fail-closed，
 	 * 而"legacy 键"的断言也测不到真实键形。
 	 */

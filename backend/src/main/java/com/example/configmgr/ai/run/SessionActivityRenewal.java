@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.gate.ToolTargetResolver;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
@@ -10,6 +11,8 @@ import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.job.entity.Job;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.lettuce.core.MapScanCursor;
@@ -119,7 +122,7 @@ public class SessionActivityRenewal {
     private static final int STAGING_TOKENS_PER_PASS = 24;
 
     /**
-     * 单个 run 的待决确认每拍最多处理多少条待决条目（每条 1 条确认键）。
+     * 单个 run 的待决确认每拍最多处理多少条待决条目（每条确认键，EXPORT 待决另计可选 latest 键）。
      */
     private static final int FORM_ITEMS_PER_PASS = 6;
 
@@ -239,15 +242,28 @@ public class SessionActivityRenewal {
     }
 
     /**
-     * 一页表单 HASH 扫描结果：toolCallId 与下一页 HSCAN 游标。
+     * 一条待决确认的续期映射：confirmed 键按 toolCallId，EXPORT 待决还携带最新确认索引的 taskId。
      */
-    private record FormPage(List<String> toolCallIds, String nextCursor) {
+    private record FormPending(@JsonProperty("toolCallId") String toolCallId,
+                               @JsonProperty("taskId") Long taskId) {
+    }
+
+    /**
+     * 一页表单 HASH 扫描结果：待决条目（含 taskId 映射）与下一页 HSCAN 游标。
+     */
+    private record FormPage(List<FormPending> entries, String nextCursor) {
     }
 
     /**
      * 一个扫描族的当前页状态：起始游标、下一页游标、本页尚未处理的成员。
      */
     private record PageState(String cursor, String next, List<String> pending) {
+    }
+
+    /**
+     * 表单确认扫描的当前页状态：pending 保留 toolCallId→taskId 映射，供跨拍/积压继续续期。
+     */
+    private record FormPendingPage(String cursor, String next, List<FormPending> pending) {
     }
 
     /**
@@ -701,46 +717,46 @@ public class SessionActivityRenewal {
      */
     private boolean isFormPagePlanned(String sessionId, String runId, Map<String, String> formState, RenewalPlan plan) {
         PageFields fields = formFields(runId);
-        PageState page = readPageState(formState, fields, sessionId);
-        if (CollectionUtils.isNotEmpty(page.pending()) && !canFitPending(page.pending())) {
+        FormPendingPage page = readFormPageState(formState, fields, sessionId);
+        if (CollectionUtils.isNotEmpty(page.pending()) && !canFitFormPending(page.pending())) {
             addFormKeys(plan, runId, page.pending());
             boolean finished = INITIAL_CURSOR.equals(page.next());
             countFormPage(plan, page.next(), finished);
-            recordPage(plan, fields, new PageState(valueOrZero(page.next()), INITIAL_CURSOR, List.of()));
+            recordFormPage(plan, fields, new FormPendingPage(valueOrZero(page.next()), INITIAL_CURSOR, List.of()));
             plan.oversized = true;
             return finished;
         }
         if (page.pending().isEmpty()) {
             FormPage fetched = scanHashPage(RunStore.runScopedKey(RunStore.PENDING_PREFIX, runId),
-                    page.cursor(), SCAN_HINT_COUNT);
-            if (!canFitPending(fetched.toolCallIds())) {
-                addFormKeys(plan, runId, fetched.toolCallIds());
+                    page.cursor(), SCAN_HINT_COUNT, runId);
+            if (!canFitFormPending(fetched.entries())) {
+                addFormKeys(plan, runId, fetched.entries());
                 boolean finished = INITIAL_CURSOR.equals(fetched.nextCursor());
                 countFormPage(plan, fetched.nextCursor(), finished);
-                recordPage(plan, fields,
-                        new PageState(valueOrZero(fetched.nextCursor()), INITIAL_CURSOR, List.of()));
+                recordFormPage(plan, fields,
+                        new FormPendingPage(valueOrZero(fetched.nextCursor()), INITIAL_CURSOR, List.of()));
                 plan.oversized = true;
                 return finished;
             }
-            if (fetched.toolCallIds().isEmpty()) {
+            if (CollectionUtils.isEmpty(fetched.entries())) {
                 boolean finished = INITIAL_CURSOR.equals(fetched.nextCursor());
                 countFormPage(plan, fetched.nextCursor(), finished);
-                recordPage(plan, fields,
-                        new PageState(valueOrZero(fetched.nextCursor()), INITIAL_CURSOR, List.of()));
+                recordFormPage(plan, fields,
+                        new FormPendingPage(valueOrZero(fetched.nextCursor()), INITIAL_CURSOR, List.of()));
                 return finished;
             }
-            page = new PageState(page.cursor(), valueOrZero(fetched.nextCursor()), fetched.toolCallIds());
+            page = new FormPendingPage(page.cursor(), valueOrZero(fetched.nextCursor()), fetched.entries());
         }
-        List<String> slice = take(page.pending(), FORM_ITEMS_PER_PASS);
+        List<FormPending> slice = take(page.pending(), FORM_ITEMS_PER_PASS);
         addFormKeys(plan, runId, slice);
         boolean consumedAll = slice.size() == page.pending().size();
         boolean finished = consumedAll && INITIAL_CURSOR.equals(page.next());
         if (consumedAll) {
             countFormPage(plan, page.next(), finished);
         }
-        recordPage(plan, fields, consumedAll
-                ? new PageState(valueOrZero(page.next()), INITIAL_CURSOR, List.of())
-                : new PageState(page.cursor(), page.next(), page.pending().subList(slice.size(),
+        recordFormPage(plan, fields, consumedAll
+                ? new FormPendingPage(valueOrZero(page.next()), INITIAL_CURSOR, List.of())
+                : new FormPendingPage(page.cursor(), page.next(), page.pending().subList(slice.size(),
                 page.pending().size())));
         return finished;
     }
@@ -756,13 +772,19 @@ public class SessionActivityRenewal {
     }
 
     /**
-     * 待决前端条目对应的筛选草稿确认键（{@code ai:export:confirmed:…}）。
+     * 待决条目对应的筛选确认键（{@code ai:export:confirmed:…}）与 EXPORT 待决的最新确认索引键
+     * （{@code ai:export:latest:…}）。
      *
      * <p>确认键与会话同 TTL；挂起等得久时仍需随活动续期，否则确认事实会在卡被处理前过期。
+     * latest 的 taskId 来自既有有界 pending 值中的 EXPORT 入参，与本拍键集合同样计入键预算；
+     * 缺失键由 PEXPIRE 自然跳过，绝不重建。
      */
-    private void addFormKeys(RenewalPlan plan, String runId, List<String> toolCallIds) {
-        for (String toolCallId : toolCallIds) {
-            plan.keys.add(ExportFilterDraftStore.confirmedKey(runId, toolCallId));
+    private void addFormKeys(RenewalPlan plan, String runId, List<FormPending> entries) {
+        for (FormPending entry : entries) {
+            plan.keys.add(ExportFilterDraftStore.confirmedKey(runId, entry.toolCallId()));
+            if (entry.taskId() != null) {
+                plan.keys.add(ExportFilterDraftStore.latestKey(entry.taskId()));
+            }
         }
     }
 
@@ -879,6 +901,18 @@ public class SessionActivityRenewal {
         plan.updates.put(fields.pendingField(), page.pending().isEmpty() ? "" : encodeIds(page.pending()));
     }
 
+    private FormPendingPage readFormPageState(Map<String, String> state, PageFields fields, String sessionId) {
+        return new FormPendingPage(valueOrZero(state.get(fields.cursorField())),
+                valueOrZero(state.get(fields.nextField())),
+                decodeFormEntries(state.get(fields.pendingField()), sessionId));
+    }
+
+    private static void recordFormPage(RenewalPlan plan, PageFields fields, FormPendingPage page) {
+        plan.updates.put(fields.cursorField(), initialAsEmpty(page.cursor()));
+        plan.updates.put(fields.nextField(), initialAsEmpty(page.next()));
+        plan.updates.put(fields.pendingField(), page.pending().isEmpty() ? "" : encodeFormEntries(page.pending()));
+    }
+
     /**
      * 单个 run 的 19 条续期键：18 条登记键 + 1 条导出草稿键。
      */
@@ -924,7 +958,7 @@ public class SessionActivityRenewal {
     /**
      * 一页 {@code HSCAN}：用于单个 run 的待决条目；返回的成员可以多于 COUNT 提示。
      */
-    private FormPage scanHashPage(String key, String cursor, int count) {
+    private FormPage scanHashPage(String key, String cursor, int count, String runId) {
         Object page = this.redis.execute((RedisCallback<Object>) connection -> {
             RedisClusterAsyncCommands<byte[], byte[]> commands = nativeCommands(connection);
             RedisFuture<MapScanCursor<byte[], byte[]>> future = commands.hscan(bytes(key), ScanCursor.of(cursor),
@@ -934,13 +968,35 @@ public class SessionActivityRenewal {
         if (!(page instanceof MapScanCursor<?, ?> scan)) {
             throw new IllegalStateException("Session activity hash scan returned no scan cursor page");
         }
-        List<String> toolCallIds = new ArrayList<>();
-        for (Object field : scan.getMap().keySet()) {
-            if (field instanceof byte[] encoded) {
-                toolCallIds.add(new String(encoded, StandardCharsets.UTF_8));
+        List<FormPending> entries = new ArrayList<>();
+        for (Map.Entry<?, ?> entry : scan.getMap().entrySet()) {
+            if (entry.getKey() instanceof byte[] encoded) {
+                String toolCallId = new String(encoded, StandardCharsets.UTF_8);
+                byte[] rawValue = entry.getValue() instanceof byte[] value ? value : null;
+                entries.add(new FormPending(toolCallId, exportTaskIdOf(rawValue, runId)));
             }
         }
-        return new FormPage(toolCallIds, scan.getCursor());
+        return new FormPage(entries, scan.getCursor());
+    }
+
+    /**
+     * 从有界 HSCAN 返回值读取 EXPORT 待决的权威 taskId；非 EXPORT、缺失或不可解析一律 null（仅续确认键）。
+     */
+    private static Long exportTaskIdOf(byte[] rawValue, String runId) {
+        if (rawValue == null) {
+            return null;
+        }
+        try {
+            PendingToolCall pending = AiJsonUtils.OBJECT_MAPPER.readValue(rawValue, PendingToolCall.class);
+            if (pending == null || ToolTargetResolver.jobTypeOf(pending.getName()) != Job.JobType.EXPORT) {
+                return null;
+            }
+            return ToolTargetResolver.taskIdOf(pending.getArguments());
+        } catch (Exception ex) {
+            log.warn("session activity pending entry is unreadable runId={}; renewing only its confirmed key",
+                    runId, ex);
+            return null;
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -988,9 +1044,16 @@ public class SessionActivityRenewal {
         return encodedBytes(members) <= PENDING_BYTE_CAP;
     }
 
-    private static int encodedBytes(List<String> ids) {
+    private static boolean canFitFormPending(List<FormPending> entries) {
+        if (CollectionUtils.size(entries) > PENDING_MEMBER_CAP) {
+            return false;
+        }
+        return encodedBytes(entries) <= PENDING_BYTE_CAP;
+    }
+
+    private static int encodedBytes(Object value) {
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(ids).length;
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(value).length;
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to size the session renewal cursor page", ex);
         }
@@ -1024,6 +1087,40 @@ public class SessionActivityRenewal {
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(ids);
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to encode the session renewal cursor page", ex);
+        }
+    }
+
+    private static String encodeFormEntries(List<FormPending> entries) {
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(entries);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to encode the session renewal form pending entries", ex);
+        }
+    }
+
+    private List<FormPending> decodeFormEntries(String raw, String sessionId) {
+        if (StringUtils.isBlank(raw)) {
+            return new ArrayList<>();
+        }
+        try {
+            List<FormPending> decoded = AiJsonUtils.OBJECT_MAPPER.readValue(raw,
+                    new TypeReference<List<FormPending>>() {
+                    });
+            List<FormPending> entries = new ArrayList<>();
+            if (decoded == null) {
+                return entries;
+            }
+            for (FormPending entry : decoded) {
+                if (entry != null && StringUtils.isNotBlank(entry.toolCallId())) {
+                    entries.add(entry);
+                }
+            }
+            return entries;
+        } catch (JsonProcessingException ex) {
+            log.warn(
+                    "session activity form pending is unreadable (re-read from the stored cursor) sessionId={}",
+                    sessionId, ex);
+            return new ArrayList<>();
         }
     }
 

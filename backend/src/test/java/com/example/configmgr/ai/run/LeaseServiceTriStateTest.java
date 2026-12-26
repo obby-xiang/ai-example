@@ -29,11 +29,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class LeaseServiceTriStateTest {
 
-	/** 生产键形：run 租约带 {@code {run:<runId>}} tag（三键同槽脚本才可能成立）。 */
-	private static final String KEY = "ai:lease:run:{run:r-tri}";
+	/** 生产键形：run 租约带 {@code {<tenantId>:<userId>}} tag（三键同槽脚本才可能成立）。 */
+	private static final String KEY = "ai:lease:run:{1:101}:run:r-tri";
 
 	/** 与租约键同槽的 fence 键（三键脚本的第三键）。 */
-	private static final String FENCE_KEY = "ai:fence:run:{run:r-tri}";
+	private static final String FENCE_KEY = "ai:fence:run:{1:101}:run:r-tri";
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 

@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * </ul>
  *
  * <h2>本组口径</h2>
- * tag 同时含租户、用户与 runId（{<tenantId>:<userId>:run:<runId>}）（{@code {t<tenantId>:u<userId>:run:<runId>}}）；索引成员是复合成员
+ * tag 含租户与用户、runId 在 tag 外（{@code {<tenantId>:<userId>}:run:<runId>}）；索引成员是复合成员
  * {@code tenantId/userId/runId}。读写删因此天然按身份分开，不依赖"每次都记得查归属"。
  */
 class RunStoreTenantIsolationTest {
@@ -67,12 +67,12 @@ class RunStoreTenantIsolationTest {
 			RunSnapshot created = create(SESSION_A);
 			assertThat(created.getTenantId()).isEqualTo(TENANT_A);
 			assertThat(this.store.runKey(RUN_ID))
-				.as("run 级 tag 必须同时含租户、用户与 runId")
-				.isEqualTo("ai:run:{1:101:run:" + RUN_ID + "}");
+				.as("run 级 tag 必须同时含租户与用户，runId 在 tag 外")
+				.isEqualTo("ai:run:{1:101}:run:" + RUN_ID);
 		}
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			assertThat(this.store.runKey(RUN_ID)).isEqualTo("ai:run:{2:202:run:" + RUN_ID + "}");
+			assertThat(this.store.runKey(RUN_ID)).isEqualTo("ai:run:{2:202}:run:" + RUN_ID);
 			assertThat(this.store.get(RUN_ID)).as("另一个租户的同名 runId 不得读到别人的快照").isNull();
 			assertThat(this.store.runListPage(TENANT_B, USER_B, 0L, 64).runIds())
 				.as("列表只看当前归属").isEmpty();
@@ -146,7 +146,7 @@ class RunStoreTenantIsolationTest {
 	}
 
 	/**
-	 * 取号计数器与解析：{@code ai:lease:epoch:} 由租约键的 tag 推导 ⇒ 身份自动进键且与租约同槽；
+	 * 取号计数器与解析：{@code ai:lease:epoch:} 由租约键解析出的 runRef 显式拼出 ⇒ 身份进键且与租约同槽；
 	 * 反解口径只认带身份的键形（无身份 tag 的键 ⇒ {@code null}，不得猜）。
 	 */
 	@Test
@@ -155,8 +155,8 @@ class RunStoreTenantIsolationTest {
 			String leaseKey = this.store.runLeaseKey(RUN_ID);
 			String epochKey = this.store.runLeaseEpochKey(RUN_ID);
 
-			assertThat(leaseKey).isEqualTo("ai:lease:run:{1:101:run:" + RUN_ID + "}");
-			assertThat(epochKey).isEqualTo("ai:lease:epoch:{1:101:run:" + RUN_ID + "}");
+			assertThat(leaseKey).isEqualTo("ai:lease:run:{1:101}:run:" + RUN_ID);
+			assertThat(epochKey).isEqualTo("ai:lease:epoch:{1:101}:run:" + RUN_ID);
 			assertThat(FakeLeaseRedis.hashTagOf(epochKey))
 				.as("取号计数器必须与租约键同 tag（号与占用同序，ACQUIRE 才能是一条 Lua）")
 				.isEqualTo(FakeLeaseRedis.hashTagOf(leaseKey));

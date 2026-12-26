@@ -255,7 +255,7 @@ class AiTaskCreationStoreTest {
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(2L, 202L)) {
             assertThat(AiTaskCreationStore.keySlotKey("idem-key"))
                     .isEqualTo("ai:task:create:key:{2:202:key:idem-key}");
-            assertThat(AiTaskCreationStore.runSlotKey("r1")).isEqualTo("ai:task:create:{2:202:run:r1}");
+            assertThat(AiTaskCreationStore.runSlotKey("r1")).isEqualTo("ai:task:create:{2:202}:run:r1");
         }
         assertThatThrownBy(() -> AiTaskCreationStore.keySlotKey(" "))
                 .isInstanceOf(IllegalArgumentException.class);

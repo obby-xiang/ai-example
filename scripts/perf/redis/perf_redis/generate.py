@@ -1,7 +1,7 @@
 """Data generation.
 
 Every value written here has the shape produced by the real services:
-  * ai:run:{<t>:<u>:run:<id>}        RunSnapshot JSON (camelCase, non-null fields)
+  * ai:run:{<t>:<u>}:run:<id>        RunSnapshot JSON (camelCase, non-null fields)
   * ai:runstate:...                  status string
   * ai:pending:...                   HASH field=toolCallId value=PendingToolCall JSON
   * ai:req / ai:decided / ai:claim   HASH markers

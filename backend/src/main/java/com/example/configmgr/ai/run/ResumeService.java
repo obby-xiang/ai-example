@@ -102,7 +102,7 @@ import java.util.stream.Collectors;
  * <li>状态 {@code RUNNING} → 409（无进程在跑却停在 RUNNING = 僵尸轮，见已知边界）；</li>
  * <li>仍有 {@code PENDING} 的<b>外部</b>挂起项（确认门/前端工具）→ 409 {@code PENDING_UNRESOLVED}，
  * 不改任何状态、不发模型请求；</li>
- * <li><b>续跑权租约</b>：{@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}} 的持有者
+ * <li><b>续跑权租约</b>：{@code ai:lease:run:{<tenantId>:<userId>}:run:<runId>} 的持有者
  * 才是本轮的续跑主人。自抢重载由本类取租（抢不到 ⇒ {@code LEASE_HELD_ELSEWHERE}）；带租约重载
  * 只校验归属（调用方就是持有者）—— 见 {@link #resume(String, boolean, LeaseService.Lease)}。
  * 进程内 {@code resuming} 表保留：同进程并发续跑仍然只有一个能进（{@code IN_PROGRESS}）。</li>
@@ -1137,7 +1137,7 @@ public class ResumeService {
      */
     public ResumeResult resumeWithReason(String runId, boolean forceTakeover, String resumeReason) {
         // ===== 身份作用域：抢租 / 还租 / 续租判据都必须落在<b>记录身份</b>下 =====
-        // 租约键（{@code ai:lease:run:{<t>:<u>:run:<id>}}）由身份拼出：抢租发生在读快照之前，
+        // 租约键（{@code ai:lease:run:{<t>:<u>}:run:<id>}）由身份拼出：抢租发生在读快照之前，
         // 若用调用线程身份（定时线程 = 无身份）拼键会直接失败 —— 真实那一轮既没被围栏，
         // 又会被另一实例当成"无人持有"再次接管（双驱动）。因此身份必须在<b>进入本方法时</b>就定下来：
         // 调用方（启动扫描 = 索引成员身份 / 确认门 = 交棒时的记录身份 / HTTP = 请求身份）负责给出。

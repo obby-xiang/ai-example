@@ -39,7 +39,7 @@ import java.util.function.BooleanSupplier;
  * <h2>语义</h2>
  * <ul>
  * <li><b>值 = {@code <epoch>|<owner>}</b>：号来自<b>与租约键同槽</b>的计数器
- * （{@code ai:lease:epoch:{<tenantId>:<userId>:run:<runId>}}，见 {@link #EPOCH_PREFIX} / {@link #epochKeyFor}），
+ * （{@code ai:lease:epoch:{<tenantId>:<userId>}:run:<runId>}，见 {@link #EPOCH_PREFIX} / {@link #epochKeyFor}），
  * {@code INCR} 与 {@code SET} 在<b>同一条 Lua</b> 里完成 —— 号与占用必然同序
  * （取号若在脚本外，迟到者可能用比 fence 更小的号占住租约 ⇒ 这一轮永久 500、无自愈）。
  * 号跨进程单调由 Redis 的 {@code INCR} 保证，不依赖墙钟，也不依赖任何"每族一个号"的假设
@@ -114,11 +114,12 @@ public class LeaseService {
     public static final String EPOCH_KEY = "ai:lease:epoch";
 
     /**
-     * <b>per-slot</b> 取号键前缀：{@code ai:lease:epoch:{<t>:<u>:run:<runId>}}
-     * （键名由租约键的 hash tag 推导 ⇒ 身份自动进键）。
+     * <b>per-slot</b> 取号键前缀：{@code ai:lease:epoch:{<t>:<u>}:run:<runId>}
+     * （{@code epochKeyFor} 按租约键显式解析出的 tenant/user/runId 拼出，不再由 hash tag 推导；
+     * 同用户不同 run 各自独立计数器）。
      *
-     * <p>键名 = 本前缀 + 租约键里的 hash tag ⇒ 与租约键<b>同槽</b>（Cluster 下才能放进同一条
-     * {@code EVAL}），于是 {@code INCR} 与 {@code SET} 回到<b>同一个原子步</b>：号与占用必然同序，
+     * <p>键名与租约键<b>同槽</b>（Cluster 下才能放进同一条 {@code EVAL}），于是 {@code INCR} 与
+     * {@code SET} 回到<b>同一个原子步</b>：号与占用必然同序，
      * "取号后被挂起、醒来用更小的号占住租约"这个窗口在结构上不再存在。
      */
     public static final String EPOCH_PREFIX = "ai:lease:epoch:";
@@ -167,7 +168,7 @@ public class LeaseService {
      *
      * @param KEYS[1] 租约键
      * @param KEYS[2] 与 KEYS[1] 同槽的计数器键
-     * @param KEYS[3] 与 KEYS[1] 同槽的 fence 键（{@code ai:fence:run:{<tenantId>:<userId>:run:<runId>}}）
+     * @param KEYS[3] 与 KEYS[1] 同槽的 fence 键（{@code ai:fence:run:{<tenantId>:<userId>}:run:<runId>}）
      * @param ARGV[1] owner
      * @param ARGV[2] 租约 TTL（毫秒）
      * @param ARGV[3] 计数器 TTL（毫秒；与 fence 同寿，见 {@code RunStore} 的续期面）
@@ -469,7 +470,7 @@ public class LeaseService {
         if (listener == null || lease == null || lease.key() == null) {
             return;
         }
-        RunKeyScope.RunRef ref = RunKeyScope.parseScopedKey(RunStore.LEASE_RUN_PREFIX, lease.key());
+        RunKeyScope.RunRef ref = RunStore.runRefFromLeaseKey(lease.key());
         if (ref == null) {
             return;
         }
@@ -487,7 +488,7 @@ public class LeaseService {
         if (listener == null || key == null) {
             return;
         }
-        RunKeyScope.RunRef ref = RunKeyScope.parseScopedKey(RunStore.LEASE_RUN_PREFIX, key);
+        RunKeyScope.RunRef ref = RunStore.runRefFromLeaseKey(key);
         if (ref == null) {
             return;
         }
@@ -503,7 +504,7 @@ public class LeaseService {
         if (listener == null || key == null) {
             return;
         }
-        RunKeyScope.RunRef ref = RunKeyScope.parseScopedKey(RunStore.LEASE_RUN_PREFIX, key);
+        RunKeyScope.RunRef ref = RunStore.runRefFromLeaseKey(key);
         if (ref == null) {
             return;
         }
@@ -519,7 +520,7 @@ public class LeaseService {
         if (listener == null || lease == null || lease.key() == null) {
             return;
         }
-        RunKeyScope.RunRef ref = RunKeyScope.parseScopedKey(RunStore.LEASE_RUN_PREFIX, lease.key());
+        RunKeyScope.RunRef ref = RunStore.runRefFromLeaseKey(lease.key());
         if (ref == null) {
             return;
         }
@@ -740,7 +741,8 @@ public class LeaseService {
     /**
      * 抢租，<b>带上该租约的 fence 键</b>（run 租约的唯一生产入口）：三键同槽原子自愈。
      *
-     * <p>fence 键必须与租约键<b>同槽</b>（同一 {@code {<tenantId>:<userId>:run:<runId>}} tag），否则脚本本身就是 CROSSSLOT。
+     * <p>fence 键必须与租约键<b>同槽</b>：RunStore 租约显式比较 tenant/user/runId，其它带 tag 租约比较同一
+     * {@code {<tenantId>:<userId>}} tag，否则脚本本身就是 CROSSSLOT 或误用其它 run 的计数器/围栏。
      * <b>fence 必填</b>：run 租约没有"无 fence"形态；资源锁（无 fence）走
      * {@link #acquire(String, Duration, String)} 的全局 token 口径。
      */
@@ -775,14 +777,21 @@ public class LeaseService {
                         + key + " tag=" + leaseTag);
             }
         } else {
-            // 入口闸：fence 必须与租约键<b>同 tag ⇒ 同槽</b>。传错 run 的 fence 会让三键脚本
-            // 跨槽 —— 真集群回 CROSSSLOT，而 CROSSSLOT 会被本方法的 catch 折成 UNAVAILABLE
-            // （整轮静默退化为进程内互斥，最难查）。无 tag 的资源锁同理（没有同槽的 fence）。
-            // 这是编程错误，不是运行时降级面，故在 try 之外直接抛。
-            String fenceTag = hashTagOf(fenceKey);
-            if (leaseTag == null || ObjectUtils.notEqual(leaseTag, fenceTag)) {
-                throw new IllegalArgumentException("fenceKey must share the lease key slot (same hash tag): key=" + key
-                        + " tag=" + leaseTag + ", fence=" + fenceKey + " tag=" + fenceTag);
+            // 入口闸：RunStore 租约按新键形显式比较 tenant/user/runId；其它带 tag 租约仍按同 tag 校验。
+            // 传错 run 的 fence 会让三键脚本误用其它 run 的计数/围栏 —— 这是编程错误，在 try 之外直接抛。
+            RunKeyScope.RunRef leaseRef = RunStore.runRefFromLeaseKey(key);
+            if (leaseRef != null) {
+                RunKeyScope.RunRef fenceRef = RunKeyScope.parseTenantUserScopedKey(RunStore.FENCE_RUN_PREFIX, fenceKey);
+                if (ObjectUtils.notEqual(leaseRef, fenceRef)) {
+                    throw new IllegalArgumentException("fenceKey must share the lease run slot (同槽同 tenant/user/runId): key="
+                            + key + ", fence=" + fenceKey);
+                }
+            } else {
+                String fenceTag = hashTagOf(fenceKey);
+                if (leaseTag == null || ObjectUtils.notEqual(leaseTag, fenceTag)) {
+                    throw new IllegalArgumentException("fenceKey must share the lease key slot (same hash tag): key=" + key
+                            + " tag=" + leaseTag + ", fence=" + fenceKey + " tag=" + fenceTag);
+                }
             }
         }
         String holder = owner(owner);
@@ -802,8 +811,12 @@ public class LeaseService {
                 notifyResumeIfAcquired(result);
                 return result;
             }
-            // 带 fence：三键同槽原子自愈。入口闸已保证 tag 与 fence 同槽。
+            // 带 fence：三键同槽原子自愈。入口闸已保证 RunStore 租约与 fence 同 run、其它带 tag 租约同 tag。
             String epochKey = epochKeyFor(key);
+            if (epochKey == null) {
+                throw new IllegalArgumentException("Run lease requires a RunStore lease key shape with tenant/user/runId: key="
+                        + key);
+            }
             String raw = this.redis.execute(ACQUIRE_SCRIPT, List.of(key, epochKey, fenceKey), holder,
                     String.valueOf(effective.toMillis()), String.valueOf(epochTtlMillis()));
             AcquireResult result = interpret(key, holder, viewKey, raw);
@@ -1642,26 +1655,23 @@ public class LeaseService {
     }
 
     /**
-     * 与租约键<b>同槽</b>的取号键（{@link #EPOCH_PREFIX} + 租约键的 hash tag）；键上没有 tag 时返回 null。
+     * RunStore 租约的 per-run 取号键：按租约键显式解析出的 tenant/user/runId 调用 RunStore 显式身份键。
      *
-     * <p>hash tag 规则按 Redis 规范：第一个 {@code {} 与其后的第一个 {@code }} 之间非空才算 tag。
-     * 例：{@code ai:lease:run:{1:101:run:abc}} ⇒ {@code ai:lease:epoch:{1:101:run:abc}}（同槽）；
-     * {@code ai:lock:task:7} ⇒ null（无 tag ⇒ 走全局计数器）。
-     *
-     * <p>共享同一 tag 的一族键共用一台计数器：run 级 14 个键同 tag，于是"这一轮发过哪些号"
-     * 是单调的一条线 —— 这正是 fence 比较所需要的语义（比较只发生在同一个 run 内）。
+     * <p>不再从 hash tag 推导（新键形的 tag 只含 tenant/user，同用户所有 run 会共用计数器）；
+     * 无 runRef（无 tag 资源锁、旧键形或非法键）返回 null。
      */
     static String epochKeyFor(String leaseKey) {
-        String tag = hashTagOf(leaseKey);
-        return tag == null ? null : EPOCH_PREFIX + tag;
+        RunKeyScope.RunRef ref = RunStore.runRefFromLeaseKey(leaseKey);
+        return ref == null ? null
+                : RunStore.runScopedKey(EPOCH_PREFIX, ref.tenantId(), ref.userId(), ref.runId());
     }
 
     /**
-     * 键的 hash tag（<b>含花括号</b>，如 {@code {1:101:run:abc}}）；无 tag 返回 null。
+     * 键的 hash tag（<b>含花括号</b>，如 {@code {1:101}}）；无 tag 返回 null。
      *
      * <p>规则按 Redis 规范：第一个 {@code {} 与其后的第一个 {@code }} 之间非空才算 tag。
-     * 本类只用它做两件事：推导同槽的计数器键（{@link #epochKeyFor}）、以及校验 fence 与租约键
-     * <b>确实同槽</b>（{@link #acquire(String, String, Duration, String)} 的入口闸）。
+     * 本类只用它校验非 RunStore 带 tag 租约的 fence 与租约键<b>同槽</b>（入口闸）；
+     * RunStore 租约的取号键与 fence 校验走 runRef 显式比较（{@link #epochKeyFor}）。
      */
     static String hashTagOf(String key) {
         String tag = StringUtils.substringBetween(key, "{", "}");

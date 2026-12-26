@@ -82,11 +82,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * 挂起等待期间的心跳按<b>约 60s 的资源档</b>续期（2s 那一拍只管心跳帧/取消发现/租约）——
  * 会话活着，卡的后台数据就活着。
  * <p><b>hash tag（含租户与用户身份）</b>：run 级键的"一轮 14 键"<b>全部</b>带
- * {@code {<tenantId>:<userId>:run:<runId>}} tag（如 {@code ai:run:{1:101:run:<runId>}}），
+ * {@code {<tenantId>:<userId>}} tag、runId 位于 tag 外（如 {@code ai:run:{1:101}:run:<runId>}），
  * 见 {@link com.example.configmgr.ai.tenant.RunKeyScope} —— 没有身份上下文时拼键直接失败，不存在无身份 run 键；
- * 既是 {@code FENCED_SET} / {@code IDEM_PUSH} 两条多键脚本的同槽前提，也让 {@link #deleteRun}
+ * 同用户所有 run 共享 {@code {<tenantId>:<userId>}} 槽，既是 {@code FENCED_SET} / {@code IDEM_PUSH} /
+ * EXPORT 决策与认领等原子多键脚本的同槽前提，也让 {@link #deleteRun}
  * 的 14 键 {@code DEL} 回到"一条命令、原子生效"。{@code ai:cancel:} 与认领共用同一 tag，
- * 供取消检查与 claim 原子推进；{@code ai:beat:} 只进单键命令、不加 tag。下文的键形为可读性省去 tag。</p>
+ * 供取消检查与 claim 原子推进；{@code ai:beat:} 只进单键命令、不加 tag。下文的键形为可读性省去 tag；lease/fence/epoch 的 runId 仍唯一区分不同 run。</p>
  * <ul>
  * <li>{@code ai:run:<runId>} STRING（JSON）—— {@link RunSnapshot}：完整请求历史 +
  * 挂起中的 {@code assistant(tool_calls)} + 状态 + 上下文；</li>
@@ -276,7 +277,7 @@ public class RunStore {
     private final AtomicLong recoveryReconcileOffset = new AtomicLong();
 
     /**
-     * 轻量 run 状态键前缀（{@code ai:runstate:{<tenantId>:<userId>:run:<runId>}}）。
+     * 轻量 run 状态键前缀（{@code ai:runstate:{<tenantId>:<userId>}:run:<runId>}）。
      *
      * <p>与快照/待决/台账等 run 级键<b>同 hash tag</b>：因此能进同一条状态写 Lua（同槽，不
      * {@code CROSSSLOT}），也能随 {@link #deleteRun} 的原子 {@code DEL} 族一起消失。
@@ -375,7 +376,7 @@ public class RunStore {
      * <p>与 {@link #BEAT_PREFIX} 的分工：心跳只写 {@code ai:beat}，业务帧只写 {@code ai:activity}
      * （读取侧再看事件日志尾部）—— 于是"进程还在发心跳、业务已卡死"不会被当成活轮。
      *
-     * <p>键形是<b>裸前缀</b>（不带 {@code {<tenantId>:<userId>:run:<runId>}} tag），与 {@code ai:beat} 同类：只进单键
+     * <p>键形是<b>裸前缀</b>（不带 {@code {<tenantId>:<userId>}} tag、runId 位于 tag 外），与 {@code ai:beat} 同类：只进单键
      * 命令、不进 {@link #deleteRun} 的原子 {@code DEL} 族，按 session-ttl 自清。
      */
     public static final String ACTIVITY_PREFIX = "ai:activity:";
@@ -1097,6 +1098,390 @@ public class RunStore {
             return {1, repair and prev or ARGV[3], repair and 'REPAIRED' or 'APPLIED'}
             """, List.class);
 
+    /**
+     * EXPORT 批准五键原子决策：pending/decided/claim/confirmed/latest 同槽。
+     *
+     * <p>KEYS：pending / decided / claim / confirmed / latest；ARGV：field、完整 pending JSON、
+     * decidedValue、ttlMs、runId。复用 DECIDE_PENDING 的 PENDING 状态、执行证据与唯一 guard 判定；
+     * confirmed 缺失、损坏或无有效 TTL 时整个脚本不写任何键。guard 获胜后才从 confirmed 复制
+     * items/revision 写 latest，owner 取本次 runId/toolCallId，sequence 从现有 latest 递增（缺失从 1），
+     * latest TTL 取 {@code PTTL confirmed}。
+     */
+    /**
+     * EXPORT 决策/认领脚本共用的严格 JSON 与写后恢复辅助。
+     *
+     * <p>受管 Redis 构建若暴露 {@code cjson.array_mt}，空数组按该 metatable 判定；该构建未暴露时以
+     * 严格原始 JSON 节点区分数组/对象（{@code {}} 与 {@code []} 不混淆），非空数组同时校验 cjson
+     * 解码后的连续数值索引。所有解析/校验在写命令前完成；写命令统一 {@code redis.pcall}，失败按
+     * 旧 raw/field 与原 PTTL 恢复并返回 {@code WRITE_FAILED}/{@code ROLLBACK_FAILED}，不返回成功。
+     */
+    private static final String EXPORT_JSON_LUA = """
+            local CJSON_ARRAY_MT = cjson.array_mt
+            local WS_TAB = string.char(9)
+            local WS_LF = string.char(10)
+            local WS_CR = string.char(13)
+            local BACKSLASH = string.char(92)
+            local function redis_ok(reply)
+              return reply ~= false and not (type(reply) == 'table' and reply.err ~= nil)
+            end
+            local function json_skip_ws(text, pos)
+              local len = #text
+              while pos <= len do
+                local c = string.sub(text, pos, pos)
+                if c == ' ' or c == WS_TAB or c == WS_LF or c == WS_CR then
+                  pos = pos + 1
+                else
+                  break
+                end
+              end
+              return pos
+            end
+            local function json_parse_string(text, pos, len)
+              local start = pos
+              pos = pos + 1
+              while pos <= len do
+                local c = string.sub(text, pos, pos)
+                if c == '"' then
+                  local token = string.sub(text, start, pos)
+                  local ok, val = pcall(cjson.decode, token)
+                  if not ok or type(val) ~= 'string' then
+                    return nil, pos
+                  end
+                  return val, pos + 1
+                elseif c == BACKSLASH then
+                  pos = pos + 2
+                elseif string.byte(c) < 32 then
+                  return nil, pos
+                else
+                  pos = pos + 1
+                end
+              end
+              return nil, pos
+            end
+            local function json_parse_value(text, pos, len, depth)
+              if depth > 64 then return nil, pos end
+              pos = json_skip_ws(text, pos)
+              if pos > len then return nil, pos end
+              local c = string.sub(text, pos, pos)
+              if c == '{' then
+                pos = pos + 1
+                local fields = {}
+                pos = json_skip_ws(text, pos)
+                if string.sub(text, pos, pos) == '}' then
+                  return { kind = 'object', fields = fields }, pos + 1
+                end
+                while true do
+                  pos = json_skip_ws(text, pos)
+                  if string.sub(text, pos, pos) ~= '"' then return nil, pos end
+                  local key
+                  key, pos = json_parse_string(text, pos, len)
+                  if key == nil or fields[key] ~= nil then return nil, pos end
+                  pos = json_skip_ws(text, pos)
+                  if string.sub(text, pos, pos) ~= ':' then return nil, pos end
+                  local value
+                  value, pos = json_parse_value(text, pos + 1, len, depth + 1)
+                  if value == nil then return nil, pos end
+                  fields[key] = value
+                  pos = json_skip_ws(text, pos)
+                  local sep = string.sub(text, pos, pos)
+                  if sep == ',' then
+                    pos = pos + 1
+                  elseif sep == '}' then
+                    return { kind = 'object', fields = fields }, pos + 1
+                  else
+                    return nil, pos
+                  end
+                end
+              elseif c == '[' then
+                pos = pos + 1
+                local items = {}
+                pos = json_skip_ws(text, pos)
+                if string.sub(text, pos, pos) == ']' then
+                  return { kind = 'array', items = items }, pos + 1
+                end
+                while true do
+                  local value
+                  value, pos = json_parse_value(text, pos, len, depth + 1)
+                  if value == nil then return nil, pos end
+                  items[#items + 1] = value
+                  pos = json_skip_ws(text, pos)
+                  local sep = string.sub(text, pos, pos)
+                  if sep == ',' then
+                    pos = pos + 1
+                  elseif sep == ']' then
+                    return { kind = 'array', items = items }, pos + 1
+                  else
+                    return nil, pos
+                  end
+                end
+              elseif c == '"' then
+                local str
+                str, pos = json_parse_string(text, pos, len)
+                if str == nil then return nil, pos end
+                return { kind = 'string', value = str }, pos
+              elseif c == 't' then
+                if string.sub(text, pos, pos + 3) == 'true' then
+                  return { kind = 'boolean', value = true }, pos + 4
+                end
+                return nil, pos
+              elseif c == 'f' then
+                if string.sub(text, pos, pos + 4) == 'false' then
+                  return { kind = 'boolean', value = false }, pos + 5
+                end
+                return nil, pos
+              elseif c == 'n' then
+                if string.sub(text, pos, pos + 3) == 'null' then
+                  return { kind = 'null' }, pos + 4
+                end
+                return nil, pos
+              else
+                local start = pos
+                while pos <= len do
+                  local d = string.sub(text, pos, pos)
+                  if (d >= '0' and d <= '9') or d == '-' or d == '+' or d == '.' or d == 'e' or d == 'E' then
+                    pos = pos + 1
+                  else
+                    break
+                  end
+                end
+                if pos == start then return nil, pos end
+                local token = string.sub(text, start, pos - 1)
+                local ok, num = pcall(cjson.decode, token)
+                if not ok or type(num) ~= 'number' then return nil, pos end
+                return { kind = 'number', value = num }, pos
+              end
+            end
+            local function json_parse_node(raw)
+              if type(raw) ~= 'string' then return nil end
+              local ok, value = pcall(function()
+                local parsed, endPos = json_parse_value(raw, 1, #raw, 0)
+                if parsed == nil then return nil end
+                endPos = json_skip_ws(raw, endPos)
+                if endPos <= #raw then return nil end
+                return parsed
+              end)
+              if not ok or value == nil then return nil end
+              return value
+            end
+            local function decoded_array_valid(node, decoded)
+              if node == nil or node.kind ~= 'array' then return false end
+              if #node.items > 0 then
+                if type(decoded) ~= 'table' then return false end
+                local count = 0
+                local maxIndex = 0
+                for k, _ in pairs(decoded) do
+                  if type(k) ~= 'number' or k < 1 or k % 1 ~= 0 then return false end
+                  count = count + 1
+                  if k > maxIndex then maxIndex = k end
+                end
+                if count ~= #node.items or maxIndex ~= #node.items then return false end
+              end
+              if CJSON_ARRAY_MT ~= nil then
+                return type(decoded) == 'table' and getmetatable(decoded) == CJSON_ARRAY_MT
+              end
+              return true
+            end
+            local function json_revision_valid(node)
+              if node == nil then return false end
+              if node.kind == 'number' then
+                local n = node.value
+                return n >= 1 and n % 1 == 0
+              end
+              if node.kind == 'string' then
+                return string.match(node.value, '^[1-9]%d*$') ~= nil
+              end
+              return false
+            end
+            local function json_revision_key(node)
+              if node.kind == 'number' then return tostring(node.value) end
+              return node.value
+            end
+            local function json_nonempty_string(node)
+              return node ~= nil and node.kind == 'string' and #node.value > 0
+            end
+            local function json_validate_draft(node, decoded)
+              if node == nil or node.kind ~= 'object' then return false end
+              if type(decoded) ~= 'table' then return false end
+              if node.fields['ownerRunId'] ~= nil
+                  or node.fields['ownerToolCallId'] ~= nil
+                  or node.fields['sequence'] ~= nil then return false end
+              local itemsNode = node.fields['items']
+              if not decoded_array_valid(itemsNode, decoded['items']) then return false end
+              if not json_revision_valid(node.fields['revision']) then return false end
+              for _, item in ipairs(itemsNode.items) do
+                if item.kind ~= 'object' then return false end
+                if not json_nonempty_string(item.fields['defCode']) then return false end
+                local conditions = item.fields['conditions']
+                if conditions == nil or conditions.kind ~= 'object' then return false end
+              end
+              return true
+            end
+            local function json_validate_latest(node, decoded)
+              if node == nil or node.kind ~= 'object' then return false end
+              if type(decoded) ~= 'table' then return false end
+              if not decoded_array_valid(node.fields['items'], decoded['items']) then return false end
+              if not json_revision_valid(node.fields['revision']) then return false end
+              if not json_nonempty_string(node.fields['ownerRunId']) then return false end
+              if not json_nonempty_string(node.fields['ownerToolCallId']) then return false end
+              local seq = node.fields['sequence']
+              return seq ~= nil and seq.kind == 'number' and seq.value >= 1 and seq.value % 1 == 0
+            end
+            local function json_equal(a, b)
+              if a == nil or b == nil then return a == b end
+              if a.kind ~= b.kind then return false end
+              if a.kind == 'object' then
+                for k, v in pairs(a.fields) do
+                  if not json_equal(v, b.fields[k]) then return false end
+                end
+                for k, _ in pairs(b.fields) do
+                  if a.fields[k] == nil then return false end
+                end
+                return true
+              elseif a.kind == 'array' then
+                if #a.items ~= #b.items then return false end
+                for i = 1, #a.items do
+                  if not json_equal(a.items[i], b.items[i]) then return false end
+                end
+                return true
+              elseif a.kind == 'number' then
+                return a.value == b.value
+              elseif a.kind == 'string' or a.kind == 'boolean' then
+                return a.value == b.value
+              end
+              return true
+            end
+            local function restore_string(key, oldRaw, oldPttl)
+              if oldRaw == false or oldRaw == nil then
+                return redis_ok(redis.pcall('DEL', key))
+              end
+              if not redis_ok(redis.pcall('SET', key, oldRaw)) then return false end
+              if oldPttl ~= nil and oldPttl > 0 then
+                return redis_ok(redis.pcall('PEXPIRE', key, oldPttl))
+              elseif oldPttl == -1 then
+                return redis_ok(redis.pcall('PERSIST', key))
+              end
+              return true
+            end
+            local function restore_hash_field(key, field, oldRaw, oldPttl)
+              local ok
+              if oldRaw == false or oldRaw == nil then
+                ok = redis.pcall('HDEL', key, field)
+              else
+                ok = redis.pcall('HSET', key, field, oldRaw)
+              end
+              if not redis_ok(ok) then return false end
+              if oldPttl == -2 then
+                local len = redis.pcall('HLEN', key)
+                if not redis_ok(len) then return false end
+                if tonumber(len) == 0 then
+                  if not redis_ok(redis.pcall('DEL', key)) then return false end
+                end
+              elseif oldPttl ~= nil and oldPttl > 0 then
+                if not redis_ok(redis.pcall('PEXPIRE', key, oldPttl)) then return false end
+              elseif oldPttl == -1 then
+                if not redis_ok(redis.pcall('PERSIST', key)) then return false end
+              end
+              return true
+            end
+            """;
+
+    private static final RedisScript<List> EXPORT_DECIDE_PENDING_SCRIPT = new DefaultRedisScript<>("""
+            -- EXPORT_DECIDE_ATOMIC
+            -- KEYS: pending, decided, claim, confirmed, latest
+            -- ARGV: field, fullPendingJson, decidedValue, ttlMs, runId
+            """ + EXPORT_JSON_LUA + """
+            local field = ARGV[1]
+            local raw = redis.call('HGET', KEYS[1], field)
+            if not raw then return {0, '', 'MISSING'} end
+            local ok, obj = pcall(cjson.decode, raw)
+            if not ok or type(obj) ~= 'table' then return {0, '', 'BAD_PENDING'} end
+            if obj['status'] ~= 'PENDING' then return {0, '', 'CONFLICT_STATUS'} end
+            local prevReply = redis.pcall('HGET', KEYS[2], field)
+            if type(prevReply) == 'table' and prevReply.err ~= nil then prevReply = false end
+            local prev = prevReply
+            if prev then return {0, prev, 'CONFLICT_DECIDED'} end
+            local evidence = obj['executed'] == true or (tonumber(obj['claimedAtMs']) or 0) > 0
+                or (tonumber(obj['claimedEpoch']) or 0) > 0 or (tonumber(obj['executedAtMs']) or 0) > 0
+            if obj['executedBy'] and obj['executedBy'] ~= cjson.null then evidence = true end
+            if redis.call('HEXISTS', KEYS[3], field) == 1 or evidence then
+              return {0, '', 'CONFLICT_CLAIMED'}
+            end
+            local confirmedRaw = redis.call('GET', KEYS[4])
+            if not confirmedRaw then return {0, '', 'CONFIRMED_MISSING'} end
+            local confirmedNode = json_parse_node(confirmedRaw)
+            local okc, confirmed = pcall(cjson.decode, confirmedRaw)
+            if confirmedNode == nil or not okc or type(confirmed) ~= 'table'
+                or not json_validate_draft(confirmedNode, confirmed) then
+              return {0, '', 'CONFIRMED_INVALID'}
+            end
+            local confirmedPttl = redis.call('PTTL', KEYS[4])
+            if confirmedPttl <= 0 then return {0, '', 'CONFIRMED_EXPIRED'} end
+            local nextSequence = 1
+            local latestRaw = redis.call('GET', KEYS[5])
+            if latestRaw then
+              local latestNode = json_parse_node(latestRaw)
+              local okl, latestDec = pcall(cjson.decode, latestRaw)
+              if latestNode == nil or not okl or type(latestDec) ~= 'table'
+                  or not json_validate_latest(latestNode, latestDec) then
+                return {0, '', 'LATEST_INVALID'}
+              end
+              nextSequence = latestNode.fields['sequence'].value + 1
+            end
+            local body = string.match(confirmedRaw, '^(.*)}%s*$')
+            if not body then return {0, '', 'CONFIRMED_INVALID'} end
+            local latestJson = body .. ',"ownerRunId":' .. cjson.encode(ARGV[5])
+                .. ',"ownerToolCallId":' .. cjson.encode(field)
+                .. ',"sequence":' .. tostring(nextSequence) .. '}'
+            local pendingPttl = redis.call('PTTL', KEYS[1])
+            local decidedPttl = redis.call('PTTL', KEYS[2])
+            local latestPttl = redis.call('PTTL', KEYS[5])
+            local wroteLatest = false
+            local wrotePending = false
+            local wroteDecided = false
+            local writeFailed = false
+            if not redis_ok(redis.pcall('SET', KEYS[5], latestJson, 'PX', confirmedPttl)) then
+              writeFailed = true
+            else
+              wroteLatest = true
+            end
+            if not writeFailed then
+              if not redis_ok(redis.pcall('HSET', KEYS[1], field, ARGV[2])) then
+                writeFailed = true
+              else
+                wrotePending = true
+              end
+            end
+            if not writeFailed then
+              if not redis_ok(redis.pcall('HSET', KEYS[2], field, ARGV[3])) then
+                writeFailed = true
+              else
+                wroteDecided = true
+              end
+            end
+            if not writeFailed then
+              if not redis_ok(redis.pcall('PEXPIRE', KEYS[1], ARGV[4])) then writeFailed = true end
+            end
+            if not writeFailed then
+              if not redis_ok(redis.pcall('PEXPIRE', KEYS[2], ARGV[4])) then writeFailed = true end
+            end
+            if not writeFailed then
+              if not redis_ok(redis.pcall('PEXPIRE', KEYS[3], ARGV[4])) then writeFailed = true end
+            end
+            if not writeFailed then return {1, ARGV[3], 'APPLIED'} end
+            local rollbackOk = true
+            if wroteDecided then
+              if not restore_hash_field(KEYS[2], field, prev, decidedPttl) then rollbackOk = false end
+            end
+            if wrotePending then
+              if not restore_hash_field(KEYS[1], field, raw, pendingPttl) then rollbackOk = false end
+            end
+            if wroteLatest then
+              if not restore_string(KEYS[5], latestRaw, latestPttl) then rollbackOk = false end
+            end
+            if not rollbackOk then return {0, '', 'ROLLBACK_FAILED'} end
+            return {0, '', 'WRITE_FAILED'}
+            """, List.class);
+
     private static final RedisScript<List> HANDOFF_CONFIRM_TO_FRONTEND_SCRIPT = new DefaultRedisScript<>("""
             -- HANDOFF_CONFIRM_TO_FRONTEND: 已批准 CONFIRM 条目原子交接为 FRONTEND+PENDING 并清旧 req 位
             -- KEYS: pending, req, decided
@@ -1160,6 +1545,108 @@ public class RunStore {
             redis.call('PEXPIRE', KEYS[1], ARGV[5])
             redis.call('PEXPIRE', KEYS[2], ARGV[5])
             return {1, 'WON', fence}
+            """, List.class);
+
+    /**
+     * EXPORT 六键原子认领：claim/pending/fence/cancel/confirmed/latest 同槽。
+     *
+     * <p>复用 CLAIM_EXECUTION 的取消、fence、状态、执行证据及 claim/pending 原子推进；写 claim 之前
+     * 在同一脚本内校验 confirmed 与 latest：两者存在且 TTL 有效、latest owner 为当前 run/tool、
+     * items/revision 与 confirmed 一致且 sequence 有效才 WON。任一不满足返回独立 STALE，不写 claim/executed。
+     */
+    private static final RedisScript<List> CLAIM_EXPORT_EXECUTION_SCRIPT = new DefaultRedisScript<>("""
+            -- EXPORT_CLAIM_ATOMIC
+            -- KEYS: claim, pending, fence, cancel, confirmed, latest
+            -- ARGV: field, epoch, instance, claimedAtMs, ttlMs, runId
+            """ + EXPORT_JSON_LUA + """
+            local field = ARGV[1]
+            local epoch = tonumber(ARGV[2]) or 0
+            local fence = tonumber(redis.call('GET', KEYS[3]) or '0') or 0
+            if epoch > 0 and fence > epoch then return {0, 'STALE_EPOCH', fence} end
+            if redis.call('EXISTS', KEYS[4]) == 1 then return {0, 'CANCELLED', fence} end
+            local raw = redis.call('HGET', KEYS[2], field)
+            if not raw then return {0, 'MISSING', fence} end
+            local ok, obj = pcall(cjson.decode, raw)
+            if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING', fence} end
+            local status = obj['status']
+            if status ~= 'APPROVED' and status ~= 'PENDING' and status ~= 'EXECUTED' then
+              return {0, 'CONFLICT_STATUS', fence}
+            end
+            local evidence = obj['executed'] == true or (tonumber(obj['claimedAtMs']) or 0) > 0
+                or (tonumber(obj['claimedEpoch']) or 0) > 0 or (tonumber(obj['executedAtMs']) or 0) > 0
+            if obj['executedBy'] and obj['executedBy'] ~= cjson.null then evidence = true end
+            if evidence or redis.call('HEXISTS', KEYS[1], field) == 1 then
+              return {0, 'ALREADY_CLAIMED', fence}
+            end
+            local confirmedRaw = redis.call('GET', KEYS[5])
+            if not confirmedRaw then return {0, 'STALE', fence} end
+            local confirmedNode = json_parse_node(confirmedRaw)
+            local okc, confirmed = pcall(cjson.decode, confirmedRaw)
+            if confirmedNode == nil or not okc or type(confirmed) ~= 'table'
+                or not json_validate_draft(confirmedNode, confirmed) then
+              return {0, 'STALE', fence}
+            end
+            if (tonumber(redis.call('PTTL', KEYS[5])) or -2) <= 0 then return {0, 'STALE', fence} end
+            local latestRaw = redis.call('GET', KEYS[6])
+            if not latestRaw then return {0, 'STALE', fence} end
+            local latestNode = json_parse_node(latestRaw)
+            local okl, latestDec = pcall(cjson.decode, latestRaw)
+            if latestNode == nil or not okl or type(latestDec) ~= 'table'
+                or not json_validate_latest(latestNode, latestDec) then
+              return {0, 'STALE', fence}
+            end
+            if (tonumber(redis.call('PTTL', KEYS[6])) or -2) <= 0 then return {0, 'STALE', fence} end
+            if latestNode.fields['ownerRunId'].value ~= ARGV[6]
+                or latestNode.fields['ownerToolCallId'].value ~= field then
+              return {0, 'STALE', fence}
+            end
+            if json_revision_key(latestNode.fields['revision'])
+                ~= json_revision_key(confirmedNode.fields['revision']) then
+              return {0, 'STALE', fence}
+            end
+            if not json_equal(latestNode.fields['items'], confirmedNode.fields['items']) then
+              return {0, 'STALE', fence}
+            end
+            obj['claimedAtMs'] = tonumber(ARGV[4])
+            obj['claimedEpoch'] = epoch
+            obj['executed'] = true
+            obj['executedBy'] = ARGV[3]
+            local claimedPendingJson = cjson.encode(obj)
+            local oldClaimRaw = redis.pcall('HGET', KEYS[1], field)
+            if type(oldClaimRaw) == 'table' and oldClaimRaw.err ~= nil then oldClaimRaw = false end
+            local claimPttl = redis.call('PTTL', KEYS[1])
+            local pendingPttl = redis.call('PTTL', KEYS[2])
+            local wroteClaim = false
+            local wrotePending = false
+            local writeFailed = false
+            if not redis_ok(redis.pcall('HSET', KEYS[1], field, tostring(epoch) .. '|' .. ARGV[3])) then
+              writeFailed = true
+            else
+              wroteClaim = true
+            end
+            if not writeFailed then
+              if not redis_ok(redis.pcall('HSET', KEYS[2], field, claimedPendingJson)) then
+                writeFailed = true
+              else
+                wrotePending = true
+              end
+            end
+            if not writeFailed then
+              if not redis_ok(redis.pcall('PEXPIRE', KEYS[1], ARGV[5])) then writeFailed = true end
+            end
+            if not writeFailed then
+              if not redis_ok(redis.pcall('PEXPIRE', KEYS[2], ARGV[5])) then writeFailed = true end
+            end
+            if not writeFailed then return {1, 'WON', fence} end
+            local rollbackOk = true
+            if wrotePending then
+              if not restore_hash_field(KEYS[2], field, raw, pendingPttl) then rollbackOk = false end
+            end
+            if wroteClaim then
+              if not restore_hash_field(KEYS[1], field, oldClaimRaw, claimPttl) then rollbackOk = false end
+            end
+            if not rollbackOk then return {0, 'ROLLBACK_FAILED', fence} end
+            return {0, 'WRITE_FAILED', fence}
             """, List.class);
 
     private static final RedisScript<List> CANCEL_PENDING_SCRIPT = new DefaultRedisScript<>("""
@@ -1501,7 +1988,7 @@ public class RunStore {
      * <b>同槽批量续期</b>（RTT 收口）：一条 {@code EVAL} 续完整组键，替代逐键 {@code EXPIRE}。
      *
      * <p><b>为什么可以合批</b>：run 级续期面的键（含取消标志）都带同一个 hash tag
-     * （{@code {<tenantId>:<userId>:run:<runId>}} ⇒ 同一槽），Cluster 下多键脚本合法；
+     * （{@code {<tenantId>:<userId>}}，runId 位于 tag 外 ⇒ 同一槽），Cluster 下多键脚本合法；
      * 其它不带 tag 的读取键仍按槽分组单独续期，不与这些键混用。
      *
      * <p><b>逐键隔离</b>：脚本内每个键用 {@code redis.pcall} 包裹，单键失败（WRONGTYPE 等）只把该位标成
@@ -1555,6 +2042,12 @@ public class RunStore {
         STALE_FENCE,
 
         /**
+         * EXPORT 确认事实已缺失、过期、损坏或已被新确认取代（owner/items/revision 不再匹配）：
+         * 未写 claim/executed，不得执行。
+         */
+        STALE,
+
+        /**
          * 认领脚本已见取消事实：未写入新 claim，不得执行。
          */
         CANCELLED
@@ -1600,20 +2093,21 @@ public class RunStore {
     }
 
     /**
-     * run 级键名的<b>唯一拼接口</b>：{@code <prefix>{[<tenantId>:<userId>:]run:<runId>}}。
+     * run 级键名的<b>唯一拼接口</b>：{@code <prefix>{<tenantId>:<userId>}:run:<runId>}。
      *
      * <p>所有"多键脚本/多键 DEL 会碰到"的 run 级键都从这里出（见本类头注释的键结构清单）；
-     * 只有单键命令使用的键才允许留在裸前缀上。
+     * 只有单键命令使用的键才允许留在裸前缀上。runId 留在 hash tag 外，同用户不同 run 共享
+     * {@code {tenantId:userId}} 槽，以便 EXPORT 决策/认领脚本把 run 键与 confirmed/latest 同槽执行。
      */
     public static String runScopedKey(String prefix, String runId) {
-        return RunKeyScope.scoped(prefix, runId);
+        return RunKeyScope.tenantUserScoped(prefix, runId);
     }
 
     /**
      * 显式身份的 run 级键（系统恢复/续跑/取消收尾：身份来自记录，不来自线程）。
      */
     public static String runScopedKey(String prefix, long tenantId, long userId, String runId) {
-        return RunKeyScope.scoped(prefix, tenantId, userId, runId);
+        return RunKeyScope.tenantUserScoped(prefix, tenantId, userId, runId);
     }
 
     public String runKey(String runId) {
@@ -1621,7 +2115,7 @@ public class RunStore {
     }
 
     /**
-     * 轻量状态键名（{@code ai:runstate:{<tenantId>:<userId>:run:<runId>}}；与快照同 tag ⇒ 同槽）。
+     * 轻量状态键名（{@code ai:runstate:{<tenantId>:<userId>}:run:<runId>}；与快照同 tag ⇒ 同槽）。
      *
      * <p>只装一个状态串，供判活/取消优先守卫读取：不必反序列化整份快照。读取一律走
      * {@link #runStatus(String)}（状态键缺失时回退快照），不要在别处直接 {@code GET}。
@@ -1661,7 +2155,7 @@ public class RunStore {
     }
 
     /**
-     * 幂等索引的 HASH 键名（{@code ai:idem:{<tenantId>:<userId>:run:<runId>}}；与台账同槽）。
+     * 幂等索引的 HASH 键名（{@code ai:idem:{<tenantId>:<userId>}:run:<runId>}；与台账同槽）。
      */
     public String idemKey(String runId) {
         return runScopedKey(IDEM_PREFIX, runId);
@@ -1678,28 +2172,28 @@ public class RunStore {
     }
 
     /**
-     * 已发放最大业务序号的键名（{@code ai:seq:{<tenantId>:<userId>:run:<runId>}}；诊断/取证可直读）。
+     * 已发放最大业务序号的键名（{@code ai:seq:{<tenantId>:<userId>}:run:<runId>}；诊断/取证可直读）。
      */
     public String seqKey(String runId) {
         return runScopedKey(SEQ_PREFIX, runId);
     }
 
     /**
-     * 请求帧已发位的 HASH 键名（{@code ai:req:{<tenantId>:<userId>:run:<runId>}}）。
+     * 请求帧已发位的 HASH 键名（{@code ai:req:{<tenantId>:<userId>}:run:<runId>}）。
      */
     public String reqKey(String runId) {
         return runScopedKey(REQ_PREFIX, runId);
     }
 
     /**
-     * 决策 guard / WAL 的 HASH 键名（{@code ai:decided:{<tenantId>:<userId>:run:<runId>}}）。
+     * 决策 guard / WAL 的 HASH 键名（{@code ai:decided:{<tenantId>:<userId>}:run:<runId>}）。
      */
     public String decidedKey(String runId) {
         return runScopedKey(DECIDED_PREFIX, runId);
     }
 
     /**
-     * 续跑权租约键名（{@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}}；ResumeService 接线用同一个入口）。
+     * 续跑权租约键名（{@code ai:lease:run:{<tenantId>:<userId>}:run:<runId>}；ResumeService 接线用同一个入口）。
      *
      * <p>租约只进<b>单键</b>脚本（ACQUIRE/RENEW/VERIFY/RELEASE），本不需要同槽；带 tag 是因为它属于
      * {@link #deleteRun} 的"一轮 14 键"—— 同 tag 才能把轮次回收收成<b>一条</b>原子的 {@code DEL}。
@@ -1711,14 +2205,14 @@ public class RunStore {
     }
 
     /**
-     * 本轮<b>取号计数器</b>键名：{@code ai:lease:epoch:{<tenantId>:<userId>:run:<runId>}}（与租约键同槽）。
+     * 本轮<b>取号计数器</b>键名：{@code ai:lease:epoch:{<tenantId>:<userId>}:run:<runId>}（与租约键同槽）。
      *
      * <p>为什么需要它：fencing 比较的是"这一轮的 epoch 与这一轮的 fence"，
      * 只有<b>与租约键同槽</b>的计数器才能被塞进抢租脚本的同一个原子步里；号与占用一旦分开，
      * 迟到者就可能拿到比已落库 fence 更小的号，之后每次写回都被 {@code STALE_EPOCH} 拒 ——
      * fail-closed 变成永久卡死。
      *
-     * <p>与 {@link LeaseService#EPOCH_PREFIX} 是同一个键（LeaseService 按租约键的 hash tag 推导），
+     * <p>与 {@link LeaseService#EPOCH_PREFIX} 是同一个键（LeaseService 按租约键解析出的 runRef 显式拼出），
      * 本方法只是给"按 runId 取键"的调用方（deleteRun / 续期 / 运维面）一个入口；
      * 两者一致由 {@code ClusterSlotTest} 直接断言，避免各拼一份。
      *
@@ -1734,8 +2228,8 @@ public class RunStore {
     /**
      * 从续跑租约键反解 runId（{@code ConfirmGate#runIdOf} 的唯一取用口）。
      *
-     * <p>只认带身份的当前键形 {@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}}
-     * （{@link RunKeyScope#parseScopedKey}）：不带身份 tag 的键一律返回 {@code null}
+     * <p>只认带身份的当前键形 {@code ai:lease:run:{<tenantId>:<userId>}:run:<runId>}
+     * （{@link RunKeyScope#parseTenantUserScopedKey}）：不带身份 tag 的键一律返回 {@code null}
      * —— 判据退化比猜一个 runId 安全（不会把未识别的键误判成别人的轮次）。
      *
      * <p><b>身份口径</b>：本方法只回答 runId（调用方已经在自己的身份作用域里）。需要"键属于哪个身份"
@@ -1754,11 +2248,11 @@ public class RunStore {
      * @return 复合归属；不带身份 tag 的键返回 {@code null} —— 无归属键不得被猜成任何身份
      */
     public static RunKeyScope.RunRef runRefFromLeaseKey(String key) {
-        return key == null ? null : RunKeyScope.parseScopedKey(LEASE_RUN_PREFIX, key);
+        return key == null ? null : RunKeyScope.parseTenantUserScopedKey(LEASE_RUN_PREFIX, key);
     }
 
     /**
-     * fence 键名（{@code ai:fence:run:{<tenantId>:<userId>:run:<runId>}}；与快照同槽 = FENCED_SET 的前提）。
+     * fence 键名（{@code ai:fence:run:{<tenantId>:<userId>}:run:<runId>}；与快照同槽 = FENCED_SET 的前提）。
      */
     public String fenceKey(String runId) {
         return runScopedKey(FENCE_RUN_PREFIX, runId);
@@ -3637,7 +4131,7 @@ public class RunStore {
     }
 
     /**
-     * 读一轮快照（{@code ai:run:{<tenantId>:<userId>:run:<runId>}}）。
+     * 读一轮快照（{@code ai:run:{<tenantId>:<userId>}:run:<runId>}）。
      *
      * <h2>异常分类</h2>
      * <ul>
@@ -4116,11 +4610,11 @@ public class RunStore {
      * 池饱和回滚：删掉本轮<b>需要同生同死</b>的 14 个业务状态键。
      *
      * <p><b>不是"这一轮的全部键"</b>：{@code ai:beat:<runId>}（心跳戳）、
-     * {@code ai:activity:<runId>}（业务活动锚点）与 {@code ai:cancel:{<tenantId>:<userId>:run:<runId>}}（取消标志）刻意不在其中
+     * {@code ai:activity:<runId>}（业务活动锚点）与 {@code ai:cancel:{<tenantId>:<userId>}:run:<runId>}（取消标志）刻意不在其中
      * —— 前两者是观测/判据面（裸前缀、单键命令）、后者要活到驱动线程看见它，各自按 TTL 走；
      * {@code ai:lock:* }（taskId 维度）更不在，资源锁的寿命与 run 的生死无关。
      *
-     * <p><b>删后语义 = 原子性恢复</b>：14 键全部带 {@code {<tenantId>:<userId>:run:<runId>}} tag ⇒ 同槽 ⇒
+     * <p><b>删后语义 = 原子性恢复</b>：14 键全部带 {@code {<tenantId>:<userId>}} tag（runId 位于 tag 外）⇒ 同槽 ⇒
      * 这一条 {@code DEL} 在真集群里是"一条命令、原子生效"。注意这不是"不加 tag 就会 CROSSSLOT"——
      * 真实 Lettuce 的 {@code del(Iterable)} 会按槽分区、<b>静默拆成 N 条</b>，故障形态是
      * <b>原子性丢失</b>（删到一半崩 = 半截状态），不是报错；测试替身对多键跨槽抛异常比真客户端更严，
@@ -4215,7 +4709,7 @@ public class RunStore {
         // 不需要额外键，也不会破坏 deleteRun 的"一条 DEL、同槽、原子"契约。
         // 注意：ai:lock:*（LeaseKeys，按 taskId 记）**不在这里** —— 资源锁的寿命与 run 的生死无关，
         // 由 app.ai.lease.resource-ttl 自清；在轮次回收里删锁会把别人的业务互斥一起放掉。
-        // 14 键全部带 {<tenantId>:<userId>:run:<runId>} tag ⇒ 同槽 ⇒ 这一条 DEL 在 Cluster 下
+        // 14 键全部带 {<tenantId>:<userId>} tag（runId 在 tag 外）⇒ 同槽 ⇒ 这一条 DEL 在 Cluster 下
         // 仍是"一条命令、原子生效"（跨槽的 DEL 会被客户端拆成 N 条，原子性随之消失）。
         // 取号计数器与 fence 必须一起删：留下计数器而删掉 fence 只是浪费一个键；反过来（删计数器留 fence）
         // 才会让下一任租约从 1 起算、被残留的 fence 拒死 —— 所以两者在同一条命令里。
@@ -4307,7 +4801,7 @@ public class RunStore {
     // ── 续跑权租约 ───────────────────────────────────────────────────────────
 
     /**
-     * 抢本轮的续跑权租约（{@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}}，TTL = {@code app.ai.lease.ttl}）。
+     * 抢本轮的续跑权租约（{@code ai:lease:run:{<tenantId>:<userId>}:run:<runId>}，TTL = {@code app.ai.lease.ttl}）。
      *
      * <p>由 {@link RunStore#save} 的 fence 写与 {@link #tryClaimExecution} 的 epoch 消费；
      * {@code ConfirmGate.maybeTriggerResume} / {@code ResumeService} 的进程内锁与
@@ -4473,7 +4967,7 @@ public class RunStore {
     }
 
     /**
-     * 事件日志 Stream 键名（{@code ai:xevents:{<tenantId>:<userId>:run:<runId>}}）。
+     * 事件日志 Stream 键名（{@code ai:xevents:{<tenantId>:<userId>}:run:<runId>}）。
      *
      * <p>写入/读取在 {@link RedisFrameStore}，它调的是同一个拼接口
      * （{@link #runScopedKey}({@code STREAM_PREFIX}, runId)）—— "写方（XADD/XRANGE）"与
@@ -5404,6 +5898,61 @@ public class RunStore {
             log.warn("STALE_EPOCH refused claim runId={} toolCallId={} epoch={} fence={}", runId, toolCallId,
                     epoch, fence);
             return new ClaimResult(ClaimOutcome.STALE_FENCE, epoch, fence);
+        }
+        boolean won = ((Number) result.getFirst()).longValue() == 1L && "WON".equals(outcome);
+        return new ClaimResult(won ? ClaimOutcome.WON : ClaimOutcome.LOST, epoch, fence);
+    }
+
+    /**
+     * EXPORT 专用六键原子认领：在 CLAIM_EXECUTION 的取消/fence/状态/证据/claim 排他段内校验
+     * confirmed 与 latest，只有 latest 存在有效、owner 与当前 run/tool 一致且 items/revision 与 confirmed
+     * 一致时才 WON；缺失/过期/损坏/不匹配返回独立 {@link ClaimOutcome#STALE}，不写 claim 或 executed。
+     * Redis 基础设施异常包装为 {@link AiStateUnavailableException}（不降级为 STALE）。
+     */
+    public ClaimResult tryClaimExportExecution(String runId, String toolCallId, String executedBy,
+                                               String confirmedKey, String latestKey) {
+        LeaseService.LeaseAuthority authority = runLeaseAuthority(runId);
+        if (authority.isReadOnly()) {
+            warnReadOnly(runId, authority, "new export tool claim");
+            return new ClaimResult(ClaimOutcome.STALE_FENCE, heldRunEpoch(runId), 0L);
+        }
+        long epoch = heldRunEpoch(runId);
+        if (StringUtils.isBlank(confirmedKey) || StringUtils.isBlank(latestKey)) {
+            log.warn("EXPORT claim rejected: confirmed/latest key missing runId={} toolCallId={}", runId, toolCallId);
+            return new ClaimResult(ClaimOutcome.STALE, epoch, 0L);
+        }
+        List<?> result;
+        try {
+            result = this.redis.execute(CLAIM_EXPORT_EXECUTION_SCRIPT,
+                    List.of(claimKey(runId), pendingKey(runId), fenceKey(runId),
+                            CancellationRegistry.cancelKey(runId), confirmedKey, latestKey),
+                    toolCallId, String.valueOf(epoch), executedBy, String.valueOf(System.currentTimeMillis()),
+                    String.valueOf(ttlFor(runId).toMillis()), runId);
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to atomically claim export execution " + toolCallId, ex);
+        }
+        if (result == null || CollectionUtils.size(result) < 3) {
+            throw new AiStateUnavailableException("Export claim script returned null " + toolCallId);
+        }
+        long fence = ((Number) result.get(2)).longValue();
+        String outcome = String.valueOf(result.get(1));
+        if ("CANCELLED".equals(outcome)) {
+            return new ClaimResult(ClaimOutcome.CANCELLED, epoch, fence);
+        }
+        if ("STALE_EPOCH".equals(outcome)) {
+            log.warn("STALE_EPOCH refused export claim runId={} toolCallId={} epoch={} fence={}", runId, toolCallId,
+                    epoch, fence);
+            return new ClaimResult(ClaimOutcome.STALE_FENCE, epoch, fence);
+        }
+        if ("STALE".equals(outcome)) {
+            log.warn("export filter confirmation is stale; claim refused runId={} toolCallId={}", runId, toolCallId);
+            return new ClaimResult(ClaimOutcome.STALE, epoch, fence);
+        }
+        if ("WRITE_FAILED".equals(outcome) || "ROLLBACK_FAILED".equals(outcome)) {
+            log.warn("export claim write failed after pre-checks; treating as infrastructure error runId={} toolCallId={} outcome={}",
+                    runId, toolCallId, outcome);
+            throw new AiStateUnavailableException("Failed to atomically claim export execution " + toolCallId
+                    + ": " + outcome);
         }
         boolean won = ((Number) result.getFirst()).longValue() == 1L && "WON".equals(outcome);
         return new ClaimResult(won ? ClaimOutcome.WON : ClaimOutcome.LOST, epoch, fence);
@@ -6842,6 +7391,44 @@ public class RunStore {
      */
     public DecisionClaim tryApplyDecision(String runId, PendingToolCall pending) {
         return applyDecision(runId, pending, "");
+    }
+
+    /**
+     * EXPORT 批准的五键同槽原子决策：guard、pending 与 task latest 一次成功或失败。
+     *
+     * <p>guard 获胜才从 confirmed 读取并写 latest；confirmed 缺失/损坏/过期或 Redis 异常抛
+     * {@link AiStateUnavailableException}，guard/pending/latest 均不写。其余状态/guard/claim 冲突沿用
+     * {@link DecisionClaim} 返回（不写 latest）。
+     */
+    public DecisionClaim tryApplyExportDecision(String runId, PendingToolCall pending, String confirmedKey,
+                                                String latestKey) {
+        if (StringUtils.isBlank(confirmedKey) || StringUtils.isBlank(latestKey)) {
+            throw new IllegalArgumentException("Export decision requires confirmed and latest keys");
+        }
+        String value = pending.getStatus() + "|" + System.currentTimeMillis() + "|" + this.instanceId;
+        try {
+            List<?> result = this.redis.execute(EXPORT_DECIDE_PENDING_SCRIPT,
+                    List.of(pendingKey(runId), decidedKey(runId), claimKey(runId), confirmedKey, latestKey),
+                    pending.getToolCallId(), AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending), value,
+                    String.valueOf(ttlFor(runId).toMillis()), runId);
+            if (result == null || CollectionUtils.size(result) < 2) {
+                throw new AiStateUnavailableException("Export decision script returned null " + pending.getToolCallId());
+            }
+            String outcome = CollectionUtils.size(result) < 3 ? "" : String.valueOf(result.get(2));
+            if ("CONFIRMED_MISSING".equals(outcome) || "CONFIRMED_INVALID".equals(outcome)
+                    || "CONFIRMED_EXPIRED".equals(outcome) || "LATEST_INVALID".equals(outcome)
+                    || "WRITE_FAILED".equals(outcome) || "ROLLBACK_FAILED".equals(outcome)) {
+                throw new AiStateUnavailableException("Export filter confirmation is unavailable before decision: "
+                        + outcome + " " + pending.getToolCallId());
+            }
+            String recorded = String.valueOf(result.get(1));
+            return new DecisionClaim(((Number) result.getFirst()).longValue() == 1L,
+                    recorded.isEmpty() ? null : recorded);
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("Failed to atomically apply export decision " + pending.getToolCallId(), ex);
+        }
     }
 
     /**

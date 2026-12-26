@@ -22,7 +22,7 @@
 | 两趟全键空间 SCAN：staging 前缀、legacy archive 前缀；Cluster 逐 master 串行 | `ai/session/AiSessionPurgeService.java`（`stagingKeys`、`scanArchives`）、`ai/session/RedisClusterScanSupport.java` |
 | 归档发现 = SCAN ∪ `ctx.turnNo` 推导（上限 2000） | `AiSessionPurgeService#archiveKeys/archivesFromTurnNo` |
 | run 13 键同槽 DEL | `ai/run/RunStore.java#deleteRunKeys` |
-| run 级键 tag：`{<tenantId>:<userId>:run:<runId>}`；取消键同样走 `runScopedKey` | `ai/tenant/RunKeyScope.java`、`RunStore#runTag`、`CancellationRegistry#cancelKey` |
+| run 级键形：`{<tenantId>:<userId>}:run:<runId>`；取消键同样走 `runScopedKey` | `ai/tenant/RunKeyScope.java`、`RunStore#runScopedKey`、`CancellationRegistry#cancelKey` |
 | 快照 JSON 字段与状态：RUNNING/SUSPENDED/DONE/FAILED/CANCELLED | `ai/run/RunSnapshot.java` |
 | 待决 HASH：field=toolCallId，value=PendingToolCall JSON | `ai/run/RunStore.java#saveSuspended/readPendings`、`ai/run/PendingToolCall.java` |
 | 恢复/列表索引：`ai:recovery:due`、身份 due、`ai:runs:<t>:<u>` 均为 ZSET；仅非终态 run 进入恢复索引 | `ai/run/RunStore.java#addRunIndexBestEffort/deleteRunKeys` |
@@ -314,7 +314,7 @@ python -m perf_redis all
 旧 archive 协议已停止写入；`archive_turnno`、`archive_scan_only`、`archive_large`、`archive_over_turnno` 仅保留为 `unsupported_legacy` 标记：默认不生成旧 `ai:ctx:archive` 键、不计当前 PASS/FAIL，显式选择也会被阻止；`ai:xevents` 的当前 Stream 场景继续覆盖。现行 JSON `Long` 则同时生成旧数值与新十进制字符串两种形态，transcript 的 `atMs/turnStartedAtMs`、run 快照时间/身份、pending 时间、ledger/idem 及上下文 JSON 均按记录交替覆盖，不机械改成单一形态。
 
 - 会话号：`p-<namespace>-<scenario>-<copy>`；runId：`<sessionId>-r<i>`。两者都是不透明字符串，删除服务按精确键/转义 glob 处理，支持非数字 id。
-- run 快照：`ai:run:{<t>:<u>:run:<id>}`，JSON 字段与 `RunSnapshot` 一致（`runId/sessionId/tenantId/userId/status/messageJson/...`）；取消键为 `ai:cancel:{<t>:<u>:run:<id>}`。
+- run 快照：`ai:run:{<t>:<u>}:run:<id>`，JSON 字段与 `RunSnapshot` 一致（`runId/sessionId/tenantId/userId/status/messageJson/...`）；取消键为 `ai:cancel:{<t>:<u>}:run:<id>`。
 - 待决：`ai:pending:{...}` HASH，field=`toolCallId`，value=`PendingToolCall` JSON；`ai:req`/`ai:decided`/`ai:claim` 为 HASH。
 - 索引：所有 run 在 `ai:runs:<t>:<u>` ZSET 中以 `runId` 为 member、`updatedAtMs` 为 score；非终态 run 还在身份 `ai:recovery:due:<t>:<u>` 中以 `runId` 为 member，并可选写入全局 `ai:recovery:due`（member=`t/u/runId`）。score 的 due 延迟采用生产默认 180s；共享全局/身份索引均有 TTL，真实用户活动可续期，cleanup 不删除索引键或其他 member。
 - transcript：data HASH 的 field=`entryId`、value=`TranscriptEntry` JSON；`:order` ZSET 的 score 从 1 递增；`:meta` HASH 包含 `bytes/seq/rev/fence:<entryId>`；未发生裁剪时不写 `:truncated`。

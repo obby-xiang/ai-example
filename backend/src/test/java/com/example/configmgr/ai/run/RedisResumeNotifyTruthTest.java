@@ -14,7 +14,7 @@ class RedisResumeNotifyTruthTest {
     private static final TenantUser IDENTITY = new TenantUser(1L, 101L);
     private static final String RUN_ID = "run-truth-1";
     private static final String OWNER = "instance-a";
-    private static final String LEASE_KEY = "ai:lease:run:{1:101:run:run-truth-1}";
+    private static final String LEASE_KEY = "ai:lease:run:{1:101}:run:run-truth-1";
 
     private final RunStore store = mock(RunStore.class);
     private final LeaseService leases = mock(LeaseService.class);

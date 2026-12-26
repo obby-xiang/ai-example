@@ -3198,6 +3198,12 @@ public class SpToolCallingManager implements ToolCallingManager {
             + ToolOutcome.CODE_PRECHECK_UNAVAILABLE + "）：执行前无法复核预检，本次未执行。稍后重新发起并重新确认。";
 
     /**
+     * 已确认筛选条件被更新代次取代：终态拒绝执行，不当作可重试故障。
+     */
+    public static final String CONFIRMED_EXPORT_STALE_TEXT = ToolPreflightService.APPROVED_NOT_EXECUTED + "（"
+            + ErrorCodes.PRECHECK_STALE + "）：已确认的筛选条件已被更新，本次未执行。请以最新确认卡为准。";
+
+    /**
      * 快照/runId 缺失且无可信执行信封时的拒绝口径：危险/前端工具<b>不得直执行</b>。
      *
      * <p>机器码沿用 {@code TOOL_KIND_MISMATCH}（"这个调用不能在后端直执行通道上跑"），
@@ -3398,10 +3404,10 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             return null;
         } catch (RuntimeException ex) {
-            log.warn("confirmed export filter input is unreadable; execution refused runId={} toolCallId={}", runId,
-                    pending.getToolCallId(), ex);
-            return settleBlocked(runId, pending, ToolOutcome.CODE_PRECHECK_UNAVAILABLE,
-                    PRECHECK_REVERIFY_UNAVAILABLE_TEXT);
+            log.warn("confirmed export filter input is unavailable; execution deferred for retry runId={} toolCallId={}",
+                    runId, pending.getToolCallId(), ex);
+            throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
+                    "Confirmed export filter input is unavailable before execution", ex);
         }
     }
 
@@ -3539,8 +3545,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (cancelledBeforeClaim != null) {
             return ClaimStep.finished(cancelledBeforeClaim);
         }
-        RunStore.ClaimResult claim = this.store.tryClaimExecution(runId, pending.getToolCallId(),
-                this.store.instanceId());
+        RunStore.ClaimResult claim = claimAtomically(runId, pending);
         if (claim.outcome() == RunStore.ClaimOutcome.CANCELLED) {
             String cancelled = settleIfCancelledBeforeClaim(runId, pending);
             if (cancelled != null) {
@@ -3555,10 +3560,31 @@ public class SpToolCallingManager implements ToolCallingManager {
         return new ClaimStep(false, null, claim);
     }
 
+    private RunStore.ClaimResult claimAtomically(String runId, PendingToolCall pending) {
+        if (!AiToolNames.START_EXPORT.equals(pending.getName())) {
+            return this.store.tryClaimExecution(runId, pending.getToolCallId(), this.store.instanceId());
+        }
+        Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
+        try {
+            return this.store.tryClaimExportExecution(runId, pending.getToolCallId(), this.store.instanceId(),
+                    ExportFilterDraftStore.confirmedKey(runId, pending.getToolCallId()),
+                    taskId == null ? null : ExportFilterDraftStore.latestKey(taskId));
+        } catch (AiStateUnavailableException ex) {
+            throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
+                    "Export filter confirmation is unavailable before claim (runId=" + runId
+                            + ", toolCallId=" + pending.getToolCallId() + ")", ex);
+        }
+    }
+
     private String settleLostClaim(String runId, PendingToolCall pending, RunStore.ClaimResult claim) {
         Map<String, Object> ledger = ledgerOf(runId, pending.getToolCallId());
         if (MapUtils.isNotEmpty(ledger)) {
             return replayLedger(runId, pending, ledger);
+        }
+        if (claim.outcome() == RunStore.ClaimOutcome.STALE) {
+            log.warn("confirmed export filter is stale; claim refused runId={} toolCallId={}", runId,
+                    pending.getToolCallId());
+            return settleBlocked(runId, pending, ErrorCodes.PRECHECK_STALE, CONFIRMED_EXPORT_STALE_TEXT);
         }
         if (claim.outcome() == RunStore.ClaimOutcome.STALE_FENCE) {
             long epoch = claim.epoch();

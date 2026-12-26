@@ -193,7 +193,7 @@ class AiControllerParkWiringTest {
 		when(this.runStore.get(RUN_ID)).thenReturn(snapshot);
 		when(this.cancellations.status(RUN_ID)).thenReturn(Map.of(
 			"runId", RUN_ID,
-			"key", "ai:cancel:{1:101:run:" + RUN_ID + "}",
+			"key", "ai:cancel:{1:101}:run:" + RUN_ID,
 			"redisFlag", true,
 			"localFlag", true,
 			"degradedCancel", false,
@@ -233,7 +233,7 @@ class AiControllerParkWiringTest {
 		when(this.runStore.lastActivityAtMs(RUN_ID)).thenReturn(0L);
 		com.example.configmgr.ai.run.LeaseService leases = mock(com.example.configmgr.ai.run.LeaseService.class);
 		when(this.runStore.leaseService()).thenReturn(leases);
-		when(this.runStore.runLeaseKey(RUN_ID)).thenReturn("ai:lease:run:{run:" + RUN_ID + "}");
+		when(this.runStore.runLeaseKey(RUN_ID)).thenReturn("ai:lease:run:{1:101}:run:" + RUN_ID);
 		when(leases.isHeldStrict(anyString())).thenThrow(new IllegalStateException("redis down"));
 		when(this.runRegistry.hasLiveSubscriber(RUN_ID)).thenReturn(false);
 

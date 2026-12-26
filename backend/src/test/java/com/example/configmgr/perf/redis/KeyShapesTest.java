@@ -27,9 +27,9 @@ class KeyShapesTest {
 
 	@Test
 	void runTagContainsIdentityAndRunId() {
-		assertEquals("{1:101:run:r1}", KeyShapes.tag(TENANT, USER, "r1"));
-		assertEquals("ai:run:{1:101:run:r1}", KeyShapes.runKey("ai:run:", TENANT, USER, "r1"));
-		assertThrows(IllegalArgumentException.class, () -> KeyShapes.tag(TENANT, USER, "bad{run"));
+		assertEquals("{1:101}", KeyShapes.tag(TENANT, USER, "r1"));
+		assertEquals("ai:run:{1:101}:run:r1", KeyShapes.runKey("ai:run:", TENANT, USER, "r1"));
+		assertThrows(IllegalArgumentException.class, () -> KeyShapes.runKey("ai:run:", TENANT, USER, "bad{run"));
 	}
 
 	@Test

@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class RedisDegradation {
 
     /**
-     * A1：{@code ai:fence:run:{<tenantId>:<userId>:run:<runId>}} 读取失败（认领侧 fail-closed）。
+     * A1：{@code ai:fence:run:{<tenantId>:<userId>}:run:<runId>} 读取失败（认领侧 fail-closed）。
      */
     public static final String A1_FENCE_READ = "a1.fence.read";
 
