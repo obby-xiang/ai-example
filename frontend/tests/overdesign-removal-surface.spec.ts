@@ -165,10 +165,22 @@ describe('Overdesign removal · 状态与文案契约', () => {
         'fillAria', 'fillNote',
         'listDefsTitle', 'listDefsPrompt', 'listDefsHint',
         'createTaskTitle', 'createTaskPrompt', 'createTaskHint',
+        'createImportTaskTitle', 'createImportTaskPrompt', 'createImportTaskHint',
         'knowledgeQaTitle', 'knowledgeQaPrompt', 'knowledgeQaHint'
       ]) {
         expect(ai.suggestions[key], key).toBeTruthy()
       }
     }
+  })
+
+  it('导入快捷项中英文六项文案精确等于定稿', () => {
+    const zh = (zhCN as Record<string, any>).ai.suggestions
+    const en = (enUS as Record<string, any>).ai.suggestions
+    expect(zh.createImportTaskTitle).toBe('导入任务创建')
+    expect(zh.createImportTaskPrompt).toBe('创建导入配置任务')
+    expect(zh.createImportTaskHint).toBe('确认创建后，再选择配置并上传文件')
+    expect(en.createImportTaskTitle).toBe('Import task creation')
+    expect(en.createImportTaskPrompt).toBe('Create an import configuration task')
+    expect(en.createImportTaskHint).toBe('Confirm creation, then choose configurations and upload a file')
   })
 })

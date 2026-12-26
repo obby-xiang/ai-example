@@ -2174,6 +2174,7 @@ const isChipsAvailable = computed(
 const visibleEmptyStateChips = [
   {id: 'listDefs', title: 'listDefsTitle', prompt: 'listDefsPrompt', hint: 'listDefsHint', icon: '≡'},
   {id: 'createTask', title: 'createTaskTitle', prompt: 'createTaskPrompt', hint: 'createTaskHint', icon: '+'},
+  {id: 'createImportTask', title: 'createImportTaskTitle', prompt: 'createImportTaskPrompt', hint: 'createImportTaskHint', icon: '↑'},
   {id: 'knowledgeQa', title: 'knowledgeQaTitle', prompt: 'knowledgeQaPrompt', hint: 'knowledgeQaHint', icon: '?'}
 ] as const
 

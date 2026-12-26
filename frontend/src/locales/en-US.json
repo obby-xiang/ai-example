@@ -351,6 +351,9 @@
       "createTaskTitle": "Export task creation",
       "createTaskPrompt": "Create an export configuration task",
       "createTaskHint": "Confirm creation, then choose configurations and filters",
+      "createImportTaskTitle": "Import task creation",
+      "createImportTaskPrompt": "Create an import configuration task",
+      "createImportTaskHint": "Confirm creation, then choose configurations and upload a file",
       "knowledgeQaTitle": "Configuration knowledge Q&A",
       "knowledgeQaPrompt": "What is in the knowledge base? Give me 3 examples",
       "knowledgeQaHint": "Ask about configuration concepts, usage, and common questions"

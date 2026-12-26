@@ -314,6 +314,72 @@
           "reason": "逐文件逐 hunk 审查最终暂存 4 文件（3 纳管 + 1 测试排除），fingerprint=sha256:2d80112d95dc22dddbf95372bace2bc5a9d77b6cca0b770cbf72524542b7cd85；worktree frontend 实际 vue-tsc --noEmit exit 0、eslint src exit 0、vitest import-prepare-card.spec.ts 70/70、npm run build exit 0；独立 DeepSeek 与原 K3.1 Pro FINAL-REVIEW、PATH-FIX-FINAL-REVIEW 均 APPROVED；真实模型/浏览器三路径沿用归档证据未重跑，推送后回归在提交时为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:2910a36c3203f811dbb2ad077a033b773cfe8b8d8e871adeb4629850755ffb8e",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2117 逐文件逐 hunk 审查最终暂存 7 文件（4 个纳管 + 2 个测试文件按 v4 排除 + ledger 自身）：生产 AiPanel.vue:2177 在 visibleEmptyStateChips 的 createTask 与 knowledgeQa 之间新增 createImportTask（icon '↑'，title/prompt/hint 三键引用），模板 :disabled=\"!isChipsAvailable\"、@click=\"fillPreset(...)\"、fillPreset 方法、覆盖确认与可用性闸均无 diff；zh-CN.json:354-356 与 en-US.json:354-356 新增六项定稿文案；测试 ai-followup-suggestions.spec.ts 将过期“点即发”用例改为回填不发送并新增 IMPORT 回填/四项顺序断言，overdesign-removal-surface.spec.ts 活跃键清单加三项并精确断言中英文六项文案。已 rebase 到 origin/main 38de4721（并发合入 import-upload-error-guard）：冲突仅在 docs/test-cases/ai-conversation-create-task.md（对方已占 §15）与 ledger 追加处，按“保留对方 §15、本批顺延为 §16”并保持双方记录顺序解决，产品代码/文案/测试文件零冲突变更；本批提交期仅将测试文档 4 处本机绝对证据路径改为 <LOGIC_ITEMS> 占位符以通过 pre-commit PATH 扫描。16 项前端测试 GREEN、build 退出 0、真实浏览器 15/15 检查与独立 DeepSeek agent-2115 / K3.1 Pro agent-2157 APPROVED 沿用既有证据；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T11:29:12+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2117）；独立 DeepSeek 审查 agent-2115 与 K3.1 Pro 终审 agent-2157 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "AI 面板空态快捷操作在导出项（createTask）之后、知识项（knowledgeQa）之前新增导入入口 createImportTask（icon ↑），并补齐中英文 title/prompt/hint 六项文案；点击复用既有 fillPreset 回填输入框且不发送，草稿非空仍走覆盖确认，U3 可用性闸保持不变。",
+          "reason": "用户 2026-12-26 明确快捷操作缺少导入入口并要求参考导出项补齐，批准方案 PLAN/PLAN-REVIEW-2 与 brief 定稿六项文案；后端 create_task 已支持 IMPORT。",
+          "impact": "仅 AI 空态快捷入口集合与中英文文案展示变化；模板结构、既有三项顺序与文案、回填/覆盖确认/可用性闸/发送链、后端、模型规则与 API 均不变；测试补充 IMPORT 顺序与回填/不发送断言并修正 BASE 已存在的 U3 置灰期望漂移；真实浏览器 15/15 checks 与 16 项前端测试通过。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "新增 §16（:349-366）：记录 quick-action-import 的入口顺序/回填/文案定稿/U3 闸/构建/真实浏览器证据与 NOT_RUN 边界；rebase 到 origin/main 38de4721 时对方已占用 §15（import-upload-error-guard），故保留对方 §15 全文、本批顺延为 §16/§16.1，正文未改写；证据路径均为 <LOGIC_ITEMS> 占位符（提交期替换本机绝对路径以通过 pre-commit PATH 扫描），不含用户名或密钥。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对唯一生产改动 :2177：在 visibleEmptyStateChips 数组 createTask 与 knowledgeQa 之间新增 createImportTask 一行（title/prompt/hint 引用 createImportTaskTitle/Prompt/Hint，icon '↑'）；模板与 fillPreset 方法、覆盖确认与发送链均无 diff，无新增函数/依赖/日志或废弃引用。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对 :354-356 新增 createImportTaskTitle='Import task creation'、createImportTaskPrompt='Create an import configuration task'、createImportTaskHint='Confirm creation, then choose configurations and upload a file'，与定稿逐字一致且 JSON 合法；未改其他键。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对 :354-356 新增 createImportTaskTitle='导入任务创建'、createImportTaskPrompt='创建导入配置任务'、createImportTaskHint='确认创建后，再选择配置并上传文件'，与定稿逐字一致且 JSON 合法；未改其他键。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅新增同构 chip 配置行与 i18n 文案键，复用既有 Vue/i18n 与 fillPreset；未新增依赖、Tailwind 类、lodash 或字符串工具调用，无工具库选择变化。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无 Java/TypeScript 函数、类型签名或集合/Map/数组接口改动；仅同构数组新增一项与两个 JSON 资源键，未涉及空值、BooleanUtils、方法行数/复杂度、命名、JSON 显式字段名或 Lombok。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志、异常出口、重试或前端错误展示；chips 回填复用既有 fillPreset/覆盖确认链，无新增日志或异常处理；测试日志中的 not stubbed 为既有 fixture，不在生产 diff。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "空态快捷入口新增“导入任务创建/确认创建后，再选择配置并上传文件”，中英文同步且与用户规格一致，点击仅回填不发送并保留覆盖确认与可用性闸；未改卡片结构、滚动、表单状态机或其他文案，属 ToC 文案与交互展示的批准变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "无 API/SSE/Redis/状态机/并发/持久化代码变更；createImportTask 仅写 composer inputText，不发起任何请求，后端与模型规则无 diff。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "仅中文/英文 JSON 文案键与数组常量，无流式解析、编解码、截断、代理对或字素簇处理；文件 UTF-8，未新增字符串截断/拼接逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 7 文件（4 纳管 + 2 测试排除 + ledger），fingerprint=sha256:2910a36c3203f811dbb2ad077a033b773cfe8b8d8e871adeb4629850755ffb8e；已 rebase 到 origin/main 38de4721，冲突仅测试文档章节编号（对方 §15、本批顺延 §16）与 ledger 追加，均保留双方内容且产品代码/文案/测试零改写；4 处本机绝对证据路径已改 <LOGIC_ITEMS> 占位符；独立 DeepSeek agent-2115 与 K3.1 Pro agent-2157 均 APPROVED；16 项前端测试 GREEN、build 退出 0、真实浏览器 15/15 检查见既有证据，本提交阶段重跑仅限批准范围回归，推送后回归在提交时为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
