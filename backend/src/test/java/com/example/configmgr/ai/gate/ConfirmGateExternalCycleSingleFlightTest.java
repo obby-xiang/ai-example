@@ -316,6 +316,39 @@ class ConfirmGateExternalCycleSingleFlightTest {
         assertThat(retryCycles(gate)).hasSize(1);
     }
 
+    @Test
+    void externalConfirmOfferOnTestQueueReturnsInProgressOnlyWhileClaimActive() {
+        CountingRecoveryWorkQueue queue = new CountingRecoveryWorkQueue();
+        long now = System.currentTimeMillis();
+        RecoveryChain initial = RecoveryChain.confirmRetry(now - 100, 0,
+                new RecoveryChain.ConfirmRetryState("cycle-a", 11L, "NONE", 0, 0, null, null, false, false));
+        assertThat(queue.offer(IDENTITY, RUN_ID, initial).isAccepted()).isTrue();
+        RunClaimResult claim = queue.claimRun(IDENTITY, RUN_ID, "owner-a");
+        assertThat(claim.isClaimed()).isTrue();
+        RecoveryChain replacement = RecoveryChain.confirmRetry(now, 0,
+                new RecoveryChain.ConfirmRetryState("cycle-b", 22L, "NONE", 0, 0, null, null, false, false));
+
+        RecoveryOfferResult blocked = queue.offerExternalConfirmCycle(IDENTITY, RUN_ID, replacement);
+
+        assertThat(blocked.status()).isEqualTo(RecoveryOfferResult.Status.IN_PROGRESS);
+        assertThat(blocked.isAccepted()).isFalse();
+        RecoveryChain retained = queue.chain(IDENTITY, RUN_ID, RecoveryChain.CONFIRM_CHAIN_KEY);
+        assertThat(retained.businessGeneration()).isEqualTo(11L);
+        assertThat(retained.confirm().cycleId()).isEqualTo("cycle-a");
+
+        RecoveryOfferResult nonConfirm = queue.offerExternalConfirmCycle(IDENTITY, RUN_ID,
+                RecoveryChain.parkExpiry("call-x", "navigate_to", 120, now + 60_000, 0, 0));
+        assertThat(nonConfirm.status()).isEqualTo(RecoveryOfferResult.Status.REJECTED_INVALID);
+        assertThat(queue.chain(IDENTITY, RUN_ID, "park:call-x")).isNull();
+
+        assertThat(queue.isClaimReleased(claim.token())).isTrue();
+        RecoveryOfferResult accepted = queue.offerExternalConfirmCycle(IDENTITY, RUN_ID, replacement);
+        assertThat(accepted.status()).isEqualTo(RecoveryOfferResult.Status.OFFERED);
+        RecoveryChain replaced = queue.chain(IDENTITY, RUN_ID, RecoveryChain.CONFIRM_CHAIN_KEY);
+        assertThat(replaced.businessGeneration()).isEqualTo(22L);
+        assertThat(replaced.confirm().cycleId()).isEqualTo("cycle-b");
+    }
+
     private ConfirmGate gate(RecoveryWorkQueue queue, Executor executor) {
         return new ConfirmGate(this.store, TestRunRegistryFactory.create(this.store, null), this.properties,
                 this.cancellations, new ToolActivityBeacon(), List.of(), this.provider, executor, null, queue);
@@ -363,6 +396,13 @@ class ConfirmGateExternalCycleSingleFlightTest {
         public synchronized RecoveryOfferResult offer(TenantUser identity, String runId, RecoveryChain chain) {
             this.offers.incrementAndGet();
             return super.offer(identity, runId, chain);
+        }
+
+        @Override
+        public synchronized RecoveryOfferResult offerExternalConfirmCycle(TenantUser identity, String runId,
+                                                                          RecoveryChain chain) {
+            this.offers.incrementAndGet();
+            return super.offerExternalConfirmCycle(identity, runId, chain);
         }
 
         @Override

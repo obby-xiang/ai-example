@@ -766,6 +766,82 @@
           "reason": "逐文件逐 hunk 审查最终暂存 3 文件（2 纳管 + 1 测试排除），fingerprint=sha256:f9aefff4f99f0da15c7079719ac5670d18091c6c36dd776a2e100e72c51c297f；同步 origin/main 7548f564 后重跑三目标 spec 25/25（task-1-post-sync-tests.log）与 npm run build exit 0（task-1-post-sync-build.log，27.68s）；真实浏览器 25/25 证据沿用；INDEPENDENT-REVIEW 与 FINAL-REVIEW 均 APPROVED；推送后回归在提交时为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e3cd98719b15643a2b1d0bbd49337dc2e47aa7f3bdc1c55812e8d14fe970f0e8",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2116 逐文件逐 hunk 审查最终暂存 11 文件（6 个纳管：ConfirmGate.java、RecoveryOfferResult.java、RecoveryWorkQueue.java、RecoveryWorkStore.java、RedisRecoveryWorkQueue.java、docs/test-cases/ai-conversation-create-task.md；5 个测试文件按 v4 排除；ledger 自身排除）：生产改动仅新增外部 CONFIRM_RETRY 专用 offerExternalConfirmCycle、PER_RUN_OFFER_SCRIPT 的 guardActiveClaim/claimUntil>now 同槽早返回 IN_PROGRESS（不写 payload/generation/revision/due）、Redis 映射与 ready reserve 回滚、ConfirmGate 的 IN_PROGRESS 映射及测试替身同步。已同步 origin/main ebb9806b：保留对方 §19/§20/§21 全文，本批测试文档由终审时 §19/§19.1 顺延为 §22/§22.1 并增加 sync 说明一行，正文与路径占位符未改写；独立 BASE 既有失败边界保留（RCIT 26/11 vs 20/11、RWQ 25/9 vs 25/9）。提交前执行 IDEA Reformat Code（5 个纳管后端文件返回 ok）、clean compile（419 源文件 BUILD SUCCESS）与批准范围回归 82/0/0/0（真实 Redis 6379，含 ConfirmGateLeaseTest 34/0、RecoveryWorkQueueLanguageDefaultTest 13/0）；三轮真实模型浏览器 #803/#804/#805 全通过且无 stale/bounded retry/400。独立 DeepSeek 审查 agent-2114（含路径短复审）与 K3.1 Pro 终审 agent-2165 均 APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T12:58:45+08:00",
+      "reviewer": "提交门禁复核 agent-2116（DeepSeek/deepseek-flash）逐文件逐 hunk 审查最终暂存；独立 DeepSeek 审查 agent-2114（含路径短复审）与 K3.1 Pro 终审 agent-2165 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "跨实例外部 CONFIRM_RETRY offer 原子保护：新增 offerExternalConfirmCycle，仅接受 CONFIRM_RETRY；目标 confirm 链已存在且 claimUntil>now 时同槽 Lua 返回 IN_PROGRESS 且不写 payload/generation/revision/due；无有效 claim 的延迟 retry 链仍可替换，过期 claim 可接管，其它链与普通 offer/offerIfAbsent 不变；ConfirmGate 将 IN_PROGRESS 映射为 triggered=false/outcome=IN_PROGRESS 并清理刚创建的本地 Cycle；TestRecoveryWorkQueue 同步活跃 claim 语义。",
+          "reason": "修复跨实例 B 外部触发覆盖 A 活跃 confirm 链 generation/revision 导致 A handoff CAS 失败及恢复噪声的竞态；PLAN/PLAN-REVIEW-2、独立审查与 K3.1 Pro 终审均批准；ConfirmGateLeaseTest 与 RecoveryWorkQueueLanguageDefaultTest 为 PLAN 授权机械测试适配。",
+          "impact": "仅影响存在有效共享 claim 时的外部 CONFIRM_RETRY offer；无 claim/过期 claim/延迟 retry/其它链/内部重试语义不变；新增 6 个真实 Redis 用例与 TestQueue 控制通过，三轮真实模型浏览器导航/复核提交成功且无 stale/400；真实多进程滚动、网络分区与 Cluster 切换 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 offerConfirmChainAndValidate 改用 offerExternalConfirmCycle，并将 IN_PROGRESS 映射为 ResumeTrigger.skipped(\"IN_PROGRESS\", \"已有续跑派发在处理中\")，不继续 claimRun/executor；本地新 Cycle 由 startExternalCycle 既有 rejection 清理移除；其余拒绝分支与 Task 1 单飞逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryOfferResult.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 Status 新增 IN_PROGRESS；isAccepted() 仍仅返回 OFFERED/ALREADY_PRESENT，确保 IN_PROGRESS 不被当作成功受理；无其它字段/序列化改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryWorkQueue.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 offerExternalConfirmCycle(identity, runId, chain) 方法及多行 Javadoc，声明仅接受 CONFIRM_RETRY 且目标链存在有效 claim 时返回 IN_PROGRESS；既有 offer/offerIfAbsent/其它接口签名未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryWorkStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 PER_RUN_OFFER_SCRIPT 新增 ARGV9 guardActiveClaim 与 ARGV10 nowMs，仅当 existing==1、guard=1、claimUntil>now 时在任何写命令前返回 code=4（不写 payload/due/generation/revision）；offerChain 透传 guard/nowMs，parseOffer 映射 IN_PROGRESS，OfferStatus 新增枚举；普通 offer/offerIfAbsent 路径与其它脚本不变；同槽 Lua 未新增 key/跨槽操作。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RedisRecoveryWorkQueue.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 offerExternalConfirmCycle 仅接受 CONFIRM_RETRY，经既有 doOffer 传 guardActiveClaim=true 与同一次 nowMs；IN_PROGRESS 走既有 rollbackReserve 后映射为 RecoveryOfferResult.Status.IN_PROGRESS，INFO 记录活跃 claim 信息，普通拒绝仍 WARN；offer/offerIfAbsent 显式 guard=false 保持原语义。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对同步后新增 §22/§22.1（:482-512）：记录 7 个自动化用例、2 个真实模型浏览器用例、RED 4/2、聚焦 35/0、相关回归 82/0、编译 419、BASE 对照与 3 轮真实结果及 NOT_RUN；同步 origin/main ebb9806b 时保留对方 §19/§20/§21 全文，仅本批由 §19 顺延 §22 并增加 sync 说明；路径均为 <LOGIC_ITEMS>/resume-cycle-single-flight/... 占位符且全文无本机绝对路径。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批未新增或升级依赖、未新增 import/工具类；仅复用既有 DefaultRedisScript/StringRedisTemplate/Enum 与既有 rollbackReserve，Lua 参数扩展不涉及外部库选择或字符串工具映射。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增接口/方法/枚举与 Lua 参数分支均保持显式大括号、多行 Javadoc 与原有命名；startExternalCycle 等既有方法规模/复杂度未增加越限；isAccepted 明确排除 IN_PROGRESS，未引入包装类型比较、空值默认或 Optional 误用；IDEA Reformat Code 5 个后端文件 ok，clean compile 419 文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "正常并发的 IN_PROGRESS 以 INFO 记录（不再错记 WARN），真实拒绝/异常仍保留原 WARN 与 Throwable 上下文；新增非 CONFIRM_RETRY 拒绝日志为参数化英文技术消息；未修改 catch、重试预算、脱敏或异常出口。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅后端 CONFIRM_RETRY offer 保护与测试文档，未改前端、卡片、i18n 或用户交互；IN_PROGRESS 为既有 ResumeTrigger skipped outcome，不新增终端用户文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "核心保护位于既有 per-run due/payload/claim 同槽 Lua，在 claimUntil>now 时原子早返回 IN_PROGRESS 且零写入；无有效 claim/过期接管/延迟 retry/其它链保持原语义，未改 ResumeService.resuming、租约/fence、重试预算、API 或新增 Redis key；真实 Redis 6379 双 Gate 6 用例与 TestQueue 控制通过，三轮真实模型浏览器提交 SCHEDULED 且无 stale/bounded retry/400；真实多进程滚动/网络分区/Cluster 切换 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、SSE 分帧、文本截断、代理对或字素簇处理；新增 Java 中文 Javadoc 与测试文档均为 UTF-8，且文档路径占位符无本机路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 11 文件（6 纳管 + 5 测试排除 + ledger 排除），fingerprint=sha256:e3cd98719b15643a2b1d0bbd49337dc2e47aa7f3bdc1c55812e8d14fe970f0e8；同步 origin/main ebb9806b 后重跑 clean compile 419 BUILD SUCCESS 与批准范围回归 82/0/0/0（真实 Redis 6379，task-2-post-sync-regression.log）；BASE 既有失败边界保留（RCIT 26/11 vs 20/11、RWQ 25/9 vs 25/9）；RED 4/2、聚焦 35/0、三轮真实浏览器 #803/#804/#805 证据沿用；独立 DeepSeek agent-2114（含路径短复审）与 K3.1 Pro agent-2165 均 APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN，真实多进程滚动/网络分区/Cluster 切换 NOT_RUN。"
+        }
+      }
     }
   ]
 }

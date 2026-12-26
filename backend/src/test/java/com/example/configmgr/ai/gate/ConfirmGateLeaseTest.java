@@ -241,16 +241,20 @@ class ConfirmGateLeaseTest {
 
 		InMemoryRunStore rejectingStore = new InMemoryRunStore(true);
 		rejectingStore.useLeaseFacility(this.leases);
-		seedSuspended(rejectingStore);
+		String rejectingRunId = RUN_ID + "-executor-saturated";
+		when(this.registry.of(rejectingRunId)).thenReturn(this.emitter);
+		seedSuspended(rejectingStore, rejectingRunId);
 		ConfirmGate rejecting = new ConfirmGate(rejectingStore, this.registry, this.properties, this.cancellations,
 				this.beacon, List.of(), this.provider, runnable -> {
 					throw new java.util.concurrent.RejectedExecutionException("trigger pool saturated");
 				}, this.leases, this.retry);
 
-		ConfirmGate.Submission rejected = rejecting.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
+		ConfirmGate.Submission rejected = rejecting.submitDecision(rejectingRunId, TOOL_CALL_ID, true, "同意");
 
+		String rejectingLeaseKey = rejectingStore.runLeaseKey(rejectingRunId);
 		assertThat(rejected.resumeTrigger().outcome()).isEqualTo("EXECUTOR_SATURATED");
-		assertThat(this.fake.string(leaseKey)).as("提交拒绝后 fresh 租约归还").isNull();
+		assertThat(this.fake.string(rejectingLeaseKey)).as("提交拒绝后 fresh 租约归还").isNull();
+		assertThat(this.fake.string(leaseKey)).as("原 run 租约保持释放状态").isNull();
 		assertThat(this.renewScheduler.activeCount()).as("提交拒绝后续租任务停止").isZero();
 	}
 
@@ -1225,12 +1229,16 @@ class ConfirmGateLeaseTest {
 	}
 
 	private void seedSuspended(InMemoryRunStore target) {
-		RunSnapshot snapshot = target.seedRun(RUN_ID, SESSION_ID);
+		seedSuspended(target, RUN_ID);
+	}
+
+	private void seedSuspended(InMemoryRunStore target, String runId) {
+		RunSnapshot snapshot = target.seedRun(runId, SESSION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		target.save(snapshot);
-		target.seedPending(RUN_ID, pendingEntry(PendingToolCall.PENDING));
+		target.seedPending(runId, pendingEntry(PendingToolCall.PENDING));
 	}
 
 	private void seedPending(String toolCallId, String status) {

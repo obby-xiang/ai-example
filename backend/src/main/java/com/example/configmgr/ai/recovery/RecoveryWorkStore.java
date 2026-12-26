@@ -165,10 +165,20 @@ public class RecoveryWorkStore {
 
     private static final RedisScript<List> PER_RUN_OFFER_SCRIPT = new DefaultRedisScript<>("""
             -- PER_RUN_OFFER: 只更新目标链，保留同 run 其他链与 claim；每次覆盖递增 revision
+            -- guardActiveClaim=1 且目标链已存在、claimUntil>now 时返回 IN_PROGRESS，不写任何键
             -- KEYS: due, payload, claim
-            -- ARGV: chainKey, payloadJson, dueAt, maxChains, maxPayloadBytes, ttlMs, generation, onlyIfAbsent
+            -- ARGV: chainKey, payloadJson, dueAt, maxChains, maxPayloadBytes, ttlMs, generation, onlyIfAbsent, guardActiveClaim, nowMs
             local existing = redis.call('HEXISTS', KEYS[2], ARGV[1])
             local rev = tonumber(redis.call('HGET', KEYS[3], 'revision:' .. ARGV[1]) or 0)
+            if existing == 1 and ARGV[9] == '1' then
+              local cu = tonumber(redis.call('HGET', KEYS[3], 'claimUntil') or 0)
+              if cu > tonumber(ARGV[10]) then
+                local first = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+                local minDue = #first > 0 and tonumber(first[2]) or 0
+                local co = redis.call('HGET', KEYS[3], 'owner') or ''
+                return {4, minDue, cu, co, rev}
+              end
+            end
             if existing == 1 and ARGV[8] == '1' then
               local first = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
               local minDue = #first > 0 and tonumber(first[2]) or 0
@@ -545,7 +555,7 @@ public class RecoveryWorkStore {
     }
 
     public OfferStoreResult offerChain(long tenantId, long userId, String runId, RecoveryChain chain,
-                                       boolean onlyIfAbsent) {
+                                       boolean onlyIfAbsent, boolean guardActiveClaim, long nowMs) {
         String json;
         try {
             json = chain.toJson();
@@ -560,7 +570,7 @@ public class RecoveryWorkStore {
                     keys(tenantId, userId, runId), chain.chainKey(), json, String.valueOf(trimmedDueAt),
                     String.valueOf(MAX_CHAINS_PER_RUN), String.valueOf(MAX_PAYLOAD_BYTES),
                     String.valueOf(WORK_TTL_MS), String.valueOf(chain.businessGeneration()),
-                    onlyIfAbsent ? "1" : "0");
+                    onlyIfAbsent ? "1" : "0", guardActiveClaim ? "1" : "0", String.valueOf(nowMs));
             return parseOffer(runId, chain, result);
         } catch (RuntimeException ex) {
             log.warn("recovery chain offer failed runId={} chainKey={} type={}", runId, chain.chainKey(),
@@ -581,6 +591,9 @@ public class RecoveryWorkStore {
         long revision = result.size() > 4 ? asLong(result.get(4)) : 0L;
         if (code == 3L) {
             return new OfferStoreResult(OfferStatus.EXISTING, minDue, claimUntil, claimOwner, revision);
+        }
+        if (code == 4L) {
+            return new OfferStoreResult(OfferStatus.IN_PROGRESS, minDue, claimUntil, claimOwner, revision);
         }
         if (code == -1L) {
             log.warn("recovery chain offer rejected: max chains per run reached runId={} chainKey={} type={} maxChains={}",
@@ -950,7 +963,7 @@ public class RecoveryWorkStore {
     }
 
     public enum OfferStatus {
-        OFFERED, EXISTING, REJECTED_CHAINS, REJECTED_PAYLOAD, ERROR
+        OFFERED, EXISTING, IN_PROGRESS, REJECTED_CHAINS, REJECTED_PAYLOAD, ERROR
     }
 
     public record OfferStoreResult(OfferStatus status, long minDueMs, long claimUntilMs, String claimOwner,

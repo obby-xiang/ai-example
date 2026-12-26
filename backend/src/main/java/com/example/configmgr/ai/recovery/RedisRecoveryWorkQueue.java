@@ -147,19 +147,32 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
 
     @Override
     public RecoveryOfferResult offer(TenantUser identity, String runId, RecoveryChain chain) {
-        return doOffer(identity, runId, chain, false);
+        return doOffer(identity, runId, chain, false, false);
     }
 
     @Override
     public RecoveryOfferResult offerIfAbsent(TenantUser identity, String runId, RecoveryChain chain) {
-        return doOffer(identity, runId, chain, true);
+        return doOffer(identity, runId, chain, true, false);
     }
 
-    private RecoveryOfferResult doOffer(TenantUser identity, String runId, RecoveryChain chain, boolean onlyIfAbsent) {
+    @Override
+    public RecoveryOfferResult offerExternalConfirmCycle(TenantUser identity, String runId, RecoveryChain chain) {
+        if (chain == null || chain.type() != RecoveryChainType.CONFIRM_RETRY) {
+            log.warn("recovery work external confirm offer rejected: only CONFIRM_RETRY accepted runId={} chainKey={} type={}",
+                    runId, chain == null ? null : chain.chainKey(), chain == null ? null : chain.type());
+            return RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_INVALID,
+                    "only CONFIRM_RETRY");
+        }
+        return doOffer(identity, runId, chain, false, true);
+    }
+
+    private RecoveryOfferResult doOffer(TenantUser identity, String runId, RecoveryChain chain, boolean onlyIfAbsent,
+                                        boolean guardActiveClaim) {
         RecoveryOfferResult validation = validateOffer(identity, runId, chain);
         if (validation != null) {
             return validation;
         }
+        long nowMs = nowMs();
         RecoveryWorkStore.ReadyReserveResult reserve = this.store.reserveReady(identity, runId, chain.dueAtMs());
         if (!reserve.isAccepted()) {
             return rejectedReserve(identity, runId, chain, reserve);
@@ -171,7 +184,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
             return RecoveryOfferResult.rejected(RecoveryOfferResult.Status.ERROR, "work index add failed");
         }
         RecoveryWorkStore.OfferStoreResult result = this.store.offerChain(identity.tenantId(), identity.userId(),
-                runId, chain, onlyIfAbsent);
+                runId, chain, onlyIfAbsent, guardActiveClaim, nowMs);
         if (!isOffered(result)) {
             rollbackReserve(identity, runId, chain.dueAtMs(), reserve.isReservedNewMember());
             return rejectedOffer(identity, runId, chain, result);
@@ -221,10 +234,17 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
     private RecoveryOfferResult rejectedOffer(TenantUser identity, String runId, RecoveryChain chain,
                                               RecoveryWorkStore.OfferStoreResult result) {
         RecoveryOfferResult.Status status = switch (result.status()) {
+            case IN_PROGRESS -> RecoveryOfferResult.Status.IN_PROGRESS;
             case REJECTED_CHAINS -> RecoveryOfferResult.Status.REJECTED_CHAINS;
             case REJECTED_PAYLOAD -> RecoveryOfferResult.Status.REJECTED_PAYLOAD;
             default -> RecoveryOfferResult.Status.ERROR;
         };
+        if (status == RecoveryOfferResult.Status.IN_PROGRESS) {
+            log.info("recovery work offer skipped: active claim in progress runId={} tenantId={} userId={} chainKey={} type={} claimOwner={} claimUntilMs={}",
+                    runId, identity.tenantId(), identity.userId(), chain.chainKey(), chain.type(),
+                    result.claimOwner(), result.claimUntilMs());
+            return RecoveryOfferResult.rejected(status, result.status().name());
+        }
         log.warn("recovery work offer rejected runId={} tenantId={} userId={} chainKey={} type={} status={}",
                 runId, identity.tenantId(), identity.userId(), chain.chainKey(), chain.type(), status);
         return RecoveryOfferResult.rejected(status, result.status().name());

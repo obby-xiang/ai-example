@@ -747,7 +747,7 @@ class RecoveryWorkQueueLanguageDefaultTest {
             doAnswer(invocation -> {
                 lastOfferedConfirm.set(invocation.getArgument(2));
                 return RecoveryOfferResult.offered();
-            }).when(this.queue).offer(any(), eq(RUN_ID), any());
+            }).when(this.queue).offerExternalConfirmCycle(any(), eq(RUN_ID), any());
             AtomicInteger claimCalls = new AtomicInteger();
             doAnswer(invocation -> {
                 long epoch = claimCalls.incrementAndGet();
@@ -795,6 +795,7 @@ class RecoveryWorkQueueLanguageDefaultTest {
                 assertThat(rawHolder().get()).as("HTTP external inline 后恢复进入前完整上下文").isEqualTo(before);
             }
             assertThat(rawHolder().get()).isNull();
+            verify(this.queue).offerExternalConfirmCycle(any(), eq(RUN_ID), any());
             assertThat(this.gateStore.pending(RUN_ID, PARK_CALL_ID).getStatus())
                     .isEqualTo(PendingToolCall.TIMEOUT);
             assertThat(this.resumeCalls.get()).as("HTTP inline PARK_EXPIRY 触发已执行").isGreaterThanOrEqualTo(1);

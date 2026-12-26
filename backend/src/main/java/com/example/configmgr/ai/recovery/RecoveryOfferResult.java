@@ -10,6 +10,7 @@ public record RecoveryOfferResult(Status status, String detail) {
     public enum Status {
         OFFERED,
         ALREADY_PRESENT,
+        IN_PROGRESS,
         REJECTED_CAPACITY_FULL,
         REJECTED_CHAINS,
         REJECTED_PAYLOAD,

@@ -3390,8 +3390,13 @@ public class ConfirmGate {
     }
 
     private ResumeTrigger offerConfirmChainAndValidate(String runId, TenantUser identity, RetryCycle cycle) {
-        RecoveryOfferResult offer = this.recoveryWorkQueue.offer(identity, runId,
+        RecoveryOfferResult offer = this.recoveryWorkQueue.offerExternalConfirmCycle(identity, runId,
                 confirmChainOf(cycle, System.currentTimeMillis()));
+        if (offer.status() == RecoveryOfferResult.Status.IN_PROGRESS) {
+            log.info("confirm external trigger skipped: confirm work already in progress runId={} detail={}", runId,
+                    offer.detail());
+            return ResumeTrigger.skipped("IN_PROGRESS", "已有续跑派发在处理中");
+        }
         if (!offer.isAccepted()) {
             log.warn("confirm external trigger work offer rejected runId={} status={} detail={}", runId,
                     offer.status(), offer.detail());

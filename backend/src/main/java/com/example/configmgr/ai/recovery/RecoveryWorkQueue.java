@@ -13,6 +13,12 @@ public interface RecoveryWorkQueue {
 
     RecoveryOfferResult offerIfAbsent(TenantUser identity, String runId, RecoveryChain chain);
 
+    /**
+     * 外部续跑触发的 CONFIRM_RETRY 专用 offer：目标链已存在且存在有效 claim 时原子返回
+     * {@code IN_PROGRESS}，不覆盖共享链；仅接受 {@link RecoveryChainType#CONFIRM_RETRY}。
+     */
+    RecoveryOfferResult offerExternalConfirmCycle(TenantUser identity, String runId, RecoveryChain chain);
+
     boolean isChainCancelled(TenantUser identity, String runId, String chainKey, long businessGeneration);
 
     boolean isCurrentChainCancelled(TenantUser identity, String runId, String chainKey);

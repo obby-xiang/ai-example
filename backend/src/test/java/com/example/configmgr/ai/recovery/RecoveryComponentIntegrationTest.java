@@ -37,7 +37,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -129,6 +131,12 @@ class RecoveryComponentIntegrationTest {
     @SuppressWarnings("unchecked")
     private ConfirmGate confirmGate(InMemoryRunStore runStore, ResumeService resumeService,
                                     RecoveryWorkQueue workQueue) {
+        return confirmGate(runStore, resumeService, workQueue, Runnable::run);
+    }
+
+    @SuppressWarnings("unchecked")
+    private ConfirmGate confirmGate(InMemoryRunStore runStore, ResumeService resumeService,
+                                    RecoveryWorkQueue workQueue, Executor executor) {
         ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(resumeService);
         CancellationRegistry cancellations = mock(CancellationRegistry.class);
@@ -138,7 +146,7 @@ class RecoveryComponentIntegrationTest {
                 });
         RunRegistry registry = TestRunRegistryFactory.create(runStore, null);
         return new ConfirmGate(runStore, registry, this.properties, cancellations, new ToolActivityBeacon(), List.of(),
-                provider, Runnable::run, null, workQueue);
+                provider, executor, null, workQueue);
     }
 
     @SuppressWarnings("unchecked")
@@ -202,6 +210,281 @@ class RecoveryComponentIntegrationTest {
         assertThat(confirmChainOf(runId)).isNull();
         assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
                 RunKeyScope.indexMember(new TenantUser(TENANT, USER), runId))).isNull();
+    }
+
+    @Test
+    void crossInstanceExternalTriggerWhileWorkerBlockedReturnsInProgressAndKeepsSharedConfirmChain()
+            throws Exception {
+        InMemoryRunStore runStore = new InMemoryRunStore(true);
+        String runId = "cross-instance-confirm-" + UUID.randomUUID();
+        seedSuspended(runStore, runId);
+        TenantUser identity = new TenantUser(TENANT, USER);
+        RedisRecoveryWorkQueue realQueue = newQueue();
+        RedisRecoveryWorkQueue spyQueue = Mockito.spy(realQueue);
+        AtomicInteger claims = new AtomicInteger();
+        AtomicInteger handoffs = new AtomicInteger();
+        AtomicInteger retries = new AtomicInteger();
+        List<TransitionOutcome> handoffOutcomes = new CopyOnWriteArrayList<>();
+        Mockito.doAnswer(invocation -> {
+            claims.incrementAndGet();
+            return invocation.callRealMethod();
+        }).when(spyQueue).claimRun(org.mockito.ArgumentMatchers.any(), anyString(), anyString());
+        Mockito.doAnswer(invocation -> {
+            TransitionOutcome outcome = (TransitionOutcome) invocation.callRealMethod();
+            handoffs.incrementAndGet();
+            handoffOutcomes.add(outcome);
+            return outcome;
+        }).when(spyQueue).handoff(org.mockito.ArgumentMatchers.any(), anyString(),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong());
+        Mockito.doAnswer(invocation -> {
+            retries.incrementAndGet();
+            return invocation.callRealMethod();
+        }).when(spyQueue).retry(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+
+        CountDownLatch workerEntered = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        AtomicInteger aResumeCalls = new AtomicInteger();
+        ResumeService aResume = mock(ResumeService.class);
+        when(aResume.resume(anyString())).thenAnswer(invocation -> {
+            aResumeCalls.incrementAndGet();
+            workerEntered.countDown();
+            assertThat(releaseWorker.await(5, TimeUnit.SECONDS)).as("A worker 必须由测试释放").isTrue();
+            return new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED,
+                    Map.of("runId", runId, "resumed", true));
+        });
+        ResumeService bResume = mock(ResumeService.class);
+        when(bResume.resume(anyString())).thenReturn(new ResumeService.ResumeResult(
+                ResumeService.Outcome.ACCEPTED, Map.of("runId", runId, "resumed", true)));
+        ExecutorService aExecutor = Executors.newSingleThreadExecutor();
+        List<Runnable> bTasks = new CopyOnWriteArrayList<>();
+        ConfirmGate gateA = confirmGate(runStore, aResume, spyQueue, aExecutor);
+        ConfirmGate gateB = confirmGate(runStore, bResume, spyQueue, bTasks::add);
+        String claimKey = this.store.claimKey(TENANT, USER, runId);
+        String payloadKey = this.store.payloadKey(TENANT, USER, runId);
+        ConfirmGate.ResumeTrigger first;
+        ConfirmGate.ResumeTrigger second;
+        String cycleIdBefore = null;
+        try {
+            first = gateA.triggerResumeForParked(runId);
+            assertThat(workerEntered.await(5, TimeUnit.SECONDS)).as("A worker 应进入 resume 并阻塞").isTrue();
+            RecoveryChain before = chainOf(runId, RecoveryChain.CONFIRM_CHAIN_KEY);
+            assertThat(before).isNotNull();
+            long generationBefore = before.confirm().generation();
+            cycleIdBefore = before.confirm().cycleId();
+            Object generationFieldBefore = this.redis.opsForHash().get(claimKey, "generation:confirm");
+            Object revisionFieldBefore = this.redis.opsForHash().get(claimKey, "revision:confirm");
+            assertThat(generationFieldBefore).isEqualTo(String.valueOf(generationBefore));
+            assertThat(revisionFieldBefore).isNotNull();
+            assertThat(claims.get()).isEqualTo(1);
+
+            second = gateB.triggerResumeForParked(runId);
+
+            RecoveryChain afterB = chainOf(runId, RecoveryChain.CONFIRM_CHAIN_KEY);
+            assertThat(afterB).as("B 触发后共享 confirm 链必须仍在且不被覆盖").isNotNull();
+            assertThat(afterB.confirm().generation()).as("B 不得覆盖共享 generation")
+                    .isEqualTo(generationBefore);
+            assertThat(afterB.confirm().cycleId()).isEqualTo(cycleIdBefore);
+            assertThat(this.redis.opsForHash().get(claimKey, "generation:confirm"))
+                    .isEqualTo(generationFieldBefore);
+            assertThat(this.redis.opsForHash().get(claimKey, "revision:confirm"))
+                    .as("B 不得覆盖共享 revision").isEqualTo(revisionFieldBefore);
+            assertThat(claims.get()).as("B 不得新增 claim").isEqualTo(1);
+            assertThat(bTasks).as("B 不得新增 executor 任务").isEmpty();
+            assertThat(handoffs.get()).as("A 尚未完成前不得 handoff").isZero();
+            assertThat(second.triggered()).as("B 跨实例重复触发不得另派驱动").isFalse();
+            assertThat(second.outcome()).isEqualTo("IN_PROGRESS");
+            assertThat(second.detail()).isEqualTo("已有续跑派发在处理中");
+        } finally {
+            releaseWorker.countDown();
+            aExecutor.shutdown();
+            assertThat(aExecutor.awaitTermination(5, TimeUnit.SECONDS)).as("A worker 应正常收尾").isTrue();
+        }
+
+        assertThat(first.triggered()).isTrue();
+        assertThat(first.outcome()).isEqualTo("SCHEDULED");
+        assertThat(aResumeCalls.get()).isEqualTo(1);
+        assertThat(handoffs.get()).as("A ACCEPTED 只 handoff 一次").isEqualTo(1);
+        assertThat(handoffOutcomes).singleElement().satisfies(outcome -> assertThat(outcome.applied()).isTrue());
+        assertThat(retries.get()).as("ACCEPTED 不得产生额外 retry").isZero();
+        assertThat(chainOf(runId, RecoveryChain.CONFIRM_CHAIN_KEY)).isNull();
+        assertThat(this.redis.hasKey(payloadKey)).isFalse();
+        assertThat(this.redis.hasKey(claimKey)).isFalse();
+        assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
+                RunKeyScope.indexMember(identity, runId))).isNull();
+        assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.WORK_INDEX_KEY,
+                RunKeyScope.indexMember(identity, runId))).isNull();
+        Mockito.verifyNoInteractions(bResume);
+
+        ConfirmGate.ResumeTrigger afterCompleted = gateB.triggerResumeForParked(runId);
+
+        assertThat(afterCompleted.triggered()).as("A 完成后合法后续触发仍可派发").isTrue();
+        assertThat(afterCompleted.outcome()).isEqualTo("SCHEDULED");
+        assertThat(bTasks).hasSize(1);
+        RecoveryChain next = chainOf(runId, RecoveryChain.CONFIRM_CHAIN_KEY);
+        assertThat(next).isNotNull();
+        assertThat(next.confirm().cycleId()).isNotEqualTo(cycleIdBefore);
+    }
+
+    @Test
+    void delayedConfirmRetryChainWithoutActiveClaimCanStillBeReplacedByExternalTrigger() {
+        InMemoryRunStore runStore = new InMemoryRunStore();
+        String runId = "delayed-confirm-replace-" + UUID.randomUUID();
+        seedSuspended(runStore, runId);
+        TenantUser identity = new TenantUser(TENANT, USER);
+        RedisRecoveryWorkQueue realQueue = newQueue();
+        long now = System.currentTimeMillis();
+        RecoveryChain delayed = RecoveryChain.confirmRetry(now + 60_000, 1,
+                new RecoveryChain.ConfirmRetryState("old-cycle", 41L, "DISPATCH", 1, 0, "EXCEPTION",
+                        RunSnapshot.SUSPENDED, false, false));
+        assertThat(realQueue.offer(identity, runId, delayed).isAccepted()).isTrue();
+        String claimKey = this.store.claimKey(TENANT, USER, runId);
+        assertThat(this.redis.opsForHash().get(claimKey, "claimUntil")).isNull();
+        List<Runnable> tasks = new CopyOnWriteArrayList<>();
+        ResumeService resumeService = mock(ResumeService.class);
+        ConfirmGate gate = confirmGate(runStore, resumeService, realQueue, tasks::add);
+
+        ConfirmGate.ResumeTrigger trigger = gate.triggerResumeForParked(runId);
+
+        assertThat(trigger.triggered()).isTrue();
+        assertThat(trigger.outcome()).isEqualTo("SCHEDULED");
+        RecoveryChain after = chainOf(runId, RecoveryChain.CONFIRM_CHAIN_KEY);
+        assertThat(after).isNotNull();
+        assertThat(after.confirm().generation()).isNotEqualTo(41L);
+        assertThat(after.confirm().cycleId()).isNotEqualTo("old-cycle");
+        assertThat(this.redis.opsForHash().get(claimKey, "revision:confirm")).isEqualTo("2");
+        assertThat(this.redis.opsForHash().get(claimKey, "generation:confirm"))
+                .isEqualTo(String.valueOf(after.confirm().generation()));
+        assertThat(tasks).as("外部新周期已派发 executor").hasSize(1);
+    }
+
+    @Test
+    void expiredConfirmClaimCanBeTakenOverByExternalTrigger() {
+        InMemoryRunStore runStore = new InMemoryRunStore();
+        String runId = "expired-confirm-claim-" + UUID.randomUUID();
+        seedSuspended(runStore, runId);
+        TenantUser identity = new TenantUser(TENANT, USER);
+        RedisRecoveryWorkQueue realQueue = newQueue();
+        long now = System.currentTimeMillis();
+        RecoveryChain existing = RecoveryChain.confirmRetry(now - 100, 0,
+                new RecoveryChain.ConfirmRetryState("expired-cycle", 51L, "DISPATCH", 0, 0, null, null, false, false));
+        assertThat(realQueue.offer(identity, runId, existing).isAccepted()).isTrue();
+        RunClaimResult stale = realQueue.claimRun(identity, runId, "instance-old-owner");
+        assertThat(stale.isClaimed()).isTrue();
+        String claimKey = this.store.claimKey(TENANT, USER, runId);
+        this.redis.opsForHash().put(claimKey, "claimUntil", String.valueOf(System.currentTimeMillis() - 1_000L));
+        List<Runnable> tasks = new CopyOnWriteArrayList<>();
+        ResumeService resumeService = mock(ResumeService.class);
+        ConfirmGate gate = confirmGate(runStore, resumeService, realQueue, tasks::add);
+
+        ConfirmGate.ResumeTrigger trigger = gate.triggerResumeForParked(runId);
+
+        assertThat(trigger.triggered()).isTrue();
+        assertThat(trigger.outcome()).isEqualTo("SCHEDULED");
+        RecoveryChain after = chainOf(runId, RecoveryChain.CONFIRM_CHAIN_KEY);
+        assertThat(after).isNotNull();
+        assertThat(after.confirm().generation()).isNotEqualTo(51L);
+        assertThat(after.confirm().cycleId()).isNotEqualTo("expired-cycle");
+        long newEpoch = Long.parseLong(String.valueOf(this.redis.opsForHash().get(claimKey, "epoch")));
+        assertThat(newEpoch).isGreaterThan(stale.token().epoch());
+        assertThat(tasks).as("claim 过期后外部新周期应接管并派发").hasSize(1);
+    }
+
+    @Test
+    void activeConfirmClaimGuardLeavesOtherChainsAndTheirRevisionsUnchanged() {
+        InMemoryRunStore runStore = new InMemoryRunStore();
+        String runId = "active-confirm-other-" + UUID.randomUUID();
+        seedSuspended(runStore, runId);
+        TenantUser identity = new TenantUser(TENANT, USER);
+        RedisRecoveryWorkQueue realQueue = newQueue();
+        long now = System.currentTimeMillis();
+        RecoveryChain confirm = RecoveryChain.confirmRetry(now - 100, 0,
+                new RecoveryChain.ConfirmRetryState("active-cycle", 88L, "DISPATCH", 0, 0, null, null, false, false));
+        assertThat(realQueue.offer(identity, runId, confirm).isAccepted()).isTrue();
+        RunClaimResult activeClaim = realQueue.claimRun(identity, runId, "instance-a-active-owner");
+        assertThat(activeClaim.isClaimed()).isTrue();
+        RecoveryChain park = RecoveryChain.parkExpiry("call-other", "navigate_to", 120, now + 60_000, 0, 0);
+        assertThat(realQueue.offer(identity, runId, park).isAccepted()).isTrue();
+        String payloadKey = this.store.payloadKey(TENANT, USER, runId);
+        String claimKey = this.store.claimKey(TENANT, USER, runId);
+        String confirmPayloadBefore = String.valueOf(this.redis.opsForHash().get(payloadKey, "confirm"));
+        String parkPayloadBefore = String.valueOf(this.redis.opsForHash().get(payloadKey, park.chainKey()));
+        Object confirmGenerationBefore = this.redis.opsForHash().get(claimKey, "generation:confirm");
+        Object confirmRevisionBefore = this.redis.opsForHash().get(claimKey, "revision:confirm");
+        Object parkGenerationBefore = this.redis.opsForHash().get(claimKey, "generation:" + park.chainKey());
+        Object parkRevisionBefore = this.redis.opsForHash().get(claimKey, "revision:" + park.chainKey());
+        List<Runnable> tasks = new CopyOnWriteArrayList<>();
+        ResumeService resumeService = mock(ResumeService.class);
+        ConfirmGate gate = confirmGate(runStore, resumeService, realQueue, tasks::add);
+
+        ConfirmGate.ResumeTrigger trigger = gate.triggerResumeForParked(runId);
+
+        assertThat(trigger.triggered()).isFalse();
+        assertThat(trigger.outcome()).isEqualTo("IN_PROGRESS");
+        assertThat(this.redis.opsForHash().get(payloadKey, "confirm")).isEqualTo(confirmPayloadBefore);
+        assertThat(this.redis.opsForHash().get(payloadKey, park.chainKey())).isEqualTo(parkPayloadBefore);
+        assertThat(this.redis.opsForHash().get(claimKey, "generation:confirm")).isEqualTo(confirmGenerationBefore);
+        assertThat(this.redis.opsForHash().get(claimKey, "revision:confirm")).isEqualTo(confirmRevisionBefore);
+        assertThat(this.redis.opsForHash().get(claimKey, "generation:" + park.chainKey()))
+                .isEqualTo(parkGenerationBefore);
+        assertThat(this.redis.opsForHash().get(claimKey, "revision:" + park.chainKey()))
+                .isEqualTo(parkRevisionBefore);
+        assertThat(tasks).isEmpty();
+        Mockito.verifyNoInteractions(resumeService);
+        assertThat(realQueue.isClaimVerified(activeClaim.token(), "confirm", 88L, 1L)).isTrue();
+
+        RecoveryChain laterPark = RecoveryChain.parkExpiry("call-later", "navigate_to", 120, now + 60_000, 0, 0);
+        assertThat(realQueue.offer(identity, runId, laterPark).isAccepted()).isTrue();
+        assertThat(chainOf(runId, laterPark.chainKey())).isNotNull();
+        assertThat(this.redis.opsForHash().get(payloadKey, "confirm")).isEqualTo(confirmPayloadBefore);
+    }
+
+    @Test
+    void externalConfirmOfferInProgressRollsBackReservedReadyMemberAndLeavesNoPhantomWork() {
+        InProgressOfferStore inProgressStore = new InProgressOfferStore(this.redis);
+        RedisRecoveryWorkQueue customQueue = new RedisRecoveryWorkQueue(this.redis, this.properties,
+                new com.example.configmgr.ai.run.RunStore(this.redis, this.properties), Runnable::run, null,
+                new RecoveryShutdownClock(Duration.ofSeconds(5)), inProgressStore);
+        this.queue = customQueue;
+        TenantUser identity = new TenantUser(TENANT, USER);
+        String runId = "in-progress-rollback-" + UUID.randomUUID();
+        long now = System.currentTimeMillis();
+        RecoveryChain chain = RecoveryChain.confirmRetry(now + 60_000, 0,
+                new RecoveryChain.ConfirmRetryState("rollback-cycle", 99L, "NONE", 0, 0, null, null, false, false));
+
+        RecoveryOfferResult result = customQueue.offerExternalConfirmCycle(identity, runId, chain);
+
+        assertThat(result.status()).isEqualTo(RecoveryOfferResult.Status.IN_PROGRESS);
+        assertThat(result.isAccepted()).isFalse();
+        assertThat(inProgressStore.guardCalls).isEqualTo(1);
+        assertThat(inProgressStore.lastNowMs).isPositive();
+        assertThat(this.redis.hasKey(this.store.payloadKey(TENANT, USER, runId))).isFalse();
+        assertThat(this.redis.hasKey(this.store.dueKey(TENANT, USER, runId))).isFalse();
+        assertThat(this.redis.hasKey(this.store.claimKey(TENANT, USER, runId))).isFalse();
+        assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
+                RunKeyScope.indexMember(identity, runId))).isNull();
+        assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.WORK_INDEX_KEY,
+                RunKeyScope.indexMember(identity, runId))).isNull();
+    }
+
+    @Test
+    void externalConfirmOfferRejectsNonConfirmChainWithoutReservingReadyOrWritingWork() {
+        RedisRecoveryWorkQueue realQueue = newQueue();
+        TenantUser identity = new TenantUser(TENANT, USER);
+        String runId = "non-confirm-external-" + UUID.randomUUID();
+        long now = System.currentTimeMillis();
+        RecoveryChain park = RecoveryChain.parkExpiry("call-non-confirm", "navigate_to", 120, now + 60_000, 0, 0);
+
+        RecoveryOfferResult result = realQueue.offerExternalConfirmCycle(identity, runId, park);
+
+        assertThat(result.status()).isEqualTo(RecoveryOfferResult.Status.REJECTED_INVALID);
+        assertThat(result.isAccepted()).isFalse();
+        assertThat(this.redis.hasKey(this.store.payloadKey(TENANT, USER, runId))).isFalse();
+        assertThat(this.redis.hasKey(this.store.dueKey(TENANT, USER, runId))).isFalse();
+        assertThat(this.redis.hasKey(this.store.claimKey(TENANT, USER, runId))).isFalse();
+        assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
+                RunKeyScope.indexMember(identity, runId))).isNull();
+        assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.WORK_INDEX_KEY,
+                RunKeyScope.indexMember(identity, runId))).isNull();
     }
 
     @Test
@@ -702,8 +985,8 @@ class RecoveryComponentIntegrationTest {
             snapshot.setStatus(RunSnapshot.DONE);
             runStore.save(snapshot);
             return result;
-        }).when(spyQueue).offer(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.any());
+        }).when(spyQueue).offerExternalConfirmCycle(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
         ConfirmGate gate = confirmGate(runStore, resumeService, spyQueue);
         TenantUser identity = new TenantUser(TENANT, USER);
 
@@ -1185,6 +1468,28 @@ class RecoveryComponentIntegrationTest {
                 return ReadyReserveResult.full();
             }
             return super.reserveReady(identity, runId, score);
+        }
+
+    }
+
+    private static final class InProgressOfferStore extends RecoveryWorkStore {
+
+        private int guardCalls;
+        private long lastNowMs;
+
+        private InProgressOfferStore(StringRedisTemplate redis) {
+            super(redis);
+        }
+
+        @Override
+        public OfferStoreResult offerChain(long tenantId, long userId, String runId, RecoveryChain chain,
+                                           boolean onlyIfAbsent, boolean guardActiveClaim, long nowMs) {
+            if (guardActiveClaim) {
+                this.guardCalls++;
+                this.lastNowMs = nowMs;
+                return new OfferStoreResult(OfferStatus.IN_PROGRESS, 0L, 0L, "", 0L);
+            }
+            return super.offerChain(tenantId, userId, runId, chain, onlyIfAbsent, guardActiveClaim, nowMs);
         }
 
     }

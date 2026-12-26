@@ -45,21 +45,39 @@ public class TestRecoveryWorkQueue implements RecoveryWorkQueue {
 
     @Override
     public synchronized RecoveryOfferResult offer(TenantUser identity, String runId, RecoveryChain chain) {
-        return doOffer(identity, runId, chain, false);
+        return doOffer(identity, runId, chain, false, false);
     }
 
     @Override
     public synchronized RecoveryOfferResult offerIfAbsent(TenantUser identity, String runId, RecoveryChain chain) {
-        return doOffer(identity, runId, chain, true);
+        return doOffer(identity, runId, chain, true, false);
     }
 
-    private RecoveryOfferResult doOffer(TenantUser identity, String runId, RecoveryChain chain, boolean onlyIfAbsent) {
+    @Override
+    public synchronized RecoveryOfferResult offerExternalConfirmCycle(TenantUser identity, String runId,
+                                                                    RecoveryChain chain) {
+        if (chain == null || chain.type() != RecoveryChainType.CONFIRM_RETRY) {
+            return RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_INVALID,
+                    "only CONFIRM_RETRY");
+        }
+        return doOffer(identity, runId, chain, false, true);
+    }
+
+    private RecoveryOfferResult doOffer(TenantUser identity, String runId, RecoveryChain chain, boolean onlyIfAbsent,
+                                        boolean guardActiveClaim) {
         if (identity == null || runId == null || chain == null || !chain.isValid()) {
             return RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_INVALID, "invalid");
         }
         String member = RunKeyScope.indexMember(identity, runId);
         Map<String, RecoveryChain> chains = work.computeIfAbsent(member, key -> new LinkedHashMap<>());
         RecoveryChain existing = chains.get(chain.chainKey());
+        long now = System.currentTimeMillis();
+        if (guardActiveClaim && existing != null) {
+            ClaimState active = claims.get(member);
+            if (active != null && active.untilMs > now) {
+                return RecoveryOfferResult.rejected(RecoveryOfferResult.Status.IN_PROGRESS, "IN_PROGRESS");
+            }
+        }
         if (onlyIfAbsent && existing != null) {
             return RecoveryOfferResult.alreadyPresent();
         }
@@ -71,7 +89,7 @@ public class TestRecoveryWorkQueue implements RecoveryWorkQueue {
         boolean initialConfirm = stored.type() == RecoveryChainType.CONFIRM_RETRY && stored.attempt() == 0
                 && "NONE".equals(stored.confirm().owner());
         ClaimState active = claims.get(member);
-        boolean claimActive = active != null && active.untilMs > System.currentTimeMillis();
+        boolean claimActive = active != null && active.untilMs > now;
         if (!(initialConfirm && !claimActive)) {
             scheduleChain(identity, runId, member, stored);
         }
