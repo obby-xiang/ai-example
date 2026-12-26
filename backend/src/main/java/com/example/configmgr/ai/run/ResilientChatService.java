@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiConfigService;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
@@ -46,6 +47,8 @@ import com.example.configmgr.ai.web.AiChatRequest;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.SessionExpiredException;
 import com.example.configmgr.common.ErrorCodes;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -203,8 +206,8 @@ public class ResilientChatService {
             你是配置管理 AI 助手。你的目标是帮助用户完成配置定义查询、任务创建与续接、固定导出选择与筛选、既有 AI 导入导出流程、既有文件下载和业务知识解释。
             
             行动原则：
-            1. 先确定用户要的结果。已知信息足够时直接行动；操作请求使用当前披露的工具直接推进，不把创建、续接、导出、筛选、下载转成知识问答，不调用任何 kb_*，也不以 get_config_def 或重复目录读取作前置。调用 create_task 前，用户点名、描述或按名称筛选配置引用时先且仅调用一次 list_config_defs；校准后只使用目录权威编码，明确匹配多个配置时全部包含并去重，单个引用按目录语义尽量理解并校准，NEW 确实无法识别时才传 defCodes=[] 交选择卡，完全没有配置引用时不摸底。用户明确给出的筛选条件必须保留，EXPORT 中多配置公共计税单元取并集，不因配置未确定而省略。知识问题直接回答或按 KB 规则检索。
-            2. 只输出必要工具调用和简短结果，不写冗长分析；不穷举工具、候选或字段，不自我辩论，不重复校准。一个工具足以满足请求时不追加调用；无信息增益不读取，不以同义查询、目录摸底或重复读取代替行动。依赖前次结果的调用顺序执行，独立调用才可并行；不以相同参数重复确定性调用。
+            1. 先确定用户要的结果。已知信息足够时直接行动；操作请求使用当前披露的工具直接推进，不把创建、续接、导出、筛选、下载转成知识问答，不调用任何 kb_*，也不以 get_config_def 或重复目录读取作前置。用户明确给出的筛选条件必须保留，不因配置未确定而省略。知识问题直接回答或按 KB 规则检索。
+            2. 只输出必要工具调用和简短结果，不写冗长分析，调用工具前不写行动预告；不穷举工具、候选或字段，不自我辩论，不重复校准。一个工具足以满足请求时不追加调用；无信息增益不读取，不以同义查询、目录摸底或重复读取代替行动。依赖前次结果的调用顺序执行，独立调用才可并行；不以相同参数重复确定性调用。
             3. 只使用当前披露的工具和当前真实上下文。跨批后以最新披露、权威页面和任务步骤为准，不要求用户重复原始意图。没有所需事实时，使用现有选择卡或说明可核实的下一步，不猜测参数、编码、状态或结果。
             4. 需要用户确认的动作必须走现有确认卡，模型不得代替用户批准，也不对已有效的同一裁决重复确认。用户后续在确认卡上的明确批准是新的授权，按实际 decision 归因。
             5. 用户本轮完整意图沿当前披露和宿主流程连续推进，不在真实待决点提前完成；只有用户明确限定本次范围时才在对应边界收尾。SUSPENDED 表示等待外部动作，不得提前宣称 DONE。
@@ -217,7 +220,7 @@ public class ResilientChatService {
             10. 不输出密钥、口令、私钥或连接凭据；需要指代时写“凭据已隐去”。信息缺失、冲突或无法确认时，说明已知、未知和可核实的下一步，不编造事实、引用或结果。
             
             输出要求：
-            回答简洁、专业，直接满足用户当前意图，不展示自我辩论或冗长核验过程，不复述页面已经展示的过程和内部回执。面向用户使用普通业务语言，不照搬内部协议术语；配置编码、任务号、作业号等原始标识必须与所依据工具结果逐字一致，不得改写。回答语言遵循“回答语言（本轮）”。可使用 Markdown、Mermaid、代码块和必要 Unicode；未明确要求时不新增 emoji，不清理原文已有符号。
+            回答简洁、专业，直接满足用户当前意图，不展示自我辩论或冗长核验过程，不复述页面已经展示的过程和内部回执。面向用户使用普通业务语言，不照搬内部协议术语，不使用“宿主”等内部称谓；配置编码、任务号、作业号等原始标识必须与所依据工具结果逐字一致，不得改写。回答语言遵循“回答语言（本轮）”。可使用 Markdown、Mermaid、代码块和必要 Unicode；未明确要求时不新增 emoji，不清理原文已有符号。
             """;
 
     /**
@@ -760,6 +763,15 @@ public class ResilientChatService {
      */
     public void driveResumed(String runId, String sessionId, AiContext context, List<Message> history,
                              SseChatEmitter out) {
+        driveResumed(runId, sessionId, context, history, out, null);
+    }
+
+    /**
+     * 固定成功收尾入口：{@code fixedSuccessReply} 非空时在进入 {@code runAttempts} 前注入一次
+     * Accumulator 并复用 {@link #finishSuccess}，不发起模型流请求。
+     */
+    public void driveResumed(String runId, String sessionId, AiContext context, List<Message> history,
+                             SseChatEmitter out, String fixedSuccessReply) {
         // 驱动入口：记一次归档下界。同一 runId 会被续跑/重挂驱动多次，
         // 上一次驱动留下的 error 不属于本次 —— 失败出口只认 seq 大于下界的终帧。
         long driveToken = out != null ? out.beginDrive() : -1L;
@@ -772,7 +784,8 @@ public class ResilientChatService {
             // 恢复型入口：身份与语言都只从本轮记录恢复（交棒线程即使带着上一位调用者的 TTL 身份/语言也以快照为准）。
             try (RunContextScope.Scope ignored = RunContextScope.open(
                     new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
-                driveResumedScoped(runId, sessionId, context, history, out, snapshot, turnStartedAtMs);
+                driveResumedScoped(runId, sessionId, context, history, out, snapshot, turnStartedAtMs,
+                        fixedSuccessReply);
             }
         } finally {
             try {
@@ -794,7 +807,8 @@ public class ResilientChatService {
      * 续跑主体（已在<b>本轮快照完整上下文作用域</b>内；身份与语言来自 {@code ai:run:<runId>} 快照）。
      */
     private void driveResumedScoped(String runId, String sessionId, AiContext context, List<Message> history,
-                                    SseChatEmitter out, RunSnapshot snapshot, long turnStartedAtMs) {
+                                    SseChatEmitter out, RunSnapshot snapshot, long turnStartedAtMs,
+                                    String fixedSuccessReply) {
         TurnKeepalive keepalive = null;
         boolean registered = false;
         try {
@@ -814,6 +828,10 @@ public class ResilientChatService {
             keepalive = startKeepalive(runId, out, TurnKeepalive.PHASE_STREAMING, false);
             this.cancellations.register(runId);
             registered = true;
+            if (StringUtils.isNotBlank(fixedSuccessReply)) {
+                finishFixedLaunchSuccess(runId, sessionId, snapshot, out, turn, fixedSuccessReply);
+                return;
+            }
             String lastUserText = history.stream()
                     .filter(message -> message instanceof UserMessage && !SyntheticMessages.isSynthetic(message))
                     .reduce((first, second) -> second)
@@ -838,6 +856,50 @@ public class ResilientChatService {
         } finally {
             finishTurn(runId, keepalive, null, registered);
         }
+    }
+
+    /**
+     * 宿主启动成功的固定收尾：与 {@link #finishSuccessGuarded} 使用同一
+     * {@link CancelledRunFinalizer#finalizeMonitor(String)} 监视器，在锁内先完成取消判定，再决定是否
+     * 注入/发送固定正文。未取消时正文只注入一次 Accumulator（不进入模型流），随后复用既有
+     * {@link #finishSuccessGuarded}/{@link #finishSuccess} 完成 DONE 快照、SSE done、Transcript、
+     * 长期记忆与清理。
+     */
+    private void finishFixedLaunchSuccess(String runId, String sessionId, RunSnapshot snapshot, SseChatEmitter out,
+                                          TurnContext turn, String fixedSuccessReply) {
+        Object monitor = this.cancelFinalizer == null ? null : this.cancelFinalizer.finalizeMonitor(runId);
+        if (monitor == null) {
+            // 轻装配/直接 new 的单测没有交棒器可提供监视器：走同一逻辑 helper，保持单线程语义。
+            finishFixedLaunchSuccessLocked(runId, sessionId, snapshot, out, turn, fixedSuccessReply);
+            return;
+        }
+        synchronized (monitor) {
+            finishFixedLaunchSuccessLocked(runId, sessionId, snapshot, out, turn, fixedSuccessReply);
+        }
+    }
+
+    /**
+     * 固定收尾临界区（调用方已持有 {@link CancelledRunFinalizer#finalizeMonitor(String)} 或处于无交棒器
+     * 单线程路径）：锁内重读快照并判定取消。取消/停止已确定到达时直接 {@link #cancelTerminal} 并返回，
+     * 不注入固定正文、不发固定成功 delta、不写 DONE；未取消才注入一次正文并发送一次 delta，随后在同一
+     * 监视器内复用 {@link #finishSuccessGuarded} 完成既有收尾。该监视器与取消终态收尾及
+     * {@code CancellationRegistry} 的本地取消置位/通知共用：取消先置位则此处必读 CANCELLED（不发固定 delta）；
+     * 本临界区先取锁则本地取消阻塞至收尾完成（成功先到），Redis 权威写仍在监视器之外。
+     */
+    private void finishFixedLaunchSuccessLocked(String runId, String sessionId, RunSnapshot snapshot, SseChatEmitter out,
+                                                TurnContext turn, String fixedSuccessReply) {
+        Accumulator accumulator = new Accumulator(runId);
+        RunSnapshot latest = this.store.get(runId);
+        if (isCancelledBeforeSuccess(runId, latest)) {
+            log.info("cancel detected before fixed launch success reply, handing to cancel finalize runId={} (no fixed delta, no DONE)", runId);
+            cancelTerminal(runId, sessionId, isCancelledSnapshot(latest) ? null : accumulator, 1, null, out, turn);
+            return;
+        }
+        accumulator.seedFixedReply(fixedSuccessReply);
+        observeReplacementCharacters(runId, fixedSuccessReply);
+        out.isTextStarted();
+        out.delta(fixedSuccessReply);
+        finishSuccessGuarded(runId, sessionId, accumulator, 1, null, out, turn, correctionPrefix(snapshot), false);
     }
 
     /**
@@ -5214,6 +5276,7 @@ public class ResilientChatService {
         if (!isPersistAllowed(runId, stage)) {
             return;
         }
+        messages = projectLongTermMemory(runId, messages);
         try {
             if (this.chatMemoryRepository instanceof RunUpsertChatMemoryRepository upsert) {
                 MemoryTurn turn = MemoryTurn.of(runId, turnStartedAtMs);
@@ -5239,6 +5302,314 @@ public class ResilientChatService {
             RedisDegradation.record(RedisDegradation.W1_MEMORY_WRITE, ex);
             log.warn("{} failed sessionId={}", stage, sessionId, ex);
         }
+    }
+
+    private static final String MEMORY_FACTS_HEADER = "内部记忆业务事实（非用户输入）：";
+
+    private static final List<String> HOST_TOOL_CALL_ID_PREFIXES = List.of(
+            "host-def-form-", "host-import-def-form-", "host-review-assign-form-",
+            "host-start-export-", "host-start-precheck-", "host-nav-");
+
+    /**
+     * 长期记忆去内部化（规格 §2）：仅对「hostIssued 且带确定性宿主前缀」的工具对做投影，
+     * 把既有结果压缩成后续新轮可见的业务事实文本。进行中协议、pending、台账、Transcript、
+     * 快照均不在此处改动；读不到 pendings 时保持原样，避免破坏工具配对。
+     */
+    private List<Message> projectLongTermMemory(String runId, List<Message> messages) {
+        if (CollectionUtils.isEmpty(messages) || StringUtils.isBlank(runId) || this.store == null) {
+            return messages;
+        }
+        Map<String, PendingToolCall> hostPendingsById = new LinkedHashMap<>();
+        try {
+            List<PendingToolCall> pendings = this.store.pendingsLenient(runId);
+            if (pendings != null) {
+                for (PendingToolCall pending : pendings) {
+                    if (isHostToolCall(pending)) {
+                        hostPendingsById.put(pending.getToolCallId(), pending);
+                    }
+                }
+            }
+        } catch (RuntimeException ex) {
+            log.warn("long-term memory projection skipped: pendings unreadable runId={}", runId, ex);
+            return messages;
+        }
+        if (MapUtils.isEmpty(hostPendingsById)) {
+            return messages;
+        }
+        AiContext context = AiContext.empty();
+        try {
+            RunSnapshot snapshot = this.store.get(runId);
+            if (snapshot != null) {
+                context = AiContext.fromMap(snapshot.getContext());
+            }
+        } catch (RuntimeException ex) {
+            log.warn("long-term memory projection context unreadable runId={} (facts keep identity unknown)", runId, ex);
+        }
+        return projectHostToolHistory(messages, hostPendingsById, context);
+    }
+
+    private static boolean isHostToolCall(PendingToolCall pending) {
+        if (pending == null || !pending.isHostIssued() || StringUtils.isBlank(pending.getToolCallId())) {
+            return false;
+        }
+        String toolCallId = pending.getToolCallId();
+        return HOST_TOOL_CALL_ID_PREFIXES.stream().anyMatch(toolCallId::startsWith);
+    }
+
+    private List<Message> projectHostToolHistory(List<Message> messages,
+                                                 Map<String, PendingToolCall> hostPendingsById,
+                                                 AiContext context) {
+        Set<String> hostIds = hostPendingsById.keySet();
+        Map<String, String> responseDataById = collectToolResponseData(messages);
+        Set<String> removedHostIds = new LinkedHashSet<>();
+        List<Message> projected = new ArrayList<>(messages.size());
+        for (Message message : messages) {
+            if (message instanceof AssistantMessage assistant && assistant.hasToolCalls()) {
+                projected.addAll(projectHostAssistant(assistant, hostIds, removedHostIds));
+            } else if (message instanceof ToolResponseMessage response) {
+                projected.addAll(projectHostToolResponses(response, hostIds, removedHostIds));
+            } else {
+                projected.add(message);
+            }
+        }
+        if (CollectionUtils.isEmpty(removedHostIds)) {
+            return messages;
+        }
+        String facts = buildMemoryFacts(removedHostIds, hostPendingsById, responseDataById, context);
+        if (StringUtils.isNotBlank(facts)) {
+            projected.add(new UserMessage(facts));
+        }
+        return projected;
+    }
+
+    private static Map<String, String> collectToolResponseData(List<Message> messages) {
+        Map<String, String> responseDataById = new LinkedHashMap<>();
+        for (Message message : messages) {
+            if (message instanceof ToolResponseMessage response) {
+                for (ToolResponseMessage.ToolResponse item : response.getResponses()) {
+                    if (item.id() != null) {
+                        responseDataById.putIfAbsent(item.id(), item.responseData());
+                    }
+                }
+            }
+        }
+        return responseDataById;
+    }
+
+    private static List<Message> projectHostAssistant(AssistantMessage assistant, Set<String> hostIds,
+                                                      Set<String> removedHostIds) {
+        List<AssistantMessage.ToolCall> keptCalls = new ArrayList<>();
+        for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+            if (call.id() != null && hostIds.contains(call.id())) {
+                removedHostIds.add(call.id());
+            } else {
+                keptCalls.add(call);
+            }
+        }
+        if (keptCalls.size() == assistant.getToolCalls().size()) {
+            return List.of(assistant);
+        }
+        Map<String, Object> metadata = stripHostToolCallStates(assistant.getMetadata(), hostIds);
+        String text = StringUtils.defaultString(assistant.getText());
+        if (CollectionUtils.isEmpty(keptCalls) && StringUtils.isBlank(text)) {
+            return List.of();
+        }
+        AssistantMessage.Builder builder = AssistantMessage.builder()
+                .content(text)
+                .properties(metadata);
+        if (CollectionUtils.isNotEmpty(keptCalls)) {
+            builder.toolCalls(keptCalls);
+        }
+        return List.of(builder.build());
+    }
+
+    private static List<Message> projectHostToolResponses(ToolResponseMessage response, Set<String> hostIds,
+                                                          Set<String> removedHostIds) {
+        List<ToolResponseMessage.ToolResponse> keptResponses = new ArrayList<>();
+        for (ToolResponseMessage.ToolResponse item : response.getResponses()) {
+            if (item.id() != null && hostIds.contains(item.id())) {
+                removedHostIds.add(item.id());
+            } else {
+                keptResponses.add(item);
+            }
+        }
+        if (keptResponses.size() == response.getResponses().size()) {
+            return List.of(response);
+        }
+        if (CollectionUtils.isEmpty(keptResponses)) {
+            return List.of();
+        }
+        return List.of(ToolResponseMessage.builder()
+                .responses(keptResponses)
+                .metadata(MapUtils.emptyIfNull(response.getMetadata()))
+                .build());
+    }
+
+    private static Map<String, Object> stripHostToolCallStates(Map<String, Object> metadata, Set<String> hostIds) {
+        if (MapUtils.isEmpty(metadata)) {
+            return Map.of();
+        }
+        Map<String, Object> out = new LinkedHashMap<>(metadata);
+        Object rawStates = out.get(TOOL_CALL_STATES_KEY);
+        if (rawStates instanceof Map<?, ?> states) {
+            Map<String, Object> kept = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : states.entrySet()) {
+                if (entry.getKey() instanceof String toolCallId && !hostIds.contains(toolCallId)) {
+                    kept.put(toolCallId, entry.getValue());
+                }
+            }
+            if (MapUtils.isEmpty(kept)) {
+                out.remove(TOOL_CALL_STATES_KEY);
+            } else {
+                out.put(TOOL_CALL_STATES_KEY, kept);
+            }
+        }
+        return out;
+    }
+
+    private String buildMemoryFacts(Set<String> hostIds, Map<String, PendingToolCall> hostPendingsById,
+                                    Map<String, String> responseDataById, AiContext context) {
+        List<String> lines = new ArrayList<>();
+        for (String hostId : hostIds) {
+            PendingToolCall pending = hostPendingsById.get(hostId);
+            if (pending == null) {
+                continue;
+            }
+            String line = hostToolFactLine(pending, responseDataById.get(hostId), context);
+            if (StringUtils.isNotBlank(line)) {
+                lines.add(line);
+            }
+        }
+        if (CollectionUtils.isEmpty(lines)) {
+            return "";
+        }
+        return MEMORY_FACTS_HEADER + "\n" + StringUtils.join(lines, "\n");
+    }
+
+    private String hostToolFactLine(PendingToolCall pending, String responseData, AiContext context) {
+        String toolCallId = pending.getToolCallId();
+        if (toolCallId.startsWith("host-start-export-")) {
+            return launchFactLine(pending, responseData, "导出作业", List.of("taskId", "jobId", "defCodes",
+                    "configSummary", "conditions", "conditionSummary"));
+        }
+        if (toolCallId.startsWith("host-start-precheck-")) {
+            return launchFactLine(pending, responseData, "预检作业", List.of("taskId", "jobId", "mode", "defCodes",
+                    "configSummary", "files", "serverFiles"));
+        }
+        if (toolCallId.startsWith("host-def-form-") || toolCallId.startsWith("host-import-def-form-")) {
+            String line = selectionFactLine(pending, responseData);
+            if (line != null) {
+                return line;
+            }
+        } else if (toolCallId.startsWith("host-review-assign-form-")) {
+            String line = reviewFactLine(pending, responseData, context);
+            if (line != null) {
+                return line;
+            }
+        }
+        String label = toolCallId.startsWith("host-nav-") ? "导航结果" : "工具结果（" + pending.getName() + "）";
+        return fallbackToolResultLine(pending, responseData, label);
+    }
+
+    private String launchFactLine(PendingToolCall pending, String responseData, String label, List<String> fields) {
+        Map<String, Object> target = launchTarget(pending);
+        if (target != null) {
+            List<String> segments = new ArrayList<>();
+            for (String field : fields) {
+                Object value = target.get(field);
+                if (value == null || value instanceof String text && StringUtils.isBlank(text)) {
+                    continue;
+                }
+                segments.add(field + "=" + value);
+            }
+            if (CollectionUtils.isNotEmpty(segments)) {
+                return "- " + label + "：" + StringUtils.join(segments, "，");
+            }
+        }
+        return fallbackToolResultLine(pending, responseData, "工具结果（" + pending.getName() + "）");
+    }
+
+    private Map<String, Object> launchTarget(PendingToolCall pending) {
+        if (pending.effectiveOutcome() != ToolOutcome.OK) {
+            return null;
+        }
+        try {
+            HostLaunchFinalFact fact = HostLaunchFinalFact.fromPreflight(pending.getPreflight());
+            return fact == null ? null : fact.target();
+        } catch (RuntimeException ex) {
+            log.warn("long-term memory fact skipped malformed finalFact toolCallId={}", pending.getToolCallId(), ex);
+            return null;
+        }
+    }
+
+    private String selectionFactLine(PendingToolCall pending, String responseData) {
+        JsonNode root = parseFactJson(pending, responseData);
+        if (root == null) {
+            return null;
+        }
+        JsonNode defCodesNode = root.get("defCodes");
+        if (defCodesNode == null || !defCodesNode.isArray()) {
+            return null;
+        }
+        List<String> defCodes = new ArrayList<>();
+        for (JsonNode item : defCodesNode) {
+            if (item.isTextual() && StringUtils.isNotBlank(item.asText())) {
+                defCodes.add(item.asText());
+            }
+        }
+        return "- 配置选择：defCodes=" + defCodes;
+    }
+
+    private String reviewFactLine(PendingToolCall pending, String responseData, AiContext context) {
+        JsonNode root = parseFactJson(pending, responseData);
+        if (root == null) {
+            return null;
+        }
+        List<String> segments = new ArrayList<>();
+        if (context != null && context.getTaskId() != null) {
+            segments.add("taskId=" + context.getTaskId());
+        }
+        for (String field : List.of("reviewerId", "reviewerName", "reviewStatus", "currentStep")) {
+            String value = jsonText(root, field);
+            if (value != null) {
+                segments.add(field + "=" + value);
+            }
+        }
+        if (CollectionUtils.isEmpty(segments)) {
+            return null;
+        }
+        return "- 复核：" + StringUtils.join(segments, "，");
+    }
+
+    private JsonNode parseFactJson(PendingToolCall pending, String responseData) {
+        String raw = StringUtils.isNotBlank(pending.getResultText()) ? pending.getResultText() : responseData;
+        if (StringUtils.isBlank(raw)) {
+            return null;
+        }
+        try {
+            JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
+            return root != null && root.isObject() ? root : null;
+        } catch (JsonProcessingException ex) {
+            log.warn("long-term memory fact JSON unreadable toolCallId={}", pending.getToolCallId(), ex);
+            return null;
+        }
+    }
+
+    private static String jsonText(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull() || node.isContainerNode()) {
+            return null;
+        }
+        String text = node.asText();
+        return StringUtils.isBlank(text) ? null : text;
+    }
+
+    private static String fallbackToolResultLine(PendingToolCall pending, String responseData, String label) {
+        String raw = StringUtils.isNotBlank(pending.getResultText()) ? pending.getResultText() : responseData;
+        if (StringUtils.isBlank(raw)) {
+            return "";
+        }
+        return "- " + label + "：" + raw.trim();
     }
 
     /**
@@ -5845,6 +6216,19 @@ public class ResilientChatService {
             this.retryHistory = history == null ? Optional.empty() : Optional.of(history);
         }
 
+        /**
+         * 固定收尾正文：与 {@code emitText} 同口径同时进入累计正文与未落库段（{@link #capture}），
+         * 使快照最终 assistant 与长期记忆都按既有 {@link #unpersistedText()} 路径落一次。
+         */
+        synchronized void seedFixedReply(String reply) {
+            if (StringUtils.isNotEmpty(reply)) {
+                this.text.append(reply);
+                if (this.capture != null) {
+                    this.capture.append(reply);
+                }
+            }
+        }
+
         synchronized Optional<RetryHistory> retryHistory() {
             return this.retryHistory;
         }
@@ -6335,7 +6719,8 @@ public class ResilientChatService {
             return false;
         }
         try {
-            if (upsert.isWindowReplaced(sessionId, windowSnapshot, messages)) {
+            List<Message> projected = projectLongTermMemory(runId, messages);
+            if (upsert.isWindowReplaced(sessionId, windowSnapshot, projected)) {
                 return true;
             }
             RedisDegradation.record(RedisDegradation.W1_MEMORY_WRITE,

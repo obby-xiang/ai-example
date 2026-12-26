@@ -5,6 +5,7 @@ import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
@@ -69,6 +70,13 @@ public class CancellationRegistry {
 
     private final AiProperties properties;
 
+    /**
+     * 可选注入（与 {@code ResilientChatService#setCancelFinalizer} 同口径）：装配后本地取消置位与监听者
+     * 通知在 {@link CancelledRunFinalizer#finalizeMonitor(String)} 的 per-run 监视器内执行，与固定收尾的
+     * “取消检查 → 固定 delta → 终态收尾”共用同一临界区；未注入（轻装配/直接 new 的单测）时行为不变。
+     */
+    private CancelledRunFinalizer cancelFinalizer;
+
     private final ConcurrentMap<String, AtomicBoolean> flags = new ConcurrentHashMap<>();
 
     private final ConcurrentMap<String, Set<Runnable>> listeners = new ConcurrentHashMap<>();
@@ -119,6 +127,14 @@ public class CancellationRegistry {
     public CancellationRegistry(StringRedisTemplate redis, AiProperties properties) {
         this.redis = redis;
         this.properties = properties;
+    }
+
+    /**
+     * 可选注入：本地取消置位/通知复用交棒器的 per-run 监视器（缺失时退化为不加锁的进程内加速态）。
+     */
+    @Autowired(required = false)
+    public void setCancelFinalizer(CancelledRunFinalizer finalizer) {
+        this.cancelFinalizer = finalizer;
     }
 
     /**
@@ -309,11 +325,33 @@ public class CancellationRegistry {
     /**
      * 置位加速态并唤起监听者；返回是否"此前未置位、本次置位"。
      *
+     * <p>装配了交棒器时在 {@link CancelledRunFinalizer#finalizeMonitor(String)} 的 per-run 监视器内执行
+     * （与固定收尾 {@code finishFixedLaunchSuccessLocked}/{@code cancelTerminal} 共用同一临界区）：
+     * 固定收尾的“取消检查 → 固定 delta → 终态收尾”期间，本地取消线程阻塞在该监视器上，不会在检查后、
+     * delta 前置位；取消先置位时固定收尾的检查必然读到 {@code CANCELLED}。Redis 权威写仍在监视器之外。
+     */
+    private boolean isMarkedLocal(String runId) {
+        Object monitor = this.cancelFinalizer == null ? null : this.cancelFinalizer.finalizeMonitor(runId);
+        if (monitor == null) {
+            return isMarkedLocalLocked(runId);
+        }
+        synchronized (monitor) {
+            return isMarkedLocalLocked(runId);
+        }
+    }
+
+    /**
+     * 置位加速态并唤起监听者（调用方已持有同 run 的 {@link CancelledRunFinalizer#finalizeMonitor(String)}
+     * 或处于无交棒器轻装配路径）；返回是否"此前未置位、本次置位"。
+     *
      * <p><b>只对已注册的槽置位</b>：未注册的 runId 不建 {@code flags} 条目（见
      * {@link #cancel(String, String)} 的注）。监听者容器若存在（{@link #onCancel} 先于
      * {@code register} 登记的极窄路径），仍照常唤起 —— 唤醒是"通知"，不该被"没有加速位"挡住。
+     *
+     * <p>置位与通知整体处于同一 per-run 监视器内（与固定收尾/取消终态收尾共用）；Redis 权威写仍在
+     * 监视器之外（见 {@link #cancel(String, String)}）；单个监听者异常记录 WARN 后继续其余监听者。
      */
-    private boolean isMarkedLocal(String runId) {
+    private boolean isMarkedLocalLocked(String runId) {
         String slot = keyFor(runId);
         AtomicBoolean flag = this.flags.get(slot);
         boolean newly = flag != null && flag.compareAndSet(false, true);

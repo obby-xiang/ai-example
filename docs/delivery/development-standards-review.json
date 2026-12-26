@@ -1259,6 +1259,102 @@
           "reason": "逐文件逐 hunk 核对最终暂存 3 文件（2 纳管 + 1 测试按 v4 排除 + ledger 自身排除），fingerprint=sha256:034d440e00efaa3dcb511210571bc2a889f2b81c23d52a397fcf99d1044b3b88；基于 origin/main df6717bb 仅叠加已批准补丁，ai.ts 变更行集合与批准补丁一致、文档保留主干 §15–§28 并追加 §29；同步后新 spec 15/15（post-sync-new-spec.log）、typecheck/lint/build 退出 0、相关 14 套件 151 failed/242 passed 与干净 main 基线失败名 diff=0；前端按 AGENTS.md 禁止 IDEA 格式化，沿用 eslint/vue-tsc 工具链且均通过，后端源码零改动无 JAVA 编译/格式化项；独立 DeepSeek agent-2113 与 K3.1 Pro agent-2173 FINAL-REVIEW APPROVED；真实证据沿用未重跑，推送后回归在提交时为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f490b56bbbfe0d9dbe7c3f6721afde462dc1d040e8e184968318007847bddc10",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 18 文件（15 修改 + 3 新增）：纳管 7 文件（4 后端生产 + 3 非测试文档），11 个测试文件（含新增 FixedLaunchCancelMonitorTest.java）按 v4 排除、ledger 自身排除。生产 hunk：CancellationRegistry.java 4 hunks（可选 setCancelFinalizer 注入 finalizeMonitor；isMarkedLocal/isMarkedLocalLocked 与 per-run monitor 同锁置位与通知；Redis 读写保持在锁外）；ResilientChatService.java 13 hunks（系统提示与输出要求、宿主工具历史成对投影并保留业务事实、固定收尾取消闭环 finishFixedLaunchSuccess/Locked、seedFixedReply 写 text 与 capture、CollectionUtils/MapUtils/StringUtils.join 公共方法复用）；ResumeService.java 9 hunks（导出/预检固定正文、isMatchingHostFactSchema、settledInBatch 精确分流并在 compactResumeHistory 前跳过、completeResumeHandoff 固定正文、import 收敛）；AiTools.java 3 hunks（create_task 决策表合并重复条目、去路由措辞、list_config_defs 去校准）；测试文档 docs/test-cases/ai-conversation-create-task.md 4 hunks（§0/§1 口径与 §30–§33 证据记录、K3 文档修正、fixed-launch-cancel-before-reply 用例行）；两本批准文档新增（51/77 行）。IDEA Reformat Code 4 个生产文件返回 ok 且前后 sha256 完全一致无机械 diff。证据沿用已批准 final-review-fix-1/ 与 review-fix-2/：compile.log 419 BUILD SUCCESS EXIT=0、package.log 5905 字节 BUILD SUCCESS EXIT=0 且 jar sha256 28a1591e…、red-monitor.log 4 run/3F（旧实现取消线程 TERMINATED、顺序 cancel:listener→cancel:returned→fixed:delta、快照 CANCELLED、done cancelled=true）、green-monitor-prompts.log 41 run/0F/0E、regression-batch.log 15 类 124 run/5F/13E（12 类 88 run 全绿；3 类既有基线失败 ReasoningMemoryConvergenceTest 12/2F、CancelLedgerConformanceTest 15/3F/4E、CancelDuringRetryBackoffTest 9/9E）、真实导出 task #1249/job #1025、预检 #1250/job #1026、取消时序 #1251–#1253（CANCEL_WON 2、ARCHIVE_REPLAY_CONFIRMED 1、illegal=false、allRoundsConfirmed=true）、backend.log 861 行 ERROR 0/WARN 28；真实内部窄窗 0 命中已披露。改条件 0022 完整链、强制 L2、出站 HTTP 抓包、待决复核人卡刷新、navigate 严格窗口、多进程/Cluster、全量测试、推送后回归在提交时为 NOT_RUN；独立 DeepSeek agent-2118（INDEPENDENT-REVIEW-4/5）与 K3.1 Pro agent-2176（FINAL-REVIEW-2/3）均 APPROVED；git diff --cached --check 退出 0。",
+      "reviewedAt": "2026-12-26T18:59:30+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2116）；独立 DeepSeek 复审 agent-2118（INDEPENDENT-REVIEW-4/5）与 K3.1 Pro 终审 agent-2176（FINAL-REVIEW-2/3）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "创建路由提示词单源：SYSTEM_PROMPT 通用化，create_task 决策表合并两条准确配置编码规则，list_config_defs 去除校准措辞，参数去掉路由表述；仅提示词文本、常量与哈希基线变化。",
+          "reason": "用户规格要求创建任务路由由结构化工具决策表与单源提示词承担，移除重复与校准措辞，避免模型按文本猜测路由。",
+          "impact": "仅影响模型提示词与工具描述文本（ToolDefinitionConvergenceTest create_task desc 哈希基线同步）；工具 Schema 字段与调用协议不变。"
+        },
+        {
+          "change": "长期记忆宿主工具历史投影：hostIssued 标记的六类宿主工具成对投影，并保留业务事实文本；混合批保留普通工具调用；进行中协议与快照保持不变。",
+          "reason": "宿主工具本地产出不应作为模型可回放工具调用，同时必须保留导出/预检等业务事实供后续问答。",
+          "impact": "仅影响发送给模型的历史消息投影（等价规范替换）；进行中协议、快照与前端协议不变。"
+        },
+        {
+          "change": "导出/预检精确成功的固定收尾：settledInBatch 唯一成功宿主并跳过 L2，park 后 compaction 前跳过；completeResumeHandoff 固定正文；seedFixedReply 写 text+capture；中英文固定短句；旧 finalFact/失败/取消/多卡回落原链路。",
+          "reason": "用户规格要求导出/预检成功后直接返回固定短句，不再触发第二次模型调用；仅精确成功宿主走固定收尾。",
+          "impact": "仅影响成功终态消息收尾与文本；取消/失败/多卡/旧 finalFact 路径不变；固定句一次落库并进入后续记忆。"
+        },
+        {
+          "change": "取消原子性闭环：CancelledRunFinalizer.finalizeMonitor 共用；CancellationRegistry 可选注入 finalizer 并新增 isMarkedLocal/isMarkedLocalLocked，与 per-run monitor 同锁置位与通知；Redis I/O 在锁外；跨实例 Redis/CAS 协议不变。",
+          "reason": "修复取消先到与固定收尾先取锁的本地竞态，避免固定 delta 与 CANCELLED 伪组合；保持既有跨实例 CAS 语义。",
+          "impact": "仅影响本地取消置位/通知与固定收尾顺序；同 run 监视器互斥，跨实例取消仍走 Redis/CAS；无新 Redis 命令或线程。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 4 hunks（+39/−1）：新增可选 setCancelFinalizer 注入 finalizeMonitor；isMarkedLocal/isMarkedLocalLocked 与 per-run monitor 同锁完成状态置位与通知；监听者异常 WARN+Throwable；Redis 读写保持在锁外，跨实例语义不变；方法行数与复杂度符合规范，注释已同步行为；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 13 hunks（+391/−6）：系统提示/输出要求、宿主工具历史成对投影并保留业务事实（拆分方法 25/13/26/21 行，复杂度 7/4/7/5）、固定收尾 finishFixedLaunchSuccess/Locked、seedFixedReply 写 text+capture、CollectionUtils/MapUtils/StringUtils.join 公共方法复用；新 hunk 判空与 join 正向复用，日志英文参数化含 runId 且不打印 Prompt；固定正文不回放宿主工具，进行中协议/快照未变；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 9 hunks（+91/−6）：导出/预检固定正文、isMatchingHostFactSchema 精准匹配宿主事实、settledInBatch 精确分流并在 compactResumeHistory 前跳过、completeResumeHandoff 固定正文、import 收敛；旧 finalFact/失败/取消/多卡回落原链路；未改 API/SSE/Redis；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 hunks（+9/−4）：create_task 决策表合并两条准确配置编码规则、去路由措辞、list_config_defs 去校准；仅描述文本与常量变化，Schema 字段不变；同步 ToolDefinitionConvergenceTest create_task desc 哈希基线；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对 4 hunks（+111/−3）：更新 §0/§1 口径与 §30–§33 证据记录（按最新真实结果与 K3 文档修正），新增 fixed-launch-cancel-before-reply 用例行；未执行项保留 NOT_RUN，不把 NOT_RUN 写成通过；无本机绝对路径或用户名。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-25-conversation-flow-simplification.md",
+          "status": "checked",
+          "reason": "新增批准实施计划 77 行，与批准计划一致；仅文档，无本机绝对路径或用户名；记录 RED→GREEN 与真实证据口径。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-25-conversation-flow-simplification-design.md",
+          "status": "checked",
+          "reason": "新增批准设计规格 51 行，与批准规格一致；仅文档，无本机绝对路径或用户名。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 Apache Commons CollectionUtils/MapUtils/StringUtils 与项目 AiJsonUtils/既有 Mapper，未新增依赖或自写工具；新 hunk 判空与拼接均采用正向公共方法。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新拆 4 个方法 25/13/26/21 行、复杂度 7/4/7/5；固定收尾方法 12/15 行、复杂度 3；isMarkedLocal ≤20 行、复杂度 ≤6；判空正向、布尔命名带 is、JDK 21、注解仅 Spring @Nullable；无新 JSON 字段或 mapper。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增日志英文参数化含 runId，监听者与异常路径 WARN+Throwable；不打印上游响应或完整 Prompt；catch 仅异常出口；固定短句不记录用户原文；真实 backend.log 861 行 ERROR 0/WARN 28 已逐条分析。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "无前端源码、卡片模板、i18n 或样式改动；仅按批准规格输出固定短句文本，待决卡与交互协议保持不变；前端证据沿用已批准批次（#833/#929/#930/#932/#933）。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "SSE 帧型与客户端协议不变；CancellationRegistry 通过可选 finalizer 注入与 isMarkedLocal 同 per-run monitor 互斥，覆盖本地取消与固定收尾；跨实例取消仍走既有 Redis/CAS，无新 Redis 命令、线程或拓扑判断；Redis I/O 在锁外。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无 UTF-8、代理对、字素簇、截断、流式解析或 Excel 工作表名改动；固定短句为 UTF-8 字面量，新增文档无缩进泄漏或本机路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 18 文件（15 修改 + 3 新增），纳管 7、v4 排除 11 测试与 ledger 自身；fingerprint 与最终暂存 index 一致；证据沿用已批准 final-review-fix-1/ 与 review-fix-2/（compile 419 BUILD SUCCESS EXIT=0、package EXIT=0 jar 28a1591e…、RED 4/3F、GREEN 41/0、regression 15 类 124/5F/13E 含 3 既有基线、真实导出 #1249/预检 #1250/取消 #1251–#1253、backend.log 861 行 0 ERROR/28 WARN）；NOT_RUN 边界如实披露；独立 DeepSeek agent-2118 与 K3.1 Pro agent-2176 均 APPROVED；IDEA Reformat 4 生产文件无 diff；git diff --cached --check 退出 0。"
+        }
+      }
     }
   ]
 }

@@ -8,13 +8,26 @@ import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.context.ContextCompactor;
+import com.example.configmgr.ai.context.ContextLimitResolver;
+import com.example.configmgr.ai.context.ContextState;
+import com.example.configmgr.ai.context.ContextTrigger;
+import com.example.configmgr.ai.context.InMemoryContextStateStore;
+import com.example.configmgr.ai.form.ExportStartForm;
+import com.example.configmgr.ai.form.ImportPrepareForm;
+import com.example.configmgr.ai.gate.HostLaunchFinalFact;
+import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
+import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -25,8 +38,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
+import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.model.ChatModel;
@@ -34,14 +50,18 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,9 +72,11 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -803,6 +825,316 @@ class RetryWithSuspendedToolRoundTest {
 				.containsEntry("unconfirmed", true));
 			softly.assertThat(live).noneMatch(frame -> "done".equals(frame.get("type")));
 		});
+	}
+
+	// ── Task 3：导出/预检固定成功收尾且跳过 L2 ─────────────────────────────
+
+	@Test
+	void hostExportFixedSuccessSkipsModelAndL2AndFinishesExactlyOnce() {
+		AtomicInteger summaries = new AtomicInteger();
+		InMemoryContextStateStore contextStore = new InMemoryContextStateStore();
+		PendingToolCall pending = hostExportEntry(7L);
+		FixedResumeRun run = runFixedHostResume(pending, null, summaries, contextStore);
+
+		assertThat(run.result().outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(summaries.get()).as("强制满足 L2 条件也不得调用摘要模型").isZero();
+		assertFixedSuccessOnce(run, pending, "导出作业已提交，进度请在当前页面查看。");
+		assertThat(this.store.archivedTypes(RUN_ID)).contains("message_start", "message_end");
+	}
+
+	@Test
+	void hostPrecheckFixedSuccessUsesEnglishReplyAndSkipsModelAndL2() {
+		AtomicInteger summaries = new AtomicInteger();
+		InMemoryContextStateStore contextStore = new InMemoryContextStateStore();
+		PendingToolCall pending = hostPrecheckEntry(7L);
+		FixedResumeRun run = runFixedHostResume(pending, "EN", summaries, contextStore);
+
+		assertThat(run.result().outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(summaries.get()).as("强制满足 L2 条件也不得调用摘要模型").isZero();
+		assertFixedSuccessOnce(run, pending,
+				"The precheck job has been submitted. Check the current page for results.");
+	}
+
+	@Test
+	void hostExportFixedSuccessCancelledBeforeFixedReplyEmitsNoFixedDeltaAndFinishesCancelledOnce() {
+		AtomicInteger summaries = new AtomicInteger();
+		InMemoryContextStateStore contextStore = new InMemoryContextStateStore();
+		PendingToolCall pending = hostExportEntry(7L);
+		AtomicBoolean cancelled = new AtomicBoolean(false);
+		when(this.cancellations.cancelState(anyString())).thenAnswer(invocation -> cancelled.get()
+				? CancellationRegistry.CancelState.CANCELLED
+				: CancellationRegistry.CancelState.NOT_CANCELLED);
+
+		FixedResumeRun run = runFixedHostResume(pending, null, summaries, contextStore, () -> cancelled.set(true));
+
+		assertThat(run.result().outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(summaries.get()).as("取消固定收尾也不得调用摘要模型").isZero();
+		verify(this.chatModel, never()).stream(any(Prompt.class));
+		String fixedReply = "导出作业已提交，进度请在当前页面查看。";
+		List<Map<String, Object>> events = this.store.events(RUN_ID);
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<Message>> memory = ArgumentCaptor.forClass(List.class);
+		verify(this.chatMemory, org.mockito.Mockito.atLeastOnce()).add(eq(SESSION_ID), memory.capture());
+		List<Message> memoryMessages = memory.getAllValues().stream().flatMap(List::stream).toList();
+		List<Map<String, Object>> bodyDeltas = events.stream()
+			.filter(frame -> "delta".equals(frame.get("type")) && !"reasoning".equals(frame.get("kind")))
+			.toList();
+		assertSoftly(softly -> {
+			RunSnapshot snapshot = this.store.get(RUN_ID);
+			softly.assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+			softly.assertThat(snapshot.isCancelled()).isTrue();
+			softly.assertThat(snapshot.getFinalText()).as("取消轮不得写成功 finalText").isNull();
+			softly.assertThat(snapshot.getInFlightToolCalls()).isEmpty();
+			softly.assertThat(bodyDeltas).as("取消早到：固定收尾不得先发送成功短句 delta").isEmpty();
+			softly.assertThat(events.stream()
+					.filter(frame -> "done".equals(frame.get("type"))).toList())
+				.as("取消终态唯一且标记 cancelled")
+				.hasSize(1)
+				.first()
+				.satisfies(frame -> assertThat(frame).containsEntry("cancelled", true));
+			softly.assertThat(this.store.archivedTypes(RUN_ID)).as("取消轮不得出现 error").doesNotContain("error");
+			softly.assertThat(events.stream()
+					.map(frame -> String.valueOf(frame.get("text")) + String.valueOf(frame.get("content")))
+					.anyMatch(text -> text.contains(fixedReply)))
+				.as("取消轮归档不得出现固定成功短句")
+				.isFalse();
+			softly.assertThat(memoryMessages.stream()
+					.map(Message::getText)
+					.filter(Objects::nonNull)
+					.anyMatch(text -> text.contains(fixedReply)))
+				.as("取消轮长期记忆不得写入固定成功短句")
+				.isFalse();
+			softly.assertThat(this.codec.deserializeAll(snapshot.getMessageJson()).stream()
+					.map(Message::getText)
+					.filter(Objects::nonNull)
+					.anyMatch(text -> text.contains(fixedReply)))
+				.as("取消轮快照消息不得写入固定成功短句")
+				.isFalse();
+		});
+	}
+
+	private void assertFixedSuccessOnce(FixedResumeRun run, PendingToolCall pending, String expectedReply) {
+		verify(this.chatModel, never()).stream(any(Prompt.class));
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
+		assertThat(snapshot.getFinalText()).isEqualTo(expectedReply);
+		assertThat(snapshot.getInFlightToolCalls()).isEmpty();
+		List<String> archived = this.store.archivedTypes(RUN_ID);
+		assertThat(archived).as("终态唯一：一次 DONE、无 error").contains("done").doesNotContain("error");
+		assertThat(archived.stream().filter("done"::equals).count()).isEqualTo(1);
+		List<Map<String, Object>> bodyDeltas = this.store.events(RUN_ID).stream()
+			.filter(frame -> "delta".equals(frame.get("type")) && !"reasoning".equals(frame.get("kind")))
+			.toList();
+		assertThat(bodyDeltas).as("正文只注入一次").hasSize(1)
+			.first().satisfies(frame -> assertThat(frame).containsEntry("text", expectedReply));
+		List<Map<String, Object>> live = FrameWire.normalize(run.wire().frames());
+		assertThat(live).noneMatch(frame -> "error".equals(frame.get("type")));
+		assertThat(live.stream().filter(frame -> "done".equals(frame.get("type"))).count()).isEqualTo(1);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<TranscriptEntry>> transcriptEntries = ArgumentCaptor.forClass(List.class);
+		verify(this.transcript, times(1)).isAppended(eq(SESSION_ID), eq(1L), eq(101L),
+				transcriptEntries.capture(), anyLong());
+		List<TranscriptEntry> entries = transcriptEntries.getValue();
+		assertThat(entries.stream().filter(entry -> "assistant".equals(entry.kind())
+				&& expectedReply.equals(entry.text())).count()).as("终态 Transcript 只含一次固定正文").isEqualTo(1);
+		assertThat(entries).anyMatch(entry -> "tool".equals(entry.kind())
+				&& pending.getToolCallId().equals(entry.toolCallId()));
+
+		List<Message> snapshotHistory = this.codec.deserializeAll(snapshot.getMessageJson());
+		assertThat(snapshotHistory.stream()
+			.filter(AssistantMessage.class::isInstance)
+			.map(Message::getText)
+			.filter(expectedReply::equals)
+			.count()).as("快照 messageJson 的 assistant 只含一次固定正文").isEqualTo(1);
+		assertThat(snapshotHistory.stream()
+			.map(Message::getText)
+			.filter(Objects::nonNull)
+			.mapToInt(text -> occurrenceCount(text, expectedReply))
+			.sum()).as("快照 messageJson 中固定正文恰好出现一次").isEqualTo(1);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<Message>> memory = ArgumentCaptor.forClass(List.class);
+		verify(this.chatMemory).add(eq(SESSION_ID), memory.capture());
+		assertThat(fixedMemoryFacts(memory.getValue()))
+			.contains("内部记忆业务事实", "taskId=7", "jobId=" + expectedJobId(pending),
+					"defCodes=[MERP_HTAX_SS_140]");
+		assertThat(memory.getValue()).noneMatch(message -> message instanceof AssistantMessage assistant
+				&& assistant.getToolCalls().stream().anyMatch(call -> pending.getToolCallId().equals(call.id())));
+		assertThat(memory.getValue().stream()
+			.filter(AssistantMessage.class::isInstance)
+			.map(Message::getText)
+			.filter(expectedReply::equals)
+			.count()).as("长期记忆 assistant 只含一次固定正文").isEqualTo(1);
+		assertThat(memory.getValue().stream()
+			.map(Message::getText)
+			.filter(Objects::nonNull)
+			.mapToInt(text -> occurrenceCount(text, expectedReply))
+			.sum()).as("长期记忆正文中固定正文恰好出现一次").isEqualTo(1);
+		assertThat(this.codec.deserializeAll(snapshot.getMessageJson())).anyMatch(message ->
+				message instanceof ToolResponseMessage response && response.getResponses().stream()
+					.anyMatch(item -> pending.getToolCallId().equals(item.id())));
+	}
+
+	private static int occurrenceCount(String text, String needle) {
+		int count = 0;
+		for (int at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length())) {
+			count++;
+		}
+		return count;
+	}
+
+	private FixedResumeRun runFixedHostResume(PendingToolCall pending, String language, AtomicInteger summaries,
+	                                          InMemoryContextStateStore contextStore) {
+		return runFixedHostResume(pending, language, summaries, contextStore, () -> {
+		});
+	}
+
+	private FixedResumeRun runFixedHostResume(PendingToolCall pending, String language, AtomicInteger summaries,
+	                                          InMemoryContextStateStore contextStore, Runnable beforeDriver) {
+		seedHostFixedRun(pending, language);
+		long now = System.currentTimeMillis();
+		contextStore.write(SESSION_ID, ContextState.EMPTY
+			.withUsage(72000, 25000, 1, false, now, "ci-stub", 3000, 4000, 0)
+			.withCompaction(ContextTrigger.Level.L1, 0, 0, "seed", now));
+		ContextCompactor compactor = new ContextCompactor(this.properties,
+				new ContextLimitResolver((providerId, modelId) -> "ci-stub".equals(modelId) ? 128_000 : null),
+				contextStore,
+				(system, user, runtime) -> {
+					summaries.incrementAndGet();
+					return "摘要正文";
+				});
+		ReflectionTestUtils.setField(this.service, "contextCompactor", compactor);
+		when(this.transcript.isRemoved(anyString(), anyLong(), anyLong(), any(), anyLong())).thenReturn(true);
+		when(this.chatModel.stream(any(Prompt.class)))
+			.thenReturn(Flux.just(chunk("不应到达的模型回答"), terminal("stop")));
+		this.store.seedArchive(RUN_ID,
+				FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
+		SseChatEmitter out = this.registry.of(RUN_ID);
+		FrameWire wire = FrameWire.attachTo(out);
+		ResumeService.ResumeResult result = resumeService(compactor, beforeDriver).resume(RUN_ID);
+		return new FixedResumeRun(result, wire);
+	}
+
+	private ResumeService resumeService(ContextCompactor compactor) {
+		return resumeService(compactor, () -> {
+		});
+	}
+
+	private ResumeService resumeService(ContextCompactor compactor, Runnable beforeDriver) {
+		SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
+		when(toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
+			.thenReturn("旧内部消息");
+		ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
+		doAnswer(invocation -> {
+			beforeDriver.run();
+			invocation.getArgument(0, Runnable.class).run();
+			return null;
+		}).when(executor).execute(any(Runnable.class));
+		ResumeService resume = new ResumeService(this.store, this.registry, this.codec, this.service,
+				toolCallingManager, executor, this.properties, this.cancellations,
+				new ToolResultLimiter(this.properties));
+		ReflectionTestUtils.setField(resume, "contextCompactor", compactor);
+		return resume;
+	}
+
+	private void seedHostFixedRun(PendingToolCall pending, String language) {
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		boolean precheck = AiToolNames.START_PRECHECK.equals(pending.getName());
+		snapshot.setContext(precheck
+				? AiContext.of("import", "IMPORT", "UPLOAD", 7L, null).toMap()
+				: AiContext.of("export", "EXPORT", "EXPORT", 7L, null).toMap());
+		snapshot.setModelId("ci-stub");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		if (language != null) {
+			snapshot.setLanguage(language);
+		}
+		List<Message> history = new ArrayList<>();
+		for (int i = 1; i <= 7; i++) {
+			history.add(new UserMessage("旧问题 " + i));
+			history.add(AssistantMessage.builder().content("旧回答 " + i + " " + "答".repeat(20)).build());
+		}
+		history.add(new SystemMessage("SYSTEM"));
+		history.add(new UserMessage("请启动"));
+		snapshot.setMessageJson(this.codec.serializeAll(history));
+		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(pending)));
+		this.store.save(snapshot);
+		this.store.putPending(RUN_ID, pending);
+	}
+
+	private static PendingToolCall hostExportEntry(long taskId) {
+		String message = "经用户确认，导出作业已创建（作业 #501）。";
+		PendingToolCall pending = hostBase(ExportStartForm.toolCallId(RUN_ID, taskId), AiToolNames.START_EXPORT,
+				taskId, ToolOutcome.OK.wire(), message);
+		Map<String, Object> target = new LinkedHashMap<>();
+		target.put("taskId", String.valueOf(taskId));
+		target.put("jobId", "501");
+		target.put("defCodes", List.of("MERP_HTAX_SS_140"));
+		target.put("configSummary", "MERP_HTAX_SS_140");
+		target.put("conditions", Map.of("fields", List.of()));
+		target.put("conditionSummary", "不筛选（全部数据）");
+		pending.setPreflight(Map.of("reportHash", "approved-hash",
+				HostLaunchFinalFact.PREFLIGHT_KEY, new HostLaunchFinalFact(target, message).toMap()));
+		return pending;
+	}
+
+	private static PendingToolCall hostPrecheckEntry(long taskId) {
+		String message = "经用户确认，预检作业已创建（作业 #601）。";
+		PendingToolCall pending = hostBase(ImportPrepareForm.toolCallId(RUN_ID, taskId), AiToolNames.START_PRECHECK,
+				taskId, ToolOutcome.OK.wire(), message);
+		Map<String, Object> target = new LinkedHashMap<>();
+		target.put("taskId", String.valueOf(taskId));
+		target.put("jobId", "601");
+		target.put("mode", "ZIP");
+		target.put("defCodes", List.of("MERP_HTAX_SS_140"));
+		target.put("configSummary", "MERP_HTAX_SS_140");
+		target.put("files", List.of(Map.of("uploadFileId", "up-1", "fileName", "import.zip", "type", "zip",
+				"coveredDefCodes", List.of("MERP_HTAX_SS_140"))));
+		target.put("serverFiles", List.of(Map.of("defCode", "MERP_HTAX_SS_140", "fileName", "a.xlsx",
+				"fileType", "excel")));
+		pending.setPreflight(Map.of("reportHash", "approved-hash",
+				HostLaunchFinalFact.PREFLIGHT_KEY, new HostLaunchFinalFact(target, message).toMap()));
+		return pending;
+	}
+
+	private static PendingToolCall hostBase(String toolCallId, String name, long taskId, String outcome,
+	                                        String message) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(toolCallId);
+		pending.setName(name);
+		pending.setType("function");
+		pending.setArguments("{\"taskId\":\"" + taskId + "\"}");
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setOutcome(outcome);
+		pending.setResultText(message);
+		pending.setExecuted(true);
+		pending.setExecutedBy("instance-old");
+		pending.setHostIssued(true);
+		pending.setTranscriptReasoningVisible(false);
+		pending.setTranscriptSegmentRequired(false);
+		pending.setCreatedTaskId(taskId);
+		pending.setCreatedJobId(AiToolNames.START_PRECHECK.equals(name) ? 601L : 501L);
+		pending.setJobStatus("RUNNING");
+		return pending;
+	}
+
+	private static String expectedJobId(PendingToolCall pending) {
+		return AiToolNames.START_PRECHECK.equals(pending.getName()) ? "601" : "501";
+	}
+
+	private static String fixedMemoryFacts(List<Message> messages) {
+		return messages.stream()
+			.filter(UserMessage.class::isInstance)
+			.map(Message::getText)
+			.filter(text -> text != null && text.startsWith("内部记忆业务事实"))
+			.findFirst()
+			.orElse("");
+	}
+
+	private record FixedResumeRun(ResumeService.ResumeResult result, FrameWire wire) {
 	}
 
 	// ───────────────────────── 辅助 ─────────────────────────

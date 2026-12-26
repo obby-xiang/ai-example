@@ -138,8 +138,15 @@ class PromptRulePacksTest {
                 .contains("事实与安全：")
                 .contains("输出要求：")
                 .contains("回答语言遵循“回答语言（本轮）”")
-                .contains("NEW 确实无法识别时才传 defCodes=[] 交选择卡，完全没有配置引用时不摸底")
-                .contains("EXPORT 中多配置公共计税单元取并集")
+                .contains("已知信息足够时直接行动")
+                .contains("操作请求使用当前披露的工具直接推进")
+                .contains("调用工具前不写行动预告")
+                .contains("不使用“宿主”等内部称谓")
+                .doesNotContain("list_config_defs",
+                        "defCodes=[]",
+                        "校准后只使用目录权威编码",
+                        "完全没有配置引用时不摸底",
+                        "EXPORT 中多配置公共计税单元取并集")
                 .doesNotContain("NEW 无法唯一确定时传 defCodes=[] 交选择卡",
                         "无法唯一匹配配置时直接 defCodes=[] 交选择卡")
                 .doesNotContain("工具收尾时不主动复述")

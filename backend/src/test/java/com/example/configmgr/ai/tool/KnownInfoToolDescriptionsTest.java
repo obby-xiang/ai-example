@@ -63,10 +63,12 @@ class KnownInfoToolDescriptionsTest {
         String annotation = annotationDescription("listConfigDefs");
         assertFalse(annotation.contains("level 可收窄"), annotation);
         assertTrue(annotation.contains("本工具无 level/levels 入参。"), annotation);
-        assertTrue(annotation.contains("读取配置定义目录，用于配置定义问答、创建前的配置校准，以及按定义层级选择编码"), annotation);
-        assertTrue(annotation.contains("明确或疑似配置引用包括配置名称、简称、别名、可能指向配置的业务名词，以及配置泛称后接单个编码"), annotation);
-        assertTrue(annotation.contains("有这些引用时必须先且仅调用一次本工具"), annotation);
-        assertTrue(annotation.contains("完全没有配置引用，或只有数据编码列表和单独“配置”泛称时不用目录摸底"), annotation);
+        assertTrue(annotation.contains("读取配置定义目录，用于配置定义问答、按定义层级选择编码，以及 create_task 决策表要求的名称、简称、别名或模糊描述的一次定向目录校准"), annotation);
+        assertTrue(annotation.contains("配置泛称或无具体配置引用时不调用本工具"), annotation);
+        assertFalse(annotation.contains("创建前的配置校准"), annotation);
+        assertFalse(annotation.contains("配置泛称后接单个编码"), annotation);
+        assertFalse(annotation.contains("有这些引用时必须先且仅调用一次本工具"), annotation);
+        assertFalse(annotation.contains("完全没有配置引用，或只有数据编码列表和单独“配置”泛称时不用目录摸底"), annotation);
         assertTrue(annotation.contains("先分离数据编码与配置引用。用户明确按名称包含、关键词或相关语义筛选配置时，从目录中选择所有符合的配置并去重"), annotation);
         assertTrue(annotation.contains("点名单个配置时，结合目录登记的全称、简称、别名和描述理解用户意图并按目录现有项校准"), annotation);
         assertTrue(annotation.contains("目录名称去掉末尾通用类型后缀“配置”后的完整业务术语也是通用简称"), annotation);

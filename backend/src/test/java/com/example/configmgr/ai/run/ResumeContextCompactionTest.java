@@ -11,6 +11,9 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.context.ToolResultClearing;
 import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
+import com.example.configmgr.ai.form.ExportStartForm;
+import com.example.configmgr.ai.form.ImportPrepareForm;
+import com.example.configmgr.ai.gate.HostLaunchFinalFact;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.tool.AiContext;
@@ -32,12 +35,14 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.mockito.InOrder;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -47,6 +52,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -444,6 +450,275 @@ class ResumeContextCompactionTest {
 				any(PendingToolCall.class));
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ALREADY_CANCELLED);
 		verify(this.chatService).cancelParked(RUN_ID);
+	}
+
+	// ── Task 3：导出/预检固定成功收尾，跳过 L2 ─────────────────────────────
+
+	@Test
+	void hostExportSuccessSkipsL2CompactionAndHandsOffFixedReply() {
+		PendingToolCall pending = exportHostEntry(7L, ToolOutcome.OK.wire(), true);
+		seedHostLaunchRun(new ArrayList<>(List.of(pending)), List.of(pending), true, null);
+		AtomicInteger summaries = installCountingL2Compactor();
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(result.body()).containsEntry("resumed", true);
+		assertThat(summaries.get()).as("合格批次跳过 L2，摘要模型不得被调用").isZero();
+		assertThat(this.contextStore.archiveCount()).as("未发生压缩提交").isZero();
+		List<Object[]> drives = driveArgs();
+		assertThat(drives).hasSize(1);
+		assertThat(drives.getFirst()).hasSize(6);
+		assertThat(drives.getFirst()[0]).isEqualTo(RUN_ID);
+		assertThat(drives.getFirst()[1]).isEqualTo(SESSION_ID);
+		assertThat(drives.getFirst()[4]).isSameAs(this.emitter);
+		assertThat(drives.getFirst()[5]).isEqualTo("导出作业已提交，进度请在当前页面查看。");
+		verify(this.chatService, never()).runtimeForCompaction(any());
+		verify(this.chatService, never()).noteCompaction(any(), any());
+	}
+
+	@Test
+	void hostPrecheckSuccessUsesEnglishFixedReplyWhenSnapshotLanguageIsEnglish() {
+		PendingToolCall pending = precheckHostEntry(7L);
+		seedHostLaunchRun(new ArrayList<>(List.of(pending)), List.of(pending), true, "EN");
+		AtomicInteger summaries = installCountingL2Compactor();
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(summaries.get()).isZero();
+		assertThat(this.contextStore.archiveCount()).isZero();
+		List<Object[]> drives = driveArgs();
+		assertThat(drives).hasSize(1);
+		assertThat(drives.getFirst()).hasSize(6);
+		assertThat(drives.getFirst()[5]).isEqualTo(
+				"The precheck job has been submitted. Check the current page for results.");
+		verify(this.chatService, never()).runtimeForCompaction(any());
+	}
+
+	@Test
+	void oldFinalFactWithUnrelatedResumeDoesNotTakeFixedShortcut() {
+		PendingToolCall oldSuccess = exportHostEntry(7L, ToolOutcome.OK.wire(), true);
+		PendingToolCall current = ordinaryEntry("call-current", "check_job_status", "当前普通结果");
+		seedHostLaunchRun(new ArrayList<>(List.of(current)), List.of(oldSuccess, current), false, null);
+		armCompactingResume();
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertNormalResumeWithL1(result);
+	}
+
+	@Test
+	void failedHostStartDoesNotTakeFixedShortcut() {
+		PendingToolCall oldSuccess = exportHostEntry(8L, ToolOutcome.OK.wire(), true);
+		PendingToolCall failed = exportHostEntry(7L, ToolOutcome.FAILED.wire(), true);
+		seedHostLaunchRun(new ArrayList<>(List.of(failed)), List.of(oldSuccess, failed), false, null);
+		armCompactingResume();
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertNormalResumeWithL1(result);
+	}
+
+	@Test
+	void cancelledHostStartDoesNotTakeFixedShortcut() {
+		PendingToolCall oldSuccess = exportHostEntry(8L, ToolOutcome.OK.wire(), true);
+		PendingToolCall cancelled = exportHostEntry(7L, ToolOutcome.CANCELLED.wire(), true);
+		seedHostLaunchRun(new ArrayList<>(List.of(cancelled)), List.of(oldSuccess, cancelled), false, null);
+		armCompactingResume();
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertNormalResumeWithL1(result);
+	}
+
+	@Test
+	void hostStartWithoutFinalFactDoesNotTakeFixedShortcut() {
+		PendingToolCall oldSuccess = exportHostEntry(8L, ToolOutcome.OK.wire(), true);
+		PendingToolCall noFact = exportHostEntry(7L, ToolOutcome.OK.wire(), false);
+		seedHostLaunchRun(new ArrayList<>(List.of(noFact)), List.of(oldSuccess, noFact), false, null);
+		armCompactingResume();
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertNormalResumeWithL1(result);
+	}
+
+	@Test
+	void mixedMultiCardBatchDoesNotTakeFixedShortcut() {
+		PendingToolCall host = exportHostEntry(7L, ToolOutcome.OK.wire(), true);
+		PendingToolCall extra = ordinaryEntry("call-extra", "list_tasks", "额外工具结果");
+		seedHostLaunchRun(new ArrayList<>(List.of(host, extra)), List.of(host, extra), false, null);
+		armCompactingResume();
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertNormalResumeWithL1(result);
+	}
+
+	@Test
+	void newParkedFormBlocksFixedShortcut() {
+		PendingToolCall host = exportHostEntry(7L, ToolOutcome.OK.wire(), true);
+		seedHostLaunchRun(new ArrayList<>(List.of(host)), List.of(host), false, null);
+		armCompactingResume();
+		ExportStartForm form = mock(ExportStartForm.class);
+		when(form.parkIfDueAtExportResult(any(), any(), any())).thenReturn(ExportStartForm.ParkResult.PARKED);
+		ReflectionTestUtils.setField(this.service, "exportStartForm", form);
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(result.body()).containsEntry("resumed", false)
+			.containsEntry("reason", "EXPORT_START_CONFIRM_PARKED");
+		assertThat(driveArgs()).isEmpty();
+	}
+
+	private void assertNormalResumeWithL1(ResumeService.ResumeResult result) {
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(result.body()).containsEntry("resumed", true).containsKey("contextCompaction");
+		List<Object[]> drives = driveArgs();
+		assertThat(drives).hasSize(1);
+		assertThat(drives.getFirst()).hasSize(5);
+		assertThat(drives.getFirst()[4]).isSameAs(this.emitter);
+	}
+
+	private AtomicInteger installCountingL2Compactor() {
+		AtomicInteger summaries = new AtomicInteger();
+		ReflectionTestUtils.setField(this.service, "contextCompactor",
+				new ContextCompactor(this.properties,
+						new ContextLimitResolver((providerId, modelId) ->
+								"test-model".equals(modelId) ? 128_000 : null),
+						this.contextStore,
+						(system, user, runtime) -> {
+							summaries.incrementAndGet();
+							return "摘要正文";
+						}));
+		when(this.chatService.runtimeForCompaction(eq(RUN_ID))).thenReturn(TestProviderRuntime.runtime());
+		long now = System.currentTimeMillis();
+		this.contextStore.write(SESSION_ID, ContextState.EMPTY
+			.withUsage(72000, 25000, 1, false, now, "test-model", 3000, 4000, 0)
+			.withCompaction(ContextTrigger.Level.L1, 0, 0, "seed", now));
+		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
+			.thenReturn(new Prompt(List.of()));
+		when(this.chatService.disclosedToolTokens(any(AiContext.class))).thenReturn(4000);
+		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
+			.thenReturn("旧内部消息");
+		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
+		doAnswer(invocation -> {
+			invocation.getArgument(0, Runnable.class).run();
+			return null;
+		}).when(this.executor).execute(any(Runnable.class));
+		return summaries;
+	}
+
+	private List<Object[]> driveArgs() {
+		return mockingDetails(this.chatService).getInvocations().stream()
+			.filter(invocation -> "driveResumed".equals(invocation.getMethod().getName()))
+			.map(invocation -> invocation.getArguments())
+			.toList();
+	}
+
+	private void seedHostLaunchRun(List<PendingToolCall> inFlight, List<PendingToolCall> stored,
+	                               boolean longHistory, String language) {
+		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		snapshot.setContext(AiContext.of("export", "EXPORT", "EXPORT", 7L, null).toMap());
+		snapshot.setModelId("test-model");
+		snapshot.setProviderId(7L);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		if (language != null) {
+			snapshot.setLanguage(language);
+		}
+		List<Message> history = new ArrayList<>();
+		if (longHistory) {
+			for (int i = 1; i <= 7; i++) {
+				history.add(new UserMessage("旧问题 " + i));
+				history.add(AssistantMessage.builder().content("旧回答 " + i + " " + "答".repeat(20)).build());
+			}
+		}
+		history.add(new UserMessage("请启动导出"));
+		snapshot.setMessageJson(this.codec.serializeAll(history));
+		snapshot.setInFlightToolCalls(new ArrayList<>(inFlight));
+		this.store.save(snapshot);
+		for (PendingToolCall pending : stored) {
+			this.store.seedPending(RUN_ID, pending);
+		}
+	}
+
+	private static PendingToolCall exportHostEntry(long taskId, String outcome, boolean withFinalFact) {
+		String message = "经用户确认，导出作业已创建（作业 #501）。";
+		PendingToolCall pending = hostBase(ExportStartForm.toolCallId(RUN_ID, taskId), "start_export",
+				taskId, outcome, message);
+		if (withFinalFact) {
+			Map<String, Object> target = new LinkedHashMap<>();
+			target.put("taskId", String.valueOf(taskId));
+			target.put("jobId", "501");
+			target.put("defCodes", List.of("MERP_HTAX_SS_140"));
+			target.put("configSummary", "MERP_HTAX_SS_140");
+			target.put("conditions", Map.of("fields", List.of()));
+			target.put("conditionSummary", "不筛选（全部数据）");
+			pending.setPreflight(Map.of("reportHash", "approved-hash",
+					HostLaunchFinalFact.PREFLIGHT_KEY, new HostLaunchFinalFact(target, message).toMap()));
+		} else {
+			pending.setPreflight(Map.of("reportHash", "approved-hash"));
+		}
+		return pending;
+	}
+
+	private static PendingToolCall precheckHostEntry(long taskId) {
+		String message = "经用户确认，预检作业已创建（作业 #601）。";
+		PendingToolCall pending = hostBase(ImportPrepareForm.toolCallId(RUN_ID, taskId), "start_precheck",
+				taskId, ToolOutcome.OK.wire(), message);
+		Map<String, Object> target = new LinkedHashMap<>();
+		target.put("taskId", String.valueOf(taskId));
+		target.put("jobId", "601");
+		target.put("mode", "ZIP");
+		target.put("defCodes", List.of("MERP_HTAX_SS_140"));
+		target.put("configSummary", "MERP_HTAX_SS_140");
+		target.put("files", List.of(Map.of("uploadFileId", "up-1", "fileName", "import.zip", "type", "zip",
+				"coveredDefCodes", List.of("MERP_HTAX_SS_140"))));
+		target.put("serverFiles", List.of(Map.of("defCode", "MERP_HTAX_SS_140", "fileName", "a.xlsx",
+				"fileType", "excel")));
+		pending.setPreflight(Map.of("reportHash", "approved-hash",
+				HostLaunchFinalFact.PREFLIGHT_KEY, new HostLaunchFinalFact(target, message).toMap()));
+		return pending;
+	}
+
+	private static PendingToolCall hostBase(String toolCallId, String name, long taskId, String outcome,
+	                                        String message) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(toolCallId);
+		pending.setName(name);
+		pending.setType("function");
+		pending.setArguments("{\"taskId\":\"" + taskId + "\"}");
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setOutcome(outcome);
+		pending.setResultText(message);
+		pending.setExecuted(true);
+		pending.setExecutedBy("instance-old");
+		pending.setHostIssued(true);
+		pending.setTranscriptReasoningVisible(false);
+		pending.setCreatedTaskId(taskId);
+		pending.setCreatedJobId("start_precheck".equals(name) ? 601L : 501L);
+		pending.setJobStatus("RUNNING");
+		return pending;
+	}
+
+	private static PendingToolCall ordinaryEntry(String toolCallId, String name, String resultText) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(toolCallId);
+		pending.setName(name);
+		pending.setType("function");
+		pending.setArguments("{}");
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setOutcome(ToolOutcome.OK.wire());
+		pending.setResultText(resultText);
+		pending.setExecuted(true);
+		pending.setExecutedBy("instance-old");
+		return pending;
 	}
 
 	private void seedSuspendedRun() {

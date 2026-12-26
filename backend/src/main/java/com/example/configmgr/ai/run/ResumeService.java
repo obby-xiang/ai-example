@@ -13,8 +13,12 @@ import com.example.configmgr.ai.context.ContextState;
 import com.example.configmgr.ai.context.MemoryWindow;
 import com.example.configmgr.ai.context.SystemMessages;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.form.ExportStartForm;
+import com.example.configmgr.ai.form.ImportPrepareForm;
+import com.example.configmgr.ai.gate.HostLaunchFinalFact;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.gate.ToolTargetResolver;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.memory.MemoryTurn;
 import com.example.configmgr.ai.memory.MemoryWindowSnapshot;
@@ -31,10 +35,12 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -169,6 +175,14 @@ public class ResumeService {
 
     private static final String SESSION_BUSY_MESSAGE_EN = "Another turn is running in this session (a new turn was started while "
             + "this one was waiting); this turn's decision has been saved and will be retried automatically.";
+
+    private static final String HOST_EXPORT_SUCCESS_REPLY_ZH = "导出作业已提交，进度请在当前页面查看。";
+
+    private static final String HOST_PRECHECK_SUCCESS_REPLY_ZH = "预检作业已提交，结果请在当前页面查看。";
+
+    private static final String HOST_EXPORT_SUCCESS_REPLY_EN = "The export job has been submitted. Check the current page for progress.";
+
+    private static final String HOST_PRECHECK_SUCCESS_REPLY_EN = "The precheck job has been submitted. Check the current page for results.";
 
     /**
      * 接管改判"<b>重挂租约</b>"的 body 键（{@code true} = 本次没有新起驱动）。
@@ -1444,9 +1458,12 @@ public class ResumeService {
             if (result != null) {
                 return result;
             }
-            result = compactResumeHistory(state);
-            if (result != null) {
-                return result;
+            state.fixedSuccessText = fixedLaunchSuccessText(state);
+            if (state.fixedSuccessText == null) {
+                result = compactResumeHistory(state);
+                if (result != null) {
+                    return result;
+                }
             }
             return completeResumeHandoff(state);
         } finally {
@@ -2097,6 +2114,67 @@ public class ResumeService {
         return null;
     }
 
+    /**
+     * 导出/预检固定成功收尾的唯一识别点：只认本次 {@code rebuildResumeTools} 的
+     * {@code settledInBatch} 恰好一个成功宿主启动，且 {@code parkResumeIfDue} 没有产生新挂起。
+     * 旧成功、失败/取消、缺失 finalFact、混合卡批均返回 null，继续原压缩/模型链路。
+     */
+    private String fixedLaunchSuccessText(ResumeState state) {
+        if (CollectionUtils.size(state.settledInBatch) != 1) {
+            return null;
+        }
+        PendingToolCall settled = state.settledInBatch.getFirst();
+        if (!isSuccessfulHostLaunch(state.runId, settled)) {
+            return null;
+        }
+        return hostLaunchFixedReply(settled.getName());
+    }
+
+    private boolean isSuccessfulHostLaunch(String runId, PendingToolCall pending) {
+        if (pending == null || !pending.isHostIssued()
+                || !HostLaunchFinalFact.isHostLaunchTool(pending.getName())
+                || pending.effectiveOutcome() != ToolOutcome.OK) {
+            return false;
+        }
+        boolean hostIdentity = AiToolNames.START_EXPORT.equals(pending.getName())
+                ? ExportStartForm.isHostLaunchPending(this.store, runId, pending)
+                : ImportPrepareForm.isHostPrecheckPending(this.store, runId, pending);
+        if (!hostIdentity) {
+            return false;
+        }
+        HostLaunchFinalFact fact;
+        try {
+            fact = HostLaunchFinalFact.fromPreflight(pending.getPreflight());
+        } catch (RuntimeException ex) {
+            log.warn("fixed launch success skipped: malformed finalFact runId={} toolCallId={}", runId,
+                    pending.getToolCallId(), ex);
+            return false;
+        }
+        if (fact == null || MapUtils.isEmpty(fact.target()) || !isMatchingHostFactSchema(pending.getName(), fact.target())) {
+            return false;
+        }
+        Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
+        return taskId != null && Objects.equals(String.valueOf(taskId), String.valueOf(fact.target().get("taskId")));
+    }
+
+    private static boolean isMatchingHostFactSchema(String toolName, Map<String, Object> target) {
+        if (AiToolNames.START_EXPORT.equals(toolName)) {
+            return target.containsKey("conditions") && target.containsKey("conditionSummary");
+        }
+        return target.containsKey("mode") && target.containsKey("files") && target.containsKey("serverFiles");
+    }
+
+    static String hostLaunchFixedReply(String toolName) {
+        boolean english = ReplyLanguage.of(RequestContextUtils.currentLocale()).isEnglish();
+        if (AiToolNames.START_EXPORT.equals(toolName)) {
+            return english ? HOST_EXPORT_SUCCESS_REPLY_EN : HOST_EXPORT_SUCCESS_REPLY_ZH;
+        }
+        if (AiToolNames.START_PRECHECK.equals(toolName)) {
+            return english ? HOST_PRECHECK_SUCCESS_REPLY_EN : HOST_PRECHECK_SUCCESS_REPLY_ZH;
+        }
+        return null;
+    }
+
     private ResumeResult compactResumeHistory(ResumeState state) {
         List<Message> rebuiltHistory = state.history;
         state.compaction = null;
@@ -2241,8 +2319,9 @@ public class ResumeService {
         emitResumeCompaction(state, out);
         List<Message> resumeHistory = state.history;
         final AiContext handoffContext = state.nextHopContext;
+        final String fixedSuccessText = state.fixedSuccessText;
         try {
-            this.suspendExecutor.execute(() -> driveResumedTask(state, handoffContext, resumeHistory, out));
+            this.suspendExecutor.execute(() -> driveResumedTask(state, handoffContext, resumeHistory, out, fixedSuccessText));
             state.handedOff = true;
         } catch (RejectedExecutionException ex) {
             state.body.put("resumed", false);
@@ -2293,7 +2372,7 @@ public class ResumeService {
     }
 
     private void driveResumedTask(ResumeState state, AiContext handoffContext, List<Message> resumeHistory,
-                                  SseChatEmitter out) {
+                                  SseChatEmitter out, String fixedSuccessText) {
         RunSnapshot snapshot = state.snapshot;
         if (!RunStore.isSnapshotContextValid(snapshot)) {
             log.error("resume drive refused: snapshot context is missing or invalid runId={}", state.runId);
@@ -2303,7 +2382,12 @@ public class ResumeService {
         try (RunContextScope.Scope ignored = RunContextScope.open(
                 new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
             try {
-                this.chatService.driveResumed(state.runId, state.sessionId, handoffContext, resumeHistory, out);
+                if (StringUtils.isBlank(fixedSuccessText)) {
+                    this.chatService.driveResumed(state.runId, state.sessionId, handoffContext, resumeHistory, out);
+                } else {
+                    this.chatService.driveResumed(state.runId, state.sessionId, handoffContext, resumeHistory, out,
+                            fixedSuccessText);
+                }
             } catch (Exception ex) {
                 log.error("resume uncaught exception runId={}", state.runId, ex);
                 markDriveFailure(snapshot, ex, out, message ->
@@ -2419,6 +2503,7 @@ public class ResumeService {
         private List<Message> history;
         private AiContext nextHopContext;
         private List<PendingToolCall> settledInBatch;
+        private String fixedSuccessText;
         private final List<String> rebuilt = new ArrayList<>();
         private int rebuiltToolTokens;
         private ContextCompactor.Outcome compaction;

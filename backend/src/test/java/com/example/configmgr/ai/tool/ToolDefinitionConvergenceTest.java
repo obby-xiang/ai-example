@@ -45,7 +45,7 @@ class ToolDefinitionConvergenceTest {
 
     private static final String EXPECTED_BASELINE = """
             check_job_status|desc=e205dfe08fa95c6910c31abd80448791fd292d6a289d7d2a6d10e7feb39e8373|schema=10e43a4ceac450daad0cd36316bad276785844b8d4088a1fd16f26cfaa9028b8|scope=[page:tasks, task:*]|risk=READ|channel=BACKEND|category=R
-            create_task|desc=31df1e59a599bf4821db18f1069632a36c9b22e8bcbb9b67398c55e66ad7aad8|schema=14e616e5cbdc9ab642eda35e823d4a00eb2a5a1f5ed9c262856e9d28d1b25c54|scope=[*]|risk=DANGER|channel=BACKEND|category=W
+            create_task|desc=81536b8cb0cf73175cb4ef53ff75401e1296754c6f6cbb5b493ee6836ec6e89c|schema=6081b54dee7fa651b4144b839c78f8eec78a6902de62e1fe7042f92887e2160b|scope=[*]|risk=DANGER|channel=BACKEND|category=W
             download_export_files|desc=476f846c30c60a73d2f8c7acca1e1906c15e7adfde0b1756b92950612deafa6d|schema=1b2b7bd8ddad2535c6206ba6bebbf25d024a22dc20f383a48fe0ee3c07865541|scope=[task:EXPORT/EXPORT]|risk=READ|channel=FRONTEND|category=F
             excel_edit|desc=adc17adf96cae02e92a1de80ebf9790d597a05eae36f6841d86df43de33c15e2|schema=e67acb359e8f5c54e95a7b910b77dffc758440219bd9d3e9a4d7a8de6650e2c6|scope=[page:excel-editor]|risk=DANGER|channel=FRONTEND|category=W
             excel_find|desc=37a47d9c79f84340c4e1c671eabffab0f4a168f5ac6070472fc5980f29da6da8|schema=3f68f7f17a4aced9202db278a460bac5ebd45bd3225ee18dd69840c7dfb02bc1|scope=[page:excel-editor]|risk=READ|channel=FRONTEND|category=R
@@ -59,7 +59,7 @@ class ToolDefinitionConvergenceTest {
             kb_lookup_term|desc=7d78a7fad3599dc7d92f33020a21b6546a25b04bc34f4b9ed456ddacd494196f|schema=95d0b9f2fb3f10c1b116a7cafd3a9d41a0e741d3b722462912aef430f7ec5c52|scope=[*]|risk=READ|channel=BACKEND|category=R
             kb_read_doc|desc=4ac7dd90af2c09d612b7b28193820646acee9779403edf58a25473f398318078|schema=921a100656c2e43ccec23bd63ff898d5497f61c6720b1c2a3cd5c878d64f757b|scope=[*]|risk=READ|channel=BACKEND|category=R
             kb_search|desc=dc2b2e08a7a65797f45051cbb9316a1ef895b06a7454b54a813b6b0ceb662a0e|schema=8c759b6aacc7157d9c1c81e5b336acc561a584cfe6f130a8d53d73a6188a92c8|scope=[*]|risk=READ|channel=BACKEND|category=R
-            list_config_defs|desc=1fe0d0d3b7d8059c63a1c00c6f7b61520524f8dd302a3bacba879b45e0969d99|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[*]|risk=READ|channel=BACKEND|category=R
+            list_config_defs|desc=a9938d77ccc7affa779a2a52ee48845c1f15fe99a3ae547b4421fad2e72fb298|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[*]|risk=READ|channel=BACKEND|category=R
             list_tasks|desc=afc841bfedbf1cce89ee3c5f836e58c76d971a07193645ddd52db6c652c2619c|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[*]|risk=READ|channel=BACKEND|category=R
             navigate_to|desc=e3f5637ac9d3468cd01e6cf05ce74aae2860b0d1b17d698fc59f8f91d53232b5|schema=d477114c30b15e4df36868d9782e8db3f69d3e169c7a22e5a53e15111865ec60|scope=[*]|risk=READ|channel=FRONTEND|category=U
             read_tool_result|desc=3db43c21ba4e618942f6590c09f3fd6697e4df81e5dc2d090f307676249a9193|schema=fd8944d3df8ce517ef52de333d49e95fa8eb8797997a64c8f84cff73d5efa357|scope=[*]|risk=READ|channel=BACKEND|category=R

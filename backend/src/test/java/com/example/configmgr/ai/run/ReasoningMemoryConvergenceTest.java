@@ -7,12 +7,16 @@ import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
+import com.example.configmgr.ai.gate.HostLaunchFinalFact;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -23,6 +27,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.model.ChatModel;
@@ -32,8 +37,12 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
@@ -44,6 +53,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -286,7 +296,315 @@ class ReasoningMemoryConvergenceTest {
 				"这一轮的思考");
 	}
 
+	// ── Task 2：长期记忆只投影宿主工具对并保留业务事实 ─────────────────────
+
+	@Test
+	void hostStartExportPairIsOmittedFromMemoryAndProjectedAsBusinessFacts() {
+		String hostId = "host-start-export-" + RUN_ID + "-77";
+		PendingToolCall pending = exportPending(hostId);
+		List<Message> history = new ArrayList<>();
+		history.add(new UserMessage("导出配置"));
+		history.add(assistantWithToolCalls(List.of(
+				new AssistantMessage.ToolCall(hostId, "function", "start_export", "{\"taskId\":\"77\"}"))));
+		history.add(toolResponses(new ToolResponseMessage.ToolResponse(hostId, "start_export",
+				"导出作业已创建（作业 #88）。")));
+
+		List<Message> written = convergeStoredHistory(history, AiContext.of("export", "EXPORT", "SELECT_DEFS",
+				77L, null), pending);
+
+		String facts = factText(written);
+		assertThat(facts).as("宿主导出工具对省略后保留最终事实 target 的实际业务字段")
+			.contains("内部记忆业务事实（非用户输入）", "导出作业：", "taskId=77", "jobId=88",
+					"defCodes=[CFG_A, CFG_B]", "configSummary=CFG_A（配置甲）、CFG_B（配置乙）",
+					"conditions=", "conditionSummary=计税单元：0021")
+			.doesNotContain("files", "serverFiles");
+		assertThat(written).as("内存窗口不得再有宿主工具调用或响应")
+			.noneMatch(message -> message instanceof AssistantMessage assistant
+					&& assistant.getToolCalls().stream().anyMatch(call -> hostId.equals(call.id())))
+			.noneMatch(message -> message instanceof ToolResponseMessage response
+					&& response.getResponses().stream().anyMatch(item -> hostId.equals(item.id())));
+		assertNoOrphanToolResponses(written);
+		assertThat(String.join("\n", this.store.get(RUN_ID).getMessageJson()))
+			.as("快照仍保留宿主工具对原文").contains(hostId, "导出作业已创建（作业 #88）。");
+		PendingToolCall stored = this.store.pending(RUN_ID, hostId);
+		assertThat(stored.getStatus()).isEqualTo(PendingToolCall.EXECUTED);
+		assertThat(stored.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+		assertThat(stored.getPreflight()).containsKey(HostLaunchFinalFact.PREFLIGHT_KEY);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
+		verify(this.transcript, atLeastOnce()).isAppended(eq(SESSION_ID), eq(TENANT_ID), eq(USER_ID),
+				entries.capture(), anyLong());
+		List<TranscriptEntry> transcriptEntries = entries.getAllValues().stream().flatMap(List::stream).toList();
+		assertThat(transcriptEntries).as("Transcript 仍包含宿主 assistant 工具调用")
+			.anyMatch(entry -> "assistant".equals(entry.kind())
+					&& entry.toolCalls().stream().anyMatch(call -> hostId.equals(call.id())));
+		assertThat(transcriptEntries).as("Transcript 仍包含宿主工具结果条目")
+			.anyMatch(entry -> "tool".equals(entry.kind()) && hostId.equals(entry.toolCallId()));
+	}
+
+	@Test
+	void precheckSelectionReviewAndNavigationFactsKeepTheirOwnFields() {
+		String precheckId = "host-start-precheck-" + RUN_ID + "-77";
+		String selectionId = "host-def-form-" + RUN_ID + "-77";
+		String reviewId = "host-review-assign-form-" + RUN_ID + "-77";
+		PendingToolCall precheck = precheckPending(precheckId);
+		PendingToolCall selection = frontendPending(selectionId, "{\"defCodes\":[\"CFG_A\",\"CFG_B\"]}");
+		PendingToolCall review = frontendPending(reviewId, "");
+		List<Message> history = new ArrayList<>();
+		history.add(new UserMessage("导入并复核"));
+		history.add(assistantWithToolCalls(List.of(
+				new AssistantMessage.ToolCall(precheckId, "function", "start_precheck", "{\"taskId\":\"77\"}"),
+				new AssistantMessage.ToolCall(selectionId, "function", AiToolNames.GENERATIVE_FORM, "{}"),
+				new AssistantMessage.ToolCall(reviewId, "function", AiToolNames.GENERATIVE_FORM, "{}"))));
+		history.add(toolResponses(
+				new ToolResponseMessage.ToolResponse(precheckId, "start_precheck", "预检作业已创建（作业 #89）。"),
+				new ToolResponseMessage.ToolResponse(selectionId, AiToolNames.GENERATIVE_FORM,
+						"{\"defCodes\":[\"CFG_A\",\"CFG_B\"]}"),
+				new ToolResponseMessage.ToolResponse(reviewId, AiToolNames.GENERATIVE_FORM,
+						"{\"reviewerId\":\"501\",\"reviewerName\":\"审核员甲\",\"reviewStatus\":\"PENDING_REVIEW\",\"currentStep\":\"REVIEW\"}")));
+
+		List<Message> written = convergeStoredHistory(history, AiContext.of("import", "IMPORT", "UPLOAD", 77L, null),
+				precheck, selection, review);
+
+		String facts = factText(written);
+		String precheckLine = facts.lines().filter(line -> line.startsWith("- 预检作业：")).findFirst().orElseThrow();
+		assertThat(precheckLine).contains("taskId=77", "jobId=89", "mode=ZIP", "defCodes=[CFG_A, CFG_B]",
+						"configSummary=CFG_A（配置甲）、CFG_B（配置乙）", "files=", "serverFiles=", "fileName=a.xlsx",
+						"fileName=b.xlsx")
+			.doesNotContain("importMode", "conditions=", "conditionSummary=");
+		assertThat(facts).as("选择事实取 submittedValues.defCodes").contains("- 配置选择：defCodes=[CFG_A, CFG_B]");
+		String reviewLine = facts.lines().filter(line -> line.startsWith("- 复核：")).findFirst().orElseThrow();
+		assertThat(reviewLine).contains("taskId=77", "reviewerId=501", "reviewerName=审核员甲",
+						"reviewStatus=PENDING_REVIEW", "currentStep=REVIEW")
+			.doesNotContain("reviewerId=null", "reviewName");
+		assertThat(written).noneMatch(message -> message instanceof AssistantMessage assistant
+				&& assistant.getToolCalls().stream().anyMatch(call -> precheckId.equals(call.id())
+						|| selectionId.equals(call.id()) || reviewId.equals(call.id())));
+		assertThat(written).noneMatch(message -> message instanceof ToolResponseMessage response
+				&& response.getResponses().stream().anyMatch(item -> precheckId.equals(item.id())
+						|| selectionId.equals(item.id()) || reviewId.equals(item.id())));
+		assertNoOrphanToolResponses(written);
+	}
+
+	@Test
+	void mixedHostAndOrdinaryToolPairsPreserveOrdinaryPairAndHostIssuedIsNotEnough() {
+		String hostId = "host-start-export-" + RUN_ID + "-77";
+		String ordinaryId = "call-model-check-job";
+		PendingToolCall host = exportPending(hostId);
+		PendingToolCall ordinary = ordinaryPending(ordinaryId, "check_job_status", true, "普通模型结果");
+		List<Message> history = new ArrayList<>();
+		history.add(new UserMessage("查进度并导出"));
+		history.add(assistantWithToolCalls(List.of(
+				new AssistantMessage.ToolCall(hostId, "function", "start_export", "{\"taskId\":\"77\"}"),
+				new AssistantMessage.ToolCall(ordinaryId, "function", "check_job_status", "{\"jobId\":\"88\"}"))));
+		history.add(toolResponses(
+				new ToolResponseMessage.ToolResponse(hostId, "start_export", "导出作业已创建（作业 #88）。"),
+				new ToolResponseMessage.ToolResponse(ordinaryId, "check_job_status", "普通模型结果")));
+
+		List<Message> written = convergeStoredHistory(history, AiContext.of("export", "EXPORT", "SELECT_DEFS",
+				77L, null), host, ordinary);
+
+		AssistantMessage mixed = written.stream()
+			.filter(AssistantMessage.class::isInstance)
+			.map(AssistantMessage.class::cast)
+			.filter(AssistantMessage::hasToolCalls)
+			.findFirst()
+			.orElseThrow(() -> new AssertionError("普通模型工具调用必须保留"));
+		assertThat(mixed.getToolCalls()).extracting(AssistantMessage.ToolCall::id).containsExactly(ordinaryId);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> states = (Map<String, Object>) mixed.getMetadata()
+			.get(ResilientChatService.TOOL_CALL_STATES_KEY);
+		assertThat(states).containsOnlyKeys(ordinaryId);
+		List<String> responseIds = written.stream()
+			.filter(ToolResponseMessage.class::isInstance)
+			.flatMap(message -> ((ToolResponseMessage) message).getResponses().stream())
+			.map(ToolResponseMessage.ToolResponse::id)
+			.toList();
+		assertThat(responseIds).containsExactly(ordinaryId);
+		assertThat(written).anySatisfy(message -> assertThat(message)
+			.isInstanceOfSatisfying(ToolResponseMessage.class, response ->
+					assertThat(response.getResponses()).singleElement()
+						.satisfies(item -> assertThat(item.responseData()).isEqualTo("普通模型结果"))));
+		assertThat(factText(written)).contains("导出作业：", "taskId=77", "jobId=88");
+		assertNoOrphanToolResponses(written);
+		assertThat(this.store.pending(RUN_ID, ordinaryId).isHostIssued())
+			.as("普通模型 pending 即使被统一 hostIssued=true 也无宿主前缀，不得省略").isTrue();
+	}
+
+	@Test
+	void ordinaryHostIssuedPendingWithoutHostPrefixIsPreserved() {
+		String ordinaryId = "call-model-only";
+		PendingToolCall ordinary = ordinaryPending(ordinaryId, "create_task", true, "普通结果");
+		List<Message> history = new ArrayList<>();
+		history.add(new UserMessage("普通工具调用"));
+		history.add(assistantWithToolCalls(List.of(
+				new AssistantMessage.ToolCall(ordinaryId, "function", "create_task", "{}"))));
+		history.add(toolResponses(new ToolResponseMessage.ToolResponse(ordinaryId, "create_task", "普通结果")));
+
+		List<Message> written = convergeStoredHistory(history, AiContext.empty(), ordinary);
+
+		assertThat(written).anySatisfy(message -> assertThat(message)
+			.isInstanceOfSatisfying(AssistantMessage.class, assistant ->
+					assertThat(assistant.getToolCalls()).extracting(AssistantMessage.ToolCall::id)
+						.containsExactly(ordinaryId)));
+		assertThat(written).anySatisfy(message -> assertThat(message)
+			.isInstanceOfSatisfying(ToolResponseMessage.class, response ->
+					assertThat(response.getResponses()).extracting(ToolResponseMessage.ToolResponse::id)
+						.containsExactly(ordinaryId)));
+		assertThat(written).noneMatch(message -> message instanceof UserMessage user
+				&& user.getText().startsWith("内部记忆业务事实"));
+		assertNoOrphanToolResponses(written);
+	}
+
+	@Test
+	void hostPairWithoutFinalFactDoesNotFabricateBusinessFields() {
+		String hostId = "host-start-export-" + RUN_ID + "-77";
+		PendingToolCall pending = exportPending(hostId);
+		pending.setPreflight(Map.of());
+		pending.setResultText("");
+		List<Message> history = new ArrayList<>();
+		history.add(new UserMessage("导出配置"));
+		history.add(assistantWithToolCalls(List.of(
+				new AssistantMessage.ToolCall(hostId, "function", "start_export", "{\"taskId\":\"77\"}"))));
+		history.add(toolResponses(new ToolResponseMessage.ToolResponse(hostId, "start_export", "")));
+
+		List<Message> written = convergeStoredHistory(history, AiContext.empty(), pending);
+
+		assertThat(written).noneMatch(message -> message instanceof AssistantMessage assistant
+				&& assistant.getToolCalls().stream().anyMatch(call -> hostId.equals(call.id())));
+		assertThat(written).noneMatch(message -> message instanceof ToolResponseMessage response
+				&& response.getResponses().stream().anyMatch(item -> hostId.equals(item.id())));
+		assertThat(factText(written)).as("缺失 finalFact 时不得编造 target 字段")
+			.doesNotContain("taskId=", "jobId=", "defCodes=", "configSummary=", "files=", "serverFiles=");
+		assertNoOrphanToolResponses(written);
+	}
+
 	// ───────────────────────── 辅助 ─────────────────────────
+
+	private List<Message> convergeStoredHistory(List<Message> history, AiContext context, PendingToolCall... pendings) {
+		RunSnapshot seeded = this.store.get(RUN_ID);
+		seeded.setMessageJson(this.codec.serializeAll(history));
+		seeded.setContext(context == null ? AiContext.empty().toMap() : context.toMap());
+		this.store.save(seeded);
+		for (PendingToolCall pending : pendings) {
+			this.store.seedPending(RUN_ID, pending);
+		}
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("最终回答"), terminal("stop")));
+		this.store.seedArchive(RUN_ID, FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
+		SseChatEmitter out = this.registry.of(RUN_ID);
+		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), new ArrayList<>(history), out);
+		return memoryWrite();
+	}
+
+	private static AssistantMessage assistantWithToolCalls(List<AssistantMessage.ToolCall> calls) {
+		return AssistantMessage.builder().content("").toolCalls(calls).build();
+	}
+
+	private static ToolResponseMessage toolResponses(ToolResponseMessage.ToolResponse... responses) {
+		return ToolResponseMessage.builder().responses(List.of(responses)).build();
+	}
+
+	private static String factText(List<Message> messages) {
+		return messages.stream()
+			.filter(UserMessage.class::isInstance)
+			.map(Message::getText)
+			.filter(text -> text != null && text.startsWith("内部记忆业务事实"))
+			.findFirst()
+			.orElse("");
+	}
+
+	private static void assertNoOrphanToolResponses(List<Message> messages) {
+		Set<String> calls = new HashSet<>();
+		Set<String> responses = new HashSet<>();
+		for (Message message : messages) {
+			if (message instanceof AssistantMessage assistant) {
+				for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+					calls.add(call.id());
+				}
+			}
+			if (message instanceof ToolResponseMessage response) {
+				for (ToolResponseMessage.ToolResponse item : response.getResponses()) {
+					responses.add(item.id());
+				}
+			}
+		}
+		assertThat(responses).as("不得存在无 assistant tool_call 的孤儿 tool response").isSubsetOf(calls);
+	}
+
+	private static PendingToolCall exportPending(String toolCallId) {
+		Map<String, Object> target = new LinkedHashMap<>();
+		target.put("taskId", "77");
+		target.put("jobId", "88");
+		target.put("defCodes", List.of("CFG_A", "CFG_B"));
+		target.put("configSummary", "CFG_A（配置甲）、CFG_B（配置乙）");
+		target.put("conditions", Map.of("fields", List.of(Map.of("fieldCode", "taxCalcCommunityCode",
+				"operator", "IN", "value", List.of("0021")))));
+		target.put("conditionSummary", "计税单元：0021");
+		HostLaunchFinalFact fact = new HostLaunchFinalFact(target, "导出作业已创建（作业 #88）。");
+		PendingToolCall pending = hostPending(toolCallId, "start_export", PendingToolCall.KIND_CONFIRM,
+				PendingToolCall.EXECUTED);
+		pending.setResultText(fact.message());
+		pending.setPreflight(Map.of(HostLaunchFinalFact.PREFLIGHT_KEY, fact.toMap()));
+		return pending;
+	}
+
+	private static PendingToolCall precheckPending(String toolCallId) {
+		Map<String, Object> target = new LinkedHashMap<>();
+		target.put("taskId", "77");
+		target.put("jobId", "89");
+		target.put("mode", "ZIP");
+		target.put("defCodes", List.of("CFG_A", "CFG_B"));
+		target.put("configSummary", "CFG_A（配置甲）、CFG_B（配置乙）");
+		target.put("files", List.of(Map.of("uploadFileId", "up-1", "fileName", "import.zip", "type", "zip",
+				"coveredDefCodes", List.of("CFG_A", "CFG_B"))));
+		target.put("serverFiles", List.of(
+				Map.of("defCode", "CFG_A", "fileName", "a.xlsx", "fileType", "excel"),
+				Map.of("defCode", "CFG_B", "fileName", "b.xlsx", "fileType", "excel")));
+		HostLaunchFinalFact fact = new HostLaunchFinalFact(target, "预检作业已创建（作业 #89）。");
+		PendingToolCall pending = hostPending(toolCallId, "start_precheck", PendingToolCall.KIND_CONFIRM,
+				PendingToolCall.EXECUTED);
+		pending.setResultText(fact.message());
+		pending.setPreflight(Map.of(HostLaunchFinalFact.PREFLIGHT_KEY, fact.toMap()));
+		return pending;
+	}
+
+	private static PendingToolCall frontendPending(String toolCallId, String resultText) {
+		PendingToolCall pending = hostPending(toolCallId, AiToolNames.GENERATIVE_FORM, PendingToolCall.KIND_FRONTEND,
+				PendingToolCall.FRONTEND_RESULT);
+		pending.setResultText(resultText);
+		return pending;
+	}
+
+	private static PendingToolCall ordinaryPending(String toolCallId, String name, boolean hostIssued,
+			String resultText) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(toolCallId);
+		pending.setName(name);
+		pending.setType("function");
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setOutcome(ToolOutcome.OK.wire());
+		pending.setExecuted(true);
+		pending.setHostIssued(hostIssued);
+		pending.setTranscriptSegmentRequired(false);
+		pending.setResultText(resultText);
+		return pending;
+	}
+
+	private static PendingToolCall hostPending(String toolCallId, String name, String kind, String status) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(toolCallId);
+		pending.setName(name);
+		pending.setType("function");
+		pending.setKind(kind);
+		pending.setStatus(status);
+		pending.setOutcome(ToolOutcome.OK.wire());
+		pending.setExecuted(true);
+		pending.setHostIssued(true);
+		pending.setTranscriptSegmentRequired(false);
+		return pending;
+	}
 
 	private FrameWire runTurn() {
 		this.store.seedArchive(RUN_ID, FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
