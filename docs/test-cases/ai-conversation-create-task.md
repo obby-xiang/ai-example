@@ -455,3 +455,26 @@
 - 真实验收过程中首轮脚本因等待旧版固定收尾文案超时（当前 BASE `start_precheck` 后模型为普通总结文案，预检作业 #609 已真实 COMPLETED/errorCount=0），改为等待环形结束 + 预检作业完成后重跑通过；首轮残留证据隔离在 `runtime/main-first-attempt/`。
 - 清理：`<LOGIC_ITEMS>/review-task-refresh/runtime/logs/cleanup.txt` 记录 `TaskStop` 后端（Java PID 34376）与前端（残留 Vite node PID 28444 已 `taskkill /F`）、临时 `frontend/node_modules` junction 与 `frontend/dist` 删除（主仓 `node_modules` 完好）、8081/5202 最终 `NO_LISTENERS`；未触碰主仓、固定收尾 worktree 与并行任务的服务。
 - NOT_RUN：停止轮已受理在真实浏览器中的注入验证（仅 Vitest 覆盖）；真实浏览器中英文切换文案核验（仅 zh-CN 实测，en-US 键已同步）；后端未改动故未执行后端测试；全量前端测试未整体运行（仅聚焦 + 相关回归，既有基线失败不属本次范围）。
+
+## 21. AI 空态快捷操作 A 组图标（quick-action-icon-a）
+
+本节验收 AI 面板空态快捷操作由文本符号替换为用户选定的 A 组 `@element-plus/icons-vue` 图标：`listDefs=Search`、`createTask=Upload`（导出送出系统）、`createImportTask=Download`（导入带入系统）、`knowledgeQa=ChatDotRound`；保留原 26×26 浅蓝图标容器与 16×16 SVG，不改文案、顺序、回填不发送、覆盖确认、可用性闸或其他 UI。**实际证据为前端 Vitest、`npm run build` 与真实浏览器验收；未执行真实模型对话、后端测试与全量前端测试。**
+
+| 用例编号 | 场景 | 前置/输入 | 预期 | 实际证据 |
+| --- | --- | --- | --- | --- |
+| `quick-action-icon-a-component-mapping` | 各 chip 图标组件与尺寸 | 空态渲染 `suggestion-chip`（`listDefs/createTask/createImportTask/knowledgeQa`） | 各 chip 内 `findAllComponents` 对预期组件严格恰 1 次、其余三项 0 次；图标容器 26×26 且文本为空；SVG 16×16、`viewBox=0 0 1024 1024`；顺序与 `aria-label` 不变 | `frontend/tests/ai-followup-suggestions.spec.ts`（“空态 chips 使用 A 组 Element Plus 图标组件…”）；真实浏览器 25/25 项检查通过 |
+| `quick-action-icon-a-import-direction` | 导入/导出方向 | IMPORT 用例点击 `createImportTask`；真实浏览器核对导出与导入 SVG 路径 | `createImportTask` 恰含 `Download` 组件（向下箭头落入托盘，带入系统）；`createTask` 恰含 `Upload` 组件（向上箭头离开托盘，送出系统）；两者路径互斥 | `frontend/tests/ai-followup-suggestions.spec.ts`（IMPORT/导出对照）；`runtime/real-browser-result.json` 的 `export-uses-upload-path`、`import-uses-download-path` |
+| `quick-action-icon-a-backfill-controls` | 四项回填不发送与 knowledgeQa 控制 | 空草稿依次点击四项 chips | 分别回填 `列出全部配置定义`、`创建导出配置任务`、`创建导入配置任务`、`知识库里有哪些内容？给我举3个例子`；`api.chat` 不调用；无覆盖弹窗 | `frontend/tests/ai-followup-suggestions.spec.ts` 四条回填用例；真实浏览器 `fill-*` 与 `no-chat-request-during-fills` |
+| `quick-action-icon-a-overwrite-cancel` | 覆盖取消与既有交互回归 | 草稿输入 `保留的原始草稿-不覆盖` 后点击 IMPORT chip 并取消；运行既有编辑/快捷消息覆盖确认 spec | 弹出“覆盖输入/输入框已有内容…”；取消后原草稿不变且无 chat 请求；既有覆盖取消/确认语义不变 | 真实浏览器 `overwrite-*` 三项检查；`frontend/tests/ai-panel-edit-copy-only-20261030.spec.ts` 7/7 通过 |
+| `quick-action-icon-a-narrow-layout` | 窄栏面板与图标尺寸 | 真实浏览器 360/900、320/900 视口 | 面板与空态卡片无横向溢出、四个 chip 不溢出；图标仍 16×16、容器 26×26、按钮目标 ≥44px；截图留档 | `runtime/real-browser-result.json` `narrow-360/320-*`；`runtime/screenshots/05-narrow-360.png`、`05-narrow-320.png` |
+
+### 21.1 共同证据与 NOT_RUN 口径
+
+- RED/GREEN（worktree `frontend`）：RED `npx vitest run tests/ai-followup-suggestions.spec.ts` → `2 failed | 5 passed (7)`（IMPORT 组件断言与四 chip 组件断言失败；既有回填控制与顺序/U3 通过），日志 `<LOGIC_ITEMS>/quick-action-icon-a/logs/task-1-red.log`；GREEN 同命令 → `7 passed (7)`（`task-1-green-focused.log`）。
+- 三个目标 spec：`npx vitest run tests/ai-followup-suggestions.spec.ts tests/overdesign-removal-surface.spec.ts tests/ai-panel-edit-copy-only-20261030.spec.ts` → `Test Files 3 passed (3)`、`Tests 25 passed (25)`（7+11+7），日志 `task-1-green-three-specs.log`。
+- 构建：`cd frontend && npm run build`（`vue-tsc --noEmit && node scripts/build.mjs`）exit 0，`✓ 3307 modules transformed`、`✓ built in 39.70s`，日志 `task-1-build.log`。
+- 真实浏览器：Playwright Chromium（headless）访问 worktree 前端 5202 + worktree 后端 8081（固定 htax DB、默认 profile、12 migrations、`deepseek-flash`、`keyRef=ENV`、`redis.available=true`），25/25 项检查通过、`failed:[]`、console/page error 0；`<LOGIC_ITEMS>/quick-action-icon-a/runtime/real-browser-result.json`、`real-browser-run.log`、`screenshots/01-empty-state-a-icons.png`、`02-after-import-backfill.png`、`03-overwrite-dialog.png`、`04-after-cancel.png`、`05-narrow-360.png`、`05-narrow-320.png`。
+- 真实页面 360/320 整页文档因既有任务中心表格/头部存在横向滚动，非 AI 面板或本次图标改动；窄栏断言仅针对 AI 面板、空态卡片与 chips（面板/卡片/四个 chip 均无溢出）。
+- 清理：后端任务 `bash-meqyy057` 与前端任务 `bash-7lgqapdu` 已 `TaskStop`，残留 Vite PID 35652 终止，临时 `frontend/node_modules` junction 与 `frontend/dist` 删除，8081/5202 最终 `NO_LISTENERS`（`logs/cleanup.txt`）。
+- NOT_RUN：真实模型对话（本任务只验证静态图标与回填/覆盖交互，未发起 chat）、后端测试（无后端源码改动）、全量前端测试、英文界面、Firefox/Safari 与真实触屏设备；`docs/delivery/development-standards-review.json` 与提交/推送留待独立审查、K3.1 Pro 终审后的提交期。
+- 同步说明：本批提交前 main 已前移至 `7548f564`（含 §19 工具跳结算、§20 review-task-refresh），本节顺延为 §21，生产/测试文件改动与既有文档内容均保留。

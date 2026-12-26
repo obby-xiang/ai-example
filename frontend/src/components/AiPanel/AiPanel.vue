@@ -298,7 +298,7 @@
               >
                 <span
                     class="grid h-[26px] w-[26px] flex-none place-items-center rounded-[7px] bg-[#eff4ff] text-[13px] font-semibold text-[#2563eb]"
-                    aria-hidden="true">{{ chip.icon }}</span>
+                    aria-hidden="true"><component :is="chip.icon" class="h-[16px] w-[16px]" /></span>
                 <span class="min-w-0 flex-1">
               <span class="block text-[12.4px] font-medium leading-[1.45] text-[#1f2328]">{{
                   t(`ai.suggestions.${chip.title}`)
@@ -1343,7 +1343,7 @@
 import {computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch} from 'vue'
 import type {ComponentPublicInstance} from 'vue'
 import {head, isArray, isEmpty, isFinite, isNil, isObjectLike, join, last, replace, size, split, startsWith, toLower, toUpper, trim} from 'lodash'
-import {ArrowRight} from '@element-plus/icons-vue'
+import {ArrowRight, ChatDotRound, Download, Search, Upload} from '@element-plus/icons-vue'
 import {ElMessageBox} from 'element-plus'
 import {useAiStore} from '@/stores/ai'
 import {useI18n} from 'vue-i18n'
@@ -2172,10 +2172,10 @@ const isChipsAvailable = computed(
     () => !shouldBlockSendByHealth.value && !isIdentityBlocked.value && ai.canSend && !ai.suspended && ai.pendingToolCall === null
 )
 const visibleEmptyStateChips = [
-  {id: 'listDefs', title: 'listDefsTitle', prompt: 'listDefsPrompt', hint: 'listDefsHint', icon: '≡'},
-  {id: 'createTask', title: 'createTaskTitle', prompt: 'createTaskPrompt', hint: 'createTaskHint', icon: '+'},
-  {id: 'createImportTask', title: 'createImportTaskTitle', prompt: 'createImportTaskPrompt', hint: 'createImportTaskHint', icon: '↑'},
-  {id: 'knowledgeQa', title: 'knowledgeQaTitle', prompt: 'knowledgeQaPrompt', hint: 'knowledgeQaHint', icon: '?'}
+  {id: 'listDefs', title: 'listDefsTitle', prompt: 'listDefsPrompt', hint: 'listDefsHint', icon: Search},
+  {id: 'createTask', title: 'createTaskTitle', prompt: 'createTaskPrompt', hint: 'createTaskHint', icon: Upload},
+  {id: 'createImportTask', title: 'createImportTaskTitle', prompt: 'createImportTaskPrompt', hint: 'createImportTaskHint', icon: Download},
+  {id: 'knowledgeQa', title: 'knowledgeQaTitle', prompt: 'knowledgeQaPrompt', hint: 'knowledgeQaHint', icon: ChatDotRound}
 ] as const
 
 /**

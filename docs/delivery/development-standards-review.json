@@ -710,6 +710,62 @@
           "reason": "逐 hunk 审查最终暂存 9 文件（6 纳管 + 2 测试排除 + ledger 自身排除），fingerprint=sha256:30d3c08f3041abc8ad548bde5276ac3393ee975969c3f3f3c898fecea74ecca3；聚焦三文件 38/38（task-1-b1b2-green.log）、npm run build exit 0（task-1-b1b2-build.log，3307 modules、32.44s）、真实模型/浏览器 main 14/14、refresh 15/15、switch 11/11（runtime/*/result.json，沿用既有证据本轮未重跑）、相关回归 11 个失败在 BASE 主仓复现为既有失败；独立 DeepSeek 复审与路径短复审通过、K3.1 Pro FINAL-REVIEW-3 APPROVED；已同步 origin/main 844327b5 保留 main 文档 §15–§19 与本批 §20；git diff --cached --check EXIT=0；check-d6-sync --standards 与真实 pre-commit 通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f9aefff4f99f0da15c7079719ac5670d18091c6c36dd776a2e100e72c51c297f",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2115 逐文件逐 hunk 审查最终暂存 3 文件（2 个纳管 + 1 个测试文件按 v4 排除）：frontend/src/components/AiPanel/AiPanel.vue 3 个 hunk 与终审 FINAL-REVIEW 一致（:1346 复用现有 @element-plus/icons-vue 增加 Search/Upload/Download/ChatDotRound 导入；:298-301 保留 26×26 浅蓝容器仅将文本改为 component :is 并加 h-[16px] w-[16px]；:2174-2179 四项 icon 组件映射 listDefs=Search、createTask=Upload、createImportTask=Download、knowledgeQa=ChatDotRound）；docs/test-cases/ai-conversation-create-task.md 新增 §21（提交前已同步 origin/main 7548f564，保留 main 的 §19 工具跳结算与 §20 review-task-refresh，本批由终审时 §19 顺延为 §21，新增 sync 说明一行，双方文档均保留）；测试 frontend/tests/ai-followup-suggestions.spec.ts 按 v4 排除于指纹与 files。同步后实际重跑三目标 spec 25/25（task-1-post-sync-tests.log）、npm run build exit 0（task-1-post-sync-build.log，3307 modules、27.68s）；真实浏览器 25/25 证据沿用（生产/测试 blob 与终审一致）；独立 DeepSeek INDEPENDENT-REVIEW 与 K3.1 Pro FINAL-REVIEW 均 APPROVED；git diff --cached --check exit 0；check-d6-sync --standards 与真实 pre-commit 通过。",
+      "reviewedAt": "2026-12-26T12:24:10+08:00",
+      "reviewer": "提交门禁复核 agent-2115（DeepSeek/deepseek-flash）逐文件逐 hunk 审查最终暂存；独立 DeepSeek INDEPENDENT-REVIEW（agent-2117）与 K3.1 Pro FINAL-REVIEW（agent-2164）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "AI 空态快捷操作图标由文本符号（≡/+/↑/?）替换为 A 组 @element-plus/icons-vue 组件：listDefs=Search、createTask=Upload（导出送出系统）、createImportTask=Download（导入带入系统）、knowledgeQa=ChatDotRound；保留 26×26 浅蓝图标容器与 16×16 SVG，动态 component 仅增加 h-[16px] w-[16px]。",
+          "reason": "用户选定 A 组图标并要求只改图标；方案经 PLAN-REVIEW-2 APPROVED，施工/独立审查/K3.1 Pro 终审均 APPROVED。",
+          "impact": "仅空态快捷 chip 的图标展示与渲染组件变化；标题、hint、顺序、aria-label、回填不发送、覆盖确认、可用性闸及其他 UI 均不变；由 25/25 目标与相关 spec、npm run build 与 25/25 真实浏览器证据覆盖。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 §21（:459 起 23 行）：5 条图标/方向/回填/覆盖取消/窄栏用例与 RED/GREEN、三 spec、build、真实浏览器 25/25、清理及 NOT_RUN 边界；同步 origin/main 7548f564 后保留 main 的 §19（工具跳结算）与 §20（review-task-refresh），本批顺延为 §21，并注明同步说明；无路径残留。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 个生产 hunk：导入行增加 ChatDotRound/Download/Search/Upload（复用 package.json:17 既有 ^2.3.1，无新增依赖）；图标容器类名与 aria-hidden 不变，内容改为 <component :is=\"chip.icon\" class=\"h-[16px] w-[16px]\" />；visibleEmptyStateChips 四项 icon 改为组件引用，id/title/prompt/hint 顺序与 fillPreset/覆盖确认/可用性闸未改；vue-tsc + build 实际通过。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 frontend/package.json 既有 @element-plus/icons-vue ^2.3.1 的 Search/Upload/Download/ChatDotRound 命名导出，未新增或升级依赖；图标尺寸使用现有 Tailwind 任意值类 h-[16px] w-[16px]，与文件既有写法一致；未新增 lodash 或自写工具。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 源码改动；生产改动仅为 Vue 模板动态组件与现有图标库导入，未新增集合/空值/Boolean/JSON 接口或 Java 方法。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志、异常出口、错误文案、重试或脱敏逻辑；图标替换不改变点击与覆盖确认异常路径。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "空态 chips 图标改为 Element Plus A 组组件：导出 Upload（向上）、导入 Download（向下），保留 26×26 浅蓝容器与 16×16 SVG；文案、顺序、aria-label、回填不发送、覆盖取消/确认与可用性闸未变，25/25 真实浏览器与目标测试覆盖。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE、Redis 键/脚本、状态机、并发或持久化逻辑；仅替换前端图标渲染组件。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无编解码、截断、字素簇或流式帧解析变化；移除文本符号改为 SVG 组件，文档为 UTF-8。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查最终暂存 3 文件（2 纳管 + 1 测试排除），fingerprint=sha256:f9aefff4f99f0da15c7079719ac5670d18091c6c36dd776a2e100e72c51c297f；同步 origin/main 7548f564 后重跑三目标 spec 25/25（task-1-post-sync-tests.log）与 npm run build exit 0（task-1-post-sync-build.log，27.68s）；真实浏览器 25/25 证据沿用；INDEPENDENT-REVIEW 与 FINAL-REVIEW 均 APPROVED；推送后回归在提交时为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

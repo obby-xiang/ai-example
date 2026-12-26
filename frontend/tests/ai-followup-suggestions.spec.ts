@@ -3,9 +3,17 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { ChatDotRound, Download, Search, Upload } from '@element-plus/icons-vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
+
+const expectedChipIcons = [
+  { id: 'listDefs', component: Search },
+  { id: 'createTask', component: Upload },
+  { id: 'createImportTask', component: Download },
+  { id: 'knowledgeQa', component: ChatDotRound }
+] as const
 
 const api = vi.hoisted(() => ({
   health: vi.fn(),
@@ -114,13 +122,51 @@ describe('空态 chips 选择后回填（不发送）', () => {
     expect(importChip.exists()).toBe(true)
     expect(importChip.text()).toContain('导入任务创建')
     expect(importChip.text()).toContain('确认创建后，再选择配置并上传文件')
-    expect(importChip.findAll('span[aria-hidden="true"]')[0]?.text()).toBe('↑')
+    expect(importChip.findAllComponents(Download)).toHaveLength(1)
 
     await importChip.trigger('click')
     await flushPromises()
 
     expect(composerValue(wrapper)).toBe('创建导入配置任务')
     expect(api.chat).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('知识问答：knowledgeQa 选择后回填“知识库里有哪些内容？给我举3个例子”且不发送', async () => {
+    const wrapper = await mountPanel()
+
+    const knowledgeChip = wrapper.find('[data-testid="suggestion-chip"][data-suggestion-id="knowledgeQa"]')
+    expect(knowledgeChip.exists()).toBe(true)
+    expect(knowledgeChip.text()).toContain('配置知识问答')
+    expect(knowledgeChip.text()).toContain('询问配置概念、使用方法和常见问题')
+
+    await knowledgeChip.trigger('click')
+    await flushPromises()
+
+    expect(composerValue(wrapper)).toBe('知识库里有哪些内容？给我举3个例子')
+    expect(api.chat).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('空态 chips 使用 A 组 Element Plus 图标组件：各 chip 内严格一个对应组件、26×26 容器与 16×16 SVG', async () => {
+    const wrapper = await mountPanel()
+
+    for (const { id, component } of expectedChipIcons) {
+      const chip = wrapper.find(`[data-testid="suggestion-chip"][data-suggestion-id="${id}"]`)
+      expect(chip.exists(), id).toBe(true)
+      expect(chip.findAllComponents(component), id).toHaveLength(1)
+      for (const other of expectedChipIcons) {
+        expect(chip.findAllComponents(other.component), `${id} contains ${other.id}`).toHaveLength(other.id === id ? 1 : 0)
+      }
+      const iconBox = chip.findAll('span[aria-hidden="true"]')[0]
+      expect(iconBox.classes(), id).toEqual(expect.arrayContaining(['h-[26px]', 'w-[26px]']))
+      expect(iconBox.text(), id).toBe('')
+      const svg = iconBox.find('svg')
+      expect(svg.exists(), id).toBe(true)
+      expect(svg.classes(), id).toEqual(expect.arrayContaining(['h-[16px]', 'w-[16px]']))
+      expect(svg.attributes('viewBox'), id).toBe('0 0 1024 1024')
+    }
+
     wrapper.unmount()
   })
 
