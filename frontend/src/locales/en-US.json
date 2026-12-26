@@ -382,7 +382,7 @@
       "template": "Download",
       "templateLabel": "Template",
       "downloading": "Downloading…",
-      "modeLabel": "File type",
+      "modeLabel": "Upload files",
       "modeExcel": "Excel",
       "modeZip": "ZIP archive",
       "chooseFile": "File",

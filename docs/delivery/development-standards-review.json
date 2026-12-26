@@ -380,6 +380,72 @@
           "reason": "逐文件逐 hunk 核对最终暂存 7 文件（4 纳管 + 2 测试排除 + ledger），fingerprint=sha256:2910a36c3203f811dbb2ad077a033b773cfe8b8d8e871adeb4629850755ffb8e；已 rebase 到 origin/main 38de4721，冲突仅测试文档章节编号（对方 §15、本批顺延 §16）与 ledger 追加，均保留双方内容且产品代码/文案/测试零改写；4 处本机绝对证据路径已改 <LOGIC_ITEMS> 占位符；独立 DeepSeek agent-2115 与 K3.1 Pro agent-2157 均 APPROVED；16 项前端测试 GREEN、build 退出 0、真实浏览器 15/15 检查见既有证据，本提交阶段重跑仅限批准范围回归，推送后回归在提交时为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:001d26429806c67775a34719403b7ee0c39976561a8800ffd4a1f18661be2829",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2117 逐文件逐 hunk 审查最终暂存 6 文件（4 个纳管 + 1 个测试文件按 v4 排除 + ledger 自身）：ImportPrepareCard.vue 仅模板 54-110 区域把旧独立 radio 行改为“上传文件”标签在上、工具行内 choose→radiogroup→count，并调整 RADIO_GROUP 加 flex-none、TOOLBAR_ROW 去 justify-between、FILE_LIST_COUNT 加 ml-auto 三个既有样式常量，模板/事件/输入属性与 <script> 方法/watch/computed/props 均无 diff，且保留 origin/main 38de4721 的 activeErrorKey uploading/busy 条件；zh-CN.json:382 与 en-US.json:382 仅改 ai.importPrepare.modeLabel 为“上传文件”/“Upload files”；import-prepare-card.spec.ts 替换旧结构断言并新增中英文标签/顺序/相邻/字重/计数断言。已同步 origin/main f2bece10：stash→checkout f2bece10→stash pop，ImportPrepareCard.vue、locale 与 spec 自动合并无冲突（保留 38de4721 的 ImportPrepareCard 既有改动与 f2bece10 的 3 个上传窗口测试），仅 docs/test-cases/ai-conversation-create-task.md 冲突，按“保留对方 §15/§16 全文、本批顺延为 §17/§17.1”解决；合并后直接测试 71 passed (71)。独立 DeepSeek 审查 agent-2114 与 K3.1 Pro 终审 agent-2158 均 APPROVED；既有 RED 3 failed/65 passed、GREEN 68/68、build 退出 0（built in 41.77s）与真实浏览器 420/360/250/240 证据沿用；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T11:36:41+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2117）；独立 DeepSeek 审查 agent-2114 与 K3.1 Pro 终审 agent-2158 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "上传卡上传方式标签由“文件类型”改为“上传文件”（英文 File type → Upload files）且不加粗；选择本地文件按钮、表格文件/压缩文件单选组、计数改为同一 flex flex-wrap 工具行内按 choose→radiogroup→count 排列，单选组 flex-none 紧邻按钮、计数 ml-auto flex-none 独立右对齐，工具栏去掉 justify-between，窄栏时计数独立换行、单选组整体换行。",
+          "reason": "用户 2026-12-26 明确“不加粗；文件格式改成上传文件；把单选取表格文件、压缩文件放选择本地文件按钮右侧，靠近按钮但不影响右侧计数；只涉及展示修改”；批准方案 PLAN 与 PLAN-REVIEW 已 APPROVED。",
+          "impact": "仅上传卡展示文案与布局 class/模板节点变化；原 radiogroup role/aria、radio name/value/:checked/:disabled/@change、隐藏 file input accept/multiple/disabled/aria/@change、选择按钮事件、计数 selectedCountText 以及上传/预检/计数/API 状态逻辑全部不变；既有 65 项逻辑用例与合并后 71 项 ImportPrepareCard 测试通过，真实浏览器 420/360/250/240 布局与交互证据沿用。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "新增 §17（:368-387）：记录 import-prepare-upload-label-layout 的标签文案/字重、工具行顺序与计数右对齐、420/360/250/240 真实浏览器测量、模式切换/选文件零上传、构建与 RED/GREEN 证据及 NOT_RUN 边界；同步 origin/main f2bece10 时对方已占用 §15（import-upload-error-guard）与 §16（quick-action-import），故保留双方全文并将本批顺延为 §17/§17.1，正文未改写；证据路径为相对 runtime/task-1-*.log，无本机绝对路径或用户名。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对模板 54-110：旧独立 role=radiogroup 行移除，原 label（id=import-prepare-mode-label）保留在工具行上方，工具行内依次为选择按钮、原 radiogroup（含原 radio-group 与两 radio 原属性/事件）、计数；三个样式常量 RADIO_GROUP +flex-none、TOOLBAR_ROW 去 justify-between、FILE_LIST_COUNT +ml-auto；未改任何方法、watch、computed、props、事件、输入属性；38de4721 的 activeErrorKey uploading/busy 展示条件仍在（:806）。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对 :382：仅 ai.importPrepare.modeLabel 由 'File type' 改为 'Upload files'，JSON 合法；其他键未改。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对 :382：仅 ai.importPrepare.modeLabel 由 '文件类型' 改为 '上传文件'，JSON 合法；其他键未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅复用既有 Tailwind class（flex/flex-wrap/flex-none/ml-auto/gap-* 等）与 Vue/i18n 标签，未新增依赖、组件、lodash 或字符串工具调用，也无手写样式或脚本。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无 Java 或 TypeScript 方法、类型签名、集合/Map/数组接口改动；仅 Vue 模板节点搬移、3 个既有样式字符串常量与 2 个 locale 值，未涉及空值、BooleanUtils、行数/复杂度、命名或 JSON 字段变更。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志、异常出口、重试或前端错误展示；模板中的错误区 activeErrorText/render 条件与脚本 catch 均无 diff，错误文案键未改。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "上传卡标签中文“上传文件”/英文 Upload files 且不加粗，单选组移到选择按钮右侧紧邻、计数 ml-auto 独立右对齐、窄栏整体换行无重叠溢出；未改卡片结构、滚动、其他文案或交互逻辑，中英文同步且真实浏览器 420/360/250/240 测量与截图佐证。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "无 API/SSE/Redis/状态机/并发/持久化变更；accept/multiple、setMode、openFilePicker、onFilesPicked、selectedCountText 及上传/预检/计数逻辑原样保留，仅展示节点与 class 调整。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无流式解析、编解码、截断、代理对或字素簇逻辑变化；仅静态中文/英文文案与模板 class，文件 UTF-8、空格缩进。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 6 文件（4 纳管 + 1 测试排除 + ledger），fingerprint=sha256:001d26429806c67775a34719403b7ee0c39976561a8800ffd4a1f18661be2829；已同步 origin/main f2bece10，冲突仅测试用例文档章节编号（保留对方 §15/§16，本批顺延 §17/§17.1），ImportPrepareCard.vue/spec 自动合并保留双方改动，合并后直接测试 71/71 passed；独立 DeepSeek agent-2114 与 K3.1 Pro agent-2158 均 APPROVED；既有 RED 3 failed/65 passed、GREEN 68/68、build 退出 0、真实浏览器 420/360/250/240 与交互证据沿用；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

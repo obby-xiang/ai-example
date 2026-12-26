@@ -187,13 +187,13 @@ beforeEach(() => {
 })
 
 describe('ImportPrepareCard：卡面结构、模板与本地暂存', () => {
-  it('单配置空态：模板链接、文件类型 radio、隐藏 file input、计数、空列表与禁用提交', async () => {
+  it('单配置空态：模板链接、上传文件 radio、隐藏 file input、计数、空列表与禁用提交', async () => {
     const wrapper = mountCard()
     await flushPromises()
 
     expect(wrapper.find('[data-testid="import-prepare-card"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('模板')
-    expect(wrapper.text()).toContain('文件类型')
+    expect(cardTestId(wrapper, 'import-prepare-mode-label').text().trim()).toBe('上传文件')
     const template = cardTestId(wrapper, 'import-prepare-template')
     expect(template.text()).toContain('下载')
     expect(template.classes().join(' ')).toContain('no-underline')
@@ -211,55 +211,94 @@ describe('ImportPrepareCard：卡面结构、模板与本地暂存', () => {
     wrapper.unmount()
   })
 
-  it('模板行与文件类型行是两个独立表单项：各占一行、顺序正确且标签与控件保持同一行', async () => {
+  it('上传文件行：标签在工具行上方且不加粗；选择按钮、单选组、计数同一行按序排列，单选组紧邻按钮并整体换行，计数独立右对齐', async () => {
     const wrapper = mountCard()
     await flushPromises()
 
+    const following = Node.DOCUMENT_POSITION_FOLLOWING
     const templateField = cardTestId(wrapper, 'import-prepare-template-field')
-    const modeField = cardTestId(wrapper, 'import-prepare-mode-field')
-    // 两个独立容器：互不嵌套，且不再共处同一个横向行容器。
-    expect(wrapper.find('[data-testid="import-prepare-options-row"]').exists()).toBe(false)
-    expect(templateField.element.contains(modeField.element)).toBe(false)
-    expect(modeField.element.contains(templateField.element)).toBe(false)
-    // 顺序：模板在前、文件类型在后；两者同属纵向堆叠列（各占一行）。
-    const column = templateField.element.parentElement
-    expect(column).not.toBeNull()
-    expect(modeField.element.parentElement).toBe(column)
-    expect(column?.classList.contains('flex-col')).toBe(true)
-    expect((templateField.element.compareDocumentPosition(modeField.element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
-
-    // 每个表单项自身 label+控件同一行、不换行；文件类型 radio 横排。
-    expect(templateField.classes()).toEqual(expect.arrayContaining(['flex', 'items-center']))
-    expect(templateField.classes()).not.toContain('flex-wrap')
-    expect(modeField.classes()).toEqual(expect.arrayContaining(['flex', 'items-center']))
-    expect(modeField.classes()).not.toContain('flex-wrap')
-    expect(modeField.attributes('role')).toBe('radiogroup')
-    expect(modeField.attributes('aria-labelledby')).toBe('import-prepare-mode-label')
-
     const templateLabel = cardTestId(wrapper, 'import-prepare-template-label')
     const templateButton = cardTestId(wrapper, 'import-prepare-template')
     const modeLabel = cardTestId(wrapper, 'import-prepare-mode-label')
+    const choose = cardTestId(wrapper, 'import-prepare-choose')
+    const modeField = cardTestId(wrapper, 'import-prepare-mode-field')
     const radioGroup = cardTestId(wrapper, 'import-prepare-radio-group')
-    expect(templateLabel.element.parentElement).toBe(templateField.element)
-    expect(templateButton.element.parentElement).toBe(templateField.element)
-    expect(templateLabel.classes()).not.toContain('block')
-    expect(templateLabel.classes()).toContain('whitespace-nowrap')
-    expect(modeLabel.element.parentElement).toBe(modeField.element)
-    expect(radioGroup.element.parentElement).toBe(modeField.element)
-    expect(modeLabel.classes()).not.toContain('block')
-    expect(modeLabel.classes()).toContain('whitespace-nowrap')
-    expect(radioGroup.classes()).toContain('flex')
-    expect(radioGroup.classes()).not.toContain('flex-wrap')
-    expect(radioGroup.findAll('input[type="radio"]')).toHaveLength(2)
-
-    // 提示行仍在两行之后、底部操作按钮之前。
+    const count = cardTestId(wrapper, 'import-prepare-count')
     const hint = cardTestId(wrapper, 'import-prepare-action-hint')
     const submit = cardTestId(wrapper, 'import-prepare-submit')
-    expect((modeField.element.compareDocumentPosition(hint.element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
-    expect((hint.element.compareDocumentPosition(submit.element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
-    expect(wrapper.find('[data-testid="import-prepare-choose"]').exists()).toBe(true)
+
+    // 中英文标签资源与中文渲染文案精确，不加粗。
+    expect(zhCN.ai.importPrepare.modeLabel).toBe('上传文件')
+    expect(enUS.ai.importPrepare.modeLabel).toBe('Upload files')
+    expect(modeLabel.text().trim()).toBe('上传文件')
+    expect(modeLabel.classes()).not.toContain('font-semibold')
+    expect(modeLabel.classes()).not.toContain('font-bold')
+    expect(modeLabel.classes()).not.toContain('font-medium')
+
+    // 模板行保持原样，仍是独立表单项（标签 + 下载按钮同一行）。
+    expect(templateLabel.element.parentElement).toBe(templateField.element)
+    expect(templateButton.element.parentElement).toBe(templateField.element)
+    expect(templateField.classes()).toEqual(expect.arrayContaining(['flex', 'items-center']))
+
+    // 上传标签位于工具行上方：在模板行之后、工具行控件之前，且不在工具行内。
+    const row = choose.element.parentElement
+    expect(row).not.toBeNull()
+    expect(row?.contains(modeLabel.element)).toBe(false)
+    expect(templateField.element.contains(modeLabel.element)).toBe(false)
+    expect((templateField.element.compareDocumentPosition(modeLabel.element) & following) !== 0).toBe(true)
+    expect((modeLabel.element.compareDocumentPosition(choose.element) & following) !== 0).toBe(true)
+
+    // 选择按钮 → 单选组 → 计数在同一 flex flex-wrap 工具行内，单选组紧邻按钮。
+    expect(row?.classList.contains('flex')).toBe(true)
+    expect(row?.classList.contains('flex-wrap')).toBe(true)
+    expect(row?.classList.contains('justify-between')).toBe(false)
+    expect(modeField.element.parentElement).toBe(row)
+    expect(count.element.parentElement).toBe(row)
+    expect(choose.element.nextElementSibling).toBe(modeField.element)
+    expect(modeField.element.previousElementSibling).toBe(choose.element)
+    expect((choose.element.compareDocumentPosition(modeField.element) & following) !== 0).toBe(true)
+    expect((modeField.element.compareDocumentPosition(count.element) & following) !== 0).toBe(true)
+
+    // 单选组 flex-none 且不换行；计数 ml-auto flex-none 独立右对齐、不被挤压。
+    expect(modeField.classes()).toEqual(expect.arrayContaining(['flex', 'flex-none', 'items-center']))
+    expect(radioGroup.classes()).toEqual(expect.arrayContaining(['flex', 'flex-none']))
+    expect(radioGroup.classes()).not.toContain('flex-wrap')
+    expect(count.classes()).toEqual(expect.arrayContaining(['ml-auto', 'flex-none']))
+    expect(count.classes()).toContain('whitespace-nowrap')
+
+    // 原有 radiogroup 语义、label 关联、radio 横排与提示/提交顺序保持。
+    expect(modeField.attributes('role')).toBe('radiogroup')
+    expect(modeField.attributes('aria-labelledby')).toBe('import-prepare-mode-label')
+    expect(modeLabel.attributes('id')).toBe('import-prepare-mode-label')
+    expect(radioGroup.element.parentElement).toBe(modeField.element)
+    expect(radioGroup.findAll('input[type="radio"]')).toHaveLength(2)
+    expect((modeField.element.compareDocumentPosition(hint.element) & following) !== 0).toBe(true)
+    expect((hint.element.compareDocumentPosition(submit.element) & following) !== 0).toBe(true)
     expect(wrapper.find('[data-testid="import-prepare-files"]').exists()).toBe(true)
     wrapper.unmount()
+  })
+
+  it('英文界面上传标签精确为 Upload files 且不加粗，布局与中文一致', async () => {
+    applyLocale('en-US')
+    try {
+      const wrapper = mountCard()
+      await flushPromises()
+
+      const modeLabel = cardTestId(wrapper, 'import-prepare-mode-label')
+      const choose = cardTestId(wrapper, 'import-prepare-choose')
+      const modeField = cardTestId(wrapper, 'import-prepare-mode-field')
+      const count = cardTestId(wrapper, 'import-prepare-count')
+      expect(modeLabel.text().trim()).toBe('Upload files')
+      expect(modeLabel.classes()).not.toContain('font-semibold')
+      expect(modeLabel.classes()).not.toContain('font-bold')
+      expect(modeLabel.classes()).not.toContain('font-medium')
+      expect(choose.element.nextElementSibling).toBe(modeField.element)
+      expect(modeField.classes()).toEqual(expect.arrayContaining(['flex', 'flex-none', 'items-center']))
+      expect(count.classes()).toEqual(expect.arrayContaining(['ml-auto', 'flex-none']))
+      wrapper.unmount()
+    } finally {
+      applyLocale('zh-CN')
+    }
   })
 
   it('文件卡内错误采用紧凑辅助文本间距，全局错误条位置不变', async () => {

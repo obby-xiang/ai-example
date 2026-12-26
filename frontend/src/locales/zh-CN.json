@@ -382,7 +382,7 @@
       "template": "下载",
       "templateLabel": "模板",
       "downloading": "正在下载…",
-      "modeLabel": "文件类型",
+      "modeLabel": "上传文件",
       "modeExcel": "表格文件",
       "modeZip": "压缩文件",
       "chooseFile": "文件",

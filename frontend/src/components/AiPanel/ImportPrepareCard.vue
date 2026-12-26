@@ -51,61 +51,63 @@
                 {{ busy === 'templates' ? t('ai.importPrepare.downloading') : t('ai.importPrepare.template') }}
               </button>
             </div>
-            <div
-                :class="INLINE_OPTION_GROUP"
-                role="radiogroup"
-                aria-labelledby="import-prepare-mode-label"
-                data-testid="import-prepare-mode-field"
-            >
-              <span
-                  id="import-prepare-mode-label"
-                  :class="INLINE_FIELD_LABEL"
-                  data-testid="import-prepare-mode-label"
-              >{{ t('ai.importPrepare.modeLabel') }}</span>
-              <span :class="RADIO_GROUP" data-testid="import-prepare-radio-group">
-                <label :class="RADIO_LABEL">
-                  <input
-                      type="radio"
-                      name="import-prepare-mode"
-                      value="EXCEL"
-                      :class="RADIO_INPUT"
-                      :checked="mode === 'EXCEL'"
-                      :disabled="modeLocked"
-                      data-testid="import-prepare-mode-EXCEL"
-                      @change="setMode('EXCEL')"
-                  >
-                  <span>{{ t('ai.importPrepare.modeExcel') }}</span>
-                </label>
-                <label :class="RADIO_LABEL">
-                  <input
-                      type="radio"
-                      name="import-prepare-mode"
-                      value="ZIP"
-                      :class="RADIO_INPUT"
-                      :checked="mode === 'ZIP'"
-                      :disabled="modeLocked"
-                      data-testid="import-prepare-mode-ZIP"
-                      @change="setMode('ZIP')"
-                  >
-                  <span>{{ t('ai.importPrepare.modeZip') }}</span>
-                </label>
-              </span>
-            </div>
             <div class="min-w-0">
               <label id="import-file-field-label" for="import-upload-file" class="sr-only">{{
                   t('ai.importPrepare.chooseFile')
                 }}</label>
-              <div :class="TOOLBAR_ROW">
-                <button
-                    type="button"
-                    :class="GF_COMPACT"
-                    :disabled="chooseDisabled"
-                    aria-controls="import-upload-file"
-                    data-testid="import-prepare-choose"
-                    @click="openFilePicker"
-                >{{ t('ai.importPrepare.uploadButton') }}
-                </button>
-                <span :class="FILE_LIST_COUNT" data-testid="import-prepare-count">{{ selectedCountText }}</span>
+              <div class="flex min-w-0 flex-col gap-[4px]">
+                <span
+                    id="import-prepare-mode-label"
+                    :class="INLINE_FIELD_LABEL"
+                    data-testid="import-prepare-mode-label"
+                >{{ t('ai.importPrepare.modeLabel') }}</span>
+                <div :class="TOOLBAR_ROW">
+                  <button
+                      type="button"
+                      :class="GF_COMPACT"
+                      :disabled="chooseDisabled"
+                      aria-controls="import-upload-file"
+                      data-testid="import-prepare-choose"
+                      @click="openFilePicker"
+                  >{{ t('ai.importPrepare.uploadButton') }}
+                  </button>
+                  <div
+                      :class="INLINE_OPTION_GROUP"
+                      role="radiogroup"
+                      aria-labelledby="import-prepare-mode-label"
+                      data-testid="import-prepare-mode-field"
+                  >
+                    <span :class="RADIO_GROUP" data-testid="import-prepare-radio-group">
+                      <label :class="RADIO_LABEL">
+                        <input
+                            type="radio"
+                            name="import-prepare-mode"
+                            value="EXCEL"
+                            :class="RADIO_INPUT"
+                            :checked="mode === 'EXCEL'"
+                            :disabled="modeLocked"
+                            data-testid="import-prepare-mode-EXCEL"
+                            @change="setMode('EXCEL')"
+                        >
+                        <span>{{ t('ai.importPrepare.modeExcel') }}</span>
+                      </label>
+                      <label :class="RADIO_LABEL">
+                        <input
+                            type="radio"
+                            name="import-prepare-mode"
+                            value="ZIP"
+                            :class="RADIO_INPUT"
+                            :checked="mode === 'ZIP'"
+                            :disabled="modeLocked"
+                            data-testid="import-prepare-mode-ZIP"
+                            @change="setMode('ZIP')"
+                        >
+                        <span>{{ t('ai.importPrepare.modeZip') }}</span>
+                      </label>
+                    </span>
+                  </div>
+                  <span :class="FILE_LIST_COUNT" data-testid="import-prepare-count">{{ selectedCountText }}</span>
+                </div>
               </div>
               <input
                   id="import-upload-file"
@@ -322,10 +324,10 @@ const INLINE_OPTION_GROUP = 'flex flex-none items-center gap-[6px]'
 const INLINE_FIELD_LABEL = 'flex-none whitespace-nowrap text-[12.2px] text-[#57606a]'
 const FORM_FIELDS_SCROLL = 'min-w-0 overflow-visible p-1'
 const FORM_FIELDS_COLUMN = 'flex flex-col gap-[8px]'
-const RADIO_GROUP = 'flex items-center gap-[6px]'
+const RADIO_GROUP = 'flex flex-none items-center gap-[6px]'
 const RADIO_LABEL = 'inline-flex min-h-[24px] items-center gap-[5px] whitespace-nowrap text-[12.2px] text-[#57606a]'
 const RADIO_INPUT = 'm-0 accent-[#2563eb]'
-const TOOLBAR_ROW = 'flex flex-wrap items-center justify-between gap-x-[10px] gap-y-[4px]'
+const TOOLBAR_ROW = 'flex flex-wrap items-center gap-x-[10px] gap-y-[4px]'
 const TEMPLATE_LINK = `inline-flex min-h-[24px] w-fit items-center rounded-[3px] border-0 bg-transparent p-0 font-[inherit] text-[12.2px] font-normal leading-[1.55] text-[#2563eb] no-underline shadow-none hover:text-[#1d4ed8] disabled:cursor-default disabled:opacity-50 ${GF_FOCUS}`
 const SCROLLBAR_CLASS = '[&::-webkit-scrollbar]:w-[6px] [&::-webkit-scrollbar]:h-[6px] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#1f2328]/30 [&::-webkit-scrollbar-thumb:hover]:bg-[#1f2328]/50 [&::-webkit-scrollbar-track]:bg-transparent'
 const FILE_LIST_SCROLL = `min-w-0 max-h-[min(320px,45vh)] overflow-auto p-1 ${SCROLLBAR_CLASS}`
@@ -343,7 +345,7 @@ const FILE_STATUS_TONES: Record<DisplayStatus, string> = {
   UPLOADING: 'border-[#cddcff] bg-[#eff4ff] text-[#2563eb]',
   UPLOADED: 'border-[#bfe3cd] bg-[#edf7f0] text-[#1a7f45]'
 }
-const FILE_LIST_COUNT = 'flex-none whitespace-nowrap text-[12px] leading-[1.55] text-[#57606a]'
+const FILE_LIST_COUNT = 'ml-auto flex-none whitespace-nowrap text-[12px] leading-[1.55] text-[#57606a]'
 const SPINNER = 'mr-[6px] inline-block h-[11px] w-[11px] rounded-[50%] border-[1.5px] border-solid border-[rgba(255,255,255,.4)] border-t-white align-[-1px] animate-spin motion-reduce:animate-none'
 const SPINNER_CANCEL = 'mr-[6px] inline-block h-[11px] w-[11px] rounded-[50%] border-[1.5px] border-solid border-[rgba(87,96,106,.35)] border-t-[#57606a] align-[-1px] animate-spin motion-reduce:animate-none'
 

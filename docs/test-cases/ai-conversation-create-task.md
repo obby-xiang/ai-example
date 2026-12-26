@@ -364,3 +364,19 @@
 - 服务与日志：按 `docs/delivery/local-real-model.md` 固定 htax DB、后端 8081（jar sha256 `a762fbe9392e1eeddc4def89536338cc829282d504fb68962ecbce4d48671e6d`，worktree HEAD 构建）、前端 5202；后端日志含默认 profile、`Successfully validated 12 migrations`、`Schema "PUBLIC" is up to date`、`Tomcat started on port 8081`、`Started ConfigMgrApplication`，84 行日志中 ERROR 0 / WARN 0；健康检查 `available:true / code:AI_AVAILABLE / model:deepseek-flash / keyRef:ENV / redis.available:true`；前端 `VITE v6.4.4 ready`、5202 根路径与 `/api/ai/tools` 代理均 200。本轮未发起真实模型对话（chips 仅回填不发送），因此 `AI provider runtime assembled` 日志行未触发；真实模型行为与模型相关 UI 不在本节范围。
 - 清理：`<LOGIC_ITEMS>/quick-action-import/runtime/logs/cleanup.txt` 记录后端 `bash-ulwk0szz`（Java PID 12116）与前端 `bash-yk1k63ct`（Vite node PID 31480 终止）停止、临时 `frontend/node_modules` junction 与 `frontend/dist` 删除（主仓 `node_modules` 完好）、工作树残留进程为空、8081/5202 最终 `NO_LISTENERS`。
 - NOT_RUN：真实模型调用（本任务只验证空态入口/回填/覆盖取消）、其他前端测试文件全量回归、独立审查与提交推送（按用户要求暂不提交，`development-standards-review.json` 留待提交期审查后追加）。
+
+## 17. 上传卡文案与选择行布局（import-prepare-upload-label-layout）
+
+本节验收导入准备卡展示层：上传标签中文“上传文件”/英文 `Upload files`，不加粗；选择本地文件按钮、表格文件/压缩文件单选组、计数在同一可换行工具行按序排列，单选组紧邻按钮并整体换行，计数独立右对齐。**本节实际证据为前端 Vitest 与真实浏览器/真实模型验收；只改展示模板、样式 class 与两处 locale，不改状态、事件、accept/multiple、上传、预检、计数计算或 API。**
+
+| 用例编号 | 场景 | 前置/输入 | 预期 | 实际证据 |
+| --- | --- | --- | --- | --- |
+| `import-prepare-upload-label-cn-en` | 上传标签中英文与字重 | `ImportPrepareCard` 默认中文与 `en-US` 渲染 | `ai.importPrepare.modeLabel` 中文精确“上传文件”、英文精确 `Upload files`；标签位于工具行上方且无 `font-semibold`/`font-bold`/`font-medium`，计算字重 400 | `frontend/tests/import-prepare-card.spec.ts`（“上传文件行…”“英文界面上传标签…”）；真实浏览器任务 #738 卡片 `modeLabel` 文本“上传文件”、`font-weight=400`、无加粗 class（`runtime/verify-layout-result.json`） |
+| `import-prepare-upload-row-layout` | 选择按钮→单选组→计数顺序与右对齐布局 | 默认面板 420px、键盘收窄面板至最小 360px、以及浏览器内临时把卡片宽度约束到 250px/240px | 同一 `flex flex-wrap` 工具行内顺序为 `choose → mode-field(radiogroup) → count`；`choose.nextElementSibling` 即 radiogroup，按钮右缘至单选组左缘 10px；radiogroup 与计数均 `flex-none`，radio 组不换行；计数含 `ml-auto flex-none` 且右缘与行右缘对齐；行无 `justify-between`；窄到不足时计数独立换行右对齐、再窄时单选组整体换到下一行且不拆开；全程无横向溢出、无重叠 | `frontend/tests/import-prepare-card.spec.ts` 新展示断言；真实浏览器：420px（卡片 350/行 342，单选至按钮 10px、计数右缘差 0，溢出 0）、360px（卡片 290/行 282，全部同行，计数右缘差 0，溢出 0）、250px（计数换行独立右对齐）、240px（单选组整体换行 `radioWrapped=true`，计数同行右对齐，溢出 0、无重叠）（`runtime/run.log`、`runtime/verify-layout-result.json`、`runtime/01..03*.png`） |
+| `import-prepare-upload-behavior-unchanged` | 模式切换、accept/multiple、选择计数与零上传 | 真实现场卡片依次切 ZIP、切回 EXCEL、选择本地 `MERP_HTAX_SS_090.xlsx`（不提交） | 默认 EXCEL `accept=.xlsx`、`multiple=false`；切 ZIP 后 `accept=.zip`、`multiple=false`、ZIP 选中；切回 EXCEL 恢复；选文件仅本地暂存：计数 `0/1→1/1`、文件卡“待上传”、无上传请求、不触发提交 | 既有 `frontend/tests/import-prepare-card.spec.ts` 模式/选择/计数/提交用例（GREEN 68/68）；真实浏览器 `runtime/verify-layout-result.json` `interactions`（`uploadCallAfter=0`，`statuses=["待上传"]`，`consoleErrors=0`、`pageErrors=0`） |
+
+### 17.1 共同证据与 NOT_RUN 口径
+
+- Vitest：`npx vitest run tests/import-prepare-card.spec.ts` RED 3 failed / 65 passed（新标签断言），GREEN 68 passed / 0 failed；日志 `task-1-red.log`、`task-1-green.log`。构建：`frontend` 下 `npm run build`（vue-tsc + 构建）退出码 0，`✓ built in 41.77s`，日志 `task-1-build.log`。
+- 真实浏览器：Playwright Chromium（headless）访问 5202 的 worktree 前端 + 真实后端 8081（历史 htax DB、`deepseek-flash`、`keyRef=ENV`、`redis.available=true`）；真实模型创建 IMPORT 任务 #738，批准创建并提交选择配置项后出现待决 `ImportPrepareCard`；截图 `runtime/01-default-panel.png`、`02-narrow-panel-360.png`、`03-forced-narrow-240.png`、`05-file-picked.png`；结果 `runtime/verify-layout-result.json`。另 #737 为首次脚本运行产生的同类验收任务。
+- 边界：真实面板最小宽度为 360px，无法通过界面自然达到更窄宽度；250px/240px 为在真实浏览器内临时给卡片根节点设置内联宽度（不改仓库代码）以验证换行语义。任务 #737/#738 留在 htax 库，均 `ACTIVE/UPLOAD`、无 job；未提交预检、未上传文件、未提交/推送代码。关联用例 `ai-import-flow.spec.ts` 9/9 通过；`ai-panel-parts-render.spec.ts`（93 failed）与 `export-filter-ai-panel.spec.ts`（3 failed）在同 BASE `00ea21bf` 干净主仓复现同一失败集合，属既有失败，与本批无关（`task-1-adjacent.log`、`task-1-adjacent-baseline-main.log`）。
