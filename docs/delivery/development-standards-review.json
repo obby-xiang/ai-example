@@ -1193,6 +1193,72 @@
           "reason": "逐文件逐 hunk 核对最终暂存 6 文件（2 纳管 + 3 测试排除 + ledger 排除），fingerprint=sha256:4df653fc1172b7ff2660baca29c634e5931f663ce02774b5bb7862490bd4705b；基于 f6753989 仅叠加 Task3 5 文件 diff（58 insertions/5 deletions），文档保留主干 §26/§27 并追加 §28；IDEA Reformat Code 对 AiTools.java 返回 ok；同步后聚焦 15/0/0、相关 39/0/0、compile BUILD SUCCESS；独立 DeepSeek agent-2113 与 K3.1 Pro agent-2171 FINAL-REVIEW-2 APPROVED；真实双任务证据沿用，推送后回归在提交时为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:034d440e00efaa3dcb511210571bc2a889f2b81c23d52a397fcf99d1044b3b88",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 3 文件（2 个纳管：docs/test-cases/ai-conversation-create-task.md、frontend/src/stores/ai.ts；1 个测试代码 frontend/tests/pending-card-recovery-fix.spec.ts 按 v4 排除；ledger 自身排除），fingerprint=sha256:034d440e00efaa3dcb511210571bc2a889f2b81c23d52a397fcf99d1044b3b88。已同步 origin/main df6717bb 并保留主干既有文档 §15–§28 与 ai.ts 的 ReviewTaskSync/syncReviewTaskAfterAccepted 复核同步逻辑，仅叠加已终审 APPROVED 的待决卡恢复补丁：ai.ts 为 16 个 -U3 hunk 共 +118/-46（变更行集合与批准补丁逐行一致），测试文档仅在 §28 后追加 §29（新增 24 行含空行，同步与同步后回归说明，无本机绝对路径）。恢复归属只认真实活动宿主 run，真实活动宿主与快照 run 不匹配时在清场/写回/重建前拒绝；activeRunId/suspended 后移到归属复核与同快照判重通过之后；同快照判重前置到 applySnapshotFacts/commitHistory/activeRunId 写回前；自动前端工具回灌（source==='frontend-executor'）保留去重而显式用户动作清空去重；历史 PENDING 只读与 req=false/BACKEND 不建卡语义未改。同步后本工作树复跑：新 spec 15/15 通过（logs/post-sync-new-spec.log）、npm run typecheck/lint/build 退出 0（logs/post-sync-typecheck.log、logs/post-sync-lint.log、logs/post-sync-build.log）、相关 14 个恢复套件 151 failed/242 passed（393）与干净 origin/main 基线失败名集合完全一致（logs/post-sync-related-suite.log 与 logs/post-sync-related-baseline-main.log，排序 diff=0）；真实浏览器/真实模型证据沿用批准批次未重跑，151 项 BASE 既有失败未修复不计为通过；主仓 jar 构建过程 NOT_VERIFIED。独立 DeepSeek 返修复审 agent-2113 APPROVED、K3.1 Pro 终审 agent-2173 APPROVED（REWORK-REVIEW.md、FINAL-REVIEW.md）；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T15:25:43+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2119）；独立 DeepSeek 返修复审 agent-2113 与 K3.1 Pro 终审 agent-2173 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "过期镜像刷新恢复归属基线：无活动宿主时不再把旧镜像 activeRunId 作为归属目标，只认真实活动宿主 run（activeHostRunId）；真实活动宿主 run 与权威快照 run 不匹配时在清场/历史提交/快照写回/重建/驱动/续收前直接返回。",
+          "reason": "修复根因：旧镜像 lastRunId 与权威待决 run 不同导致 isOwner 自失效、待决卡停留在只读态；同时保留真实活动宿主不匹配保护。",
+          "impact": "仅影响前端待决卡恢复归属判断；历史默认 requiresAction=false、后端协议/API/SSE/Redis 不变；真实活动宿主保护与正常同 run/无镜像恢复路径保持。"
+        },
+        {
+          "change": "activeRunId/suspended 写回后移到最终归属复核与同快照判重通过之后；同快照判重前置到 applySnapshotFacts/commitHistory 之前，以不写回的 projectedMessages 投影按既有 appliedSeqOfRun+recoveryReplayAnchor 口径计算锚点与 pendingSignature，命中即整段跳过。",
+          "reason": "被拒绝的快照不得留下现场写回；第二次恢复不得先覆盖历史抹掉已重建按钮/队列/表单，也不得重复 reattach 或驱动。",
+          "impact": "仅影响前端恢复顺序与去重；显式驱动重置、决策变化后的合法重连语义保持；多卡队列与表单草稿保留。"
+        },
+        {
+          "change": "自动前端工具回灌去重：forgetRunStreamDrive/restartRunStreamDrive/reconnectSuspendedRun 增加 preserveSnapshotRestores；submitFrontendToolResult 仅在 source==='frontend-executor'（navigate_to 等自动回灌）时保留同快照去重，显式确认/表单提交/取消/停止/重试仍清空去重。",
+          "reason": "同快照二次 loadHistory 下 navigate 自动驱动与回灌恰好一次，不重复调用 frontendToolResult；显式用户动作后仍允许重新接管该 run。",
+          "impact": "仅影响前端自动前端工具回灌与流驱动登记；停止/取消幂等与显式动作重连路径保持；真实浏览器场景沿用批准证据。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅在文件末尾 §28 后追加 §29（:663 起，新增 24 行含空行）：记录待决卡恢复 10 个验收用例与真实 #833/#929/#930/#932/#933、拒绝/停止/GF 取消、前次失败尝试 #931、main-package.log NOT_VERIFIED、同步 origin/main df6717bb 与同步后回归日志；保留主干 §1–§28 未改，新增行使用 <LOGIC_ITEMS> 占位无本机绝对路径或用户名。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对 16 个 -U3 hunk（+118/-46）：:4224 findInFlightHostIn 投影判重辅助；:4605 sortedPendingEntries 按 batchIndex 稳定排序；:6755 恢复归属基线改 activeHostRunId；:7073-7076 真实活动宿主 run 不匹配显式拒绝；:7087-7101 同快照判重前置（restoreKey/pendingSignature 与 completedSnapshotRestores 命中整段返回）；:7320-7326 activeRunId/suspended/noteRestored 在最终 isOwner 与判重后；:7351-7363 drivePendingFrontendTools 保持 PENDING+FRONTEND+req===true 且非可重建卡；:8548-8583、:9185/:9214 preserveSnapshotRestores 透传并仅自动回灌保留去重；:10818-10824 submitFrontendToolResult 仅 source==='frontend-executor' 传 true。保留主干 ReviewTaskSync 与 syncReviewTaskAfterAccepted 未改；无新增依赖/日志/异常处理/API/SSE/Redis/模板样式变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改前端恢复逻辑与统一测试文档，ai.ts 变更行未增删 import 或依赖，未新增 Tailwind/lodash/Commons/Guava/Spring 用法，package.json 与锁文件零变化。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅前端 TypeScript frontend/src/stores/ai.ts 与 Markdown：新增 sortedPendingEntries 排序辅助、preserveSnapshotRestores 布尔参数与块注释沿用既有风格，if 块显式大括号、UTF-8 空格无 Tab；无 Java 集合/Map/Optional/BooleanUtils/JSON 字段/Lombok/方法行数复杂度变化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "ai.ts 变更行不含 catch、日志、console、异常出口、重试或前端错误提示改动（diff 关键字扫描为空）；既有异常/日志调用保持原样，保留的主干 syncReviewTaskAfterAccepted 不在本批 diff；后端日志 ERROR=0 与告警分类沿用批准证据。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "待决卡从过期镜像刷新后恢复为可操作（CONFIRM hitl-gate、GF 表单、navigate 自动驱动），同快照重复恢复不抹掉已重建卡/队列/表单；未改卡片模板、文案、i18n 或样式；真实浏览器 #833/#929/#930/#932/#933、拒绝/停止/GF 取消证据沿用批准批次。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "改动仅在前端恢复归属/写回顺序/自动回灌去重，不改 API/SSE 帧契约、取消幂等、状态机、Redis 或锁/并发；停止与迟到 APPROVED 回包语义保持（stopped=true/lastRoundOutcome=cancelled/pendingCall=[]），真实证据沿用；同快照判重锚点沿用 appliedSeqOfRun+recoveryReplayAnchor。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "文档 §29 含中文全角标点与 <LOGIC_ITEMS> 占位，均 UTF-8 字面量；未改流式帧解析、截断、代理对/字素簇或字符串拼接逻辑；文档新增行无本机绝对路径，源码无缩进泄漏。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 3 文件（2 纳管 + 1 测试按 v4 排除 + ledger 自身排除），fingerprint=sha256:034d440e00efaa3dcb511210571bc2a889f2b81c23d52a397fcf99d1044b3b88；基于 origin/main df6717bb 仅叠加已批准补丁，ai.ts 变更行集合与批准补丁一致、文档保留主干 §15–§28 并追加 §29；同步后新 spec 15/15（post-sync-new-spec.log）、typecheck/lint/build 退出 0、相关 14 套件 151 failed/242 passed 与干净 main 基线失败名 diff=0；前端按 AGENTS.md 禁止 IDEA 格式化，沿用 eslint/vue-tsc 工具链且均通过，后端源码零改动无 JAVA 编译/格式化项；独立 DeepSeek agent-2113 与 K3.1 Pro agent-2173 FINAL-REVIEW APPROVED；真实证据沿用未重跑，推送后回归在提交时为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

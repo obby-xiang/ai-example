@@ -4220,6 +4220,24 @@ function hasProgressMessage(message: ChatMessage): boolean {
     })
 }
 
+/** 最后一条用户消息之后的未收尾助手消息（用于预览消息列表上的续收锚点计算）。 */
+function findInFlightHostIn(messages: readonly ChatMessage[]): ChatMessage | null {
+    let lastUserIndex = -1
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+        if (messages[index]?.role === 'user') {
+            lastUserIndex = index
+            break
+        }
+    }
+    for (let index = messages.length - 1; index > lastUserIndex; index -= 1) {
+        const item = messages[index]
+        if (item && item.role === 'assistant' && !item.done) {
+            return item
+        }
+    }
+    return null
+}
+
 /**
  * 镜像段上只在本地产生的已决/编辑事实（提交值、筛选草稿、决策与时刻）。
  *
@@ -4581,6 +4599,20 @@ function isRestorablePendingEntry(entry: AiRunCurrentEntry): boolean {
  */
 function isAwaitingClientEntry(entry: AiRunCurrentEntry): boolean {
     return entry.entryStatus === 'PENDING' && typeof entry.req === 'boolean' && entry.req && entry.kind !== 'BACKEND'
+}
+
+/** 待决条目按 batchIndex 排序（缺失排后，保持其余稳定序）。 */
+function sortedPendingEntries(entries: readonly AiRunCurrentEntry[]): AiRunCurrentEntry[] {
+    return entries
+        .filter((entry) => entry.entryStatus === 'PENDING')
+        .sort((left, right) => {
+            const leftKnown = typeof left.batchIndex === 'number' && Number.isInteger(left.batchIndex)
+            const rightKnown = typeof right.batchIndex === 'number' && Number.isInteger(right.batchIndex)
+            if (leftKnown && rightKnown) {
+                return (left.batchIndex as number) - (right.batchIndex as number)
+            }
+            return leftKnown ? -1 : rightKnown ? 1 : 0
+        })
 }
 
 /**
@@ -6170,6 +6202,23 @@ export const useAiStore = defineStore('ai', {
             if (this.isHistoryRecoveryIdentityCurrent(sid, historyRunIdAtEntry, historyHostIdAtEntry)) {
                 noteHistoryDoneEvidence(sid, requestGeneration, pageEntries)
             }
+            let projectedHistoryMessages: ChatMessage[] | null | undefined
+            const projectHistoryMessages = (): ChatMessage[] | null => {
+                if (projectedHistoryMessages !== undefined) {
+                    return projectedHistoryMessages
+                }
+                if (!history.messages || history.messages.length === 0) {
+                    projectedHistoryMessages = null
+                    return null
+                }
+                const mergedMessages = this.buildHistoryMessages(pageEntries, pageOffset, [])
+                projectedHistoryMessages = this.mergeMirrorInFlightRound(mergedMessages, mirrorMessages, mirrorInFlight,
+                    this.shouldPreserveStoppedRound(pageEntries, mirrorMessages)
+                    || this.shouldPreserveUnconfirmedRound(pageEntries, mirrorMessages)
+                    || this.shouldPreserveTranscriptRound(pageEntries, mirrorMessages),
+                    preloaded.error !== null)
+                return projectedHistoryMessages
+            }
             const commitHistory = (probe: RecoveryProbe | null = null): void => {
                 if (committed || !historyGuard.isValid()) {
                     return
@@ -6179,7 +6228,8 @@ export const useAiStore = defineStore('ai', {
                 this.clearHistoryRecoveryGap()
                 commitHistoryProjection()
                 this.historyLoaded = true
-                if (!history.messages || history.messages.length === 0) {
+                const mergedMessages = projectHistoryMessages()
+                if (mergedMessages === null) {
                     const current = preloaded.current
                     const hasActiveSnapshot = ((typeof current?.found === 'boolean' && current?.found) && current.runId !== null
                             && !isTerminalRunStatus(current.snapshotStatus))
@@ -6197,18 +6247,13 @@ export const useAiStore = defineStore('ai', {
                     }
                     return
                 }
-                const mergedMessages = this.buildHistoryMessages(pageEntries, pageOffset, [])
-                this.messages = this.mergeMirrorInFlightRound(mergedMessages, mirrorMessages, mirrorInFlight,
-                    this.shouldPreserveStoppedRound(pageEntries, mirrorMessages)
-                    || this.shouldPreserveUnconfirmedRound(pageEntries, mirrorMessages)
-                    || this.shouldPreserveTranscriptRound(pageEntries, mirrorMessages),
-                    preloaded.error !== null)
+                this.messages = mergedMessages
                 this.carryMirrorOutcomeMarkers(this.messages, mirrorMessages)
                 // history-only（无镜像）恢复同样复用同一回填入口（只处理 expired 只读卡）。
                 this.hydrateReadOnlyFormDrafts(this.messages)
                 this.applyHistoryCompactionEvents(history.events)
             }
-            await this.restoreSnapshotGuarded(preloaded, commitHistory, historyGuard)
+            await this.restoreSnapshotGuarded(preloaded, commitHistory, historyGuard, projectHistoryMessages)
             if (!historyGuard.isValid()) {
                 completeHistoryWithoutMessageCommit()
                 return
@@ -6700,16 +6745,21 @@ export const useAiStore = defineStore('ai', {
         async restoreSnapshotGuarded(
             preloaded?: SnapshotRecoveryPreload,
             commitHistory?: (probe?: RecoveryProbe | null) => void,
-            historyGuard?: HistoryCommitGuard
+            historyGuard?: HistoryCommitGuard,
+            projectedMessages?: () => ChatMessage[] | null
         ): Promise<void> {
             const sessionId = this.sessionId
             const targetHost = activeRoundHostId === null ? null : this.messages.find((item) => item.id === activeRoundHostId)
-            const targetRunId = targetHost ? targetHost.runId ?? '' : this.activeRunId ?? ''
+            // 无活动宿主时不以镜像/旧轮 activeRunId 作为归属基线：换会话与取数期间新轮由
+            // sessionId/currentAbort/historyGuard 拒绝；识别快照后再做显式宿主 run 匹配。
+            const activeHostRunId = activeRoundHostId === null ? null : (targetHost?.runId ?? '')
+            const targetRunId = activeHostRunId ?? ''
             const targetMessageId = activeRoundHostId ?? ''
             const isOwner = (): boolean => this.isSnapshotRecoveryOwned(sessionId, targetRunId, targetMessageId)
             const operation = beginRecoveryOperation(this)
             try {
-                await this.restoreSuspendedSnapshot(isOwner, preloaded, commitHistory, historyGuard)
+                await this.restoreSuspendedSnapshot(isOwner, preloaded, commitHistory, historyGuard,
+                    activeHostRunId, projectedMessages)
             } catch (error) {
                 logCaughtError(error, 'stores/ai.ts:5463')
                 // 问题3：停止后的恢复异常不写恢复失败现场（本轮已被放弃，不该再被恢复面收口）。
@@ -6923,7 +6973,9 @@ export const useAiStore = defineStore('ai', {
             isOwner: () => boolean,
             preloaded?: SnapshotRecoveryPreload,
             commitHistory?: (probe?: RecoveryProbe | null) => void,
-            historyGuard?: HistoryCommitGuard
+            historyGuard?: HistoryCommitGuard,
+            activeHostRunId: string | null = null,
+            projectedMessages?: () => ChatMessage[] | null
         ): Promise<void> {
             let historyGuardRejected = false
             const canCommitHistory = (): boolean => {
@@ -7017,11 +7069,38 @@ export const useAiStore = defineStore('ai', {
                     this.sealRecovery('current', new ApiError('Run snapshot incomplete', 500, 'RUN_SNAPSHOT_INCOMPLETE', null))
                     return
                 }
+                // 真实活动宿主存在时，快照 run 必须与宿主 run 一致；不匹配时不得写回任何快照事实或续收。
+                if (activeHostRunId !== null && current.found && current.runId
+                    && activeHostRunId !== current.runId) {
+                    return
+                }
                 if (this.stopped || this.clientRequestStopped) {
                     if (canCommitHistory()) {
                         commitHistory?.()
                     }
                     return
+                }
+                let pendingEntries: AiRunCurrentEntry[] = []
+                let restoreKey = ''
+                let pendingSignature = ''
+                if (current.found && current.runId && current.awaitingExternal) {
+                    pendingEntries = sortedPendingEntries(current.pendingEntries)
+                    // 判重锚点与首次续收保持同一口径：优先用本次即将提交的投影消息（不写回），
+                    // 其余恢复入口仍用当前 messages。判重命中必须在任何历史覆盖/快照清场之前整段跳过。
+                    const anchorMessages = projectedMessages?.() ?? this.messages
+                    const appliedSeq = appliedSeqOfRun(this.runSeq, anchorMessages, current.runId)
+                    const sameRunHost = findLast(anchorMessages,
+                        (item) => item.role === 'assistant' && item.runId === current.runId) ?? null
+                    const anchorHost = findInFlightHostIn(anchorMessages) ?? sameRunHost
+                    const hasLocalProgress = anchorHost !== null && hasProgressMessage(anchorHost)
+                    const replay = recoveryReplayAnchor(appliedSeq, hasLocalProgress, current.archiveMaxSeq)
+                    restoreKey = JSON.stringify([sid, current.runId, replay.lastSeq])
+                    pendingSignature = JSON.stringify(pendingEntries.map((entry) => [
+                        entry.toolCallId, entry.entryStatus, entry.req, entry.kind, entry.name, entry.arguments
+                    ]))
+                    if (completedSnapshotRestores.get(restoreKey) === pendingSignature) {
+                        return
+                    }
                 }
                 const applySnapshotFacts = (): boolean => {
                     if (!canCommitHistory()) {
@@ -7196,16 +7275,6 @@ export const useAiStore = defineStore('ai', {
                 // - kind：BACKEND 与自动 FRONTEND 工具不弹卡；表单、表格预览、上传交接与 CONFIRM 才等人；
                 // - req：显式 false 的同批条目等实时帧，不进队列（活轮行为不变）。
                 // 串行呈现：只建第一张，其余进 `restoredPendingQueue`，决完一张补一张。
-                const pendingEntries = current.pendingEntries
-                    .filter((entry) => entry.entryStatus === 'PENDING')
-                    .sort((left, right) => {
-                        const leftKnown = typeof left.batchIndex === 'number' && Number.isInteger(left.batchIndex)
-                        const rightKnown = typeof right.batchIndex === 'number' && Number.isInteger(right.batchIndex)
-                        if (leftKnown && rightKnown) {
-                            return (left.batchIndex as number) - (right.batchIndex as number)
-                        }
-                        return leftKnown ? -1 : rightKnown ? 1 : 0
-                    })
                 const restorable = pendingEntries.filter(isRestorablePendingEntry)
                 // 本页签已点过（提交值/决策/迁移中的提交态）的条目：可能快照仍报 PENDING，
                 // 但不能再当成"第一张待人卡"，否则后面的真未决卡永远补不出来。
@@ -7227,12 +7296,6 @@ export const useAiStore = defineStore('ai', {
                 const awaitingInput = first !== null
                     || pendingEntries.some((entry) => isAwaitingClientEntry(entry)
                         && !this.hasDecidedPendingResidue(entry.toolCallId))
-                if (pendingEntries.length > 0) {
-                    this.activeRunId = current.runId
-                }
-                // 只有真实可重建的待人卡才锁输入；自动工具/BACKEND/req=false 不制造假挂起。
-                this.suspended = first !== null
-                rememberRecoveryEntries(current.runId, current)
                 const appliedSeq = appliedSeqOfRun(this.runSeq, this.messages, current.runId)
                 // 宿主只认本轮；绝不把新一轮帧写进上一轮已经完成的回答。
                 const sameRunHost = findLast(
@@ -7253,13 +7316,12 @@ export const useAiStore = defineStore('ai', {
                 if (!isOwner()) {
                     return
                 }
-                const restoreKey = JSON.stringify([this.sessionId, current.runId, resumeAnchor])
-                const pendingSignature = JSON.stringify(pendingEntries.map((entry) => [
-                    entry.toolCallId, entry.entryStatus, entry.req, entry.kind, entry.name, entry.arguments
-                ]))
-                if (completedSnapshotRestores.get(restoreKey) === pendingSignature) {
-                    return
+                if (pendingEntries.length > 0) {
+                    this.activeRunId = current.runId
                 }
+                // 只有真实可重建的待人卡才锁输入；自动工具/BACKEND/req=false 不制造假挂起。
+                this.suspended = first !== null
+                rememberRecoveryEntries(current.runId, current)
                 const noteRestored = (): void => {
                     completedSnapshotRestores.set(restoreKey, pendingSignature)
                 }
@@ -8483,18 +8545,22 @@ export const useAiStore = defineStore('ai', {
         },
 
         /** M08-R2：释放该 run 的驱动所有权（终态 / 停止 / 换会话）。缺省 runId = 全部释放。 */
-        forgetRunStreamDrive(runId?: string): void {
+        forgetRunStreamDrive(runId?: string, preserveSnapshotRestores = false): void {
             if (runId === undefined) {
-                completedSnapshotRestores.clear()
+                if (!preserveSnapshotRestores) {
+                    completedSnapshotRestores.clear()
+                }
                 if (!isEmpty(this.streamDrives)) {
                     this.streamDrives = {}
                 }
                 return
             }
-            for (const key of completedSnapshotRestores.keys()) {
-                const parsed = JSON.parse(key) as [string, string, number]
-                if (parsed[1] === runId) {
-                    completedSnapshotRestores.delete(key)
+            if (!preserveSnapshotRestores) {
+                for (const key of completedSnapshotRestores.keys()) {
+                    const parsed = JSON.parse(key) as [string, string, number]
+                    if (parsed[1] === runId) {
+                        completedSnapshotRestores.delete(key)
+                    }
                 }
             }
             if (this.streamDrives[runId] === undefined) {
@@ -8509,9 +8575,12 @@ export const useAiStore = defineStore('ai', {
          * M08-R2：**显式动作**（决策送达 / 用户重试 / 回到进行中的回答）重新接管该 run 的驱动：
          * 重置所有权与预算。挂起语义连接不再代表"这一轮的后续帧"（决策后的续跑只能靠新连接接回，
          * 既有 B1 口径）—— 这里只清登记位、不 abort：入口会先换身份再中止旧连接。
+         *
+         * <p>自动前端工具（如 `navigate_to`）回灌后的续收重连不是用户决策：`preserveSnapshotRestores`
+         * 为真时只重置驱动登记，保留同快照恢复去重，避免重复 `loadHistory` 再次自动驱动/回灌。
          */
-        restartRunStreamDrive(runId: string): void {
-            this.forgetRunStreamDrive(runId)
+        restartRunStreamDrive(runId: string, preserveSnapshotRestores = false): void {
+            this.forgetRunStreamDrive(runId, preserveSnapshotRestores)
             if (this.activeStreamRunId === runId && this.activeStreamParked) {
                 this.activeStreamRunId = null
                 this.activeStreamParked = false
@@ -9112,7 +9181,8 @@ export const useAiStore = defineStore('ai', {
             runId: string,
             toolCallId: string,
             parkedAtDecision: boolean,
-            terminalSeqAtDecision: number
+            terminalSeqAtDecision: number,
+            preserveSnapshotRestores = false
         ): void {
             if (this.stopped || this.stoppedRunId === runId
                 || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
@@ -9141,7 +9211,7 @@ export const useAiStore = defineStore('ai', {
             const awaitingInput = this.hasOtherPendingCards(toolCallId)
             // M08-R2：决策送达是**显式动作** —— 重新接管该 run 的驱动（重置预算；挂起语义连接
             // 不再代表后续帧）。决不能让"单飞/预算"把决策后的合法续跑吞掉。
-            this.restartRunStreamDrive(runId)
+            this.restartRunStreamDrive(runId, preserveSnapshotRestores)
             void this.resumeSnapshotStream(runId, this.runSeq[runId] ?? '0', host.id, awaitingInput)
         },
 
@@ -10748,8 +10818,10 @@ export const useAiStore = defineStore('ai', {
                 // 回灌送达 ⇒ 带 lastSeq 重连收流（GF 提交/取消与即时前端工具共用）。
                 // 不 await：重连要活到本轮终帧，await 会把"表单已提交"的本地收尾拖到整轮结束之后。
                 // 帧先到时 `suspended` 已被清掉，由 `parkedAtDecision` + 轮次身份补回这条连接；
-                // inline 执行（流还开着）与终态/已停一律不连。
-                this.reconnectSuspendedRun(targetRunId, toolCallId, parkedAtDecision, terminalSeqAtDecision)
+                // inline 执行（流还开着）与终态/已停一律不连。自动前端工具的 executor 回灌保留
+                // 同快照恢复去重，避免重复恢复再次自动驱动/回灌同一待决条目。
+                this.reconnectSuspendedRun(targetRunId, toolCallId, parkedAtDecision, terminalSeqAtDecision,
+                    source === 'frontend-executor')
                 // GF / 上传 / 表格预览（放弃）等同族决策 — 快照批次里下一张接着出现
                 this.advanceRestoredDecision(targetRunId, toolCallId)
                 return {ok: true, ack}
