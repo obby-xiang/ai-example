@@ -380,3 +380,26 @@
 - Vitest：`npx vitest run tests/import-prepare-card.spec.ts` RED 3 failed / 65 passed（新标签断言），GREEN 68 passed / 0 failed；日志 `task-1-red.log`、`task-1-green.log`。构建：`frontend` 下 `npm run build`（vue-tsc + 构建）退出码 0，`✓ built in 41.77s`，日志 `task-1-build.log`。
 - 真实浏览器：Playwright Chromium（headless）访问 5202 的 worktree 前端 + 真实后端 8081（历史 htax DB、`deepseek-flash`、`keyRef=ENV`、`redis.available=true`）；真实模型创建 IMPORT 任务 #738，批准创建并提交选择配置项后出现待决 `ImportPrepareCard`；截图 `runtime/01-default-panel.png`、`02-narrow-panel-360.png`、`03-forced-narrow-240.png`、`05-file-picked.png`；结果 `runtime/verify-layout-result.json`。另 #737 为首次脚本运行产生的同类验收任务。
 - 边界：真实面板最小宽度为 360px，无法通过界面自然达到更窄宽度；250px/240px 为在真实浏览器内临时给卡片根节点设置内联宽度（不改仓库代码）以验证换行语义。任务 #737/#738 留在 htax 库，均 `ACTIVE/UPLOAD`、无 job；未提交预检、未上传文件、未提交/推送代码。关联用例 `ai-import-flow.spec.ts` 9/9 通过；`ai-panel-parts-render.spec.ts`（93 failed）与 `export-filter-ai-panel.spec.ts`（3 failed）在同 BASE `00ea21bf` 干净主仓复现同一失败集合，属既有失败，与本批无关（`task-1-adjacent.log`、`task-1-adjacent-baseline-main.log`）。
+
+## 18. 本进程外部续跑触发按 run 单飞（resume-cycle-single-flight Task 1）
+
+本节验收 `ConfirmGate.startExternalCycle` 在 per-run 锁内对活跃 Cycle 的单飞保护：当前 Cycle 活跃（非 ending、未 exhausted、未 localSettled）时，后续外部触发返回 `IN_PROGRESS` 且不替换 Cycle、不再派发工作；`exhausted`、`localSettled` 与 ending 收尾窗口保持原接管/等待语义。**本节实际证据为后端 JUnit/Maven 自动化；真实 Redis 共享链、真实浏览器、真实模型、多实例与滚动均标 `NOT_RUN`。**
+
+| 用例编号 | 场景 | 前置/输入 | 预期 | 实际证据 |
+| --- | --- | --- | --- | --- |
+| `external-cycle-single-flight-active` | 第一派发未结算时第二次外部触发 | 可控 `CountingRecoveryWorkQueue` 与同步 executor；第一触发 `SCHEDULED` 后立即再次触发同 run | 第二次 `triggered=false`、`outcome=IN_PROGRESS`、`detail=已有续跑派发在处理中`；offer/claim/worker 仍为 1，Cycle/generation/claimToken/confirm chain 不变；第一 worker 完成后 handoff=1、chain 清除、Cycle 清理、无 retry，resume 仅 1 次 | `ConfirmGateExternalCycleSingleFlightTest.secondExternalTriggerWhileFirstDispatchPendingReturnsInProgressWithoutReplacingCycleOrWork` |
+| `external-cycle-single-flight-exhausted-takeover` | 旧 Cycle 已 exhausted 但未 ending | 反射置旧 Cycle `exhausted=true, ending=false, localSettled=false` 后再次外部触发 | 第二次触发 `SCHEDULED`，替换为新 Cycle 与新 generation，不被 `IN_PROGRESS` 拦截 | `ConfirmGateExternalCycleSingleFlightTest.exhaustedCycleBeforeEndingAllowsNewExternalTriggerToTakeOver` |
+| `external-cycle-single-flight-local-settled-takeover` | 旧 Cycle 已 localSettled | 旧 Cycle 本地结算后再次外部触发 | 第二次触发 `SCHEDULED` 并可接管替换 | `ConfirmGateExternalCycleSingleFlightTest.locallySettledCycleCanBeReplacedByNewExternalTrigger` |
+| `external-cycle-single-flight-ending-wait` | 旧 Cycle 正在 ending 收尾 | 旧 Cycle `ending=true` 且 `endingDone` 未完成；另一线程触发等待；释放前清 `ending` 并移除旧项 | 等待期间不新建/不替换 Cycle；收尾完成后第二次触发 `SCHEDULED` | `ConfirmGateExternalCycleSingleFlightTest.endingCycleStillWaitsBeforeNewTriggerCanReplaceIt` |
+| `external-cycle-single-flight-first-not-accepted` | 第一触发未获 ACCEPTED | 同步 executor 下首触发 resume 返回 `POOL_SATURATED`，随后第二触发返回 `ACCEPTED` | 首触发失败不残留 `IN_PROGRESS` 阻塞；第二触发仍可 `SCHEDULED`，resume 调用 2 次 | `ConfirmGateExternalCycleSingleFlightTest.firstTriggerPoolSaturatedDoesNotLeaveStaleInProgressBlock` |
+| `external-cycle-single-flight-different-run` | 其他 run 不受当前 run 活跃 Cycle 影响 | 同 gate 上另一 run 存在活跃派发 Cycle | 不同 run 的外部触发不被 `IN_PROGRESS` 拦截 | `ConfirmGateExternalCycleSingleFlightTest.differentRunIsNotBlockedByActiveCycleOnAnotherRun` |
+| `external-cycle-single-flight-concurrent` | 同一 run 并发外部触发 | 8 线程同时触发同一 run | 恰好 1 个 `triggered=true` + 7 个 `IN_PROGRESS`；offer/claim=1、worker=1、Cycle=1 | `ConfirmGateExternalCycleSingleFlightTest.concurrentExternalTriggersOnSameRunOnlyDispatchOne` |
+
+### 18.1 共同证据与 NOT_RUN 口径
+
+- 新测试 RED（旧实现）`Tests run: 7, Failures: 2, Errors: 0, Skipped: 0`：活跃单飞场景第二次触发得到 `QUEUED` 而非 `IN_PROGRESS`，并发场景因替换导致 claim 计数为 0；其余 5 项负向/收尾控制通过。日志 `<LOGIC_ITEMS>/resume-cycle-single-flight/task-1-red.log`。
+- GREEN 命令（cwd `backend`）：`<MVN_HOME>/bin/mvn -o -s maven-settings.xml -Dtest=ConfirmGateExternalCycleSingleFlightTest,ConfirmGateLeaseTest,ConfirmGateRecoveryNotificationTest,ResumeDispatchExhaustionEndingTest,RecoveryComponentIntegrationTest test`；结果 `ConfirmGateExternalCycleSingleFlightTest` 7/0、`ConfirmGateLeaseTest` 34/0、`ConfirmGateRecoveryNotificationTest` 5/0、`ResumeDispatchExhaustionEndingTest` 10/0；`RecoveryComponentIntegrationTest` 20 run / 20 skipped（测试假设本机 Redis `127.0.0.1:6391` 可用，当前不可用 ⇒ 全部跳过）。日志 `task-1-green.log`、`task-1-regression.log`、`task-1-surefire-summary.log`。
+- 实际编译命令（cwd `backend`）：`<MVN_HOME>/bin/mvn -o -s maven-settings.xml -DskipTests clean compile`，419 个源文件编译，BUILD SUCCESS；日志 `task-1-compile.log`。
+- 相邻回归：`ResumeDispatchRetryTest` 26/0、`ConfirmGateRecordLanguageTest` 5/0 通过；`ConfirmGateParkExitRaceTest` 3 run / 2 failures（`aDecisionLandingInsideTheParkExitWindowStillGetsExactlyOneDriver`、`withoutParkTheWaitingThreadKeepsDrivingAndNoResumeIsDispatched`）在隔离 BASE 源码副本上复现完全相同的 2 个失败（日志 `task-1-adjacent.log`、`task-1-parkexit-base-isolated.log`），为与本任务无关的既有失败。
+- 进程内共享链证据：`CountingRecoveryWorkQueue` 断言第一触发仅 offer/claim 1 次、仅 1 个 worker；重复触发不增加 offer/claim/worker；第一 worker 仅 handoff 1 次并清理 confirm chain 与 Cycle，无额外 retry；并发 8 触发仅 1 个 worker。真实 Redis 共享链（`RecoveryComponentIntegrationTest`）因 6391 不可用未执行，标 `NOT_RUN`；真实浏览器、真实模型、多实例/跨实例竞争与滚动均 `NOT_RUN`。
+- 本任务不包含 Task 2 共享 offer/Lua 改动。

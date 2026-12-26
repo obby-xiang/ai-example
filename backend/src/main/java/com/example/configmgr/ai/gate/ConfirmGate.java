@@ -277,8 +277,9 @@ public class ConfirmGate {
      *
      * <p>每个 {@link RetryCycle} 同时持有身份令牌、当前唯一所有者（NONE/LEASE/DISPATCH）、
      * dispatch 有界计数、lease 六拍进度、最后技术结局与最后已知快照状态，以及耗尽收流
-     * 进行中的 per-cycle 完成闩锁。只有外部 {@code triggerResume(..., allowRetry=true)} 可在
-     * per-run 锁内原子替换为新 Cycle（旧 Cycle 耗尽收流已开始时先等其完成）；替换使旧
+     * 进行中的 per-cycle 完成闩锁。外部 {@code triggerResume(..., allowRetry=true)} 在
+     * per-run 锁内按 run 单飞：当前 Cycle 活跃时返回 {@code IN_PROGRESS} 且不替换；仅
+     * ending 等待完成、或已 exhausted/localSettled 的收尾窗口才可替换为新 Cycle。替换使旧
      * lease/dispatch 回调全部失效。内部回调绝不清零、替换或续命；正常完成、交棒或重试拒绝时
      * 立即从当前项移除，耗尽 Cycle 仅保留到中性降级收流 finally 完成。表容量上限
      * {@value #MAX_DISPATCH_RETRY_CYCLES}，满时优先淘汰已结算/无 claim/claim 过期项，否则淘汰最旧非 ending 项并 WARN。
@@ -2900,13 +2901,15 @@ public class ConfirmGate {
      *
      * @param allowRetry 是否开启新的重试周期。<b>外部触发路径 true</b>（决策/放弃/回灌、
      *                   前端回执到期裁决、重挂自愈对账、通知触发 —— 启动扫描不走这里，它直接调
-     *                   {@code ResumeService}）：在 per-run 锁内原子替换为新 {@link RetryCycle}，
-     *                   旧 lease/dispatch 回调全部失效；旧 Cycle 的耗尽收流已开始时先在锁外等其完成
-     *                   再替换，等待受既有 {@code app.ai.sse.write-timeout} 预算约束，超时或被中断
-     *                   时不替换注册表、不派发新 Cycle，返回 {@code ENDING_IN_PROGRESS}（detail 区分
-     *                   timeout/interrupted），旧 Cycle/ending 保持到实际 finally 完成；旧收流未开始
-     *                   则直接失效跳过；<b>内部重试回调 false</b>：不清零、不替换、不续命，只按捕获的
-     *                   Cycle 身份与所有者复核。
+     *                   {@code ResumeService}）：在 per-run 锁内按 run 单飞；当前 Cycle 活跃
+     *                   （非 ending、未 exhausted、未 localSettled）时返回 {@code IN_PROGRESS}
+     *                   且不替换 Cycle。仅旧 Cycle 已 exhausted/localSettled 的收尾窗口允许替换；
+     *                   旧 Cycle 的耗尽收流已开始（ending）时先在锁外等其完成再替换，等待受既有
+     *                   {@code app.ai.sse.write-timeout} 预算约束，超时或被中断时不替换注册表、
+     *                   不派发新 Cycle，返回 {@code ENDING_IN_PROGRESS}（detail 区分
+     *                   timeout/interrupted），旧 Cycle/ending 保持到实际 finally 完成；替换使旧
+     *                   lease/dispatch 回调全部失效；<b>内部重试回调 false</b>：不清零、不替换、
+     *                   不续命，只按捕获的 Cycle 身份与所有者复核。
      */
     public ResumeTrigger triggerResume(String runId, boolean woke, boolean allowRetry) {
         return triggerResume(runId, woke, allowRetry, null);
@@ -3308,6 +3311,10 @@ public class ConfirmGate {
             CountDownLatch pendingEnding;
             synchronized (submitLockFor(runId)) {
                 RetryCycle existing = this.dispatchRetries.get(key);
+                if (existing != null && !existing.ending && !existing.exhausted && !existing.localSettled) {
+                    return ExternalCycleStart.rejected(
+                            ResumeTrigger.skipped("IN_PROGRESS", "已有续跑派发在处理中"));
+                }
                 if (existing == null || !existing.ending) {
                     cycle = new RetryCycle(runId, key, identity, java.util.UUID.randomUUID().toString(),
                             this.generationSeq.incrementAndGet());

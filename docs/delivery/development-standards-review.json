@@ -446,6 +446,62 @@
           "reason": "逐文件逐 hunk 核对最终暂存 6 文件（4 纳管 + 1 测试排除 + ledger），fingerprint=sha256:001d26429806c67775a34719403b7ee0c39976561a8800ffd4a1f18661be2829；已同步 origin/main f2bece10，冲突仅测试用例文档章节编号（保留对方 §15/§16，本批顺延 §17/§17.1），ImportPrepareCard.vue/spec 自动合并保留双方改动，合并后直接测试 71/71 passed；独立 DeepSeek agent-2114 与 K3.1 Pro agent-2158 均 APPROVED；既有 RED 3 failed/65 passed、GREEN 68/68、build 退出 0、真实浏览器 420/360/250/240 与交互证据沿用；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:aef7de5533bb168a08d6d19060ba9a6c5f79f54dc3af9dc93d0673ce9358a6c1",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2116 逐文件逐 hunk 审查最终暂存 4 文件（2 个纳管：ConfirmGate.java、docs/test-cases/ai-conversation-create-task.md；1 个新测试 ConfirmGateExternalCycleSingleFlightTest.java 按 v4 排除；ledger 自身排除）：ConfirmGate.java 仅在 startExternalCycle 的 synchronized (submitLockFor(runId)) 内、新建 RetryCycle 前新增 4 行活跃判据 existing != null && !existing.ending && !existing.exhausted && !existing.localSettled，满足时返回 ExternalCycleStart.rejected(ResumeTrigger.skipped(\"IN_PROGRESS\", \"已有续跑派发在处理中\"))，并同步更新 dispatchRetries 类注释 :277-284 与 triggerResume Javadoc :2901-2914；exhausted/localSettled/ending 既有分支未改。已同步 origin/main 4d4f32dc：保留对方 §15/§16/§17 全文，本批测试文档由原 §15 顺延为 §18/§18.1，正文与路径占位符未改写，冲突仅章节编号。提交前在 worktree 实际执行 IDEA Reformat Code（ConfirmGate.java 返回 ok，无格式差异）、mvn -o -s maven-settings.xml -DskipTests clean compile（419 源文件 BUILD SUCCESS）与批准范围回归：ConfirmGateExternalCycleSingleFlightTest 7/0/0/0、ConfirmGateLeaseTest 34/0/0/0、ConfirmGateRecoveryNotificationTest 5/0/0/0、ResumeDispatchExhaustionEndingTest 10/0/0/0，共 56 通过；RecoveryComponentIntegrationTest 20 run/20 skipped（本机 127.0.0.1:6391 不可达，真实 Redis 共享链 NOT_RUN，不计通过）。独立 DeepSeek 审查 agent-2114（含路径短复审）与 K3.1 Pro 终审 agent-2160 均 APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T11:46:46+08:00",
+      "reviewer": "提交门禁复核 agent-2116（DeepSeek/deepseek-flash）逐文件逐 hunk 审查最终暂存；独立 DeepSeek 审查 agent-2114（含路径短复审）与 K3.1 Pro 终审 agent-2160 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "本进程外部续跑触发按 run 单飞：ConfirmGate.startExternalCycle 在 per-run 锁内、创建新 Cycle 前，若当前 Cycle 活跃（非 ending、未 exhausted、未 localSettled），第二次外部 triggerResume 返回 triggered=false / outcome=IN_PROGRESS，不创建或替换 Cycle、不 offer/claim/派发 worker。",
+          "reason": "修复同一进程同一 run 第二外部触发覆盖未结算活跃 Cycle 的竞态；方案 PLAN、PLAN-REVIEW-2 与独立审查、K3.1 Pro 终审均批准单飞规格。",
+          "impact": "仅影响活跃未收尾 Cycle 上的重复外部触发；exhausted/localSettled 收尾窗口仍可接管，ending 等待及 timeout/interrupted、首触发非 ACCEPTED 清理、不同 run 与内部重试回调保持原语义；新增 7 项测试与既有 34/5/10 回归通过，真实 Redis/多实例等 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 :277-284 类注释与 :2901-2914 Javadoc 同步单飞语义，:3314-3317 新增 4 行判据位于 synchronized (submitLockFor(runId)) 内、if (existing == null || !existing.ending) 创建新 Cycle 之前，返回 ExternalCycleStart.rejected(ResumeTrigger.skipped(\"IN_PROGRESS\", \"已有续跑派发在处理中\"))；显式大括号、中文多行 Javadoc、无新依赖/import/废弃引用，IDEA Reformat Code 返回 ok 无格式差异，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对同步后新增 §18/§18.1（:384-405）：记录 7 个单飞用例、RED 7 跑 2 失败、GREEN 队列/计数与 20 skipped NOT_RUN 边界；同步 origin/main 4d4f32dc 时保留对方 §15/§16/§17 全文，仅将本批由 §15 顺延为 §18/§18.1，正文未改写；RED 日志路径为 <LOGIC_ITEMS>/resume-cycle-single-flight/task-1-red.log 占位符，无本机盘符绝对路径。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅新增既有布尔字段判据并返回既有 ResumeTrigger.skipped 结果，未新增或升级依赖、import、工具方法、lodash/Tailwind 用法或配置键。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "startExternalCycle 新增 4 行 if 块位于锁内且显式大括号，方法仍为 41 行且未新增参数/返回值/集合或空值转换；未新增 import、字段命名或 BooleanUtils 用法；两处 Javadoc/注释为多行块并同步当前单飞语义；IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志调用、异常类型、错误响应、重试/超时实现或脱敏逻辑；新分支返回既有 structured ResumeTrigger.skipped 结果，不新增日志或异常控制流。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅调整后端 ConfirmGate 外部触发判定与测试文档，不改卡片文案、i18n、页面状态、滚动或用户交互实现；IN_PROGRESS 为既有 skipped outcome 业务结果，不新增面向终端用户的文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "核心变更在 per-run 锁内拒绝活跃 Cycle 的重复外部触发，防止替换旧 Cycle/generation 与重复 offer/claim/worker；exhausted/localSettled 仍可接管，ending 等待与 timeout/interrupted 语义未改，内部重试与共享队列脚本未改。新测试 7/0 与 Lease 34/0、Notification 5/0、Exhaustion 10/0 通过；RecoveryComponentIntegrationTest 20/20 skipped，真实 Redis 共享链、多实例与滚动 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 编解码、流式解析、截断、代理对或字素簇处理；新增中文注释与测试文档章节均为 UTF-8 且无本机绝对路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 4 文件（2 纳管 + 1 测试排除 + ledger 排除），fingerprint=sha256:aef7de5533bb168a08d6d19060ba9a6c5f79f54dc3af9dc93d0673ce9358a6c1；worktree 实际执行 IDEA Reformat Code（ConfirmGate.java ok）、clean compile 419 源文件 BUILD SUCCESS、批准范围回归 56 通过 + Recovery 20 skipped（Redis 6391 不可达，不计通过）；独立 DeepSeek agent-2114（含路径短复审）与 K3.1 Pro 终审 agent-2160 均 APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN，真实 Redis/浏览器/模型/多实例/滚动均 NOT_RUN。"
+        }
+      }
     }
   ]
 }
