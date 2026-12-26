@@ -1066,6 +1066,77 @@
           "reason": "逐文件逐 hunk 核对最终暂存 4 文件（2 纳管 + PromptOnlyAlignmentContractTest 测试排除 + ledger 自身排除），fingerprint=sha256:8f94bc1a9cfda675ca5b4c96c3183e396c5ec99f9d886f52f1282587bd7f28e1；当前 git diff 与 TASK2-ISOLATED-DIFF.patch 字节一致，git diff --cached --check EXIT=0；IDEA Reformat Code AiTools.java 返回 ok 且 diff 未变；目标 worktree 实际编译 419 源文件 BUILD SUCCESS、聚焦 14/0、相关契约 32/0；D1-D4 与 K3-D1/K3-D2（3 次失败记录、18,641 行）已修正；真实矩阵 39/39、full-52 50/52、full-52b 52/52、smoke-plus 0/1 与 smoke-plus2 1/1、142 次 G13 resume + 3 次直建正常 park 沿用源批准证据；独立审查 INDEPENDENT-REVIEW 与 K3.1 Pro FINAL-REVIEW 均 APPROVED；ToolDefinitionConvergenceTest 契约哈希、Task 1 resolver/测试、Task 3 下载链、全量后端测试与本独立分支真实服务启动 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:39a542df7fa51525f814e15fc4b2067e550e8a9ccf1f84af7b7381f7e8ed1171",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 9 文件（3 个纳管：backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java、backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java、docs/test-cases/ai-conversation-create-task.md；5 个测试文件按规则排除：CreateTaskReferenceResolverTest.java、CreateTaskOpenWizardPromptContractTest.java、PromptOnlyAlignmentContractTest.java、ToolDefinitionConvergenceTest.java、AiToolsToolSchemaTest.java；ledger 自身排除）。本批为 Task 1 编码变体归一独立交付，已先同步 origin/main 102b89a6（主干已含 Task 2 多配置分隔独立交付）并将本批 Task 1 改动叠加于其上，保留主干 §1–§26 与全部 Task 2 内容、AiTools/PromptOnlyAlignmentContractTest 合并双方文案、文档追加 §27/§27.1、ledger 仅追加本记录。CreateTaskReferenceResolver 仅在既有 isDefinitionMatch 编码比较分支做 null 安全 Unicode NFKC 后复用 Strings.CI.equals，名称/复合/字段/枚举/计税单元/未知/歧义路径不变；AiTools 在 Task 2 基线上仅叠加 Task 1 的 NFKC 变体归一说明与 defCodes 编码匹配归一说明（无 Task 3 下载改动）；文档 §27 记录 Task 1 用例、聚焦 19/19、收敛 2/2、compile/package、真实刷新验收 #897/#898 12/12 与清理边界。IDEA Reformat Code（CreateTaskReferenceResolver.java）返回 ok 且无额外改动；合并后聚焦 4 类 19/19（merged-green-focused.log）、收敛 2/2（create_task 合并基线 desc=31df1e59|schema=14e616e5，download 保持基线；merged-convergence.log）、compile BUILD SUCCESS（merged-compile.log）；真实浏览器 #897/#898 选择卡提交后整页 reload 12/12（ACTIVE/SELECT_DEFS、items/selectedDefs=MERP_HTAX_SS_140、console/page error 0）沿用批准证据；独立 DeepSeek 复审与 K3.1 Pro FINAL-REVIEW 均 APPROVED；git diff --cached --check EXIT=0；check-d6-sync --standards 与真实 pre-commit 通过；Task3、全类 resolver、其他批量回归与真实刷新重跑为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T14:57:41+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2118）；独立 DeepSeek 复审 APPROVED；K3.1 Pro 终审 FINAL-REVIEW APPROVED",
+      "specChanges": [
+        {
+          "change": "CreateTaskReferenceResolver.isDefinitionMatch 编码比较分支改为 null 安全 NFKC 归一后 Strings.CI.equals；新增 normalizedDefinitionCode(String)；名称 trim 精确匹配、compositeDefinition、字段/枚举/计税单元、多命中 AMBIGUOUS、未知 DROPPED_NOT_FOUND 与解析失败路径不变。",
+          "reason": "让全角/大小写等准确配置编码变体由后端稳定归一到目录权威编码，不依赖模型预转写。",
+          "impact": "仅编码匹配归一；无 API/SSE/Redis/持久化/状态机/前端交互变化，无新依赖；真实刷新验收任务 #897/#898 12/12 沿用批准证据。"
+        },
+        {
+          "change": "在主干 Task 2 文案基线上叠加 Task 1：AiTools create_task 描述声明准确配置编码含 Unicode NFKC 与大小写变体按目录权威编码归一，defCodes 说明补充编码匹配归一与无法唯一匹配不得编造交选择卡；PromptOnlyAlignmentContractTest 两处全文常量与合并文案一致，ToolDefinitionConvergenceTest create_task 基线更新为合并哈希 desc=31df1e59…|schema=14e616e5…（download 行保持基线）。",
+          "reason": "使模型可见契约与后端归一能力一致并保留主干 Task 2 全部分隔符/逐字复制规则。",
+          "impact": "仅 create_task/defCodes 模型可见说明与对应全部契约测试基线；不修改 Task 2 规则、不修改下载说明、schema 结构与其他工具不变。"
+        },
+        {
+          "change": "docs/test-cases/ai-conversation-create-task.md 在主干 §26（Task 2）之后追加 §27 配置编码变体归一（conversation-coding-rules Task 1）与 §27.1 共同证据/边界。",
+          "reason": "统一维护 AI 对话测试用例并记录独立交付验收证据，同时保留主干 §1–§26。",
+          "impact": "仅新增文档 23 行；无本机绝对路径（使用 <LOGIC_ITEMS> 占位）；不含 Task 3 下载内容。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 审查新增 java.text.Normalizer import、isDefinitionMatch 编码分支 NFKC 归一与 null 安全 helper；复用既有目录/审计与 match.code() 写回；显式大括号、空格缩进、无新依赖或废弃引用；IDEA Reformat Code 返回 ok。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 审查在主干 Task 2 基线上仅叠加 Task 1：create_task 描述将准确配置编码说明改为含 Unicode NFKC 与大小写变体并按目录权威编码归一，defCodes 说明在只放目录权威编码后补充编码匹配 NFKC/大小写归一与无法唯一匹配不得编造交选择卡；Task 2 分隔符/逐字复制规则与 download_export_files 说明全部保留未改。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 审查在主干 §26 后仅追加 §27/§27.1（23 行）：用例覆盖全角/小写 canonical 与 owner、未知/歧义负例、确认卡与选择卡提交、选择卡提交后整页 reload 12/12；共同证据列明合并后聚焦 19/19、收敛 2/2（合并哈希 31df1e59|14e616e5）、compile/package、历史 #579–#581 与清理边界；新增行本机路径扫描 0 命中；主干 §1–§26 未改写。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖；NFKC 使用 JDK 标准 java.text.Normalizer，大小写比较复用既有 org.apache.commons.lang3.Strings.CI，无手搓解析器或新工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "normalizedDefinitionCode 为 null 安全静态 helper，方法短小、显式 {}、空格缩进、单一明确 import、无通配/static import；未改既有签名/集合返回/可空注解；IDEA Reformat Code（CreateTaskReferenceResolver.java）返回 ok 且无格式化差异。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增 catch、日志、异常出口、重试或错误上报；归一化失败/未知/歧义继续走既有 DROPPED_NOT_FOUND/AMBIGUOUS 审计与解析失败路径，不改变日志或对外错误语义。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无用户界面、交互、恢复流程或对外文案变化；仅模型可见工具说明与 resolver 归一匹配变化；真实浏览器 #897/#898 仅验证既有向导与刷新流程，无界面代码改动。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "无 API/JSON 契约、SSE、Redis、状态机、并发、锁、事务或持久化变化；仅为纯函数式编码匹配归一与静态说明文本。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "Unicode 处理限于编码比较前的 NFKC 规范化（JDK Normalizer，null 安全），无流式解析、截断、代理对或字素簇逻辑；全角大写/小写、精确/小写、条件 owner、未知全角与归一后 AMBIGUOUS 用例均已覆盖并通过。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 9 文件（3 纳管 + 5 测试排除 + ledger 排除），fingerprint=sha256:39a542df7fa51525f814e15fc4b2067e550e8a9ccf1f84af7b7381f7e8ed1171；先同步 origin/main 102b89a6 并保留主干 §1–§26 与 Task 2；IDEA Reformat Code 返回 ok；合并后聚焦 19/19、收敛 2/2（合并哈希 31df1e59|14e616e5）、compile BUILD SUCCESS；真实刷新验收 #897/#898 12/12 与 6 张截图沿用批准证据；独立 DeepSeek 复审与 K3.1 Pro FINAL-REVIEW 均 APPROVED；git diff --cached --check EXIT=0；check-d6-sync --standards 与真实 pre-commit 通过；Task3、全类 resolver 与其他批量回归、真实刷新重跑为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

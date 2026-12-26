@@ -62,6 +62,84 @@ class CreateTaskReferenceResolverTest {
     }
 
     @Test
+    void normalizesFullwidthAndCaseVariantsToCatalogCanonicalCodes() {
+        SlotDefinition tax = new SlotDefinition("MERP_HTAX_SS_140", "税则配置",
+                List.of(new SlotField("code", "编码", true, List.of())));
+        CreateTaskReferenceResolver resolver = resolver(() -> List.of(tax));
+
+        for (String reference : List.of("ＭＥＲＰ＿ＨＴＡＸ＿ＳＳ＿１４０", "ｍｅｒｐ_ｈｔａｘ_ｓｓ_１４０",
+                "merp_htax_ss_140", "MERP_HTAX_SS_140")) {
+            CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(
+                    "{\"type\":\"EXPORT\",\"defCodes\":[\"" + reference + "\"],\"conditions\":{}}");
+
+            assertThat(resolution.status()).as(reference).isEqualTo(Status.RESOLVED);
+            assertThat(read(resolution.canonicalArguments()).path("defCodes"))
+                    .as(reference).containsExactly(json("MERP_HTAX_SS_140"));
+            assertThat(resolution.resolutionAudits()).as(reference).isEmpty();
+        }
+    }
+
+    @Test
+    void normalizesFullwidthConditionDefCodeOwnerThroughSharedMatching() {
+        SlotDefinition tax = new SlotDefinition("MERP_HTAX_SS_140", "税则配置",
+                List.of(new SlotField("code", "编码", true, List.of())));
+        CreateTaskReferenceResolver resolver = resolver(() -> List.of(tax, currency("CNY", "USD")));
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve("""
+                {"type":"EXPORT","defCodes":["ｍｅｒｐ_ｈｔａｘ_ｓｓ_１４０","currency"],
+                 "conditions":{"fields":[{"defCode":"ＭＥＲＰ＿ＨＴＡＸ＿ＳＳ＿１４０","fieldCode":"code","operator":"EQ","value":"CNY"}]}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        JsonNode canonical = read(resolution.canonicalArguments());
+        assertThat(canonical.path("defCodes")).containsExactly(json("MERP_HTAX_SS_140"), json("CURRENCY"));
+        JsonNode field = canonical.path("conditions").path("fields").get(0);
+        assertThat(field.path("defCode").asText()).isEqualTo("MERP_HTAX_SS_140");
+        assertThat(field.path("fieldCode").asText()).isEqualTo("code");
+        assertThat(field.path("value").asText()).isEqualTo("CNY");
+        assertThat(resolution.resolutionAudits()).isEmpty();
+        assertThat(resolution.discardedConditions()).isEmpty();
+    }
+
+    @Test
+    void unknownFullwidthVariantIsDroppedWithoutFabricatingCatalogCode() {
+        CreateTaskReferenceResolver resolver = resolver(() -> List.of(currency("CNY", "USD")));
+        String reference = "ｃｕｒｒｅｎｃｙ_ｅｘｔｒａ";
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(
+                "{\"type\":\"EXPORT\",\"defCodes\":[\"" + reference + "\"],\"conditions\":{}}");
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(read(resolution.canonicalArguments()).path("defCodes")).isEmpty();
+        assertThat(resolution.canonicalArguments()).doesNotContain("CURRENCY");
+        assertThat(resolution.resolutionAudits()).singleElement().satisfies(audit -> {
+            assertThat(audit.kind()).isEqualTo("DEFINITION");
+            assertThat(audit.reason()).isEqualTo("DROPPED_NOT_FOUND");
+            assertThat(audit.originalReference()).isEqualTo(reference);
+            assertThat(audit.resolvedDefCode()).isNull();
+        });
+    }
+
+    @Test
+    void normalizedReferenceMatchingMultipleCatalogCodesRemainsAmbiguous() {
+        SlotDefinition ascii = new SlotDefinition("AB", "配置一", List.of());
+        SlotDefinition fullwidth = new SlotDefinition("ＡＢ", "配置二", List.of());
+        CreateTaskReferenceResolver resolver = resolver(() -> List.of(ascii, fullwidth));
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve(
+                "{\"type\":\"EXPORT\",\"defCodes\":[\"ａｂ\"],\"conditions\":{}}");
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(read(resolution.canonicalArguments()).path("defCodes")).isEmpty();
+        assertThat(resolution.resolutionAudits()).singleElement().satisfies(audit -> {
+            assertThat(audit.kind()).isEqualTo("DEFINITION");
+            assertThat(audit.reason()).isEqualTo("AMBIGUOUS");
+            assertThat(audit.originalReference()).isEqualTo("ａｂ");
+            assertThat(audit.resolvedDefCode()).isNull();
+        });
+    }
+
+    @Test
     void preservesNonEnumValueAndCanonicalizesEnumOnlyOnUniqueMatch() {
         SlotDefinition definition = new SlotDefinition("CURRENCY", "货币字典", List.of(
                 new SlotField("code", "货币代码", true, List.of("CNY", "USD")),

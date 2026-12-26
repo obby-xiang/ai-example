@@ -23,6 +23,7 @@ import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
@@ -413,8 +414,16 @@ public class CreateTaskReferenceResolver {
     }
 
     private static boolean isDefinitionMatch(String reference, SlotDefinition definition) {
-        return definition != null && (Strings.CI.equals(reference, definition.code())
+        return definition != null && (Strings.CI.equals(normalizedDefinitionCode(reference),
+                normalizedDefinitionCode(definition.code()))
                 || Strings.CS.equals(StringUtils.trim(reference), StringUtils.trim(definition.name())));
+    }
+
+    private static String normalizedDefinitionCode(String code) {
+        if (code == null) {
+            return null;
+        }
+        return Normalizer.normalize(code, Normalizer.Form.NFKC);
     }
 
     private void resolveFields(ObjectNode root, List<SlotDefinition> definitions,

@@ -46,7 +46,7 @@ class CreateTaskOpenWizardPromptContractTest {
 
         assertThat(tool.description())
                 .contains("创建 NEW 任务，或按用户明确要求续接当前导出任务。")
-                .contains("准确配置编码可直接调用本工具；其他明确或疑似配置引用必须先且仅调用一次 list_config_defs，校准后只使用目录权威编码。")
+                .contains("准确配置编码（含 Unicode NFKC 与大小写变体）可直接调用本工具，工具按目录权威编码归一；其他明确或疑似配置引用必须先且仅调用一次 list_config_defs，校准后只使用目录权威编码。")
                 .contains("匹配出的配置必须全部包含并去重，NEW 确实无法识别时才省略 defCodes 交选择卡，完全没有配置引用时可省略且不摸底。")
                 .contains("EXPORT 中原始数据编码与配置名称同现时分别写入 conditions 和 defCodes，不得把限定词拼入 defCodes；EXPORT 中多配置公共计税单元合并为一个公共条件并取值并集。")
                 .doesNotContain("唯一确定后使用目录权威编码",

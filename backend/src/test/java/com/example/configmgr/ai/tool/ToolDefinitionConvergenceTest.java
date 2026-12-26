@@ -45,7 +45,7 @@ class ToolDefinitionConvergenceTest {
 
     private static final String EXPECTED_BASELINE = """
             check_job_status|desc=e205dfe08fa95c6910c31abd80448791fd292d6a289d7d2a6d10e7feb39e8373|schema=10e43a4ceac450daad0cd36316bad276785844b8d4088a1fd16f26cfaa9028b8|scope=[page:tasks, task:*]|risk=READ|channel=BACKEND|category=R
-            create_task|desc=dcfc7d59d86ecef2fb1129625e85fc1cb3adf57dba103811f164a9fec2b58316|schema=69681e40e797c1361a94d706e7ce3cf0a51455735b0fca20c906ef0608634e1c|scope=[*]|risk=DANGER|channel=BACKEND|category=W
+            create_task|desc=31df1e59a599bf4821db18f1069632a36c9b22e8bcbb9b67398c55e66ad7aad8|schema=14e616e5cbdc9ab642eda35e823d4a00eb2a5a1f5ed9c262856e9d28d1b25c54|scope=[*]|risk=DANGER|channel=BACKEND|category=W
             download_export_files|desc=709bbcb9a2dff154783e5854c9124ab609b0cdf2663d00185b58adf197286169|schema=345f5c8317acf673951b32da1b7f728114168df34c7dc7f16b966b3b51bb4b22|scope=[task:EXPORT/EXPORT]|risk=READ|channel=FRONTEND|category=F
             excel_edit|desc=adc17adf96cae02e92a1de80ebf9790d597a05eae36f6841d86df43de33c15e2|schema=e67acb359e8f5c54e95a7b910b77dffc758440219bd9d3e9a4d7a8de6650e2c6|scope=[page:excel-editor]|risk=DANGER|channel=FRONTEND|category=W
             excel_find|desc=37a47d9c79f84340c4e1c671eabffab0f4a168f5ac6070472fc5980f29da6da8|schema=3f68f7f17a4aced9202db278a460bac5ebd45bd3225ee18dd69840c7dfb02bc1|scope=[page:excel-editor]|risk=READ|channel=FRONTEND|category=R
