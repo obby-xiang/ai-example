@@ -426,3 +426,32 @@
 - 编译：`task-1-compile.log` 及返修 `fix-compile.log` — `Compiling 419 source files with javac [debug parameters release 21] to target\\classes`，`BUILD SUCCESS`；命令 `mvn -o -s maven-settings.xml -DskipTests clean compile`。
 - RED 约束：新接口 `isToolHopSettledSavedUnlessCancelled` 的匹配/非法源用例只在实现后作为 GREEN 契约；行为 RED 仅由既有 `executeToolCalls` 工具跳与既有 `save` 写口取得。
 - 真实浏览器/真实模型与真实 Redis Cluster/多实例：`NOT_RUN`。
+
+## 20. 复核受理后当前导入向导同步（review-task-refresh）
+
+本节验收“导入任务预检通过 → AI 提交复核 → 选择审核人并提交”后，**不刷新整页**即由当前导入向导只读刷新权威任务并进入复核确认（REVIEW）步骤。**实际证据为前端 Vitest、`npm run build` 与真实模型/真实浏览器验收；后端未改动，未执行后端测试。** 设计口径：store 只在 `ASSIGN_REVIEWER` 表单被后端受理（正常 / 409 重复受理 / 停止轮已受理）后调用一次 `import.syncReview` 页面能力，成功静默；页面能力先核对任务号再调用一次既有 `refreshTaskSnapshot` 只读刷新；失败仅在原会话、原身份、原任务仍是当前现场时显示一条中性提示“复核已提交，页面状态暂未更新”。
+
+| 用例编号 | 场景 | 前置/输入 | 预期 | 实际证据 |
+| --- | --- | --- | --- | --- |
+| `review-sync-accepted-once` | 复核人表单正常受理 | `purpose=ASSIGN_REVIEWER`，`frontend-tool-result` 返回 `{accepted:true}`；注册 `import.syncReview` spy；工作区任务 3 | handler 恰调用 1 次，仅传 `{taskId:'3', toolCallId:'gf-review-1'}`；表单 `submitted`、提交值保留、无通知、无 warning | `frontend/tests/assign-reviewer-form.spec.ts`；`logs/task-1-green-focused-final.log` |
+| `review-sync-duplicate-once` | 409 重复受理（他端先提交） | `DUPLICATE_TOOL_CALL_ID` + 响应体 `{status:'FRONTEND_RESULT'}`；预置先到 `submittedValues`（复核人 103） | handler 恰调用 1 次；先到值不被本地值覆盖；部分 `succeeded` / `requiresAction=false`；表单 `submitted`；既有通知 `ai.notice.toolAlreadySubmitted` 保留 | 同上 |
+| `review-sync-stopped-round` | 停止轮已受理 | `frontend-tool-result` 挂起期间调用 `stop()` 后回包 `{accepted:true}` | 不被活动轮次守卫拦截：handler 恰调用 1 次；表单保持已提交快照、无通知 | 同上 |
+| `review-sync-handler-missing` | 无导入向导可刷新 | 注销 `import.syncReview` | 静默结束：不提示、不补试，表单已提交 | 同上 |
+| `review-sync-failure-warning-once` | 同步未完成（返回 `{ok:false}` / 抛错） | handler 返回 `{ok:false,reason}` 或 reject | 恰调用 1 次；仅在原现场发 1 次 warning `ai.notice.reviewSyncPending`（“复核已提交，页面状态暂未更新”）；表单结局、提交值、草稿、队列收尾不变；异常经既有日志记录 | 同上 |
+| `review-sync-failure-switched-context` | 失败时已切换现场 | handler 挂起期间切工作区任务到 4 / 切 `sessionId` | 恰调用 1 次；新现场无警告、`notice=null` | 同上 |
+| `review-sync-negative-controls` | 非受理路径不触发 | 普通 `SELECT_DEFINITIONS` 表单成功；业务拒绝；410 会话过期；503 结果未知 | handler 调用次数为 0 | 同上 |
+| `import-sync-review-view` | 向导 handler 行为 | 挂载导入向导（任务 3 初始 PRECHECK）；handler 入参 `{taskId,toolCallId}` | 权威任务 `REVIEW/PENDING_REVIEW`：`getTask` 1 次、`stepIndex=2`、`workspace.step=REVIEW`、任务复核状态更新、返回说明字符串；任务号不匹配不发请求并返回 `{ok:false}`；刷新途中切任务迟到回包不写新任务（`{ok:false}`）；读取失败 / 权威步骤非 REVIEW 返回 `{ok:false}` 不切步；卸载注销 handler | `frontend/tests/import-review-sync.spec.ts`；同上日志 |
+| `review-sync-real-browser-main` | 真实模型/浏览器主场景 | 真实 DeepSeek（`deepseek-flash`）创建 IMPORT 任务 → 选择卡提交 → 上传 `MERP_HTAX_SS_115.xlsx` → 预检作业 COMPLETED/errorCount=0 → 发送“提交复核。” → 选复核人 102 提交 | 提交 200 `FRONTEND_RESULT`（`resumeOutcome:SCHEDULED`）；**不刷新整页**约 203ms 内 `import-review-step` 可见、“等待 复核人02 复核”、`review-decision-panel` 可见、“下一步”按钮消失、无重复复核弹窗、无 warning；`workspace.step=REVIEW`、`taskId=770`；任务 API `currentStep=REVIEW / reviewStatus=PENDING_REVIEW / reviewerId=102`；无 error 卡、console/page error 0；普通选择卡提交后未跳 REVIEW、预检前仍显示“下一步”（对照） | 任务 #770；`<LOGIC_ITEMS>/review-task-refresh/runtime/main/result.json`（14/14 checks PASS）与 `screenshots/` |
+| `review-sync-real-browser-refresh` | 刷新页面后提交 | 复核表单出现后先 `reload`，确认表单恢复（`select` 与 `gf-submit` 可见）再选 102 提交 | 刷新恢复后提交 200 受理；不再整页刷新约 171ms 内进入复核确认，其余断言同主场景；无 warning | 任务 #771；`<LOGIC_ITEMS>/review-task-refresh/runtime/refresh/result.json`（15/15 PASS） |
+| `review-sync-real-browser-switch` | 提交后立即切任务 | 延迟任务 772 的 `GET /api/tasks/772`（同步请求在途），提交复核人后立即经 SPA 路由切到任务 #769（PRECHECK） | 任务 772 后端落 `REVIEW/PENDING_REVIEW/102`；界面停留在任务 769 `PRECHECK`、复核步骤不可见、无“页面状态暂未更新”警告；任务 769 步骤不变、无整页刷新；无 error 卡/console/page error | 任务 #772 → #769；`<LOGIC_ITEMS>/review-task-refresh/runtime/switch/result.json`（11/11 PASS） |
+
+### 20.1 共同证据与 NOT_RUN 口径
+
+- RED：实现前 `npx vitest run tests/assign-reviewer-form.spec.ts` → `Tests 7 failed | 21 passed (28)`（正常/重复/停止轮/两种失败 warning/切任务/切会话 7 条失败；负向控制与既有 16 条通过），日志 `<LOGIC_ITEMS>/review-task-refresh/logs/task-1-red-store.log`；`npx vitest run tests/import-review-sync.spec.ts` → `Tests 6 failed (6)`（handler 未注册），日志 `task-1-red-view.log`。
+- GREEN：`npx vitest run tests/assign-reviewer-form.spec.ts tests/import-review-sync.spec.ts tests/import-sync-job.spec.ts` → `Test Files 3 passed (3)`、`Tests 38 passed (38)`（最终文件复跑 `task-1-green-focused-final.log`，初跑 `task-1-green-focused.log`）。
+- 构建：`cd frontend && npm run build`（`vue-tsc --noEmit && node scripts/build.mjs`）exit 0（`task-1-build-final.log`，初跑 `task-1-build.log`）；`npx eslint` 改动源文件 0 error（`task-1-lint.log`；两测试文件不在 eslint 配置范围，仅提示 ignored）。
+- 相关回归：13 个前端 spec 合并执行 `Tests 11 failed | 128 passed (139)`（`task-1-regression-related.log`）；11 个失败全部为 `ai-start-job-sync.spec.ts`(3) 与 `export-selection-save-ordering.spec.ts`(8) 的既有基线失败，已在干净 BASE 主仓（HEAD `00ea21bf`）单独复跑得到完全相同的 11 个失败（`task-1-baseline-related-check.log`），与本次改动无关。
+- 真实验收环境：worktree `backend/target/config-mgr.jar`（sha256 `e1c85120971fda3e1901e623d12f8ae7cc6414011886e0020de8d607ba4c0519`，`mvn -o -q -s maven-settings.xml -DskipTests package` exit 0），固定 htax DB `<REPO>/backend/data/config_mgr_db_htax_20261203_0021_v1`、端口 8081；前端 `npm run dev -- --host 0.0.0.0 --port 5202`。后端日志 `<LOGIC_ITEMS>/review-task-refresh/runtime/logs/backend-final-regression.log`：默认 profile、指定 htax JDBC URL、`Successfully validated 12 migrations`、`Tomcat started on port 8081`、`Started ConfigMgrApplication`、`AI provider runtime assembled provider=deepseek model=deepseek-flash`；ERROR 0、WARN 36（`ResumeNotifyListener` 24 条 `resume notify unsubscribe not confirmed` 与 `TranscriptEntries` 12 条 `transcript tool result is not a complete JSON document`，均为 BASE 既有路径告警，与本次前端改动无关；分析见 `runtime/logs/backend-analysis.txt`）；健康检查 `available:true / code:AI_AVAILABLE / model:deepseek-flash / keyRef:ENV / redis.available:true`（`runtime/logs/health.json`），前端与 `/api/ai/tools` 代理均 200。
+- 真实验收过程中首轮脚本因等待旧版固定收尾文案超时（当前 BASE `start_precheck` 后模型为普通总结文案，预检作业 #609 已真实 COMPLETED/errorCount=0），改为等待环形结束 + 预检作业完成后重跑通过；首轮残留证据隔离在 `runtime/main-first-attempt/`。
+- 清理：`<LOGIC_ITEMS>/review-task-refresh/runtime/logs/cleanup.txt` 记录 `TaskStop` 后端（Java PID 34376）与前端（残留 Vite node PID 28444 已 `taskkill /F`）、临时 `frontend/node_modules` junction 与 `frontend/dist` 删除（主仓 `node_modules` 完好）、8081/5202 最终 `NO_LISTENERS`；未触碰主仓、固定收尾 worktree 与并行任务的服务。
+- NOT_RUN：停止轮已受理在真实浏览器中的注入验证（仅 Vitest 覆盖）；真实浏览器中英文切换文案核验（仅 zh-CN 实测，en-US 键已同步）；后端未改动故未执行后端测试；全量前端测试未整体运行（仅聚焦 + 相关回归，既有基线失败不属本次范围）。

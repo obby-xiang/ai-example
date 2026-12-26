@@ -187,6 +187,7 @@
       "startJobSyncFailed": "作业已启动，可重新打开任务查看进度。",
       "startJobSyncFailedReason": "作业 #{jobId} 已启动，但页面未能同步该作业：{reason}",
       "exportStartedNavFailed": "作业已启动，但页面未能打开",
+      "reviewSyncPending": "复核已提交，页面状态暂未更新",
       "sessionIssueFailed": "对话暂时无法开始，请重试。",
       "directoryFailed": "暂时无法确认账号身份，请重试。",
       "directoryEmpty": "当前没有可用的用户身份，请联系管理员。",

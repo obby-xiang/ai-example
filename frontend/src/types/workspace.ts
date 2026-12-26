@@ -24,6 +24,11 @@ export type PageHandlerName =
      * 并进入 PRECHECK 步（入参 taskId/jobId/toolCallId）。
      */
     | 'import.syncJob'
+    /**
+     * 复核人表单被后端受理（含重复受理/停止轮已受理）后，由导入向导只读刷新当前任务快照并进入
+     * REVIEW 步（入参 taskId/toolCallId；成功返回说明字符串，未同步返回 {ok:false, reason}）。
+     */
+    | 'import.syncReview'
 
 /**
  * 一次前端工具执行的**存活标记**（由 `utils/frontend-tools` 的 `runWithBudget` 持有，

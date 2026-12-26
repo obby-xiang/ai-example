@@ -187,6 +187,7 @@
       "startJobSyncFailed": "The job has started. Reopen the task to check its progress.",
       "startJobSyncFailedReason": "Job #{jobId} started, but the page could not sync it: {reason}",
       "exportStartedNavFailed": "The job has started, but the page could not be opened",
+      "reviewSyncPending": "Review submitted; the page status has not been updated yet",
       "sessionIssueFailed": "The conversation cannot start right now. Please retry.",
       "directoryFailed": "Your account identity cannot be confirmed right now. Please retry.",
       "directoryEmpty": "No user identity is available. Contact your administrator.",

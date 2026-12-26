@@ -624,6 +624,92 @@
           "reason": "逐 hunk 审查最终暂存 2 文件（HTML 纳管 + ledger 自身排除），fingerprint=sha256:38247dffcb844f25b87737331b3a4c44612ee5ffef7b49f58e01d2d12a963227；HTML 681 行 sha256=b011b5641f67f4aa8e39df82f4986f6c0244fa8dd48b85deb26b968ed91cdc57 与 DIRECTION-FINAL-REVIEW 及 FINAL-REVIEW-2 记录一致；verify-result.json 74/74、failed=[]、console/page error 0、请求仅初始文档 1 次，四张最新截图已目视；独立 DeepSeek agent-2118 与 K3.1 Pro agent-2163 均 APPROVED；git diff --cached --check EXIT=0；本提交未重跑生产构建/单测/E2E/真实模型，相关项按报告 NOT_RUN，推送后回归在提交时 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:30d3c08f3041abc8ad548bde5276ac3393ee975969c3f3f3c898fecea74ecca3",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 9 文件（6 个纳管：docs/test-cases/ai-conversation-create-task.md、frontend/src/locales/en-US.json、zh-CN.json、frontend/src/stores/ai.ts、frontend/src/types/workspace.ts、frontend/src/views/ImportWizardView.vue；2 个测试文件按规则排除：frontend/tests/assign-reviewer-form.spec.ts、import-review-sync.spec.ts；ledger 自身排除）。本批实现复核人表单被后端受理（正常/409 重复/停止轮已受理）后由 import.syncReview 页面能力只读刷新当前导入向导并进入 REVIEW 步：store 在提交时捕获 taskId/toolCallId/sessionId/sessionIdentity，handler 缺失静默、仅调用一次不重试、成功静默、未同步仅在原会话/原身份/原任务仍为当前现场时发一次中性 warning ai.notice.reviewSyncPending，异步收尾不参与表单业务结局；向导 handler 先核对任务号再调用一次既有 refreshTaskSnapshot，代次/任务号变化或结果 unconfirmed/步骤非 REVIEW 返回 {ok:false}，卸载注销。已同步 origin/main 844327b5 并保留 main 文档 §15–§19，本批文档小节顺延为 §20/§20.1（仅新增 29 行，无旧方向或本机绝对路径）。证据：聚焦三文件 38/38（logs/task-1-b1b2-green.log）、npm run build exit 0（logs/task-1-b1b2-build.log，3307 modules、32.44s）、真实模型/浏览器 #770 14/14、#771 15/15、#772→#769 11/11、独立 DeepSeek 复审与路径短复审通过、K3.1 Pro FINAL-REVIEW-3 APPROVED；git diff --cached --check EXIT=0；check-d6-sync --standards 与真实 pre-commit 通过。",
+      "reviewedAt": "2026-12-26T12:12:30+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2118）；独立 DeepSeek 返修复审通过；K3.1 Pro cached 短复核 FINAL-REVIEW-3 APPROVED",
+      "specChanges": [
+        {
+          "change": "新增页面能力 import.syncReview 与 store 单次只读同步：ASSIGN_REVIEWER 表单正常受理、409 重复受理、停止轮已受理后调用一次 handler（入参 taskId/toolCallId），只读刷新当前导入向导至权威 currentStep=REVIEW；未同步仅在原现场发一次中性 warning；普通表单、业务拒绝、会话过期、结果未知不触发。",
+          "reason": "修复复核提交成功后任务 API 已为 REVIEW/PENDING_REVIEW 但导入向导仍停留预检步骤并保留可重复“下一步”的问题，同时不改变表单结局与后端写入。",
+          "impact": "仅前端 store、页面能力类型、导入向导注册/注销与中英文一条 warning 文案；不改后端、依赖、API/JSON 契约、状态机或 Redis；真实浏览器任务 #770/#771/#772 验证 14/14、15/15、11/11；停止轮真实浏览器注入、英文真实界面、后端测试、全量前端测试为 NOT_RUN，推送后回归在提交时 NOT_RUN。"
+        },
+        {
+          "change": "中英文 locale 新增 ai.notice.reviewSyncPending（复核已提交，页面状态暂未更新 / Review submitted; the page status has not been updated yet），并保留 origin/main 的导入快捷操作与上传标签文案修改。",
+          "reason": "为同步未完成的现场提供中性、不暗示复核失败的提示文案。",
+          "impact": "仅新增一条 i18n 键，不改既有文案键与其他界面文本。"
+        },
+        {
+          "change": "docs/test-cases/ai-conversation-create-task.md 追加本批独立小节：合并 origin/main 后编号为 §20 复核受理后当前导入向导同步与 §20.1 共同证据/NOT_RUN，完整保留 main 的 §15–§19。",
+          "reason": "统一测试用例维护要求及合并保留双方文档新增内容。",
+          "impact": "仅新增文档小节 29 行，无本机绝对路径；既有 §1–§19 行未改写。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 审查相对 origin/main 仅追加 §20/§20.1 共 29 行：用例覆盖 store 正常/重复/停止轮/缺失/失败 warning/现场切换/负向控制，向导 handler 刷新与拒绝路径，真实浏览器 main/refresh/switch 三场景，共同证据列出 RED 7+6、GREEN 38/38、build exit 0、相关回归 11 个既有基线失败与 NOT_RUN 边界；路径均使用 <LOGIC_ITEMS>/<REPO> 占位符，无本机绝对路径；main 的 §15–§19 完整保留。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 审查仅新增 ai.notice.reviewSyncPending 英文文案 Review submitted; the page status has not been updated yet，位于 ai.notice.exportStartedNavFailed 之后；JSON 合法，保留 main 的 createImportTask* 与 Upload files 等既有修改。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 审查仅新增 ai.notice.reviewSyncPending 中文文案「复核已提交，页面状态暂未更新」，中性表达页面状态未更新，不暗示复核失败；保留 main 既有修改。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 审查新增 ReviewTaskSync 多行块注释接口、submitGenerativeForm 提交时刻现场捕获（仅 ASSIGN_REVIEWER 且有任务号）、正常/重复受理与停止轮已受理两个出口各调用一次 syncReviewTaskAfterAccepted、action 内 handler 缺失静默、单次不重试、isStillCurrent 布尔前缀与显式大括号、失败仅在原现场 setNotice warning、catch 用 logCaughtError 固定标签 ai:review-task-sync；业务拒绝/过期/未知/普通表单不调用，异步不参与表单结局。"
+        },
+        {
+          "path": "frontend/src/types/workspace.ts",
+          "status": "checked",
+          "reason": "逐 hunk 审查 PageHandlerName 新增 import.syncReview 联合成员及多行 JSDoc（入参 taskId/toolCallId、成功返回说明字符串、未同步返回 {ok:false, reason}），无其他类型变化。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 审查 registerImportHandlers 新增 import.syncReview handler（任务号无效/不匹配直接拒绝不发请求、捕获 taskGeneration 调用一次 refreshTaskSnapshot、代次或任务号变化/unconfirmed/步骤非 REVIEW 返回 {ok:false, reason}、成功返回说明字符串）、JSDoc 同步说明两个 handler、onBeforeUnmount 注销 import.syncReview；未新增轮询/定时器/watch，无后端写入。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级任何依赖；复用既有 getPageHandler、refreshTaskSnapshot、setNotice、isSameIdentity、logCaughtError 与 useWorkspaceStore，无新工具库或手写重复能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅前端 TypeScript/Vue：布尔函数命名 isStillCurrent（is 前缀）、if 块显式大括号、新增 Javadoc/块注释三行分行且同步当前行为、联合类型成员与接口命名清晰、UTF-8 空格缩进无 Tab；无 Javadoc 或后端规范变化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "唯一 catch 使用 logCaughtError 固定标签 ai:review-task-sync 记录错误与上下文；异步同步失败转换为中性 warning 文案，内部 reason 与异常原文不上屏，不新增错误卡或敏感日志；refreshTaskSnapshot 既有 GET 失败日志不重复记录。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "复核提交受理后页面原地只读刷新进入复核确认并消失旧下一步按钮，成功静默；同步未完成只发一次中性 warning「复核已提交，页面状态暂未更新」，不包含技术术语、内部字段或本地路径；真实浏览器 #770/#771/#772 验证无重复弹窗、无错误卡与无技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "不改 API/JSON 契约、Redis、状态机或持久化；仅新增一个页面能力调用与既有只读 GET 刷新；异步 fire-and-forget 不做重试/轮询/定时器，不参与业务结局决策；回包后通过 sessionId/sessionIdentity/workspace.taskId 与页面 taskGeneration/taskId 双重校验防止切任务或切会话的迟到写入与旧提示。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无流式解析、编解码、截断、代理对或字素簇逻辑；仅新增两条 UTF-8 固定 i18n 文案，占位符与任务号不做截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 审查最终暂存 9 文件（6 纳管 + 2 测试排除 + ledger 自身排除），fingerprint=sha256:30d3c08f3041abc8ad548bde5276ac3393ee975969c3f3f3c898fecea74ecca3；聚焦三文件 38/38（task-1-b1b2-green.log）、npm run build exit 0（task-1-b1b2-build.log，3307 modules、32.44s）、真实模型/浏览器 main 14/14、refresh 15/15、switch 11/11（runtime/*/result.json，沿用既有证据本轮未重跑）、相关回归 11 个失败在 BASE 主仓复现为既有失败；独立 DeepSeek 复审与路径短复审通过、K3.1 Pro FINAL-REVIEW-3 APPROVED；已同步 origin/main 844327b5 保留 main 文档 §15–§19 与本批 §20；git diff --cached --check EXIT=0；check-d6-sync --standards 与真实 pre-commit 通过。"
+        }
+      }
     }
   ]
 }

@@ -173,6 +173,16 @@ const REVIEW_ASSIGNMENT_REJECTION_CODES = new Set([
     'PRECHECK_STALE'
 ])
 
+/**
+ * 复核人表单受理后的页面同步现场（提交时刻捕获）。
+ */
+interface ReviewTaskSync {
+    taskId: string
+    toolCallId: string
+    sessionId: string
+    identity: AiIdentity | null
+}
+
 function reviewAssignmentSubmittedValues(form: FormSpec, values: Record<string, unknown>): Record<string, unknown> {
     const reviewerId = typeof values[REVIEWER_FIELD_KEY] === 'string' ? values[REVIEWER_FIELD_KEY] as string : ''
     const field = form.fields.find((candidate) => candidate.key === REVIEWER_FIELD_KEY)
@@ -11707,6 +11717,16 @@ export const useAiStore = defineStore('ai', {
             const syncFence = submittedDefCodes === null || syncTaskId === null
                 ? null
                 : issueSelectionSyncFence(this.sessionIdentity, this.sessionId, syncTaskId)
+            // 复核人表单受理后的页面同步现场：任务号/会话/身份一律取提交时刻，回包后再核对是否仍为原现场。
+            const reviewSync: ReviewTaskSync | null = form.form.purpose === ASSIGN_REVIEWER_FORM_PURPOSE
+                && syncTaskId !== null
+                ? {
+                    taskId: String(syncTaskId),
+                    toolCallId: form.toolCallId,
+                    sessionId: this.sessionId,
+                    identity: this.sessionIdentity
+                }
+                : null
             const outcome = await this.submitFrontendToolResult(form.toolCallId, resultText, 'http-post', false, form.runId, 'ok')
             /**
              * 等待回包期间本轮被停止 ⇒ `isStillSameRound` 会让结果表现为 `ok=false`。
@@ -11730,6 +11750,9 @@ export const useAiStore = defineStore('ai', {
                     form.fieldErrors = []
                     if (!outcome.duplicate) {
                         this.writeSubmittedValues(form.toolCallId, submittedValuesForPart)
+                    }
+                    if (reviewSync !== null) {
+                        this.syncReviewTaskAfterAccepted(reviewSync)
                     }
                 }
                 return
@@ -11769,6 +11792,9 @@ export const useAiStore = defineStore('ai', {
                     // 这一张已结算（提交成功 / 409 已在他处提交）⇒ 同批里还有人等就按到达序补下一张。
                     // 结算记录本身留在 `activeForm` 上（既有口径：结局帧到达才 drop），补卡只是换掉它。
                     this.promoteNextForm()
+                }
+                if (reviewSync !== null) {
+                    this.syncReviewTaskAfterAccepted(reviewSync)
                 }
                 return
             }
@@ -14883,6 +14909,38 @@ export const useAiStore = defineStore('ai', {
          */
         noticeStartJobSyncFailure(): void {
             setNotice(this, 'ai.notice.startJobSyncFailed', undefined, 'warning')
+        },
+
+        /**
+         * 复核人表单已被后端受理（正常 / 409 已在他处提交 / 停止轮已受理）后，请导入向导
+         * 只读刷新当前任务快照（`import.syncReview`），让页面进入复核确认步骤。
+         *
+         * 只尝试一次，不自动补试；handler 未注册时静默。同步未完成只在**原现场**
+         * （同会话、同身份、工作区仍绑定提交时任务号）发一条中性提示，内部 reason 与异常原文不上屏。
+         */
+        syncReviewTaskAfterAccepted(sync: ReviewTaskSync): void {
+            const handler = getPageHandler('import.syncReview')
+            if (!handler) {
+                return
+            }
+            const isStillCurrent = (): boolean => {
+                if (this.sessionId !== sync.sessionId || !isSameIdentity(sync.identity, this.sessionIdentity)) {
+                    return false
+                }
+                const workspaceTaskId = useWorkspaceStore().taskId
+                return workspaceTaskId !== null && String(workspaceTaskId) === sync.taskId
+            }
+            void (async () => {
+                let synced = false
+                try {
+                    synced = typeof await handler({taskId: sync.taskId, toolCallId: sync.toolCallId}) === 'string'
+                } catch (error) {
+                    logCaughtError(error, 'ai:review-task-sync')
+                }
+                if (!synced && isStillCurrent()) {
+                    setNotice(this, 'ai.notice.reviewSyncPending', undefined, 'warning')
+                }
+            })()
         },
 
         /**

@@ -3037,6 +3037,10 @@ function onDocumentVisibilityChange(): void {
  * `attachJob` / `beginWatchJob` / `refreshTaskSnapshot` 接线 —— 作业进入本页跟踪面，
  * 步骤据后端原子写入的 currentStep 进入 PRECHECK，由本页自己的 watcher 展示进度（AI 不轮询）。
  * 旧任务作业 / 在途切任务（迟到回包）一律拒绝：不绑定、不刷新、不切步。
+ *
+ * `import.syncReview`：复核人表单被后端受理后，由 AI 侧请本页只读刷新一次当前任务快照，
+ * 使页面据权威 currentStep 进入复核确认（不再等用户刷新整页或重复点“下一步”）。
+ * 仅当任务号仍等于本页绑定任务、且刷新后的步骤为 REVIEW 才返回成功说明；否则返回 `{ok:false, reason}`。
  */
 function registerImportHandlers(): void {
   registerPageHandler('import.syncJob', async (payload) => {
@@ -3080,6 +3084,27 @@ function registerImportHandlers(): void {
     }
     return `已同步预检作业 #${jobId}（${job.status}）到导入向导，页面已进入预检查步骤`
   })
+  registerPageHandler('import.syncReview', async (payload) => {
+    const reviewTaskId = toTaskIdText(payload.taskId)
+    if (reviewTaskId === null) {
+      return {ok: false, reason: '未同步：任务号无效'}
+    }
+    if (taskId.value === null || taskId.value !== reviewTaskId) {
+      return {
+        ok: false,
+        reason: `未同步：提交的是任务 #${reviewTaskId}，当前导入向导绑定的是任务 #${taskId.value ?? '（无）'}`
+      }
+    }
+    const generation = taskGeneration
+    const outcome = await refreshTaskSnapshot(generation, reviewTaskId)
+    if (generation !== taskGeneration || taskId.value !== reviewTaskId) {
+      return {ok: false, reason: '未同步：任务已切换或复核状态未绑定到当前导入向导'}
+    }
+    if (outcome === 'unconfirmed' || stepIndex.value !== STEP_KEYS.indexOf('REVIEW')) {
+      return {ok: false, reason: '未同步：页面复核状态暂未确认'}
+    }
+    return `已同步任务 #${reviewTaskId} 的复核状态，页面已进入复核确认步骤`
+  })
 }
 
 onMounted(async () => {
@@ -3103,6 +3128,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', onWindowFocus)
   document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
   unregisterPageHandler('import.syncJob')
+  unregisterPageHandler('import.syncReview')
   disposeIdentityChange?.()
   disposeIdentityChange = null
   // 卸载/结束：释放全部在途订阅（原 registry.disposeAll 语义；dispose 会经 onDisposed 摘柄，

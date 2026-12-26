@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
@@ -9,7 +9,9 @@ import {
   type FormSpec
 } from '@/types/form-schema'
 import { useAiStore } from '@/stores/ai'
+import { getPageHandler, registerPageHandler, unregisterPageHandler, useWorkspaceStore } from '@/stores/workspace'
 import { ApiError } from '@/api/http'
+import { ErrorCode } from '@/types/api'
 import { formDraftKey } from '@/utils/form-draft'
 import type { AiRunCurrent, AiRunCurrentEntry, ToolPart } from '@/types/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
@@ -95,9 +97,15 @@ function findPart(store: ReturnType<typeof useAiStore>, toolCallId: string): Too
   return hit ?? null
 }
 
-function armAssignForm(store: ReturnType<typeof useAiStore>, toolCallId = 'gf-review-1', args = assignArgs()): void {
-  store.sessionId = SESSION
-  store.handleFrame({type: 'start', runId: 'run-1', sessionId: SESSION, seq: '1'})
+function armAssignForm(
+    store: ReturnType<typeof useAiStore>,
+    toolCallId = 'gf-review-1',
+    args = assignArgs(),
+    sessionId = SESSION,
+    runId = 'run-1'
+): void {
+  store.sessionId = sessionId
+  store.handleFrame({type: 'start', runId, sessionId, seq: '1'})
   store.appendAssistantMessage()
   store.handleFrame({
     type: 'frontend_tool_request',
@@ -105,9 +113,48 @@ function armAssignForm(store: ReturnType<typeof useAiStore>, toolCallId = 'gf-re
     name: 'generative_form',
     args,
     timeoutSeconds: 120,
+    runId,
+    seq: '2'
+  })
+}
+
+const SELECTION_FORM_ARGS = JSON.stringify({
+  form: {
+    purpose: 'SELECT_DEFINITIONS',
+    fields: [{
+      key: 'defCodes',
+      label: '配置项',
+      type: 'multi_select',
+      required: true,
+      options: [{value: 'A', label: '甲'}, {value: 'B', label: '乙'}],
+      defaultValue: ['A']
+    }]
+  }
+})
+
+function armSelectionForm(store: ReturnType<typeof useAiStore>, toolCallId = 'gf-selection-1'): void {
+  store.sessionId = SESSION
+  store.handleFrame({type: 'start', runId: 'run-1', sessionId: SESSION, seq: '1'})
+  store.appendAssistantMessage()
+  store.handleFrame({
+    type: 'frontend_tool_request',
+    toolCallId,
+    name: 'generative_form',
+    args: SELECTION_FORM_ARGS,
+    timeoutSeconds: 120,
     runId: 'run-1',
     seq: '2'
   })
+}
+
+function deferred<T>(): {promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void} {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
+  return {promise, resolve, reject}
 }
 
 describe('ASSIGN_REVIEWER schema', () => {
@@ -466,5 +513,252 @@ describe('AI store ASSIGN_REVIEWER pending/提交中/submitted/刷新恢复', ()
             && candidate.toolCallId === 'gf-review-cancelled')
     expect(store.activeForm).toBeNull()
     expect(part?.requiresAction).toBe(false)
+  })
+})
+
+describe('ASSIGN_REVIEWER 受理后的 import.syncReview 单次只读同步', () => {
+  let syncHandler: Mock<(payload: Record<string, unknown>) => Promise<unknown>>
+
+  beforeEach(() => {
+    sessionStorage.clear()
+    setActivePinia(createPinia())
+    for (const fn of Object.values(api)) {
+      fn.mockReset()
+    }
+    api.health.mockResolvedValue({available: true, code: 'AI_AVAILABLE', model: 'm', baseUrl: 'b'})
+    api.history.mockResolvedValue({sessionId: SESSION, count: 0, messages: []})
+    api.runsCurrent.mockResolvedValue({
+      found: false,
+      runId: null,
+      snapshotStatus: null,
+      pendingEntries: [],
+      unresolvedExternal: [],
+      awaitingExternal: false,
+      archiveMaxSeq: '0'
+    } as AiRunCurrent)
+    api.reattachRun.mockImplementation(() => new Promise(() => {}))
+    api.getContext.mockResolvedValue({
+      sessionId: SESSION,
+      model: 'm',
+      turnNo: 0,
+      measuredAtMs: null,
+      limitTokens: 128000,
+      usedTokens: 0,
+      percent: null,
+      source: 'none',
+      estimated: false,
+      breakdown: [],
+      compaction: {level: 'none', compactedTurns: 0, lostTokens: 0, lastAtMs: null, reason: null, circuit: 'closed', fuseFails: 0}
+    })
+    api.frontendToolResult.mockResolvedValue({accepted: true})
+    installIdentityFixture()
+    syncHandler = vi.fn(async () => '已同步任务 #3 的复核状态，页面已进入复核确认步骤')
+    registerPageHandler('import.syncReview', syncHandler)
+    useWorkspaceStore().setTaskId('3', 'IMPORT')
+  })
+
+  afterEach(() => {
+    unregisterPageHandler('import.syncReview')
+    sessionStorage.clear()
+  })
+
+  it('正常复核受理：handler 恰调用一次，只传提交时任务号与 toolCallId，成功静默', async () => {
+    const store = useAiStore()
+    armAssignForm(store)
+
+    await store.submitGenerativeForm({reviewerId: '102'})
+    await flushPromises()
+
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    expect(syncHandler).toHaveBeenCalledWith({taskId: '3', toolCallId: 'gf-review-1'})
+    expect(store.activeForm?.status).toBe('submitted')
+    expect(findPart(store, 'gf-review-1')?.submittedValues).toEqual(ENRICHED)
+    expect(store.notice).toBeNull()
+    expect(store.noticeSeverity).not.toBe('warning')
+  })
+
+  it('复核 duplicate：handler 恰调用一次，先到提交值不被本地值覆盖，既有 submitted 语义不变', async () => {
+    const store = useAiStore()
+    armAssignForm(store)
+    const authoritative = {
+      reviewerId: '103',
+      reviewerName: '复核人03',
+      currentStep: 'REVIEW',
+      reviewStatus: 'PENDING_REVIEW'
+    }
+    const part = findPart(store, 'gf-review-1')
+    expect(part).not.toBeNull()
+    part!.submittedValues = {...authoritative}
+    api.frontendToolResult.mockRejectedValueOnce(
+        new ApiError('Conflict', 409, ErrorCode.DUPLICATE_TOOL_CALL_ID, {status: 'FRONTEND_RESULT'}))
+
+    await store.submitGenerativeForm({reviewerId: '102'})
+    await flushPromises()
+
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    expect(syncHandler).toHaveBeenCalledWith({taskId: '3', toolCallId: 'gf-review-1'})
+    const settled = findPart(store, 'gf-review-1')
+    expect(settled?.status).toBe('succeeded')
+    expect(settled?.requiresAction).toBe(false)
+    expect(settled?.submittedValues).toEqual(authoritative)
+    expect(store.activeForm?.status).toBe('submitted')
+    expect(store.noticeCode).toBe('ai.notice.toolAlreadySubmitted')
+  })
+
+  it('停止轮已受理：不被活动轮次守卫拦截，仍调用 handler 一次，表单保持已提交快照', async () => {
+    const store = useAiStore()
+    armAssignForm(store, 'gf-review-1', assignArgs(), 'sess-assign-reviewer-stopped')
+    const pending = deferred<{accepted: boolean}>()
+    api.frontendToolResult.mockReturnValueOnce(pending.promise)
+
+    const submit = store.submitGenerativeForm({reviewerId: '102'})
+    await flushPromises()
+    await store.stop()
+    pending.resolve({accepted: true})
+    await submit
+    await flushPromises()
+
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    expect(syncHandler).toHaveBeenCalledWith({taskId: '3', toolCallId: 'gf-review-1'})
+    const part = findPart(store, 'gf-review-1')
+    expect(part?.submittedValues).toEqual(ENRICHED)
+    expect(part?.requiresAction).toBe(false)
+    expect(store.notice).toBeNull()
+  })
+
+  it('handler 缺失：静默结束，不提示、不补试', async () => {
+    unregisterPageHandler('import.syncReview')
+    const store = useAiStore()
+    armAssignForm(store)
+
+    await store.submitGenerativeForm({reviewerId: '102'})
+    await flushPromises()
+
+    expect(store.activeForm?.status).toBe('submitted')
+    expect(findPart(store, 'gf-review-1')?.submittedValues).toEqual(ENRICHED)
+    expect(store.notice).toBeNull()
+    expect(getPageHandler('import.syncReview')).toBeNull()
+  })
+
+  it('handler 返回未同步：仅调用一次，原现场发一次中性 warning，表单结局/提交值/草稿/队列不变', async () => {
+    syncHandler.mockResolvedValueOnce({ok: false, reason: '未同步：复核步骤尚未确认'})
+    const store = useAiStore()
+    armAssignForm(store)
+    store.updateFormDraft({reviewerId: '102'})
+
+    await store.submitGenerativeForm({reviewerId: '102'})
+    await flushPromises()
+
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    expect(store.activeForm?.status).toBe('submitted')
+    expect(findPart(store, 'gf-review-1')?.submittedValues).toEqual(ENRICHED)
+    expect(sessionStorage.getItem(formDraftKey('gf-review-1'))).toBeNull()
+    expect(store.queuedForms).toHaveLength(0)
+    expect(store.restoredPendingQueue).toHaveLength(0)
+    expect(store.noticeSeverity).toBe('warning')
+    expect(store.noticeCode).toBe('ai.notice.reviewSyncPending')
+    expect(store.notice).toBe('复核已提交，页面状态暂未更新')
+  })
+
+  it('handler 抛错：仅调用一次，原现场发一次中性 warning', async () => {
+    syncHandler.mockRejectedValueOnce(new Error('page handler exploded'))
+    const store = useAiStore()
+    armAssignForm(store)
+
+    await store.submitGenerativeForm({reviewerId: '102'})
+    await flushPromises()
+
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    expect(store.activeForm?.status).toBe('submitted')
+    expect(findPart(store, 'gf-review-1')?.submittedValues).toEqual(ENRICHED)
+    expect(store.noticeSeverity).toBe('warning')
+    expect(store.noticeCode).toBe('ai.notice.reviewSyncPending')
+  })
+
+  it('handler 失败时已切换任务：只调用一次且不在新现场提示', async () => {
+    const pending = deferred<{ok: false; reason: string}>()
+    syncHandler.mockReturnValueOnce(pending.promise)
+    const store = useAiStore()
+    armAssignForm(store)
+
+    await store.submitGenerativeForm({reviewerId: '102'})
+    await flushPromises()
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    useWorkspaceStore().setTaskId('4', 'IMPORT')
+    pending.resolve({ok: false, reason: '未同步：任务已切换'})
+    await flushPromises()
+
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    expect(store.notice).toBeNull()
+    expect(findPart(store, 'gf-review-1')?.submittedValues).toEqual(ENRICHED)
+  })
+
+  it('handler 失败时已切换会话：只调用一次且不在新现场提示', async () => {
+    const pending = deferred<{ok: false; reason: string}>()
+    syncHandler.mockReturnValueOnce(pending.promise)
+    const store = useAiStore()
+    armAssignForm(store)
+
+    await store.submitGenerativeForm({reviewerId: '102'})
+    await flushPromises()
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    store.sessionId = 'sess-other'
+    pending.resolve({ok: false, reason: '未同步：会话已切换'})
+    await flushPromises()
+
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    expect(store.notice).toBeNull()
+    expect(findPart(store, 'gf-review-1')?.submittedValues).toEqual(ENRICHED)
+  })
+
+  it('普通 SELECT_DEFINITIONS 表单成功不触发复核同步', async () => {
+    const store = useAiStore()
+    useWorkspaceStore().setTaskId('3', null)
+    armSelectionForm(store)
+    expect(store.activeForm?.form.purpose).toBe('SELECT_DEFINITIONS')
+
+    await store.submitGenerativeForm({defCodes: ['A']})
+    await flushPromises()
+
+    expect(store.activeForm?.status).toBe('submitted')
+    expect(syncHandler).not.toHaveBeenCalled()
+  })
+
+  it('业务拒绝：不触发复核同步', async () => {
+    const store = useAiStore()
+    armAssignForm(store)
+    api.frontendToolResult.mockRejectedValueOnce(businessRejection())
+
+    await store.submitGenerativeForm({reviewerId: '102'})
+    await flushPromises()
+
+    expect(store.activeForm?.status).toBe('rejected')
+    expect(syncHandler).not.toHaveBeenCalled()
+  })
+
+  it('会话过期：不触发复核同步', async () => {
+    const store = useAiStore()
+    armAssignForm(store)
+    api.frontendToolResult.mockRejectedValueOnce(
+        new ApiError('expired', 410, ErrorCode.SESSION_EXPIRED, null))
+
+    await store.submitGenerativeForm({reviewerId: '102'})
+    await flushPromises()
+
+    expect(store.activeForm).toBeNull()
+    expect(syncHandler).not.toHaveBeenCalled()
+  })
+
+  it('结果未知：不触发复核同步', async () => {
+    const store = useAiStore()
+    armAssignForm(store)
+    api.frontendToolResult.mockRejectedValueOnce(
+        new ApiError('server error', 503, 'SERVICE_UNAVAILABLE', null))
+
+    await store.submitGenerativeForm({reviewerId: '102'})
+    await flushPromises()
+
+    expect(store.activeForm?.status).toBe('submitted')
+    expect(syncHandler).not.toHaveBeenCalled()
   })
 })
