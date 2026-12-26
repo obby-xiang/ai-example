@@ -5,6 +5,7 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.memory.ReasoningOrigin;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResilientChatService;
@@ -23,7 +24,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -31,6 +34,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -61,6 +65,12 @@ class HostFormParkAllTest {
 	private static final String CALL_1 = "call-draft-1";
 
 	private static final String CALL_2 = "call-draft-2";
+
+	private static final String MODEL_CALL = "call-model-review";
+
+	private static final String MODEL_TEXT = "先确认复核人，再提交复核。";
+
+	private static final String MODEL_REASONING = "需要先调用 start_review，由宿主挂复核人表单。";
 
 	private RequestContextUtils.SafeCloseable identity;
 
@@ -193,9 +203,150 @@ class HostFormParkAllTest {
 		assertThat(failingForm.parkBatch(RUN_ID, history(), pendings)).isFalse();
 	}
 
+	@Test
+	void explicitAssistantContentIsPreservedWhileHostAssistantStaysBlank() {
+		CapturingSaveStore capture = new CapturingSaveStore();
+		seedRun(capture);
+		TestHostForm captureForm = new TestHostForm(capture, this.registry, this.gate, this.codec, this.properties);
+		Map<String, Object> metadata = modelMetadata();
+		List<Message> initialHistory = modelHistoryWithToolPair();
+
+		assertThat(captureForm.parkBatch(RUN_ID, initialHistory, List.of(TestHostForm.form(CALL_1)),
+				MODEL_TEXT, metadata)).isTrue();
+
+		assertThat(capture.savedAssistantContent).isEqualTo(MODEL_TEXT);
+		assertThat(capture.savedAssistantMetadata).isEqualTo(metadata);
+		assertThat(capture.get(RUN_ID).getAssistantContent()).isEqualTo(MODEL_TEXT);
+		assertThat(capture.get(RUN_ID).getAssistantMetadata()).isEqualTo(metadata);
+		assertOriginalPairAndBlankHostAssistant(capture.savedHistory);
+
+		settle(capture, CALL_1);
+		ResumeService.ResumeResult result = resumeService(capture).resume(RUN_ID);
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<Message>> resumed = ArgumentCaptor.forClass(List.class);
+		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), resumed.capture(),
+				eq(this.emitter));
+		List<Message> resumedHistory = resumed.getValue();
+		assertOriginalPair(resumedHistory);
+		assertThat(assistantByToolCall(resumedHistory, CALL_1).getText()).isEmpty();
+		assertThat(toolResponseIds(resumedHistory)).containsExactlyInAnyOrder(MODEL_CALL, CALL_1);
+	}
+
+	@Test
+	void snapshotAssistantContentIsPreservedWhileHostAssistantStaysBlank() {
+		CapturingSaveStore capture = new CapturingSaveStore();
+		seedRun(capture);
+		RunSnapshot snapshot = capture.get(RUN_ID);
+		Map<String, Object> metadata = modelMetadata();
+		snapshot.setAssistantContent(MODEL_TEXT);
+		snapshot.setAssistantMetadata(new LinkedHashMap<>(metadata));
+		capture.save(snapshot);
+		TestHostForm captureForm = new TestHostForm(capture, this.registry, this.gate, this.codec, this.properties);
+
+		assertThat(captureForm.parkBatch(RUN_ID, modelHistoryWithToolPair(), List.of(TestHostForm.form(CALL_1))))
+			.isTrue();
+
+		assertThat(capture.savedAssistantContent).isEqualTo(MODEL_TEXT);
+		assertThat(capture.savedAssistantMetadata).isEqualTo(metadata);
+		assertThat(capture.get(RUN_ID).getAssistantContent()).isEqualTo(MODEL_TEXT);
+		assertThat(capture.get(RUN_ID).getAssistantMetadata()).isEqualTo(metadata);
+		assertOriginalPairAndBlankHostAssistant(capture.savedHistory);
+	}
+
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
+	private static Map<String, Object> modelMetadata() {
+		Map<String, Object> metadata = new LinkedHashMap<>();
+		metadata.put("reasoningContent", MODEL_REASONING);
+		metadata.put(ReasoningOrigin.KEY_PROVIDER_ID, "7");
+		metadata.put(ReasoningOrigin.KEY_MODEL_ID, "model-a");
+		metadata.put("vendorOpaqueField", Map.of("nested", List.of("x", "y")));
+		return metadata;
+	}
+
+	private static List<Message> modelHistoryWithToolPair() {
+		AssistantMessage modelAssistant = AssistantMessage.builder()
+			.content(MODEL_TEXT)
+			.properties(modelMetadata())
+			.toolCalls(List.of(new AssistantMessage.ToolCall(MODEL_CALL, "function", AiToolNames.START_REVIEW, "{}")))
+			.build();
+		ToolResponseMessage modelResponse = ToolResponseMessage.builder()
+			.responses(List.of(new ToolResponseMessage.ToolResponse(MODEL_CALL, AiToolNames.START_REVIEW,
+					"已收到提交复核请求")))
+			.build();
+		return List.of(new UserMessage("提交复核"), modelAssistant, modelResponse);
+	}
+
+	private static void assertOriginalPairAndBlankHostAssistant(List<Message> saved) {
+		assertOriginalPair(saved);
+		AssistantMessage host = assistantByToolCall(saved, CALL_1);
+		assertThat(host.getText()).isEmpty();
+		assertThat(host.getMetadata()).containsOnlyKeys("messageType", "toolCallStates", "reasoningContent",
+				ReasoningOrigin.KEY_PROVIDER_ID, ReasoningOrigin.KEY_MODEL_ID);
+		assertThat(host.getMetadata().get("messageType")).isEqualTo(MessageType.ASSISTANT);
+		assertThat(host.getMetadata().get("reasoningContent")).isEqualTo(MODEL_REASONING);
+		assertThat(host.getMetadata().get(ReasoningOrigin.KEY_PROVIDER_ID)).isEqualTo("7");
+		assertThat(host.getMetadata().get(ReasoningOrigin.KEY_MODEL_ID)).isEqualTo("model-a");
+		assertThat(host.getMetadata()).doesNotContainKey("vendorOpaqueField");
+		assertThat(host.getMetadata().get("toolCallStates")).isInstanceOf(Map.class);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> states = (Map<String, Object>) host.getMetadata().get("toolCallStates");
+		assertThat(states).containsKey(CALL_1);
+		assertThat(host.getToolCalls()).extracting(AssistantMessage.ToolCall::id).containsExactly(CALL_1);
+	}
+
+	private static void assertOriginalPair(List<Message> saved) {
+		AssistantMessage model = assistantByToolCall(saved, MODEL_CALL);
+		assertThat(model.getText()).isEqualTo(MODEL_TEXT);
+		assertThat(model.getMetadata()).containsEntry("reasoningContent", MODEL_REASONING);
+		assertThat(model.getMetadata()).containsEntry(ReasoningOrigin.KEY_PROVIDER_ID, "7");
+		assertThat(model.getMetadata()).containsEntry(ReasoningOrigin.KEY_MODEL_ID, "model-a");
+		assertThat(model.getMetadata()).containsEntry("vendorOpaqueField", Map.of("nested", List.of("x", "y")));
+		assertThat(model.getToolCalls()).extracting(AssistantMessage.ToolCall::id).containsExactly(MODEL_CALL);
+		assertThat(saved.stream()
+			.filter(AssistantMessage.class::isInstance)
+			.map(AssistantMessage.class::cast)
+			.filter(assistant -> MODEL_TEXT.equals(assistant.getText()))
+			.count()).isEqualTo(1);
+		assertThat(saved.stream()
+			.filter(AssistantMessage.class::isInstance)
+			.map(AssistantMessage.class::cast)
+			.filter(assistant -> MODEL_REASONING.equals(assistant.getMetadata().get("reasoningContent")))
+			.count()).as("协议层模型与宿主两条工具 assistant 均携带同源 reasoningContent 供 DeepSeek thinking-mode 回放")
+			.isEqualTo(2);
+		assertThat(toolResponseIds(saved)).contains(MODEL_CALL);
+	}
+
+	private static AssistantMessage assistantByToolCall(List<Message> history, String toolCallId) {
+		return history.stream()
+			.filter(AssistantMessage.class::isInstance)
+			.map(AssistantMessage.class::cast)
+			.filter(assistant -> assistant.getToolCalls().stream()
+				.anyMatch(call -> toolCallId.equals(call.id())))
+			.findFirst()
+			.orElseThrow(() -> new AssertionError("历史里没有 toolCallId=" + toolCallId + " 的 assistant：" + history));
+	}
+
+	private static List<String> toolResponseIds(List<Message> history) {
+		List<String> ids = new ArrayList<>();
+		for (Message message : history) {
+			if (message instanceof ToolResponseMessage response) {
+				for (ToolResponseMessage.ToolResponse item : response.getResponses()) {
+					ids.add(item.id());
+				}
+			}
+		}
+		return ids;
+	}
+
 	private ResumeService resumeService() {
+		return resumeService(this.store);
+	}
+
+	private ResumeService resumeService(InMemoryRunStore targetStore) {
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
 		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
 			.thenReturn(new Prompt(List.of()));
 		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
@@ -204,12 +355,15 @@ class HostFormParkAllTest {
 			invocation.getArgument(0, Runnable.class).run();
 			return null;
 		}).when(this.executor).execute(any(Runnable.class));
-		return new ResumeService(this.store, this.registry, this.codec, this.chatService, this.toolCallingManager,
+		return new ResumeService(targetStore, this.registry, this.codec, this.chatService, this.toolCallingManager,
 				this.executor, this.properties, this.cancellations, this.limiter);
 	}
 
 	private void seedRun(InMemoryRunStore target) {
 		RunSnapshot snapshot = target.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setModelId("test-model");
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(history()));
 		target.save(snapshot);
@@ -248,9 +402,37 @@ class HostFormParkAllTest {
 			return shouldParkAll(runId, history, pendings);
 		}
 
+		private boolean parkBatch(String runId, List<Message> history, List<PendingToolCall> pendings,
+				String assistantContent, Map<String, Object> assistantMetadata) {
+			return shouldParkAll(runId, history, pendings, assistantContent, assistantMetadata);
+		}
+
 		private static PendingToolCall call(String toolCallId, String taskId) {
 			String arguments = "{\"page\":\"export\",\"taskId\":" + taskId + "}";
 			return frontendTool(toolCallId, AiToolNames.NAVIGATE_TO, arguments);
+		}
+
+		private static PendingToolCall form(String toolCallId) {
+			return frontendTool(toolCallId, "generative_form", "{\"form\":{}}");
+		}
+	}
+
+	private static final class CapturingSaveStore extends InMemoryRunStore {
+
+		private String savedAssistantContent;
+
+		private Map<String, Object> savedAssistantMetadata;
+
+		private List<Message> savedHistory = List.of();
+
+		@Override
+		public void saveSuspended(String runId, String assistantContent, String fullText,
+				List<PendingToolCall> items, List<Message> history, MessageJsonCodec codec,
+				Map<String, Object> assistantMetadata) {
+			this.savedAssistantContent = assistantContent;
+			this.savedAssistantMetadata = assistantMetadata == null ? null : new LinkedHashMap<>(assistantMetadata);
+			this.savedHistory = new ArrayList<>(history);
+			super.saveSuspended(runId, assistantContent, fullText, items, history, codec, assistantMetadata);
 		}
 	}
 
@@ -258,8 +440,9 @@ class HostFormParkAllTest {
 	private static final class FailingSaveStore extends InMemoryRunStore {
 
 		@Override
-		public void saveSuspended(String runId, String assistantContent, List<PendingToolCall> items,
-				List<Message> history, MessageJsonCodec codec, Map<String, Object> assistantMetadata) {
+		public void saveSuspended(String runId, String assistantContent, String fullText,
+				List<PendingToolCall> items, List<Message> history, MessageJsonCodec codec,
+				Map<String, Object> assistantMetadata) {
 			for (PendingToolCall item : items) {
 				item.setRequestedAtMs(System.currentTimeMillis());
 				putPending(runId, item);

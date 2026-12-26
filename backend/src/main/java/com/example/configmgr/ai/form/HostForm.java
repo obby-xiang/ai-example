@@ -7,6 +7,7 @@ import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.memory.ReasoningOrigin;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -174,8 +175,10 @@ abstract class HostForm {
     /**
      * @param assistantContent  {@code null} = 沿用快照正文（既有调用方）；非 {@code null} = 本段模型正文
      *                          （工具跳提前 park），原样写进 {@code saveSuspended} 的 {@code assistantContent}，
-     *                          使取消/刷新/续跑都能从挂起快照恢复这段正文。
-     * @param assistantMetadata 显式正文对应的元数据（推理/来源等）；与 {@code assistantContent} 同进同退。
+     *                          使取消/刷新/续跑都能从挂起快照恢复这段正文；不复制进宿主 assistant。
+     * @param assistantMetadata 显式正文对应的元数据（推理/来源等）；与 {@code assistantContent} 同进同退，
+     *                          原样写进 {@code saveSuspended}；宿主 assistant 仅复制回放必需的
+     *                          {@code reasoningContent + ReasoningOrigin}，不复制其他不透明扩展键。
      */
     protected boolean shouldParkAll(String runId, List<Message> history, List<PendingToolCall> pendings,
                                     String assistantContent, Map<String, Object> assistantMetadata) {
@@ -222,8 +225,13 @@ abstract class HostForm {
         return true;
     }
 
+    /**
+     * 追加宿主的私有合成 assistant：固定空正文，携带本次宿主工具调用、toolCallStates 与
+     * DeepSeek thinking-mode 回放必需的 {@code reasoningContent + ReasoningOrigin}；
+     * 其他模型不透明扩展元数据不复制，仍由原 assistant 与 {@code saveSuspended} 字段保真。
+     */
     private static List<Message> withHostFormAssistant(List<Message> history, List<PendingToolCall> pendings,
-                                                       String content, Map<String, Object> metadata) {
+                                                       Map<String, Object> metadata) {
         List<AssistantMessage.ToolCall> calls = new ArrayList<>();
         Map<String, Object> states = new LinkedHashMap<>();
         for (PendingToolCall pending : pendings) {
@@ -241,20 +249,22 @@ abstract class HostForm {
             return history;
         }
         List<Message> out = new ArrayList<>(history);
-        Map<String, Object> properties = new LinkedHashMap<>(
-                ObjectUtils.getIfNull(metadata, Map.<String, Object>of()));
-        Object previous = properties.get("toolCallStates");
-        if (previous instanceof Map<?, ?> oldStates) {
-            Map<String, Object> merged = new LinkedHashMap<>();
-            oldStates.forEach((key, value) -> merged.put(String.valueOf(key), value));
-            merged.putAll(states);
-            properties.put("toolCallStates", merged);
-        } else {
-            properties.put("toolCallStates", states);
-        }
-        out.add(AssistantMessage.builder().content(StringUtils.defaultString(content)).properties(properties)
-                .toolCalls(calls).build());
+        Map<String, Object> properties = new LinkedHashMap<>();
+        copyReplayMetadata(metadata, properties);
+        properties.put("toolCallStates", states);
+        out.add(AssistantMessage.builder().content("").properties(properties).toolCalls(calls).build());
         return out;
+    }
+
+    private static void copyReplayMetadata(Map<String, Object> source, Map<String, Object> target) {
+        if (source == null) {
+            return;
+        }
+        for (String key : List.of("reasoningContent", ReasoningOrigin.KEY_PROVIDER_ID, ReasoningOrigin.KEY_MODEL_ID)) {
+            if (source.containsKey(key)) {
+                target.put(key, source.get(key));
+            }
+        }
     }
 
     private static boolean hasToolCall(List<Message> history, String toolCallId) {
@@ -281,7 +291,7 @@ abstract class HostForm {
             // 合成内部指令（尤其 condition handoff 的一次性 USER）只属于当前请求视图，
             // 不得随宿主表单挂起进入 messageJson/chat memory。
             List<Message> persistedHistory = SyntheticMessages.withoutCorrectionInstruction(history);
-            persistedHistory = withHostFormAssistant(persistedHistory, pendings, content, metadata);
+            persistedHistory = withHostFormAssistant(persistedHistory, pendings, metadata);
             SseChatEmitter out = this.registry.of(runId);
             out.flushReasoningTail();
             String fullText = out.transcriptFullText();

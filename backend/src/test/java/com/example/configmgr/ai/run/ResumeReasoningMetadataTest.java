@@ -10,8 +10,11 @@ import com.example.configmgr.ai.memory.ReasoningOrigin;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.observation.ObservationRegistry;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -101,6 +104,21 @@ class ResumeReasoningMetadataTest {
 
 	private final ToolResultLimiter limiter = new ToolResultLimiter(this.properties);
 
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void tearDown() {
+		if (this.identity != null) {
+			this.identity.close();
+			this.identity = null;
+		}
+	}
+
 	private final ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
 			this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 
@@ -114,7 +132,7 @@ class ResumeReasoningMetadataTest {
 		metadata.put("thinking", Map.of("budget", 1024, "trace", List.of("步骤1", "步骤2")));
 		metadata.put("vendorXUnknownField", List.of(Map.of("k", "v")));
 		// 跨供应方隔离：来源标记（中性 providerId/modelId）也必须原样过桥
-		metadata.put(ReasoningOrigin.KEY_PROVIDER_ID, 7L);
+		metadata.put(ReasoningOrigin.KEY_PROVIDER_ID, "7");
 		metadata.put(ReasoningOrigin.KEY_MODEL_ID, "model-a");
 		seedSuspendedRun(metadata);
 
@@ -178,7 +196,8 @@ class ResumeReasoningMetadataTest {
 
 		this.store.saveSuspended(RUN_ID, "", List.of(entry()), List.of(new UserMessage("问题")), this.codec);
 
-		assertThat(this.store.get(RUN_ID).getAssistantMetadata()).isNull();
+		assertThat(this.store.get(RUN_ID).isAssistantMetadataPresent()).isFalse();
+		assertThat(this.store.get(RUN_ID).getAssistantMetadata()).isEmpty();
 	}
 
 	/** 预算面：reasoning 计入估算（不做部分文本截断），整轮淘汰也不拆 assistant/tool 配对。 */
@@ -227,7 +246,7 @@ class ResumeReasoningMetadataTest {
 		Map<String, Object> metadata = new LinkedHashMap<>();
 		metadata.put("reasoningContent", "续跑前的思考");
 		metadata.put("encryptedContent", "opaque==");
-		metadata.put(ReasoningOrigin.KEY_PROVIDER_ID, 7L);
+		metadata.put(ReasoningOrigin.KEY_PROVIDER_ID, "7");
 		metadata.put(ReasoningOrigin.KEY_MODEL_ID, "model-a");
 		seedSuspendedRun(metadata);
 
@@ -276,6 +295,9 @@ class ResumeReasoningMetadataTest {
 
 	private void seedSuspendedRun(Map<String, Object> metadata) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setModelId("model-a");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("请启动导出"))));
@@ -288,6 +310,7 @@ class ResumeReasoningMetadataTest {
 
 	private List<Message> resumeAndCaptureHistory() {
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
 		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
 			.thenReturn(new Prompt(List.of()));
 		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))

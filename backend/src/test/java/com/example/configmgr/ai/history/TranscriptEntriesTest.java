@@ -16,6 +16,7 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -117,8 +118,13 @@ class TranscriptEntriesTest {
 					+ "\"transcriptReasoningVisible\":false}");
 		Map<String, Object> states = TranscriptEntries.statesFrom(List.of(host),
 				Map.of("host-nav", PendingToolCall.PENDING));
+		Map<String, Object> metadata = new LinkedHashMap<>();
+		metadata.put("reasoningContent", "模型思考");
+		metadata.put("aiOriginProviderId", "7");
+		metadata.put("aiOriginModelId", "model-a");
+		metadata.put("toolCallStates", states);
 		AssistantMessage assistant = AssistantMessage.builder().content("")
-			.properties(Map.of("reasoningContent", "模型思考", "toolCallStates", states))
+			.properties(metadata)
 			.toolCalls(List.of(new AssistantMessage.ToolCall("host-nav", "function", "navigate_to", "{}")))
 			.build();
 
@@ -131,7 +137,8 @@ class TranscriptEntriesTest {
 			assertThat(entry.text()).isEmpty();
 			assertThat(entry.toolCallStates()).isEqualTo(states);
 		});
-		assertThat(assistant.getMetadata()).containsEntry("reasoningContent", "模型思考");
+		assertThat(assistant.getMetadata()).containsEntry("reasoningContent", "模型思考")
+			.containsEntry("aiOriginProviderId", "7").containsEntry("aiOriginModelId", "model-a");
 		assertThat(assistant.getMetadata().get("toolCallStates")).isEqualTo(states);
 		assertThat(host.asMap()).containsEntry("transcriptReasoningVisible", false);
 	}

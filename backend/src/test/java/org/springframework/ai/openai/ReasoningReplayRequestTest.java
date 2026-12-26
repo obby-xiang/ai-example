@@ -428,6 +428,72 @@ class ReasoningReplayRequestTest {
 	}
 
 	@Test
+	void modelAndHostToolAssistantsReplaySameReasoningWithoutLeakingOpaqueMetadata() throws Exception {
+		String reasoning = "需要先调用 start_review，再由宿主挂复核人表单。";
+		Map<String, Object> modelMetadata = new LinkedHashMap<>();
+		modelMetadata.put("reasoningContent", reasoning);
+		modelMetadata.put(ReasoningOrigin.KEY_PROVIDER_ID, "7");
+		modelMetadata.put(ReasoningOrigin.KEY_MODEL_ID, "model-a");
+		modelMetadata.put("vendorOpaqueField", Map.of("nested", List.of("x", "y")));
+		AssistantMessage modelAssistant = AssistantMessage.builder()
+			.content("先确认复核人，再提交复核。")
+			.properties(modelMetadata)
+			.toolCalls(List.of(new AssistantMessage.ToolCall("call-review-1", "function", "start_review", "{}")))
+			.build();
+		Map<String, Object> hostMetadata = new LinkedHashMap<>();
+		hostMetadata.put("reasoningContent", reasoning);
+		hostMetadata.put(ReasoningOrigin.KEY_PROVIDER_ID, "7");
+		hostMetadata.put(ReasoningOrigin.KEY_MODEL_ID, "model-a");
+		hostMetadata.put("toolCallStates", Map.of("host-review-1", Map.of("status", "PENDING",
+				"transcriptReasoningVisible", false)));
+		AssistantMessage hostAssistant = AssistantMessage.builder()
+			.content("")
+			.properties(hostMetadata)
+			.toolCalls(List.of(new AssistantMessage.ToolCall("host-review-1", "function", "generative_form",
+					"{\"form\":{}}")))
+			.build();
+		List<Message> history = List.of(
+				new UserMessage("开始"),
+				modelAssistant,
+				ToolResponseMessage.builder().responses(List.of(
+						new ToolResponseMessage.ToolResponse("call-review-1", "start_review", "ok-1"))).build(),
+				hostAssistant,
+				ToolResponseMessage.builder().responses(List.of(
+						new ToolResponseMessage.ToolResponse("host-review-1", "generative_form", "ok-2"))).build());
+
+		OpenAiApi api = mock(OpenAiApi.class);
+		ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+		when(api.chatCompletionStream(captor.capture(), any())).thenReturn(Flux.just(doneChunk()));
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").toolCallbacks(List.of(toolCallback())).build(),
+				toolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L);
+
+		model.stream(new Prompt(history, OpenAiChatOptions.builder().model("model-a")
+			.toolCallbacks(List.of(toolCallback())).build())).collectList().block();
+
+		verify(api).chatCompletionStream(captor.capture(), any());
+		List<ChatCompletionMessage> assistants = captor.getValue().messages().stream()
+			.filter(message -> message.role() == ChatCompletionMessage.Role.ASSISTANT)
+			.toList();
+		assertThat(assistants).as("模型与宿主两条工具 assistant 都保留在请求中").hasSize(2);
+		assertThat(assistants.get(0).content()).isEqualTo("先确认复核人，再提交复核。");
+		assertThat(assistants.get(0).reasoningContent()).isEqualTo(reasoning);
+		assertThat(assistants.get(1).content()).as("宿主合成 assistant 正文为空").isEqualTo("");
+		assertThat(assistants.get(1).reasoningContent()).as("宿主工具 assistant 同源回放 reasoning_content")
+			.isEqualTo(reasoning);
+		assertThat(assistants.get(1).toolCalls()).extracting(OpenAiApi.ChatCompletionMessage.ToolCall::id)
+			.containsExactly("host-review-1");
+		assertThat(captor.getValue().messages().stream()
+			.filter(message -> message.role() == ChatCompletionMessage.Role.TOOL)
+			.map(ChatCompletionMessage::toolCallId).toList())
+			.as("两组 tool call 与 tool response 配对完整")
+			.containsExactly("call-review-1", "host-review-1");
+		String requestJson = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
+			.writeValueAsString(captor.getValue());
+		assertThat(requestJson).doesNotContain("vendorOpaqueField").doesNotContain("toolCallStates");
+	}
+
+	@Test
 	void blankReasoningOnSecondToolSubTurnIsOmittedWithoutFailure() {
 		List<Message> history = List.of(
 				new UserMessage("开始"),

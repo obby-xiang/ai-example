@@ -5,6 +5,7 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.form.ImportPrepareForm;
 import com.example.configmgr.ai.form.ReviewAssignmentForm;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.memory.ReasoningOrigin;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunParkedException;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -40,6 +42,7 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.model.tool.ToolExecutionResult;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -161,6 +164,75 @@ class SpToolCallingManagerReviewAssignmentTest {
         assertThat(this.store.pending(RUN_ID, "call-review-1").effectiveOutcome())
                 .isEqualTo(com.example.configmgr.ai.tool.ToolOutcome.OK);
         assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+    }
+
+    @Test
+    void firstRoundReviewHandoffKeepsModelAssistantAndAddsBlankHostAssistant() {
+        String modelText = "先确认复核人，再提交复核。";
+        String reasoning = "需要先调用 start_review，由宿主挂复核人表单。";
+        Map<String, Object> modelMetadata = new LinkedHashMap<>();
+        modelMetadata.put("reasoningContent", reasoning);
+        modelMetadata.put(ReasoningOrigin.KEY_PROVIDER_ID, "7");
+        modelMetadata.put(ReasoningOrigin.KEY_MODEL_ID, "model-a");
+        modelMetadata.put("vendorOpaqueField", Map.of("nested", List.of("x", "y")));
+        AssistantMessage modelAssistant = AssistantMessage.builder()
+                .content(modelText)
+                .properties(modelMetadata)
+                .toolCalls(List.of(new AssistantMessage.ToolCall("call-review-1", "function",
+                        AiToolNames.START_REVIEW, "{}")))
+                .build();
+
+        assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), new ChatResponse(
+                List.of(new Generation(modelAssistant)))))
+                .isInstanceOf(RunParkedException.class)
+                .satisfies(error -> assertThat(((RunParkedException) error).toolCallId()).isEqualTo(HOST_FORM_ID));
+
+        List<Message> persisted = this.store.lastSuspendedHistory();
+        assertThat(persisted).isNotNull();
+        AssistantMessage model = assistantByToolCall(persisted, "call-review-1");
+        AssistantMessage host = assistantByToolCall(persisted, HOST_FORM_ID);
+        assertThat(model.getText()).isEqualTo(modelText);
+        assertThat(model.getMetadata()).containsAllEntriesOf(modelMetadata);
+        assertThat(model.getToolCalls()).extracting(AssistantMessage.ToolCall::id).containsExactly("call-review-1");
+        assertThat(host.getText()).isEmpty();
+        assertThat(host.getMetadata()).containsOnlyKeys("messageType", "toolCallStates", "reasoningContent",
+                ReasoningOrigin.KEY_PROVIDER_ID, ReasoningOrigin.KEY_MODEL_ID);
+        assertThat(host.getMetadata().get("messageType")).isEqualTo(MessageType.ASSISTANT);
+        assertThat(host.getMetadata().get("reasoningContent")).isEqualTo(reasoning);
+        assertThat(host.getMetadata().get(ReasoningOrigin.KEY_PROVIDER_ID)).isEqualTo("7");
+        assertThat(host.getMetadata().get(ReasoningOrigin.KEY_MODEL_ID)).isEqualTo("model-a");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> states = (Map<String, Object>) host.getMetadata().get("toolCallStates");
+        assertThat(states).containsOnlyKeys(HOST_FORM_ID);
+        assertThat(host.getToolCalls()).extracting(AssistantMessage.ToolCall::id).containsExactly(HOST_FORM_ID);
+        assertThat(host.getMetadata()).doesNotContainKey("vendorOpaqueField");
+        assertThat(persisted.stream()
+                .filter(AssistantMessage.class::isInstance)
+                .map(AssistantMessage.class::cast)
+                .filter(assistant -> modelText.equals(assistant.getText()))
+                .count()).isEqualTo(1);
+        assertThat(persisted.stream()
+                .filter(AssistantMessage.class::isInstance)
+                .map(AssistantMessage.class::cast)
+                .filter(assistant -> reasoning.equals(assistant.getMetadata().get("reasoningContent")))
+                .count()).as("协议层模型与宿主两条工具 assistant 均回放同源 reasoningContent")
+                .isEqualTo(2);
+        assertThat(persisted).anySatisfy(message -> {
+            assertThat(message).isInstanceOf(org.springframework.ai.chat.messages.ToolResponseMessage.class);
+            assertThat(((org.springframework.ai.chat.messages.ToolResponseMessage) message).getResponses())
+                    .extracting(org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse::id)
+                    .contains("call-review-1");
+        });
+    }
+
+    private static AssistantMessage assistantByToolCall(List<Message> history, String toolCallId) {
+        return history.stream()
+                .filter(AssistantMessage.class::isInstance)
+                .map(AssistantMessage.class::cast)
+                .filter(assistant -> assistant.getToolCalls().stream()
+                        .anyMatch(call -> toolCallId.equals(call.id())))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("历史里没有 toolCallId=" + toolCallId + " 的 assistant：" + history));
     }
 
     @Test
@@ -570,6 +642,8 @@ class SpToolCallingManagerReviewAssignmentTest {
 
         private boolean pendingReadThrowsForHostReview;
 
+        private List<Message> suspendedHistory;
+
         private TestRunStore(boolean deepCopyPending) {
             super(deepCopyPending);
         }
@@ -601,7 +675,12 @@ class SpToolCallingManagerReviewAssignmentTest {
             if (this.failHostFormPark && items.stream().anyMatch(item -> item != null && item.isHostIssued())) {
                 throw new IllegalStateException("simulated host form park snapshot write failure");
             }
+            this.suspendedHistory = new ArrayList<>(history);
             super.saveSuspended(runId, assistantContent, fullText, items, history, codec, assistantMetadata);
+        }
+
+        private List<Message> lastSuspendedHistory() {
+            return this.suspendedHistory;
         }
     }
 }

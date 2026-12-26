@@ -842,6 +842,62 @@
           "reason": "逐文件逐 hunk 核对最终暂存 11 文件（6 纳管 + 5 测试排除 + ledger 排除），fingerprint=sha256:e3cd98719b15643a2b1d0bbd49337dc2e47aa7f3bdc1c55812e8d14fe970f0e8；同步 origin/main ebb9806b 后重跑 clean compile 419 BUILD SUCCESS 与批准范围回归 82/0/0/0（真实 Redis 6379，task-2-post-sync-regression.log）；BASE 既有失败边界保留（RCIT 26/11 vs 20/11、RWQ 25/9 vs 25/9）；RED 4/2、聚焦 35/0、三轮真实浏览器 #803/#804/#805 证据沿用；独立 DeepSeek agent-2114（含路径短复审）与 K3.1 Pro agent-2165 均 APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN，真实多进程滚动/网络分区/Cluster 切换 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:99c7f9188cb6a9d7a43aeb1fc95e89ea9215e8a042020db895d4de83336628b5",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2119 逐文件逐 hunk 审查最终暂存 7 文件（2 个纳管：HostForm.java、docs/test-cases/ai-conversation-create-task.md；5 个测试文件按 v4 排除；ledger 自身排除）：withHostFormAssistant 去掉 content 参数，宿主合成 assistant 固定 content(\"\")；新增 copyReplayMetadata 仅从来源 metadata 复制存在键 reasoningContent、ReasoningOrigin.KEY_PROVIDER_ID、ReasoningOrigin.KEY_MODEL_ID，再写入本次 toolCallStates，不复制 vendorOpaqueField 等其他扩展键；原模型 assistant 与 saveSuspended.assistantContent/assistantMetadata 保持原样。已同步 origin/main 957a65bd：保留对方 §22 全文，本批测试文档由终审时 §22 顺延为 §23 并加同步说明；package 日志 0 字节口径修正为 NOT_VERIFIED。提交前对主仓 HostForm.java 执行 IDEA Reformat Code 返回 ok、clean compile 419 源文件 BUILD SUCCESS、批准范围回归 114/0/0/0；独立 DeepSeek 审查与 K3.1 Pro 终审 FINAL-2 均 APPROVED；git diff --cached --check EXIT=0。",
+      "reviewedAt": "2026-12-26T13:06:00+08:00",
+      "reviewer": "提交门禁复核 agent-2119（DeepSeek/deepseek-flash）逐文件逐 hunk 审查最终暂存；独立审查 task-1-independent-review.md 与 K3.1 Pro 终审 task-1-final-review-2.md 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "HostForm.withHostFormAssistant 只复制回放必需元数据并固定宿主合成 assistant 正文为空：新增 copyReplayMetadata，仅复制存在键 reasoningContent、ReasoningOrigin.KEY_PROVIDER_ID、ReasoningOrigin.KEY_MODEL_ID，再写本次 toolCallStates；不再复制来源 metadata 的其他扩展键，不再使用旧正文拼接，也不再向宿主 assistant 合并旧 toolCallStates；原模型 assistant 与 saveSuspended 的 assistantContent/assistantMetadata 原样保留。",
+          "reason": "修复宿主合成 assistant 重复携带模型正文与透明扩展元数据导致 /history 与前端的正文/思考展示重复，同时保证 DeepSeek thinking-mode 下模型与宿主两条工具 assistant 同源回放 reasoning_content 与 ReasoningOrigin；TranscriptEntries 展示层继续隐藏宿主继承推理。",
+          "impact": "仅影响 HostForm 宿主表单挂起时追加的合成 assistant 正文与元数据组成；原模型 assistant、挂起快照字段、出站协议 reasoning 回放同源性、展示去重不变；HostFormParkAllTest 7/0、SpToolCallingManagerReviewAssignmentTest 17/0、ResumeReasoningMetadataTest 6/0、ReasoningReplayRequestTest 22/0、TranscriptEntriesTest 40/0、SpToolCallingManagerMixedFrontendTranscriptTest 22/0 共 114/0 通过；真实模型 #802 复核卡与提交后纯文本沿用 PASS 证据；真实 Redis Cluster/多实例、有界面人工观察、其他页面/工具场景 NOT_RUN；package 日志 0 字节为 NOT_VERIFIED。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：import ReasoningOrigin；shouldParkAll Javadoc 明确显式正文与 metadata 原样写入 saveSuspended、宿主 assistant 仅复制回放必需元数据；withHostFormAssistant 去掉 content 参数并固定 content(\"\")，删除旧 metadata 全量复制与旧 toolCallStates 合并，改为 copyReplayMetadata(metadata, properties) 后 put(\"toolCallStates\", states)；copyReplayMetadata 仅对 List.of(\"reasoningContent\", KEY_PROVIDER_ID, KEY_MODEL_ID) 中存在键 put，source 为 null 直接返回；saveSuspended 调用改为 withHostFormAssistant(persistedHistory, pendings, metadata)，saveSuspended 的原正文/元数据参数不变；IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对同步后新增 §23（:514-539）：记录 6 个自动化用例与 2 个真实模型用例、RED 5/3、聚焦 5/0、全批 114/0、编译 419、package NOT_VERIFIED、真实 #802 证据路径与 NOT_RUN 口径；保留对方 §22 全文，仅本批由 worktree §22 顺延 §23 并加 sync 说明；路径均为 <LOGIC_ITEMS>/transcript-terminal-integrity/... 占位符，无本机绝对路径。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖；新增仅复用既有 ReasoningOrigin 常量、Map.containsKey/get 与 List.of，未引入新工具类或字符串/集合处理改写。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "copyReplayMetadata 使用显式大括号、多行 Javadoc 与既有命名；使用 List.of 固定回放键集合；未引入包装类型比较、空值默认或 Optional 误用；withHostFormAssistant 行数与复杂度未越限；IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改日志、catch、异常出口、脱敏或重试；copyReplayMetadata 对 null source 直接返回，不涉及静默吞异常。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批为宿主合成 assistant 协议元数据与测试文档，未改前端、卡片、i18n 或用户交互；/history 展示去重沿用既有 TranscriptEntries 逻辑并有 TranscriptEntriesTest 回归。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "改动位于模型消息协议组装：宿主工具 assistant 固定空正文并保留同源 reasoningContent/origin 供 DeepSeek thinking-mode 回放，不复制不透明扩展键；未改 Redis、锁、租约、fence、并发与恢复流程；协议层 ReasoningReplayRequestTest 与挂起续跑 ResumeReasoningMetadataTest 回归通过。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、SSE 分帧、截断或字素簇处理；新增 Java 中文 Javadoc 与测试文档均为 UTF-8，文档路径占位符无本机路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 7 文件（2 纳管 + 5 测试排除 + ledger 排除），fingerprint=sha256:99c7f9188cb6a9d7a43aeb1fc95e89ea9215e8a042020db895d4de83336628b5；主仓 clean compile 419 源文件 BUILD SUCCESS，批准范围回归 114/0/0/0（main-compile.log、pre-commit-tests.log）；RED 5/3、全批 114/0 与真实 #802 证据沿用；package 日志 0 字节记 NOT_VERIFIED；独立审查与 K3.1 Pro 终审 FINAL-2 均 APPROVED；git diff --cached --check EXIT=0；真实 Redis Cluster/多实例、有界面人工观察、其他页面/工具场景 NOT_RUN。"
+        }
+      }
     }
   ]
 }
