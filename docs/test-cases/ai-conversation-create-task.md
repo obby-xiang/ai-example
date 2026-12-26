@@ -328,3 +328,20 @@
 | 用例编号 | 场景 | 前置/输入 | 预期 | 实际证据 |
 | --- | --- | --- | --- | --- |
 | `import-selection-card-full-title` | 导入选择卡卡内标题 | IMPORT 任务下发表单 `purpose=SELECT_DEFINITIONS` | 后端表单 `title` 为“选择要导入的配置项”；卡头仍为“选择配置项”；卡内 `FormRenderer` 渲染 `data-testid="gf-full-title"` 文本“选择要导入的配置项”；选择控件与提交逻辑不变 | `ImportDefinitionSelectionFormTest.knownDefinitionsArePreselectedWhenCatalogIsComplete`、`frontend/tests/ai-import-flow.spec.ts`；真实浏览器/真实模型 **PASS**（真实 IMPORT 任务 #481，证据见 `<LOGIC_ITEMS>/import-selection-title/REAL-BROWSER.md`） |
+
+## 15. 导入上传卡缺失提示展示窗口（import-upload-error-guard）
+
+本节仅调整 `ImportPrepareCard.activeErrorKey` 的 `errorMissingDefCodes` 展示条件：上传中（`validation.uploading`）或 `busy='upload'` 的响应后/对账窗口不显示缺失提示；真实错误、终态缺项、既有本地校验与其他上传/校验/提交逻辑保持不变。
+
+| 用例编号 | 场景 | 前置/输入 | 预期 | 实际证据 |
+| --- | --- | --- | --- | --- |
+| `upload-card-missing-hidden-uploading-400` | 上传中与真实 400 | 多配置任务，服务端已有部分 UPLOAD，选本地文件提交：`uploadFile` 延迟期间应无缺失提示；随后返回真实 400（`请求参数不合法`） | `UPLOADING` 阶段不出现 `以下配置项尚未上传文件`；真实 400 后全局错误条与文件错误均显示 `请求参数不合法`，不出现缺失伪错误且持续显示 | Vitest `frontend/tests/import-prepare-card.spec.ts`（`ImportPrepareCard：上传/对账窗口缺失提示抑制`）；真实浏览器/真实模型 **PASS**（任务 #547，`/api/tasks/547/files/upload` 400，错误持续 ≥1600ms，证据 `<LOGIC_ITEMS>/import-upload-error-guard/runtime/acceptance.json`、`failure-02-400-error.png`） |
+| `upload-card-missing-hidden-reconcile-window-terminal-restore` | 多配置双 deferred 成功响应后窗口与终态缺项 | 多配置任务，`uploadFile` 与 `getFiles` 对账两个 deferred；上传成功进入 `UPLOADED + busy='upload'` 且 reconcile 未完成；随后 reconcile 返回仍缺一项 | 上传中与 reconcile 窗口均不出现缺失提示；`busy` 释放后对账仍缺项则恢复显示具体缺失编码，提交禁用且不调用 `submitHandler` | Vitest 同上；真实浏览器/真实模型 **PASS**（任务 #547：400 失败文件移除后上传 `MERP_HTAX_SS_090.xlsx` 成功，终态仅缺 `MERP_HTAX_SS_115` 时显示 `以下配置项尚未上传文件：MERP_HTAX_SS_115`，提交禁用、无预检 confirm；MutationObserver 记录窗口内 missing=0、终态 missing 1 次，卡片根节点无重挂载，证据 `<LOGIC_ITEMS>/import-upload-error-guard/runtime/acceptance.json`、`terminal-03-missing.png`） |
+| `upload-card-existing-validation-control` | 既有本地校验对照 | 多文件含非法文件（`COUNTRY.xlsx` + `bad.csv`） | 仍显示原有本地不合规错误与文件级错误，不发起上传/提交 | Vitest 同上 |
+| `upload-card-real-success-window` | 真实模型/浏览器上传成功路径 | 真实模型创建单配置 IMPORT 任务，选择正确文件上传并启动预检 | 上传/对账全过程无缺失误报（MutationObserver missing=0）；upload 200、confirm 200、预检作业创建成功；成功提交后现有只读切换重挂载仅发生在 confirm 窗口（根节点变化 1 次，位于只读切换时，发生于上传/对账无错误完成后） | 真实浏览器/真实模型 **PASS**（任务 #546，`/api/tasks/546/files/upload` 200、`/api/ai/confirm` 200；采样时任务 `ACTIVE / currentStep=PRECHECK`，预检作业 #449 为 `RUNNING 1/1`（progress 1/1、errorCount 0），未等待/未核查终态；证据 `<LOGIC_ITEMS>/import-upload-error-guard/runtime/acceptance.json`、`success-01-upload-card.png`、`success-02-final.png`） |
+
+### 15.1 共同证据与边界
+
+- Vitest（cwd worktree `frontend`）：`./node_modules/.bin/vitest run tests/import-prepare-card.spec.ts` → `70 passed (70)`；新增用例 RED 记录 `.superpowers/sdd/2026-12-25-import-upload-error-guard/logs/task-1-red.log`（2 failed | 1 passed），GREEN 记录 `logs/task-1-green-import-prepare-card.log`。
+- 前端 typecheck/build/lint 均通过（`logs/task-1-typecheck.log`、`logs/task-1-build.log`、`logs/task-1-lint.log`）；后端未改，`mvn -o -q -s maven-settings.xml -DskipTests compile` 与 `package` 均通过（`logs/task-1-backend-compile.log`、`logs/task-1-backend-package.log`）。
+- 真实环境按 `docs/delivery/local-real-model.md` 固定端口/库启动：后端 8081、前端 5202；运行期间后端日志存在 BASE 既有 G13 `RUNNING refused snapshot write` / `Aggregation Error` / tool turn parked WARN/ERROR（本批仅改前端展示，未修改后端），不影响三路径最终验收结果；清理证据见 `<LOGIC_ITEMS>/import-upload-error-guard/runtime/cleanup.txt`（8081/5202 均无 LISTENING）。

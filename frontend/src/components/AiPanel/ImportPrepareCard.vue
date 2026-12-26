@@ -800,7 +800,8 @@ const activeErrorKey = computed<GlobalErrorKey | null>(() => {
   if (emptyPick.value) {
     return 'errorChooseFile'
   }
-  if (displayFiles.value.length > 0 && missingDefCodes.value.length > 0 && !validation.value.retryable) {
+  if (displayFiles.value.length > 0 && missingDefCodes.value.length > 0 && !validation.value.retryable
+      && !validation.value.uploading && busy.value !== 'upload') {
     return 'errorMissingDefCodes'
   }
   return null
