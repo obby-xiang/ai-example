@@ -64,6 +64,29 @@ class AiToolsToolSchemaTest {
     }
 
     @Test
+    void downloadTaskIdSchemaAnchorsCurrentWorkspaceTaskAndRequiresNavigationForOtherTasks() throws Exception {
+        ToolCallback download = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
+                        .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
+                .filter(callback -> AiToolNames.DOWNLOAD_EXPORT_FILES.equals(callback.getToolDefinition().name()))
+                .findFirst()
+                .orElseThrow();
+
+        JsonNode document = AiJsonUtils.OBJECT_MAPPER.readTree(download.getToolDefinition().inputSchema());
+        List<String> propertyNames = new ArrayList<>();
+        document.path("properties").fieldNames().forEachRemaining(propertyNames::add);
+        assertThat(propertyNames).containsExactlyInAnyOrder("taskId", "defCodes");
+        JsonNode taskId = document.path("properties").path("taskId");
+        assertThat(taskId.path("type").asText()).isEqualTo("string");
+        assertThat(taskId.path("description").asText())
+                .isEqualTo("任务 ID 十进制字符串。调用前核对当前 <workspace_state> 中的任务号（context.taskId）：用户说“这个/当前/本任务”时，taskId 必须等于该任务号，即使历史消息、工具结果或任务列表中出现了更新的任务号也不得改用或优先选用历史较新任务。用户明确指定其他 EXPORT 任务号时，必须先调用 navigate_to(page=\"export\", taskId=目标任务)，导航成功并刷新当前工作区后再调用本工具下载。");
+        assertThat(download.getToolDefinition().description())
+                .contains("仅在用户明确要求下载当前 EXPORT 任务已有导出文件时使用")
+                .contains("下载对象以当前 <workspace_state> 中的任务号（context.taskId）为准；用户说“这个/当前/本任务”时不得改用历史消息、工具结果或任务列表中较新的任务号。")
+                .contains("用户明确指定其他 EXPORT 任务时，先调用 navigate_to(page=\"export\", taskId=目标任务) 打开并刷新当前工作区后再调用本工具。")
+                .contains("浏览器只确认是否发起");
+    }
+
+    @Test
     void createTaskDescriptionsDeclareRecognizedConditionSummaryAndKeepSchemaShape() throws Exception {
         ToolCallback createTask = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
                         .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())

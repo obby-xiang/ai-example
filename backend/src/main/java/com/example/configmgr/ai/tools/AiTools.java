@@ -661,6 +661,7 @@ public class AiTools {
      */
     @Tool(name = AiToolNames.DOWNLOAD_EXPORT_FILES, description = """
             仅在用户明确要求下载当前 EXPORT 任务已有导出文件时使用；导出、筛选、创建、准备配置或查看文件清单不等于下载。1 个编码生成单文件 xlsx，2 个及以上编码打包为一个 zip，不启动新导出。
+            下载对象以当前 <workspace_state> 中的任务号（context.taskId）为准；用户说“这个/当前/本任务”时不得改用历史消息、工具结果或任务列表中较新的任务号。用户明确指定其他 EXPORT 任务时，先调用 navigate_to(page="export", taskId=目标任务) 打开并刷新当前工作区后再调用本工具。
             可用性以当前导出文件清单和预检回执为准；FAILED 任务已生成的部分文件可能可下载，任务/作业状态本身不构成文件事实或下载授权。当前有导出作业运行时，预检会拒绝本次调用并说明原因。浏览器只确认是否发起，落盘结局未确认时不得宣称已保存。\
             """)
     @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
@@ -668,7 +669,7 @@ public class AiTools {
     @ToolCategory(ToolMeta.Category.F)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
     public String downloadExportFiles(
-            @ToolParam(description = "任务 ID 十进制字符串") String taskId,
+            @ToolParam(description = "任务 ID 十进制字符串。调用前核对当前 <workspace_state> 中的任务号（context.taskId）：用户说“这个/当前/本任务”时，taskId 必须等于该任务号，即使历史消息、工具结果或任务列表中出现了更新的任务号也不得改用或优先选用历史较新任务。用户明确指定其他 EXPORT 任务号时，必须先调用 navigate_to(page=\"export\", taskId=目标任务)，导航成功并刷新当前工作区后再调用本工具下载。") String taskId,
             @ToolParam(description = "要下载的配置定义编码数组，必填非空；每个编码必须在当前可下载文件清单中。") String[] defCodes) {
         return FRONTEND_STUB;
     }

@@ -46,7 +46,7 @@ class ToolDefinitionConvergenceTest {
     private static final String EXPECTED_BASELINE = """
             check_job_status|desc=e205dfe08fa95c6910c31abd80448791fd292d6a289d7d2a6d10e7feb39e8373|schema=10e43a4ceac450daad0cd36316bad276785844b8d4088a1fd16f26cfaa9028b8|scope=[page:tasks, task:*]|risk=READ|channel=BACKEND|category=R
             create_task|desc=31df1e59a599bf4821db18f1069632a36c9b22e8bcbb9b67398c55e66ad7aad8|schema=14e616e5cbdc9ab642eda35e823d4a00eb2a5a1f5ed9c262856e9d28d1b25c54|scope=[*]|risk=DANGER|channel=BACKEND|category=W
-            download_export_files|desc=709bbcb9a2dff154783e5854c9124ab609b0cdf2663d00185b58adf197286169|schema=345f5c8317acf673951b32da1b7f728114168df34c7dc7f16b966b3b51bb4b22|scope=[task:EXPORT/EXPORT]|risk=READ|channel=FRONTEND|category=F
+            download_export_files|desc=476f846c30c60a73d2f8c7acca1e1906c15e7adfde0b1756b92950612deafa6d|schema=1b2b7bd8ddad2535c6206ba6bebbf25d024a22dc20f383a48fe0ee3c07865541|scope=[task:EXPORT/EXPORT]|risk=READ|channel=FRONTEND|category=F
             excel_edit|desc=adc17adf96cae02e92a1de80ebf9790d597a05eae36f6841d86df43de33c15e2|schema=e67acb359e8f5c54e95a7b910b77dffc758440219bd9d3e9a4d7a8de6650e2c6|scope=[page:excel-editor]|risk=DANGER|channel=FRONTEND|category=W
             excel_find|desc=37a47d9c79f84340c4e1c671eabffab0f4a168f5ac6070472fc5980f29da6da8|schema=3f68f7f17a4aced9202db278a460bac5ebd45bd3225ee18dd69840c7dfb02bc1|scope=[page:excel-editor]|risk=READ|channel=FRONTEND|category=R
             excel_history|desc=6acba7a71abe4255d66460215a49026d9a962cc623af92a9eeee6c6abb8b65f8|schema=a21eee130614e01cc38959d71504e5ca73843ab0353d04b2b0a7d0e0bd7b443a|scope=[page:excel-editor]|risk=DANGER|channel=FRONTEND|category=U
@@ -73,7 +73,7 @@ class ToolDefinitionConvergenceTest {
     }
 
     @Test
-    void downloadExportFilesSchemaUsesDecimalStringTaskId() throws Exception {
+    void downloadExportFilesSchemaAnchorsTaskIdToCurrentWorkspaceAndExplicitNavigation() throws Exception {
         ToolCallback download = disclosedCallbacks().stream()
                 .filter(callback -> AiToolNames.DOWNLOAD_EXPORT_FILES.equals(
                         callback.getToolDefinition().name()))
@@ -82,7 +82,8 @@ class ToolDefinitionConvergenceTest {
         JsonNode schema = AiJsonUtils.OBJECT_MAPPER.readTree(download.getToolDefinition().inputSchema());
         JsonNode taskId = schema.path("properties").path("taskId");
         assertThat(taskId.path("type").asText()).isEqualTo("string");
-        assertThat(taskId.path("description").asText()).isEqualTo("任务 ID 十进制字符串");
+        assertThat(taskId.path("description").asText()).isEqualTo(
+                "任务 ID 十进制字符串。调用前核对当前 <workspace_state> 中的任务号（context.taskId）：用户说“这个/当前/本任务”时，taskId 必须等于该任务号，即使历史消息、工具结果或任务列表中出现了更新的任务号也不得改用或优先选用历史较新任务。用户明确指定其他 EXPORT 任务号时，必须先调用 navigate_to(page=\"export\", taskId=目标任务)，导航成功并刷新当前工作区后再调用本工具下载。");
         JsonNode defCodes = schema.path("properties").path("defCodes");
         assertThat(defCodes.path("type").asText()).isEqualTo("array");
         assertThat(defCodes.path("items").path("type").asText()).isEqualTo("string");

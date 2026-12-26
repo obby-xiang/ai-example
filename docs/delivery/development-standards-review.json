@@ -1137,6 +1137,62 @@
           "reason": "逐文件逐 hunk 核对最终暂存 9 文件（3 纳管 + 5 测试排除 + ledger 排除），fingerprint=sha256:39a542df7fa51525f814e15fc4b2067e550e8a9ccf1f84af7b7381f7e8ed1171；先同步 origin/main 102b89a6 并保留主干 §1–§26 与 Task 2；IDEA Reformat Code 返回 ok；合并后聚焦 19/19、收敛 2/2（合并哈希 31df1e59|14e616e5）、compile BUILD SUCCESS；真实刷新验收 #897/#898 12/12 与 6 张截图沿用批准证据；独立 DeepSeek 复审与 K3.1 Pro FINAL-REVIEW 均 APPROVED；git diff --cached --check EXIT=0；check-d6-sync --standards 与真实 pre-commit 通过；Task3、全类 resolver 与其他批量回归、真实刷新重跑为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:4df653fc1172b7ff2660baca29c634e5931f663ce02774b5bb7862490bd4705b",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2117 逐文件逐 hunk 审查最终暂存 6 文件（2 个纳管：backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java、docs/test-cases/ai-conversation-create-task.md；3 个测试代码按 v4 排除；ledger 自身排除）：基于 origin/main f6753989，仅叠加 Task3 下载当前任务规则（AiTools.java:662-672 下载工具描述新增当前 <workspace_state> 任务号优先/历史较新不得抢占/明确其他 EXPORT 任务先 navigate_to(page=\"export\", taskId=目标任务) 再下载，以及 taskId 参数说明同步精确说明；未含 Task1 resolver、Task2 分隔文案或其测试/文档）。同步 origin/main 后保留主干 §26 Task2/§27 Task1 文档与 ledger、AiTools/PromptOnly/收敛基线主干内容；文档追加 §28/§28.1 使用占位符无本机路径；ToolDefinitionConvergenceTest 基线保留主干 create_task 31df1e59… 并更新 download_export_files 476f846c…/1b2b7bd8…。IDEA Reformat Code 对 AiTools.java 实际返回 ok 无额外改动；同步后聚焦 15/0/0 BUILD SUCCESS（419 主源/978 测试源编译）、相关 8 类 39/0/0 BUILD SUCCESS、compile BUILD SUCCESS；既有真实双任务 #675/#676、两份 xlsx、历史问答与 #647 409 负例证据沿用；独立 DeepSeek agent-2113 与 K3.1 Pro 复审 agent-2171（FINAL-REVIEW-2）APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T15:04:05+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2117）；独立 DeepSeek 审查 agent-2113 与 K3.1 Pro 复审 agent-2171 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "download_export_files 模型可见契约：工具描述与 taskId 参数说明新增当前页面任务优先规则（当前/这个/本任务时 taskId 必须等于当前 <workspace_state> 的 context.taskId，历史消息/工具结果/任务列表中更新的任务号不得改用或优先选用），并要求用户明确指定其他 EXPORT 任务时先调用 navigate_to(page=\"export\", taskId=目标任务)，导航成功并刷新当前工作区后再调用本工具下载。",
+          "reason": "用户要求下载以当前页面任务为准、明确其他任务先导航再下载，且不改前端绑定或 TASK_CONTEXT_MISMATCH 守卫；批准方案与独立审查/终审已 APPROVED。",
+          "impact": "仅影响 download_export_files 模型可见工具描述与 taskId 参数说明及直接契约测试/统一测试文档；不修改下载执行链、前端任务绑定、后端上下文守卫、历史事实存储、API/SSE/Redis 或状态机；单码 xlsx/多码 zip、可用性预检与浏览器落盘语义不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅追加 §28（:639-661，含 §28.1）：记录 Task3 下载当前任务用例、真实双任务 #675/#676 与两份 xlsx、历史问答、#647 负例、同步 origin/main 后聚焦/相关/编译日志及 NOT_RUN；保留主干 §1–§27 未改；新增行仅使用 <LOGIC_ITEMS>/<REPO_ROOT>/<MVN_HOME> 占位，无本机绝对路径或用户名。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 :662-667 下载工具描述新增当前任务优先与明确其他 EXPORT 任务先 navigate_to 规则、:671-672 taskId 参数说明同步；未改方法签名/FRONTEND_STUB/defCodes 说明或 Task1/2 主干 create_task 文案；无新增依赖/日志/异常/解析或状态机逻辑；IDEA Reformat Code 返回 ok 无 diff。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅改动 Java 文本块/字符串字面量及测试断言/文档，未改 import、依赖、公共库或工具方法选择；未新增 Tailwind/lodash/Commons/Guava/Spring 用法或锁文件。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无方法签名、返回类型、集合/Map/数组、Optional、BooleanUtils、命名、JSON 字段或 Lombok 变化；仅更新模型可见工具描述常量与 taskId 注解文本，无 Java 方法行数/复杂度变化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志、异常出口、重试或前端错误展示；模型可见工具描述新增规则为静态文案，不产生日志或异常处理代码，无敏感信息。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "download_export_files 工具说明明确当前页面任务优先与明确其他任务先 navigate_to 后下载，模型可见口径与批准规格一致；未改任何页面组件、卡片、按钮、i18n 文案或交互实现，真实双任务验收以既有证据沿用。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE/Redis/取消幂等/状态机/并发锁/租约或下载执行链；前端跨任务绑定与 TASK_CONTEXT_MISMATCH 409 守卫源码零 diff；真实证据仅用于核对既有行为（#647 负例 409 保留、#675/#676 无 409）。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "文档 §28 与工具描述含中文全角标点与 <workspace_state> 占位，均 UTF-8 字面量；未改流式帧解析、截断、代理对/字素簇或字符串拼接逻辑；文档新增行无本机绝对路径，主源码文本块无缩进泄漏。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 6 文件（2 纳管 + 3 测试排除 + ledger 排除），fingerprint=sha256:4df653fc1172b7ff2660baca29c634e5931f663ce02774b5bb7862490bd4705b；基于 f6753989 仅叠加 Task3 5 文件 diff（58 insertions/5 deletions），文档保留主干 §26/§27 并追加 §28；IDEA Reformat Code 对 AiTools.java 返回 ok；同步后聚焦 15/0/0、相关 39/0/0、compile BUILD SUCCESS；独立 DeepSeek agent-2113 与 K3.1 Pro agent-2171 FINAL-REVIEW-2 APPROVED；真实双任务证据沿用，推送后回归在提交时为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
