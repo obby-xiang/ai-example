@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 空态快捷操作图标候选 Demo（只演示 · 不修改生产）</title>
+<link rel="icon" href="data:,">
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: #f1f2f4;
+    color: #1f2328;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+    font-size: 13.8px;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+    overflow-wrap: break-word;
+  }
+  button, textarea { font-family: inherit; }
+  .page-header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 16px;
+    padding: 12px 22px;
+    background: #fff;
+    border-bottom: 1px solid #e3e6ea;
+  }
+  .page-header h1 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 650;
+    letter-spacing: .2px;
+  }
+  .page-header p {
+    margin: 0;
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: #57606a;
+  }
+  .badge {
+    margin-left: auto;
+    flex: none;
+    padding: 1px 8px;
+    border: 1px solid #fde68a;
+    border-radius: 6px;
+    background: #fffbeb;
+    color: #b45309;
+    font-size: 11px;
+    line-height: 1.7;
+    white-space: nowrap;
+  }
+  main {
+    padding: 16px 22px 60px;
+  }
+  .intro {
+    max-width: 1400px;
+    margin: 0 auto 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .intro p {
+    margin: 0;
+    padding: 8px 11px;
+    border: 1px solid #e3e6ea;
+    border-radius: 8px;
+    background: #f6f7f9;
+    color: #57606a;
+    font-size: 12px;
+    line-height: 1.65;
+  }
+  .intro p.note {
+    border-color: #cddcff;
+    background: #eff4ff;
+    color: #1f2328;
+  }
+  .grid {
+    max-width: 1400px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 18px;
+    align-items: start;
+  }
+  .candidate {
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid #e3e6ea;
+    border-radius: 12px;
+    background: #fff;
+  }
+  .candidate[data-recommended="true"] {
+    border-color: #9bbcff;
+    box-shadow: 0 0 0 1px #cddcff inset;
+  }
+  .candidate-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin-bottom: 9px;
+  }
+  .candidate-head h2 {
+    margin: 0;
+    font-size: 13.2px;
+    font-weight: 650;
+    line-height: 1.5;
+  }
+  .tag {
+    display: inline-block;
+    margin-right: 4px;
+    padding: 1px 6px;
+    border: 1px solid #cddcff;
+    border-radius: 5px;
+    background: #eff4ff;
+    color: #2563eb;
+    font-size: 10.5px;
+    font-weight: 600;
+    vertical-align: 1px;
+  }
+  .candidate[data-recommended="true"] .tag {
+    border-color: #2563eb;
+    background: #2563eb;
+    color: #fff;
+  }
+  .source {
+    flex-basis: 100%;
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.6;
+    color: #57606a;
+  }
+  .panel {
+    container-type: inline-size;
+    min-width: 0;
+  }
+  .empty-card {
+    margin: 0;
+    padding: 16px;
+    border: 1px solid #dbe6ff;
+    border-radius: 14px;
+    background: #f8faff;
+  }
+  .empty-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+  }
+  .avatar {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    background: #2563eb;
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, .18);
+  }
+  .avatar svg { width: 19px; height: 19px; display: block; }
+  .empty-copy { min-width: 0; }
+  .empty-copy h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.45;
+    letter-spacing: -.01em;
+    color: #1f2328;
+  }
+  .tagline {
+    margin: 3px 0 0;
+    font-size: 12.2px;
+    line-height: 1.6;
+    color: #57606a;
+  }
+  .welcome-prompt {
+    margin: 15px 0 0;
+    font-size: 11.8px;
+    font-weight: 500;
+    color: #57606a;
+  }
+  .chips {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .chip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding: 9px 11px;
+    border: 1px solid #dbe6ff;
+    border-radius: 10px;
+    background: #fff;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 150ms, background-color 150ms;
+  }
+  .chip:hover {
+    border-color: #9bbcff;
+    background: #fbfdff;
+  }
+  .chip:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+  }
+  .chip:active { background: #eff4ff; }
+  .icon-box {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: #eff4ff;
+    color: #2563eb;
+  }
+  .icon-box svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+  }
+  .chip-copy {
+    min-width: 0;
+    flex: 1;
+  }
+  .chip-title {
+    display: block;
+    font-size: 12.4px;
+    font-weight: 500;
+    line-height: 1.45;
+    color: #1f2328;
+  }
+  .chip-hint {
+    display: block;
+    margin-top: 1px;
+    font-size: 11px;
+    line-height: 1.45;
+    color: #8b949e;
+  }
+  .chev {
+    flex: none;
+    font-size: 16px;
+    line-height: 1;
+    color: #c7cdd6;
+    transition: color 150ms;
+  }
+  .chip:hover .chev { color: #2563eb; }
+  .fill-note {
+    margin-top: 11px;
+    font-size: 11px;
+    line-height: 1.6;
+    color: #8b949e;
+  }
+  .composer {
+    margin-top: 10px;
+  }
+  .composer label {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 11px;
+    color: #57606a;
+  }
+  .composer textarea {
+    display: block;
+    width: 100%;
+    min-height: 46px;
+    resize: vertical;
+    padding: 7px 9px;
+    border: 1px solid #dbe6ff;
+    border-radius: 8px;
+    background: #fff;
+    color: #1f2328;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .composer textarea:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 1px;
+  }
+  .fill-status {
+    display: block;
+    min-height: 17px;
+    margin-top: 3px;
+    font-size: 10.8px;
+    line-height: 1.55;
+    color: #57606a;
+  }
+  .rationale {
+    margin: 10px 0 0;
+    font-size: 11.8px;
+    line-height: 1.65;
+    color: #1f2328;
+  }
+  .rationale strong { font-weight: 600; }
+  .legend {
+    margin: 7px 0 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11px;
+    line-height: 1.6;
+    color: #57606a;
+  }
+  .legend code {
+    font-family: Cascadia Mono, Cascadia Code, Consolas, SF Mono, Menlo, monospace;
+    font-size: 10.5px;
+    color: #1f2328;
+  }
+  @container (max-width: 300px) {
+    .empty-card { padding: 14px; }
+    .chip { padding: 8px 9px; gap: 8px; }
+  }
+  @media (pointer: coarse) {
+    .chip { min-height: 48px; padding-top: 11px; padding-bottom: 11px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chip, .chev { transition: none; }
+  }
+  @media (max-width: 640px) {
+    .page-header { padding: 10px 14px; }
+    main { padding: 12px 14px 44px; }
+    .badge { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<header class="page-header">
+  <div>
+    <h1>AI 空态快捷操作图标候选 Demo</h1>
+    <p>只演示，不修改生产 · 保留现有卡片文案与浅蓝小方块底 · 点选仅回填输入框，不发送</p>
+  </div>
+  <span class="badge">待选择 / 未批准</span>
+</header>
+
+<main>
+  <section class="intro" aria-label="演示说明">
+    <p class="note">顺序固定：配置定义查询 → 导出任务创建 → 导入任务创建 → 配置知识问答。导出使用上传方向（送出系统），导入使用下载方向（带入系统）；每组四个图标为同一家族、同尺寸（16px）与同一视觉语言。</p>
+    <p>A / B / C 组来自项目已有依赖 @element-plus/icons-vue（路径内联，不新增依赖）；D 组为与现有面板 sparkle 同源的轻量自绘 SVG（1.7 描边、圆头圆角）。点击任一卡片，下方输入框只会回填对应示例，不会发送。</p>
+  </section>
+
+  <section class="grid" aria-label="四组图标候选">
+
+    <!-- ================= A 组（推荐） ================= -->
+    <article class="candidate" data-group="A" data-family="element-plus" data-recommended="true">
+      <div class="candidate-head">
+        <h2><span class="tag">A 组 · 推荐</span>标准语义 · 圆润气泡</h2>
+        <p class="source">来源：@element-plus/icons-vue · 16px · 同一图标库实心线性</p>
+      </div>
+      <div class="panel">
+        <div class="empty-card" data-testid="empty-state">
+          <div class="empty-head">
+            <span class="avatar" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6L12 3.5Z"></path><path d="M18.4 15.4l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9Z"></path></svg>
+            </span>
+            <div class="empty-copy">
+              <h3>您好，我是配置助手</h3>
+              <p class="tagline">我可以列出配置定义、协助创建导出配置任务，也能解答配置知识问题。选择一个入口开始。</p>
+            </div>
+          </div>
+          <p class="welcome-prompt">也可以直接输入配置问题或任务需求，发送前都可以修改。</p>
+          <div class="chips">
+            <button type="button" class="chip" data-suggestion-id="listDefs" data-prompt="列出全部配置定义" aria-label="回填：配置定义查询">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="Search" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"><path fill="currentColor" d="m795.904 750.72 124.992 124.928a32 32 0 0 1-45.248 45.248L750.656 795.904a416 416 0 1 1 45.248-45.248zM480 832a352 352 0 1 0 0-704 352 352 0 0 0 0 704"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">配置定义查询</span>
+                <span class="chip-hint">查看现有配置项、字段和用途</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="chip" data-suggestion-id="createTask" data-prompt="创建导出配置任务" aria-label="回填：导出任务创建">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="Upload" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"><path fill="currentColor" d="M160 832h704a32 32 0 1 1 0 64H160a32 32 0 1 1 0-64m384-578.304V704h-64V247.296L237.248 490.048 192 444.8 508.8 128l316.8 316.8-45.312 45.248z"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">导出任务创建</span>
+                <span class="chip-hint">确认创建后，再选择配置和筛选条件</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="chip" data-suggestion-id="createImportTask" data-prompt="创建导入配置任务" aria-label="回填：导入任务创建">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="Download" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"><path fill="currentColor" d="M160 832h704a32 32 0 1 1 0 64H160a32 32 0 1 1 0-64m384-253.696 236.288-236.352 45.248 45.248L508.8 704 192 387.2l45.248-45.248L480 584.704V128h64z"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">导入任务创建</span>
+                <span class="chip-hint">确认创建后，再选择配置并上传文件</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="chip" data-suggestion-id="knowledgeQa" data-prompt="知识库里有哪些内容？给我举3个例子" aria-label="回填：配置知识问答">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="ChatDotRound" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"><path fill="currentColor" d="m174.72 855.68 135.296-45.12 23.68 11.84C388.096 849.536 448.576 864 512 864c211.84 0 384-166.784 384-352S723.84 160 512 160 128 326.784 128 512c0 69.12 24.96 139.264 70.848 199.232l22.08 28.8-46.272 115.584zm-45.248 82.56A32 32 0 0 1 89.6 896l58.368-145.92C94.72 680.32 64 596.864 64 512 64 299.904 256 96 512 96s448 203.904 448 416-192 416-448 416a461.06 461.06 0 0 1-206.912-48.384l-175.616 58.56z"></path><path fill="currentColor" d="M512 563.2a51.2 51.2 0 1 1 0-102.4 51.2 51.2 0 0 1 0 102.4m192 0a51.2 51.2 0 1 1 0-102.4 51.2 51.2 0 0 1 0 102.4m-384 0a51.2 51.2 0 1 1 0-102.4 51.2 51.2 0 0 1 0 102.4"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">配置知识问答</span>
+                <span class="chip-hint">询问配置概念、使用方法和常见问题</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+          </div>
+          <div class="fill-note">选择后会填入一个示例，发送前可修改。</div>
+        </div>
+        <div class="composer">
+          <label for="fill-A">回填预览（仅演示，不发送）</label>
+          <textarea id="fill-A" rows="2" placeholder="点击上方任一卡片，示例会填入这里"></textarea>
+          <span class="fill-status" aria-live="polite"></span>
+        </div>
+      </div>
+      <p class="rationale"><strong>选择依据：</strong>四个图标语义一一对应且无歧义：放大镜即查询、向上箭头离开托盘为导出（送出系统）、向下箭头落入托盘为导入（带入系统）、圆润气泡为通用问答；全部来自项目已有图标库，接入时只需替换现有 icon 映射，圆润形状与卡片圆角、浅蓝方块最协调。</p>
+      <ul class="legend">
+        <li><code>Search</code> → 配置定义查询（查看/查找）</li>
+        <li><code>Upload</code> → 导出任务创建（上传方向，送出系统）</li>
+        <li><code>Download</code> → 导入任务创建（下载方向，带入系统）</li>
+        <li><code>ChatDotRound</code> → 配置知识问答（圆点对话气泡）</li>
+      </ul>
+    </article>
+
+    <!-- ================= B 组 ================= -->
+    <article class="candidate" data-group="B" data-family="element-plus">
+      <div class="candidate-head">
+        <h2><span class="tag">B 组</span>清单查询 · 线性对话</h2>
+        <p class="source">来源：@element-plus/icons-vue · 16px · 同一图标库实心线性</p>
+      </div>
+      <div class="panel">
+        <div class="empty-card" data-testid="empty-state">
+          <div class="empty-head">
+            <span class="avatar" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6L12 3.5Z"></path><path d="M18.4 15.4l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9Z"></path></svg>
+            </span>
+            <div class="empty-copy">
+              <h3>您好，我是配置助手</h3>
+              <p class="tagline">我可以列出配置定义、协助创建导出配置任务，也能解答配置知识问题。选择一个入口开始。</p>
+            </div>
+          </div>
+          <p class="welcome-prompt">也可以直接输入配置问题或任务需求，发送前都可以修改。</p>
+          <div class="chips">
+            <button type="button" class="chip" data-suggestion-id="listDefs" data-prompt="列出全部配置定义" aria-label="回填：配置定义查询">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="List" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"><path fill="currentColor" d="M704 192h160v736H160V192h160v64h384zM288 512h448v-64H288zm0 256h448v-64H288zm96-576V96h256v96z"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">配置定义查询</span>
+                <span class="chip-hint">查看现有配置项、字段和用途</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="chip" data-suggestion-id="createTask" data-prompt="创建导出配置任务" aria-label="回填：导出任务创建">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="Upload" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"><path fill="currentColor" d="M160 832h704a32 32 0 1 1 0 64H160a32 32 0 1 1 0-64m384-578.304V704h-64V247.296L237.248 490.048 192 444.8 508.8 128l316.8 316.8-45.312 45.248z"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">导出任务创建</span>
+                <span class="chip-hint">确认创建后，再选择配置和筛选条件</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="chip" data-suggestion-id="createImportTask" data-prompt="创建导入配置任务" aria-label="回填：导入任务创建">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="Download" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"><path fill="currentColor" d="M160 832h704a32 32 0 1 1 0 64H160a32 32 0 1 1 0-64m384-253.696 236.288-236.352 45.248 45.248L508.8 704 192 387.2l45.248-45.248L480 584.704V128h64z"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">导入任务创建</span>
+                <span class="chip-hint">确认创建后，再选择配置并上传文件</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="chip" data-suggestion-id="knowledgeQa" data-prompt="知识库里有哪些内容？给我举3个例子" aria-label="回填：配置知识问答">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="ChatLineRound" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"><path fill="currentColor" d="m174.72 855.68 135.296-45.12 23.68 11.84C388.096 849.536 448.576 864 512 864c211.84 0 384-166.784 384-352S723.84 160 512 160 128 326.784 128 512c0 69.12 24.96 139.264 70.848 199.232l22.08 28.8-46.272 115.584zm-45.248 82.56A32 32 0 0 1 89.6 896l58.368-145.92C94.72 680.32 64 596.864 64 512 64 299.904 256 96 512 96s448 203.904 448 416-192 416-448 416a461.06 461.06 0 0 1-206.912-48.384l-175.616 58.56z"></path><path fill="currentColor" d="M352 576h320q32 0 32 32t-32 32H352q-32 0-32-32t32-32m32-192h256q32 0 32 32t-32 32H384q-32 0-32-32t32-32"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">配置知识问答</span>
+                <span class="chip-hint">询问配置概念、使用方法和常见问题</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+          </div>
+          <div class="fill-note">选择后会填入一个示例，发送前可修改。</div>
+        </div>
+        <div class="composer">
+          <label for="fill-B">回填预览（仅演示，不发送）</label>
+          <textarea id="fill-B" rows="2" placeholder="点击上方任一卡片，示例会填入这里"></textarea>
+          <span class="fill-status" aria-live="polite"></span>
+        </div>
+      </div>
+      <p class="rationale"><strong>选择依据：</strong>用“清单/条目”表达定义查询，用“带文字行的对话气泡”表达知识问答，语义偏向“内容与清单”；导出（向上送出系统）、导入（向下带入系统）仍沿用方向明确的箭头，适合希望查询入口强调列表内容而非搜索动作的偏好。</p>
+      <ul class="legend">
+        <li><code>List</code> → 配置定义查询（清单条目）</li>
+        <li><code>Upload</code> → 导出任务创建（上传方向，送出系统）</li>
+        <li><code>Download</code> → 导入任务创建（下载方向，带入系统）</li>
+        <li><code>ChatLineRound</code> → 配置知识问答（文字行对话气泡）</li>
+      </ul>
+    </article>
+
+    <!-- ================= C 组 ================= -->
+    <article class="candidate" data-group="C" data-family="element-plus">
+      <div class="candidate-head">
+        <h2><span class="tag">C 组</span>票据方框 · 书面问答</h2>
+        <p class="source">来源：@element-plus/icons-vue · 16px · 同一图标库实心线性</p>
+      </div>
+      <div class="panel">
+        <div class="empty-card" data-testid="empty-state">
+          <div class="empty-head">
+            <span class="avatar" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6L12 3.5Z"></path><path d="M18.4 15.4l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9Z"></path></svg>
+            </span>
+            <div class="empty-copy">
+              <h3>您好，我是配置助手</h3>
+              <p class="tagline">我可以列出配置定义、协助创建导出配置任务，也能解答配置知识问题。选择一个入口开始。</p>
+            </div>
+          </div>
+          <p class="welcome-prompt">也可以直接输入配置问题或任务需求，发送前都可以修改。</p>
+          <div class="chips">
+            <button type="button" class="chip" data-suggestion-id="listDefs" data-prompt="列出全部配置定义" aria-label="回填：配置定义查询">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="Tickets" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"><path fill="currentColor" d="M192 128v768h640V128zm-32-64h704a32 32 0 0 1 32 32v832a32 32 0 0 1-32 32H160a32 32 0 0 1-32-32V96a32 32 0 0 1 32-32m160 448h384v64H320zm0-192h192v64H320zm0 384h384v64H320z"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">配置定义查询</span>
+                <span class="chip-hint">查看现有配置项、字段和用途</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="chip" data-suggestion-id="createTask" data-prompt="创建导出配置任务" aria-label="回填：导出任务创建">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="Upload" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"><path fill="currentColor" d="M160 832h704a32 32 0 1 1 0 64H160a32 32 0 1 1 0-64m384-578.304V704h-64V247.296L237.248 490.048 192 444.8 508.8 128l316.8 316.8-45.312 45.248z"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">导出任务创建</span>
+                <span class="chip-hint">确认创建后，再选择配置和筛选条件</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="chip" data-suggestion-id="createImportTask" data-prompt="创建导入配置任务" aria-label="回填：导入任务创建">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="Download" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"><path fill="currentColor" d="M160 832h704a32 32 0 1 1 0 64H160a32 32 0 1 1 0-64m384-253.696 236.288-236.352 45.248 45.248L508.8 704 192 387.2l45.248-45.248L480 584.704V128h64z"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">导入任务创建</span>
+                <span class="chip-hint">确认创建后，再选择配置并上传文件</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="chip" data-suggestion-id="knowledgeQa" data-prompt="知识库里有哪些内容？给我举3个例子" aria-label="回填：配置知识问答">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="ChatLineSquare" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"><path fill="currentColor" d="M160 826.88 273.536 736H800a64 64 0 0 0 64-64V256a64 64 0 0 0-64-64H224a64 64 0 0 0-64 64zM296 800 147.968 918.4A32 32 0 0 1 96 893.44V256a128 128 0 0 1 128-128h576a128 128 0 0 1 128 128v416a128 128 0 0 1-128 128z"></path><path fill="currentColor" d="M352 512h320q32 0 32 32t-32 32H352q-32 0-32-32t32-32m0-192h320q32 0 32 32t-32 32H352q-32 0-32-32t32-32"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">配置知识问答</span>
+                <span class="chip-hint">询问配置概念、使用方法和常见问题</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+          </div>
+          <div class="fill-note">选择后会填入一个示例，发送前可修改。</div>
+        </div>
+        <div class="composer">
+          <label for="fill-C">回填预览（仅演示，不发送）</label>
+          <textarea id="fill-C" rows="2" placeholder="点击上方任一卡片，示例会填入这里"></textarea>
+          <span class="fill-status" aria-live="polite"></span>
+        </div>
+      </div>
+      <p class="rationale"><strong>选择依据：</strong>以票据清单与方形对话框构成一致的“方框语言”，定义查询与知识问答的边界更端正、正式；四个图标同样全部出自 @element-plus/icons-vue，适合偏好方形/书面感、希望图标与卡片矩形轮廓更统一的偏好。</p>
+      <ul class="legend">
+        <li><code>Tickets</code> → 配置定义查询（票据/条目清单）</li>
+        <li><code>Upload</code> → 导出任务创建（上传方向，送出系统）</li>
+        <li><code>Download</code> → 导入任务创建（下载方向，带入系统）</li>
+        <li><code>ChatLineSquare</code> → 配置知识问答（方形文字对话框）</li>
+      </ul>
+    </article>
+
+    <!-- ================= D 组 ================= -->
+    <article class="candidate" data-group="D" data-family="custom-svg">
+      <div class="candidate-head">
+        <h2><span class="tag">D 组</span>面板同源 · 线条描边</h2>
+        <p class="source">来源：自绘轻量 SVG · 24 viewBox / 16px · 1.7 圆头描边，与空态 sparkle 同源</p>
+      </div>
+      <div class="panel">
+        <div class="empty-card" data-testid="empty-state">
+          <div class="empty-head">
+            <span class="avatar" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6L12 3.5Z"></path><path d="M18.4 15.4l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9Z"></path></svg>
+            </span>
+            <div class="empty-copy">
+              <h3>您好，我是配置助手</h3>
+              <p class="tagline">我可以列出配置定义、协助创建导出配置任务，也能解答配置知识问题。选择一个入口开始。</p>
+            </div>
+          </div>
+          <p class="welcome-prompt">也可以直接输入配置问题或任务需求，发送前都可以修改。</p>
+          <div class="chips">
+            <button type="button" class="chip" data-suggestion-id="listDefs" data-prompt="列出全部配置定义" aria-label="回填：配置定义查询">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="custom-query" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6"></circle><path d="m15 15 4.2 4.2"></path><path d="M8.2 9.3h4.6M8.2 12h3.1"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">配置定义查询</span>
+                <span class="chip-hint">查看现有配置项、字段和用途</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="chip" data-suggestion-id="createTask" data-prompt="创建导出配置任务" aria-label="回填：导出任务创建">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="custom-export" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 14.6V4"></path><path d="m7.8 8.3 4.2-4.3 4.2 4.3"></path><path d="M4.6 17.2v1.5a1.3 1.3 0 0 0 1.3 1.3h12.2a1.3 1.3 0 0 0 1.3-1.3v-1.5"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">导出任务创建</span>
+                <span class="chip-hint">确认创建后，再选择配置和筛选条件</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="chip" data-suggestion-id="createImportTask" data-prompt="创建导入配置任务" aria-label="回填：导入任务创建">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="custom-import" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4v10.6"></path><path d="m7.8 10.3 4.2 4.3 4.2-4.3"></path><path d="M4.6 17.2v1.5a1.3 1.3 0 0 0 1.3 1.3h12.2a1.3 1.3 0 0 0 1.3-1.3v-1.5"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">导入任务创建</span>
+                <span class="chip-hint">确认创建后，再选择配置并上传文件</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="chip" data-suggestion-id="knowledgeQa" data-prompt="知识库里有哪些内容？给我举3个例子" aria-label="回填：配置知识问答">
+              <span class="icon-box" aria-hidden="true">
+                <svg data-icon="custom-knowledge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4.5 6.4A2.4 2.4 0 0 1 6.9 4h10.2a2.4 2.4 0 0 1 2.4 2.4v6.8a2.4 2.4 0 0 1-2.4 2.4h-5.2l-4.3 3.4v-3.4h-.7a2.4 2.4 0 0 1-2.4-2.4z"></path><path d="m12 7.4.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z"></path></svg>
+              </span>
+              <span class="chip-copy">
+                <span class="chip-title">配置知识问答</span>
+                <span class="chip-hint">询问配置概念、使用方法和常见问题</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+          </div>
+          <div class="fill-note">选择后会填入一个示例，发送前可修改。</div>
+        </div>
+        <div class="composer">
+          <label for="fill-D">回填预览（仅演示，不发送）</label>
+          <textarea id="fill-D" rows="2" placeholder="点击上方任一卡片，示例会填入这里"></textarea>
+          <span class="fill-status" aria-live="polite"></span>
+        </div>
+      </div>
+      <p class="rationale"><strong>选择依据：</strong>与卡片左上角 sparkle 采用同一套 1.7 圆头描边语言，视觉最贴近现有面板；四个图标同笔触、同留白、同尺寸；代价是需维护自绘路径，且细线在极小屏上不如实心图标醒目。</p>
+      <ul class="legend">
+        <li><code>custom-query</code> → 配置定义查询（放大镜 + 清单行）</li>
+        <li><code>custom-export</code> → 导出任务创建（向上箭头离开托盘，送出系统）</li>
+        <li><code>custom-import</code> → 导入任务创建（向下箭头落入托盘，带入系统）</li>
+        <li><code>custom-knowledge</code> → 配置知识问答（对话气泡 + 星点）</li>
+      </ul>
+    </article>
+
+  </section>
+</main>
+
+<script>
+  document.querySelectorAll('.chip').forEach(function (chip) {
+    chip.addEventListener('click', function () {
+      var candidate = chip.closest('.candidate');
+      var textarea = candidate.querySelector('textarea');
+      var status = candidate.querySelector('.fill-status');
+      textarea.value = chip.getAttribute('data-prompt') || '';
+      textarea.focus();
+      status.textContent = '已回填示例，未发送；发送前可修改。';
+    });
+  });
+</script>
+</body>
+</html>

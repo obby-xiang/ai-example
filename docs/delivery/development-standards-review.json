@@ -573,6 +573,57 @@
           "reason": "逐文件逐 hunk 审查最终暂存 8 文件（4 纳管 + 4 测试排除 + ledger 自身排除），fingerprint=sha256:04028600ba1388948dc8061eb83cef4533a4be93716579f2268f51df2400b6d0；IDEA Reformat Code 两生产文件 ok、main clean compile 419 源文件 BUILD SUCCESS、main 目标回归 RunStoreTerminalGuardTest 50/0/0/0（真实 Redis EVAL Skipped 0）与 SpToolCallingManagerRecoveryTest 10/1（唯一失败有 redis-suspended-read-guard task-2-baseline.log BASE 对照）；独立 DeepSeek 返修审查与 DOC-COUNT-FIX-REVIEW APPROVED、K3.1 Pro FINAL-REVIEW-2 APPROVED；git diff --cached --check EXIT=0；真实浏览器/模型、Cluster/多实例、TurnBudget/ResumeKind 等 BASE 未证实项与推送后回归在提交时按报告 NOT_RUN/BASE 未证实。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:38247dffcb844f25b87737331b3a4c44612ee5ffef7b49f58e01d2d12a963227",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 2 文件（1 纳管：docs/demo/chat-ux/quick-action-icon-candidates.html；ledger 自身按规则排除），并核对其与最新独立方向复审及 K3.1 Pro 终审对象一致：HTML 为 681 行新增单文件，sha256=b011b5641f67f4aa8e39df82f4986f6c0244fa8dd48b85deb26b968ed91cdc57；四组候选顺序固定为配置定义查询→导出任务创建→导入任务创建→配置知识问答，按最新用户规格统一导出=Upload（向上箭头离开托盘，送出系统）、导入=Download（向下箭头落入托盘，带入系统），D 组 custom-export/custom-import 自绘路径同步方向；标题、hint、greeting/tagline/welcomePrompt/fillNote、回填不发送交互、26×26 浅蓝方块与 16px 图标、@element-plus/icons-vue 复用均保留；无旧方向文案、无外部资源与本机路径。已同步 origin/main 38fd025d 且仅暂存该 demo HTML 与 ledger；真实浏览器 verify-result.json 74/74（ok=true、failed=[]、console/page error 0），四张最新截图已复核；独立 DeepSeek 方向复审 agent-2118 APPROVED、K3.1 Pro FINAL-REVIEW-2 agent-2163 APPROVED；git diff --cached --check EXIT=0；check-d6-sync --standards 与真实 pre-commit 通过。",
+      "reviewedAt": "2026-12-26T12:09:41+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2114）；独立 DeepSeek 方向复审 DIRECTION-FINAL-REVIEW APPROVED；K3.1 Pro 终审 FINAL-REVIEW-2 APPROVED",
+      "specChanges": [
+        {
+          "change": "新增 docs/demo/chat-ux/quick-action-icon-candidates.html 静态图标候选演示页：四组候选均按最新用户规格统一导出任务创建=Upload（送出系统）、导入任务创建=Download（带入系统），D 组自绘 SVG 同步向上/向下方向语义；页面说明、A/B 选择依据与 A–D 图例同步新方向，C/D 选择依据保持原文。",
+          "reason": "用户要求多组快捷操作图标候选 demo 供选择，随后明确否决旧方向并指定导出=Upload（送出系统）、导入=Download（带入系统）；demo-only 交付供用户查看，不进入生产。",
+          "impact": "仅新增 docs/demo/chat-ux 静态演示 HTML 与配套证据；不改生产代码、依赖、接口、状态机、Redis、i18n 或运行时行为；真实浏览器 74/74 仅覆盖 demo 页面在 Chromium 的桌面 1440×1100 与 360/320 窄栏；生产构建/单测/E2E、真实应用挂载、真实 AI 对话、英文界面、Firefox/Safari、真实触屏与 pointer: coarse 为 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/demo/chat-ux/quick-action-icon-candidates.html",
+          "status": "checked",
+          "reason": "逐 hunk 审查新增 681 行静态 HTML：A 组 Search/Upload/Download/ChatDotRound、B 组 List/Upload/Download/ChatLineRound、C 组 Tickets/Upload/Download/ChatLineSquare、D 组 custom-query/custom-export/custom-import/custom-knowledge 方向一致（导出向上离开托盘/送出、导入向下落入托盘/带入）；顶部说明、A/B 选择依据与 A–D 图例为新方向且 C/D 选择依据保持原文；卡片文案与四项顺序保持；图标按钮 aria-label=回填：标题、SVG aria-hidden/focusable=false、最小 44px 目标、:focus-visible、容器查询与 360/320 无横向溢出；点击仅回填 textarea 不发送；无外部资源、emoji 或本机绝对路径；staged blob 93397d20，sha256 与审查记录一致。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "A/B/C 图标路径内联复自项目已有 @element-plus/icons-vue（frontend/package.json 既有依赖），D 组为与空态 sparkle 同源的 24 viewBox、1.7 圆头描边轻量 SVG；未新增或升级依赖、未引入其他图标库、未新增构建工具或 lodash/Tailwind 运行时依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅新增 docs/demo 静态 HTML/CSS/原生 JS，无 Java 或 TypeScript 方法、类型签名、集合/Map/数组接口、JSON 字段或 BooleanUtils 变化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "静态演示页无 catch、日志、异常出口、重试或错误上报；内联脚本仅对点击事件设置 textarea.value、聚焦并写入固定状态文案，不发起网络请求。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "保持生产空态卡片文案与结构：greeting、tagline、welcomePrompt、fillNote、四项标题与 hint 原文，顺序查询→导出→导入→知识；导出=Upload 送出、导入=Download 带入的方向在 A/B/C 与 D 自绘 SVG 中一致；点击回填不发送；原生 button + aria-label + 装饰 SVG aria-hidden、44px 点击区域与 focus-visible、容器查询、reduced-motion 与 1440/360/320 无溢出均经 Chromium 验证。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "纯静态演示 HTML，无 API/SSE/Redis/状态机/并发/持久化/锁/重试或模型调用变化，页面仅 1 次初始文档请求且点击无网络请求。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无流式解析、UTF-8 编解码、截断、代理对或字素簇逻辑；文件为 UTF-8 静态中文文案与空格缩进，无本机绝对路径或用户名。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 审查最终暂存 2 文件（HTML 纳管 + ledger 自身排除），fingerprint=sha256:38247dffcb844f25b87737331b3a4c44612ee5ffef7b49f58e01d2d12a963227；HTML 681 行 sha256=b011b5641f67f4aa8e39df82f4986f6c0244fa8dd48b85deb26b968ed91cdc57 与 DIRECTION-FINAL-REVIEW 及 FINAL-REVIEW-2 记录一致；verify-result.json 74/74、failed=[]、console/page error 0、请求仅初始文档 1 次，四张最新截图已目视；独立 DeepSeek agent-2118 与 K3.1 Pro agent-2163 均 APPROVED；git diff --cached --check EXIT=0；本提交未重跑生产构建/单测/E2E/真实模型，相关项按报告 NOT_RUN，推送后回归在提交时 NOT_RUN。"
+        }
+      }
     }
   ]
 }
