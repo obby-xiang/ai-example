@@ -492,6 +492,7 @@ import {definitionsApi} from '@/api/definitions'
 import {jobsApi} from '@/api/jobs'
 import {reviewApi} from '@/api/review'
 import {tasksApi} from '@/api/tasks'
+import {useAiStore} from '@/stores/ai'
 import {useTaskStore} from '@/stores/task'
 import {registerPageHandler, unregisterPageHandler, useWorkspaceStore} from '@/stores/workspace'
 import {downloadBlob, xlsxFileName} from '@/utils/excel'
@@ -545,6 +546,7 @@ const route = useRoute()
 const router = useRouter()
 const workspace = useWorkspaceStore()
 const taskStore = useTaskStore()
+const ai = useAiStore()
 type TrackKind = 'check' | 'publish'
 
 const taskId = ref<string | null>(readTaskId())
@@ -1321,7 +1323,7 @@ async function refreshBinding(
   }
 }
 
-async function loadTask(): Promise<void> {
+async function loadTask(previousBinding?: string | null): Promise<void> {
   const generation = taskGeneration
   const forTask = taskId.value
   if (forTask === null) {
@@ -1347,6 +1349,12 @@ async function loadTask(): Promise<void> {
   if (loaded.type === 'EXPORT') {
     await router.replace({name: 'export-wizard', query: {taskId: String(forTask)}})
     return
+  }
+  if (ai.identity !== null) {
+    await ai.startTaskSession(forTask, previousBinding ?? null)
+    if (generation !== taskGeneration || forTask !== taskId.value) {
+      return
+    }
   }
   task.value = loaded
   applyImportTaskState(loaded)
@@ -3108,6 +3116,9 @@ function registerImportHandlers(): void {
 }
 
 onMounted(async () => {
+  // 进入纯 import 身份之前捕获真实上一绑定（跨页重入时是离开前的任务或 null）；
+  // 不得把路由上的目标 taskId 当 previous（否则 A→其他页→B 会误保留 A 会话）。
+  const previousBinding = workspace.taskId
   // 先声明纯页面身份：任务未读取成功前不得把 URL/上一页的任务当成当前任务。
   // 任务读取成功由 applyImportTaskState 再声明完整导入上下文（taskType+step+taskId）。
   workspace.enterPage({pageId: 'import', page: 'import', taskType: null, step: null, taskId: null})
@@ -3121,7 +3132,7 @@ onMounted(async () => {
   })
   window.addEventListener('focus', onWindowFocus)
   document.addEventListener('visibilitychange', onDocumentVisibilityChange)
-  await Promise.all([canLoadDefinitions(), loadTask()])
+  await Promise.all([canLoadDefinitions(), loadTask(previousBinding)])
 })
 
 onBeforeUnmount(() => {
@@ -3164,6 +3175,7 @@ function isPureImportReset(): void {
  * 才由 `applyImportTaskState` 绑定。详情未回来/读取失败期间，工作区保持纯 import 页面身份。
  */
 async function canBindTask(id: string): Promise<void> {
+  const previousBinding = workspace.taskId
   // 换任务 = 新一代：旧任务的载入态/选择集/作业跟踪一律作废（否则 A 的选择集或字节会写进 B）
   resetTaskScopedState()
   // 定义列表为空（首轮加载失败）时在换任务时补一次，避免新任务永远没有可选项
@@ -3173,7 +3185,7 @@ async function canBindTask(id: string): Promise<void> {
   taskId.value = id
   // 详情回来前只声明纯 import 身份：不提前绑定目标任务（防止无效任务/迟到响应污染工作区）
   workspace.enterPage({pageId: 'import', page: 'import', taskType: null, step: null, taskId: null})
-  await loadTask()
+  await loadTask(previousBinding)
 }
 
 async function createAndBindTask(): Promise<void> {
@@ -3188,6 +3200,7 @@ async function createAndBindTask(): Promise<void> {
       ElMessage.error(taskStore.actionError ?? t('views.import.msg.taskCreateFailed'))
       return
     }
+    ai.recordCreatedTaskForBinding(String(created.id))
     await canBindTask(String(created.id))
     await router.replace({name: 'import-wizard', query: {taskId: String(created.id)}})
     ElMessage.success(t('views.import.msg.taskCreated', {id: created.id}))
@@ -3212,8 +3225,10 @@ watch(reviewDialogVisible, (visible) => {
  * 路由换任务：同一路由记录下本组件不会重建（onMounted 不再执行），任务绑定必须
  * 由本页自己跟上 —— 否则 URL 已带 `?taskId=N` 而 `workspace.taskId` 仍是 null。
  *
- * 先同步绑定 workspace（与 onMounted 同序），再拉任务详情；query 变为无 taskId 时
- * 回到纯 import 页面身份并清空任务绑定，避免把上一个任务留在上下文里。
+ * 统一走 `canBindTask`：与 onMounted 同序，在详情读取前捕获真实上一绑定并只声明纯 import
+ * 页面身份（taskId=null）；任务详情成功并校验有效 IMPORT 后，才由 `applyImportTaskState`
+ * 绑定 workspace 目标任务。query 变为无 taskId 时回到纯 import 页面身份并清空任务绑定，
+ * 避免把上一个任务留在上下文里。
  */
 watch(
     () => route.query.taskId,

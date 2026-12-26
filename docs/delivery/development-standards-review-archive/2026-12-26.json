@@ -1,0 +1,1421 @@
+{
+  "version": 1,
+  "date": "2026-12-26",
+  "reviews": [
+    {
+      "fingerprint": "sha256:983060060b10032904a84f32288e72a44256ed3b46d631385266c2e3a05da96d",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存：仅新增目标调研文档 116 行（10858 字节，sha256 26fb2266...）及按 §9.6 机械迁出的 2026-12-25 日归档（12 条历史记录原顺序原 fingerprint）；无生产/测试/配置代码变化。目标文档已由独立 DeepSeek DOC-REVIEW-2/DOC-REVIEW-3 与新建 K3.1 Pro FINAL-REVIEW 均 APPROVED（七域 PASS）；文档明确记录用户最新 IMPORT/EXPORT 口径、提交复核/下载/定义与知识例外、语义实现等待开工，技术事实已核对主仓源码，业界引用为 7 个官方 URL，未将未运行验证写成通过。归档文件按 v4 进入覆盖集合；git diff --cached --check 仅提示目标文档第 3–4 行 Markdown 硬换行（行尾双空格），属排版提示而非 pre-commit 阻断项，已审查文档未作范围外修改。",
+      "reviewedAt": "2026-12-26T11:22:13+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2114）；独立 DeepSeek DOC-REVIEW-2/DOC-REVIEW-3 与 K3.1 Pro FINAL-REVIEW（agent-2156）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "新增调研文档记录用户明确业务口径：新增/修改/编辑配置就是 IMPORT，查看/拉取配置就是 EXPORT，现有导入/导出流程即业务承接，不需要为这些表达另造直接写数据或直接查询工具；提交复核、当前/其他任务下载、明确配置定义/字段查询及明确业务概念知识问答作为既有例外；语义实现等待明确开工指令。",
+          "reason": "用户 2026-12-26 明确该业务口径，并要求只分析不修改；原工作稿中与该口径冲突的判断已废止，修订稿经 DOC-REVIEW-2/DOC-REVIEW-3 与 FINAL-REVIEW 审查 APPROVED。",
+          "impact": "仅新增 docs/research 下调研文档并归档前一日期 ledger；不修改生产代码、测试、配置、界面、接口或状态机，无现行功能逻辑变化；文档明确语义实现排在后续并等待开工，真实模型验证、测试、编译等均为 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/delivery/development-standards-review-archive/2026-12-25.json",
+          "status": "checked",
+          "reason": "按 development-standards §9.6 将原当前 ledger 的 12 条 2026-12-25 历史记录按原顺序、原内容、原 fingerprint 机械迁入日归档，并在 archiveIndex 追加 date=2026-12-25、path 与 count=12；未改写或重排历史评审，未复用历史 fingerprint。"
+        },
+        {
+          "path": "docs/research/调研-AI对话自然语言语义覆盖-2026-12-26.md",
+          "status": "checked",
+          "reason": "逐行核对新增 116 行/10858 字节：§1（:9-13）记录用户 IMPORT/EXPORT 新口径与非关键词路由；§2（:17-36）覆盖新增/修改/查看/提交复核/下载/选择修改/定义查询/知识例外及三条典型表达；§3（:40-60）现有工具与流程边界；§4（:64-88）表达矩阵明确非生产关键词清单；§5（:92-101）7 个官方 URL；§6-§7（:105-116）等待开工、NOT_RUN、seed 与表达矩阵证据边界，且末行无本机绝对路径。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅新增 Markdown 调研文档与日期归档，无依赖声明、锁文件、代码导入或构建配置变化；不涉及 Apache Commons/Guava/Spring、Tailwind 或 lodash 的方法选择与复用。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无 Java 或前端生产代码 diff；不涉及集合/Map/数组返回、Optional、BooleanUtils、方法行数/复杂度、命名、JSON 类型或 Lombok，未新增任何代码接口。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批无运行时代码，未修改 catch、日志、异常出口、重试、降级或前端错误展示；文档只记录调研结论与公开资料，不新增可执行日志或异常处理逻辑。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "调研文档不修改任何页面、卡片、文案或交互实现，也不提出施工方案；其结论明确语义实现排在后续并等待开工，且表达矩阵不是生产硬编码关键词清单，不改变当前 ToC 行为。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批无 API、SSE、Redis、状态机、并发或持久化代码变更；文档仅调研现有结构化工具与业务流程语义，未修改协议、服务或数据边界。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "目标为 UTF-8 Markdown 文档，无流式分帧、编解码、截断、代理对、字素簇或协议文本解析代码变更；归档与 ledger 为结构化 JSON 历史迁移。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存仅目标调研文档与 2026-12-25 日归档两文件，fingerprint=sha256:983060060b10032904a84f32288e72a44256ed3b46d631385266c2e3a05da96d；git diff --cached --check 仅报告文档第 3–4 行 Markdown 行尾双空格（硬换行），不属 pre-commit 的 secret scan/standards 两道门禁阻断，文档保持终审原文未改。独立 DeepSeek DOC-REVIEW-2、DOC-REVIEW-3 与 K3.1 Pro FINAL-REVIEW 均 APPROVED（七域 PASS）；本批文档-only、无功能逻辑变化；文档 §7 及审查报告明确真实模型/测试/编译/服务/浏览器均 NOT_RUN，未将静态审查冒充实测，提交后仅核对远端 hash 与文档内容。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:2d80112d95dc22dddbf95372bace2bc5a9d77b6cca0b770cbf72524542b7cd85",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2115 逐文件逐 hunk 审查最终暂存 4 文件（3 个纳管 + 1 个测试文件按 v4 排除）：生产 ImportPrepareCard.vue:800-805 仅在 activeErrorKey 的 errorMissingDefCodes 分支追加 !validation.value.uploading && busy.value !== 'upload'，其余分支、canSubmit、上传/对账/预检与提交逻辑未改；docs/test-cases/ai-conversation-create-task.md:332-347 新增 §15 记录上传窗口抑制、真实 400、终态缺项与真实模型/浏览器三路径，路径使用 <LOGIC_ITEMS> 占位符；新增计划文档 24 行记录目标、约束与任务，第 9 行使用 <LOGIC_ITEMS> 占位符；测试 import-prepare-card.spec.ts +139 覆盖上传中/成功响应后窗口、真实 400 与本地校验对照。实际执行 worktree frontend 的 vue-tsc --noEmit exit 0、eslint src exit 0、vitest run tests/import-prepare-card.spec.ts 70/70 passed、npm run build exit 0（built in 32.88s，无 error）；git diff --cached --check exit 0。独立 DeepSeek agent-2119（含 F1 短复审）与原 K3.1 Pro agent-2150 FINAL-REVIEW APPROVED，路径占位 K3 短终审 PATH-FIX-FINAL-REVIEW APPROVED；真实模型/浏览器三路径沿用已归档验收证据，本轮未重跑；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T11:26:05+08:00",
+      "reviewer": "提交门禁复核 agent-2115（DeepSeek/deepseek-flash）逐文件逐 hunk 审查最终暂存；独立 DeepSeek agent-2119 与原 K3.1 Pro agent-2150 FINAL-REVIEW、路径短终审 agent-2150 PATH-FIX-FINAL-REVIEW 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "导入上传卡缺失提示展示窗口：activeErrorKey 的 errorMissingDefCodes 分支在 validation.uploading 为真或 busy === 'upload'（上传请求成功响应后、reconcile 完成前）时不再返回缺失提示；busy 释放后仍缺项恢复显示具体缺失编码，真实 400/网络失败/409/未匹配/本地非法/对账未知/预检失败错误仍优先显示。",
+          "reason": "用户要求修复上传过程中误报缺少文件的提示；方案与 PLAN-REVIEW 已批准，独立 DeepSeek 与原 K3.1 Pro 终审均 APPROVED；仅在展示计算上加两个既有状态条件，不改上传、对账、校验或提交状态机。",
+          "impact": "仅影响上传中/对账窗口的缺失提示展示；终态缺项、真实错误提示、提交禁用与既有 70 项 ImportPrepareCard 行为保持不变，由 70/70 Vitest 与已归档真实三路径证据覆盖。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/superpowers/plans/2026-12-25-import-upload-error-guard.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增计划文档 24 行：记录目标、仅改 ImportPrepareCard.activeErrorKey 展示条件、TDD/真实浏览器/审查约束；第 9 行两处路径已使用 <LOGIC_ITEMS> 占位符，无本机盘符绝对路径，与终审一致。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 §15（:332-347）：记录上传中/真实 400、双 deferred 到终态缺项、既有本地校验对照、真实成功路径与共同证据边界；任务 #546 状态为采样时 ACTIVE/PRECHECK、作业 #449 RUNNING 1/1 未核查终态，与原始 acceptance.json 一致；4 处证据路径均为 <LOGIC_ITEMS>/import-upload-error-guard/... 占位符，无盘符绝对路径。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对唯一生产 hunk（:800-805）：missing 分支条件由 displayFiles.length>0 && missingDefCodes.length>0 && !validation.retryable 追加 && !validation.value.uploading && busy.value !== 'upload'；未改其他错误分支优先级、canSubmit、上传/对账/预检/提交逻辑、文案或样式；前端 typecheck/lint/build 均实际通过。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅新增两个既有 computed 状态条件与文档/测试，无依赖、锁文件、构建配置或工具函数变化；未新增 lodash/Tailwind/String 工具用法。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 代码改动；前端条件直接复用既有 validation.uploading 与 busy 状态，未新增集合/空值/类型转换接口或改变方法边界。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志、异常出口、重试或错误文案；真实 400/网络失败、本地非法、对账未知、预检失败与 serverError 分支优先级保持不变，新增条件只抑制 missing 展示窗口。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "上传卡 activeErrorKey 的 missing 展示在 uploading 或 busy='upload' 窗口被抑制，终态缺项恢复并禁用提交、真实错误持续展示由新增 3 例与既有 70/70 Vitest 覆盖；无文案/样式/卡片结构变化，已归档真实三路径证据保持有效。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE 帧、Redis 键/TTL/脚本、并发控制或上传/对账状态机；busy、uploading、filesState 原样读写，仅参与 activeErrorKey 展示判断。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无 UTF-8 编解码、截断、字素簇或流式帧解析变化；只改错误展示布尔条件并更新 Markdown 文档，文档路径已使用占位符且 UTF-8。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查最终暂存 4 文件（3 纳管 + 1 测试排除），fingerprint=sha256:2d80112d95dc22dddbf95372bace2bc5a9d77b6cca0b770cbf72524542b7cd85；worktree frontend 实际 vue-tsc --noEmit exit 0、eslint src exit 0、vitest import-prepare-card.spec.ts 70/70、npm run build exit 0；独立 DeepSeek 与原 K3.1 Pro FINAL-REVIEW、PATH-FIX-FINAL-REVIEW 均 APPROVED；真实模型/浏览器三路径沿用归档证据未重跑，推送后回归在提交时为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:2910a36c3203f811dbb2ad077a033b773cfe8b8d8e871adeb4629850755ffb8e",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2117 逐文件逐 hunk 审查最终暂存 7 文件（4 个纳管 + 2 个测试文件按 v4 排除 + ledger 自身）：生产 AiPanel.vue:2177 在 visibleEmptyStateChips 的 createTask 与 knowledgeQa 之间新增 createImportTask（icon '↑'，title/prompt/hint 三键引用），模板 :disabled=\"!isChipsAvailable\"、@click=\"fillPreset(...)\"、fillPreset 方法、覆盖确认与可用性闸均无 diff；zh-CN.json:354-356 与 en-US.json:354-356 新增六项定稿文案；测试 ai-followup-suggestions.spec.ts 将过期“点即发”用例改为回填不发送并新增 IMPORT 回填/四项顺序断言，overdesign-removal-surface.spec.ts 活跃键清单加三项并精确断言中英文六项文案。已 rebase 到 origin/main 38de4721（并发合入 import-upload-error-guard）：冲突仅在 docs/test-cases/ai-conversation-create-task.md（对方已占 §15）与 ledger 追加处，按“保留对方 §15、本批顺延为 §16”并保持双方记录顺序解决，产品代码/文案/测试文件零冲突变更；本批提交期仅将测试文档 4 处本机绝对证据路径改为 <LOGIC_ITEMS> 占位符以通过 pre-commit PATH 扫描。16 项前端测试 GREEN、build 退出 0、真实浏览器 15/15 检查与独立 DeepSeek agent-2115 / K3.1 Pro agent-2157 APPROVED 沿用既有证据；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T11:29:12+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2117）；独立 DeepSeek 审查 agent-2115 与 K3.1 Pro 终审 agent-2157 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "AI 面板空态快捷操作在导出项（createTask）之后、知识项（knowledgeQa）之前新增导入入口 createImportTask（icon ↑），并补齐中英文 title/prompt/hint 六项文案；点击复用既有 fillPreset 回填输入框且不发送，草稿非空仍走覆盖确认，U3 可用性闸保持不变。",
+          "reason": "用户 2026-12-26 明确快捷操作缺少导入入口并要求参考导出项补齐，批准方案 PLAN/PLAN-REVIEW-2 与 brief 定稿六项文案；后端 create_task 已支持 IMPORT。",
+          "impact": "仅 AI 空态快捷入口集合与中英文文案展示变化；模板结构、既有三项顺序与文案、回填/覆盖确认/可用性闸/发送链、后端、模型规则与 API 均不变；测试补充 IMPORT 顺序与回填/不发送断言并修正 BASE 已存在的 U3 置灰期望漂移；真实浏览器 15/15 checks 与 16 项前端测试通过。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "新增 §16（:349-366）：记录 quick-action-import 的入口顺序/回填/文案定稿/U3 闸/构建/真实浏览器证据与 NOT_RUN 边界；rebase 到 origin/main 38de4721 时对方已占用 §15（import-upload-error-guard），故保留对方 §15 全文、本批顺延为 §16/§16.1，正文未改写；证据路径均为 <LOGIC_ITEMS> 占位符（提交期替换本机绝对路径以通过 pre-commit PATH 扫描），不含用户名或密钥。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对唯一生产改动 :2177：在 visibleEmptyStateChips 数组 createTask 与 knowledgeQa 之间新增 createImportTask 一行（title/prompt/hint 引用 createImportTaskTitle/Prompt/Hint，icon '↑'）；模板与 fillPreset 方法、覆盖确认与发送链均无 diff，无新增函数/依赖/日志或废弃引用。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对 :354-356 新增 createImportTaskTitle='Import task creation'、createImportTaskPrompt='Create an import configuration task'、createImportTaskHint='Confirm creation, then choose configurations and upload a file'，与定稿逐字一致且 JSON 合法；未改其他键。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对 :354-356 新增 createImportTaskTitle='导入任务创建'、createImportTaskPrompt='创建导入配置任务'、createImportTaskHint='确认创建后，再选择配置并上传文件'，与定稿逐字一致且 JSON 合法；未改其他键。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅新增同构 chip 配置行与 i18n 文案键，复用既有 Vue/i18n 与 fillPreset；未新增依赖、Tailwind 类、lodash 或字符串工具调用，无工具库选择变化。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无 Java/TypeScript 函数、类型签名或集合/Map/数组接口改动；仅同构数组新增一项与两个 JSON 资源键，未涉及空值、BooleanUtils、方法行数/复杂度、命名、JSON 显式字段名或 Lombok。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志、异常出口、重试或前端错误展示；chips 回填复用既有 fillPreset/覆盖确认链，无新增日志或异常处理；测试日志中的 not stubbed 为既有 fixture，不在生产 diff。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "空态快捷入口新增“导入任务创建/确认创建后，再选择配置并上传文件”，中英文同步且与用户规格一致，点击仅回填不发送并保留覆盖确认与可用性闸；未改卡片结构、滚动、表单状态机或其他文案，属 ToC 文案与交互展示的批准变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "无 API/SSE/Redis/状态机/并发/持久化代码变更；createImportTask 仅写 composer inputText，不发起任何请求，后端与模型规则无 diff。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "仅中文/英文 JSON 文案键与数组常量，无流式解析、编解码、截断、代理对或字素簇处理；文件 UTF-8，未新增字符串截断/拼接逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 7 文件（4 纳管 + 2 测试排除 + ledger），fingerprint=sha256:2910a36c3203f811dbb2ad077a033b773cfe8b8d8e871adeb4629850755ffb8e；已 rebase 到 origin/main 38de4721，冲突仅测试文档章节编号（对方 §15、本批顺延 §16）与 ledger 追加，均保留双方内容且产品代码/文案/测试零改写；4 处本机绝对证据路径已改 <LOGIC_ITEMS> 占位符；独立 DeepSeek agent-2115 与 K3.1 Pro agent-2157 均 APPROVED；16 项前端测试 GREEN、build 退出 0、真实浏览器 15/15 检查见既有证据，本提交阶段重跑仅限批准范围回归，推送后回归在提交时为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:001d26429806c67775a34719403b7ee0c39976561a8800ffd4a1f18661be2829",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2117 逐文件逐 hunk 审查最终暂存 6 文件（4 个纳管 + 1 个测试文件按 v4 排除 + ledger 自身）：ImportPrepareCard.vue 仅模板 54-110 区域把旧独立 radio 行改为“上传文件”标签在上、工具行内 choose→radiogroup→count，并调整 RADIO_GROUP 加 flex-none、TOOLBAR_ROW 去 justify-between、FILE_LIST_COUNT 加 ml-auto 三个既有样式常量，模板/事件/输入属性与 <script> 方法/watch/computed/props 均无 diff，且保留 origin/main 38de4721 的 activeErrorKey uploading/busy 条件；zh-CN.json:382 与 en-US.json:382 仅改 ai.importPrepare.modeLabel 为“上传文件”/“Upload files”；import-prepare-card.spec.ts 替换旧结构断言并新增中英文标签/顺序/相邻/字重/计数断言。已同步 origin/main f2bece10：stash→checkout f2bece10→stash pop，ImportPrepareCard.vue、locale 与 spec 自动合并无冲突（保留 38de4721 的 ImportPrepareCard 既有改动与 f2bece10 的 3 个上传窗口测试），仅 docs/test-cases/ai-conversation-create-task.md 冲突，按“保留对方 §15/§16 全文、本批顺延为 §17/§17.1”解决；合并后直接测试 71 passed (71)。独立 DeepSeek 审查 agent-2114 与 K3.1 Pro 终审 agent-2158 均 APPROVED；既有 RED 3 failed/65 passed、GREEN 68/68、build 退出 0（built in 41.77s）与真实浏览器 420/360/250/240 证据沿用；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T11:36:41+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2117）；独立 DeepSeek 审查 agent-2114 与 K3.1 Pro 终审 agent-2158 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "上传卡上传方式标签由“文件类型”改为“上传文件”（英文 File type → Upload files）且不加粗；选择本地文件按钮、表格文件/压缩文件单选组、计数改为同一 flex flex-wrap 工具行内按 choose→radiogroup→count 排列，单选组 flex-none 紧邻按钮、计数 ml-auto flex-none 独立右对齐，工具栏去掉 justify-between，窄栏时计数独立换行、单选组整体换行。",
+          "reason": "用户 2026-12-26 明确“不加粗；文件格式改成上传文件；把单选取表格文件、压缩文件放选择本地文件按钮右侧，靠近按钮但不影响右侧计数；只涉及展示修改”；批准方案 PLAN 与 PLAN-REVIEW 已 APPROVED。",
+          "impact": "仅上传卡展示文案与布局 class/模板节点变化；原 radiogroup role/aria、radio name/value/:checked/:disabled/@change、隐藏 file input accept/multiple/disabled/aria/@change、选择按钮事件、计数 selectedCountText 以及上传/预检/计数/API 状态逻辑全部不变；既有 65 项逻辑用例与合并后 71 项 ImportPrepareCard 测试通过，真实浏览器 420/360/250/240 布局与交互证据沿用。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "新增 §17（:368-387）：记录 import-prepare-upload-label-layout 的标签文案/字重、工具行顺序与计数右对齐、420/360/250/240 真实浏览器测量、模式切换/选文件零上传、构建与 RED/GREEN 证据及 NOT_RUN 边界；同步 origin/main f2bece10 时对方已占用 §15（import-upload-error-guard）与 §16（quick-action-import），故保留双方全文并将本批顺延为 §17/§17.1，正文未改写；证据路径为相对 runtime/task-1-*.log，无本机绝对路径或用户名。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对模板 54-110：旧独立 role=radiogroup 行移除，原 label（id=import-prepare-mode-label）保留在工具行上方，工具行内依次为选择按钮、原 radiogroup（含原 radio-group 与两 radio 原属性/事件）、计数；三个样式常量 RADIO_GROUP +flex-none、TOOLBAR_ROW 去 justify-between、FILE_LIST_COUNT +ml-auto；未改任何方法、watch、computed、props、事件、输入属性；38de4721 的 activeErrorKey uploading/busy 展示条件仍在（:806）。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对 :382：仅 ai.importPrepare.modeLabel 由 'File type' 改为 'Upload files'，JSON 合法；其他键未改。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对 :382：仅 ai.importPrepare.modeLabel 由 '文件类型' 改为 '上传文件'，JSON 合法；其他键未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅复用既有 Tailwind class（flex/flex-wrap/flex-none/ml-auto/gap-* 等）与 Vue/i18n 标签，未新增依赖、组件、lodash 或字符串工具调用，也无手写样式或脚本。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无 Java 或 TypeScript 方法、类型签名、集合/Map/数组接口改动；仅 Vue 模板节点搬移、3 个既有样式字符串常量与 2 个 locale 值，未涉及空值、BooleanUtils、行数/复杂度、命名或 JSON 字段变更。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志、异常出口、重试或前端错误展示；模板中的错误区 activeErrorText/render 条件与脚本 catch 均无 diff，错误文案键未改。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "上传卡标签中文“上传文件”/英文 Upload files 且不加粗，单选组移到选择按钮右侧紧邻、计数 ml-auto 独立右对齐、窄栏整体换行无重叠溢出；未改卡片结构、滚动、其他文案或交互逻辑，中英文同步且真实浏览器 420/360/250/240 测量与截图佐证。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "无 API/SSE/Redis/状态机/并发/持久化变更；accept/multiple、setMode、openFilePicker、onFilesPicked、selectedCountText 及上传/预检/计数逻辑原样保留，仅展示节点与 class 调整。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无流式解析、编解码、截断、代理对或字素簇逻辑变化；仅静态中文/英文文案与模板 class，文件 UTF-8、空格缩进。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 6 文件（4 纳管 + 1 测试排除 + ledger），fingerprint=sha256:001d26429806c67775a34719403b7ee0c39976561a8800ffd4a1f18661be2829；已同步 origin/main f2bece10，冲突仅测试用例文档章节编号（保留对方 §15/§16，本批顺延 §17/§17.1），ImportPrepareCard.vue/spec 自动合并保留双方改动，合并后直接测试 71/71 passed；独立 DeepSeek agent-2114 与 K3.1 Pro agent-2158 均 APPROVED；既有 RED 3 failed/65 passed、GREEN 68/68、build 退出 0、真实浏览器 420/360/250/240 与交互证据沿用；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:aef7de5533bb168a08d6d19060ba9a6c5f79f54dc3af9dc93d0673ce9358a6c1",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2116 逐文件逐 hunk 审查最终暂存 4 文件（2 个纳管：ConfirmGate.java、docs/test-cases/ai-conversation-create-task.md；1 个新测试 ConfirmGateExternalCycleSingleFlightTest.java 按 v4 排除；ledger 自身排除）：ConfirmGate.java 仅在 startExternalCycle 的 synchronized (submitLockFor(runId)) 内、新建 RetryCycle 前新增 4 行活跃判据 existing != null && !existing.ending && !existing.exhausted && !existing.localSettled，满足时返回 ExternalCycleStart.rejected(ResumeTrigger.skipped(\"IN_PROGRESS\", \"已有续跑派发在处理中\"))，并同步更新 dispatchRetries 类注释 :277-284 与 triggerResume Javadoc :2901-2914；exhausted/localSettled/ending 既有分支未改。已同步 origin/main 4d4f32dc：保留对方 §15/§16/§17 全文，本批测试文档由原 §15 顺延为 §18/§18.1，正文与路径占位符未改写，冲突仅章节编号。提交前在 worktree 实际执行 IDEA Reformat Code（ConfirmGate.java 返回 ok，无格式差异）、mvn -o -s maven-settings.xml -DskipTests clean compile（419 源文件 BUILD SUCCESS）与批准范围回归：ConfirmGateExternalCycleSingleFlightTest 7/0/0/0、ConfirmGateLeaseTest 34/0/0/0、ConfirmGateRecoveryNotificationTest 5/0/0/0、ResumeDispatchExhaustionEndingTest 10/0/0/0，共 56 通过；RecoveryComponentIntegrationTest 20 run/20 skipped（本机 127.0.0.1:6391 不可达，真实 Redis 共享链 NOT_RUN，不计通过）。独立 DeepSeek 审查 agent-2114（含路径短复审）与 K3.1 Pro 终审 agent-2160 均 APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T11:46:46+08:00",
+      "reviewer": "提交门禁复核 agent-2116（DeepSeek/deepseek-flash）逐文件逐 hunk 审查最终暂存；独立 DeepSeek 审查 agent-2114（含路径短复审）与 K3.1 Pro 终审 agent-2160 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "本进程外部续跑触发按 run 单飞：ConfirmGate.startExternalCycle 在 per-run 锁内、创建新 Cycle 前，若当前 Cycle 活跃（非 ending、未 exhausted、未 localSettled），第二次外部 triggerResume 返回 triggered=false / outcome=IN_PROGRESS，不创建或替换 Cycle、不 offer/claim/派发 worker。",
+          "reason": "修复同一进程同一 run 第二外部触发覆盖未结算活跃 Cycle 的竞态；方案 PLAN、PLAN-REVIEW-2 与独立审查、K3.1 Pro 终审均批准单飞规格。",
+          "impact": "仅影响活跃未收尾 Cycle 上的重复外部触发；exhausted/localSettled 收尾窗口仍可接管，ending 等待及 timeout/interrupted、首触发非 ACCEPTED 清理、不同 run 与内部重试回调保持原语义；新增 7 项测试与既有 34/5/10 回归通过，真实 Redis/多实例等 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 :277-284 类注释与 :2901-2914 Javadoc 同步单飞语义，:3314-3317 新增 4 行判据位于 synchronized (submitLockFor(runId)) 内、if (existing == null || !existing.ending) 创建新 Cycle 之前，返回 ExternalCycleStart.rejected(ResumeTrigger.skipped(\"IN_PROGRESS\", \"已有续跑派发在处理中\"))；显式大括号、中文多行 Javadoc、无新依赖/import/废弃引用，IDEA Reformat Code 返回 ok 无格式差异，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对同步后新增 §18/§18.1（:384-405）：记录 7 个单飞用例、RED 7 跑 2 失败、GREEN 队列/计数与 20 skipped NOT_RUN 边界；同步 origin/main 4d4f32dc 时保留对方 §15/§16/§17 全文，仅将本批由 §15 顺延为 §18/§18.1，正文未改写；RED 日志路径为 <LOGIC_ITEMS>/resume-cycle-single-flight/task-1-red.log 占位符，无本机盘符绝对路径。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅新增既有布尔字段判据并返回既有 ResumeTrigger.skipped 结果，未新增或升级依赖、import、工具方法、lodash/Tailwind 用法或配置键。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "startExternalCycle 新增 4 行 if 块位于锁内且显式大括号，方法仍为 41 行且未新增参数/返回值/集合或空值转换；未新增 import、字段命名或 BooleanUtils 用法；两处 Javadoc/注释为多行块并同步当前单飞语义；IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志调用、异常类型、错误响应、重试/超时实现或脱敏逻辑；新分支返回既有 structured ResumeTrigger.skipped 结果，不新增日志或异常控制流。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅调整后端 ConfirmGate 外部触发判定与测试文档，不改卡片文案、i18n、页面状态、滚动或用户交互实现；IN_PROGRESS 为既有 skipped outcome 业务结果，不新增面向终端用户的文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "核心变更在 per-run 锁内拒绝活跃 Cycle 的重复外部触发，防止替换旧 Cycle/generation 与重复 offer/claim/worker；exhausted/localSettled 仍可接管，ending 等待与 timeout/interrupted 语义未改，内部重试与共享队列脚本未改。新测试 7/0 与 Lease 34/0、Notification 5/0、Exhaustion 10/0 通过；RecoveryComponentIntegrationTest 20/20 skipped，真实 Redis 共享链、多实例与滚动 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 编解码、流式解析、截断、代理对或字素簇处理；新增中文注释与测试文档章节均为 UTF-8 且无本机绝对路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 4 文件（2 纳管 + 1 测试排除 + ledger 排除），fingerprint=sha256:aef7de5533bb168a08d6d19060ba9a6c5f79f54dc3af9dc93d0673ce9358a6c1；worktree 实际执行 IDEA Reformat Code（ConfirmGate.java ok）、clean compile 419 源文件 BUILD SUCCESS、批准范围回归 56 通过 + Recovery 20 skipped（Redis 6391 不可达，不计通过）；独立 DeepSeek agent-2114（含路径短复审）与 K3.1 Pro 终审 agent-2160 均 APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN，真实 Redis/浏览器/模型/多实例/滚动均 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:04028600ba1388948dc8061eb83cef4533a4be93716579f2268f51df2400b6d0",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 8 文件（4 纳管：RunStore.java、SpToolCallingManager.java、docs/superpowers/plans/2026-12-25-tool-hop-settlement-fix.md、docs/test-cases/ai-conversation-create-task.md；4 测试/替身按 v4 排除；ledger 自身排除）：RunStore 新增 tool-hop-settled 意图常量、两 Lua 共享 tool_hop_ids_match 严格逐项同序等长匹配、无租约 ARGV[5]/持租 ARGV[6]、isToolHopSettledSavedUnlessCancelled 复用 isPersisted 且入口拒绝非 RUNNING 目标（含 CANCELLED）、AiJsonUtils.OBJECT_MAPPER 序列化期望数组；SpToolCallingManager settleBatch 传同一有序 pendings 的 toolCallId，isToolHopSettled 仅在权威 SUSPENDED+非空 inFlight 时走专用写且 false 不回退普通 save，其他批次保留普通 save+写后复读；普通写保护/取消/stale fence/既有索引联动未放宽。已同步 origin/main 7e2f42b5（原 4aa76008 之后前移）：6 文件干净应用到 main，docs/test-cases 与对方 §14–§18 冲突保留双方全文，本批顺延为 §19/§19.1；新增文档绝对路径改为 <LOGIC_ITEMS> 占位符。worktree/main 执行 IDEA Reformat Code 对两个生产类返回 ok（无格式 diff）；main clean compile 419 源文件 BUILD SUCCESS；main 目标审批范围回归 RunStoreTerminalGuardTest 50/0/0/0（含真实 Redis 两脚本 EVAL 与 tool-hop-target-cancelled 行、Skipped 0）、SpToolCallingManagerRecoveryTest 10/1（唯一失败 missingSnapshotIsRecoveredFromEnvelopeAndDangerToolWaitsForApproval 有 redis-suspended-read-guard task-2-baseline.log BASE 对照），合计 60/1；真实浏览器/真实模型、Redis Cluster/多实例、TurnBudget/ResumeKind 等未做 BASE 独立对照项仍按报告标 NOT_RUN/BASE 未证实。独立 DeepSeek 返修审查经 DOC-COUNT-FIX 短复审 APPROVED，K3.1 Pro FINAL-REVIEW-2 APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T12:03:06+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2119）；独立 DeepSeek 返修审查（含 DOC-COUNT-FIX-REVIEW）APPROVED；K3.1 Pro FINAL-REVIEW-2 APPROVED",
+      "specChanges": [
+        {
+          "change": "RunStore/SpToolCallingManager 新增目标绑定 tool-hop-settled 显式意图：仅状态键与当前快照均 SUSPENDED、合法非空 inFlight 且当前结算批 toolCallId 逐项同序等长匹配、目标 RUNNING 时允许工具跳结算写 RUNNING；Java 入口拒绝所有非 RUNNING 目标（含 CANCELLED），专用写 false 不回退普通写；普通 save/resume/provider-gone 复用路径不变。",
+          "reason": "修复 BASE 4aa76008 挂起写守卫使正常工具跳结算仍以普通 save(RUNNING) 被拒的 G13 兼容回归，同时保持普通写无 bypass 与目标绑定；批准计划及 PLAN-REVIEW 两次 APPROVED，终审两项 IMPORTANT 经返修与 FINAL-REVIEW-2 APPROVED 闭环。",
+          "impact": "仅影响受保护挂起轮工具跳结算写口及新增公开意图；budgetArmed/无挂起/普通 RUNNING 批次仍走原普通 save+复读；旧/缺失/额外/乱序/空白期望、CANCELLED/FAILED 目标、非法源、取消与 stale fence 均拒绝；新增 14 个 tool-hop 真实 Redis 矩阵行（总 47 行、HEAD 33 行）与无租约/持租/InMemory 负例通过；真实浏览器/模型、Redis Cluster/多实例 NOT_RUN。"
+        },
+        {
+          "change": "docs/test-cases/ai-conversation-create-task.md 在 main 已前进至 §14–§18 后新增 G13 工具跳结算测试用例 §19/§19.1（原 worktree §14 顺延），并同步 docs/superpowers/plans/2026-12-25-tool-hop-settlement-fix.md 的绝对路径为 <LOGIC_ITEMS> 占位符。",
+          "reason": "保留 origin/main 已合并的既有章节与 G13 文档全文，避免合并覆盖他批记录，并使新增文档通过预提交绝对路径扫描。",
+          "impact": "仅新增/顺延文档章节与占位符，不改既有用例正文；§19 记录 tool-hop-settled 合法结算、FAILED/CANCELLED 目标拒绝、非法源/取消/fence、普通批次对照、InMemory、真实 Redis 矩阵与真实浏览器 NOT_RUN 边界。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 settleBatch 从同一有序 pendings 生成 settledToolCallIds 传入 isToolHopSettled；isToolHopSettled 在本地清空 inFlight/置 RUNNING 前判定权威快照 SUSPENDED+非空 inFlight，是则只调用 isToolHopSettledSavedUnlessCancelled 且 false 不回退普通 save，否则保留普通 store.save；两分支保留写后复读；Javadoc 同步；导入语句未变；IDEA Reformat Code 返回 ok 无格式差异，main clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 SNAPSHOT_WRITE_INTENT_TOOL_HOP_SETTLED、共享 helper tool_hop_ids_match 严格逐项同序等长匹配、两 Lua 意图白名单/目标绑定/ARGV[5]/ARGV[6] 与取消吸收/fence 原顺序；isToolHopSettledSavedUnlessCancelled 复用 isPersisted 并在入口拒绝 null 快照与所有非 RUNNING 目标（含 CANCELLED）、空列表与空白 ID；serializeExpectedToolCallIds 复用 AiJsonUtils.OBJECT_MAPPER；Javadoc 与行为同步；IDEA Reformat Code 返回 ok 无格式差异，main clean compile 419 源文件 BUILD SUCCESS，RunStoreTerminalGuardTest 50/0 含真实 Redis EVAL。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-25-tool-hop-settlement-fix.md",
+          "status": "checked",
+          "reason": "新增已批准计划文档（43 行），Spec 行两处本机盘符绝对路径按预提交规则改为 <LOGIC_ITEMS> 占位符，其余计划正文与批准版本一致；不改任何生产/测试语义。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "在 main 现有 §14–§18 之后保留对方全文并新增 §19/§19.1（原 worktree §14 顺延），记录 tool-hop-settled 合法结算、FAILED/CANCELLED 目标拒绝、非法源与 stale fence、非挂起普通批次对照、InMemory、真实 Redis 47 行矩阵、返修 RED/GREEN 日志与真实浏览器/模型 NOT_RUN 边界；两处本机绝对路径改为 <LOGIC_ITEMS> 占位符；未改写既有章节。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "复用既有 Spring Data Redis RedisScript、CollectionUtils/StringUtils、AiJsonUtils.OBJECT_MAPPER 与 RunStore 既有 isPersisted/守卫路径；未新增依赖、import、mapper 或第二套工具库，Lua 共享 helper 复用现有 cjson 解码。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新公开布尔方法使用 is 前缀 isToolHopSettledSavedUnlessCancelled；入口复用 CollectionUtils.isEmpty 与 StringUtils::isBlank 正向语义，无裸空判断、BooleanUtils 误用、包装类型 == 或废弃 API；两生产方法/分支行数保持既有规模，多行 Javadoc 与当前行为同步，文件 UTF-8/空格缩进；IDEA Reformat Code 对两个生产文件返回 ok。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "serializeExpectedToolCallIds 仅在序列化异常时抛出带 runId 上下文的 IllegalStateException，不吞异常；新增 Lua 分支不新增日志或 catch，既有写权限/拒写日志文案与分流保持；无敏感数据或 Prompt 输出。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批为后端 RunStore/SpToolCallingManager 工具跳结算写口与测试文档，不改前端组件、i18n、SSE/Transcript 用户文案、卡片或页面交互；不存在 ToC 行为变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "新增 tool-hop-settled 意图仅允许 SUSPENDED+非空 inFlight 且 toolCallId 与当前结算批逐项同序等长匹配、目标 RUNNING 的原子写；复用同槽快照/状态键与持租 fence、取消吸收及写后复读，普通写无 bypass，resume/provider-gone 不复用；special 写 false 无普通回退；真实 Redis 两脚本 47 行矩阵与 InMemory/FakeLeaseRedis 同口径，Cluster/多实例/滚动 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 SSE/流式解析、UTF-8 编解码、截断、代理对或字素簇处理；新增 Lua/Java 比较均为 toolCallId 精确字符串同序匹配，文档与代码 UTF-8 且无新增本机绝对路径（已用 <LOGIC_ITEMS> 占位）。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查最终暂存 8 文件（4 纳管 + 4 测试排除 + ledger 自身排除），fingerprint=sha256:04028600ba1388948dc8061eb83cef4533a4be93716579f2268f51df2400b6d0；IDEA Reformat Code 两生产文件 ok、main clean compile 419 源文件 BUILD SUCCESS、main 目标回归 RunStoreTerminalGuardTest 50/0/0/0（真实 Redis EVAL Skipped 0）与 SpToolCallingManagerRecoveryTest 10/1（唯一失败有 redis-suspended-read-guard task-2-baseline.log BASE 对照）；独立 DeepSeek 返修审查与 DOC-COUNT-FIX-REVIEW APPROVED、K3.1 Pro FINAL-REVIEW-2 APPROVED；git diff --cached --check EXIT=0；真实浏览器/模型、Cluster/多实例、TurnBudget/ResumeKind 等 BASE 未证实项与推送后回归在提交时按报告 NOT_RUN/BASE 未证实。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:38247dffcb844f25b87737331b3a4c44612ee5ffef7b49f58e01d2d12a963227",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 2 文件（1 纳管：docs/demo/chat-ux/quick-action-icon-candidates.html；ledger 自身按规则排除），并核对其与最新独立方向复审及 K3.1 Pro 终审对象一致：HTML 为 681 行新增单文件，sha256=b011b5641f67f4aa8e39df82f4986f6c0244fa8dd48b85deb26b968ed91cdc57；四组候选顺序固定为配置定义查询→导出任务创建→导入任务创建→配置知识问答，按最新用户规格统一导出=Upload（向上箭头离开托盘，送出系统）、导入=Download（向下箭头落入托盘，带入系统），D 组 custom-export/custom-import 自绘路径同步方向；标题、hint、greeting/tagline/welcomePrompt/fillNote、回填不发送交互、26×26 浅蓝方块与 16px 图标、@element-plus/icons-vue 复用均保留；无旧方向文案、无外部资源与本机路径。已同步 origin/main 38fd025d 且仅暂存该 demo HTML 与 ledger；真实浏览器 verify-result.json 74/74（ok=true、failed=[]、console/page error 0），四张最新截图已复核；独立 DeepSeek 方向复审 agent-2118 APPROVED、K3.1 Pro FINAL-REVIEW-2 agent-2163 APPROVED；git diff --cached --check EXIT=0；check-d6-sync --standards 与真实 pre-commit 通过。",
+      "reviewedAt": "2026-12-26T12:09:41+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2114）；独立 DeepSeek 方向复审 DIRECTION-FINAL-REVIEW APPROVED；K3.1 Pro 终审 FINAL-REVIEW-2 APPROVED",
+      "specChanges": [
+        {
+          "change": "新增 docs/demo/chat-ux/quick-action-icon-candidates.html 静态图标候选演示页：四组候选均按最新用户规格统一导出任务创建=Upload（送出系统）、导入任务创建=Download（带入系统），D 组自绘 SVG 同步向上/向下方向语义；页面说明、A/B 选择依据与 A–D 图例同步新方向，C/D 选择依据保持原文。",
+          "reason": "用户要求多组快捷操作图标候选 demo 供选择，随后明确否决旧方向并指定导出=Upload（送出系统）、导入=Download（带入系统）；demo-only 交付供用户查看，不进入生产。",
+          "impact": "仅新增 docs/demo/chat-ux 静态演示 HTML 与配套证据；不改生产代码、依赖、接口、状态机、Redis、i18n 或运行时行为；真实浏览器 74/74 仅覆盖 demo 页面在 Chromium 的桌面 1440×1100 与 360/320 窄栏；生产构建/单测/E2E、真实应用挂载、真实 AI 对话、英文界面、Firefox/Safari、真实触屏与 pointer: coarse 为 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/demo/chat-ux/quick-action-icon-candidates.html",
+          "status": "checked",
+          "reason": "逐 hunk 审查新增 681 行静态 HTML：A 组 Search/Upload/Download/ChatDotRound、B 组 List/Upload/Download/ChatLineRound、C 组 Tickets/Upload/Download/ChatLineSquare、D 组 custom-query/custom-export/custom-import/custom-knowledge 方向一致（导出向上离开托盘/送出、导入向下落入托盘/带入）；顶部说明、A/B 选择依据与 A–D 图例为新方向且 C/D 选择依据保持原文；卡片文案与四项顺序保持；图标按钮 aria-label=回填：标题、SVG aria-hidden/focusable=false、最小 44px 目标、:focus-visible、容器查询与 360/320 无横向溢出；点击仅回填 textarea 不发送；无外部资源、emoji 或本机绝对路径；staged blob 93397d20，sha256 与审查记录一致。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "A/B/C 图标路径内联复自项目已有 @element-plus/icons-vue（frontend/package.json 既有依赖），D 组为与空态 sparkle 同源的 24 viewBox、1.7 圆头描边轻量 SVG；未新增或升级依赖、未引入其他图标库、未新增构建工具或 lodash/Tailwind 运行时依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅新增 docs/demo 静态 HTML/CSS/原生 JS，无 Java 或 TypeScript 方法、类型签名、集合/Map/数组接口、JSON 字段或 BooleanUtils 变化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "静态演示页无 catch、日志、异常出口、重试或错误上报；内联脚本仅对点击事件设置 textarea.value、聚焦并写入固定状态文案，不发起网络请求。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "保持生产空态卡片文案与结构：greeting、tagline、welcomePrompt、fillNote、四项标题与 hint 原文，顺序查询→导出→导入→知识；导出=Upload 送出、导入=Download 带入的方向在 A/B/C 与 D 自绘 SVG 中一致；点击回填不发送；原生 button + aria-label + 装饰 SVG aria-hidden、44px 点击区域与 focus-visible、容器查询、reduced-motion 与 1440/360/320 无溢出均经 Chromium 验证。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "纯静态演示 HTML，无 API/SSE/Redis/状态机/并发/持久化/锁/重试或模型调用变化，页面仅 1 次初始文档请求且点击无网络请求。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无流式解析、UTF-8 编解码、截断、代理对或字素簇逻辑；文件为 UTF-8 静态中文文案与空格缩进，无本机绝对路径或用户名。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 审查最终暂存 2 文件（HTML 纳管 + ledger 自身排除），fingerprint=sha256:38247dffcb844f25b87737331b3a4c44612ee5ffef7b49f58e01d2d12a963227；HTML 681 行 sha256=b011b5641f67f4aa8e39df82f4986f6c0244fa8dd48b85deb26b968ed91cdc57 与 DIRECTION-FINAL-REVIEW 及 FINAL-REVIEW-2 记录一致；verify-result.json 74/74、failed=[]、console/page error 0、请求仅初始文档 1 次，四张最新截图已目视；独立 DeepSeek agent-2118 与 K3.1 Pro agent-2163 均 APPROVED；git diff --cached --check EXIT=0；本提交未重跑生产构建/单测/E2E/真实模型，相关项按报告 NOT_RUN，推送后回归在提交时 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:30d3c08f3041abc8ad548bde5276ac3393ee975969c3f3f3c898fecea74ecca3",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 9 文件（6 个纳管：docs/test-cases/ai-conversation-create-task.md、frontend/src/locales/en-US.json、zh-CN.json、frontend/src/stores/ai.ts、frontend/src/types/workspace.ts、frontend/src/views/ImportWizardView.vue；2 个测试文件按规则排除：frontend/tests/assign-reviewer-form.spec.ts、import-review-sync.spec.ts；ledger 自身排除）。本批实现复核人表单被后端受理（正常/409 重复/停止轮已受理）后由 import.syncReview 页面能力只读刷新当前导入向导并进入 REVIEW 步：store 在提交时捕获 taskId/toolCallId/sessionId/sessionIdentity，handler 缺失静默、仅调用一次不重试、成功静默、未同步仅在原会话/原身份/原任务仍为当前现场时发一次中性 warning ai.notice.reviewSyncPending，异步收尾不参与表单业务结局；向导 handler 先核对任务号再调用一次既有 refreshTaskSnapshot，代次/任务号变化或结果 unconfirmed/步骤非 REVIEW 返回 {ok:false}，卸载注销。已同步 origin/main 844327b5 并保留 main 文档 §15–§19，本批文档小节顺延为 §20/§20.1（仅新增 29 行，无旧方向或本机绝对路径）。证据：聚焦三文件 38/38（logs/task-1-b1b2-green.log）、npm run build exit 0（logs/task-1-b1b2-build.log，3307 modules、32.44s）、真实模型/浏览器 #770 14/14、#771 15/15、#772→#769 11/11、独立 DeepSeek 复审与路径短复审通过、K3.1 Pro FINAL-REVIEW-3 APPROVED；git diff --cached --check EXIT=0；check-d6-sync --standards 与真实 pre-commit 通过。",
+      "reviewedAt": "2026-12-26T12:12:30+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2118）；独立 DeepSeek 返修复审通过；K3.1 Pro cached 短复核 FINAL-REVIEW-3 APPROVED",
+      "specChanges": [
+        {
+          "change": "新增页面能力 import.syncReview 与 store 单次只读同步：ASSIGN_REVIEWER 表单正常受理、409 重复受理、停止轮已受理后调用一次 handler（入参 taskId/toolCallId），只读刷新当前导入向导至权威 currentStep=REVIEW；未同步仅在原现场发一次中性 warning；普通表单、业务拒绝、会话过期、结果未知不触发。",
+          "reason": "修复复核提交成功后任务 API 已为 REVIEW/PENDING_REVIEW 但导入向导仍停留预检步骤并保留可重复“下一步”的问题，同时不改变表单结局与后端写入。",
+          "impact": "仅前端 store、页面能力类型、导入向导注册/注销与中英文一条 warning 文案；不改后端、依赖、API/JSON 契约、状态机或 Redis；真实浏览器任务 #770/#771/#772 验证 14/14、15/15、11/11；停止轮真实浏览器注入、英文真实界面、后端测试、全量前端测试为 NOT_RUN，推送后回归在提交时 NOT_RUN。"
+        },
+        {
+          "change": "中英文 locale 新增 ai.notice.reviewSyncPending（复核已提交，页面状态暂未更新 / Review submitted; the page status has not been updated yet），并保留 origin/main 的导入快捷操作与上传标签文案修改。",
+          "reason": "为同步未完成的现场提供中性、不暗示复核失败的提示文案。",
+          "impact": "仅新增一条 i18n 键，不改既有文案键与其他界面文本。"
+        },
+        {
+          "change": "docs/test-cases/ai-conversation-create-task.md 追加本批独立小节：合并 origin/main 后编号为 §20 复核受理后当前导入向导同步与 §20.1 共同证据/NOT_RUN，完整保留 main 的 §15–§19。",
+          "reason": "统一测试用例维护要求及合并保留双方文档新增内容。",
+          "impact": "仅新增文档小节 29 行，无本机绝对路径；既有 §1–§19 行未改写。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 审查相对 origin/main 仅追加 §20/§20.1 共 29 行：用例覆盖 store 正常/重复/停止轮/缺失/失败 warning/现场切换/负向控制，向导 handler 刷新与拒绝路径，真实浏览器 main/refresh/switch 三场景，共同证据列出 RED 7+6、GREEN 38/38、build exit 0、相关回归 11 个既有基线失败与 NOT_RUN 边界；路径均使用 <LOGIC_ITEMS>/<REPO> 占位符，无本机绝对路径；main 的 §15–§19 完整保留。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 审查仅新增 ai.notice.reviewSyncPending 英文文案 Review submitted; the page status has not been updated yet，位于 ai.notice.exportStartedNavFailed 之后；JSON 合法，保留 main 的 createImportTask* 与 Upload files 等既有修改。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 审查仅新增 ai.notice.reviewSyncPending 中文文案「复核已提交，页面状态暂未更新」，中性表达页面状态未更新，不暗示复核失败；保留 main 既有修改。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 审查新增 ReviewTaskSync 多行块注释接口、submitGenerativeForm 提交时刻现场捕获（仅 ASSIGN_REVIEWER 且有任务号）、正常/重复受理与停止轮已受理两个出口各调用一次 syncReviewTaskAfterAccepted、action 内 handler 缺失静默、单次不重试、isStillCurrent 布尔前缀与显式大括号、失败仅在原现场 setNotice warning、catch 用 logCaughtError 固定标签 ai:review-task-sync；业务拒绝/过期/未知/普通表单不调用，异步不参与表单结局。"
+        },
+        {
+          "path": "frontend/src/types/workspace.ts",
+          "status": "checked",
+          "reason": "逐 hunk 审查 PageHandlerName 新增 import.syncReview 联合成员及多行 JSDoc（入参 taskId/toolCallId、成功返回说明字符串、未同步返回 {ok:false, reason}），无其他类型变化。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 审查 registerImportHandlers 新增 import.syncReview handler（任务号无效/不匹配直接拒绝不发请求、捕获 taskGeneration 调用一次 refreshTaskSnapshot、代次或任务号变化/unconfirmed/步骤非 REVIEW 返回 {ok:false, reason}、成功返回说明字符串）、JSDoc 同步说明两个 handler、onBeforeUnmount 注销 import.syncReview；未新增轮询/定时器/watch，无后端写入。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级任何依赖；复用既有 getPageHandler、refreshTaskSnapshot、setNotice、isSameIdentity、logCaughtError 与 useWorkspaceStore，无新工具库或手写重复能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅前端 TypeScript/Vue：布尔函数命名 isStillCurrent（is 前缀）、if 块显式大括号、新增 Javadoc/块注释三行分行且同步当前行为、联合类型成员与接口命名清晰、UTF-8 空格缩进无 Tab；无 Javadoc 或后端规范变化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "唯一 catch 使用 logCaughtError 固定标签 ai:review-task-sync 记录错误与上下文；异步同步失败转换为中性 warning 文案，内部 reason 与异常原文不上屏，不新增错误卡或敏感日志；refreshTaskSnapshot 既有 GET 失败日志不重复记录。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "复核提交受理后页面原地只读刷新进入复核确认并消失旧下一步按钮，成功静默；同步未完成只发一次中性 warning「复核已提交，页面状态暂未更新」，不包含技术术语、内部字段或本地路径；真实浏览器 #770/#771/#772 验证无重复弹窗、无错误卡与无技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "不改 API/JSON 契约、Redis、状态机或持久化；仅新增一个页面能力调用与既有只读 GET 刷新；异步 fire-and-forget 不做重试/轮询/定时器，不参与业务结局决策；回包后通过 sessionId/sessionIdentity/workspace.taskId 与页面 taskGeneration/taskId 双重校验防止切任务或切会话的迟到写入与旧提示。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无流式解析、编解码、截断、代理对或字素簇逻辑；仅新增两条 UTF-8 固定 i18n 文案，占位符与任务号不做截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 审查最终暂存 9 文件（6 纳管 + 2 测试排除 + ledger 自身排除），fingerprint=sha256:30d3c08f3041abc8ad548bde5276ac3393ee975969c3f3f3c898fecea74ecca3；聚焦三文件 38/38（task-1-b1b2-green.log）、npm run build exit 0（task-1-b1b2-build.log，3307 modules、32.44s）、真实模型/浏览器 main 14/14、refresh 15/15、switch 11/11（runtime/*/result.json，沿用既有证据本轮未重跑）、相关回归 11 个失败在 BASE 主仓复现为既有失败；独立 DeepSeek 复审与路径短复审通过、K3.1 Pro FINAL-REVIEW-3 APPROVED；已同步 origin/main 844327b5 保留 main 文档 §15–§19 与本批 §20；git diff --cached --check EXIT=0；check-d6-sync --standards 与真实 pre-commit 通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:f9aefff4f99f0da15c7079719ac5670d18091c6c36dd776a2e100e72c51c297f",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2115 逐文件逐 hunk 审查最终暂存 3 文件（2 个纳管 + 1 个测试文件按 v4 排除）：frontend/src/components/AiPanel/AiPanel.vue 3 个 hunk 与终审 FINAL-REVIEW 一致（:1346 复用现有 @element-plus/icons-vue 增加 Search/Upload/Download/ChatDotRound 导入；:298-301 保留 26×26 浅蓝容器仅将文本改为 component :is 并加 h-[16px] w-[16px]；:2174-2179 四项 icon 组件映射 listDefs=Search、createTask=Upload、createImportTask=Download、knowledgeQa=ChatDotRound）；docs/test-cases/ai-conversation-create-task.md 新增 §21（提交前已同步 origin/main 7548f564，保留 main 的 §19 工具跳结算与 §20 review-task-refresh，本批由终审时 §19 顺延为 §21，新增 sync 说明一行，双方文档均保留）；测试 frontend/tests/ai-followup-suggestions.spec.ts 按 v4 排除于指纹与 files。同步后实际重跑三目标 spec 25/25（task-1-post-sync-tests.log）、npm run build exit 0（task-1-post-sync-build.log，3307 modules、27.68s）；真实浏览器 25/25 证据沿用（生产/测试 blob 与终审一致）；独立 DeepSeek INDEPENDENT-REVIEW 与 K3.1 Pro FINAL-REVIEW 均 APPROVED；git diff --cached --check exit 0；check-d6-sync --standards 与真实 pre-commit 通过。",
+      "reviewedAt": "2026-12-26T12:24:10+08:00",
+      "reviewer": "提交门禁复核 agent-2115（DeepSeek/deepseek-flash）逐文件逐 hunk 审查最终暂存；独立 DeepSeek INDEPENDENT-REVIEW（agent-2117）与 K3.1 Pro FINAL-REVIEW（agent-2164）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "AI 空态快捷操作图标由文本符号（≡/+/↑/?）替换为 A 组 @element-plus/icons-vue 组件：listDefs=Search、createTask=Upload（导出送出系统）、createImportTask=Download（导入带入系统）、knowledgeQa=ChatDotRound；保留 26×26 浅蓝图标容器与 16×16 SVG，动态 component 仅增加 h-[16px] w-[16px]。",
+          "reason": "用户选定 A 组图标并要求只改图标；方案经 PLAN-REVIEW-2 APPROVED，施工/独立审查/K3.1 Pro 终审均 APPROVED。",
+          "impact": "仅空态快捷 chip 的图标展示与渲染组件变化；标题、hint、顺序、aria-label、回填不发送、覆盖确认、可用性闸及其他 UI 均不变；由 25/25 目标与相关 spec、npm run build 与 25/25 真实浏览器证据覆盖。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 §21（:459 起 23 行）：5 条图标/方向/回填/覆盖取消/窄栏用例与 RED/GREEN、三 spec、build、真实浏览器 25/25、清理及 NOT_RUN 边界；同步 origin/main 7548f564 后保留 main 的 §19（工具跳结算）与 §20（review-task-refresh），本批顺延为 §21，并注明同步说明；无路径残留。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 个生产 hunk：导入行增加 ChatDotRound/Download/Search/Upload（复用 package.json:17 既有 ^2.3.1，无新增依赖）；图标容器类名与 aria-hidden 不变，内容改为 <component :is=\"chip.icon\" class=\"h-[16px] w-[16px]\" />；visibleEmptyStateChips 四项 icon 改为组件引用，id/title/prompt/hint 顺序与 fillPreset/覆盖确认/可用性闸未改；vue-tsc + build 实际通过。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 frontend/package.json 既有 @element-plus/icons-vue ^2.3.1 的 Search/Upload/Download/ChatDotRound 命名导出，未新增或升级依赖；图标尺寸使用现有 Tailwind 任意值类 h-[16px] w-[16px]，与文件既有写法一致；未新增 lodash 或自写工具。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 源码改动；生产改动仅为 Vue 模板动态组件与现有图标库导入，未新增集合/空值/Boolean/JSON 接口或 Java 方法。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志、异常出口、错误文案、重试或脱敏逻辑；图标替换不改变点击与覆盖确认异常路径。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "空态 chips 图标改为 Element Plus A 组组件：导出 Upload（向上）、导入 Download（向下），保留 26×26 浅蓝容器与 16×16 SVG；文案、顺序、aria-label、回填不发送、覆盖取消/确认与可用性闸未变，25/25 真实浏览器与目标测试覆盖。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE、Redis 键/脚本、状态机、并发或持久化逻辑；仅替换前端图标渲染组件。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无编解码、截断、字素簇或流式帧解析变化；移除文本符号改为 SVG 组件，文档为 UTF-8。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查最终暂存 3 文件（2 纳管 + 1 测试排除），fingerprint=sha256:f9aefff4f99f0da15c7079719ac5670d18091c6c36dd776a2e100e72c51c297f；同步 origin/main 7548f564 后重跑三目标 spec 25/25（task-1-post-sync-tests.log）与 npm run build exit 0（task-1-post-sync-build.log，27.68s）；真实浏览器 25/25 证据沿用；INDEPENDENT-REVIEW 与 FINAL-REVIEW 均 APPROVED；推送后回归在提交时为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:e3cd98719b15643a2b1d0bbd49337dc2e47aa7f3bdc1c55812e8d14fe970f0e8",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2116 逐文件逐 hunk 审查最终暂存 11 文件（6 个纳管：ConfirmGate.java、RecoveryOfferResult.java、RecoveryWorkQueue.java、RecoveryWorkStore.java、RedisRecoveryWorkQueue.java、docs/test-cases/ai-conversation-create-task.md；5 个测试文件按 v4 排除；ledger 自身排除）：生产改动仅新增外部 CONFIRM_RETRY 专用 offerExternalConfirmCycle、PER_RUN_OFFER_SCRIPT 的 guardActiveClaim/claimUntil>now 同槽早返回 IN_PROGRESS（不写 payload/generation/revision/due）、Redis 映射与 ready reserve 回滚、ConfirmGate 的 IN_PROGRESS 映射及测试替身同步。已同步 origin/main ebb9806b：保留对方 §19/§20/§21 全文，本批测试文档由终审时 §19/§19.1 顺延为 §22/§22.1 并增加 sync 说明一行，正文与路径占位符未改写；独立 BASE 既有失败边界保留（RCIT 26/11 vs 20/11、RWQ 25/9 vs 25/9）。提交前执行 IDEA Reformat Code（5 个纳管后端文件返回 ok）、clean compile（419 源文件 BUILD SUCCESS）与批准范围回归 82/0/0/0（真实 Redis 6379，含 ConfirmGateLeaseTest 34/0、RecoveryWorkQueueLanguageDefaultTest 13/0）；三轮真实模型浏览器 #803/#804/#805 全通过且无 stale/bounded retry/400。独立 DeepSeek 审查 agent-2114（含路径短复审）与 K3.1 Pro 终审 agent-2165 均 APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T12:58:45+08:00",
+      "reviewer": "提交门禁复核 agent-2116（DeepSeek/deepseek-flash）逐文件逐 hunk 审查最终暂存；独立 DeepSeek 审查 agent-2114（含路径短复审）与 K3.1 Pro 终审 agent-2165 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "跨实例外部 CONFIRM_RETRY offer 原子保护：新增 offerExternalConfirmCycle，仅接受 CONFIRM_RETRY；目标 confirm 链已存在且 claimUntil>now 时同槽 Lua 返回 IN_PROGRESS 且不写 payload/generation/revision/due；无有效 claim 的延迟 retry 链仍可替换，过期 claim 可接管，其它链与普通 offer/offerIfAbsent 不变；ConfirmGate 将 IN_PROGRESS 映射为 triggered=false/outcome=IN_PROGRESS 并清理刚创建的本地 Cycle；TestRecoveryWorkQueue 同步活跃 claim 语义。",
+          "reason": "修复跨实例 B 外部触发覆盖 A 活跃 confirm 链 generation/revision 导致 A handoff CAS 失败及恢复噪声的竞态；PLAN/PLAN-REVIEW-2、独立审查与 K3.1 Pro 终审均批准；ConfirmGateLeaseTest 与 RecoveryWorkQueueLanguageDefaultTest 为 PLAN 授权机械测试适配。",
+          "impact": "仅影响存在有效共享 claim 时的外部 CONFIRM_RETRY offer；无 claim/过期 claim/延迟 retry/其它链/内部重试语义不变；新增 6 个真实 Redis 用例与 TestQueue 控制通过，三轮真实模型浏览器导航/复核提交成功且无 stale/400；真实多进程滚动、网络分区与 Cluster 切换 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 offerConfirmChainAndValidate 改用 offerExternalConfirmCycle，并将 IN_PROGRESS 映射为 ResumeTrigger.skipped(\"IN_PROGRESS\", \"已有续跑派发在处理中\")，不继续 claimRun/executor；本地新 Cycle 由 startExternalCycle 既有 rejection 清理移除；其余拒绝分支与 Task 1 单飞逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryOfferResult.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 Status 新增 IN_PROGRESS；isAccepted() 仍仅返回 OFFERED/ALREADY_PRESENT，确保 IN_PROGRESS 不被当作成功受理；无其它字段/序列化改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryWorkQueue.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 offerExternalConfirmCycle(identity, runId, chain) 方法及多行 Javadoc，声明仅接受 CONFIRM_RETRY 且目标链存在有效 claim 时返回 IN_PROGRESS；既有 offer/offerIfAbsent/其它接口签名未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryWorkStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 PER_RUN_OFFER_SCRIPT 新增 ARGV9 guardActiveClaim 与 ARGV10 nowMs，仅当 existing==1、guard=1、claimUntil>now 时在任何写命令前返回 code=4（不写 payload/due/generation/revision）；offerChain 透传 guard/nowMs，parseOffer 映射 IN_PROGRESS，OfferStatus 新增枚举；普通 offer/offerIfAbsent 路径与其它脚本不变；同槽 Lua 未新增 key/跨槽操作。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RedisRecoveryWorkQueue.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 offerExternalConfirmCycle 仅接受 CONFIRM_RETRY，经既有 doOffer 传 guardActiveClaim=true 与同一次 nowMs；IN_PROGRESS 走既有 rollbackReserve 后映射为 RecoveryOfferResult.Status.IN_PROGRESS，INFO 记录活跃 claim 信息，普通拒绝仍 WARN；offer/offerIfAbsent 显式 guard=false 保持原语义。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对同步后新增 §22/§22.1（:482-512）：记录 7 个自动化用例、2 个真实模型浏览器用例、RED 4/2、聚焦 35/0、相关回归 82/0、编译 419、BASE 对照与 3 轮真实结果及 NOT_RUN；同步 origin/main ebb9806b 时保留对方 §19/§20/§21 全文，仅本批由 §19 顺延 §22 并增加 sync 说明；路径均为 <LOGIC_ITEMS>/resume-cycle-single-flight/... 占位符且全文无本机绝对路径。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批未新增或升级依赖、未新增 import/工具类；仅复用既有 DefaultRedisScript/StringRedisTemplate/Enum 与既有 rollbackReserve，Lua 参数扩展不涉及外部库选择或字符串工具映射。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增接口/方法/枚举与 Lua 参数分支均保持显式大括号、多行 Javadoc 与原有命名；startExternalCycle 等既有方法规模/复杂度未增加越限；isAccepted 明确排除 IN_PROGRESS，未引入包装类型比较、空值默认或 Optional 误用；IDEA Reformat Code 5 个后端文件 ok，clean compile 419 文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "正常并发的 IN_PROGRESS 以 INFO 记录（不再错记 WARN），真实拒绝/异常仍保留原 WARN 与 Throwable 上下文；新增非 CONFIRM_RETRY 拒绝日志为参数化英文技术消息；未修改 catch、重试预算、脱敏或异常出口。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅后端 CONFIRM_RETRY offer 保护与测试文档，未改前端、卡片、i18n 或用户交互；IN_PROGRESS 为既有 ResumeTrigger skipped outcome，不新增终端用户文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "核心保护位于既有 per-run due/payload/claim 同槽 Lua，在 claimUntil>now 时原子早返回 IN_PROGRESS 且零写入；无有效 claim/过期接管/延迟 retry/其它链保持原语义，未改 ResumeService.resuming、租约/fence、重试预算、API 或新增 Redis key；真实 Redis 6379 双 Gate 6 用例与 TestQueue 控制通过，三轮真实模型浏览器提交 SCHEDULED 且无 stale/bounded retry/400；真实多进程滚动/网络分区/Cluster 切换 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、SSE 分帧、文本截断、代理对或字素簇处理；新增 Java 中文 Javadoc 与测试文档均为 UTF-8，且文档路径占位符无本机路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 11 文件（6 纳管 + 5 测试排除 + ledger 排除），fingerprint=sha256:e3cd98719b15643a2b1d0bbd49337dc2e47aa7f3bdc1c55812e8d14fe970f0e8；同步 origin/main ebb9806b 后重跑 clean compile 419 BUILD SUCCESS 与批准范围回归 82/0/0/0（真实 Redis 6379，task-2-post-sync-regression.log）；BASE 既有失败边界保留（RCIT 26/11 vs 20/11、RWQ 25/9 vs 25/9）；RED 4/2、聚焦 35/0、三轮真实浏览器 #803/#804/#805 证据沿用；独立 DeepSeek agent-2114（含路径短复审）与 K3.1 Pro agent-2165 均 APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN，真实多进程滚动/网络分区/Cluster 切换 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:99c7f9188cb6a9d7a43aeb1fc95e89ea9215e8a042020db895d4de83336628b5",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2119 逐文件逐 hunk 审查最终暂存 7 文件（2 个纳管：HostForm.java、docs/test-cases/ai-conversation-create-task.md；5 个测试文件按 v4 排除；ledger 自身排除）：withHostFormAssistant 去掉 content 参数，宿主合成 assistant 固定 content(\"\")；新增 copyReplayMetadata 仅从来源 metadata 复制存在键 reasoningContent、ReasoningOrigin.KEY_PROVIDER_ID、ReasoningOrigin.KEY_MODEL_ID，再写入本次 toolCallStates，不复制 vendorOpaqueField 等其他扩展键；原模型 assistant 与 saveSuspended.assistantContent/assistantMetadata 保持原样。已同步 origin/main 957a65bd：保留对方 §22 全文，本批测试文档由终审时 §22 顺延为 §23 并加同步说明；package 日志 0 字节口径修正为 NOT_VERIFIED。提交前对主仓 HostForm.java 执行 IDEA Reformat Code 返回 ok、clean compile 419 源文件 BUILD SUCCESS、批准范围回归 114/0/0/0；独立 DeepSeek 审查与 K3.1 Pro 终审 FINAL-2 均 APPROVED；git diff --cached --check EXIT=0。",
+      "reviewedAt": "2026-12-26T13:06:00+08:00",
+      "reviewer": "提交门禁复核 agent-2119（DeepSeek/deepseek-flash）逐文件逐 hunk 审查最终暂存；独立审查 task-1-independent-review.md 与 K3.1 Pro 终审 task-1-final-review-2.md 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "HostForm.withHostFormAssistant 只复制回放必需元数据并固定宿主合成 assistant 正文为空：新增 copyReplayMetadata，仅复制存在键 reasoningContent、ReasoningOrigin.KEY_PROVIDER_ID、ReasoningOrigin.KEY_MODEL_ID，再写本次 toolCallStates；不再复制来源 metadata 的其他扩展键，不再使用旧正文拼接，也不再向宿主 assistant 合并旧 toolCallStates；原模型 assistant 与 saveSuspended 的 assistantContent/assistantMetadata 原样保留。",
+          "reason": "修复宿主合成 assistant 重复携带模型正文与透明扩展元数据导致 /history 与前端的正文/思考展示重复，同时保证 DeepSeek thinking-mode 下模型与宿主两条工具 assistant 同源回放 reasoning_content 与 ReasoningOrigin；TranscriptEntries 展示层继续隐藏宿主继承推理。",
+          "impact": "仅影响 HostForm 宿主表单挂起时追加的合成 assistant 正文与元数据组成；原模型 assistant、挂起快照字段、出站协议 reasoning 回放同源性、展示去重不变；HostFormParkAllTest 7/0、SpToolCallingManagerReviewAssignmentTest 17/0、ResumeReasoningMetadataTest 6/0、ReasoningReplayRequestTest 22/0、TranscriptEntriesTest 40/0、SpToolCallingManagerMixedFrontendTranscriptTest 22/0 共 114/0 通过；真实模型 #802 复核卡与提交后纯文本沿用 PASS 证据；真实 Redis Cluster/多实例、有界面人工观察、其他页面/工具场景 NOT_RUN；package 日志 0 字节为 NOT_VERIFIED。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：import ReasoningOrigin；shouldParkAll Javadoc 明确显式正文与 metadata 原样写入 saveSuspended、宿主 assistant 仅复制回放必需元数据；withHostFormAssistant 去掉 content 参数并固定 content(\"\")，删除旧 metadata 全量复制与旧 toolCallStates 合并，改为 copyReplayMetadata(metadata, properties) 后 put(\"toolCallStates\", states)；copyReplayMetadata 仅对 List.of(\"reasoningContent\", KEY_PROVIDER_ID, KEY_MODEL_ID) 中存在键 put，source 为 null 直接返回；saveSuspended 调用改为 withHostFormAssistant(persistedHistory, pendings, metadata)，saveSuspended 的原正文/元数据参数不变；IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对同步后新增 §23（:514-539）：记录 6 个自动化用例与 2 个真实模型用例、RED 5/3、聚焦 5/0、全批 114/0、编译 419、package NOT_VERIFIED、真实 #802 证据路径与 NOT_RUN 口径；保留对方 §22 全文，仅本批由 worktree §22 顺延 §23 并加 sync 说明；路径均为 <LOGIC_ITEMS>/transcript-terminal-integrity/... 占位符，无本机绝对路径。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖；新增仅复用既有 ReasoningOrigin 常量、Map.containsKey/get 与 List.of，未引入新工具类或字符串/集合处理改写。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "copyReplayMetadata 使用显式大括号、多行 Javadoc 与既有命名；使用 List.of 固定回放键集合；未引入包装类型比较、空值默认或 Optional 误用；withHostFormAssistant 行数与复杂度未越限；IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改日志、catch、异常出口、脱敏或重试；copyReplayMetadata 对 null source 直接返回，不涉及静默吞异常。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批为宿主合成 assistant 协议元数据与测试文档，未改前端、卡片、i18n 或用户交互；/history 展示去重沿用既有 TranscriptEntries 逻辑并有 TranscriptEntriesTest 回归。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "改动位于模型消息协议组装：宿主工具 assistant 固定空正文并保留同源 reasoningContent/origin 供 DeepSeek thinking-mode 回放，不复制不透明扩展键；未改 Redis、锁、租约、fence、并发与恢复流程；协议层 ReasoningReplayRequestTest 与挂起续跑 ResumeReasoningMetadataTest 回归通过。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、SSE 分帧、截断或字素簇处理；新增 Java 中文 Javadoc 与测试文档均为 UTF-8，文档路径占位符无本机路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 7 文件（2 纳管 + 5 测试排除 + ledger 排除），fingerprint=sha256:99c7f9188cb6a9d7a43aeb1fc95e89ea9215e8a042020db895d4de83336628b5；主仓 clean compile 419 源文件 BUILD SUCCESS，批准范围回归 114/0/0/0（main-compile.log、pre-commit-tests.log）；RED 5/3、全批 114/0 与真实 #802 证据沿用；package 日志 0 字节记 NOT_VERIFIED；独立审查与 K3.1 Pro 终审 FINAL-2 均 APPROVED；git diff --cached --check EXIT=0；真实 Redis Cluster/多实例、有界面人工观察、其他页面/工具场景 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:8dd567eefa2d5a9920a6f27ee2a4e434ad7e29cb4f7eac2f5e061f31ee1b8285",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2119 逐文件逐 hunk 审查最终暂存 3 文件（2 个纳管：ResilientChatService.java、docs/test-cases/ai-conversation-create-task.md；1 个测试文件 TerminalTranscriptRecoveryTest.java 按 v4 排除；ledger 自身排除）：生产仅在 finalTextRecoveryFailure 既有裁剪前新增 6 行精确早退——StringUtils.isNotEmpty(finalText) 且 Strings.CS.equals(finalText, joined) 且 Strings.CS.equals(finalText, trailingText) 时 return null；其他等式、archivedTranscriptFullText、persisted 校验、既有裁剪与 withRecoveredFinalAssistant 同文去重均未改；文档新增 §24（:539-562），路径为 <LOGIC_ITEMS> 占位符。提交前对主仓 ResilientChatService.java 执行 IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS，批准范围回归 269/0/0/0（TerminalTranscriptRecoveryTest 78/0）；独立审查 task-2-independent-review.md 与 K3.1 Pro 终审 task-2-final-review.md 均 APPROVED；git diff --cached --check EXIT=0。",
+      "reviewedAt": "2026-12-26T13:43:30+08:00",
+      "reviewer": "提交门禁复核 agent-2119（DeepSeek/deepseek-flash）逐文件逐 hunk 审查最终暂存；独立审查 task-2-independent-review.md 与 K3.1 Pro 终审 task-2-final-review.md 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "ResilientChatService.finalTextRecoveryFailure 在既有裁剪前增加精确早退：仅当 StringUtils.isNotEmpty(finalText) 且 Strings.CS.equals(finalText, joined) 且 Strings.CS.equals(finalText, trailingText) 时返回 null；其他等式、archivedTranscriptFullText、persisted 校验、既有裁剪与 withRecoveredFinalAssistant 同文去重均不变。",
+          "reason": "修复非空终稿已完整落在历史 assistant 且归档原始未归属尾段同文时，被既有裁剪把 trailingText 裁成空串后误返回 final_text_mismatch、恢复反复失败的问题；PLAN Task 2 与 PLAN-REVIEW-5 APPROVED 均批准该最小方案。",
+          "impact": "仅影响 finalText 非空且与 joined、原始未归属尾段双向全等时的恢复判据，使其进入既有 recoverTerminalEntries；空终稿、不同终稿、严格前缀证据不足、无尾段仍 fail-closed；合法前缀恢复与同文去重不变；TerminalTranscriptRecoveryTest 78/0、相关 Transcript 批 269/0；真实 #801/#835/#834 工具后纯文本沿用批准 PASS 证据；真实 Redis Cluster/多实例、有界面人工观察、真实旧故障归档生产数据回放 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅新增 6 行早退：在 trailingText 与 joined 计算后、既有裁剪 if 之前，用 StringUtils.isNotEmpty(finalText) 与 Strings.CS.equals(finalText, joined)、Strings.CS.equals(finalText, trailingText) 判定后 return null；未改 archivedEq/trailingEq/joinedEq/persistedEq、既有裁剪、withRecoveredFinalAssistant 与 final_text_mismatch 失败路径；方法 37 行 ≤50、无新增循环或依赖，IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 §24（:539-562）：记录正向同文尾段恢复、不同终稿、严格前缀证据不足、无尾段、空终稿仅推理尾段、既有合法前缀控制和真实复核 #801/预检 #835/导出 #834 场景，以及 RED 6/1、聚焦 6/0、批 269/0、编译 419、打包 BUILD SUCCESS 与 NOT_RUN 口径；路径均为 <LOGIC_ITEMS>/transcript-terminal-integrity/... 占位符，无本机绝对路径，既有 §22/§23 全文保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖，未新增 import 或工具类；早退复用既有 StringUtils.isNotEmpty 与 Strings.CS.equals 正向方法，未手写 null 判断或字符串拼接/截断/替换。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 6 行使用显式大括号与多行中文注释并描述当前行为；finalTextRecoveryFailure 约 37 行 ≤50、圈复杂度未越限；未引入包装类型比较、空值默认、Optional 或集合返回变化；IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未新增或修改日志、catch、异常出口、重试或脱敏；既有 terminalRecoveryFailure 的 stage 日志与 Throwable 传递未被触碰，早退仅返回 null 不引入异常控制流。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "改动为后端终态恢复文本前置判据与统一测试文档，未改前端组件、卡片、i18n 或终端用户文案；正常工具后纯文本路径不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "改动位于恢复前的文本等式判据，不涉及 Redis key/Lua/TTL/锁/租约/fence/并发；命中早退后仍进入既有 recoverTerminalEntries 的重读、必要 append 与再次重读幂等链，未放宽 persisted 校验；TerminalTranscriptRecoveryTest 78/0、TerminalFrameRecoveryTest 27/0、TerminalToolPairingTest 12/0、CancelTranscriptRecoveryTest 12/0 均通过。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、截断或字素处理；早退只做 String 全等比较不改变文本内容；新增 §24 为 UTF-8 中文文档且无本机路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 3 文件（2 纳管 + 1 测试排除 + ledger 排除），fingerprint=sha256:8dd567eefa2d5a9920a6f27ee2a4e434ad7e29cb4f7eac2f5e061f31ee1b8285；主仓 clean compile 419 源文件 BUILD SUCCESS，批准范围回归 269/0/0/0（TerminalTranscriptRecoveryTest 78/0）；IDEA Reformat Code ResilientChatService.java 返回 ok；RED 6/1、聚焦 6/0 与真实 #801/#835/#834 沿用批准证据；独立审查 task-2-independent-review.md 与 K3.1 Pro 终审 task-2-final-review.md 均 APPROVED；git diff --cached --check EXIT=0；真实 Redis Cluster/多实例、有界面人工观察、真实旧故障归档生产数据回放 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:ebeb86170250807ea33da01dab28362f4cfd118376ad75bc1a512ee328b492d5",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2119 逐文件逐 hunk 审查最终暂存 3 文件（2 个纳管：ResilientChatService.java、docs/test-cases/ai-conversation-create-task.md；1 个测试文件 ResilientChatServiceMemoryWriteTest.java 按 v4 排除；ledger 自身排除）：生产仅在 persistSuccessSnapshot 的 !transcriptResult.isSuccess() 分支内新增 1 行 convergeMemory(runId, sessionId, history)，位于 emitTranscriptDegradedTerminal 之前；其他 terminalHandled 分支、正常成功出口、convergeMemory 内部 isPersistAllowed 复核与既有 catch/重试均未改；文档新增 §25（:564 起），路径为 <LOGIC_ITEMS> 占位符。提交前对主仓 ResilientChatService.java 执行 IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS，批准范围回归 ResilientChatServiceMemoryWriteTest 17/0、RunScopedAdvisorConvergenceTest 2/0（ReasoningMemoryConvergenceTest 7/2 与基线一致）；独立审查 task-3-independent-review.md 与 K3.1 Pro 终审 task-3-final-review.md 均 APPROVED；git diff --cached --check EXIT=0。",
+      "reviewedAt": "2026-12-26T14:08:00+08:00",
+      "reviewer": "提交门禁复核 agent-2119（DeepSeek/deepseek-flash）逐文件逐 hunk 审查最终暂存；独立审查 task-3-independent-review.md 与 K3.1 Pro 终审 task-3-final-review.md 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "ResilientChatService.persistSuccessSnapshot 在权威 DONE 已确认且 recordTerminalTranscript 失败的分支，于 emitTranscriptDegradedTerminal 前新增一次既有 convergeMemory(runId, sessionId, history) 调用；其他 terminalHandled 分支、正常成功出口与既有 isPersistAllowed 复核不变。",
+          "reason": "修复成功终态快照已落 DONE 但终态 Transcript 写失败时跳过按轮记忆收敛（A-1），保证下一轮模型上下文仍可见本轮最终 assistant；PLAN Task 3 与 PLAN-REVIEW-5 APPROVED 均批准。",
+          "impact": "仅影响 DONE 已确认但 Transcript 写失败的降级分支：记忆写恰好一次且先于降级 error 终帧；正常成功仍先记忆后 done 且总计一次；丢租、取消、FAILED、DONE 写拒、失败终态既有次数与终帧不变；ResilientChatServiceMemoryWriteTest 17/0、RunScopedAdvisorConvergenceTest 2/0；ReasoningMemoryConvergenceTest 7/2 为与基线一致的既有失败；真实构造 APPEND fence 冲突降级验证 Turn1 记忆 2 条、刷新 history 0 条一致、Turn2 正常并复述上一轮答案、记忆 4 条；真实 Redis Cluster/多实例与其他 Redis 故障 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅新增 1 行（:1998）convergeMemory(runId, sessionId, history)，位于 !transcriptResult.isSuccess() 分支内、emitTranscriptDegradedTerminal 之前；未改其他 terminalHandled 分支、finishSuccess 正常成功出口、convergeMemory 内部 isPersistAllowed 复核，未新增 catch/重试/日志；方法规模与复杂度未越限；IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 §25（:564 起）：记录降级记忆正向、正常成功/丢租/取消/FAILED/DONE 写拒控制、真实 fence 冲突降级与刷新/Turn2 记忆证据、RED 7/1、聚焦 7/0、批 17/0 与 2/0、ReasoningMemoryConvergenceTest 7/2 基线边界、编译打包与 NOT_RUN；路径为 <LOGIC_ITEMS>/transcript-terminal-integrity/... 占位符，无本机绝对路径，§24 及以前全文保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖，未新增 import 或工具类；直接复用既有 convergeMemory 与 persistMemory，不涉及字符串/集合/默认值/转换或工具库语义变化。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "单行调用既有方法，未改变空值、Boolean 三态、Optional、集合/Map 返回或命名；persistSuccessSnapshot 与 convergeMemory 既有方法规模/复杂度未越限；IDEA Reformat Code 返回 ok，clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增或修改日志、catch、异常出口、重试或脱敏；降级 error 终帧由既有 emitTranscriptDegradedTerminal 产生，convergeMemory 内部既有写权复核与异常记录未改；测试证明丢租/FAILED/DONE 写拒 0 次、取消与失败终态自身各 1 次。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "改动为后端成功降级分支的记忆收敛与统一测试文档，未改前端组件、卡片、i18n 或终端用户文案；降级展示沿用既有 transcriptDegraded 语义。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "改动仅在 DONE 已确认后的记忆写口，未改 Redis 脚本/键/TTL/租约/fence 或恢复流程；convergeMemory 仍经 isPersistAllowed(runId, \"memory convergence\") 复核，旧驱动/丢租不写；真实构造以 Transcript APPEND fence 冲突触发降级，快照保持 DONE 且记忆收敛供下一轮使用；TerminalTranscriptRecoveryTest 等既有恢复链未改，真实 Redis Cluster/多实例 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、截断或字素处理；新增 §25 为 UTF-8 中文文档且无本机路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 3 文件（2 纳管 + 1 测试排除 + ledger 排除），fingerprint=sha256:ebeb86170250807ea33da01dab28362f4cfd118376ad75bc1a512ee328b492d5；主仓 clean compile 419 源文件 BUILD SUCCESS，批准范围回归 ResilientChatServiceMemoryWriteTest 17/0、RunScopedAdvisorConvergenceTest 2/0（ReasoningMemoryConvergenceTest 7/2 与基线 task-3-baseline-reasoning.log 一致）；IDEA Reformat Code ResilientChatService.java 返回 ok；RED 7/1、聚焦 7/0 与真实 rev/real-task3 降级/刷新/Turn2 证据沿用；独立审查 task-3-independent-review.md 与 K3.1 Pro 终审 task-3-final-review.md 均 APPROVED；git diff --cached --check EXIT=0；除 APPEND fence 冲突外的其他 Redis 故障、真实 Redis Cluster/多实例、有界面人工观察、其他页面/工具场景 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:8f94bc1a9cfda675ca5b4c96c3183e396c5ec99f9d886f52f1282587bd7f28e1",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 4 文件（2 纳管：AiTools.java、docs/test-cases/ai-conversation-create-task.md；1 测试代码 PromptOnlyAlignmentContractTest.java 按 v4 测试规则排除指纹与 files；ledger 自身排除）：AiTools.java 仅重写 create_task 描述与 defCodes 参数说明两行，加入常见中英文及全角列表分隔符拆分、逐项识别全部包含保序去重、混合/连续/末尾不得漏项或并入编码、经 list_config_defs 校准引用逐字复制目录 code、无法逐字对应不得写入/无法识别省略交选择卡、不得编造或静默保留部分错误集合、准确配置编码直建不强制先调用 list_config_defs 且逐字复制仅限校准引用；未加入 Task1 NFKC 或 Task3 下载说明；PromptOnlyAlignmentContractTest 仅更新 CREATE_TASK_DESCRIPTION 与 CREATE_TASK_DEF_CODES_DESCRIPTION 两全文常量，和实际说明逐字一致；docs/test-cases 仅在 §25 后追加 §26/§26.1（587-614 行），保留 D1-D4 修正、3 次失败记录（smoke-plus 1 + full-52 2）与 18,641 行后端日志计数，证据路径用 <LOGIC_ITEMS>/<REPO> 占位。IDEA Reformat Code AiTools.java 返回 ok 且 diff 未变；目标 worktree 实际编译 419 源文件 BUILD SUCCESS、聚焦 PromptOnlyAlignmentContractTest/CreateTaskOpenWizardPromptContractTest/AiToolsToolSchemaTest 14/0、相关 6 类 32/0；真实矩阵沿用源 worktree 批准证据（13x3 39/39、full-52 50/52、full-52b 52/52、smoke-plus 0/1 失败保留、smoke-plus2 1/1、142 次 G13 resume + 3 次直建正常 park）并保留 NOT_RUN 边界；独立 DeepSeek INDEPENDENT-REVIEW 与 K3.1 Pro FINAL-REVIEW 均 APPROVED；git diff --cached --check EXIT=0；无本机绝对路径；origin/main 48114e38 已同步且未改写其文档。",
+      "reviewedAt": "2026-12-26T14:48:00+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2114）；独立 DeepSeek 审查 INDEPENDENT-REVIEW APPROVED；K3.1 Pro 终审 FINAL-REVIEW APPROVED",
+      "specChanges": [
+        {
+          "change": "AiTools.java 的 create_task 描述与 defCodes 参数说明新增 Task 2 多配置分隔与目录编码规则：通用中英文/全角列表分隔符拆分、逐项识别全部包含保序去重、经 list_config_defs 校准引用逐字复制目录 code 且无法识别交选择卡、准确配置编码直建不强制目录调用；PromptOnlyAlignmentContractTest 同步两处最终文案常量；docs/test-cases 追加 §26 用例/证据与 D1-D4 修正。",
+          "reason": "用户批准计划要求将多配置分隔与目录 code 逐字复制规则写入模型可见契约，避免真实模型在分隔输入上漏项或编造目录外编码，同时保持准确编码直建路径不受强制目录调用影响；本独立批次只保留 Task 2，不混入 Task 1 resolver 或 Task 3 下载规则。",
+          "impact": "仅影响 AI 对话 create_task 工具描述、defCodes 参数说明、对应全文契约测试与统一测试文档；不修改 CreateTaskReferenceResolver、状态机、API/SSE/Redis、下载链、前端或依赖；真实矩阵证据沿用源 worktree 且仅复用与当前 Task 2 规则一致的部分；ToolDefinitionConvergenceTest 契约哈希、Task 1 resolver/测试、Task 3 下载链与全量后端测试按报告 NOT_RUN/排除。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 :503 create_task 描述与 :514 defCodes 参数说明：保留 origin/main 既有准确编码直建、目录校准、全部包含去重、EXPORT 条件与选择卡规则；新增分隔符拆分/逐项全部包含保序去重/混合连续末尾不得漏项或并入编码、经 list_config_defs 校准引用每个 defCodes 元素逐字复制目录 code、无法逐字对应不写入且无法识别省略交选择卡、不得编造或静默保留部分错误集合、准确编码直建不强制先调用 list_config_defs 且逐字复制仅限校准引用；无 NFKC/Normalizer、download_export_files 或 taskId 规则；IDEA Reformat Code 返回 ok 且未产生格式 diff；目标编译 419 源文件 BUILD SUCCESS、聚焦 14/0、相关契约 32/0。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "仅追加 §26 多配置分隔与目录编码（Task 2 独立交付）及 §26.1 共同证据（:587-614），不改既有 §1-§25；保留 D1-D4 修正（MERP_HTAX_SS_090、源聚焦 4 类 15/0 与相关 7 类 34/0 及 ToolDefinitionConvergenceTest 仅相关归属、smoke-plus 0/1 失败保留与 smoke-plus2 1/1、142 次 G13 resume + 3 次直建正常 park）；K3-D1 为含 3 次失败记录（smoke-plus 1 + full-52 2），K3-D2 为 backend-task2.log 18,641 行；证据路径统一 <LOGIC_ITEMS>/conversation-coding-rules 与 <REPO> 占位，无本机绝对路径或用户名；明确本独立分支仅跑离线 Maven、真实矩阵沿用源 worktree 证据与 NOT_RUN 边界。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅修改 AiTools 工具描述/参数说明文本与对应契约测试/文档，未新增或升级依赖、import、工具方法、lodash/Tailwind 用法或配置键。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "AiTools.java 仅变更 Java 文本块字符串内容，无方法签名、集合/Map/数组返回、Optional、BooleanUtils、命名、行数复杂度、JSON 字段或 Lombok 变化；契约测试仅更新两处字符串常量。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改 catch、日志、异常出口、重试或错误提示；只改模型可见提示词文本与测试期望常量，不打印 Prompt 或上游响应。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "模型可见 create_task/defCodes 规则明确分隔符拆分、全部包含保序去重、目录 code 逐字复制，无法识别省略交选择卡，不编造或静默保留部分错误集合；保留准确编码直建豁免与既有选择卡兜底，不含具体业务编码/测试话术硬编码；PromptOnlyAlignmentContractTest 对两处最终文本使用全文 isEqualTo，聚焦 14/0 与相关 32/0 通过。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批只改模型提示词与契约/文档，未修改 API/SSE/Redis/取消幂等/状态机/并发锁/租约 fence；CreateTaskReferenceResolver 既有目录权威编码、未知引用 DROPPED_NOT_FOUND 与歧义 AMBIGUOUS 审计语义保持。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "提示词与文档新增全角分隔符及中文标点（＋、，、顿号、竖线全角等）均为 UTF-8 字面量，未改流式分帧、截断、代理对或字素簇逻辑；文档 §26 为 UTF-8 中文并采用占位符无本机路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 4 文件（2 纳管 + PromptOnlyAlignmentContractTest 测试排除 + ledger 自身排除），fingerprint=sha256:8f94bc1a9cfda675ca5b4c96c3183e396c5ec99f9d886f52f1282587bd7f28e1；当前 git diff 与 TASK2-ISOLATED-DIFF.patch 字节一致，git diff --cached --check EXIT=0；IDEA Reformat Code AiTools.java 返回 ok 且 diff 未变；目标 worktree 实际编译 419 源文件 BUILD SUCCESS、聚焦 14/0、相关契约 32/0；D1-D4 与 K3-D1/K3-D2（3 次失败记录、18,641 行）已修正；真实矩阵 39/39、full-52 50/52、full-52b 52/52、smoke-plus 0/1 与 smoke-plus2 1/1、142 次 G13 resume + 3 次直建正常 park 沿用源批准证据；独立审查 INDEPENDENT-REVIEW 与 K3.1 Pro FINAL-REVIEW 均 APPROVED；ToolDefinitionConvergenceTest 契约哈希、Task 1 resolver/测试、Task 3 下载链、全量后端测试与本独立分支真实服务启动 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:39a542df7fa51525f814e15fc4b2067e550e8a9ccf1f84af7b7381f7e8ed1171",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 9 文件（3 个纳管：backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java、backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java、docs/test-cases/ai-conversation-create-task.md；5 个测试文件按规则排除：CreateTaskReferenceResolverTest.java、CreateTaskOpenWizardPromptContractTest.java、PromptOnlyAlignmentContractTest.java、ToolDefinitionConvergenceTest.java、AiToolsToolSchemaTest.java；ledger 自身排除）。本批为 Task 1 编码变体归一独立交付，已先同步 origin/main 102b89a6（主干已含 Task 2 多配置分隔独立交付）并将本批 Task 1 改动叠加于其上，保留主干 §1–§26 与全部 Task 2 内容、AiTools/PromptOnlyAlignmentContractTest 合并双方文案、文档追加 §27/§27.1、ledger 仅追加本记录。CreateTaskReferenceResolver 仅在既有 isDefinitionMatch 编码比较分支做 null 安全 Unicode NFKC 后复用 Strings.CI.equals，名称/复合/字段/枚举/计税单元/未知/歧义路径不变；AiTools 在 Task 2 基线上仅叠加 Task 1 的 NFKC 变体归一说明与 defCodes 编码匹配归一说明（无 Task 3 下载改动）；文档 §27 记录 Task 1 用例、聚焦 19/19、收敛 2/2、compile/package、真实刷新验收 #897/#898 12/12 与清理边界。IDEA Reformat Code（CreateTaskReferenceResolver.java）返回 ok 且无额外改动；合并后聚焦 4 类 19/19（merged-green-focused.log）、收敛 2/2（create_task 合并基线 desc=31df1e59|schema=14e616e5，download 保持基线；merged-convergence.log）、compile BUILD SUCCESS（merged-compile.log）；真实浏览器 #897/#898 选择卡提交后整页 reload 12/12（ACTIVE/SELECT_DEFS、items/selectedDefs=MERP_HTAX_SS_140、console/page error 0）沿用批准证据；独立 DeepSeek 复审与 K3.1 Pro FINAL-REVIEW 均 APPROVED；git diff --cached --check EXIT=0；check-d6-sync --standards 与真实 pre-commit 通过；Task3、全类 resolver、其他批量回归与真实刷新重跑为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T14:57:41+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2118）；独立 DeepSeek 复审 APPROVED；K3.1 Pro 终审 FINAL-REVIEW APPROVED",
+      "specChanges": [
+        {
+          "change": "CreateTaskReferenceResolver.isDefinitionMatch 编码比较分支改为 null 安全 NFKC 归一后 Strings.CI.equals；新增 normalizedDefinitionCode(String)；名称 trim 精确匹配、compositeDefinition、字段/枚举/计税单元、多命中 AMBIGUOUS、未知 DROPPED_NOT_FOUND 与解析失败路径不变。",
+          "reason": "让全角/大小写等准确配置编码变体由后端稳定归一到目录权威编码，不依赖模型预转写。",
+          "impact": "仅编码匹配归一；无 API/SSE/Redis/持久化/状态机/前端交互变化，无新依赖；真实刷新验收任务 #897/#898 12/12 沿用批准证据。"
+        },
+        {
+          "change": "在主干 Task 2 文案基线上叠加 Task 1：AiTools create_task 描述声明准确配置编码含 Unicode NFKC 与大小写变体按目录权威编码归一，defCodes 说明补充编码匹配归一与无法唯一匹配不得编造交选择卡；PromptOnlyAlignmentContractTest 两处全文常量与合并文案一致，ToolDefinitionConvergenceTest create_task 基线更新为合并哈希 desc=31df1e59…|schema=14e616e5…（download 行保持基线）。",
+          "reason": "使模型可见契约与后端归一能力一致并保留主干 Task 2 全部分隔符/逐字复制规则。",
+          "impact": "仅 create_task/defCodes 模型可见说明与对应全部契约测试基线；不修改 Task 2 规则、不修改下载说明、schema 结构与其他工具不变。"
+        },
+        {
+          "change": "docs/test-cases/ai-conversation-create-task.md 在主干 §26（Task 2）之后追加 §27 配置编码变体归一（conversation-coding-rules Task 1）与 §27.1 共同证据/边界。",
+          "reason": "统一维护 AI 对话测试用例并记录独立交付验收证据，同时保留主干 §1–§26。",
+          "impact": "仅新增文档 23 行；无本机绝对路径（使用 <LOGIC_ITEMS> 占位）；不含 Task 3 下载内容。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 审查新增 java.text.Normalizer import、isDefinitionMatch 编码分支 NFKC 归一与 null 安全 helper；复用既有目录/审计与 match.code() 写回；显式大括号、空格缩进、无新依赖或废弃引用；IDEA Reformat Code 返回 ok。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 审查在主干 Task 2 基线上仅叠加 Task 1：create_task 描述将准确配置编码说明改为含 Unicode NFKC 与大小写变体并按目录权威编码归一，defCodes 说明在只放目录权威编码后补充编码匹配 NFKC/大小写归一与无法唯一匹配不得编造交选择卡；Task 2 分隔符/逐字复制规则与 download_export_files 说明全部保留未改。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 审查在主干 §26 后仅追加 §27/§27.1（23 行）：用例覆盖全角/小写 canonical 与 owner、未知/歧义负例、确认卡与选择卡提交、选择卡提交后整页 reload 12/12；共同证据列明合并后聚焦 19/19、收敛 2/2（合并哈希 31df1e59|14e616e5）、compile/package、历史 #579–#581 与清理边界；新增行本机路径扫描 0 命中；主干 §1–§26 未改写。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖；NFKC 使用 JDK 标准 java.text.Normalizer，大小写比较复用既有 org.apache.commons.lang3.Strings.CI，无手搓解析器或新工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "normalizedDefinitionCode 为 null 安全静态 helper，方法短小、显式 {}、空格缩进、单一明确 import、无通配/static import；未改既有签名/集合返回/可空注解；IDEA Reformat Code（CreateTaskReferenceResolver.java）返回 ok 且无格式化差异。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增 catch、日志、异常出口、重试或错误上报；归一化失败/未知/歧义继续走既有 DROPPED_NOT_FOUND/AMBIGUOUS 审计与解析失败路径，不改变日志或对外错误语义。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无用户界面、交互、恢复流程或对外文案变化；仅模型可见工具说明与 resolver 归一匹配变化；真实浏览器 #897/#898 仅验证既有向导与刷新流程，无界面代码改动。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "无 API/JSON 契约、SSE、Redis、状态机、并发、锁、事务或持久化变化；仅为纯函数式编码匹配归一与静态说明文本。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "Unicode 处理限于编码比较前的 NFKC 规范化（JDK Normalizer，null 安全），无流式解析、截断、代理对或字素簇逻辑；全角大写/小写、精确/小写、条件 owner、未知全角与归一后 AMBIGUOUS 用例均已覆盖并通过。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 9 文件（3 纳管 + 5 测试排除 + ledger 排除），fingerprint=sha256:39a542df7fa51525f814e15fc4b2067e550e8a9ccf1f84af7b7381f7e8ed1171；先同步 origin/main 102b89a6 并保留主干 §1–§26 与 Task 2；IDEA Reformat Code 返回 ok；合并后聚焦 19/19、收敛 2/2（合并哈希 31df1e59|14e616e5）、compile BUILD SUCCESS；真实刷新验收 #897/#898 12/12 与 6 张截图沿用批准证据；独立 DeepSeek 复审与 K3.1 Pro FINAL-REVIEW 均 APPROVED；git diff --cached --check EXIT=0；check-d6-sync --standards 与真实 pre-commit 通过；Task3、全类 resolver 与其他批量回归、真实刷新重跑为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:4df653fc1172b7ff2660baca29c634e5931f663ce02774b5bb7862490bd4705b",
+      "status": "reviewed",
+      "reason": "提交门禁复核 agent-2117 逐文件逐 hunk 审查最终暂存 6 文件（2 个纳管：backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java、docs/test-cases/ai-conversation-create-task.md；3 个测试代码按 v4 排除；ledger 自身排除）：基于 origin/main f6753989，仅叠加 Task3 下载当前任务规则（AiTools.java:662-672 下载工具描述新增当前 <workspace_state> 任务号优先/历史较新不得抢占/明确其他 EXPORT 任务先 navigate_to(page=\"export\", taskId=目标任务) 再下载，以及 taskId 参数说明同步精确说明；未含 Task1 resolver、Task2 分隔文案或其测试/文档）。同步 origin/main 后保留主干 §26 Task2/§27 Task1 文档与 ledger、AiTools/PromptOnly/收敛基线主干内容；文档追加 §28/§28.1 使用占位符无本机路径；ToolDefinitionConvergenceTest 基线保留主干 create_task 31df1e59… 并更新 download_export_files 476f846c…/1b2b7bd8…。IDEA Reformat Code 对 AiTools.java 实际返回 ok 无额外改动；同步后聚焦 15/0/0 BUILD SUCCESS（419 主源/978 测试源编译）、相关 8 类 39/0/0 BUILD SUCCESS、compile BUILD SUCCESS；既有真实双任务 #675/#676、两份 xlsx、历史问答与 #647 409 负例证据沿用；独立 DeepSeek agent-2113 与 K3.1 Pro 复审 agent-2171（FINAL-REVIEW-2）APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T15:04:05+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2117）；独立 DeepSeek 审查 agent-2113 与 K3.1 Pro 复审 agent-2171 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "download_export_files 模型可见契约：工具描述与 taskId 参数说明新增当前页面任务优先规则（当前/这个/本任务时 taskId 必须等于当前 <workspace_state> 的 context.taskId，历史消息/工具结果/任务列表中更新的任务号不得改用或优先选用），并要求用户明确指定其他 EXPORT 任务时先调用 navigate_to(page=\"export\", taskId=目标任务)，导航成功并刷新当前工作区后再调用本工具下载。",
+          "reason": "用户要求下载以当前页面任务为准、明确其他任务先导航再下载，且不改前端绑定或 TASK_CONTEXT_MISMATCH 守卫；批准方案与独立审查/终审已 APPROVED。",
+          "impact": "仅影响 download_export_files 模型可见工具描述与 taskId 参数说明及直接契约测试/统一测试文档；不修改下载执行链、前端任务绑定、后端上下文守卫、历史事实存储、API/SSE/Redis 或状态机；单码 xlsx/多码 zip、可用性预检与浏览器落盘语义不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅追加 §28（:639-661，含 §28.1）：记录 Task3 下载当前任务用例、真实双任务 #675/#676 与两份 xlsx、历史问答、#647 负例、同步 origin/main 后聚焦/相关/编译日志及 NOT_RUN；保留主干 §1–§27 未改；新增行仅使用 <LOGIC_ITEMS>/<REPO_ROOT>/<MVN_HOME> 占位，无本机绝对路径或用户名。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 :662-667 下载工具描述新增当前任务优先与明确其他 EXPORT 任务先 navigate_to 规则、:671-672 taskId 参数说明同步；未改方法签名/FRONTEND_STUB/defCodes 说明或 Task1/2 主干 create_task 文案；无新增依赖/日志/异常/解析或状态机逻辑；IDEA Reformat Code 返回 ok 无 diff。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅改动 Java 文本块/字符串字面量及测试断言/文档，未改 import、依赖、公共库或工具方法选择；未新增 Tailwind/lodash/Commons/Guava/Spring 用法或锁文件。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无方法签名、返回类型、集合/Map/数组、Optional、BooleanUtils、命名、JSON 字段或 Lombok 变化；仅更新模型可见工具描述常量与 taskId 注解文本，无 Java 方法行数/复杂度变化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改 catch、日志、异常出口、重试或前端错误展示；模型可见工具描述新增规则为静态文案，不产生日志或异常处理代码，无敏感信息。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "download_export_files 工具说明明确当前页面任务优先与明确其他任务先 navigate_to 后下载，模型可见口径与批准规格一致；未改任何页面组件、卡片、按钮、i18n 文案或交互实现，真实双任务验收以既有证据沿用。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE/Redis/取消幂等/状态机/并发锁/租约或下载执行链；前端跨任务绑定与 TASK_CONTEXT_MISMATCH 409 守卫源码零 diff；真实证据仅用于核对既有行为（#647 负例 409 保留、#675/#676 无 409）。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "文档 §28 与工具描述含中文全角标点与 <workspace_state> 占位，均 UTF-8 字面量；未改流式帧解析、截断、代理对/字素簇或字符串拼接逻辑；文档新增行无本机绝对路径，主源码文本块无缩进泄漏。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 6 文件（2 纳管 + 3 测试排除 + ledger 排除），fingerprint=sha256:4df653fc1172b7ff2660baca29c634e5931f663ce02774b5bb7862490bd4705b；基于 f6753989 仅叠加 Task3 5 文件 diff（58 insertions/5 deletions），文档保留主干 §26/§27 并追加 §28；IDEA Reformat Code 对 AiTools.java 返回 ok；同步后聚焦 15/0/0、相关 39/0/0、compile BUILD SUCCESS；独立 DeepSeek agent-2113 与 K3.1 Pro agent-2171 FINAL-REVIEW-2 APPROVED；真实双任务证据沿用，推送后回归在提交时为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:034d440e00efaa3dcb511210571bc2a889f2b81c23d52a397fcf99d1044b3b88",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 3 文件（2 个纳管：docs/test-cases/ai-conversation-create-task.md、frontend/src/stores/ai.ts；1 个测试代码 frontend/tests/pending-card-recovery-fix.spec.ts 按 v4 排除；ledger 自身排除），fingerprint=sha256:034d440e00efaa3dcb511210571bc2a889f2b81c23d52a397fcf99d1044b3b88。已同步 origin/main df6717bb 并保留主干既有文档 §15–§28 与 ai.ts 的 ReviewTaskSync/syncReviewTaskAfterAccepted 复核同步逻辑，仅叠加已终审 APPROVED 的待决卡恢复补丁：ai.ts 为 16 个 -U3 hunk 共 +118/-46（变更行集合与批准补丁逐行一致），测试文档仅在 §28 后追加 §29（新增 24 行含空行，同步与同步后回归说明，无本机绝对路径）。恢复归属只认真实活动宿主 run，真实活动宿主与快照 run 不匹配时在清场/写回/重建前拒绝；activeRunId/suspended 后移到归属复核与同快照判重通过之后；同快照判重前置到 applySnapshotFacts/commitHistory/activeRunId 写回前；自动前端工具回灌（source==='frontend-executor'）保留去重而显式用户动作清空去重；历史 PENDING 只读与 req=false/BACKEND 不建卡语义未改。同步后本工作树复跑：新 spec 15/15 通过（logs/post-sync-new-spec.log）、npm run typecheck/lint/build 退出 0（logs/post-sync-typecheck.log、logs/post-sync-lint.log、logs/post-sync-build.log）、相关 14 个恢复套件 151 failed/242 passed（393）与干净 origin/main 基线失败名集合完全一致（logs/post-sync-related-suite.log 与 logs/post-sync-related-baseline-main.log，排序 diff=0）；真实浏览器/真实模型证据沿用批准批次未重跑，151 项 BASE 既有失败未修复不计为通过；主仓 jar 构建过程 NOT_VERIFIED。独立 DeepSeek 返修复审 agent-2113 APPROVED、K3.1 Pro 终审 agent-2173 APPROVED（REWORK-REVIEW.md、FINAL-REVIEW.md）；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T15:25:43+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2119）；独立 DeepSeek 返修复审 agent-2113 与 K3.1 Pro 终审 agent-2173 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "过期镜像刷新恢复归属基线：无活动宿主时不再把旧镜像 activeRunId 作为归属目标，只认真实活动宿主 run（activeHostRunId）；真实活动宿主 run 与权威快照 run 不匹配时在清场/历史提交/快照写回/重建/驱动/续收前直接返回。",
+          "reason": "修复根因：旧镜像 lastRunId 与权威待决 run 不同导致 isOwner 自失效、待决卡停留在只读态；同时保留真实活动宿主不匹配保护。",
+          "impact": "仅影响前端待决卡恢复归属判断；历史默认 requiresAction=false、后端协议/API/SSE/Redis 不变；真实活动宿主保护与正常同 run/无镜像恢复路径保持。"
+        },
+        {
+          "change": "activeRunId/suspended 写回后移到最终归属复核与同快照判重通过之后；同快照判重前置到 applySnapshotFacts/commitHistory 之前，以不写回的 projectedMessages 投影按既有 appliedSeqOfRun+recoveryReplayAnchor 口径计算锚点与 pendingSignature，命中即整段跳过。",
+          "reason": "被拒绝的快照不得留下现场写回；第二次恢复不得先覆盖历史抹掉已重建按钮/队列/表单，也不得重复 reattach 或驱动。",
+          "impact": "仅影响前端恢复顺序与去重；显式驱动重置、决策变化后的合法重连语义保持；多卡队列与表单草稿保留。"
+        },
+        {
+          "change": "自动前端工具回灌去重：forgetRunStreamDrive/restartRunStreamDrive/reconnectSuspendedRun 增加 preserveSnapshotRestores；submitFrontendToolResult 仅在 source==='frontend-executor'（navigate_to 等自动回灌）时保留同快照去重，显式确认/表单提交/取消/停止/重试仍清空去重。",
+          "reason": "同快照二次 loadHistory 下 navigate 自动驱动与回灌恰好一次，不重复调用 frontendToolResult；显式用户动作后仍允许重新接管该 run。",
+          "impact": "仅影响前端自动前端工具回灌与流驱动登记；停止/取消幂等与显式动作重连路径保持；真实浏览器场景沿用批准证据。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅在文件末尾 §28 后追加 §29（:663 起，新增 24 行含空行）：记录待决卡恢复 10 个验收用例与真实 #833/#929/#930/#932/#933、拒绝/停止/GF 取消、前次失败尝试 #931、main-package.log NOT_VERIFIED、同步 origin/main df6717bb 与同步后回归日志；保留主干 §1–§28 未改，新增行使用 <LOGIC_ITEMS> 占位无本机绝对路径或用户名。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对 16 个 -U3 hunk（+118/-46）：:4224 findInFlightHostIn 投影判重辅助；:4605 sortedPendingEntries 按 batchIndex 稳定排序；:6755 恢复归属基线改 activeHostRunId；:7073-7076 真实活动宿主 run 不匹配显式拒绝；:7087-7101 同快照判重前置（restoreKey/pendingSignature 与 completedSnapshotRestores 命中整段返回）；:7320-7326 activeRunId/suspended/noteRestored 在最终 isOwner 与判重后；:7351-7363 drivePendingFrontendTools 保持 PENDING+FRONTEND+req===true 且非可重建卡；:8548-8583、:9185/:9214 preserveSnapshotRestores 透传并仅自动回灌保留去重；:10818-10824 submitFrontendToolResult 仅 source==='frontend-executor' 传 true。保留主干 ReviewTaskSync 与 syncReviewTaskAfterAccepted 未改；无新增依赖/日志/异常处理/API/SSE/Redis/模板样式变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改前端恢复逻辑与统一测试文档，ai.ts 变更行未增删 import 或依赖，未新增 Tailwind/lodash/Commons/Guava/Spring 用法，package.json 与锁文件零变化。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅前端 TypeScript frontend/src/stores/ai.ts 与 Markdown：新增 sortedPendingEntries 排序辅助、preserveSnapshotRestores 布尔参数与块注释沿用既有风格，if 块显式大括号、UTF-8 空格无 Tab；无 Java 集合/Map/Optional/BooleanUtils/JSON 字段/Lombok/方法行数复杂度变化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "ai.ts 变更行不含 catch、日志、console、异常出口、重试或前端错误提示改动（diff 关键字扫描为空）；既有异常/日志调用保持原样，保留的主干 syncReviewTaskAfterAccepted 不在本批 diff；后端日志 ERROR=0 与告警分类沿用批准证据。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "待决卡从过期镜像刷新后恢复为可操作（CONFIRM hitl-gate、GF 表单、navigate 自动驱动），同快照重复恢复不抹掉已重建卡/队列/表单；未改卡片模板、文案、i18n 或样式；真实浏览器 #833/#929/#930/#932/#933、拒绝/停止/GF 取消证据沿用批准批次。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "改动仅在前端恢复归属/写回顺序/自动回灌去重，不改 API/SSE 帧契约、取消幂等、状态机、Redis 或锁/并发；停止与迟到 APPROVED 回包语义保持（stopped=true/lastRoundOutcome=cancelled/pendingCall=[]），真实证据沿用；同快照判重锚点沿用 appliedSeqOfRun+recoveryReplayAnchor。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "文档 §29 含中文全角标点与 <LOGIC_ITEMS> 占位，均 UTF-8 字面量；未改流式帧解析、截断、代理对/字素簇或字符串拼接逻辑；文档新增行无本机绝对路径，源码无缩进泄漏。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 3 文件（2 纳管 + 1 测试按 v4 排除 + ledger 自身排除），fingerprint=sha256:034d440e00efaa3dcb511210571bc2a889f2b81c23d52a397fcf99d1044b3b88；基于 origin/main df6717bb 仅叠加已批准补丁，ai.ts 变更行集合与批准补丁一致、文档保留主干 §15–§28 并追加 §29；同步后新 spec 15/15（post-sync-new-spec.log）、typecheck/lint/build 退出 0、相关 14 套件 151 failed/242 passed 与干净 main 基线失败名 diff=0；前端按 AGENTS.md 禁止 IDEA 格式化，沿用 eslint/vue-tsc 工具链且均通过，后端源码零改动无 JAVA 编译/格式化项；独立 DeepSeek agent-2113 与 K3.1 Pro agent-2173 FINAL-REVIEW APPROVED；真实证据沿用未重跑，推送后回归在提交时为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:f490b56bbbfe0d9dbe7c3f6721afde462dc1d040e8e184968318007847bddc10",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 18 文件（15 修改 + 3 新增）：纳管 7 文件（4 后端生产 + 3 非测试文档），11 个测试文件（含新增 FixedLaunchCancelMonitorTest.java）按 v4 排除、ledger 自身排除。生产 hunk：CancellationRegistry.java 4 hunks（可选 setCancelFinalizer 注入 finalizeMonitor；isMarkedLocal/isMarkedLocalLocked 与 per-run monitor 同锁置位与通知；Redis 读写保持在锁外）；ResilientChatService.java 13 hunks（系统提示与输出要求、宿主工具历史成对投影并保留业务事实、固定收尾取消闭环 finishFixedLaunchSuccess/Locked、seedFixedReply 写 text 与 capture、CollectionUtils/MapUtils/StringUtils.join 公共方法复用）；ResumeService.java 9 hunks（导出/预检固定正文、isMatchingHostFactSchema、settledInBatch 精确分流并在 compactResumeHistory 前跳过、completeResumeHandoff 固定正文、import 收敛）；AiTools.java 3 hunks（create_task 决策表合并重复条目、去路由措辞、list_config_defs 去校准）；测试文档 docs/test-cases/ai-conversation-create-task.md 4 hunks（§0/§1 口径与 §30–§33 证据记录、K3 文档修正、fixed-launch-cancel-before-reply 用例行）；两本批准文档新增（51/77 行）。IDEA Reformat Code 4 个生产文件返回 ok 且前后 sha256 完全一致无机械 diff。证据沿用已批准 final-review-fix-1/ 与 review-fix-2/：compile.log 419 BUILD SUCCESS EXIT=0、package.log 5905 字节 BUILD SUCCESS EXIT=0 且 jar sha256 28a1591e…、red-monitor.log 4 run/3F（旧实现取消线程 TERMINATED、顺序 cancel:listener→cancel:returned→fixed:delta、快照 CANCELLED、done cancelled=true）、green-monitor-prompts.log 41 run/0F/0E、regression-batch.log 15 类 124 run/5F/13E（12 类 88 run 全绿；3 类既有基线失败 ReasoningMemoryConvergenceTest 12/2F、CancelLedgerConformanceTest 15/3F/4E、CancelDuringRetryBackoffTest 9/9E）、真实导出 task #1249/job #1025、预检 #1250/job #1026、取消时序 #1251–#1253（CANCEL_WON 2、ARCHIVE_REPLAY_CONFIRMED 1、illegal=false、allRoundsConfirmed=true）、backend.log 861 行 ERROR 0/WARN 28；真实内部窄窗 0 命中已披露。改条件 0022 完整链、强制 L2、出站 HTTP 抓包、待决复核人卡刷新、navigate 严格窗口、多进程/Cluster、全量测试、推送后回归在提交时为 NOT_RUN；独立 DeepSeek agent-2118（INDEPENDENT-REVIEW-4/5）与 K3.1 Pro agent-2176（FINAL-REVIEW-2/3）均 APPROVED；git diff --cached --check 退出 0。",
+      "reviewedAt": "2026-12-26T18:59:30+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2116）；独立 DeepSeek 复审 agent-2118（INDEPENDENT-REVIEW-4/5）与 K3.1 Pro 终审 agent-2176（FINAL-REVIEW-2/3）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "创建路由提示词单源：SYSTEM_PROMPT 通用化，create_task 决策表合并两条准确配置编码规则，list_config_defs 去除校准措辞，参数去掉路由表述；仅提示词文本、常量与哈希基线变化。",
+          "reason": "用户规格要求创建任务路由由结构化工具决策表与单源提示词承担，移除重复与校准措辞，避免模型按文本猜测路由。",
+          "impact": "仅影响模型提示词与工具描述文本（ToolDefinitionConvergenceTest create_task desc 哈希基线同步）；工具 Schema 字段与调用协议不变。"
+        },
+        {
+          "change": "长期记忆宿主工具历史投影：hostIssued 标记的六类宿主工具成对投影，并保留业务事实文本；混合批保留普通工具调用；进行中协议与快照保持不变。",
+          "reason": "宿主工具本地产出不应作为模型可回放工具调用，同时必须保留导出/预检等业务事实供后续问答。",
+          "impact": "仅影响发送给模型的历史消息投影（等价规范替换）；进行中协议、快照与前端协议不变。"
+        },
+        {
+          "change": "导出/预检精确成功的固定收尾：settledInBatch 唯一成功宿主并跳过 L2，park 后 compaction 前跳过；completeResumeHandoff 固定正文；seedFixedReply 写 text+capture；中英文固定短句；旧 finalFact/失败/取消/多卡回落原链路。",
+          "reason": "用户规格要求导出/预检成功后直接返回固定短句，不再触发第二次模型调用；仅精确成功宿主走固定收尾。",
+          "impact": "仅影响成功终态消息收尾与文本；取消/失败/多卡/旧 finalFact 路径不变；固定句一次落库并进入后续记忆。"
+        },
+        {
+          "change": "取消原子性闭环：CancelledRunFinalizer.finalizeMonitor 共用；CancellationRegistry 可选注入 finalizer 并新增 isMarkedLocal/isMarkedLocalLocked，与 per-run monitor 同锁置位与通知；Redis I/O 在锁外；跨实例 Redis/CAS 协议不变。",
+          "reason": "修复取消先到与固定收尾先取锁的本地竞态，避免固定 delta 与 CANCELLED 伪组合；保持既有跨实例 CAS 语义。",
+          "impact": "仅影响本地取消置位/通知与固定收尾顺序；同 run 监视器互斥，跨实例取消仍走 Redis/CAS；无新 Redis 命令或线程。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 4 hunks（+39/−1）：新增可选 setCancelFinalizer 注入 finalizeMonitor；isMarkedLocal/isMarkedLocalLocked 与 per-run monitor 同锁完成状态置位与通知；监听者异常 WARN+Throwable；Redis 读写保持在锁外，跨实例语义不变；方法行数与复杂度符合规范，注释已同步行为；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 13 hunks（+391/−6）：系统提示/输出要求、宿主工具历史成对投影并保留业务事实（拆分方法 25/13/26/21 行，复杂度 7/4/7/5）、固定收尾 finishFixedLaunchSuccess/Locked、seedFixedReply 写 text+capture、CollectionUtils/MapUtils/StringUtils.join 公共方法复用；新 hunk 判空与 join 正向复用，日志英文参数化含 runId 且不打印 Prompt；固定正文不回放宿主工具，进行中协议/快照未变；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 9 hunks（+91/−6）：导出/预检固定正文、isMatchingHostFactSchema 精准匹配宿主事实、settledInBatch 精确分流并在 compactResumeHistory 前跳过、completeResumeHandoff 固定正文、import 收敛；旧 finalFact/失败/取消/多卡回落原链路；未改 API/SSE/Redis；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 hunks（+9/−4）：create_task 决策表合并两条准确配置编码规则、去路由措辞、list_config_defs 去校准；仅描述文本与常量变化，Schema 字段不变；同步 ToolDefinitionConvergenceTest create_task desc 哈希基线；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对 4 hunks（+111/−3）：更新 §0/§1 口径与 §30–§33 证据记录（按最新真实结果与 K3 文档修正），新增 fixed-launch-cancel-before-reply 用例行；未执行项保留 NOT_RUN，不把 NOT_RUN 写成通过；无本机绝对路径或用户名。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-25-conversation-flow-simplification.md",
+          "status": "checked",
+          "reason": "新增批准实施计划 77 行，与批准计划一致；仅文档，无本机绝对路径或用户名；记录 RED→GREEN 与真实证据口径。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-25-conversation-flow-simplification-design.md",
+          "status": "checked",
+          "reason": "新增批准设计规格 51 行，与批准规格一致；仅文档，无本机绝对路径或用户名。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 Apache Commons CollectionUtils/MapUtils/StringUtils 与项目 AiJsonUtils/既有 Mapper，未新增依赖或自写工具；新 hunk 判空与拼接均采用正向公共方法。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新拆 4 个方法 25/13/26/21 行、复杂度 7/4/7/5；固定收尾方法 12/15 行、复杂度 3；isMarkedLocal ≤20 行、复杂度 ≤6；判空正向、布尔命名带 is、JDK 21、注解仅 Spring @Nullable；无新 JSON 字段或 mapper。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增日志英文参数化含 runId，监听者与异常路径 WARN+Throwable；不打印上游响应或完整 Prompt；catch 仅异常出口；固定短句不记录用户原文；真实 backend.log 861 行 ERROR 0/WARN 28 已逐条分析。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "无前端源码、卡片模板、i18n 或样式改动；仅按批准规格输出固定短句文本，待决卡与交互协议保持不变；前端证据沿用已批准批次（#833/#929/#930/#932/#933）。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "SSE 帧型与客户端协议不变；CancellationRegistry 通过可选 finalizer 注入与 isMarkedLocal 同 per-run monitor 互斥，覆盖本地取消与固定收尾；跨实例取消仍走既有 Redis/CAS，无新 Redis 命令、线程或拓扑判断；Redis I/O 在锁外。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无 UTF-8、代理对、字素簇、截断、流式解析或 Excel 工作表名改动；固定短句为 UTF-8 字面量，新增文档无缩进泄漏或本机路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 18 文件（15 修改 + 3 新增），纳管 7、v4 排除 11 测试与 ledger 自身；fingerprint 与最终暂存 index 一致；证据沿用已批准 final-review-fix-1/ 与 review-fix-2/（compile 419 BUILD SUCCESS EXIT=0、package EXIT=0 jar 28a1591e…、RED 4/3F、GREEN 41/0、regression 15 类 124/5F/13E 含 3 既有基线、真实导出 #1249/预检 #1250/取消 #1251–#1253、backend.log 861 行 0 ERROR/28 WARN）；NOT_RUN 边界如实披露；独立 DeepSeek agent-2118 与 K3.1 Pro agent-2176 均 APPROVED；IDEA Reformat 4 生产文件无 diff；git diff --cached --check 退出 0。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:d4b6885838677928c760abd2a45d8b2356e45f63ba420ddb3094635dda5fbf22",
+      "status": "reviewed",
+      "reason": "本批为 filter-condition-facts Task 1（权威筛选事实读取与 get_workspace_state 三态）与 atomic-decision（RunStore 新键形、EXPORT 五键原子决策/六键原子认领、严格 JSON schema/类型保留深比较、写后 pcall 恢复、删除 confirmationFence/补偿发布）结合 K3 终审与二次复核 I1（confirmed 写前拒绝服务端保留字段 ownerRunId/ownerToolCallId/sequence）的最终提交；逐文件逐 hunk 核对最终暂存 69 tracked+4 新增=73 项与本次 ledger 追加记录，重点审查生产 23、cluster3-probe 脚本、3 份文档与 run-expiry 注释；确认保留已批准正常路径、未新增依赖/构建配置/越界实现；45 项后端测试与测试脚本按 v4 排除；本轮未重跑真实模型。",
+      "reviewedAt": "2026-12-26T21:51:30+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2115）；独立 DeepSeek 复审 agent-2114（ATOMIC-FINAL-INDEPENDENT-REVIEW-3）与 K3.1 Pro 终审 agent-2177（ATOMIC-FINAL-REVIEW-3）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "EXPORT 确认改为同槽原子决策/六键原子认领并新增任务最新确认索引 ai:export:latest:{tenantId:userId}:task:<taskId>；删除 confirmationFence、补偿发布与 fence 计数；确认缺失/过期/被新确认取代时返回 STALE 且不执行并输出 PRECHECK_STALE 固定文案。",
+          "reason": "K3 终审 C1/I1/I2 与已批准方案 PLAN-ATOMIC-DECISION：latest 只能由原子决策写，避免补偿发布与非原子状态；二次复核 I1 要求 confirmed 含服务端保留字段时写前失败。",
+          "impact": "RunStore/ConfirmGate/SpToolCallingManager/ExportFilterDraftStore/SessionActivityRenewal/AiSessionPurgeService 及 EXPORT 相关单测、真实 Cluster 探针与 §34 测试文档。"
+        },
+        {
+          "change": "get_workspace_state 新增已确认筛选条件三态输出（无已确认筛选记录、用户确认不筛选（全部数据）、完整 items JSON 或无法确认），并同步工具披露描述。",
+          "reason": "Task 1 用户规格要求模型读取权威已确认筛选事实，且无记录与明确不筛选必须分开。",
+          "impact": "AiTools 输出与描述、AiToolsWorkspaceFactsTest/PromptOnlyAlignmentContractTest/ToolDefinitionConvergenceTest 的锁定副本，行为仅影响 EXPORT 任务的工作区事实输出。"
+        },
+        {
+          "change": "RunStore 系列 run 级键形改为 prefix{tenantId:userId}:run:<runId>（身份进 tag、runId 在 tag 外），RecoveryWorkStore/LocalRunKey 保留旧形；LeaseService 取号键按 runRef 显式拼出。",
+          "reason": "同用户不同 run 共享 {tenantId:userId} 槽，使 EXPORT 决策/认领能把 pending/decided/claim 与 confirmed/latest 放进同一 Lua；旧形能力按批准保留给无关模块。",
+          "impact": "RunStore/RunKeyScope/LeaseService/AiTaskCreationStore/SessionKeyRegistry/ExportFilterDraftStore/RedisFrameStore 及键形脚本、运维文档与测试。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅 Javadoc 键形示例改为 ai:lease:epoch:{<tenantId>:<userId>}:run:<runId>，与 RunStore/LeaseService 新键形一致；无代码行为变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "12 hunks（+25/−15）：EXPORT 批准改调 tryApplyExportDecision（pending/decided/claim/confirmed/latest 五键），prepareExportConfirmation 返回 ExportSubmission(taskId) 并透传给决策；非 EXPORT 仍 tryApplyDecision；hasSameDefinitions 用 CollectionUtils.size 并对双侧空返回 true（空对空合法）；4 处注释与日志固定文案键形改为 {t:u}:run:<runId>（日志仍英文参数化 runId，不打印响应体）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "5 hunks（+32/−6）：新增 CONFIRMED_EXPORT_STALE_TEXT（PRECHECK_STALE 固定用户文案）；ensureConfirmedExportInput 读取异常改为抛 StreamViolationException(STATE_UNAVAILABLE) 保留 cause 并记 WARN；claimAtomically 对 START_EXPORT 调 tryClaimExportExecution（confirmed/latest 同槽六键，AiStateUnavailableException 包装 STATE_UNAVAILABLE），普通工具仍 tryClaimExecution；settleLostClaim 对 STALE 走 PRECHECK_STALE 并记 WARN。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/RedisDegradation.java",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅 Javadoc 键形示例更新为 ai:fence:run:{<tenantId>:<userId>}:run:<runId>。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/SettlementObservationStore.java",
+          "status": "checked",
+          "reason": "2 hunks（+2/−2）：仅 Javadoc 键形 tag 说明更新为 {<tenantId>:<userId>} tag（runId 在 tag 外）；无代码变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/AiTaskCreationStore.java",
+          "status": "checked",
+          "reason": "3 hunks（+3/−3）：runSlotKey 改调 RunKeyScope.tenantUserScoped（新键形，与 RunStore 同槽）；类注释同步新键形；无其他逻辑变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java",
+          "status": "checked",
+          "reason": "2 hunks（+2/−2）：仅注释键形示例更新为 ai:cancel:{<tenantId>:<userId>}:run:<runId>；cancelKey 行为未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅 Javadoc 键形示例同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅类注释取消键形示例同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseKeys.java",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅 Javadoc 键形示例同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "17 hunks（+42/−32）：epochKeyFor 改按 RunStore.runRefFromLeaseKey 显式拼 EPOCH_PREFIX 键（不再按 hash tag 推导，不同 run 独立计数器）；acquire 带 fence 入口闸对 RunStore 租约比较 tenant/user/runId（fence 用 parseTenantUserScopedKey），其它带 tag 租约保持同 tag 校验；epochKey 为 null 抛 IllegalArgumentException；4 处 notify 解析改 RunStore.runRefFromLeaseKey；注释同步，无新算子/线程/依赖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "6 hunks（+7/−7）：仅注释键形/tag 说明更新为 {<tenantId>:<userId>}:run:<runId>，trimKey/ackKey 仍走 RunStore.runScopedKey。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "2 hunks（+2/−2）：仅注释键形示例同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "32 hunks（+615/−28）：新增 EXPORT_JSON_LUA（严格原始 JSON 节点解析、重复键拒绝、decoded_array_valid、json_validate_draft 含 I1 拒绝 ownerRunId/ownerToolCallId/sequence 三保留字段、json_validate_latest、类型保留 json_equal、restore_string/restore_hash_field 与 redis.pcall 写后回滚）；EXPORT_DECIDE_PENDING_SCRIPT 五键原子写 guard/pending/latest（追加 owner 与 sequence，TTL=confirmed PTTL，失败 CONFIRMED_INVALID/LATEST_INVALID/WRITE_FAILED/ROLLBACK_FAILED）；CLAIM_EXPORT_EXECUTION_SCRIPT 六键认领校验 confirmed/latest schema/owner/items/revision，STALE 零 claim；tryApplyExportDecision/tryClaimExportExecution 映射 AiStateUnavailableException；ClaimOutcome 增 STALE；runScopedKey 改 RunKeyScope.tenantUserScoped，runRefFromLeaseKey 改 parseTenantUserScopedKey；其余为键形注释更新；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "25 hunks（+128/−31）：FormPending record（toolCallId/taskId 显式 @JsonProperty）替代纯 toolCallId 列表并随页状态编码；HSCAN 从有界 pending 值读取 EXPORT 权威 taskId（非 EXPORT/缺失/坏值仅续 confirmed 并 WARN 带 runId+Throwable）；addFormKeys 同时续 confirmed 与 EXPORT latest（不重建缺失键）；canFitFormPending 用 CollectionUtils.size 与字节预算；未改节流/游标推进顺序/缺失跳过语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "3 hunks（+3/−3）：键形说明同步新 tag，样例拼键改调 RunKeyScope.tenantUserScoped；续期面登记逻辑未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅 Javadoc 键形示例更新；终态逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "6 hunks（+17/−1）：清理 confirmed 时按 EXPORT pending 的 ToolTargetResolver.taskIdOf 得到 taskId，调 deleteConfirmed(runId,toolCallId,taskId) 同槽删 confirmed 与 owner 匹配 latest；非 EXPORT/无 taskId 保持两参删除；新增 exportTaskIdOf 私有方法，沿用既有 purge 循环。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/LocalRunKey.java",
+          "status": "checked",
+          "reason": "1 hunk（+3/−3）：仅 Javadoc 说明 LocalRunKey 使用 RunKeyScope.tag 旧形 {t:u:run:<runId>}，与 RunStore 新形不同；键拼法未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "7 hunks（+94/−12）：新增 tenantUserScoped 三载与 parseTenantUserScopedKey（身份 tag {t:u}、runId 在 tag 外，校验空白/花括号/身份段）；旧 scoped/tag/parseScopedKey 保留给 RecoveryWorkStore/LocalRunKey；类 Javadoc 同步新旧两形；数字解析失败 WARN 保留 Throwable 并返回 null。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "9 hunks（+50/−1）：新增可选 ExportFilterDraftStore 注入与 appendConfirmedFilter（EXPORT 任务读 latest：null=无已确认筛选记录、空=用户确认不筛选（全部数据）、非空用 ProtocolJson.WRITER 输出完整 items、异常/序列化失败输出无法确认并记英文 WARN 带 taskId+Throwable）；get_workspace_state 描述同步三态；未改其他工具输出。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "2 hunks（+2/−2）：仅 Javadoc 键形示例更新为 {<tenantId>:<userId>}:run:<runId>。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDraftStore.java",
+          "status": "checked",
+          "reason": "13 hunks（+79/−8）：draft/confirmed/latest 键改为 {t:u}:run:<runId> 与 {t:u}:task:<taskId> 新键形（TenantKeyScope.currentSegment 校验）；CONFIRM_SCRIPT 增加 cjson 结构校验（items/revision 存在）失败返回 nil 不写；新增 DELETE_CONFIRMED_SCRIPT 同槽按 owner 匹配删除 latest 并删 confirmed 与 deleteConfirmed(runId,toolCallId,taskId)；新增 readLatestConfirmed 与 Latest record（@JsonProperty、@JsonFormat STRING revision、sequence>0）及 latestKey；无 fence 计数/补偿发布。"
+        },
+        {
+          "path": "docs/AI对话日志链路追踪手册.md",
+          "status": "checked",
+          "reason": "2 hunks（+2/−2）：键形示例更新为 ai:run:{<tenantId>:<userId>}:run:<runId>；无本机绝对路径/用户名。"
+        },
+        {
+          "path": "docs/delivery/06-新项目复用与落地指南.md",
+          "status": "checked",
+          "reason": "5 hunks（+6/−6）：键族表 run 域改新形、LocalRunKey 标注旧形、核心 14 键+2 辅助键与 Cluster 同槽说明、create_task 槽键示例、F4 排障条同步；无本机路径。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "1 hunk（+28/−0）：新增 §34（filter-condition-facts Task 1 + atomic-decision）用例表与共同证据，登记 final-fix-2 证据、I1 保留字段反例、RED/GREEN/41 类 500/0、Cluster/打包/jar sha/node-check、真实模型未重跑、WARN90 分析、7 个 isolation attempt、NOT_RUN/既有失败/未提交边界；只维护该测试文档。"
+        },
+        {
+          "path": "frontend/src/utils/run-expiry.ts",
+          "status": "checked",
+          "reason": "1 hunk（+1/−1）：仅 JSDoc 键形示例更新为 ai:run:{<tenantId>:<userId>}:run:<runId>；运行逻辑未变。"
+        },
+        {
+          "path": "scripts/ci/cluster3-probe.mjs",
+          "status": "checked",
+          "reason": "25 hunks（+37/−36）：探针夹具/自检键形更新为 {<tenantId>:<userId>}:run:<runId>（idem/cancel/claim/run/pending 键与 identityScopedRunKey），selfTestL150GridContract 改为断言 RunStore.runScopedKey 调 RunKeyScope.tenantUserScoped 并校验 parseTenantUserScopedKey；无新增网络操作或敏感输出；node --check EXIT=0。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "无新增依赖；ConfirmGate/AiTools/SessionActivityRenewal 新 hunk 用 CollectionUtils.size/isEmpty、ObjectUtils.notEqual、StringUtils/Strings.CS 既有公共方法；AiTools 序列化复用 ProtocolJson.WRITER；Lua 侧为 Redis 脚本内解析/校验，无 Java 重复工具实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新 Java 方法保持短小（AiTools.appendConfirmedFilter、RunKeyScope.parseTenantUserScopedKey、SpToolCallingManager.claimAtomically、RunStore.tryApplyExportDecision/tryClaimExportExecution 等均不超过 50 行）；FormPending/Latest 显式 @JsonProperty，Latest 紧凑构造校验非空与 sequence>0；CollectionUtils.size/isEmpty 正向复用；新增布尔方法/命名沿用既有；import 无通配/static；未新增 ObjectMapper 配置（FakeLeaseRedis 仅测试代码且使用独立 ObjectReader）。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增日志均英文参数化并保留 Throwable 末参（AiTools 读取/序列化失败、SessionActivityRenewal pending 不可读、SpToolCallingManager STALE/write failed、RunStore STALE_EPOCH/STALE/WRITE_FAILED），含 runId/taskId/toolCallId 上下文；异常保留 cause 并映射既有 AiStateUnavailableException/StreamViolationException(STATE_UNAVAILABLE)；不打印原始响应体/Prompt/实体 JSON；固定用户文案走常量与 i18n 业务码（PRECHECK_STALE）；风险 A/B 两条既有新观察 WARN 在 §34/报告如实登记。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "仅新增固定用户可见文案 CONFIRMED_EXPORT_STALE_TEXT（PRECHECK_STALE）与模型工具输出文本；无前端组件/样式/卡片/i18n 键改动，frontend/src/utils/run-expiry.ts 仅 JSDoc 注释；真实模型证据沿用 final-fix-1（本轮未重跑）。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "RunStore 系列键形改为 {t:u}:run:<runId>，14 键、EXPORT 决策五键与认领六键同槽；EXPORT 决策/认领 Lua 解析与 schema/类型校验全部在写命令前；写命令 redis.pcall 并按旧 raw/field/PTTL 恢复返回 WRITE_FAILED/ROLLBACK_FAILED；STALE 不写 claim/executed；LeaseService epochKeyFor 按 runRef 显式拼键避免同用户跨 run 共用计数器；TTL 沿用既有 ttlFor/session-ttl 不新增永久键；无新线程/拓扑判断/无界扫描。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无 UTF-8 流解码、代理对/字素簇截断、SSE/JSON 帧边界或 Excel 工作表名改动；JSON 为 Redis 内严格原始节点解析（控制字符拒绝）属通用格式校验。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 73 项+ledger（纳管 28、v4 排除 45 测试/测试脚本、ledger 自身除外）；fingerprint 与最终暂存 index 一致；证据：final-fix-2 RED 22/2F EXIT=1 与 probe EXIT=1、GREEN focused 22/0/EXIT=0、41 类 500/0/0/EXIT=0、SessionKeyRegistry 9/0/EXIT=0、真实 Cluster PROBE ALL PASS/cleanup 0/EXIT=0、package 419+983 BUILD SUCCESS/EXIT=0、jar sha256 bb1a789d…f55c51、node-check 三脚本 EXIT=0；真实模型本轮 NOT_RUN（沿用 final-fix-1）；独立 DeepSeek agent-2114 与 K3.1 Pro agent-2177 均 APPROVED；IDEA Reformat 23 生产文件无 diff；git diff --cached --check 退出 0。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:716702b514525da4f8ac5af3637eeea119d18a6232109a368a0a14becacbf52c",
+      "status": "reviewed",
+      "reason": "本批为 lease-less write 修复（followup lease-less write）：挂起收尾 reasoning 回填由还租后整快照 store.save 改为原 park toolCallId + 取消状态 + 原始 JSON SHA-1 CAS 的双键同槽局部字段写；逐文件逐 hunk 核对最终暂存 7 项（3 个纳管：RunStore.java 7 hunks +183、ResilientChatService.java 5 hunks +7/−17、docs/test-cases §35 1 hunk +20；4 个测试/替身按 v4 排除），确认未改 releaseCreatorLease/parkAwait/恢复队列/其他快照写、未新增依赖或 ObjectMapper；指纹 716702b5…bf52c 与最终 index 一致。",
+      "reviewedAt": "2026-12-26T23:58:10+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2115）；独立 DeepSeek 复审 agent-2114（INDEPENDENT-REVIEW）与 K3.1 Pro 终审 agent-2180（FINAL-REVIEW）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "挂起收尾 reasoning 回填改为 RunStore.isAssistantReasoningRestoredIfSuspended（原 park toolCallId、runstate 非 CANCELLED、快照 SUSPENDED 且 cancelled 非 true、原 toolCallId 在 inFlightToolCalls、原文 SHA-1 CAS、有效 PTTL 保持的局部字段写，只改 assistantMetadata.reasoningContent 与 assistantMetadataPresent，不推进 runEpoch/updatedAtMs/fence/lease/runstate，不调用 afterSnapshotWrite；双键同槽 Lua RUN_REASONING_RESTORE_IF_SUSPENDED）。",
+          "reason": "修复真实运行 lease-less write 根因：park 还租后原 restore 走 store.get+store.save 的 NEVER_HELD plain 写，可能覆盖新 owner 的 RUNNING/DONE/FAILED 或更新后的 SUSPENDED；同时保留 reasoning 回填语义与协议 JSON 字段保真。",
+          "impact": "仅影响挂起收尾 reasoning 回填这一内部持久化写入路径；CONFIRM 与前端工具共用出口、正常回填结果、租约/park/恢复/取消/固定收尾、SSE/模型协议/用户文案不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "7 hunks（+183/−0）：新增 ProtocolJson/JsonNodeFactory/ObjectReader 相关常量 ASSISTANT_REASONING_METADATA_KEY 与 PROTOCOL_SNAPSHOT_READER（从既有 ProtocolJson.EXTRA_BODY_READER 派生只读 reader + JsonNodeFactory.withExactBigDecimals(true)，未新建/配置 ObjectMapper）；新增双键同槽 Lua REASONING_RESTORE_IF_SUSPENDED_SCRIPT（runstate 非 CANCELLED → raw 存在 → redis.sha1hex 与读取原文一致 → status=SUSPENDED 且 cancelled 非 true → PTTL>0 → SET PX 剩余 PTTL；不写 runstate/fence/lease、不推进状态、不调用 afterSnapshotWrite）；新增 26 行公开方法 isAssistantReasoningRestoredIfSuspended 及短辅助：单次 GET raw [+ runstate、validateSnapshotRecord/SNAPSHOT_READER/openSnapshotWriteScope/validateStoredSnapshotWriteContext 完整校验、toolCallId inFlight 校验、已有非空 reasoning 不覆盖、ProtocolJson 协议树仅改 reasoningContent 与 assistantMetadataPresent 后 ProtocolJson.write、Redis/解析/身份/序列化异常抛 AiStateUnavailableException/IllegalStateException、脚本 null 结果抛基础设施异常；IDEA Reformat 无 diff；git diff --cached --check 0。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "5 hunks（+7/−17）：handleAttemptError 的 RunParkedException 分支改传 parked.toolCallId()；restoreParkedReasoning 删除 store.get/metadata 复制/store.save，仅在既有 RunContextScope.open(state.upstreamContext.identity()) 中调用 RunStore.isAssistantReasoningRestoredIfSuspended(state.runId, toolCallId, reasoning)；保留 reasoning 为空直接返回、异常 WARN+Throwable（新增 toolCallId 上下文），park 收尾不发终帧/不写终态；Javadoc 更新为原 toolCallId/取消状态/原文 CAS；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "1 hunk（+20/−0）：新增 §35 挂起 reasoning 回填 lease-less write 修复用例表与共同证据，覆盖原 toolCallId/协议保真/取消与状态守卫/CAS 交错/服务与前端共用路径/相关回归/真实 Cluster Lua/最终打包，如实登记 RED、中间失败、既有基线失败与真实模型 NOT_RUN；无本机绝对路径或用户名。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "无新增依赖；复用既有 ProtocolJson.EXTRA_BODY_READER 派生只读 reader 与 ProtocolJson.write、JsonNodeFactory.withExactBigDecimals(true)、CollectionUtils.isEmpty、StringUtils、Objects.equals 及既有 RunContextScope/validateSnapshotRecord/openSnapshotWriteScope/validateStoredSnapshotWriteContext；Lua 仅用 Redis 原生命令，无 Java 重复工具实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新公开方法 26 行（≤50）、私有辅助短小；布尔口命名 is 前缀；显式 {} 块；CollectionUtils.isEmpty/Objects.equals 正向复用；import 无通配/static；未新增 ObjectMapper 或改 AiJsonUtils/ProtocolJson；未使用 Lombok 隐式 equals/hashCode；无 Tab；协议字段仍显式 reasoningContent/assistantMetadataPresent。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "仅调整既有 WARN 参数增加 toolCallId 并保持 Throwable 最后参数，英文参数化且只含 runId/toolCallId；RunStore 新异常保留 cause 并包装 AiStateUnavailableException/IllegalStateException，脚本无结果按基础设施异常而非 false；不打印原始快照/协议/提示词/密钥；false 仅用于预期状态/版本/已有 reasoning 分流。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无前端组件、样式、卡片、i18n 或用户可见文案改动；仅内部 Redis 快照条件写与服务端 WARN 日志，SSE 帧/终帧协议不变；测试文档 §35 为内部测试证据，不改变用户交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "快照与 runstate 双键同槽 Lua 在一次原子执行中校验 runstate CANCELLED、raw 存在、SHA-1 CAS、SUSPENDED/cancelled、PTTL>0，Cover GET 后新 owner 改写与取消竞态；只以剩余 PTTL 重设快照，不推进 runEpoch/updatedAtMs/fence/lease/runstate、不调用 afterSnapshotWrite；协议 JSON 经既有协议 reader/writer 保留 decimal scale、大整数、JSON null、未知嵌套与空容器，不做 cjson 全量往返；无拓扑判断、线程、无界扫描或永久键。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无 UTF-8 流解码、SSE 帧、代理对/字素簇截断或 Excel 工作表名改动；只对已存储快照 JSON 做通用协议树编辑，保留原有字符串/未知键文本，不新增用户可见文本。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对最终暂存 7 项（纳管 3：RunStore、ResilientChatService、§35 文档；v4 排除 4 个测试/替身：InMemoryRunStore、FakeLeaseRedis、ResilientChatServiceParkTest、新增 RunStoreAssistantReasoningRestoreTest，ledger 自身除外）；fingerprint 与最终暂存 index 一致；证据：RED-unit EXIT=1（缺少方法编译失败）、GREEN-focused-1 22/0/EXIT=0、GREEN-regression-clean 21 类 265/0/0/EXIT=0、GREEN-regression-1 26 类 291 tests 5F8E 全为既有基线失败类、真实 Cluster probe COMPILE_EXIT=0/PROBE ALL PASS/cleanup 0/EXIT=0、package 419+984 BUILD SUCCESS/EXIT=0/jar sha256 1acc5010…f62ed；真实模型 NOT_RUN；独立 DeepSeek agent-2114 与 K3.1 Pro agent-2180 APPROVED；IDEA Reformat 2 生产文件无 diff；git diff --cached --check 0。"
+        }
+      }
+    }
+  ]
+}

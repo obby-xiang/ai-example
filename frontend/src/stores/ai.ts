@@ -2269,6 +2269,29 @@ function storedSessionPointer(identity: AiIdentity): string {
     }
 }
 
+/** 页签初始会话：从 sessionStorage 恢复出的号带"归属未证明"标记；新发号/任务绑定后清除。 */
+function initialSessionBoot(): { sessionId: string; sessionRestoredFromStorage: boolean } {
+    const sessionId = initSessionId()
+    return { sessionId, sessionRestoredFromStorage: sessionId !== '' }
+}
+
+/** 任务会话映射键：按身份指纹 + taskId 隔离，只存在当前页签内存中（刷新即丢失）。 */
+function taskSessionKey(identity: AiIdentity | null, taskId: string): string {
+    const fingerprint = identity === null ? '' : identityFingerprint(identity)
+    return `${fingerprint}\u0000${taskId}`
+}
+
+function persistSessionPointer(sessionId: string, identity: AiIdentity | null): void {
+    if (identity === null) {
+        return
+    }
+    try {
+        sessionStorage.setItem(sessionIdStorageKey(identity), sessionId)
+    } catch (error) {
+        logCaughtError(error, 'ai:task-session:persist-pointer')
+    }
+}
+
 /** AI 栏展开态（同源布局偏好：用户收起后刷新及其他页签仍保持收起）。 */
 export const EXPANDED_KEY = 'ai-panel-expanded'
 
@@ -4963,8 +4986,13 @@ function authoritativeTaskFromAck(ack: unknown, forTask: string): Task | null {
 
 export const useAiStore = defineStore('ai', {
     state: () => ({
-        /** 页签级会话 id（记忆窗口 CONVERSATION_ID；Task 4 起由后端发号，'' = 尚未发号） */
-        sessionId: initSessionId(),
+        ...initialSessionBoot(),
+        /** 页签内 taskId → sessionId 映射（仅当前页签内存；刷新后无法证明归属按新会话处理） */
+        taskSessions: {} as Record<string, string>,
+        /** 任务会话操作代次：并发切换时迟到的发号/恢复不得覆盖较新的任务绑定 */
+        taskSessionOp: 0,
+        /** create_task 成功后登记的"创建会话来源"：绑定新任务时保留当前会话承接创建流程 */
+        pendingCreatedTask: null as { taskId: string; sessionId: string; identityFingerprint: string } | null,
         /** 当前页签选中的租户/用户（null = 尚未接入目录：不建会话键、不发 AI 请求）。 */
         identity: currentAiIdentity() as AiIdentity | null,
         /** 当前会话归属的身份（换身份/换会话时更新；镜像写入据此拒绝跨身份落盘）。 */
@@ -13212,6 +13240,12 @@ export const useAiStore = defineStore('ai', {
                 // 静默收口：不弹提示、不记动作（记一条等于刚清掉的时间线又回来了）。
                 useWorkspaceStore().resetIdentityScopedContext()
             }
+            if (options.forceNewSession || (previousIdentity !== null && !isSameIdentity(previousIdentity, identity))) {
+                // 身份切换：本页签任务会话映射不可跨身份恢复；在途任务会话操作作废。
+                this.taskSessions = {}
+                this.pendingCreatedTask = null
+                this.taskSessionOp += 1
+            }
             if (options.forceNewSession) {
                 // 强制新建：清当前页签指针/锁/草稿展示，发号前不读旧指针。
                 // Task 3（不用 keepMirror）：旧会话切走后**本页签已不可达**（切回同一身份也由后端发新号，
@@ -13257,6 +13291,7 @@ export const useAiStore = defineStore('ai', {
                 if (verdict !== 'occupied') {
                     this.sessionId = pointer
                     this.sessionIdentity = identity
+                    this.sessionRestoredFromStorage = true
                     this.sessionIssueFailed = false
                     if (this.noticeCode === 'ai.notice.sessionIssueFailed') {
                         clearNotice(this)
@@ -13435,6 +13470,7 @@ export const useAiStore = defineStore('ai', {
                 this.sessionIdentity = identity
                 inheritPendingComposerDraftOnFirstIssue(this, issued)
                 this.sessionId = issued
+                this.sessionRestoredFromStorage = false
                 try {
                     sessionStorage.setItem(sessionIdStorageKey(identity), issued)
                 } catch (error) {
@@ -13476,11 +13512,12 @@ export const useAiStore = defineStore('ai', {
          * 走**同一段**本地重置，差别只在后端收尾 —— 复制页签**不得**删旧会话的后端记忆
          * （那是原页签的会话），故本段独立出来只管本页签。
          */
-        adoptFreshSession(options: { keepMirror?: boolean; keepSessionPointer?: boolean } = {}): string {
+        adoptFreshSession(options: { keepMirror?: boolean; keepSessionPointer?: boolean; keepActiveStream?: boolean } = {}): string {
             const oldSessionId = this.sessionId
             const oldIdentity = this.sessionIdentity
             sessionEpoch += 1
             ownershipProbe = null
+            this.pendingCreatedTask = null
             const restartWorkspaceSync = workspaceSyncStarted
             if (restartWorkspaceSync) {
                 this.stopWorkspaceSync()
@@ -13509,10 +13546,12 @@ export const useAiStore = defineStore('ai', {
             // 旧会话的快照串行队列不得落进新会话
             this.restoredPendingQueue = []
             /**
-             * R5①（issue#5）：在跑的轮次先中止 —— 否则 loading 不复位（输入区一直禁用到流结束），
+             * R5①（issue#5）：默认先中止在跑的轮次 —— 否则 loading 不复位（输入区一直禁用到流结束），
              * 且后续帧会写进**已清空**的 messages（按 assistantId 找不到宿主 ⇒ 孤儿消息/孤儿帧）。
              *
-             * <p>例外 = 这条传输上挂着**start 之前停止**的意向。它是唯一能等到被停轮
+             * <p>keepActiveStream 任务切换例外：只清理当前面板代次，不主动中止旧会话传输；
+             * 旧后端轮继续独立运行，旧帧由 roundEpoch/currentAbort/sessionId 守卫丢弃。
+             * 另一例外 = 这条传输上挂着**start 之前停止**的意向：它是唯一能等到被停轮
              * runId 的通道 —— 此时不 abort，改成"只取消"：旧轮 start 到达后按**旧身份**补 cancel，
              * 且不把旧 run 的 stoppedRunId/镜像/繁忙态写进新身份会话。切换本身仍同步完成，不等待它。
              */
@@ -13520,7 +13559,10 @@ export const useAiStore = defineStore('ai', {
             // 任意一条旧传输稍后收到 start，都只能按旧身份取消，绝不写新会话的 stoppedRunId/镜像。
             markSessionStopIntentsCancelOnly(oldSessionId === '' ? null : oldSessionId, oldIdentity)
             const abortingTransport = currentAbort
-            if (abortingTransport !== null && pendingStopIntents.has(abortingTransport)) {
+            if (options.keepActiveStream === true) {
+                // 任务切换：只清理当前面板代次，不主动中止旧会话传输；旧帧由
+                // roundEpoch/sessionId/currentAbort 守卫丢弃，旧后端轮继续独立运行。
+            } else if (abortingTransport !== null && pendingStopIntents.has(abortingTransport)) {
                 // 保留传输等旧轮 start；consumed/cancelOnly 由 send 的帧入口拦截，不写新现场。
             } else {
                 try {
@@ -13564,6 +13606,7 @@ export const useAiStore = defineStore('ai', {
             this.sessionIdentity = scopeIdentity
             // 换会话/换身份 ⇒ 上一次发号失败的结论不带走（新窗口重新判定）。
             this.sessionIssueFailed = false
+            this.sessionRestoredFromStorage = false
             this.messages = []
             this.unsubmittedFormValues = {}
             this.clearSessionExpiryState()
@@ -13651,6 +13694,186 @@ export const useAiStore = defineStore('ai', {
                 this.startWorkspaceSync()
             }
             return nextId
+        },
+
+        /** 登记 create_task（或界面新建任务）在当前会话中刚创建的任务，供绑定新任务时保留当前会话。 */
+        recordCreatedTaskForBinding(taskId: number | string): void {
+            const id = toTaskIdText(taskId)
+            const identity = this.sessionIdentity
+            if (id === null || this.sessionId === '' || identity === null) {
+                return
+            }
+            this.pendingCreatedTask = {
+                taskId: id,
+                sessionId: this.sessionId,
+                identityFingerprint: identityFingerprint(identity)
+            }
+        },
+
+        /** create_task 成功结果的结构化 taskId（tool_result.target.taskId）登记为创建来源。 */
+        recordCreatedTaskFromToolResult(frame: Extract<SseFrame, { type: 'tool_result' }>): void {
+            if (frame.name !== 'create_task' || frame.outcome !== 'ok') {
+                return
+            }
+            const taskId = toTaskIdText(frame.target?.taskId)
+            if (taskId !== null) {
+                this.recordCreatedTaskForBinding(taskId)
+            }
+        },
+
+        /** 移除指向指定旧会话的全部任务映射（新建对话/purge 后旧会话不可再被作为任务恢复目标）。 */
+        clearTaskSessionMappingsForSession(sessionId: string): void {
+            if (sessionId === '') {
+                return
+            }
+            const next: Record<string, string> = {}
+            for (const [key, mapped] of Object.entries(this.taskSessions)) {
+                if (mapped !== sessionId) {
+                    next[key] = mapped
+                }
+            }
+            this.taskSessions = next
+        },
+
+        /** 写入任务→会话映射；同一会话不得同时映射多个任务（create_task 接管旧会话时移除旧任务映射）。 */
+        bindTaskSessionMapping(taskId: string, sessionId: string, identity: AiIdentity): void {
+            const key = taskSessionKey(identity, taskId)
+            const next: Record<string, string> = {}
+            for (const [existingKey, existingSession] of Object.entries(this.taskSessions)) {
+                if (existingSession === sessionId && existingKey !== key) {
+                    continue
+                }
+                next[existingKey] = existingSession
+            }
+            next[key] = sessionId
+            this.taskSessions = next
+        },
+
+        /** 当前会话是否已属于同身份下另一个非空任务（A→null→B 时必须切换任务会话）。 */
+        isCurrentSessionBoundToOtherTask(target: string, identity: AiIdentity): boolean {
+            const current = this.sessionId
+            if (current === '') {
+                return false
+            }
+            const prefix = `${identityFingerprint(identity)}\u0000`
+            const targetKey = taskSessionKey(identity, target)
+            return Object.entries(this.taskSessions).some(([key, session]) => session === current
+                && key !== targetKey && key.startsWith(prefix))
+        },
+
+        /** 保留当前会话（首次绑定/同任务/create_task）：只确保真实会话号并写入映射。 */
+        async getOrBindCurrentTaskSession(target: string, identity: AiIdentity, op: number): Promise<boolean> {
+            const sid = await this.ensureSession()
+            if (op !== this.taskSessionOp || sid === '' || this.sessionId !== sid
+                || !isSameIdentity(this.sessionIdentity, identity)) {
+                return false
+            }
+            this.bindTaskSessionMapping(target, sid, identity)
+            this.sessionRestoredFromStorage = false
+            return true
+        },
+
+        /** 为不同任务创建全新空会话：不 abort 旧传输、保留旧镜像/草稿/草稿表单，sessionId 置空后真实发号。 */
+        async getOrCreateFreshTaskSession(target: string, identity: AiIdentity, op: number): Promise<boolean> {
+            this.adoptFreshSession({ keepActiveStream: true, keepMirror: true })
+            const epoch = sessionEpoch
+            const sid = await this.ensureSession()
+            if (op !== this.taskSessionOp || sessionEpoch !== epoch || sid === '' || this.sessionId !== sid
+                || !isSameIdentity(this.sessionIdentity, identity)) {
+                return false
+            }
+            this.bindTaskSessionMapping(target, sid, identity)
+            this.sessionRestoredFromStorage = false
+            return true
+        },
+
+        /** 切回旧任务：先探活确认所有权，再走既有 loadHistory 恢复；探活失败按新会话处理（不强行恢复）。 */
+        async getOrRestoreTaskSession(target: string, mapped: string, identity: AiIdentity, op: number): Promise<boolean> {
+            this.adoptFreshSession({ keepActiveStream: true, keepMirror: true })
+            const epoch = sessionEpoch
+            const verdict = await probeSessionLock(mapped, identity)
+            if (op !== this.taskSessionOp || sessionEpoch !== epoch || !isSameIdentity(this.sessionIdentity, identity)) {
+                if (verdict === 'granted') {
+                    releaseOwnLock(mapped, identity)
+                }
+                return false
+            }
+            if (verdict !== 'granted') {
+                const sid = await this.ensureSession()
+                if (op !== this.taskSessionOp || sessionEpoch !== epoch || sid === '' || this.sessionId !== sid
+                    || !isSameIdentity(this.sessionIdentity, identity)) {
+                    return false
+                }
+                this.bindTaskSessionMapping(target, sid, identity)
+                this.sessionRestoredFromStorage = false
+                return true
+            }
+            this.sessionId = mapped
+            this.sessionIdentity = identity
+            this.sessionIssueFailed = false
+            if (this.noticeCode === 'ai.notice.sessionIssueFailed') {
+                clearNotice(this)
+            }
+            persistSessionPointer(mapped, identity)
+            this.tabOwnership = 'owner'
+            ownedSessionId = mapped
+            postOwnership('claim', mapped, identity)
+            this.bindTaskSessionMapping(target, mapped, identity)
+            this.sessionRestoredFromStorage = false
+            await this.loadHistory()
+            return op === this.taskSessionOp && this.sessionId === mapped
+        },
+
+        /**
+         * 任务级业务会话入口（有效绑定成功后调用）：
+         * 已有映射 → 探活后恢复；create_task/同任务/null 首次 → 保留当前会话；
+         * 不同非空任务或 A→null→B → 新建空会话；刷新后无映射且无法证明归属 → 新会话。
+         * 真实发号失败返回 false 并保持 sessionId 为空（不静默回退旧会话）。
+         */
+        async startTaskSession(taskId: number | string, previousTaskId?: string | null): Promise<boolean> {
+            const target = toTaskIdText(taskId)
+            const identityAtEntry = this.sessionIdentity
+            const identity = this.identity
+            if (target === null || identity === null || identityAtEntry === null
+                || !isSameIdentity(identity, identityAtEntry)) {
+                return false
+            }
+            const workspaceTaskId = toTaskIdText(useWorkspaceStore().taskId)
+            const previous = previousTaskId === undefined
+                ? (workspaceTaskId === target ? null : workspaceTaskId)
+                : toTaskIdText(previousTaskId)
+            const op = this.taskSessionOp + 1
+            this.taskSessionOp = op
+            const marker = this.pendingCreatedTask
+            this.pendingCreatedTask = null
+            const createdHere = marker !== null && marker.taskId === target
+                && marker.sessionId !== '' && marker.sessionId === this.sessionId
+                && marker.identityFingerprint === identityFingerprint(identity)
+            if (createdHere) {
+                return await this.getOrBindCurrentTaskSession(target, identity, op)
+            }
+            const mapped = this.taskSessions[taskSessionKey(identity, target)]
+            if (mapped !== undefined) {
+                if (mapped === this.sessionId && this.sessionId !== '') {
+                    this.bindTaskSessionMapping(target, mapped, identity)
+                    return true
+                }
+                return await this.getOrRestoreTaskSession(target, mapped, identity, op)
+            }
+            // 刷新后恢复出来的指针无法证明属于当前任务（包括同 URL 刷新）：按新会话处理。
+            if (this.sessionId !== '' && this.sessionRestoredFromStorage) {
+                return await this.getOrCreateFreshTaskSession(target, identity, op)
+            }
+            if (previous !== null && previous === target) {
+                return await this.getOrBindCurrentTaskSession(target, identity, op)
+            }
+            if (previous !== null && previous !== target) {
+                return await this.getOrCreateFreshTaskSession(target, identity, op)
+            }
+            if (this.isCurrentSessionBoundToOtherTask(target, identity)) {
+                return await this.getOrCreateFreshTaskSession(target, identity, op)
+            }
+            return await this.getOrBindCurrentTaskSession(target, identity, op)
         },
 
         /**
@@ -13989,6 +14212,7 @@ export const useAiStore = defineStore('ai', {
             }
             this.sessionId = sessionId
             this.sessionIdentity = this.identity
+            this.sessionRestoredFromStorage = true
             this.sessionIssueFailed = false
             this.unsubmittedFormValues = {}
             this.clearSessionExpiryState()
@@ -14025,6 +14249,9 @@ export const useAiStore = defineStore('ai', {
          *
          * <p>失败与延后收口由后端既有守卫、重试和日志承担，前端保持静默，同时仍按响应或失败兜底
          * 精确清理本地残留。
+         *
+         * <p>同步清场同时移除指向被放弃旧会话的任务映射：purge 未完成、延迟或失败时旧会话都不可再
+         * 被任务恢复路径探活恢复；其他任务的独立映射保留。
          */
         resetSession(): Promise<void> {
             // 销毁请求与回包清理都使用旧会话自己的身份，必须在清场之前捕获。
@@ -14043,6 +14270,8 @@ export const useAiStore = defineStore('ai', {
                 clearHandoffOrigin()
                 // 输入框草稿跨会话保留：先捕获，换会话后立即恢复，再由首次发号继承到新会话。
                 const draft = this.composerDraft
+                // 旧会话被用户显式放弃：同步移除其任务映射，后续同任务重开只能使用新对话会话。
+                this.clearTaskSessionMappingsForSession(oldSessionId)
                 this.adoptFreshSession()
                 if (draft !== '') {
                     this.setComposerDraft(draft)
@@ -14359,6 +14588,8 @@ export const useAiStore = defineStore('ai', {
                     applyFrameToPartsAndClearPlaceholder(message, frame)
                     // 批 D · D3（问题 6）：start_export 取号 → 同步给导出向导页
                     this.armStartJobSync(message, frame)
+                    // create_task 成功 → 登记创建来源，随后 navigate_to 绑定新任务时保留当前会话
+                    this.recordCreatedTaskFromToolResult(frame)
                     break
                 }
                 case 'confirm_request': {

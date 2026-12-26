@@ -1031,6 +1031,8 @@ interface TaskLoadOutcome {
   taskOk: boolean
   /** 导出文件列表已读取（false ⇒ 列表请求失败；注意与"列表为空"是两回事） */
   filesOk: boolean
+  /** 绑定代次已过期（被更新的绑定意图取代）：未改绑、未创建会话、不得宣称已切换 */
+  stale?: boolean
 }
 
 let inFlightTaskLoad: { generation: number; taskId: string; promise: Promise<TaskLoadOutcome> } | null = null
@@ -1175,7 +1177,7 @@ async function syncStepFromAuthoritativeTask(
   return 'synced'
 }
 
-async function runLoadTask(preloaded?: Task): Promise<TaskLoadOutcome> {
+async function runLoadTask(preloaded?: Task, previousBinding?: string | null): Promise<TaskLoadOutcome> {
   if (taskId.value === null) {
     taskDetailReady.value = false
     return {taskOk: false, filesOk: false}
@@ -1214,6 +1216,13 @@ async function runLoadTask(preloaded?: Task): Promise<TaskLoadOutcome> {
     await router.replace({name: 'import-wizard', query: {taskId: forTask}})
     return {taskOk: false, filesOk: false}
   }
+  if (ai.identity !== null) {
+    await ai.startTaskSession(forTask, previousBinding ?? null)
+    if (generation !== taskGeneration || taskId.value !== forTask) {
+      taskDetailReady.value = false
+      return {taskOk: false, filesOk: false}
+    }
+  }
   restoreExportTaskState(loaded)
   taskDetailReady.value = true
   await resumeJobs()
@@ -1232,17 +1241,17 @@ async function runLoadTask(preloaded?: Task): Promise<TaskLoadOutcome> {
   return {taskOk: true, filesOk: await canLoadExistingResults()}
 }
 
-async function loadTask(preloaded?: Task): Promise<TaskLoadOutcome> {
+async function loadTask(preloaded?: Task, previousBinding?: string | null): Promise<TaskLoadOutcome> {
   const generation = taskGeneration
   const forTask = taskId.value
   if (forTask === null) {
-    return await runLoadTask(preloaded)
+    return await runLoadTask(preloaded, previousBinding)
   }
   const inFlight = inFlightTaskLoad
   if (inFlight?.generation === generation && inFlight.taskId === forTask) {
     return await inFlight.promise
   }
-  const promise = runLoadTask(preloaded)
+  const promise = runLoadTask(preloaded, previousBinding)
   inFlightTaskLoad = {generation, taskId: forTask, promise}
   try {
     return await promise
@@ -1455,29 +1464,71 @@ function stopJobWatchForTaskSwitch(): void {
  * 在途任务绑定记录。
  *
  * 为什么需要：绑定的"完成"由两方各自判据。`navigate_to` 侧等的是 `waitForTaskBound`
- * （只认 `workspace.taskId`），它在**同步绑定的那一刻**就放行；而本页的 `loadTask` /
- * `canLoadExistingResults` 还在路上。此窗口内同任务的 `open`/`download` 若因
+ * （只认 `workspace.taskId`），它在 `restoreExportTaskState` 提交 workspace 绑定的那一刻就放行；
+ * 而本页的 `loadTask` / `canLoadExistingResults` 还在路上。此窗口内同任务的 `open`/`download` 若因
  * `target === taskId.value` 直接放行，读到的就是刚被清空的 `exportResults=[]` ——
  * 报出"该任务现有导出结果：（无）"这种**带着任务号、更具误导性的假阴性**。
  */
 let inFlightBinding: { taskId: string; promise: Promise<TaskLoadOutcome> } | null = null
+/** 绑定代次：先拉详情/校验目标，只有仍是最新一次绑定才提交页面与任务会话；工具预取路径由调用方在预取前占用并传入。 */
+let bindingSequence = 0
+
+/** 占用新的绑定代次：须在绑定的首次异步等待前调用（工具预取与 applyTaskBinding 默认入口共用）。 */
+function allocateBindingSequence(): number {
+  bindingSequence += 1
+  return bindingSequence
+}
 
 /**
  * 绑定目标任务并**等详情与导出结果加载完**（watch 与跨任务执行器共用这一条链路）。
  *
- * 顺序与 `onMounted` 一致：先同步改绑（workspace + 路由 query），再拉详情与文件列表。
+ * 绑定代次在 applyTaskBinding 发起时（首次异步等待前）分配；`presetSequence` 为调用方在自身
+ * 异步等待前已占用的同一代次（工具预取路径），本函数不重新分配。详情请求无论以何种顺序返回，
+ * 只有仍是最新意图的那次绑定才允许提交页面、workspace 与任务会话（较早发起的迟到详情
+ * 不改绑、不重置页面、不创建会话）。详情可加载后才提交任务绑定；`loadTask` 成功应用详情后
+ * 由本链路按绑定来源切换/恢复任务会话。
  * 返回加载结局供调用方判定（执行器在读 `exportResults` 之前必须拿到这个结论）；
  * 同时把"在途"登记进 {@link inFlightBinding}，供**由他人发起**绑定的场景（watch 路径）
  * 在紧随的动作里等待。
  */
-async function applyTaskBinding(id: string, preloaded?: Task): Promise<TaskLoadOutcome> {
+async function applyTaskBinding(id: string, preloaded?: Task, presetSequence?: number): Promise<TaskLoadOutcome> {
+  const sequence = presetSequence ?? allocateBindingSequence()
+  const previousBinding = workspace.taskId
+  let loaded = preloaded ?? null
+  if (loaded === null) {
+    try {
+      loaded = await tasksApi.getTask(id)
+    } catch (error) {
+      if (sequence === bindingSequence) {
+        ElMessage.error(userFacingErrorText(error, t('views.export.msg.taskLoadFailed')))
+      }
+      return {taskOk: false, filesOk: false}
+    }
+  }
+  if (sequence !== bindingSequence) {
+    return {taskOk: false, filesOk: false, stale: true}
+  }
+  if (String(loaded.id) !== id) {
+    logCaughtError(new Error('task detail id mismatch'), 'export-wizard:apply-binding')
+    ElMessage.error(t('views.export.msg.taskLoadFailed'))
+    return {taskOk: false, filesOk: false}
+  }
+  if (loaded.type === 'IMPORT') {
+    await router.replace({name: 'import-wizard', query: {taskId: String(id)}})
+    return {taskOk: false, filesOk: false}
+  }
   resetTaskScopedState()
   stopJobWatchForTaskSwitch()
   taskId.value = id
-  workspace.setTaskId(id, 'EXPORT', null)
   const promise = (async (): Promise<TaskLoadOutcome> => {
+    if (sequence !== bindingSequence) {
+      return {taskOk: false, filesOk: false, stale: true}
+    }
     await router.replace({name: 'export-wizard', query: {taskId: String(id)}})
-    return await loadTask(preloaded)
+    if (sequence !== bindingSequence) {
+      return {taskOk: false, filesOk: false, stale: true}
+    }
+    return await loadTask(loaded, previousBinding)
   })()
   inFlightBinding = {taskId: id, promise}
   try {
@@ -2542,8 +2593,13 @@ const HANDLER_NAMES = [
 /** AI 配置选择区域的根节点。 */
 const aiExportSelectDefsRef = ref<HTMLElement | null>(null)
 
+/** 跨任务绑定的失败分类：与文案一起返回，AI 与日志依此区分“未改绑 / 未切换 / 已改绑但文件失败 / 过期”。 */
+type ToolTaskFailureState = 'INVALID_ARGUMENT' | 'TASK_LOAD_FAILED' | 'FILES_LOAD_FAILED' | 'STALE'
+
 /** 跨任务绑定的结局（供两个执行器给出互相可区分、对 AI 可行动的文案）。 */
-type ToolTaskGate = { ok: true; isSwitched: boolean } | { ok: false; message: string }
+type ToolTaskGate =
+    | { ok: true; isSwitched: boolean }
+    | { ok: false; state: ToolTaskFailureState; message: string }
 
 /**
  * AI 传进来的 `taskId` 可能**不是**当前页面绑定的任务（"帮我打开任务 1 的导出文件编辑器"）。
@@ -2554,20 +2610,26 @@ type ToolTaskGate = { ok: true; isSwitched: boolean } | { ok: false; message: st
  * - 当前任务恰好有**同名配置**的导出文件 ⇒ 张冠李戴：打开了另一个任务的同名文件却回灌成功。
  *
  * 因此：不一致时先完成绑定与导出结果加载（复用绑定链路 {@link applyTaskBinding}），
- * 再做 `exportResults` 检查。三类失败互不相同：
+ * 再做 `exportResults` 检查。四类失败互不相同：
  * 1. 未提供有效 taskId ⇒ 失败关闭，不沿用当前绑定（缺失/非法/失真 number 均不得回退当前任务）；
  * 2. 任务不存在/加载不了 ⇒ **不改绑、不改路由**，向导停在原任务，AI 应改用 list_tasks 核对；
- * 3. 已切换但文件列表读取失败 ⇒ 已改绑，但结论不可用，AI 应稍后重试或让用户在界面上确认。
+ * 3. 已切换但文件列表读取失败 ⇒ 已改绑，但结论不可用，AI 应稍后重试或让用户在界面上确认；
+ * 4. 预取/绑定代次过期（期间出现更新的绑定意图，或详情未能应用）⇒ **未改绑、未创建会话**，
+ *    返回明确 STALE 回执，不得宣称"已切换到任务 #旧目标"，也不得用文件加载失败文案冒充；
+ *    当前任务与会话保持为最新意图。
  *
  * `target === taskId.value` **不代表加载已完成** —— 同一 id 的绑定可能是
  * 由 watch（`navigate_to`）刚发起的、仍在途；此处先 `await` 那次在途绑定再放行。
- * 异 id 的在途绑定按既有竞态口径处理（不新增序号守卫）。
+ * 异 id 的绑定与 watch 共用同一条 `bindingSequence` 竞态守卫：本函数在预取详情前先占用绑定代次，
+ * 并把同一代次传入 {@link applyTaskBinding}（不重新分配）；预取或提交期间若出现更新的绑定意图，
+ * 本次按过期丢弃（不改绑、不创建会话），保证只最新意图提交。
  */
 async function ensureTaskBoundForTool(rawTaskId: unknown): Promise<ToolTaskGate> {
   const target = toTaskIdText(rawTaskId)
   if (target === null) {
     return {
       ok: false,
+      state: 'INVALID_ARGUMENT',
       message: '缺少有效的任务 ID（正十进制整数）：未执行本动作。请核对传入的 taskId 后重试'
     }
   }
@@ -2578,16 +2640,18 @@ async function ensureTaskBoundForTool(rawTaskId: unknown): Promise<ToolTaskGate>
       if (!outcome.taskOk) {
         return {
           ok: false,
+          state: 'TASK_LOAD_FAILED',
           message: `任务 #${target} 的绑定没有完成（任务不可加载）：未执行本动作`
               + `。请用 list_tasks 核对任务号后重试，或提示用户在任务中心打开目标任务`
         }
       }
       if (!outcome.filesOk) {
-        return {ok: false, message: filesLoadFailedMessage(target)}
+        return {ok: false, state: 'FILES_LOAD_FAILED', message: filesLoadFailedMessage(target)}
       }
     }
     return {ok: true, isSwitched: false}
   }
+  const sequence = allocateBindingSequence()
   let preloaded: Task
   try {
     preloaded = await tasksApi.getTask(target)
@@ -2596,15 +2660,36 @@ async function ensureTaskBoundForTool(rawTaskId: unknown): Promise<ToolTaskGate>
     const current = taskId.value === null ? '未绑定任务' : `绑定任务 #${taskId.value}`
     return {
       ok: false,
+      state: 'TASK_LOAD_FAILED',
       message: `任务 #${target} 无法加载（${reason}）：未切换向导，当前仍${current}。`
           + `请用 list_tasks 核对任务号后重试，或提示用户在任务中心打开目标任务`
     }
   }
-  const outcome = await applyTaskBinding(target, preloaded)
+  const outcome = await applyTaskBinding(target, preloaded, sequence)
+  if (outcome.stale === true) {
+    return {ok: false, state: 'STALE', message: staleBindingMessage(target)}
+  }
+  if (!outcome.taskOk) {
+    return {ok: false, state: 'TASK_LOAD_FAILED', message: bindingNotAppliedMessage(target)}
+  }
   if (!outcome.filesOk) {
-    return {ok: false, message: filesLoadFailedMessage(target)}
+    return {ok: false, state: 'FILES_LOAD_FAILED', message: filesLoadFailedMessage(target)}
   }
   return {ok: true, isSwitched: true}
+}
+
+/** 预取/绑定代次过期（未改绑）：明确 STALE 回执，不宣称已切换，也不复用文件加载失败文案。 */
+function staleBindingMessage(target: string): string {
+  const current = taskId.value === null ? '未绑定任务' : `绑定任务 #${taskId.value}`
+  return `任务 #${target} 的预取绑定已过期（STALE：期间出现更新的任务绑定），本次未改绑、未执行本动作；`
+      + `当前仍${current}。请针对当前任务重试，或提示用户在任务中心打开目标任务`
+}
+
+/** 任务详情未能应用（未改绑，非文件失败）：不得复用"已切换但文件列表失败"文案。 */
+function bindingNotAppliedMessage(target: string): string {
+  const current = taskId.value === null ? '未绑定任务' : `绑定任务 #${taskId.value}`
+  return `任务 #${target} 的任务详情未能应用（未改绑、未执行本动作）；当前仍${current}`
+      + '。请用 list_tasks 核对任务号后重试，或提示用户在任务中心打开目标任务'
 }
 
 /** 文件列表读取失败（"已切换但结论不可用"）的统一文案。 */
@@ -2897,12 +2982,15 @@ function registerHandlers(): void {
 }
 
 onMounted(async () => {
+  // 必须在 enterPage 写入目标 taskId 之前捕获真实上一绑定；跨页重入时 workspace 仍是
+  // 离开前的任务（或 null），不能把目标 taskId 当 previous（否则 A→其他页→B 会误保留 A 会话）。
+  const previousBinding = workspace.taskId
   workspace.enterPage({pageId: 'export', page: 'export', taskType: 'EXPORT', step: head(STEP_KEYS)!, taskId: taskId.value})
   // 声明 AI 当前页（换页才推进 epoch），再注册两个新区域
   noteAiPage('export')
   registerHandlers()
   await ai.retryIdentitySession()
-  const taskLoad = ai.identity !== null ? loadTask() : Promise.resolve()
+  const taskLoad = ai.identity !== null ? loadTask(undefined, previousBinding) : Promise.resolve()
   await Promise.all([canLoadDefinitions(), taskLoad])
   await nextTick()
   registerAiExportRegions()
@@ -2954,6 +3042,7 @@ async function createAndBindTask(): Promise<void> {
       ElMessage.error(taskStore.actionError ?? t('views.export.msg.taskCreateFailed'))
       return
     }
+    ai.recordCreatedTaskForBinding(String(created.id))
     await applyTaskBinding(String(created.id))
     ElMessage.success(t('views.export.msg.taskCreated', {id: created.id}))
   } finally {
@@ -2967,9 +3056,10 @@ async function createAndBindTask(): Promise<void> {
  * 必须由本页自己跟上 —— 否则 URL 已带 `?taskId=N` 而 `workspace.taskId` 仍是 null，
  * 紧随的页面动作与上下文都会指向旧任务。
  *
- * 绑定走 {@link applyTaskBinding}（与跨任务执行器同一条链路）：先同步绑 workspace
- * （与 onMounted 同序），再拉详情与导出结果；AI 侧的"绑定完成"判据因此立刻成立，
- * 不必等 `/tasks/{id}` 回来（详情慢或失败时，向导自身的空/错误态照旧展示）。
+ * 绑定走 {@link applyTaskBinding}（与跨任务执行器同一条链路）：先确认任务详情可加载，
+ * 校验通过后才复位页面、提交 workspace 绑定与任务会话并拉取导出结果；加载失败保持原绑定与原会话。
+ * 绑定代次在 applyTaskBinding 发起时分配，较早发起的详情即使更晚返回也不得覆盖较新绑定。
+ * AI 侧以 workspace.taskId 落到目标作为绑定完成判据（详情返回后才成立）。
  * query 变为无 taskId 时不动绑定（导航回同一向导不该把已打开的任务清掉）。
  */
 watch(
