@@ -4585,6 +4585,12 @@ public class ResilientChatService {
         }
         String trailingText = transcriptTrailingText(out);
         String joined = joinedAssistantText(buildTerminalEntries(snapshot.getRunId(), snapshot, history, true));
+        if (StringUtils.isNotEmpty(finalText)
+                && Strings.CS.equals(finalText, joined)
+                && Strings.CS.equals(finalText, trailingText)) {
+            // 非空终稿已完整落在历史 assistant 且原始未归属尾段同文，无需裁剪即可进入既有恢复。
+            return null;
+        }
         if (StringUtils.isNotEmpty(trailingText)
                 && ObjectUtils.notEqual(finalText, joined + trailingText)
                 && Strings.CS.startsWith(trailingText, joined)

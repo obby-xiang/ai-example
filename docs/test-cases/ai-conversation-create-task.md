@@ -535,3 +535,28 @@
 - 清理：任务启动的后端/前端进程已终止，8081/5202 无监听，主仓临时 `backend/target/config-mgr.jar` 已删除恢复；未读取/打印 `model.env`，未使用 CU。
 - NOT_RUN：真实 Redis Cluster/多实例、真实浏览器有界面人工观察、其他页面/工具场景；空/空白 reasoning 的独立上游风险按既有本地省略控制登记，不宣称由本任务根治。
 - 同步说明：本批提交前 main 已前移至 `957a65bd`（含 §22 resume-cycle-single-flight Task 2），本节由 worktree §22 顺延为 §23，生产/测试文件与双方文档内容均保留。
+
+## 24. 最终正文恢复前置判据修复（transcript-terminal-integrity Task 2）
+
+本节验收 `finalTextRecoveryFailure` 在既有裁剪前只对“非空终稿已完整落于历史 assistant（`joined == finalText`）且归档原始未归属尾段同文（`trailingText == finalText`）”增加精确早退，使其进入既有 `recoverTerminalEntries`；其他等式、`archivedTranscriptFullText`、`persisted` 校验与 `withRecoveredFinalAssistant` 同文去重均保持不变。
+
+| 用例编号 | 场景 | 前置/输入 | 预期 | 实际证据 |
+| --- | --- | --- | --- | --- |
+| `terminal-recovery-plain-final-same-tail` | 非空终稿与原始尾段同文正向恢复 | 历史含工具对与最终 plain assistant（正文=终稿）；归档含工具前正文和同文最终正文作为未归属尾段；持久化 Transcript 缺最终 assistant；走包级 `recoverTerminalTranscript` | 旧代码 `final_text_mismatch` RED；修复后实际 append/reread 成功、最终 plain assistant 恰好一次、二次恢复幂等（append/remove 不增） | `TerminalTranscriptRecoveryTest.plainFinalAssistantInHistoryWithSameArchiveTailRecoversOnceAndIsIdempotent`；`task-2-red.log`、`task-2-green-focused.log`、`task-2-green-batch.log` |
+| `terminal-recovery-different-final-text` | 不同终稿负例 | 历史/尾段同文“实际尾段”，快照终稿为“期望终稿”，归档含工具前正文 | 仍 `final_text_mismatch`，append/remove 均为 0，持久化无写入 | `TerminalTranscriptRecoveryTest.recoveryRejectsDifferentFinalTextWhenJoinedAndTrailingMatchEachOther` |
+| `terminal-recovery-prefix-evidence-insufficient` | 证据不足前缀负例 | `joined` 只是严格前缀、原始 `trailingText != finalText`，既有 `recoveredTrailingText` 无法形成合法余段 | 仍 `final_text_mismatch`，append/remove 均为 0，持久化无写入 | `TerminalTranscriptRecoveryTest.recoveryRejectsPrefixOnlyEvidenceThatCannotCompleteFinalText` |
+| `terminal-recovery-no-trailing-text` | 无尾段负例 | 归档只有工具前正文和工具段，无未归属尾段；快照终稿非空且历史含最终 plain assistant | 仍 `final_text_mismatch`，append/remove 均为 0，持久化无写入 | `TerminalTranscriptRecoveryTest.recoveryRejectsPlainFinalAssistantWhenArchiveHasNoTrailingText` |
+| `terminal-recovery-empty-final-reasoning-only` | 空终稿+仅推理尾段负例 | 归档含其他正文（`archivedText != finalText`），尾段只有 reasoning 无 text；`finalText=""`、历史 assistant 拼接为空、持久化终稿缺失但含其他正文 | 仍 `final_text_mismatch`，append/remove 均为 0，防止新早退缺少非空守卫回归 | `TerminalTranscriptRecoveryTest.emptyFinalTextWithReasoningOnlyTailStaysFinalTextMismatch` |
+| `terminal-recovery-partial-plain-existing-control` | 既有合法前缀恢复控制 | 历史只含部分正文“前”，归档含“前”“后”两段；修订前后均须恢复“后”且二次恢复幂等 | 保持既有裁剪恢复，不被新早退或负例改成拒绝 | `TerminalTranscriptRecoveryTest.partialPlainAssistantPlusArchiveTailRecoversRemainingFinalText` |
+| `terminal-recovery-real-review-plain` | 真实复核工具后纯文本 | 真实 htax 库任务 #801（PRECHECK COMPLETED）、真实浏览器发送复核提示；任务 #835 同会话全流程再验 | `start_review` → `generative_form` 复核卡提交 → `outcome=ok` 纯文本；无 error 帧、无 `AI_TRANSCRIPT_INCOMPLETE`、刷新 history 一致 | `<LOGIC_ITEMS>/transcript-terminal-integrity/rev/real-task2/review801/result.json`、`import-flow-2/fullflow-result.json` |
+| `terminal-recovery-real-precheck-plain` | 真实预检工具后纯文本 | 任务 #835 真实浏览器创建导入任务、选择配置、上传预检并提交 `start_precheck` 确认卡 | `start_precheck` 工具成功 + 工具后纯文本；预检作业 #675 COMPLETED/errorCount 0；无 error/incomplete | `<LOGIC_ITEMS>/transcript-terminal-integrity/rev/real-task2/import-flow-2/fullflow-result.json`、`precheck833-history.json` |
+| `terminal-recovery-real-export-plain` | 真实导出工具后纯文本 | 任务 #834 真实浏览器创建导出任务、选择 27 个配置项、提交 `start_export` 筛选启动卡（会话 `1798262583615`，恢复挂起确认卡提交） | `start_export` 工具 ok、导出作业 #674 COMPLETED、任务 COMPLETED/EXPORT；工具后纯文本、`outcome=ok`、无 error/incomplete、刷新 history 10 条一致 | `<LOGIC_ITEMS>/transcript-terminal-integrity/rev/real-task2/export-resume/result.json`、`export-flow/result.json` |
+
+共同证据与 NOT_RUN 口径：
+
+- RED（修复前）：`task-2-red.log` 6 run / 1 failure——仅新增正向用例 `plainFinalAssistantInHistoryWithSameArchiveTailRecoversOnceAndIsIdempotent` 在 `stage=final_text_mismatch` 失败（`historyComplete=false`）；3 个负向控制、空终稿负例与既有合法前缀控制均通过。
+- GREEN（修复后）：聚焦 `task-2-green-focused.log` 6/0；全类与相关 Transcript 批 `task-2-green-batch.log` `Tests run: 269, Failures: 0, Errors: 0, Skipped: 0`（`TerminalTranscriptRecoveryTest` 78、`TerminalFrameRecoveryTest` 27、`TerminalToolPairingTest` 12、`TranscriptWritePointsTest` 19、`TranscriptEntriesTest` 40、`TranscriptEntryTest` 1、`EmptyReplyTerminalTest` 71、`SystemRejectedTranscriptTest` 9、`CancelTranscriptRecoveryTest` 12）。
+- 编译与打包：`task-2-compile.log` 419 源文件 BUILD SUCCESS；`task-2-package.log` 退出码 0、`BUILD SUCCESS`（真实回归启动用 jar 由该次打包生成）。
+- 真实服务/模型（worktree 同步 `origin/main` `8daae1f1` 后）：按 htax 库、8081/5202、`deepseek-flash`、`keyRef=ENV`、`redis.available=true` 启动并核查日志/健康（`rev/real-task2/health.json`）；日志 `ERROR=0`、`AI_TRANSCRIPT_INCOMPLETE=0`、无 HTTP 400；WARN 仅既有 `ResumeNotifyListener` 未确认退订、工具结果非 JSON 按纯文本回退与 `RedisFrameStore` 事件日志字节预算裁剪（预算保护，字节上限内不影响 delta 读取）。
+- 清理：任务启动的后端/前端进程已终止，8081/5202 无监听，主仓临时 `backend/target/config-mgr.jar` 已删除恢复；未读取/打印 `model.env`，未使用 CU。
+- NOT_RUN：真实 Redis Cluster/多实例、有界面人工观察、真实旧故障归档生产数据回放（静态与构造夹具已覆盖）；自动恢复逻辑的广泛场景仍按既有边界登记。

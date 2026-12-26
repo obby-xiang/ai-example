@@ -1668,6 +1668,127 @@ class TerminalTranscriptRecoveryTest {
                 .map(TranscriptEntry::text).toList()).containsExactly("前", "后");
     }
 
+    @Test
+    void plainFinalAssistantInHistoryWithSameArchiveTailRecoversOnceAndIsIdempotent() {
+        String finalText = "最终正文";
+        PendingToolCall tool = pendingCall("tool-1", AiToolNames.CREATE_TASK, PendingToolCall.KIND_FRONTEND);
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(tool));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(tool));
+        AssistantMessage toolAssistant = AssistantMessage.builder().content("")
+                .toolCalls(List.of(toolCall("tool-1"))).build();
+        List<Message> history = List.of(new UserMessage("问"), toolAssistant, response("tool-1"),
+                assistant(finalText, "final"));
+        RunSnapshot snapshot = snapshot(history, finalText);
+        seedArchiveFrames(List.of(Map.of("kind", "text", "text", "工具前正文"),
+                Map.of("toolCallId", "tool-1"), Map.of("kind", "text", "text", finalText)));
+        emitter();
+
+        Object result = recover(snapshot);
+
+        assertThat(historyComplete(result)).isTrue();
+        assertThat(this.appendCalls).isEqualTo(1);
+        assertThat(this.removeCalls).isZero();
+        assertThat(plainAssistantTexts()).containsExactly(finalText);
+        int appends = this.appendCalls;
+        int removes = this.removeCalls;
+
+        Object second = recover(snapshot);
+
+        assertThat(historyComplete(second)).isTrue();
+        assertThat(this.appendCalls).isEqualTo(appends);
+        assertThat(this.removeCalls).isEqualTo(removes);
+        assertThat(plainAssistantTexts()).containsExactly(finalText);
+        assertThat(this.persisted).extracting(TranscriptEntry::entryId).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void recoveryRejectsDifferentFinalTextWhenJoinedAndTrailingMatchEachOther() {
+        String actualTail = "实际尾段";
+        PendingToolCall tool = pendingCall("tool-1", AiToolNames.CREATE_TASK, PendingToolCall.KIND_FRONTEND);
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(tool));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(tool));
+        AssistantMessage toolAssistant = AssistantMessage.builder().content("")
+                .toolCalls(List.of(toolCall("tool-1"))).build();
+        List<Message> history = List.of(new UserMessage("问"), toolAssistant, response("tool-1"),
+                assistant(actualTail, "final"));
+        RunSnapshot snapshot = snapshot(history, "期望终稿");
+        seedArchiveFrames(List.of(Map.of("kind", "text", "text", "工具前正文"),
+                Map.of("toolCallId", "tool-1"), Map.of("kind", "text", "text", actualTail)));
+        emitter();
+
+        Object result = recover(snapshot);
+
+        assertThat(historyComplete(result)).isFalse();
+        assertThat(this.appendCalls).isZero();
+        assertThat(this.removeCalls).isZero();
+        assertThat(this.persisted).isEmpty();
+        assertRecoveryStage("final_text_mismatch");
+    }
+
+    @Test
+    void recoveryRejectsPrefixOnlyEvidenceThatCannotCompleteFinalText() {
+        List<Message> history = List.of(new UserMessage("问"), assistant("前缀", "partial"));
+        RunSnapshot snapshot = snapshot(history, "前缀完整终稿");
+        seedArchiveFrames(List.of(Map.of("kind", "text", "text", "前缀残片")));
+        emitter();
+
+        Object result = recover(snapshot);
+
+        assertThat(historyComplete(result)).isFalse();
+        assertThat(this.appendCalls).isZero();
+        assertThat(this.removeCalls).isZero();
+        assertThat(this.persisted).isEmpty();
+        assertRecoveryStage("final_text_mismatch");
+    }
+
+    @Test
+    void recoveryRejectsPlainFinalAssistantWhenArchiveHasNoTrailingText() {
+        String finalText = "最终正文";
+        PendingToolCall tool = pendingCall("tool-1", AiToolNames.CREATE_TASK, PendingToolCall.KIND_FRONTEND);
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(tool));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(tool));
+        AssistantMessage toolAssistant = AssistantMessage.builder().content("")
+                .toolCalls(List.of(toolCall("tool-1"))).build();
+        List<Message> history = List.of(new UserMessage("问"), toolAssistant, response("tool-1"),
+                assistant(finalText, "final"));
+        RunSnapshot snapshot = snapshot(history, finalText);
+        seedArchiveFrames(List.of(Map.of("kind", "text", "text", "工具前正文"),
+                Map.of("toolCallId", "tool-1")));
+        emitter();
+
+        Object result = recover(snapshot);
+
+        assertThat(historyComplete(result)).isFalse();
+        assertThat(this.appendCalls).isZero();
+        assertThat(this.removeCalls).isZero();
+        assertThat(this.persisted).isEmpty();
+        assertRecoveryStage("final_text_mismatch");
+    }
+
+    @Test
+    void emptyFinalTextWithReasoningOnlyTailStaysFinalTextMismatch() {
+        this.persisted.add(TranscriptEntries.assistant(RUN_ID, 1L, 2L, "历史其他正文", List.of(), null));
+        PendingToolCall tool = pendingCall("tool-1", AiToolNames.CREATE_TASK, PendingToolCall.KIND_FRONTEND);
+        when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(tool));
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(tool));
+        AssistantMessage toolAssistant = AssistantMessage.builder().content("")
+                .toolCalls(List.of(toolCall("tool-1"))).build();
+        List<Message> history = List.of(new UserMessage("问"), toolAssistant, response("tool-1"));
+        RunSnapshot snapshot = snapshot(history, "");
+        seedArchiveFrames(List.of(Map.of("kind", "text", "text", "工具前正文"),
+                Map.of("toolCallId", "tool-1"), Map.of("kind", "reasoning", "text", "只有推理")));
+        emitter();
+
+        Object result = recover(snapshot);
+
+        assertThat(historyComplete(result)).isFalse();
+        assertThat(this.appendCalls).isZero();
+        assertThat(this.removeCalls).isZero();
+        assertThat(this.persisted).singleElement()
+                .satisfies(entry -> assertThat(entry.text()).isEqualTo("历史其他正文"));
+        assertRecoveryStage("final_text_mismatch");
+    }
+
     /**
      * 正向 characterization（手工 seed 完整归档，不覆盖“尾段尚未落档”的失败写点；
      * 真实 R5 复现见 {@code EmptyReplyTerminalTest#reasoningTailIsArchivedBeforeFailureTranscriptWrite}）：
@@ -2065,6 +2186,36 @@ class TerminalTranscriptRecoveryTest {
             this.persisted.addAll(byId.values());
             return true;
         }).when(this.transcript).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
+    }
+
+    private void seedArchiveFrames(List<Map<String, Object>> segments) {
+        long seq = 1L;
+        this.frames.seed(RUN_ID, transcriptFrame(seq++, "start", Map.of("sessionId", "s-transcript-recovery")));
+        for (Map<String, Object> segment : segments) {
+            if (segment.containsKey("toolCallId")) {
+                Map<String, Object> toolCallId = Map.of("toolCallId", segment.get("toolCallId"));
+                this.frames.seed(RUN_ID, transcriptFrame(seq++, "tool_start", toolCallId));
+                this.frames.seed(RUN_ID, transcriptFrame(seq++, "tool_result", toolCallId));
+                continue;
+            }
+            Map<String, Object> delta = new java.util.LinkedHashMap<>(segment);
+            delta.put("messageId", "assistant-" + RUN_ID);
+            this.frames.seed(RUN_ID, transcriptFrame(seq++, "delta", delta));
+        }
+        this.frames.seed(RUN_ID, transcriptFrame(seq++, "error",
+                Map.of("code", ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "message", "incomplete")));
+    }
+
+    private List<String> plainAssistantTexts() {
+        return this.persisted.stream()
+                .filter(entry -> "assistant".equals(entry.kind()) && entry.toolCalls().isEmpty())
+                .map(TranscriptEntry::text)
+                .toList();
+    }
+
+    private void assertRecoveryStage(String stage) {
+        assertThat(this.recoveryLogs.list).map(ILoggingEvent::getFormattedMessage)
+                .anyMatch(line -> line.contains("stage=" + stage));
     }
 
     private InMemoryFrameStore archiveWithoutTail() {
