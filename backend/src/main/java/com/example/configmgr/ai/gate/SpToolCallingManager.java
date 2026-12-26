@@ -1645,7 +1645,10 @@ public class SpToolCallingManager implements ToolCallingManager {
         TurnBudgetOutcome budget = applyTurnBudget(state.runId, state.snapshot, state.prompt, chatResponse,
                 state.assistant, modelHistory, persistedHistory, state.budgetArmed, stepWrapped);
         persistToolSteps(state.runId, state.stepsUsed);
-        boolean settled = isToolHopSettled(state.runId, budget.persistedHistory());
+        List<String> settledToolCallIds = pendings.stream()
+                .map(PendingToolCall::getToolCallId)
+                .toList();
+        boolean settled = isToolHopSettled(state.runId, budget.persistedHistory(), settledToolCallIds);
         if (settled) {
             commitTurnText(state.prompt);
         }
@@ -5539,19 +5542,31 @@ public class SpToolCallingManager implements ToolCallingManager {
     /**
      * 落定本跳聚合消息。写口抛错时不提交正文段；不做 messageJson 读回对账，
      * 持久化身份由本跳 assistant(tool_calls) 自身承担。
+     *
+     * <p>写口分流：准备期已 {@code saveSuspended} 的受保护挂起轮（权威快照为
+     * {@code SUSPENDED} 且当前 {@code inFlightToolCalls} 非空）只走
+     * {@link RunStore#isToolHopSettledSavedUnlessCancelled(RunSnapshot, List)}，期望列表来自同一有序
+     * 结算批次；专用写返回 {@code false} 不回退普通写，仅保留写后复读对账。其他批次（预算已武装、
+     * 无挂起条目、普通 {@code RUNNING+空 inFlight}）保留原普通 {@code save} + 写后复读。
      */
-    private boolean isToolHopSettled(String runId, List<Message> history) {
+    private boolean isToolHopSettled(String runId, List<Message> history, List<String> expectedToolCallIds) {
         history = SyntheticMessages.withoutCorrectionInstruction(history);
         RunSnapshot snapshot = this.store.get(runId);
         if (snapshot == null) {
             return false;
         }
+        boolean suspendedSource = RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
+                && CollectionUtils.isNotEmpty(snapshot.getInFlightToolCalls());
         snapshot.setMessageJson(this.codec.serializeAll(history));
         snapshot.setInFlightToolCalls(new ArrayList<>());
         snapshot.setAssistantContent(null);
         snapshot.setStatus(RunSnapshot.RUNNING);
         snapshot.setRound(snapshot.getRound() + 1);
-        this.store.save(snapshot);
+        if (suspendedSource) {
+            this.store.isToolHopSettledSavedUnlessCancelled(snapshot, expectedToolCallIds);
+        } else {
+            this.store.save(snapshot);
+        }
         try {
             RunSnapshot latest = this.store.get(runId);
             // 只核对本跳序号与运行态，不比较整份 messageJson。

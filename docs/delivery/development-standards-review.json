@@ -502,6 +502,77 @@
           "reason": "逐文件逐 hunk 核对最终暂存 4 文件（2 纳管 + 1 测试排除 + ledger 排除），fingerprint=sha256:aef7de5533bb168a08d6d19060ba9a6c5f79f54dc3af9dc93d0673ce9358a6c1；worktree 实际执行 IDEA Reformat Code（ConfirmGate.java ok）、clean compile 419 源文件 BUILD SUCCESS、批准范围回归 56 通过 + Recovery 20 skipped（Redis 6391 不可达，不计通过）；独立 DeepSeek agent-2114（含路径短复审）与 K3.1 Pro 终审 agent-2160 均 APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN，真实 Redis/浏览器/模型/多实例/滚动均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:04028600ba1388948dc8061eb83cef4533a4be93716579f2268f51df2400b6d0",
+      "status": "reviewed",
+      "reason": "提交门禁逐文件逐 hunk 审查最终暂存 8 文件（4 纳管：RunStore.java、SpToolCallingManager.java、docs/superpowers/plans/2026-12-25-tool-hop-settlement-fix.md、docs/test-cases/ai-conversation-create-task.md；4 测试/替身按 v4 排除；ledger 自身排除）：RunStore 新增 tool-hop-settled 意图常量、两 Lua 共享 tool_hop_ids_match 严格逐项同序等长匹配、无租约 ARGV[5]/持租 ARGV[6]、isToolHopSettledSavedUnlessCancelled 复用 isPersisted 且入口拒绝非 RUNNING 目标（含 CANCELLED）、AiJsonUtils.OBJECT_MAPPER 序列化期望数组；SpToolCallingManager settleBatch 传同一有序 pendings 的 toolCallId，isToolHopSettled 仅在权威 SUSPENDED+非空 inFlight 时走专用写且 false 不回退普通 save，其他批次保留普通 save+写后复读；普通写保护/取消/stale fence/既有索引联动未放宽。已同步 origin/main 7e2f42b5（原 4aa76008 之后前移）：6 文件干净应用到 main，docs/test-cases 与对方 §14–§18 冲突保留双方全文，本批顺延为 §19/§19.1；新增文档绝对路径改为 <LOGIC_ITEMS> 占位符。worktree/main 执行 IDEA Reformat Code 对两个生产类返回 ok（无格式 diff）；main clean compile 419 源文件 BUILD SUCCESS；main 目标审批范围回归 RunStoreTerminalGuardTest 50/0/0/0（含真实 Redis 两脚本 EVAL 与 tool-hop-target-cancelled 行、Skipped 0）、SpToolCallingManagerRecoveryTest 10/1（唯一失败 missingSnapshotIsRecoveredFromEnvelopeAndDangerToolWaitsForApproval 有 redis-suspended-read-guard task-2-baseline.log BASE 对照），合计 60/1；真实浏览器/真实模型、Redis Cluster/多实例、TurnBudget/ResumeKind 等未做 BASE 独立对照项仍按报告标 NOT_RUN/BASE 未证实。独立 DeepSeek 返修审查经 DOC-COUNT-FIX 短复审 APPROVED，K3.1 Pro FINAL-REVIEW-2 APPROVED；git diff --cached --check EXIT=0；推送后回归在提交时为 NOT_RUN。",
+      "reviewedAt": "2026-12-26T12:03:06+08:00",
+      "reviewer": "提交门禁逐 hunk 自检（DeepSeek/deepseek-flash agent-2119）；独立 DeepSeek 返修审查（含 DOC-COUNT-FIX-REVIEW）APPROVED；K3.1 Pro FINAL-REVIEW-2 APPROVED",
+      "specChanges": [
+        {
+          "change": "RunStore/SpToolCallingManager 新增目标绑定 tool-hop-settled 显式意图：仅状态键与当前快照均 SUSPENDED、合法非空 inFlight 且当前结算批 toolCallId 逐项同序等长匹配、目标 RUNNING 时允许工具跳结算写 RUNNING；Java 入口拒绝所有非 RUNNING 目标（含 CANCELLED），专用写 false 不回退普通写；普通 save/resume/provider-gone 复用路径不变。",
+          "reason": "修复 BASE 4aa76008 挂起写守卫使正常工具跳结算仍以普通 save(RUNNING) 被拒的 G13 兼容回归，同时保持普通写无 bypass 与目标绑定；批准计划及 PLAN-REVIEW 两次 APPROVED，终审两项 IMPORTANT 经返修与 FINAL-REVIEW-2 APPROVED 闭环。",
+          "impact": "仅影响受保护挂起轮工具跳结算写口及新增公开意图；budgetArmed/无挂起/普通 RUNNING 批次仍走原普通 save+复读；旧/缺失/额外/乱序/空白期望、CANCELLED/FAILED 目标、非法源、取消与 stale fence 均拒绝；新增 14 个 tool-hop 真实 Redis 矩阵行（总 47 行、HEAD 33 行）与无租约/持租/InMemory 负例通过；真实浏览器/模型、Redis Cluster/多实例 NOT_RUN。"
+        },
+        {
+          "change": "docs/test-cases/ai-conversation-create-task.md 在 main 已前进至 §14–§18 后新增 G13 工具跳结算测试用例 §19/§19.1（原 worktree §14 顺延），并同步 docs/superpowers/plans/2026-12-25-tool-hop-settlement-fix.md 的绝对路径为 <LOGIC_ITEMS> 占位符。",
+          "reason": "保留 origin/main 已合并的既有章节与 G13 文档全文，避免合并覆盖他批记录，并使新增文档通过预提交绝对路径扫描。",
+          "impact": "仅新增/顺延文档章节与占位符，不改既有用例正文；§19 记录 tool-hop-settled 合法结算、FAILED/CANCELLED 目标拒绝、非法源/取消/fence、普通批次对照、InMemory、真实 Redis 矩阵与真实浏览器 NOT_RUN 边界。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 settleBatch 从同一有序 pendings 生成 settledToolCallIds 传入 isToolHopSettled；isToolHopSettled 在本地清空 inFlight/置 RUNNING 前判定权威快照 SUSPENDED+非空 inFlight，是则只调用 isToolHopSettledSavedUnlessCancelled 且 false 不回退普通 save，否则保留普通 store.save；两分支保留写后复读；Javadoc 同步；导入语句未变；IDEA Reformat Code 返回 ok 无格式差异，main clean compile 419 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 SNAPSHOT_WRITE_INTENT_TOOL_HOP_SETTLED、共享 helper tool_hop_ids_match 严格逐项同序等长匹配、两 Lua 意图白名单/目标绑定/ARGV[5]/ARGV[6] 与取消吸收/fence 原顺序；isToolHopSettledSavedUnlessCancelled 复用 isPersisted 并在入口拒绝 null 快照与所有非 RUNNING 目标（含 CANCELLED）、空列表与空白 ID；serializeExpectedToolCallIds 复用 AiJsonUtils.OBJECT_MAPPER；Javadoc 与行为同步；IDEA Reformat Code 返回 ok 无格式差异，main clean compile 419 源文件 BUILD SUCCESS，RunStoreTerminalGuardTest 50/0 含真实 Redis EVAL。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-25-tool-hop-settlement-fix.md",
+          "status": "checked",
+          "reason": "新增已批准计划文档（43 行），Spec 行两处本机盘符绝对路径按预提交规则改为 <LOGIC_ITEMS> 占位符，其余计划正文与批准版本一致；不改任何生产/测试语义。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "在 main 现有 §14–§18 之后保留对方全文并新增 §19/§19.1（原 worktree §14 顺延），记录 tool-hop-settled 合法结算、FAILED/CANCELLED 目标拒绝、非法源与 stale fence、非挂起普通批次对照、InMemory、真实 Redis 47 行矩阵、返修 RED/GREEN 日志与真实浏览器/模型 NOT_RUN 边界；两处本机绝对路径改为 <LOGIC_ITEMS> 占位符；未改写既有章节。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "复用既有 Spring Data Redis RedisScript、CollectionUtils/StringUtils、AiJsonUtils.OBJECT_MAPPER 与 RunStore 既有 isPersisted/守卫路径；未新增依赖、import、mapper 或第二套工具库，Lua 共享 helper 复用现有 cjson 解码。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新公开布尔方法使用 is 前缀 isToolHopSettledSavedUnlessCancelled；入口复用 CollectionUtils.isEmpty 与 StringUtils::isBlank 正向语义，无裸空判断、BooleanUtils 误用、包装类型 == 或废弃 API；两生产方法/分支行数保持既有规模，多行 Javadoc 与当前行为同步，文件 UTF-8/空格缩进；IDEA Reformat Code 对两个生产文件返回 ok。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "serializeExpectedToolCallIds 仅在序列化异常时抛出带 runId 上下文的 IllegalStateException，不吞异常；新增 Lua 分支不新增日志或 catch，既有写权限/拒写日志文案与分流保持；无敏感数据或 Prompt 输出。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批为后端 RunStore/SpToolCallingManager 工具跳结算写口与测试文档，不改前端组件、i18n、SSE/Transcript 用户文案、卡片或页面交互；不存在 ToC 行为变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "新增 tool-hop-settled 意图仅允许 SUSPENDED+非空 inFlight 且 toolCallId 与当前结算批逐项同序等长匹配、目标 RUNNING 的原子写；复用同槽快照/状态键与持租 fence、取消吸收及写后复读，普通写无 bypass，resume/provider-gone 不复用；special 写 false 无普通回退；真实 Redis 两脚本 47 行矩阵与 InMemory/FakeLeaseRedis 同口径，Cluster/多实例/滚动 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 SSE/流式解析、UTF-8 编解码、截断、代理对或字素簇处理；新增 Lua/Java 比较均为 toolCallId 精确字符串同序匹配，文档与代码 UTF-8 且无新增本机绝对路径（已用 <LOGIC_ITEMS> 占位）。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查最终暂存 8 文件（4 纳管 + 4 测试排除 + ledger 自身排除），fingerprint=sha256:04028600ba1388948dc8061eb83cef4533a4be93716579f2268f51df2400b6d0；IDEA Reformat Code 两生产文件 ok、main clean compile 419 源文件 BUILD SUCCESS、main 目标回归 RunStoreTerminalGuardTest 50/0/0/0（真实 Redis EVAL Skipped 0）与 SpToolCallingManagerRecoveryTest 10/1（唯一失败有 redis-suspended-read-guard task-2-baseline.log BASE 对照）；独立 DeepSeek 返修审查与 DOC-COUNT-FIX-REVIEW APPROVED、K3.1 Pro FINAL-REVIEW-2 APPROVED；git diff --cached --check EXIT=0；真实浏览器/模型、Cluster/多实例、TurnBudget/ResumeKind 等 BASE 未证实项与推送后回归在提交时按报告 NOT_RUN/BASE 未证实。"
+        }
+      }
     }
   ]
 }

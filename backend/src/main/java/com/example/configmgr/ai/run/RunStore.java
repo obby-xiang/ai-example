@@ -562,6 +562,12 @@ public class RunStore {
     private static final String SNAPSHOT_WRITE_INTENT_PROVIDER_GONE = "provider-gone";
 
     /**
+     * 显式工具跳结算意图：仅允许当前受保护挂起轮（状态键与快照均 {@code SUSPENDED}、合法非空
+     * {@code inFlightToolCalls}）的 toolCallId 与当前结算批次逐项同序等长匹配时结算回 {@code RUNNING}。
+     */
+    private static final String SNAPSHOT_WRITE_INTENT_TOOL_HOP_SETTLED = "tool-hop-settled";
+
+    /**
      * fence 写：{@code fence ≤ 本次 epoch} 才写快照并把 fence 推到该 epoch（否则 0 = 拒写）。
      */
     private static final RedisScript<Long> FENCED_SET_SCRIPT = new DefaultRedisScript<>("""
@@ -668,6 +674,32 @@ public class RunStore {
               end
               return count == n
             end
+            local function tool_hop_ids_match(inflight, expected_raw)
+              if not is_non_empty_array(inflight) then
+                return false
+              end
+              if type(expected_raw) ~= 'string' or expected_raw == '' then
+                return false
+              end
+              local ok, expected = pcall(cjson.decode, expected_raw)
+              if not ok or not is_non_empty_array(expected) then
+                return false
+              end
+              local n = #inflight
+              if #expected ~= n then
+                return false
+              end
+              for i = 1, n do
+                local entry = inflight[i]
+                if type(entry) ~= 'table' or type(entry.toolCallId) ~= 'string' or entry.toolCallId == '' then
+                  return false
+                end
+                if type(expected[i]) ~= 'string' or expected[i] == '' or entry.toolCallId ~= expected[i] then
+                  return false
+                end
+              end
+              return true
+            end
             local function inflight_shape(raw)
               local i = skip_ws(raw, 1)
               if string.sub(raw, i, i) ~= '{' then
@@ -742,12 +774,14 @@ public class RunStore {
      * <li>取消吸收：状态键为 {@code CANCELLED}，或快照 {@code status=CANCELLED} /
      *     {@code cancelled=true} ⇒ 拒写（同脚本总是读取并解析当前快照）；</li>
      * <li>意图/目标核对：未知意图、{@code resume} 非 {@code RUNNING}、{@code provider-gone} 非
-     *     {@code FAILED} 一律拒写；普通写无绕过；</li>
+     *     {@code FAILED}、{@code tool-hop-settled} 非 {@code RUNNING} 一律拒写；普通写无绕过；</li>
      * <li>显式意图源校验：仅当状态键与当前快照均为 {@code SUSPENDED}、且当前
-     *     {@code inFlightToolCalls} 为合法非空数组时，才放行 {@code resume->RUNNING} 与
-     *     {@code provider-gone->FAILED}；快照缺失/坏 JSON、状态键缺失/非 SUSPENDED/与快照不一致、
-     *     非挂起源状态或非法 {@code inFlightToolCalls} 即使显式意图也失败关闭。合法非空数组直接
-     *     使用 cjson 结果短路，不扫描 raw；</li>
+     *     {@code inFlightToolCalls} 为合法非空数组时，才放行 {@code resume->RUNNING}、
+     *     {@code provider-gone->FAILED} 与 {@code tool-hop-settled->RUNNING}；快照缺失/坏 JSON、
+     *     状态键缺失/非 SUSPENDED/与快照不一致、非挂起源状态或非法 {@code inFlightToolCalls}
+     *     即使显式意图也失败关闭。{@code tool-hop-settled} 还要校验当前 {@code inFlightToolCalls}
+     *     每项的 {@code toolCallId} 与期望有序列表逐项同序等长匹配（空/非字符串/缺失/额外/乱序一律拒绝）。
+     *     合法非空数组直接使用 cjson 结果短路，不扫描 raw；</li>
      * <li>挂起保护（普通写）：当前状态键或当前快照表明 {@code SUSPENDED} 时，解析 {@code inFlightToolCalls}：
      *     缺省或 {@code []} = 非挂起工具轮（放行）；非空数组 = 受保护挂起轮；
      *     非数组/对象/非法结构、或 SUSPENDED 下快照缺失/坏 JSON = 无法证明安全（失败关闭，拒写）；
@@ -764,7 +798,8 @@ public class RunStore {
      *
      * @param KEYS[1] 快照键 / {@code KEYS[2]} 轻量状态键（与快照同槽）
      * @param ARGV[1] 快照 JSON / {@code ARGV[2]} TTL（毫秒）/ {@code ARGV[3]} 目标状态串 /
-     * {@code ARGV[4]} 意图（空 = 普通写；{@code resume} / {@code provider-gone}）
+     * {@code ARGV[4]} 意图（空 = 普通写；{@code resume} / {@code provider-gone} / {@code tool-hop-settled}）/
+     * {@code ARGV[5]} 工具跳结算期望的 toolCallId 有序 JSON 数组（仅 {@code tool-hop-settled} 使用）
     */
     private static final RedisScript<Long> TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT = new DefaultRedisScript<>("""
             -- TERMINAL_SET_IF_NOT_CANCELLED
@@ -790,7 +825,8 @@ public class RunStore {
             end
             local target = ARGV[3]
             local intent = ARGV[4] or ''
-            if intent ~= '' and intent ~= 'resume' and intent ~= 'provider-gone' then
+            if intent ~= '' and intent ~= 'resume' and intent ~= 'provider-gone'
+                and intent ~= 'tool-hop-settled' then
               return 0
             end
             if intent == 'resume' and target ~= 'RUNNING' then
@@ -799,11 +835,18 @@ public class RunStore {
             if intent == 'provider-gone' and target ~= 'FAILED' then
               return 0
             end
-            local explicit = (target == 'RUNNING' and intent == 'resume')
+            if intent == 'tool-hop-settled' and target ~= 'RUNNING' then
+              return 0
+            end
+            local explicit = (target == 'RUNNING' and (intent == 'resume' or intent == 'tool-hop-settled'))
                 or (target == 'FAILED' and intent == 'provider-gone')
             if explicit then
               if state ~= 'SUSPENDED' or not decoded or snapshot.status ~= 'SUSPENDED'
                   or not is_non_empty_array(snapshot.inFlightToolCalls) then
+                return 0
+              end
+              if intent == 'tool-hop-settled'
+                  and not tool_hop_ids_match(snapshot.inFlightToolCalls, ARGV[5] or '') then
                 return 0
               end
             elseif target == 'DONE' or target == 'FAILED' or target == 'RUNNING' then
@@ -847,7 +890,9 @@ public class RunStore {
      *
      * @param KEYS[1] 快照键 / {@code KEYS[2]} fence / {@code KEYS[3]} 轻量状态键
      * @param ARGV[1] 快照 JSON / {@code ARGV[2]} epoch / {@code ARGV[3]} TTL（毫秒）/
-     * {@code ARGV[4]} 目标状态串 / {@code ARGV[5]} 意图（空 = 普通写；{@code resume} / {@code provider-gone}）
+     * {@code ARGV[4]} 目标状态串 / {@code ARGV[5]} 意图（空 = 普通写；{@code resume} / {@code provider-gone} /
+     * {@code tool-hop-settled}）/ {@code ARGV[6]} 工具跳结算期望的 toolCallId 有序 JSON 数组（仅
+     * {@code tool-hop-settled} 使用）
      */
     private static final RedisScript<Long> FENCED_TERMINAL_SET_SCRIPT = new DefaultRedisScript<>("""
             -- FENCED_TERMINAL_SET
@@ -877,7 +922,8 @@ public class RunStore {
             end
             local target = ARGV[4]
             local intent = ARGV[5] or ''
-            if intent ~= '' and intent ~= 'resume' and intent ~= 'provider-gone' then
+            if intent ~= '' and intent ~= 'resume' and intent ~= 'provider-gone'
+                and intent ~= 'tool-hop-settled' then
               return 0
             end
             if intent == 'resume' and target ~= 'RUNNING' then
@@ -886,11 +932,18 @@ public class RunStore {
             if intent == 'provider-gone' and target ~= 'FAILED' then
               return 0
             end
-            local explicit = (target == 'RUNNING' and intent == 'resume')
+            if intent == 'tool-hop-settled' and target ~= 'RUNNING' then
+              return 0
+            end
+            local explicit = (target == 'RUNNING' and (intent == 'resume' or intent == 'tool-hop-settled'))
                 or (target == 'FAILED' and intent == 'provider-gone')
             if explicit then
               if state ~= 'SUSPENDED' or not decoded or snapshot.status ~= 'SUSPENDED'
                   or not is_non_empty_array(snapshot.inFlightToolCalls) then
+                return 0
+              end
+              if intent == 'tool-hop-settled'
+                  and not tool_hop_ids_match(snapshot.inFlightToolCalls, ARGV[6] or '') then
                 return 0
               end
             elseif target == 'DONE' or target == 'FAILED' or target == 'RUNNING' then
@@ -1871,9 +1924,11 @@ public class RunStore {
      * {@code inFlightToolCalls} 非空时，普通目标 {@code DONE} / {@code FAILED} / {@code RUNNING} 拒写；
      * SUSPENDED 下快照缺失/坏 JSON、{@code inFlightToolCalls} 非数组或非法结构同样失败关闭；
      * 非 SUSPENDED 状态下当前快照存在但不可解码同样失败关闭。
-     * 仅 {@link #isResumeRunningSavedUnlessCancelled(RunSnapshot)}（{@code resume -> RUNNING}）与
-     * {@link #isProviderGoneFailedSavedUnlessCancelled(RunSnapshot)}（{@code provider-gone -> FAILED}）
-     * 两个目标绑定写口可放行对应转换，且仅当状态键与当前快照均为 {@code SUSPENDED}、当前
+     * 仅 {@link #isResumeRunningSavedUnlessCancelled(RunSnapshot)}（{@code resume -> RUNNING}）、
+     * {@link #isProviderGoneFailedSavedUnlessCancelled(RunSnapshot)}（{@code provider-gone -> FAILED}）与
+     * {@link #isToolHopSettledSavedUnlessCancelled(RunSnapshot, List)}（{@code tool-hop-settled -> RUNNING}，
+     * 另需当前 {@code inFlightToolCalls} 的 toolCallId 与当前结算批次逐项同序等长匹配）三个目标绑定写口
+     * 可放行对应转换，且仅当状态键与当前快照均为 {@code SUSPENDED}、当前
      * {@code inFlightToolCalls} 为合法非空数组；快照缺失/坏 JSON、状态键缺失或非 SUSPENDED、状态不一致、
      * 非挂起源状态或非法 {@code inFlightToolCalls} 即使显式意图也拒绝。普通写没有 bypass。
      * 目标 {@code CANCELLED}/{@code SUSPENDED} 放行。
@@ -2049,6 +2104,30 @@ public class RunStore {
      */
     public boolean isProviderGoneFailedSavedUnlessCancelled(RunSnapshot snapshot) {
         return isPersisted(snapshot, SNAPSHOT_WRITE_INTENT_PROVIDER_GONE);
+    }
+
+    /**
+     * <b>显式工具跳结算意图</b>的 RUNNING 写口：只允许当前受保护挂起轮（状态键与当前快照均
+     * {@code SUSPENDED}、当前 {@code inFlightToolCalls} 为合法非空数组）在<b>当前结算批次</b>的
+     * toolCallId 与当前 inFlight 逐项同序且等长匹配时结算回 {@code RUNNING}。
+     *
+     * <p>与 {@link #isResumeRunningSavedUnlessCancelled(RunSnapshot)} 共用同一原子守卫、取消吸收、
+     * 持租 fence 与读权限路径，只多出有序 toolCallId 精确匹配；普通 {@code save} /
+     * {@link #isStatusSavedUnlessCancelled(RunSnapshot)} 没有 bypass。目标不是 {@code RUNNING}
+     * （包括 {@code CANCELLED}）在入口直接拒写；未知意图、空/非法期望列表、旧/缺失/额外/乱序 toolCallId、
+     * 非挂起源状态、状态键与快照不一致、快照缺失/坏 JSON、取消吸收、陈旧 fence 或脚本 null 一律拒写且不落库。
+     *
+     * @param snapshot            目标快照（目标状态必须为 {@code RUNNING}）
+     * @param expectedToolCallIds 当前结算批次的 toolCallId，按批内顺序；非空、非空白且与当前 inFlight 同序等长
+     * @return {@code true} = 已落库；{@code false} = 未写（调用方只允许读/对账，不得回退普通写）
+     */
+    public boolean isToolHopSettledSavedUnlessCancelled(RunSnapshot snapshot, List<String> expectedToolCallIds) {
+        if (snapshot == null || !RunSnapshot.RUNNING.equals(snapshot.getStatus())
+                || CollectionUtils.isEmpty(expectedToolCallIds)
+                || expectedToolCallIds.stream().anyMatch(StringUtils::isBlank)) {
+            return false;
+        }
+        return isPersisted(snapshot, SNAPSHOT_WRITE_INTENT_TOOL_HOP_SETTLED, List.copyOf(expectedToolCallIds));
     }
 
     /**
@@ -2229,12 +2308,16 @@ public class RunStore {
     }
 
     private boolean isPersisted(RunSnapshot snapshot, String intent) {
+        return isPersisted(snapshot, intent, null);
+    }
+
+    private boolean isPersisted(RunSnapshot snapshot, String intent, List<String> expectedToolCallIds) {
         try (RunContextScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
-            return isPersistedInScope(snapshot, intent);
+            return isPersistedInScope(snapshot, intent, expectedToolCallIds);
         }
     }
 
-    private boolean isPersistedInScope(RunSnapshot snapshot, String intent) {
+    private boolean isPersistedInScope(RunSnapshot snapshot, String intent, List<String> expectedToolCallIds) {
         snapshot.setUpdatedAtMs(System.currentTimeMillis());
         String runId = snapshot.getRunId();
         // 续租 fencing 收口批：写权限由 authority 判定，不再用 epoch==0 当"可写"。
@@ -2249,6 +2332,8 @@ public class RunStore {
             snapshot.setRunEpoch(epoch);
         }
         String json = serializeSnapshot(snapshot, runId);
+        String expectedIds = SNAPSHOT_WRITE_INTENT_TOOL_HOP_SETTLED.equals(intent)
+                ? serializeExpectedToolCallIds(runId, expectedToolCallIds) : "";
         // 取消优先状态守卫的适用面：所有非取消状态（RUNNING / SUSPENDED / DONE / FAILED）。
         // CANCELLED 自己不受限（幂等重写取消态照常落库）；不变量 = 任何状态写入不得从 CANCELLED 转出。
         boolean guardedStatus = isGuardedStatus(snapshot.getStatus());
@@ -2256,7 +2341,7 @@ public class RunStore {
         if (epoch > 0L) {
             // 持租：fenced 脚本已在同一步落快照 + fence + 状态键（取消态由脚本自身拒写），
             // 成功即完成本次写入 —— 不得再执行无 fence 的 plain 重写，否则旧视图会覆盖接管者的新 JSON。
-            if (!isFencedPersisted(runId, snapshot, guardedStatus, json, epoch, state, intent)) {
+            if (!isFencedPersisted(runId, snapshot, guardedStatus, json, epoch, state, intent, expectedIds)) {
                 return false;
             }
         } else {
@@ -2264,7 +2349,7 @@ public class RunStore {
             warnIfFenceIsAhead(runId);
             try {
                 if (guardedStatus) {
-                    if (!isTerminalSetIfNotCancelled(runId, json, state, intent)) {
+                    if (!isTerminalSetIfNotCancelled(runId, json, state, intent, expectedIds)) {
                         log.warn("{} refused snapshot write runId={} (cancel-first or suspended-round guard refused: no cancel overwrite, no parked overwrite, no index/lease change)", snapshot.getStatus(), runId);
                         return false;
                     }
@@ -2289,8 +2374,9 @@ public class RunStore {
     }
 
     private boolean isFencedPersisted(String runId, RunSnapshot snapshot, boolean guardedStatus, String json, long epoch,
-                                      String state, String intent) {
-        boolean written = guardedStatus ? isFencedTerminalSnapshotWritten(runId, json, epoch, state, intent)
+                                      String state, String intent, String expectedToolCallIds) {
+        boolean written = guardedStatus
+                ? isFencedTerminalSnapshotWritten(runId, json, epoch, state, intent, expectedToolCallIds)
                 : isFencedSnapshotWritten(runId, json, epoch, state);
         if (written) {
             return true;
@@ -2752,12 +2838,13 @@ public class RunStore {
      *
      * @return false = 陈旧 epoch、当前快照是取消态、挂起保护拒写或意图/目标不合法（都不落库、不改索引）
      */
-    private boolean isFencedTerminalSnapshotWritten(String runId, String json, long epoch, String state, String intent) {
+    private boolean isFencedTerminalSnapshotWritten(String runId, String json, long epoch, String state, String intent,
+                                                    String expectedToolCallIds) {
         Duration ttl = ttlFor(runId);
         try {
             Long result = this.redis.execute(FENCED_TERMINAL_SET_SCRIPT,
                     List.of(runKey(runId), fenceKey(runId), runStateKey(runId)), json, String.valueOf(epoch),
-                    String.valueOf(ttl.toMillis()), state, intent);
+                    String.valueOf(ttl.toMillis()), state, intent, expectedToolCallIds);
             return result != null && result > 0L;
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
@@ -2774,12 +2861,14 @@ public class RunStore {
      *
      * @return false = 取消吸收、挂起保护、意图/目标不合法或脚本未执行（不落库、不改索引）
      */
-    private boolean isTerminalSetIfNotCancelled(String runId, String json, String state, String intent) {
+    private boolean isTerminalSetIfNotCancelled(String runId, String json, String state, String intent,
+                                                String expectedToolCallIds) {
         Duration ttl = ttlFor(runId);
         Long result;
         try {
             result = this.redis.execute(TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT,
-                    List.of(runKey(runId), runStateKey(runId)), json, String.valueOf(ttl.toMillis()), state, intent);
+                    List.of(runKey(runId), runStateKey(runId)), json, String.valueOf(ttl.toMillis()), state, intent,
+                    expectedToolCallIds);
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
         }
@@ -3722,6 +3811,17 @@ public class RunStore {
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize run snapshot " + runId, ex);
+        }
+    }
+
+    /**
+     * 工具跳结算意图的期望 toolCallId 有序 JSON 数组（Lua 端按当前 inFlight 逐项同序等长比对）。
+     */
+    private static String serializeExpectedToolCallIds(String runId, List<String> expectedToolCallIds) {
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(expectedToolCallIds);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to serialize tool-hop expected toolCallIds " + runId, ex);
         }
     }
 

@@ -907,12 +907,13 @@ public final class FakeLeaseRedis {
 		if (body.contains(FENCED_TERMINAL_SET_MARK)) {
 			return fenceTerminalSet(str(keys.get(0)), str(keys.get(1)), str(keys.get(2)), str(args.get(0)),
 					Long.parseLong(str(args.get(1))), Duration.ofMillis(Long.parseLong(str(args.get(2)))),
-					str(args.get(3)), args.size() > 4 ? str(args.get(4)) : "");
+					str(args.get(3)), args.size() > 4 ? str(args.get(4)) : "",
+					args.size() > 5 ? str(args.get(5)) : "");
 		}
 		if (body.contains(TERMINAL_SET_IF_NOT_CANCELLED_MARK)) {
 			return terminalSetIfNotCancelled(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
 					Duration.ofMillis(Long.parseLong(str(args.get(1)))), str(args.get(2)),
-					args.size() > 3 ? str(args.get(3)) : "");
+					args.size() > 3 ? str(args.get(3)) : "", args.size() > 4 ? str(args.get(4)) : "");
 		}
 		if (body.contains(FENCE_MARK)) {
 			return fenceSet(str(keys.get(0)), str(keys.get(1)), keys.size() > 2 ? str(keys.get(2)) : null,
@@ -1522,12 +1523,12 @@ public final class FakeLeaseRedis {
 	 * 意图/目标核对；通过后写快照、fence 与状态键（同 TTL）。与 Lua 一样先判 fence 再解当前 JSON。
 	 */
 	private Long fenceTerminalSet(String runKey, String fenceKey, String stateKey, String json, long epoch, Duration ttl,
-								  String targetState, String intent) {
+								  String targetState, String intent, String expectedToolCallIds) {
 		String fence = this.strings.get(fenceKey);
 		if (fence != null && Long.parseLong(fence) > epoch) {
 			return 0L;
 		}
-		if (!isSnapshotWriteAllowed(runKey, stateKey, targetState, intent)) {
+		if (!isSnapshotWriteAllowed(runKey, stateKey, targetState, intent, expectedToolCallIds)) {
 			return 0L;
 		}
 		this.strings.put(runKey, json);
@@ -1542,8 +1543,8 @@ public final class FakeLeaseRedis {
 
 	/** {@code -- TERMINAL_SET_IF_NOT_CANCELLED}：同一守卫判据（取消吸收、意图/目标、挂起保护），通过才 SET PX。 */
 	private Long terminalSetIfNotCancelled(String runKey, String stateKey, String json, Duration ttl,
-										   String targetState, String intent) {
-		if (!isSnapshotWriteAllowed(runKey, stateKey, targetState, intent)) {
+										   String targetState, String intent, String expectedToolCallIds) {
+		if (!isSnapshotWriteAllowed(runKey, stateKey, targetState, intent, expectedToolCallIds)) {
 			return 0L;
 		}
 		this.strings.put(runKey, json);
@@ -1559,9 +1560,10 @@ public final class FakeLeaseRedis {
 	 * 普通 {@code SUSPENDED+inFlight} 保护（缺省/空数组不误拦；非空/非法结构、SUSPENDED 下快照缺失或
 	 * 坏 JSON、存在快照不可读均失败关闭）。
 	 *
-	 * <p>显式意图（{@code resume->RUNNING} / {@code provider-gone->FAILED}）仅在状态键与当前快照均为
-	 * {@code SUSPENDED} 且当前 {@code inFlightToolCalls} 为合法非空数组时放行，否则失败关闭；合法非空数组
-	 * 直接用 cjson 结果短路，不扫描 raw。
+	 * <p>显式意图（{@code resume->RUNNING} / {@code provider-gone->FAILED} / {@code tool-hop-settled->RUNNING}）
+	 * 仅在状态键与当前快照均为 {@code SUSPENDED} 且当前 {@code inFlightToolCalls} 为合法非空数组时放行，
+	 * 否则失败关闭；{@code tool-hop-settled} 另需期望 toolCallId 与当前 inFlight 逐项同序等长匹配；
+	 * 合法非空数组直接用 cjson 结果短路，不扫描 raw。
 	 *
 	 * <p>生产 Lua 用控制的前置 JSON 形态扫描区分空对象与空数组；替身用现有 Jackson {@code MAPPER} 的
 	 * {@link JsonParser} 严格校验顶层对象/无尾部 token、统计顶层重复 {@code inFlightToolCalls} 键，并用
@@ -1569,7 +1571,8 @@ public final class FakeLeaseRedis {
 	 * 重复键一律失败关闭）。仅普通写遇到空 table 歧义时计一次原始扫描（{@link #inflightShapeScans()}），
 	 * 与生产 Lua 的短路条件一致；未知/错配 intent 在所有状态下均先拒绝。
 	 */
-	private boolean isSnapshotWriteAllowed(String runKey, String stateKey, String targetState, String intent) {
+	private boolean isSnapshotWriteAllowed(String runKey, String stateKey, String targetState, String intent,
+										   String expectedToolCallIds) {
 		String state = this.strings.get(stateKey);
 		if (RunSnapshot.CANCELLED.equals(state)) {
 			return false;
@@ -1582,7 +1585,8 @@ public final class FakeLeaseRedis {
 		if (decoded && cancelledSnapshotNode(snapshot)) {
 			return false;
 		}
-		if (!"".equals(intent) && !"resume".equals(intent) && !"provider-gone".equals(intent)) {
+		if (!"".equals(intent) && !"resume".equals(intent) && !"provider-gone".equals(intent)
+				&& !"tool-hop-settled".equals(intent)) {
 			return false;
 		}
 		if ("resume".equals(intent) && !RunSnapshot.RUNNING.equals(targetState)) {
@@ -1591,12 +1595,21 @@ public final class FakeLeaseRedis {
 		if ("provider-gone".equals(intent) && !RunSnapshot.FAILED.equals(targetState)) {
 			return false;
 		}
-		boolean explicit = (RunSnapshot.RUNNING.equals(targetState) && "resume".equals(intent))
+		if ("tool-hop-settled".equals(intent) && !RunSnapshot.RUNNING.equals(targetState)) {
+			return false;
+		}
+		boolean explicit = (RunSnapshot.RUNNING.equals(targetState)
+					&& ("resume".equals(intent) || "tool-hop-settled".equals(intent)))
 				|| (RunSnapshot.FAILED.equals(targetState) && "provider-gone".equals(intent));
 		if (explicit) {
-			return RunSnapshot.SUSPENDED.equals(state) && decoded
+			boolean sourceOk = RunSnapshot.SUSPENDED.equals(state) && decoded
 					&& RunSnapshot.SUSPENDED.equals(snapshot.path("status").asText(null))
 					&& isNonEmptyArray(snapshot.get("inFlightToolCalls"));
+			if (!sourceOk) {
+				return false;
+			}
+			return !"tool-hop-settled".equals(intent)
+					|| toolHopIdsMatch(snapshot.get("inFlightToolCalls"), expectedToolCallIds);
 		}
 		if (RunSnapshot.DONE.equals(targetState) || RunSnapshot.FAILED.equals(targetState)
 				|| RunSnapshot.RUNNING.equals(targetState)) {
@@ -1637,6 +1650,41 @@ public final class FakeLeaseRedis {
 
 	private static boolean isNonEmptyArray(JsonNode node) {
 		return node != null && node.isArray() && node.size() > 0;
+	}
+
+	/** 工具跳结算：当前 inFlight 每项 toolCallId 与期望列表逐项同序等长匹配（空/非字符串/缺失/额外一律拒绝）。 */
+	private static boolean toolHopIdsMatch(JsonNode inflight, String expectedRaw) {
+		if (!isNonEmptyArray(inflight) || expectedRaw == null || expectedRaw.isEmpty()) {
+			return false;
+		}
+		JsonNode expected;
+		try (JsonParser parser = MAPPER.getFactory().createParser(expectedRaw)) {
+			expected = MAPPER.readTree(parser);
+			if (parser.nextToken() != null) {
+				return false;
+			}
+		}
+		catch (Exception ex) {
+			return false;
+		}
+		if (!isNonEmptyArray(expected) || expected.size() != inflight.size()) {
+			return false;
+		}
+		for (int i = 0; i < inflight.size(); i++) {
+			JsonNode entry = inflight.get(i);
+			JsonNode want = expected.get(i);
+			if (entry == null || !entry.isObject()) {
+				return false;
+			}
+			JsonNode id = entry.get("toolCallId");
+			if (id == null || !id.isTextual() || id.asText().isEmpty()) {
+				return false;
+			}
+			if (want == null || !want.isTextual() || want.asText().isEmpty() || !id.asText().equals(want.asText())) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**

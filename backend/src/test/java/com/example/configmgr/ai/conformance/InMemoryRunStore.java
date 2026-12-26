@@ -341,10 +341,15 @@ public class InMemoryRunStore extends RunStore {
 
 	/**
 	 * 与真实 {@link RunStore} 同一挂起保护/取消吸收/租约与 fence 语义：普通写没有 bypass；
-	 * 显式 resume/provider-gone 仅当当前权威源为受保护挂起轮（已提交的 {@code SUSPENDED+非空 inFlight}）
-	 * 且目标匹配时放行；被拒时恢复权威快照副本且不推进 fence。
+	 * 显式 resume/provider-gone/tool-hop-settled 仅当当前权威源为受保护挂起轮（已提交的
+	 * {@code SUSPENDED+非空 inFlight}）且目标匹配时放行；tool-hop-settled 另需期望 toolCallId 与
+	 * 当前 inFlight 逐项同序等长匹配；被拒时恢复权威快照副本且不推进 fence。
 	 */
 	private boolean isSavedWithIntent(RunSnapshot snapshot, String intent) {
+		return isSavedWithIntent(snapshot, intent, null);
+	}
+
+	private boolean isSavedWithIntent(RunSnapshot snapshot, String intent, List<String> expectedToolCallIds) {
 		snapshot.setUpdatedAtMs(System.currentTimeMillis());
 		// 续租 fencing 收口批：与真实 RunStore 同口径 —— LOST/UNAVAILABLE ⇒ 只读，不得覆盖新主人的终态。
 		com.example.configmgr.ai.run.LeaseService.LeaseAuthority authority = runLeaseAuthority(snapshot.getRunId());
@@ -367,7 +372,8 @@ public class InMemoryRunStore extends RunStore {
 			return false;
 		}
 		String target = incomingCancelled ? RunSnapshot.CANCELLED : snapshot.getStatus();
-		if (!intent.isEmpty() && !"resume".equals(intent) && !"provider-gone".equals(intent)) {
+		if (!intent.isEmpty() && !"resume".equals(intent) && !"provider-gone".equals(intent)
+				&& !"tool-hop-settled".equals(intent)) {
 			return false;
 		}
 		if ("resume".equals(intent) && !RunSnapshot.RUNNING.equals(target)) {
@@ -376,12 +382,23 @@ public class InMemoryRunStore extends RunStore {
 		if ("provider-gone".equals(intent) && !RunSnapshot.FAILED.equals(target)) {
 			return false;
 		}
+		if ("tool-hop-settled".equals(intent) && !RunSnapshot.RUNNING.equals(target)) {
+			return false;
+		}
 		boolean guarded = RunSnapshot.DONE.equals(target) || RunSnapshot.FAILED.equals(target)
 				|| RunSnapshot.RUNNING.equals(target);
 		boolean explicit = ("resume".equals(intent) && RunSnapshot.RUNNING.equals(target))
-				|| ("provider-gone".equals(intent) && RunSnapshot.FAILED.equals(target));
+				|| ("provider-gone".equals(intent) && RunSnapshot.FAILED.equals(target))
+				|| ("tool-hop-settled".equals(intent) && RunSnapshot.RUNNING.equals(target));
 		if (explicit) {
-			if (!this.suspendedGuards.containsKey(snapshot.getRunId())) {
+			RunSnapshot authoritative = this.suspendedGuards.get(snapshot.getRunId());
+			if (authoritative == null) {
+				return false;
+			}
+			if ("tool-hop-settled".equals(intent)
+					&& !toolHopIdsMatch(authoritative.getInFlightToolCalls(), expectedToolCallIds)) {
+				// 替身 get 返回存储对象本身：调用方已在本地改写快照，拒写时恢复权威副本以便复读对账。
+				this.runs.put(snapshot.getRunId(), copySnapshot(authoritative));
 				return false;
 			}
 		}
@@ -532,6 +549,32 @@ public class InMemoryRunStore extends RunStore {
 	@Override
 	public boolean isProviderGoneFailedSavedUnlessCancelled(RunSnapshot snapshot) {
 		return isSavedWithIntent(snapshot, "provider-gone");
+	}
+
+	@Override
+	public boolean isToolHopSettledSavedUnlessCancelled(RunSnapshot snapshot, List<String> expectedToolCallIds) {
+		if (snapshot == null || expectedToolCallIds == null || expectedToolCallIds.isEmpty()
+				|| expectedToolCallIds.stream().anyMatch(id -> id == null || id.isBlank())) {
+			return false;
+		}
+		return isSavedWithIntent(snapshot, "tool-hop-settled", List.copyOf(expectedToolCallIds));
+	}
+
+	private static boolean toolHopIdsMatch(List<PendingToolCall> inFlight, List<String> expectedToolCallIds) {
+		if (inFlight == null || expectedToolCallIds == null || inFlight.isEmpty()
+				|| inFlight.size() != expectedToolCallIds.size()) {
+			return false;
+		}
+		for (int i = 0; i < inFlight.size(); i++) {
+			PendingToolCall pending = inFlight.get(i);
+			String expected = expectedToolCallIds.get(i);
+			if (pending == null || expected == null || expected.isBlank()
+					|| pending.getToolCallId() == null || pending.getToolCallId().isBlank()
+					|| !pending.getToolCallId().equals(expected)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**

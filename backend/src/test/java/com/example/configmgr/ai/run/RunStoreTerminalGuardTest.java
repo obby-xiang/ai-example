@@ -8,6 +8,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.data.redis.core.script.RedisScript;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -238,6 +239,231 @@ class RunStoreTerminalGuardTest {
 		assertThat(after.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(after.getInFlightToolCalls()).hasSize(1);
 		assertThat(this.fake.strings.get(this.store.runStateKey(SUSPENDED_PLAIN))).isEqualTo(RunSnapshot.SUSPENDED);
+	}
+
+	@Test
+	void ordinaryRunWriteStillRefusesMatchingSuspendedToolHopBatch() {
+		String id = "guard-tool-hop-ordinary";
+		RunSnapshot suspended = snapshot(id, RunSnapshot.SUSPENDED, false, null);
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("call-1");
+		pending.setName("list_config_defs");
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		pending.setStatus(PendingToolCall.PENDING);
+		suspended.setInFlightToolCalls(List.of(pending));
+		this.store.save(suspended);
+
+		assertThat(this.store.isStatusSavedUnlessCancelled(snapshot(id, RunSnapshot.RUNNING, false, null)))
+			.as("普通写没有 bypass：即使 inFlight 与当前批次一致也拒绝").isFalse();
+		assertThat(this.store.get(id).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(this.store.get(id).getInFlightToolCalls()).hasSize(1);
+	}
+
+	@Test
+	void toolHopSettledIntentAllowsExactOrderedInFlightMatchWithoutLease() {
+		String id = "guard-tool-hop-plain";
+		this.store.save(toolHopSuspended(id, "call-1", "call-2"));
+		assertThat(this.store.isStatusSavedUnlessCancelled(snapshot(id, RunSnapshot.RUNNING, false, null)))
+			.as("普通写没有 bypass").isFalse();
+		assertThat(this.store.isToolHopSettledSavedUnlessCancelled(
+				snapshot(id, RunSnapshot.FAILED, false, "TOOL_HOP_TO_FAILED：x"), List.of("call-1", "call-2")))
+			.as("tool-hop-settled 只允许 RUNNING 目标").isFalse();
+		assertThat(this.store.isToolHopSettledSavedUnlessCancelled(
+				snapshot(id, RunSnapshot.CANCELLED, false, null), List.of("call-1", "call-2")))
+			.as("tool-hop-settled 不得借 CANCELLED 目标绕过 RUNNING 目标绑定").isFalse();
+		assertThat(this.store.get(id).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(this.store.get(id).getInFlightToolCalls()).hasSize(2);
+		assertThat(this.fake.strings.get(this.store.runStateKey(id))).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(this.store.isToolHopSettledSavedUnlessCancelled(
+				snapshot(id, RunSnapshot.RUNNING, false, null), List.of()))
+			.as("空期望列表拒绝").isFalse();
+
+		List<List<String>> wrongCases = List.of(List.of("call-old", "call-2"), List.of("call-1"),
+				List.of("call-1", "call-2", "call-3"), List.of("call-2", "call-1"), List.of("call-1", "  "));
+		for (List<String> wrong : wrongCases) {
+			assertThat(this.store.isToolHopSettledSavedUnlessCancelled(
+					snapshot(id, RunSnapshot.RUNNING, false, null), wrong))
+				.as("不匹配的期望 toolCallId 必须拒绝: " + wrong).isFalse();
+			assertThat(this.store.get(id).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+			assertThat(this.store.get(id).getInFlightToolCalls()).hasSize(2);
+			assertThat(this.fake.strings.get(this.store.runStateKey(id))).isEqualTo(RunSnapshot.SUSPENDED);
+		}
+
+		RunSnapshot target = snapshot(id, RunSnapshot.RUNNING, false, null);
+		target.setRound(7);
+		assertThat(this.store.isToolHopSettledSavedUnlessCancelled(target, List.of("call-1", "call-2"))).isTrue();
+		RunSnapshot after = this.store.get(id);
+		assertThat(after.getStatus()).isEqualTo(RunSnapshot.RUNNING);
+		assertThat(after.getInFlightToolCalls()).isEmpty();
+		assertThat(after.getRound()).isEqualTo(7);
+		assertThat(this.fake.strings.get(this.store.runStateKey(id))).isEqualTo(RunSnapshot.RUNNING);
+	}
+
+	@Test
+	void toolHopSettledIntentAllowsExactOrderedInFlightMatchUnderLease() {
+		String id = "guard-tool-hop-fenced";
+		LeaseService.Lease lease = this.store.tryAcquireRunLease(id).orElseThrow();
+		try {
+			this.store.save(toolHopSuspended(id, "call-1"));
+			String fenceKey = this.store.fenceKey(id);
+			String fenceBefore = this.fake.strings.get(fenceKey);
+			assertThat(this.store.isToolHopSettledSavedUnlessCancelled(
+					snapshot(id, RunSnapshot.CANCELLED, false, null), List.of("call-1")))
+				.as("持租工具跳结算不得借 CANCELLED 目标绕过 RUNNING 目标绑定").isFalse();
+			assertThat(this.store.get(id).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+			assertThat(this.store.get(id).getInFlightToolCalls()).hasSize(1);
+			assertThat(this.fake.strings.get(this.store.runStateKey(id))).isEqualTo(RunSnapshot.SUSPENDED);
+			assertThat(this.fake.strings.get(fenceKey)).isEqualTo(fenceBefore);
+			assertThat(this.store.isToolHopSettledSavedUnlessCancelled(
+					snapshot(id, RunSnapshot.RUNNING, false, null), List.of("call-old"))).isFalse();
+			assertThat(this.store.get(id).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+
+			this.fake.strings.put(fenceKey, "5");
+			assertThat(this.store.isToolHopSettledSavedUnlessCancelled(
+					snapshot(id, RunSnapshot.RUNNING, false, null), List.of("call-1")))
+				.as("陈旧 fence 必须拒绝工具跳结算").isFalse();
+			assertThat(this.store.get(id).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+			assertThat(this.fake.strings.get(fenceKey)).isEqualTo("5");
+
+			this.fake.strings.put(fenceKey, "1");
+			assertThat(this.store.isToolHopSettledSavedUnlessCancelled(
+					snapshot(id, RunSnapshot.RUNNING, false, null), List.of("call-1"))).isTrue();
+			assertThat(this.store.get(id).getStatus()).isEqualTo(RunSnapshot.RUNNING);
+			assertThat(this.store.get(id).getInFlightToolCalls()).isEmpty();
+			assertThat(this.fake.strings.get(this.store.runStateKey(id))).isEqualTo(RunSnapshot.RUNNING);
+		}
+		finally {
+			this.leases.isReleased(lease);
+		}
+	}
+
+	@Test
+	void toolHopSettledIntentRejectsIllegalSourcesWithoutLease() {
+		assertToolHopInvalidSources(false);
+	}
+
+	@Test
+	void toolHopSettledIntentRejectsIllegalSourcesUnderLease() {
+		assertToolHopInvalidSources(true);
+	}
+
+	private void assertToolHopInvalidSources(boolean fenced) {
+		String id = "guard-tool-hop-source-" + (fenced ? "fenced" : "plain");
+		String runKey = this.store.runKey(id);
+		String stateKey = this.store.runStateKey(id);
+		String fenceKey = this.store.fenceKey(id);
+		LeaseService.Lease lease = fenced ? this.store.tryAcquireRunLease(id).orElseThrow() : null;
+		try {
+			String fenceBefore = this.fake.strings.get(fenceKey);
+			for (String[] item : toolHopInvalidSources()) {
+				String state = item[0];
+				String raw = item[1];
+				this.fake.strings.remove(runKey);
+				this.fake.strings.remove(stateKey);
+				if (state != null) {
+					this.fake.strings.put(stateKey, state);
+				}
+				if (raw != null) {
+					this.fake.strings.put(runKey, raw);
+				}
+				assertThat(this.store.isToolHopSettledSavedUnlessCancelled(
+						snapshot(id, RunSnapshot.RUNNING, false, null), List.of("c1")))
+					.as("工具跳结算不得越过非法源 case=" + item[2]).isFalse();
+				assertThat(this.fake.strings.get(runKey)).as("快照不变 case=" + item[2]).isEqualTo(raw);
+				assertThat(this.fake.strings.get(stateKey)).as("状态键不变 case=" + item[2]).isEqualTo(state);
+				if (fenced) {
+					assertThat(this.fake.strings.get(fenceKey)).as("fence 不变 case=" + item[2])
+						.isEqualTo(fenceBefore);
+				}
+			}
+		}
+		finally {
+			if (lease != null) {
+				this.leases.isReleased(lease);
+			}
+		}
+	}
+
+	private static List<String[]> toolHopInvalidSources() {
+		String inflightOne = "{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"}]}";
+		return List.of(
+				new String[] { RunSnapshot.SUSPENDED, null, "missing-snapshot" },
+				new String[] { RunSnapshot.SUSPENDED, "{bad", "bad-json" },
+				new String[] { RunSnapshot.SUSPENDED, "[]", "top-array" },
+				new String[] { RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[]}", "empty-array" },
+				new String[] { RunSnapshot.SUSPENDED, "{\"status\":\"SUSPENDED\"}", "missing-field" },
+				new String[] { RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":{}}", "empty-object" },
+				new String[] { RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":{\"a\":1}}", "non-empty-object" },
+				new String[] { RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":\"oops\"}", "scalar" },
+				new String[] { RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"\"}]}",
+						"empty-tool-call-id" },
+				new String[] { RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{}]}", "missing-tool-call-id" },
+				new String[] { RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":123}]}",
+						"non-string-tool-call-id" },
+				new String[] { RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[\"c1\"]}", "non-object-entry" },
+				new String[] { RunSnapshot.RUNNING, inflightOne, "state-not-suspended" },
+				new String[] { RunSnapshot.SUSPENDED,
+						"{\"status\":\"RUNNING\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"}]}",
+						"snapshot-not-suspended" },
+				new String[] { null, inflightOne, "missing-state-key" },
+				new String[] { RunSnapshot.CANCELLED, inflightOne, "cancelled-state" },
+				new String[] { RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"cancelled\":true,\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"}]}",
+						"cancelled-snapshot" });
+	}
+
+	@Test
+	void inMemoryToolHopSettledIntentMatchesOrderedInFlight() {
+		InMemoryRunStore memory = new InMemoryRunStore();
+		String id = "guard-in-memory-tool-hop";
+		RunSnapshot suspended = suspendedSnapshot(id, 2);
+		List<PendingToolCall> inflight = new ArrayList<>();
+		for (String callId : List.of("call-1", "call-2")) {
+			PendingToolCall pending = new PendingToolCall();
+			pending.setToolCallId(callId);
+			pending.setName("list_config_defs");
+			pending.setKind(PendingToolCall.KIND_BACKEND);
+			pending.setStatus(PendingToolCall.PENDING);
+			inflight.add(pending);
+		}
+		suspended.setInFlightToolCalls(inflight);
+		memory.save(suspended);
+		assertThat(memory.isStatusSavedUnlessCancelled(snapshot(id, RunSnapshot.RUNNING, false, null)))
+			.as("普通写没有 bypass").isFalse();
+		List<List<String>> wrongCases = List.of(List.of("call-1"), List.of("call-1", "call-2", "call-3"),
+				List.of("call-2", "call-1"), List.of("call-old", "call-2"), List.of("call-1", " "), List.of());
+		for (List<String> wrong : wrongCases) {
+			assertThat(memory.isToolHopSettledSavedUnlessCancelled(
+					snapshot(id, RunSnapshot.RUNNING, false, null), wrong))
+				.as("不匹配的期望 toolCallId 必须拒绝: " + wrong).isFalse();
+			assertThat(memory.get(id).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		}
+		assertThat(memory.isToolHopSettledSavedUnlessCancelled(
+				snapshot(id, RunSnapshot.FAILED, false, "TOOL_HOP_TO_FAILED：x"), List.of("call-1", "call-2")))
+			.as("tool-hop-settled 只允许 RUNNING 目标").isFalse();
+		assertThat(memory.isToolHopSettledSavedUnlessCancelled(
+				snapshot(id, RunSnapshot.CANCELLED, false, null), List.of("call-1", "call-2")))
+			.as("InMemory tool-hop-settled 同样拒绝 CANCELLED 目标").isFalse();
+		assertThat(memory.get(id).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+
+		assertThat(memory.isToolHopSettledSavedUnlessCancelled(
+				snapshot(id, RunSnapshot.RUNNING, false, null), List.of("call-1", "call-2"))).isTrue();
+		assertThat(memory.get(id).getStatus()).isEqualTo(RunSnapshot.RUNNING);
+		assertThat(memory.get(id).getInFlightToolCalls()).isEmpty();
+
+		String running = "guard-in-memory-tool-hop-running";
+		memory.save(snapshot(running, RunSnapshot.RUNNING, false, null));
+		assertThat(memory.isToolHopSettledSavedUnlessCancelled(
+				snapshot(running, RunSnapshot.RUNNING, false, null), List.of("call-1")))
+			.as("RUNNING 源不是受保护挂起轮，工具跳结算拒绝").isFalse();
 	}
 
 	@Test
@@ -958,7 +1184,48 @@ class RunStoreTerminalGuardTest {
 				new String[] { "explicit-resume-duplicate-empty", RunSnapshot.SUSPENDED,
 						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"}],"
 								+ "\"inFlightToolCalls\":[]}",
-						RunSnapshot.RUNNING, "resume", "0", "?" });
+						RunSnapshot.RUNNING, "resume", "0", "?" },
+				new String[] { "tool-hop-allowed", RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"},{\"toolCallId\":\"c2\"}]}",
+						RunSnapshot.RUNNING, "tool-hop-settled", "1", "?", "[\"c1\",\"c2\"]" },
+				new String[] { "tool-hop-old-id", RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"},{\"toolCallId\":\"c2\"}]}",
+						RunSnapshot.RUNNING, "tool-hop-settled", "0", "?", "[\"c-old\",\"c2\"]" },
+				new String[] { "tool-hop-missing-id", RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"},{\"toolCallId\":\"c2\"}]}",
+						RunSnapshot.RUNNING, "tool-hop-settled", "0", "?", "[\"c1\"]" },
+				new String[] { "tool-hop-extra-id", RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"},{\"toolCallId\":\"c2\"}]}",
+						RunSnapshot.RUNNING, "tool-hop-settled", "0", "?", "[\"c1\",\"c2\",\"c3\"]" },
+				new String[] { "tool-hop-reordered", RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"},{\"toolCallId\":\"c2\"}]}",
+						RunSnapshot.RUNNING, "tool-hop-settled", "0", "?", "[\"c2\",\"c1\"]" },
+				new String[] { "tool-hop-empty-expected", RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"}]}",
+						RunSnapshot.RUNNING, "tool-hop-settled", "0", "?", "[]" },
+				new String[] { "tool-hop-missing-expected-arg", RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"}]}",
+						RunSnapshot.RUNNING, "tool-hop-settled", "0", "?" },
+				new String[] { "tool-hop-target-failed", RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"}]}",
+						RunSnapshot.FAILED, "tool-hop-settled", "0", "?", "[\"c1\"]" },
+				new String[] { "tool-hop-target-cancelled", RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"}]}",
+						RunSnapshot.CANCELLED, "tool-hop-settled", "0", "?", "[\"c1\"]" },
+				new String[] { "tool-hop-empty-inflight", RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[]}",
+						RunSnapshot.RUNNING, "tool-hop-settled", "0", "?", "[\"c1\"]" },
+				new String[] { "tool-hop-state-not-suspended", RunSnapshot.RUNNING,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"}]}",
+						RunSnapshot.RUNNING, "tool-hop-settled", "0", "?", "[\"c1\"]" },
+				new String[] { "tool-hop-cancelled-state", RunSnapshot.CANCELLED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"}]}",
+						RunSnapshot.RUNNING, "tool-hop-settled", "0", "?", "[\"c1\"]" },
+				new String[] { "tool-hop-entry-missing-id", RunSnapshot.SUSPENDED,
+						"{\"status\":\"SUSPENDED\",\"inFlightToolCalls\":[{\"toolCallId\":\"c1\"},{}]}",
+						RunSnapshot.RUNNING, "tool-hop-settled", "0", "?", "[\"c1\",\"c2\"]" },
+				new String[] { "tool-hop-bad-json", RunSnapshot.SUSPENDED, "{bad",
+						RunSnapshot.RUNNING, "tool-hop-settled", "0", "?", "[\"c1\"]" });
 		for (String[] item : cases) {
 			String caseId = item[0];
 			String state = item[1];
@@ -966,6 +1233,7 @@ class RunStoreTerminalGuardTest {
 			String target = item[3];
 			String intent = item[4];
 			String expected = item[5];
+			String expectedToolCallIds = item.length > 7 ? item[7] : null;
 			String runKey = prefix + ":" + caseId + ":run";
 			String stateKey = prefix + ":" + caseId + ":state";
 			String fenceKey = prefix + ":" + caseId + ":fence";
@@ -977,11 +1245,15 @@ class RunStoreTerminalGuardTest {
 				if (state != null) {
 					redis.set(stateKey, state);
 				}
+				List<String> scriptArgs = new ArrayList<>(fenced
+						? List.of(newJson, "1", "60000", target, intent)
+						: List.of(newJson, "60000", target, intent));
+				if (expectedToolCallIds != null) {
+					scriptArgs.add(expectedToolCallIds);
+				}
 				Long result = fenced
-						? redis.evalLong(script.getScriptAsString(), List.of(runKey, fenceKey, stateKey),
-								List.of(newJson, "1", "60000", target, intent))
-						: redis.evalLong(script.getScriptAsString(), List.of(runKey, stateKey),
-								List.of(newJson, "60000", target, intent));
+						? redis.evalLong(script.getScriptAsString(), List.of(runKey, fenceKey, stateKey), scriptArgs)
+						: redis.evalLong(script.getScriptAsString(), List.of(runKey, stateKey), scriptArgs);
 				assertThat(result).as("real Redis EVAL " + (fenced ? "fenced" : "plain") + " case=" + caseId)
 					.isEqualTo(Long.parseLong(expected));
 				if ("1".equals(expected)) {
@@ -1143,6 +1415,21 @@ class RunStoreTerminalGuardTest {
 			this.socket.close();
 		}
 
+	}
+
+	private static RunSnapshot toolHopSuspended(String runId, String... toolCallIds) {
+		RunSnapshot snapshot = snapshot(runId, RunSnapshot.SUSPENDED, false, null);
+		List<PendingToolCall> items = new ArrayList<>();
+		for (String callId : toolCallIds) {
+			PendingToolCall pending = new PendingToolCall();
+			pending.setToolCallId(callId);
+			pending.setName("list_config_defs");
+			pending.setKind(PendingToolCall.KIND_BACKEND);
+			pending.setStatus(PendingToolCall.PENDING);
+			items.add(pending);
+		}
+		snapshot.setInFlightToolCalls(items);
+		return snapshot;
 	}
 
 	private static RunSnapshot suspendedSnapshot(String runId, int inFlight) {

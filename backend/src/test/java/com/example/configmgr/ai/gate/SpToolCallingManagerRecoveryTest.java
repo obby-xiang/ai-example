@@ -352,6 +352,85 @@ class SpToolCallingManagerRecoveryTest {
 		assertThat(suppressed.getMetadata()).doesNotContainKey("reasoningContent");
 	}
 
+	// ── G13 工具跳结算：saveSuspended 后同一批精确匹配的结算写口 ──────────────
+
+	/**
+	 * 非 budgetArmed 批准备期先 {@code saveSuspended}（SUSPENDED + 当前批 inFlight），工具执行后
+	 * 必须由同一批 toolCallId 精确匹配的显式写口结算回 RUNNING，而不是普通写被挂起保护拒绝。
+	 */
+	@Test
+	void matchedToolHopSettlesSaveSuspendedBatchBackToRunning() {
+		RunSnapshot seeded = seedSnapshot();
+		seeded.setTenantId(1L);
+		seeded.setUserId(101L);
+		this.store.save(seeded);
+		int roundBefore = seeded.getRound();
+
+		ToolExecutionResult result = this.manager.executeToolCalls(promptWithTools(List.of("runId", "sessionId")),
+				response(toolCall("call-recovery-read", "read_tasks_probe", "{\"filter\":\"\"}")));
+
+		assertThat(this.readTool.invocations.get()).isEqualTo(1);
+		assertThat(toolResponses(result)).hasSize(1);
+		RunSnapshot after = this.store.get(RUN_ID);
+		assertThat(after.getStatus()).as("合法工具跳结算回到 RUNNING").isEqualTo(RunSnapshot.RUNNING);
+		assertThat(after.getInFlightToolCalls()).isEmpty();
+		assertThat(after.getRound()).as("合法结算推进 round").isEqualTo(roundBefore + 1);
+	}
+
+	/**
+	 * 对照：budgetArmed 批跳过 saveSuspended，权威源保持 RUNNING+空 inFlight；结算仍走原普通 save 成功。
+	 */
+	@Test
+	void budgetArmedToolHopSettlesThroughOrdinarySave() {
+		RunSnapshot seeded = seedSnapshot();
+		seeded.setTenantId(1L);
+		seeded.setUserId(101L);
+		this.store.save(seeded);
+		this.beacon.armBudget(RUN_ID);
+		int roundBefore = seeded.getRound();
+
+		ToolExecutionResult result;
+		try {
+			result = this.manager.executeToolCalls(promptWithTools(List.of("runId", "sessionId")),
+					response(toolCall("call-recovery-read", "read_tasks_probe", "{\"filter\":\"\"}")));
+		}
+		finally {
+			this.beacon.clear(RUN_ID);
+		}
+
+		assertThat(this.readTool.invocations.get()).as("budgetArmed 批跳过执行").isZero();
+		assertThat(toolResponses(result)).hasSize(1);
+		RunSnapshot after = this.store.get(RUN_ID);
+		assertThat(after.getStatus()).isEqualTo(RunSnapshot.RUNNING);
+		assertThat(after.getInFlightToolCalls()).isEmpty();
+		assertThat(after.getRound()).isEqualTo(roundBefore + 1);
+	}
+
+	/**
+	 * 对照：全部条目预检失败/被拒时 state.suspended 为空，不发生 saveSuspended；权威源为普通
+	 * RUNNING+空 inFlight，结算仍走原普通 save 成功。
+	 */
+	@Test
+	void noSuspendedBatchToolHopSettlesThroughOrdinarySave() {
+		RunSnapshot seeded = seedSnapshot();
+		seeded.setTenantId(1L);
+		seeded.setUserId(101L);
+		this.store.save(seeded);
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class), any(), any(), anyBoolean()))
+			.thenReturn(failingReport());
+		int roundBefore = seeded.getRound();
+
+		ToolExecutionResult result = this.manager.executeToolCalls(promptWithTools(List.of("runId", "sessionId")),
+				response(toolCall(CALL_ID, "create_task", CREATE_ARGS)));
+
+		assertThat(this.createTaskTool.invocations.get()).isZero();
+		assertThat(toolResponses(result)).hasSize(1);
+		RunSnapshot after = this.store.get(RUN_ID);
+		assertThat(after.getStatus()).isEqualTo(RunSnapshot.RUNNING);
+		assertThat(after.getInFlightToolCalls()).isEmpty();
+		assertThat(after.getRound()).isEqualTo(roundBefore + 1);
+	}
+
 	// ── Task 2: 普通工具跳写口默认受挂起轮保护 ───────────────────────────────
 
 	@Test
@@ -368,15 +447,22 @@ class SpToolCallingManagerRecoveryTest {
 		seeded.setInFlightToolCalls(List.of(inFlight));
 		int roundBefore = seeded.getRound();
 		this.store.save(seeded);
+		// 预检失败批不写 saveSuspended，既有挂起轮 inFlight 保持 call-suspended-hop；
+		// 当前结算批次的期望 toolCallId 为 call-recovery-1（不同 ID），专用写必须拒绝。
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class), any(), any(), anyBoolean()))
+			.thenReturn(failingReport());
 
 		assertThatThrownBy(() -> this.manager.executeToolCalls(promptWithTools(List.of("runId", "sessionId")),
-				response(toolCall("call-recovery-read", "read_tasks_probe", "{\"filter\":\"\"}"))))
+				response(toolCall(CALL_ID, "create_task", CREATE_ARGS))))
 			.isInstanceOf(com.example.configmgr.ai.run.StreamViolationException.class)
 			.hasMessageContaining("unconfirmed");
 
 		RunSnapshot after = this.store.get(RUN_ID);
 		assertThat(after.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(after.getInFlightToolCalls()).hasSize(1);
+		assertThat(after.getInFlightToolCalls().getFirst().getToolCallId())
+			.as("既有挂起轮 inFlight 与当前结算批次 ID 不同，不得被覆盖")
+			.isEqualTo("call-suspended-hop");
 		assertThat(after.getRound()).as("被拒写的工具跳不得推进 round").isEqualTo(roundBefore);
 	}
 
@@ -482,6 +568,13 @@ class SpToolCallingManagerRecoveryTest {
 			}
 		}
 		return out;
+	}
+
+	private static ToolPreflightService.PreflightReport failingReport() {
+		return new ToolPreflightService.PreflightReport(false, Map.of("type", "EXPORT"),
+				List.of(new ToolPreflightService.PreflightReport.Check("CREATE_DEF_CODES", "配置项可用", false,
+						"stop after capture", Map.of())),
+				"stop after capture", null, "", null, "reference-test");
 	}
 
 	private static ToolPreflightService.PreflightReport passingReport() {
