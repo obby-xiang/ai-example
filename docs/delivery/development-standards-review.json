@@ -451,6 +451,57 @@
           "reason": "逐文件逐 hunk 审查最终暂存 2 项目文件（ResilientChatService.java 1 hunk +2/−1；TerminalTranscriptRecoveryTest.java +60 按 v4 排除；ledger 自身除外）；最终指纹 sha256:2a3b7e75a19cbec14a13edb055caccf7bff8006ce516bfd73fb1499ec8c5a787 与暂存 index 一致；git diff --cached --check 0；IDEA Reformat 1/1 OK 且前后 SHA-256 一致无 diff；Maven compile BUILD SUCCESS（419 source files）；独立 DeepSeek agent-2118 与 K3.1 Pro agent-2188 终审均 APPROVED，Sse 既有 chars 断言失败已登记且不属本批路径。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:2eccee9be2d4d305c150144df530b2e63d05c7f437dbb7ff0ad7a7c992f5b13c",
+      "status": "reviewed",
+      "reason": "本批为退订收尾 Task 1 提交门禁逐文件逐 hunk 自检：最终暂存仅 2 个项目文件加本 ledger，纳管 1 个生产 Java 文件 backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyListener.java（11 hunks，+118/−20：新增 PostConstruct/ScheduledExecutorService/ScheduledFuture/TimeUnit import 与 MAX_LOCAL_CLOSE_ATTEMPTS=6、按 recoveryWorkSchedulerPool 启动单周期 close flush 字段及 startCloseFlush/setPendingCloseSnapshotHookForTest、unregister 锁外 closeQuietly、shutdown 保存并取消 Future、runPeriodicCloseFlush、rememberPendingClose 保留 warning 参数与 subscription+key 双重去重、pendingCloseIndexLocked/removePendingClose/snapshotPendingCloses/flushPendingCloses/flushPendingClosesFromSchedule、PendingClose 增加 attempts 并在周期失败递增上限 6 保留 pending），测试文件 ResumeNotifyListenerTest.java（849+/6−，按 v4 排除于指纹与 files）；ledger 自身除外；最终指纹 sha256:2eccee9be2d4d305c150144df530b2e63d05c7f437dbb7ff0ad7a7c992f5b13c 与暂存 index 一致；git diff --cached --check 0；IDEA Reformat Code 2026.3.1 format.bat -allowDefaults（隔离 IDEA_PROPERTIES）输出 1 file(s) scanned / 1 file(s) formatted / OK，生产文件格式化前后 SHA-256 均为 f7612dc248d15f85520c4834f1289a600cb423d7fa3dac841839a6793892d05c 无 diff；Maven -o -B -s maven-settings.xml -Djacoco.skip=true -DskipTests compile 实际编译 419 个生产源文件 BUILD SUCCESS（delivery-compile.log:24,37），测试代码按规范不适用编译门禁；施工 agent-2118、独立 DeepSeek 复审 agent-2115（identity-deepseek-review.md APPROVED）与 K3.1 Pro 终审 agent-2189（k3-final-review.md APPROVED，七域 PASS）权威顺序完整；提交前测试证据见 implementation/notify/green-identity.log（ResumeNotifyListenerTest 29/0/0/0）与 green-takeover-identity.log（RecoveryComponentIntegrationTest#notifyTakeoverRebuildsSubscriptionFromClaimAndLostRemovesOnlyExactKey 1/0/0/0），推送后复测属后续交付步骤，尚未以本记录伪称完成。",
+      "reviewedAt": "2026-12-27T14:34:00+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检（DeepSeek/deepseek-flash agent-2118）；施工 agent-2118；独立 DeepSeek 复审 agent-2115（identity-deepseek-review.md）APPROVED；K3.1 Pro 终审 agent-2189（k3-final-review.md）APPROVED",
+      "specChanges": [
+        {
+          "change": "ResumeNotifyListener 新增复用 recoveryWorkSchedulerPool 的单实例固定延迟本地 close flush（每句柄最多自动重试 6 次，首次 pending 不 WARN，周期失败 WARN+throwable，耗尽保留 pending 交外部事件/shutdown）；unregister 在锁内移除并取句柄后锁外 closeQuietly；pending 去重与移除按 subscription 实例同一性加 RegistrationKey 双重匹配，同 key 新旧句柄各自保留并受 closed/256 上限约束；shutdown 锁内认领 active/pending 并取消周期 Future 后锁外 close 与专用 WARN。",
+          "reason": "修复首次异步退订未确认误报 WARN、零通知零共享链场景 pending 句柄无本地收尾、shutdown 与周期快照并发窗口及同 key 新旧句柄被按 key 静默丢弃/误删的退订收尾缺陷。",
+          "impact": "仅影响本地未确认退订句柄的周期重试、去重、移除、容量与关闭时序；不改变共享 handleNotifyWork/cancelNotifyWork 的 claim 重建、验租、LOST 精确退订、HELD/UNAVAILABLE 语义，不改变 Redis 键/协议/SSE/前端或模型调用；外部事件与 shutdown 仍可收口 pending，初次不 WARN、最多 6 次自动重试与保留 pending 语义明确。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyListener.java",
+          "status": "checked",
+          "reason": "1 文件 11 hunks +118/−20：import 区新增 jakarta.annotation.PostConstruct、ScheduledExecutorService/ScheduledFuture/TimeUnit；类 Javadoc 补充本地单周期与最多 6 次重试；新增 MAX_LOCAL_CLOSE_ATTEMPTS=6、@Autowired(required=false) @Qualifier(recoveryWorkSchedulerPool) 字段、volatile closeFlushFuture/pendingCloseSnapshotHookForTest；startCloseFlush 仅在 scheduler 非空时 scheduleWithFixedDelay 单任务且间隔复用 verificationDelay；unregister 锁内只取 removed/subscription 并清空，锁外 closeQuietly；shutdown 锁内取并清空 closeFlushFuture 与 pendingCloses 后锁外 cancel(false) 再逐项 close/WARN；runPeriodicCloseFlush 捕获 RuntimeException 记 WARN；rememberPendingClose 以 subscription 实例同一性 + RegistrationKey 双重匹配合并最大 attempts、closed 或达 256 时 kept=false 并 WARN、显式 warn 时 WARN；flushPendingCloses 只读快照逐项确认关闭则移除否则带警告重入队；flushPendingClosesFromSchedule 在 attempts>=6 时 continue 保留条目，确认关闭移除，未确认则 attempts+1 重入队并 WARN；handleNotifyWork takeover 与 closed/256 语义未改；IDEA Reformat 后 SHA-256 未变且 git diff --cached --check 0。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增 pom 或第三方依赖；复用现有 recoveryWorkSchedulerPool 限定的 ScheduledExecutorService、既有 verificationDelay() 间隔口径、既有 ArrayList/LinkedHashMap 与 Lombok @Slf4j 日志；新增并发字段与 Future 取消使用 JDK 标准能力，无第二套线程池或新调度框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增方法均短小（startCloseFlush 12 行、rememberPendingClose 29 行、pendingCloseIndexLocked 10 行、flushPendingClosesFromSchedule 19 行，均 ≤50 行，圈复杂度低）；条件与循环均带显式大括号，缩进全空格无 Tab；Javadoc 为多行块注释并同步本地周期/6 次上限行为；PendingClose record 增加 int attempts，无集合返回 null、Optional、Boolean 包装比较或 import 违规；volatile 字段用于跨线程可见性。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "runPeriodicCloseFlush 捕获 RuntimeException 后以 WARN 记录 ex 与明确技术消息，不静默吞异常且周期继续由 fixed-delay 调度；rememberPendingClose 仅在显式重试/closed/容量丢弃时 WARN，参数化输出 runId/owner/epoch 不打印原始 payload 或敏感值；首轮 pending 不 WARN；无新增静默 catch、吞异常或限流。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "仅后端 ResumeNotifyListener 的退订关闭调度、pending 列表与日志变化；未触及前端组件、用户可见文案、i18n、卡片、滚动或交互流程。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 键/脚本/TTL、SSE、模型 HTTP 或前端 API；并发面仅本实例一个 fixed-delay close flush Future（shutdown 锁内认领并锁外 cancel(false) 与 close），pending 列表读写均在 lock 内且快照只读不清列表，所有 subscription.close() 在同步块外，外部/周期失败保留最大 attempts 且达到 6 后不再自动 close/rearm，closed/256 与 shutdown 专用 WARN 语义保持，takeover 共享链路径未改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 字节解码、SSE/JSON 分帧、代理对/字素截断或转录解析；改动只涉及已解码 runId/owner 日志字段、PendingClose 列表及调度 Future。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查最终暂存 2 项目文件（ResumeNotifyListener.java 11 hunks +118/−20；ResumeNotifyListenerTest.java 849+/6−按 v4 排除；ledger 自身除外）；最终指纹 sha256:2eccee9be2d4d305c150144df530b2e63d05c7f437dbb7ff0ad7a7c992f5b13c 与暂存 index 一致；git diff --cached --check 0；IDEA Reformat Code 2026.3.1 format.bat -allowDefaults（隔离 IDEA_PROPERTIES）1/1 scanned/formatted OK 且前后 SHA-256 f7612dc248d15f85520c4834f1289a600cb423d7fa3dac841839a6793892d05c 一致；Maven compile 实际编译 419 生产源文件 BUILD SUCCESS（delivery-compile.log:24,37）；既有施工日志 green-identity.log（29/0/0/0）与 green-takeover-identity.log（1/0/0/0）经独立 DeepSeek agent-2115 与 K3.1 Pro agent-2189 终审 APPROVED；推送后复测尚未执行，未将未执行项写成通过。"
+        }
+      }
     }
   ]
 }

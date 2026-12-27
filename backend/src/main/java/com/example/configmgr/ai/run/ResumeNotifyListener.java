@@ -8,6 +8,7 @@ import com.example.configmgr.ai.recovery.RecoveryWorkContext;
 import com.example.configmgr.ai.recovery.RecoveryWorkQueue;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
@@ -23,12 +24,17 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 续跑通知监听者：按 {@code owner+epoch} 重入幂等注册、精确退订并驱动通知回调。
  *
  * <p>时间型 30 秒复核写入共享 recovery work（payload 携带完整 RegistrationKey）；本地订阅句柄只是
  * 可丢弃缓存，claim 时按 payload 重建。通知回调只做 offer，不再向 {@code aiResumeTrigger} 二次提交。
+ * 每个实例复用现有 recoveryWorkSchedulerPool 启动一个本地 close flush，周期重试未确认退订句柄：
+ * 每句柄最多自动重试 6 次，耗尽后保留 pending 交给外部事件与 shutdown。
  */
 @Slf4j
 @Component
@@ -38,6 +44,8 @@ public class ResumeNotifyListener {
     private static final Duration DEFAULT_VERIFICATION_DELAY = Duration.ofSeconds(30);
 
     private static final long UNAVAILABLE_REARM_DELAY_MS = 300_000L;
+
+    private static final int MAX_LOCAL_CLOSE_ATTEMPTS = 6;
 
     private final ResumeNotifyBus bus;
     private final ResumeNotifyTruth truth;
@@ -59,10 +67,29 @@ public class ResumeNotifyListener {
     private static final int MAX_PENDING_CLOSES = 256;
     private boolean closed;
 
+    @Autowired(required = false)
+    @Qualifier("recoveryWorkSchedulerPool")
+    private ScheduledExecutorService recoveryWorkSchedulerPool;
+
+    private volatile ScheduledFuture<?> closeFlushFuture;
+
+    private volatile Runnable pendingCloseSnapshotHookForTest;
+
     public ResumeNotifyListener(ResumeNotifyBus bus, ResumeNotifyTruth truth, ResumeNotifyTrigger trigger) {
         this.bus = bus;
         this.truth = truth;
         this.trigger = trigger;
+    }
+
+    @PostConstruct
+    void startCloseFlush() {
+        ScheduledExecutorService scheduler = this.recoveryWorkSchedulerPool;
+        if (scheduler == null) {
+            return;
+        }
+        long intervalMs = Math.max(1L, verificationDelay().toMillis());
+        this.closeFlushFuture = scheduler.scheduleWithFixedDelay(this::runPeriodicCloseFlush, intervalMs, intervalMs,
+                TimeUnit.MILLISECONDS);
     }
 
     @Autowired(required = false)
@@ -83,6 +110,10 @@ public class ResumeNotifyListener {
 
     void setResumeServiceForTest(ResumeService resumeService) {
         this.resumeServiceForTest = resumeService;
+    }
+
+    void setPendingCloseSnapshotHookForTest(Runnable hook) {
+        this.pendingCloseSnapshotHookForTest = hook;
     }
 
     private ResumeService resolveResumeService() {
@@ -238,14 +269,17 @@ public class ResumeNotifyListener {
             return;
         }
         Registration removed;
+        ResumeNotifyBus.Subscription subscription = null;
         synchronized (this.lock) {
             removed = this.registrations.remove(key);
             if (removed != null) {
                 removed.established = false;
-                ResumeNotifyBus.Subscription subscription = removed.subscription;
+                subscription = removed.subscription;
                 removed.subscription = null;
-                closeQuietly(subscription, key);
             }
+        }
+        if (removed != null) {
+            closeQuietly(subscription, key);
         }
     }
 
@@ -524,11 +558,14 @@ public class ResumeNotifyListener {
         List<ResumeNotifyBus.Subscription> subscriptions = new ArrayList<>();
         List<RegistrationKey> subscriptionKeys = new ArrayList<>();
         List<PendingClose> pending;
+        ScheduledFuture<?> flushFuture;
         synchronized (this.lock) {
             if (this.closed) {
                 return;
             }
             this.closed = true;
+            flushFuture = this.closeFlushFuture;
+            this.closeFlushFuture = null;
             for (Registration entry : this.registrations.values()) {
                 entry.established = false;
                 if (entry.subscription != null) {
@@ -540,6 +577,9 @@ public class ResumeNotifyListener {
             this.registrations.clear();
             pending = new ArrayList<>(this.pendingCloses);
             this.pendingCloses.clear();
+        }
+        if (flushFuture != null) {
+            flushFuture.cancel(false);
         }
         for (int i = 0; i < subscriptions.size(); i++) {
             if (!isCloseAttempted(subscriptions.get(i), subscriptionKeys.get(i))) {
@@ -556,13 +596,20 @@ public class ResumeNotifyListener {
         }
     }
 
+    private void runPeriodicCloseFlush() {
+        try {
+            flushPendingClosesFromSchedule();
+        } catch (RuntimeException ex) {
+            log.warn("resume notify periodic unsubscribe close flush failed (next tick retries)", ex);
+        }
+    }
+
     private void closeQuietly(ResumeNotifyBus.Subscription subscription, RegistrationKey key) {
         if (subscription == null) {
             return;
         }
-        boolean closedNow = isCloseAttempted(subscription, key);
-        if (!closedNow) {
-            rememberPendingClose(subscription, key);
+        if (!isCloseAttempted(subscription, key)) {
+            rememberPendingClose(new PendingClose(subscription, key, 0), false);
         }
     }
 
@@ -575,30 +622,81 @@ public class ResumeNotifyListener {
         return subscription.isClosed();
     }
 
-    private void rememberPendingClose(ResumeNotifyBus.Subscription subscription, RegistrationKey key) {
-        log.warn("resume notify unsubscribe not confirmed; keeping handle for retry runId={} owner={} epoch={}",
-                key.runId(), key.owner(), key.epoch());
+    private void rememberPendingClose(PendingClose pending, boolean warn) {
+        boolean kept;
         synchronized (this.lock) {
-            if (this.closed || this.pendingCloses.size() >= MAX_PENDING_CLOSES) {
-                return;
+            kept = !this.closed;
+            if (kept) {
+                int existingIndex = pendingCloseIndexLocked(pending);
+                if (existingIndex >= 0) {
+                    PendingClose existing = this.pendingCloses.get(existingIndex);
+                    if (pending.attempts() > existing.attempts()) {
+                        this.pendingCloses.set(existingIndex,
+                                new PendingClose(existing.subscription(), existing.key(), pending.attempts()));
+                    }
+                } else if (this.pendingCloses.size() < MAX_PENDING_CLOSES) {
+                    this.pendingCloses.add(pending);
+                } else {
+                    kept = false;
+                }
             }
-            this.pendingCloses.add(new PendingClose(subscription, key));
+        }
+        if (warn || !kept) {
+            log.warn("resume notify unsubscribe not confirmed; keeping handle for retry runId={} owner={} epoch={}",
+                    pending.key().runId(), pending.key().owner(), pending.key().epoch());
+        }
+    }
+
+    private int pendingCloseIndexLocked(PendingClose pending) {
+        for (int i = 0; i < this.pendingCloses.size(); i++) {
+            PendingClose existing = this.pendingCloses.get(i);
+            if (existing.subscription() == pending.subscription() && existing.key().equals(pending.key())) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void removePendingClose(PendingClose pending) {
+        synchronized (this.lock) {
+            int index = pendingCloseIndexLocked(pending);
+            if (index >= 0) {
+                this.pendingCloses.remove(index);
+            }
+        }
+    }
+
+    private List<PendingClose> snapshotPendingCloses() {
+        synchronized (this.lock) {
+            return new ArrayList<>(this.pendingCloses);
         }
     }
 
     private void flushPendingCloses() {
-        List<PendingClose> snapshot;
-        synchronized (this.lock) {
-            if (this.pendingCloses.isEmpty()) {
-                return;
+        for (PendingClose pending : snapshotPendingCloses()) {
+            if (isCloseAttempted(pending.subscription(), pending.key())) {
+                removePendingClose(pending);
+            } else {
+                rememberPendingClose(pending, true);
             }
-            snapshot = new ArrayList<>(this.pendingCloses);
-            this.pendingCloses.clear();
+        }
+    }
+
+    private void flushPendingClosesFromSchedule() {
+        List<PendingClose> snapshot = snapshotPendingCloses();
+        Runnable hook = this.pendingCloseSnapshotHookForTest;
+        if (hook != null) {
+            hook.run();
         }
         for (PendingClose pending : snapshot) {
-            if (!isCloseAttempted(pending.subscription, pending.key)) {
-                rememberPendingClose(pending.subscription, pending.key);
+            if (pending.attempts() >= MAX_LOCAL_CLOSE_ATTEMPTS) {
+                continue;
             }
+            if (isCloseAttempted(pending.subscription(), pending.key())) {
+                removePendingClose(pending);
+                continue;
+            }
+            rememberPendingClose(new PendingClose(pending.subscription(), pending.key(), pending.attempts() + 1), true);
         }
     }
 
@@ -612,7 +710,7 @@ public class ResumeNotifyListener {
     private record RegistrationKey(long tenantId, long userId, String runId, String owner, long epoch) {
     }
 
-    private record PendingClose(ResumeNotifyBus.Subscription subscription, RegistrationKey key) {
+    private record PendingClose(ResumeNotifyBus.Subscription subscription, RegistrationKey key, int attempts) {
     }
 
     private static final class Registration {
