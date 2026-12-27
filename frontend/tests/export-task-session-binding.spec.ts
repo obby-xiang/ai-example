@@ -14,6 +14,7 @@ import ExportWizardView from '@/views/ExportWizardView.vue'
 import { useAiStore } from '@/stores/ai'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { executeFrontendTool } from '@/utils/frontend-tools'
+import { identityFingerprint } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { FakeLockManager } from './tab-ownership-fixtures'
 
@@ -57,12 +58,46 @@ vi.mock('vue-router', async (importOriginal) => {
   return {
     ...actual,
     useRoute: () => routeHolder.route,
-    useRouter: () => ({ push: vi.fn(), replace: vi.fn() })
+    useRouter: () => ({
+      push: async (target: unknown) => {
+        const taskId = (target as { query?: { taskId?: unknown } } | null)?.query?.taskId
+        if (taskId !== undefined && taskId !== null && routeHolder.route !== null) {
+          routeHolder.route.query = { taskId: String(taskId) }
+        }
+        return true
+      },
+      replace: vi.fn()
+    })
   }
 })
 
 vi.mock('element-plus', () => ({
   ElMessage: { error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() }
+}))
+
+vi.mock('@/router', () => ({
+  default: {
+    push: async (target: { query?: { taskId?: unknown } } | null) => {
+      const taskId = target?.query?.taskId
+      if (taskId !== undefined && taskId !== null && routeHolder.route !== null) {
+        routeHolder.route.query = { taskId: String(taskId) }
+      }
+      return true
+    },
+    replace: vi.fn(async () => true),
+    get currentRoute() {
+      return { value: routeHolder.route }
+    }
+  },
+  ROUTE_NAMES: {
+    taskCenter: 'task-center',
+    exportWizard: 'export-wizard',
+    importWizard: 'import-wizard',
+    excelEditor: 'excel-editor',
+    definitions: 'definitions',
+    dataBrowser: 'data-browser',
+    aiSettings: 'ai-settings'
+  }
 }))
 
 vi.mock('@/components/SpreadGrid.vue', async () => {
@@ -114,6 +149,24 @@ function noSuspension() {
     awaitingExternal: false,
     archiveMaxSeq: '0'
   }
+}
+
+function readPersistedTaskMapping(taskId: string): string | undefined {
+  for (let index = 0; index < sessionStorage.length; index += 1) {
+    const key = sessionStorage.key(index)
+    if (key === null || !key.startsWith('ai-task-sessions:')) {
+      continue
+    }
+    try {
+      const parsed = JSON.parse(sessionStorage.getItem(key) ?? '{}') as Record<string, unknown>
+      if (typeof parsed[taskId] === 'string') {
+        return parsed[taskId]
+      }
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
 }
 
 let wrapper: VueWrapper | null = null
@@ -190,6 +243,70 @@ describe('ExportWizard 任务会话迁移', () => {
     expect(workspace.taskId).toBe('8')
     expect(ai.sessionId).toBe('2002')
     expect(createCalls).toBe(2)
+  })
+
+  it('restore_task 经真实视图路由到达传递 toolCallId：旧 run 未终态时暂缓会话切换', async () => {
+    await mountLoaded()
+    const ai = useAiStore()
+    const workspace = useWorkspaceStore()
+    expect(workspace.taskId).toBe('7')
+    expect(ai.sessionId).toBe('2001')
+    ai.messages = [{
+      id: 'a-old',
+      role: 'assistant',
+      content: '',
+      parts: [],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: true,
+      done: false,
+      runId: 'run-A'
+    }] as never
+    ai.activeRunId = 'run-A'
+    ai.loading = true
+
+    const execution = await executeFrontendTool({
+      name: 'restore_task',
+      toolCallId: 'call-nav-view',
+      runId: 'run-A',
+      args: { taskId: '8' },
+      budgetMs: 5_000,
+      navigation: {
+        identityFingerprint: identityFingerprint(ai.sessionIdentity!),
+        sourceSessionId: ai.sessionId
+      }
+    })
+
+    expect(execution.outcome).toBe('ok')
+    expect(workspace.taskId).toBe('8')
+    expect(ai.sessionId).toBe('2001')
+    expect(createCalls).toBe(1)
+    const pending = (workspace as unknown as {
+      pendingAiTaskNavigation?: { toolCallId: string; targetTaskId: string } | null
+    }).pendingAiTaskNavigation
+    expect(pending).toMatchObject({ toolCallId: 'call-nav-view', targetTaskId: '8' })
+    expect(Object.entries(ai.taskSessions)
+      .some(([key, value]) => key.endsWith('\u00008') && value === '2001')).toBe(false)
+    expect(readPersistedTaskMapping('8')).toBeUndefined()
+  })
+
+  it('真实 ?taskId=7 刷新恢复：持久化任务映射命中旧会话，走探活+loadHistory 且不新建会话', async () => {
+    await mountLoaded()
+    const first = useAiStore()
+    expect(first.sessionId).toBe('2001')
+    expect(createCalls).toBe(1)
+    unmountCurrent()
+
+    aiApi.history.mockClear()
+    pinia = createPinia()
+    setActivePinia(pinia)
+    await mountLoaded()
+    const refreshed = useAiStore()
+    expect(refreshed.sessionId).toBe('2001')
+    expect(createCalls).toBe(1)
+    expect(aiApi.history).toHaveBeenCalledWith('2001', expect.anything())
+    expect(Object.values(refreshed.taskSessions)).toContain('2001')
   })
 
   it('任务详情加载失败：不创建任务会话、不改绑 workspace、保持原会话', async () => {

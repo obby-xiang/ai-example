@@ -632,6 +632,8 @@ let uploadOwner: object | null = null
  * 编辑区已移至独立 Excel 编辑页；本页只保留任务绑定、选择集提交与上传保护。
  */
 let taskGeneration = 0
+/** 本次路由到达由 AI 导航产生的真实 toolCallId（由 noteRouteTaskChanged 消费 armed 返回；手动到达为 null）。 */
+let routeNavigationToolCallId: string | null = null
 /**
  * 作业跟踪 dispose 柄表（check / import / publish 三个 kind 可并存）。
  *
@@ -1323,7 +1325,10 @@ async function refreshBinding(
   }
 }
 
-async function loadTask(previousBinding?: string | null): Promise<void> {
+async function loadTask(
+    previousBinding?: string | null,
+    navigationToolCallId: string | null = routeNavigationToolCallId
+): Promise<void> {
   const generation = taskGeneration
   const forTask = taskId.value
   if (forTask === null) {
@@ -1351,7 +1356,7 @@ async function loadTask(previousBinding?: string | null): Promise<void> {
     return
   }
   if (ai.identity !== null) {
-    await ai.startTaskSession(forTask, previousBinding ?? null)
+    await ai.startTaskSession(forTask, previousBinding ?? null, navigationToolCallId)
     if (generation !== taskGeneration || forTask !== taskId.value) {
       return
     }
@@ -3122,6 +3127,8 @@ onMounted(async () => {
   // 先声明纯页面身份：任务未读取成功前不得把 URL/上一页的任务当成当前任务。
   // 任务读取成功由 applyImportTaskState 再声明完整导入上下文（taskType+step+taskId）。
   workspace.enterPage({pageId: 'import', page: 'import', taskType: null, step: null, taskId: null})
+  // AI 导航跨页挂载：消费 armed 目标并捕获真实 toolCallId；手动同目标到达在 armed 已消费后作废旧记录。
+  routeNavigationToolCallId = workspace.noteRouteTaskChanged(taskId.value)
   registerImportHandlers()
   disposeIdentityChange = onTestIdentityChange((identity) => {
     currentIdentity.value = identity
@@ -3132,6 +3139,9 @@ onMounted(async () => {
   })
   window.addEventListener('focus', onWindowFocus)
   document.addEventListener('visibilitychange', onDocumentVisibilityChange)
+  // 与导出向导统一：先等身份/目录/会话初始化，再加载任务（消除 identity === null 竞态）。
+  // 与常驻 AI 面板同批挂载：面板在途的目录/会话初始化在此落定后再读任务。
+  await ai.waitForViewInitialization()
   await Promise.all([canLoadDefinitions(), loadTask(previousBinding)])
 })
 
@@ -3174,7 +3184,8 @@ function isPureImportReset(): void {
  * <p>绑定口径：这里**不**提前把目标 id 写进工作区；只有 `loadTask` 成功应用有效 IMPORT 详情后
  * 才由 `applyImportTaskState` 绑定。详情未回来/读取失败期间，工作区保持纯 import 页面身份。
  */
-async function canBindTask(id: string): Promise<void> {
+async function canBindTask(id: string, navigationToolCallId: string | null = null): Promise<void> {
+  routeNavigationToolCallId = navigationToolCallId
   const previousBinding = workspace.taskId
   // 换任务 = 新一代：旧任务的载入态/选择集/作业跟踪一律作废（否则 A 的选择集或字节会写进 B）
   resetTaskScopedState()
@@ -3185,7 +3196,7 @@ async function canBindTask(id: string): Promise<void> {
   taskId.value = id
   // 详情回来前只声明纯 import 身份：不提前绑定目标任务（防止无效任务/迟到响应污染工作区）
   workspace.enterPage({pageId: 'import', page: 'import', taskType: null, step: null, taskId: null})
-  await loadTask(previousBinding)
+  await loadTask(previousBinding, navigationToolCallId)
 }
 
 async function createAndBindTask(): Promise<void> {
@@ -3234,6 +3245,10 @@ watch(
     () => route.query.taskId,
     async (raw) => {
       const id = toTaskIdText(raw)
+      // 路由目标变化：与待补切 AI 导航目标不一致即作废旧记录（手动导航失效）；
+      // 匹配的 AI 导航到达返回真实 toolCallId，随本次视图绑定传给 startTaskSession。
+      const navigationToolCallId = workspace.noteRouteTaskChanged(id)
+      routeNavigationToolCallId = navigationToolCallId
       if (id === null) {
         if (taskId.value === null) {
           workspace.enterPage({pageId: 'import', page: 'import', taskType: null, step: null, taskId: null})
@@ -3245,7 +3260,7 @@ watch(
       if (id === taskId.value) {
         return
       }
-      await canBindTask(id)
+      await canBindTask(id, navigationToolCallId)
     }
 )
 

@@ -1177,7 +1177,11 @@ async function syncStepFromAuthoritativeTask(
   return 'synced'
 }
 
-async function runLoadTask(preloaded?: Task, previousBinding?: string | null): Promise<TaskLoadOutcome> {
+async function runLoadTask(
+    preloaded?: Task,
+    previousBinding?: string | null,
+    navigationToolCallId: string | null = routeNavigationToolCallId
+): Promise<TaskLoadOutcome> {
   if (taskId.value === null) {
     taskDetailReady.value = false
     return {taskOk: false, filesOk: false}
@@ -1217,7 +1221,7 @@ async function runLoadTask(preloaded?: Task, previousBinding?: string | null): P
     return {taskOk: false, filesOk: false}
   }
   if (ai.identity !== null) {
-    await ai.startTaskSession(forTask, previousBinding ?? null)
+    await ai.startTaskSession(forTask, previousBinding ?? null, navigationToolCallId)
     if (generation !== taskGeneration || taskId.value !== forTask) {
       taskDetailReady.value = false
       return {taskOk: false, filesOk: false}
@@ -1241,17 +1245,21 @@ async function runLoadTask(preloaded?: Task, previousBinding?: string | null): P
   return {taskOk: true, filesOk: await canLoadExistingResults()}
 }
 
-async function loadTask(preloaded?: Task, previousBinding?: string | null): Promise<TaskLoadOutcome> {
+async function loadTask(
+    preloaded?: Task,
+    previousBinding?: string | null,
+    navigationToolCallId: string | null = routeNavigationToolCallId
+): Promise<TaskLoadOutcome> {
   const generation = taskGeneration
   const forTask = taskId.value
   if (forTask === null) {
-    return await runLoadTask(preloaded, previousBinding)
+    return await runLoadTask(preloaded, previousBinding, navigationToolCallId)
   }
   const inFlight = inFlightTaskLoad
   if (inFlight?.generation === generation && inFlight.taskId === forTask) {
     return await inFlight.promise
   }
-  const promise = runLoadTask(preloaded, previousBinding)
+  const promise = runLoadTask(preloaded, previousBinding, navigationToolCallId)
   inFlightTaskLoad = {generation, taskId: forTask, promise}
   try {
     return await promise
@@ -1472,6 +1480,8 @@ function stopJobWatchForTaskSwitch(): void {
 let inFlightBinding: { taskId: string; promise: Promise<TaskLoadOutcome> } | null = null
 /** 绑定代次：先拉详情/校验目标，只有仍是最新一次绑定才提交页面与任务会话；工具预取路径由调用方在预取前占用并传入。 */
 let bindingSequence = 0
+/** 本次路由到达由 AI 导航产生的真实 toolCallId（由 noteRouteTaskChanged 消费 armed 返回；手动到达为 null）。 */
+let routeNavigationToolCallId: string | null = null
 
 /** 占用新的绑定代次：须在绑定的首次异步等待前调用（工具预取与 applyTaskBinding 默认入口共用）。 */
 function allocateBindingSequence(): number {
@@ -1491,7 +1501,13 @@ function allocateBindingSequence(): number {
  * 同时把"在途"登记进 {@link inFlightBinding}，供**由他人发起**绑定的场景（watch 路径）
  * 在紧随的动作里等待。
  */
-async function applyTaskBinding(id: string, preloaded?: Task, presetSequence?: number): Promise<TaskLoadOutcome> {
+async function applyTaskBinding(
+    id: string,
+    preloaded?: Task,
+    presetSequence?: number,
+    navigationToolCallId: string | null = null
+): Promise<TaskLoadOutcome> {
+  routeNavigationToolCallId = navigationToolCallId
   const sequence = presetSequence ?? allocateBindingSequence()
   const previousBinding = workspace.taskId
   let loaded = preloaded ?? null
@@ -1528,7 +1544,7 @@ async function applyTaskBinding(id: string, preloaded?: Task, presetSequence?: n
     if (sequence !== bindingSequence) {
       return {taskOk: false, filesOk: false, stale: true}
     }
-    return await loadTask(loaded, previousBinding)
+    return await loadTask(loaded, previousBinding, navigationToolCallId)
   })()
   inFlightBinding = {taskId: id, promise}
   try {
@@ -2986,6 +3002,8 @@ onMounted(async () => {
   // 离开前的任务（或 null），不能把目标 taskId 当 previous（否则 A→其他页→B 会误保留 A 会话）。
   const previousBinding = workspace.taskId
   workspace.enterPage({pageId: 'export', page: 'export', taskType: 'EXPORT', step: head(STEP_KEYS)!, taskId: taskId.value})
+  // AI 导航跨页挂载：消费 armed 目标并捕获真实 toolCallId；手动同目标到达在 armed 已消费后作废旧记录。
+  routeNavigationToolCallId = workspace.noteRouteTaskChanged(taskId.value)
   // 声明 AI 当前页（换页才推进 epoch），再注册两个新区域
   noteAiPage('export')
   registerHandlers()
@@ -3066,10 +3084,14 @@ watch(
     () => route.query.taskId,
     async (raw) => {
       const id = toTaskIdText(raw)
+      // 路由目标变化：与待补切 AI 导航目标不一致即作废旧记录（手动导航失效）；
+      // 匹配的 AI 导航到达返回真实 toolCallId，随本次视图绑定传给 startTaskSession。
+      const navigationToolCallId = workspace.noteRouteTaskChanged(id)
+      routeNavigationToolCallId = navigationToolCallId
       if (id === null || id === taskId.value) {
         return
       }
-      await applyTaskBinding(id)
+      await applyTaskBinding(id, undefined, undefined, navigationToolCallId)
     }
 )
 

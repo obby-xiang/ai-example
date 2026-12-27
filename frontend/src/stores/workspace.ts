@@ -20,7 +20,7 @@
  */
 
 import { defineStore } from 'pinia'
-import { find, isEmpty, isNil, takeRight, uniq } from 'lodash'
+import { find, isEmpty, isNil, takeRight, trim, uniq } from 'lodash'
 import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import router, { ROUTE_NAMES } from '@/router'
 import { saveBlob } from '@/api/http'
@@ -93,6 +93,24 @@ const PAGE_LABEL_KEYS: Record<WorkspacePageId, string> = {
 type WorkspacePageState = Pick<WorkspaceSnapshot,
     'taskType' | 'step' | 'taskId' | 'taskStatus' | 'selectedDefs' | 'selectionInitialized' | 'importMode'
     | 'workbookId' | 'workbooks'>
+
+/** AI 任务导航来源（由 frontend_tool_request 的真实轮次现场捕获，随 restore_task 传递）。 */
+export interface AiTaskNavigationSource {
+    identityFingerprint: string
+    sourceSessionId: string
+    runId: string
+    toolCallId: string
+}
+
+/** AI 导航待补切记录：仅在身份、来源会话、run、任务与代次全部匹配时暂缓/补切。 */
+export interface PendingAiTaskNavigation extends AiTaskNavigationSource {
+    targetTaskId: string
+    navigationGeneration: number
+}
+
+function isNonBlankNavigationPart(value: unknown): value is string {
+    return typeof value === 'string' && trim(value) !== ''
+}
 
 function resetWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSnapshot>): void {
   store.taskType = init.taskType ?? null
@@ -169,7 +187,15 @@ export const useWorkspaceStore = defineStore('workspace', {
     /** 数据版本号：工作区状态每次变更自增，供 AI 判断是否需要重拉 */
     dataVersion: 0,
     /** 最近的工作区动作（契约事件形态；随下一轮 AI 请求注入上下文，见 buildContext） */
-    recentActions: [] as WorkspaceActionRecord[]
+    recentActions: [] as WorkspaceActionRecord[],
+    /** AI 导航待补切记录（仅内存；刷新自然失效，不写业务映射） */
+    pendingAiTaskNavigation: null as PendingAiTaskNavigation | null,
+    /** 待补切记录代次：每次登记/作废递增，迟到收口不得命中新代次 */
+    aiNavigationGeneration: 0,
+    /** 当前待补切记录是否由 AI 导航本次路由推入且尚未被视图消费（用于区分手动同目标导航） */
+    pendingAiTaskNavigationRouteArmed: false,
+    /** 已终态消费、正在异步补切的代次令牌（await 后重核路由与代次，条件不符不切） */
+    aiTaskNavigationCompletion: null as { targetTaskId: string; navigationGeneration: number } | null
   }),
 
   getters: {
@@ -205,6 +231,138 @@ export const useWorkspaceStore = defineStore('workspace', {
   },
 
   actions: {
+    /** 登记一次 AI 任务导航的待补切记录；同一 run 再次导航以最新记录替换旧记录。 */
+    beginPendingAiTaskNavigation(input: AiTaskNavigationSource & { targetTaskId: string | number }): void {
+      const targetTaskId = toTaskIdText(input.targetTaskId)
+      if (!isNonBlankNavigationPart(input.identityFingerprint)
+          || !isNonBlankNavigationPart(input.sourceSessionId)
+          || !isNonBlankNavigationPart(input.runId)
+          || !isNonBlankNavigationPart(input.toolCallId)
+          || targetTaskId === null) {
+        return
+      }
+      this.aiNavigationGeneration += 1
+      this.aiTaskNavigationCompletion = null
+      this.pendingAiTaskNavigationRouteArmed = true
+      this.pendingAiTaskNavigation = {
+        identityFingerprint: input.identityFingerprint,
+        sourceSessionId: input.sourceSessionId,
+        runId: input.runId,
+        toolCallId: input.toolCallId,
+        targetTaskId,
+        navigationGeneration: this.aiNavigationGeneration
+      }
+    },
+
+    /** 作废待补切记录/补切完成令牌并推进代次（手动导航/身份切换/换会话/失败失效面）。 */
+    clearPendingAiTaskNavigation(): void {
+      this.aiNavigationGeneration += 1
+      this.pendingAiTaskNavigation = null
+      this.pendingAiTaskNavigationRouteArmed = false
+      this.aiTaskNavigationCompletion = null
+    },
+
+    /**
+     * 路由任务变化时维护记录：目标不一致即作废；同目标的首次路由到达由 AI 导航的
+     * armed 标记消费，返回本次到达对应的真实导航 toolCallId（供视图绑定传给
+     * startTaskSession 做 deferral 校验）；armed 已消费后的再次同目标到达视为手动导航并作废旧记录。
+     */
+    noteRouteTaskChanged(taskId: string | number | null): string | null {
+      const pending = this.pendingAiTaskNavigation
+      if (pending === null) {
+        return null
+      }
+      const normalized = taskId === null ? null : toTaskIdText(taskId)
+      if (normalized === null || pending.targetTaskId !== normalized) {
+        this.clearPendingAiTaskNavigation()
+        return null
+      }
+      if (this.pendingAiTaskNavigationRouteArmed) {
+        this.pendingAiTaskNavigationRouteArmed = false
+        return pending.toolCallId
+      }
+      this.clearPendingAiTaskNavigation()
+      return null
+    },
+
+    /** 仅当当前视图绑定与待补切记录完全匹配（含 toolCallId 与仍在活动的 run）时暂缓任务会话切换。 */
+    isTaskSessionDeferredForPendingAiNavigation(input: {
+      identityFingerprint: string
+      sourceSessionId: string
+      targetTaskId: string | number
+      activeRunId: string | null
+      toolCallId: string
+    }): boolean {
+      const pending = this.pendingAiTaskNavigation
+      const targetTaskId = toTaskIdText(input.targetTaskId)
+      return pending !== null
+        && pending.navigationGeneration === this.aiNavigationGeneration
+        && pending.identityFingerprint === input.identityFingerprint
+        && pending.sourceSessionId === input.sourceSessionId
+        && pending.sourceSessionId !== ''
+        && pending.targetTaskId === targetTaskId
+        && isNonBlankNavigationPart(input.toolCallId)
+        && pending.toolCallId === input.toolCallId
+        && input.activeRunId !== null
+        && pending.runId === input.activeRunId
+    },
+
+    /** 当前补切完成令牌是否仍属于目标 B、属于本次操作的代次且未被新导航/手动导航推进。 */
+    isAiTaskNavigationCompletionCurrent(targetTaskId: string | number, navigationGeneration: number): boolean {
+      const completion = this.aiTaskNavigationCompletion
+      const target = toTaskIdText(targetTaskId)
+      return completion !== null
+        && target !== null
+        && completion.targetTaskId === target
+        && completion.navigationGeneration === navigationGeneration
+        && completion.navigationGeneration === this.aiNavigationGeneration
+    },
+
+    /** 补切成功/失效后收口完成令牌：只清理目标与代次都匹配的本次令牌，旧代次不得清新代次。 */
+    finishAiTaskNavigationCompletion(targetTaskId: string | number, navigationGeneration: number): void {
+      const completion = this.aiTaskNavigationCompletion
+      const target = toTaskIdText(targetTaskId)
+      if (completion === null || target === null || completion.targetTaskId !== target
+        || completion.navigationGeneration !== navigationGeneration) {
+        return
+      }
+      this.aiTaskNavigationCompletion = null
+      this.aiNavigationGeneration += 1
+    },
+
+    /**
+     * run 终态收口待补切记录：条件全部匹配才返回目标任务并登记补切完成令牌，否则只作废；
+     * 异 run 的旧记录直接清除，避免旧记录长期悬挂。
+     */
+    consumePendingAiTaskNavigationForTerminal(input: {
+      identityFingerprint: string
+      sourceSessionId: string
+      runId: string | null
+      routeTaskId: string | number | null
+    }): string | null {
+      const pending = this.pendingAiTaskNavigation
+      if (pending === null) {
+        return null
+      }
+      if (input.runId === null || pending.runId !== input.runId) {
+        this.clearPendingAiTaskNavigation()
+        return null
+      }
+      const routeTaskId = input.routeTaskId === null ? null : toTaskIdText(input.routeTaskId)
+      const matched = pending.navigationGeneration === this.aiNavigationGeneration
+        && pending.identityFingerprint === input.identityFingerprint
+        && pending.sourceSessionId === input.sourceSessionId
+        && input.sourceSessionId !== ''
+        && routeTaskId === pending.targetTaskId
+      this.aiNavigationGeneration += 1
+      this.pendingAiTaskNavigation = null
+      this.pendingAiTaskNavigationRouteArmed = false
+      this.aiTaskNavigationCompletion = matched
+        ? { targetTaskId: pending.targetTaskId, navigationGeneration: this.aiNavigationGeneration }
+        : null
+      return matched ? pending.targetTaskId : null
+    },
+
     /**
      * 进入某页（路由守卫/页面 onMounted 调用）。
      *
@@ -656,10 +814,14 @@ function taskIdentityOfUiEvent(event: UiEvent, currentTaskId: string | null): st
  * @param lifetime 前端工具执行的存活标记（见 {@link UiEventLifetime}）。到点作废 ⇒ **不记动作、
  *   不回执**（时间线不得替一次已经回灌"超时"的动作背书）；缺省不传 = 行为不变。
  */
-export async function dispatchUiEvent(event: UiEvent, lifetime?: UiEventLifetime): Promise<UiEventResult> {
+export async function dispatchUiEvent(
+    event: UiEvent,
+    lifetime?: UiEventLifetime,
+    navigation?: AiTaskNavigationSource
+): Promise<UiEventResult> {
   const workspace = useWorkspaceStore()
   const taskIdentity = taskIdentityOfUiEvent(event, workspace.taskId)
-  const result = await runUiEvent(event, lifetime)
+  const result = await runUiEvent(event, lifetime, navigation)
   if (typeof lifetime?.abandoned === 'boolean' && lifetime?.abandoned) {
     return result
   }
@@ -690,7 +852,11 @@ function isNavigationPushFailed(result: unknown): boolean {
     return !isNavigationFailure(result, NavigationFailureType.duplicated)
 }
 
-async function runUiEvent(event: UiEvent, _lifetime?: UiEventLifetime): Promise<UiEventResult> {
+async function runUiEvent(
+    event: UiEvent,
+    _lifetime?: UiEventLifetime,
+    navigation?: AiTaskNavigationSource
+): Promise<UiEventResult> {
   const workspace = useWorkspaceStore()
   const taskStore = useTaskStore()
   try {
@@ -711,7 +877,13 @@ async function runUiEvent(event: UiEvent, _lifetime?: UiEventLifetime): Promise<
           return fail(`无法确认任务 #${event.taskId} 的类型（任务不存在或读取失败），未导航`)
         }
         const target = taskStore.resolveWizardRoute(event.taskId, taskType)
+        if (navigation !== undefined) {
+          workspace.beginPendingAiTaskNavigation({...navigation, targetTaskId: event.taskId})
+        }
         if (isNavigationPushFailed(await router.push(target))) {
+          if (navigation !== undefined) {
+            workspace.clearPendingAiTaskNavigation()
+          }
           return fail(`恢复任务 #${event.taskId} 的导航被中止（浏览器取消或路由守卫拦截），未进入向导`)
         }
         const isImport = target.name === ROUTE_NAMES.importWizard

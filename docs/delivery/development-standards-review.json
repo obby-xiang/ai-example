@@ -409,6 +409,71 @@
           "reason": "逐文件逐 hunk 审查最终暂存 27 项（12 生产 Java + 14 测试 Java + 1 测试文档；13 个 covered 文件与记录 files 一致，最终指纹 sha256:fcc0545e37d4cfd855938aacc2673511d2812275f91e1b6b3eb0efa50562b857 与暂存 index 匹配）；backend-review-r7.diff 与 logic-backend-worktree 当前 diff 完全一致；本轮真实执行 compile BUILD SUCCESS、r5 13 类同 JVM 163/0/0/0、r5 相邻 42/0/0/0、r3 24 类 396 run 中仅 BASE 既有 1 failure + 2 errors（ConfirmGateDecisionAtomicTest.walDecidedCardIsRepairedAndThenDriven、DefinitionSelectionFormSettlementTest CURRENCY 2 errors）单列；独立审查 backend-final-deepseek-review.md、final-k31-delivery-review.md 后端 APPROVED、backend-test-flake-review.md APPROVED；真实模型 PARK A/B/C 17/17 等证据边界与多实例/Cluster/滚动/真实 DB 成功+Redis 失败、list_tasks 跨身份隔离 NOT_RUN/未修均如实保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:3555431eba09d6f9c3549d7eb86cfaa61defd191a78eb05d0273f6935264c0c6",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 审查最终暂存 8 个前端文件（covered 5 个 frontend/src 生产文件 + 3 个前端测试文件）；确认仅包含任务会话页签持久映射/恢复、AI 导航结构化待补切与 createdHere 创建例外、真实 toolCallId 传递、本地 stop 收口与 stop gate/completion 代次、刷新待决卡恢复，无后端/协议/依赖/文案越界；交付文件与 logic-frontend-worktree 内容一致（生产文件及 export binding 字节一致，另 2 测试仅 LF/CRLF 行尾差异），禁止行为变化；实测 typecheck/lint/build PASS；批准 3 文件 Vitest 51/51，11 文件 94 中 91 pass/3 BASE 既有失败；BASE 对照 3 文件 40 failed/11 passed、11 文件 5 failed/89 passed（多 2 项为本次修复）；独立 frontend-final-deepseek-review.md APPROVED、final-k31-delivery-review.md 前端 APPROVED；真实 r8 创建/刷新/PARK/下载与多实例/Cluster/滚动/严格窗口 NOT_RUN 边界如实保留。",
+      "reviewedAt": "2026-12-28T07:54:00+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 审查与交付执行 agent-385（DeepSeek/deepseek-flash）；独立 DeepSeek 最终前端审查 frontend-final-deepseek-review.md APPROVED；K3.1 Pro 最终交付审查 final-k31-delivery-review.md 前端 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 检查 ai.ts 的页签任务映射读写/净化/持久化、startTaskSession 的 createdHere 精确匹配与 deferral 顺序、独立会话/拒绝 B→A 残留、getOrRestore/getOrCreate 的探活/410/身份/op/sessionEpoch/guard 校验、本地 stop 收口（stopSettleGate/token、stopAbortedControllers）与补切等待（aiTaskNavigationCompletionTask）、completion navigationGeneration 捕获/收尾及旧 run 终态作废；无新依赖/ObjectMapper/后端协议，异常路径经 logCaughtError。"
+        },
+        {
+          "path": "frontend/src/stores/workspace.ts",
+          "status": "checked",
+          "reason": "逐 hunk 检查新增 pendingAiTaskNavigation/routeArmed/aiTaskNavigationCompletion/aiNavigationGeneration 内存状态及 begin/clear/noteRouteTaskChanged/isTaskSessionDeferredForPendingAiNavigation/isAiTaskNavigationCompletionCurrent/finish/consume 全匹配条件；dispatchUiEvent/runUiEvent 将 navigation 传入 restore_task，失败/取消/异 run/手动导航失效处理正确；无持久化待补切、无后端协议或 Redis 变更。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "逐 hunk 检查 aiTaskNavigationOf 从真实 call.runId/toolCallId/identityFingerprint/sourceSessionId 构造来源、restore_task 与 navigate_to 传递 navigation；UI_ALREADY_ON_PAGE 及失败/超时分支清理 pending，未修改其他前端工具执行器与回执结构。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 检查 onMounted/route watcher 调用 noteRouteTaskChanged 捕获真实导航 toolCallId，并新增 runLoadTask/loadTask/applyTaskBinding 的 navigationToolCallId 透传到 ai.startTaskSession；导出向导步骤、界面与业务操作未改。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 检查 onMounted 先等待 ai.waitForViewInitialization（身份/目录/会话初始化）再加载任务，以及 noteRouteTaskChanged/canBindTask/loadTask 传递真实 toolCallId 至 ai.startTaskSession；导入步骤、准备/预检回调与界面交互未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批无 package.json/yarn.lock/pom 等依赖变更；frontend/src 改动复用既有 lodash（trim/isEmpty/isObjectLike）、identityFingerprint/normalizeSessionId/toTaskIdText/logCaughtError 与既有 pinia/vue-router 能力，不新增第三方库或自写解析器。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅修改 TypeScript/Vue 前端文件（frontend/src 与 frontend/tests），无 Java 方法、集合、Boolean 三态、ObjectMapper 或后端编译面；不涉及 Java 50 行/复杂度与 IDEA Reformat 门禁。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "sessionStorage 读写/净化/清理、waitForViewInitialization、completePendingAiTaskNavigation Promise 收口均沿用 logCaughtError 或既有 catch；未新增吞异常、敏感字段日志或降级重试；stop 与补切失败沿用既有 sessionIssueFailed/notice 可见错误，不打印用户原文或上游响应。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "不修改任何用户可见文案、选择卡/筛选卡/按钮、导出导入向导步骤或提交确认流程；保留既有停止后输入解禁、普通会话隔离与刷新恢复待决卡可操作行为，仅调整内部会话归属、路由绑定与导航待补切时序。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅前端内部并发控制：taskSessionOp/sessionEpoch/identity/op/guard、navigationGeneration/completion 代次、pendingAiTaskNavigationRouteArmed、runId/当前路由重核、stopSettleGate/activeStopToken 与 stopAbortedControllers 防迟到旧轮/旧 stop 污染；待补切不持久化，无 B→A 映射，无后端 API/SSE/Redis/锁协议变更；多实例/Cluster 不在本轮验证范围。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未改 UTF-8/SSE 流式分帧、代理对/字素簇截断、二次转码或后端 stream 解析；sessionId/taskId/toolCallId 仅按既有 normalizeSessionId/toTaskIdText/字符串比较处理，不引入新的 Unicode 截断面。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查交付暂存 8 项（5 生产 frontend/src + 3 frontend/tests；covered 5 生产文件与 files 一致，指纹 sha256:3555431eba09d6f9c3549d7eb86cfaa61defd191a78eb05d0273f6935264c0c6 与暂存 index 匹配）；交付 worktree detached d5b92ca0，git apply --check/apply 批准 frontend-review.diff，无行为改写；typecheck/lint/build 实际执行 PASS；批准 3 文件 Vitest 3 files/51 tests PASS，11 文件 2 failed/9 passed、3 failed/91 passed（94），BASE 对照 3 文件 40 failed/11 passed（51）、11 文件 5 failed/89 passed（94），既有 3 项失败（ai-frontend-tool-abandon-writes 2 条、ai-tenant-duplicate-tab-identity 1 条）逐项披露；独立 frontend-final-deepseek-review.md 与 final-k31-delivery-review.md 前端 APPROVED；真实 r8 证据与多实例/Cluster/滚动/严格窗口 NOT_RUN 及 list_tasks 跨身份隔离未修边界保留。"
+        }
+      }
     }
   ]
 }

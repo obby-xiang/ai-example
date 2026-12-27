@@ -13,7 +13,7 @@
  */
 
 import {defineStore, getActivePinia} from 'pinia'
-import {markRaw, watch} from 'vue'
+import {markRaw, nextTick, watch} from 'vue'
 import {findLast, get, head, isEmpty, isFinite, isNil, isObjectLike, last, nth, size, trim, uniq} from 'lodash'
 import {importPreflightSubmission, isBlankText, startLaunchSubmissionOf} from '@/utils/blocks'
 import {ApiError, FRONTEND_ERROR_CODES} from '@/api/http'
@@ -315,6 +315,8 @@ export type NoticeSeverity = 'info' | 'success' | 'warning' | 'error'
 
 /** 当前轮的 AbortController（模块级：不进响应式状态）。 */
 let currentAbort: AbortController | null = null
+/** 被 stop() 本地中止的传输：停止触发的待补切换会话后仍按 cancelled 收尾（不得误判为 interrupted）。 */
+const stopAbortedControllers = new WeakSet<AbortController>()
 /**
  * 已在**同步入口**发起、但尚未完成建连登记的接管 runId（模块级，问题2）。
  *
@@ -324,6 +326,8 @@ let currentAbort: AbortController | null = null
  * —— 它不参与连接判活（那仍由 `activeStreamRunId` + `currentAbort` 决定）。
  */
 let pendingAttachRunId: string | null = null
+/** 待补切 AI 导航的一次性补切任务（stop/终态共用的确定性收口；新发送在补切完成前不得使用旧会话）。 */
+let aiTaskNavigationCompletionTask: Promise<void> | null = null
 const historyRequestGenerations = new Map<string, number>()
 const contextRequestGenerations = new Map<string, number>()
 const historyDoneRequestGenerations = new Map<string, number>()
@@ -2275,10 +2279,138 @@ function initialSessionBoot(): { sessionId: string; sessionRestoredFromStorage: 
     return { sessionId, sessionRestoredFromStorage: sessionId !== '' }
 }
 
-/** 任务会话映射键：按身份指纹 + taskId 隔离，只存在当前页签内存中（刷新即丢失）。 */
+/** 任务会话映射键：按身份指纹 + taskId 隔离（值同时写入页签 sessionStorage，刷新可恢复）。 */
 function taskSessionKey(identity: AiIdentity | null, taskId: string): string {
     const fingerprint = identity === null ? '' : identityFingerprint(identity)
     return `${fingerprint}\u0000${taskId}`
+}
+
+/** 任务会话映射的页签存储键：按身份指纹分桶，值形如 `{ "<taskId>": "<sessionId>" }`。 */
+const TASK_SESSION_STORAGE_PREFIX = 'ai-task-sessions:'
+
+function taskSessionStorageKey(identity: AiIdentity | null): string | null {
+    return identity === null ? null : `${TASK_SESSION_STORAGE_PREFIX}${identityFingerprint(identity)}`
+}
+
+/** 读取某身份在本页签持久化的任务映射；数组/结构损坏/无效条目/重复会话在此拒绝并删除坏存储。 */
+function readPersistedTaskSessions(identity: AiIdentity | null): Record<string, string> {
+    const storageKey = taskSessionStorageKey(identity)
+    if (identity === null || storageKey === null) {
+        return {}
+    }
+    let raw: string | null
+    try {
+        raw = sessionStorage.getItem(storageKey)
+    } catch (error) {
+        logCaughtError(error, 'stores/ai.ts:task-session:read')
+        return {}
+    }
+    if (raw === null || raw === '') {
+        return {}
+    }
+    let parsed: unknown
+    try {
+        parsed = JSON.parse(raw)
+    } catch (error) {
+        logCaughtError(error, 'stores/ai.ts:task-session:parse')
+        clearPersistedTaskSessions(identity)
+        return {}
+    }
+    if (!isObjectLike(parsed) || Array.isArray(parsed)) {
+        clearPersistedTaskSessions(identity)
+        return {}
+    }
+    const fingerprint = identityFingerprint(identity)
+    const sessions: Record<string, string> = {}
+    const entries: Record<string, string> = {}
+    const usedSessions = new Set<string>()
+    for (const [rawTaskId, rawSessionId] of Object.entries(parsed as Record<string, unknown>)) {
+        const taskId = toTaskIdText(rawTaskId)
+        const sessionId = normalizeSessionId(rawSessionId)
+        if (taskId === null || sessionId === '' || usedSessions.has(sessionId)) {
+            continue
+        }
+        usedSessions.add(sessionId)
+        entries[taskId] = sessionId
+        sessions[`${fingerprint}\u0000${taskId}`] = sessionId
+    }
+    // 无效/重复条目已丢弃：带坏条目的旧值必须从 sessionStorage 删除（只保留净化后的有效映射）。
+    const cleaned = JSON.stringify(entries)
+    if (cleaned !== raw) {
+        try {
+            if (isEmpty(entries)) {
+                sessionStorage.removeItem(storageKey)
+            } else {
+                sessionStorage.setItem(storageKey, cleaned)
+            }
+        } catch (error) {
+            logCaughtError(error, 'stores/ai.ts:task-session:clean')
+        }
+    }
+    return sessions
+}
+
+/** 将当前身份的任务映射写回页签存储（同一会话只允许映射一个任务）。 */
+function persistTaskSessions(identity: AiIdentity | null, sessions: Record<string, string>): void {
+    const storageKey = taskSessionStorageKey(identity)
+    if (identity === null || storageKey === null) {
+        return
+    }
+    const prefix = `${identityFingerprint(identity)}\u0000`
+    const entries: Record<string, string> = {}
+    const usedSessions = new Set<string>()
+    for (const [key, value] of Object.entries(sessions)) {
+        if (!key.startsWith(prefix)) {
+            continue
+        }
+        const taskId = key.slice(prefix.length)
+        const sessionId = normalizeSessionId(value)
+        if (taskId === '' || sessionId === '' || usedSessions.has(sessionId)) {
+            continue
+        }
+        usedSessions.add(sessionId)
+        entries[taskId] = sessionId
+    }
+    try {
+        if (isEmpty(entries)) {
+            sessionStorage.removeItem(storageKey)
+        } else {
+            sessionStorage.setItem(storageKey, JSON.stringify(entries))
+        }
+    } catch (error) {
+        logCaughtError(error, 'stores/ai.ts:task-session:persist')
+    }
+}
+
+function clearPersistedTaskSessions(identity: AiIdentity | null): void {
+    const storageKey = taskSessionStorageKey(identity)
+    if (storageKey === null) {
+        return
+    }
+    try {
+        sessionStorage.removeItem(storageKey)
+    } catch (error) {
+        logCaughtError(error, 'stores/ai.ts:task-session:clear')
+    }
+}
+
+function isTaskSessionExpiredError(error: AiLoadErrorView | null): boolean {
+    return error !== null && (error.status === 410
+        || error.code === ErrorCode.SESSION_EXPIRED
+        || error.code === ErrorCode.SESSION_PURGED)
+}
+
+/** 当前路由的任务号（用于补切前核对“当前路由仍为 B”）。 */
+function currentRouteTaskId(): string | null {
+    try {
+        const current = (router as unknown as {
+            currentRoute?: { value?: { query?: Record<string, unknown> } }
+        }).currentRoute
+        return toTaskIdText(current?.value?.query?.taskId)
+    } catch (error) {
+        logCaughtError(error, 'stores/ai.ts:current-route-task')
+        return null
+    }
 }
 
 function persistSessionPointer(sessionId: string, identity: AiIdentity | null): void {
@@ -4987,8 +5119,8 @@ function authoritativeTaskFromAck(ack: unknown, forTask: string): Task | null {
 export const useAiStore = defineStore('ai', {
     state: () => ({
         ...initialSessionBoot(),
-        /** 页签内 taskId → sessionId 映射（仅当前页签内存；刷新后无法证明归属按新会话处理） */
-        taskSessions: {} as Record<string, string>,
+        /** 页签内 taskId → sessionId 映射（同步持久化到本页签 sessionStorage，刷新经探活+历史恢复） */
+        taskSessions: readPersistedTaskSessions(currentAiIdentity()),
         /** 任务会话操作代次：并发切换时迟到的发号/恢复不得覆盖较新的任务绑定 */
         taskSessionOp: 0,
         /** create_task 成功后登记的"创建会话来源"：绑定新任务时保留当前会话承接创建流程 */
@@ -9259,12 +9391,21 @@ export const useAiStore = defineStore('ai', {
             // O02：同 tick 的「停止 + 发送」—— 停止是一个决策，必须**先落地**（本地收敛同步生效，
             // 这里等 cancel 送达）再判断能不能发、是不是忙态：否则 /chat 会撞上停止尚未传播的
             // 残留 409，界面随即谎报"上一轮仍在进行中"。等待有界（见 waitForStopSettlement）。
-            if (this.stopping) {
+            if (this.stopping || stopSettleGate !== null) {
                 await waitForStopSettlement()
             }
             if (this.loading || this.isBusinessWriteBlocked) {
                 // 在途轮或恢复对账期间输入框可输入，但回车/发送**不响应且零提示**：
                 // 不弹 notice、不写占位气泡、不清草稿。恢复完成后才按权威状态重新开放发送。
+                return {outcome: 'not-sent', userMessageId: null}
+            }
+            // 待补切 AI 导航的补切尚未完成时，新独立用户轮必须等 B 会话切换落定，
+            // 不得在 B 上下文下用旧源会话 A 发送（也不写 B→A 映射）。
+            const navigationCompletion = aiTaskNavigationCompletionTask
+            if (navigationCompletion !== null) {
+                await navigationCompletion
+            }
+            if (this.loading || this.isBusinessWriteBlocked) {
                 return {outcome: 'not-sent', userMessageId: null}
             }
             // Task 4 引导门：会话必须由后端发号；拿不到号（身份未就绪/发号失败）就**不发请求**，
@@ -9471,7 +9612,7 @@ export const useAiStore = defineStore('ai', {
             const settleOutcome = (fallback: AiSendOutcome): AiSendOutcome => {
                 // 已按停止意向补过 cancel 的旧传输（切身份 / 换会话后仍在收尾）：这是停止的收尾，
                 // 不是"被别的轮打断"，面板不应回稿或提示断流。
-                if (isConsumedStopTransport(controller)) {
+                if (isConsumedStopTransport(controller) || stopAbortedControllers.has(controller)) {
                     return 'cancelled'
                 }
                 if (!isCurrentRound()) {
@@ -9600,6 +9741,7 @@ export const useAiStore = defineStore('ai', {
                     // 唯一出路是**本地**换新 id：复用 adoptFreshSession（换 id + 清现场：镜像/乐观气泡/在途轮），
                     // 不再 DELETE 已销毁的会话、不自动重发；用户原稿由面板既有的"失败回稿"留在输入框一处。
                     if (isCurrentRound()) {
+                        this.clearTaskSessionMappingsForSession(this.sessionId)
                         this.adoptFreshSession()
                         // 新 id 的锁归本页签（新发号必然空闲）—— 与 resetSession 同口径，别让本页签
                         // 换完 id 却不持锁（否则页签生命周期的重认领/让渡对它全部失灵）。
@@ -12879,7 +13021,10 @@ export const useAiStore = defineStore('ai', {
             const keepTransport = runId === null && this.stopIntent !== null && this.stopIntent.transport !== null
             if (!keepTransport) {
                 try {
-                    currentAbort?.abort()
+                    if (currentAbort !== null) {
+                        stopAbortedControllers.add(currentAbort)
+                        currentAbort.abort()
+                    }
                 } catch (error) {
                     logCaughtError(error, 'stores/ai.ts:10623')
                     // 忽略：中止失败不影响后续取消请求
@@ -12926,6 +13071,11 @@ export const useAiStore = defineStore('ai', {
             const isStillOwnStop = (): boolean =>
                 isStillSameRound(roundAtCancel, this.sessionId, null)
                 && isSameIdentity(identityAtCancel, this.sessionIdentity)
+            // 停止是本地确定的取消结局：不依赖可能已被本地 abort 吞掉的取消终帧；
+            // 复用既有终态收口一次性消费待补切记录（匹配才补切，否则只作废）。
+            const navigationSettlement = runId !== null
+                ? this.settlePendingAiTaskNavigationAfterTerminal(runId, { keepStopping: true })
+                : Promise.resolve()
             try {
                 if (runId) {
                     // 身份头显式随请求发出（拦截器在微任务里跑，不能让它现读"那时"的身份）。
@@ -12945,6 +13095,12 @@ export const useAiStore = defineStore('ai', {
                 logCaughtError(error, 'stores/ai.ts:10693')
                 // 后端不可达不影响本地停止（上面已收敛）；不写技术文案，用户看到的仍是「已停止」
             } finally {
+                // 停止收口确定：等待本次待补切收口/补切结束，再放开发送闸门。
+                await navigationSettlement
+                const navigationCompletion = aiTaskNavigationCompletionTask
+                if (navigationCompletion !== null) {
+                    await navigationCompletion
+                }
                 // O02：停止落地 —— 等在**本次**闸门上的发送可以开始判断"能不能发 / 是不是忙态"了。
                 // 只清属于自己那次停止的闸门与进行态（迟到的一次不得抹掉后一次停止的现场）。
                 releaseStopGate()
@@ -13139,6 +13295,30 @@ export const useAiStore = defineStore('ai', {
             await this.enterIdentity({tenantId: firstTenant.tenantId, userId: firstUser.userId})
         },
 
+        /**
+         * 向导页加载任务前的统一等待：等待所有权判定、目录/默认身份初始化、会话发号全部落定。
+         * 与常驻 AI 面板同批挂载时共享同一单飞所有权探测与目录加载（不重复请求）；身份非空
+         * 也必须等目录与所有权落定后再加载任务，避免旧身份/复制页签/目录默认身份竞态。
+         */
+        async waitForViewInitialization(): Promise<void> {
+            await nextTick()
+            const ownership = this.ensureTabOwnership()
+            if (ownership !== null) {
+                await ownership
+            }
+            if (this.directoryStatus === 'idle' && this.identity === null) {
+                // 同批挂载的 AI 面板若会发起目录初始化，此时已同步进入 loading；仍 idle 说明本业务页
+                // 独立于 AI 面板（无初始化在途、无身份）—— 不伪造身份/不触发额外请求，按既有业务步骤继续。
+                return
+            }
+            if (this.directoryStatus !== 'ready') {
+                await this.loadTenantDirectory()
+            }
+            if (this.identity !== null && this.sessionId === '') {
+                await this.ensureSession()
+            }
+        },
+
         /** 目录失败后的显式重试（面板横幅按钮）；成功则恢复身份与发号。 */
         async retryLoadTenantDirectory(): Promise<void> {
             // 单飞句柄尚未清空时直接 `loadTenantDirectory()` 会复用刚结束的 promise（表现为
@@ -13241,7 +13421,9 @@ export const useAiStore = defineStore('ai', {
                 useWorkspaceStore().resetIdentityScopedContext()
             }
             if (options.forceNewSession || (previousIdentity !== null && !isSameIdentity(previousIdentity, identity))) {
-                // 身份切换：本页签任务会话映射不可跨身份恢复；在途任务会话操作作废。
+                // 身份切换：本页签任务会话映射不可跨身份恢复（旧身份与新身份的页签存储均清理）；在途任务会话操作作废。
+                clearPersistedTaskSessions(previousIdentity)
+                clearPersistedTaskSessions(identity)
                 this.taskSessions = {}
                 this.pendingCreatedTask = null
                 this.taskSessionOp += 1
@@ -13512,12 +13694,29 @@ export const useAiStore = defineStore('ai', {
          * 走**同一段**本地重置，差别只在后端收尾 —— 复制页签**不得**删旧会话的后端记忆
          * （那是原页签的会话），故本段独立出来只管本页签。
          */
-        adoptFreshSession(options: { keepMirror?: boolean; keepSessionPointer?: boolean; keepActiveStream?: boolean } = {}): string {
+        adoptFreshSession(options: {
+            keepMirror?: boolean
+            keepSessionPointer?: boolean
+            keepActiveStream?: boolean
+            clearTaskSessions?: boolean
+            keepOwnLock?: boolean
+            keepNavigationCompletion?: boolean
+            keepStopping?: boolean
+        } = {}): string {
             const oldSessionId = this.sessionId
             const oldIdentity = this.sessionIdentity
             sessionEpoch += 1
             ownershipProbe = null
             this.pendingCreatedTask = null
+            // 换会话/身份切换/新建对话/复制页签/手动切任务 ⇒ 旧待补切记录失效（刷新前不复活）；
+            // AI 补切完成路径自身传 keepNavigationCompletion，await 后由 guard 重核路由/代次。
+            if (options.keepNavigationCompletion !== true) {
+                useWorkspaceStore().clearPendingAiTaskNavigation()
+            }
+            if (options.clearTaskSessions) {
+                this.taskSessions = {}
+                clearPersistedTaskSessions(oldIdentity ?? this.identity)
+            }
             const restartWorkspaceSync = workspaceSyncStarted
             if (restartWorkspaceSync) {
                 this.stopWorkspaceSync()
@@ -13525,7 +13724,9 @@ export const useAiStore = defineStore('ai', {
             // 收口（③）：换 id 前只释放**本页签文档持有、且属于旧会话**的锁 —— 否则新会话的锁随后
             // 覆盖 `heldLock`，旧锁的释放句柄丢失，会一直占着到文档销毁（别的页签探活被误判"原页签还在"）。
             // 不广播 `released`：旧会话可能已被本页签销毁（新建对话），邀请别人接手只会接到一个空壳。
-            releaseOwnLock(oldSessionId, oldIdentity)
+            if (options.keepOwnLock !== true) {
+                releaseOwnLock(oldSessionId, oldIdentity)
+            }
             // 待接手的让渡属于"上一身份"，换会话即作废
             cancelPendingTakeover()
             // F7：换会话 = 本页签换了会话意图 ⇒ 复制来源的接手资格、以及"等待收回"的返回意向一并作废
@@ -13619,7 +13820,9 @@ export const useAiStore = defineStore('ai', {
             // AR-10：运行态寿命锚点属于旧会话/旧轮 —— 不带走（卡面寿命只对本轮成立）
             this.runExpiry = null
             clearNotice(this)
-            this.stopping = false
+            if (options.keepStopping !== true) {
+                this.stopping = false
+            }
             this.poolSaturated = null
             this.suspended = false
             // 恢复失败现场 / 恢复缺口 / 409 手动入口都属于旧会话 —— 一律不带走
@@ -13733,6 +13936,7 @@ export const useAiStore = defineStore('ai', {
                 }
             }
             this.taskSessions = next
+            persistTaskSessions(this.sessionIdentity, next)
         },
 
         /** 写入任务→会话映射；同一会话不得同时映射多个任务（create_task 接管旧会话时移除旧任务映射）。 */
@@ -13747,6 +13951,16 @@ export const useAiStore = defineStore('ai', {
             }
             next[key] = sessionId
             this.taskSessions = next
+            persistTaskSessions(identity, next)
+        },
+
+        /** 移除某个目标任务映射（内存无键也必须清理持久化条目，避免坏映射残留）。 */
+        removeTaskSessionMapping(taskId: string, identity: AiIdentity): void {
+            const key = taskSessionKey(identity, taskId)
+            const next: Record<string, string> = {...this.taskSessions}
+            delete next[key]
+            this.taskSessions = next
+            persistTaskSessions(identity, next)
         },
 
         /** 当前会话是否已属于同身份下另一个非空任务（A→null→B 时必须切换任务会话）。 */
@@ -13774,12 +13988,28 @@ export const useAiStore = defineStore('ai', {
         },
 
         /** 为不同任务创建全新空会话：不 abort 旧传输、保留旧镜像/草稿/草稿表单，sessionId 置空后真实发号。 */
-        async getOrCreateFreshTaskSession(target: string, identity: AiIdentity, op: number): Promise<boolean> {
-            this.adoptFreshSession({ keepActiveStream: true, keepMirror: true })
+        async getOrCreateFreshTaskSession(
+            target: string,
+            identity: AiIdentity,
+            op: number,
+            guard?: () => boolean,
+            keepNavigationCompletion = false,
+            keepStopping = false
+        ): Promise<boolean> {
+            this.adoptFreshSession({
+                keepActiveStream: true,
+                keepMirror: true,
+                keepNavigationCompletion,
+                keepStopping
+            })
             const epoch = sessionEpoch
             const sid = await this.ensureSession()
             if (op !== this.taskSessionOp || sessionEpoch !== epoch || sid === '' || this.sessionId !== sid
                 || !isSameIdentity(this.sessionIdentity, identity)) {
+                return false
+            }
+            if (guard !== undefined && !guard()) {
+                this.discardUnboundNavigationSession(sid, identity)
                 return false
             }
             this.bindTaskSessionMapping(target, sid, identity)
@@ -13787,9 +14017,49 @@ export const useAiStore = defineStore('ai', {
             return true
         },
 
+        /** 异步补切在 await 后条件不符时丢弃已发号但未绑定目标的会话（不形成迟到 B 切换/映射）。 */
+        discardUnboundNavigationSession(sessionId: string, identity: AiIdentity): void {
+            releaseOwnLock(sessionId, identity)
+            if (this.sessionId === sessionId) {
+                this.sessionId = ''
+                this.sessionIdentity = identity
+            }
+            try {
+                sessionStorage.removeItem(sessionIdStorageKey(identity))
+            } catch (error) {
+                logCaughtError(error, 'stores/ai.ts:nav-discard-session')
+            }
+        },
+
         /** 切回旧任务：先探活确认所有权，再走既有 loadHistory 恢复；探活失败按新会话处理（不强行恢复）。 */
-        async getOrRestoreTaskSession(target: string, mapped: string, identity: AiIdentity, op: number): Promise<boolean> {
-            this.adoptFreshSession({ keepActiveStream: true, keepMirror: true })
+        async getOrRestoreTaskSession(
+            target: string,
+            mapped: string,
+            identity: AiIdentity,
+            op: number,
+            guard?: () => boolean,
+            keepNavigationCompletion = false,
+            keepStopping = false
+        ): Promise<boolean> {
+            const currentSessionId = this.sessionId
+            const sourceBoundToOther = currentSessionId === mapped && this.sessionIdentity !== null
+                && isSameIdentity(this.sessionIdentity, identity)
+                && this.isCurrentSessionBoundToOtherTask(target, identity)
+            if (sourceBoundToOther) {
+                // 不允许把当前源会话（已属于另一任务）的残留映射当作目标任务会话。
+                this.removeTaskSessionMapping(target, identity)
+                return await this.getOrCreateFreshTaskSession(target, identity, op, guard, keepNavigationCompletion,
+                    keepStopping)
+            }
+            const keepMappedLock = currentSessionId === mapped && this.sessionIdentity !== null
+                && isSameIdentity(this.sessionIdentity, identity)
+            this.adoptFreshSession({
+                keepActiveStream: true,
+                keepMirror: true,
+                keepOwnLock: keepMappedLock,
+                keepNavigationCompletion,
+                keepStopping
+            })
             const epoch = sessionEpoch
             const verdict = await probeSessionLock(mapped, identity)
             if (op !== this.taskSessionOp || sessionEpoch !== epoch || !isSameIdentity(this.sessionIdentity, identity)) {
@@ -13799,16 +14069,20 @@ export const useAiStore = defineStore('ai', {
                 return false
             }
             if (verdict !== 'granted') {
-                const sid = await this.ensureSession()
-                if (op !== this.taskSessionOp || sessionEpoch !== epoch || sid === '' || this.sessionId !== sid
-                    || !isSameIdentity(this.sessionIdentity, identity)) {
-                    return false
+                if (keepMappedLock) {
+                    releaseOwnLock(mapped, identity)
                 }
-                this.bindTaskSessionMapping(target, sid, identity)
-                this.sessionRestoredFromStorage = false
-                return true
+                // 归属失效（被其他页签持有/探测不可用）：删除映射并走既有新会话分支。
+                this.removeTaskSessionMapping(target, identity)
+                return await this.getOrCreateFreshTaskSession(target, identity, op, guard, keepNavigationCompletion,
+                    keepStopping)
+            }
+            if (guard !== undefined && !guard()) {
+                releaseOwnLock(mapped, identity)
+                return false
             }
             this.sessionId = mapped
+            const mappedSessionForGuard = mapped
             this.sessionIdentity = identity
             this.sessionIssueFailed = false
             if (this.noticeCode === 'ai.notice.sessionIssueFailed') {
@@ -13818,10 +14092,24 @@ export const useAiStore = defineStore('ai', {
             this.tabOwnership = 'owner'
             ownedSessionId = mapped
             postOwnership('claim', mapped, identity)
-            this.bindTaskSessionMapping(target, mapped, identity)
             this.sessionRestoredFromStorage = false
             await this.loadHistory()
-            return op === this.taskSessionOp && this.sessionId === mapped
+            if (op !== this.taskSessionOp || this.sessionId !== mapped) {
+                return false
+            }
+            if (guard !== undefined && !guard()) {
+                this.discardUnboundNavigationSession(mappedSessionForGuard, identity)
+                return false
+            }
+            if (isTaskSessionExpiredError(this.historyError)) {
+                // 410 SESSION_PURGED / SESSION_EXPIRED：旧会话失效 ⇒ 删除映射并走既有新会话分支。
+                this.removeTaskSessionMapping(target, identity)
+                return await this.getOrCreateFreshTaskSession(target, identity, op, guard, keepNavigationCompletion,
+                    keepStopping)
+            }
+            // 探活/历史/补切 guard 全部通过后才写映射（此前迟到操作不得落映射）。
+            this.bindTaskSessionMapping(target, mapped, identity)
+            return true
         },
 
         /**
@@ -13830,7 +14118,11 @@ export const useAiStore = defineStore('ai', {
          * 不同非空任务或 A→null→B → 新建空会话；刷新后无映射且无法证明归属 → 新会话。
          * 真实发号失败返回 false 并保持 sessionId 为空（不静默回退旧会话）。
          */
-        async startTaskSession(taskId: number | string, previousTaskId?: string | null): Promise<boolean> {
+        async startTaskSession(
+            taskId: number | string,
+            previousTaskId?: string | null,
+            navigationToolCallId: string | null = null
+        ): Promise<boolean> {
             const target = toTaskIdText(taskId)
             const identityAtEntry = this.sessionIdentity
             const identity = this.identity
@@ -13844,19 +14136,44 @@ export const useAiStore = defineStore('ai', {
                 : toTaskIdText(previousTaskId)
             const op = this.taskSessionOp + 1
             this.taskSessionOp = op
+            const workspace = useWorkspaceStore()
             const marker = this.pendingCreatedTask
-            this.pendingCreatedTask = null
             const createdHere = marker !== null && marker.taskId === target
                 && marker.sessionId !== '' && marker.sessionId === this.sessionId
                 && marker.identityFingerprint === identityFingerprint(identity)
             if (createdHere) {
+                // create_task 后同 run 的 navigate_to 属于创建流程本身：保留当前会话并消费本次待补切记录，
+                // 不得按跨任务 deferral 暂缓，否则终态补切会为新建任务另开空白会话。
+                this.pendingCreatedTask = null
+                workspace.clearPendingAiTaskNavigation()
                 return await this.getOrBindCurrentTaskSession(target, identity, op)
             }
-            const mapped = this.taskSessions[taskSessionKey(identity, target)]
+            this.pendingCreatedTask = null
+            if (workspace.isTaskSessionDeferredForPendingAiNavigation({
+                identityFingerprint: identityFingerprint(identity),
+                sourceSessionId: this.sessionId,
+                targetTaskId: target,
+                activeRunId: this.activeRunId,
+                toolCallId: navigationToolCallId ?? ''
+            })) {
+                // AI 导航：旧 run 未终态时暂缓切会话（保留旧会话完成回灌/后续工具；不写目标任务映射）。
+                return true
+            }
+            const key = taskSessionKey(identity, target)
+            const mapped = this.taskSessions[key] ?? readPersistedTaskSessions(identity)[key]
             if (mapped !== undefined) {
                 if (mapped === this.sessionId && this.sessionId !== '') {
-                    this.bindTaskSessionMapping(target, mapped, identity)
-                    return true
+                    const boundToOther = this.isCurrentSessionBoundToOtherTask(target, identity)
+                    const previousIsOther = previous !== null && previous !== target
+                    if (boundToOther || (previousIsOther && !this.sessionRestoredFromStorage)) {
+                        // 残留映射指向当前源会话（如 B→A）：不得接受，删除映射并新建独立会话。
+                        this.removeTaskSessionMapping(target, identity)
+                        return await this.getOrCreateFreshTaskSession(target, identity, op)
+                    }
+                    if (!this.sessionRestoredFromStorage) {
+                        this.bindTaskSessionMapping(target, mapped, identity)
+                        return true
+                    }
                 }
                 return await this.getOrRestoreTaskSession(target, mapped, identity, op)
             }
@@ -13874,6 +14191,100 @@ export const useAiStore = defineStore('ai', {
                 return await this.getOrCreateFreshTaskSession(target, identity, op)
             }
             return await this.getOrBindCurrentTaskSession(target, identity, op)
+        },
+
+        /**
+         * AI 导航终态后的一次性补切：目标任务已有独立会话则探活恢复；否则新建独立会话。
+         * 旧源会话不得被借作目标任务会话（不写 B→A 映射）；发号失败保留既有失败态且不重试。
+         */
+        async completePendingAiTaskNavigation(targetTaskId: string, keepStopping = false): Promise<boolean> {
+            const target = toTaskIdText(targetTaskId)
+            const workspace = useWorkspaceStore()
+            const completion = workspace.aiTaskNavigationCompletion
+            const completionGeneration = target !== null && completion !== null
+                && completion.targetTaskId === target
+                ? completion.navigationGeneration
+                : null
+            try {
+                const identityAtEntry = this.sessionIdentity
+                const identity = this.identity
+                if (target === null || identity === null || identityAtEntry === null
+                    || !isSameIdentity(identity, identityAtEntry)) {
+                    return false
+                }
+                const guard = (): boolean =>
+                    completionGeneration !== null
+                    && workspace.isAiTaskNavigationCompletionCurrent(target, completionGeneration)
+                    && currentRouteTaskId() === target
+                if (!guard()) {
+                    return false
+                }
+                const op = this.taskSessionOp + 1
+                this.taskSessionOp = op
+                const key = taskSessionKey(identity, target)
+                let mapped: string | undefined = this.taskSessions[key] ?? readPersistedTaskSessions(identity)[key]
+                if (mapped === this.sessionId && mapped !== '') {
+                    this.removeTaskSessionMapping(target, identity)
+                    mapped = undefined
+                }
+                return mapped !== undefined
+                    ? await this.getOrRestoreTaskSession(target, mapped, identity, op, guard, true, keepStopping)
+                    : await this.getOrCreateFreshTaskSession(target, identity, op, guard, true, keepStopping)
+            } finally {
+                if (target !== null && completionGeneration !== null) {
+                    workspace.finishAiTaskNavigationCompletion(target, completionGeneration)
+                }
+            }
+        },
+
+        /** done/error（含取消）收口完成后调用：条件全匹配才补切一次，否则只作废旧记录。 */
+        settlePendingAiTaskNavigationAfterTerminal(runId: string | null,
+            options: { keepStopping?: boolean } = {}): Promise<void> {
+            if (runId === null || runId === '') {
+                return Promise.resolve()
+            }
+            const identity = this.sessionIdentity
+            if (identity === null) {
+                return Promise.resolve()
+            }
+            const workspace = useWorkspaceStore()
+            const pending = workspace.pendingAiTaskNavigation
+            if (pending !== null) {
+                const terminalIsOld = this.activeRunId !== null && runId !== this.activeRunId
+                if (terminalIsOld) {
+                    // 迟到旧轮终态：只作废属于旧 run 的记录，不切当前新轮；较新 active run 的记录保留。
+                    if (pending.runId === runId || pending.runId !== this.activeRunId) {
+                        workspace.clearPendingAiTaskNavigation()
+                    }
+                    return Promise.resolve()
+                }
+                if (pending.runId !== runId) {
+                    // 当前 run 的终态到达：异 run 旧记录（例如上一轮残留）直接作废。
+                    workspace.clearPendingAiTaskNavigation()
+                    return Promise.resolve()
+                }
+            }
+            const target = workspace.consumePendingAiTaskNavigationForTerminal({
+                identityFingerprint: identityFingerprint(identity),
+                sourceSessionId: this.sessionId,
+                runId,
+                routeTaskId: currentRouteTaskId()
+            })
+            if (target === null) {
+                return Promise.resolve()
+            }
+            const task = this.completePendingAiTaskNavigation(target, options.keepStopping === true)
+                .then(() => undefined)
+                .catch((error: unknown) => {
+                    logCaughtError(error, 'stores/ai.ts:complete-pending-navigation')
+                })
+            aiTaskNavigationCompletionTask = task
+            void task.finally(() => {
+                if (aiTaskNavigationCompletionTask === task) {
+                    aiTaskNavigationCompletionTask = null
+                }
+            })
+            return task
         },
 
         /**
@@ -13946,7 +14357,7 @@ export const useAiStore = defineStore('ai', {
                         this.identity,
                         sid,
                         identityAtEntry,
-                        () => this.adoptFreshSession(),
+                        () => this.adoptFreshSession({ clearTaskSessions: true }),
                         async () => {
                             await this.ensureSession()
                         }
@@ -14398,6 +14809,9 @@ export const useAiStore = defineStore('ai', {
                 // 宿主消息已不在（会话已重置/历史已整体替换）且该帧不属于当前轮 ⇒ 整帧丢弃，
                 // 不再凭空 append 一条孤儿助手消息（G5）。
                 // 停止轮（上文的 sealedRoundHost 返回 null）同理：屏上已无任何助手消息可收敛 ⇒ 整帧丢弃。
+                if (isTerminalFrame(frame)) {
+                    this.settlePendingAiTaskNavigationAfterTerminal(frame.runId ?? null)
+                }
                 return
             }
 
@@ -14407,6 +14821,9 @@ export const useAiStore = defineStore('ai', {
             const appliedAnchor = seqRunId ? this.runSeq[seqRunId] : undefined
             if (seq !== null && seqRunId && appliedAnchor !== undefined
                 && compareSeq(seq, appliedAnchor) <= 0) {
+                if (isTerminalFrame(frame)) {
+                    this.settlePendingAiTaskNavigationAfterTerminal(frame.runId ?? seqRunId)
+                }
                 return
             }
 
@@ -14476,6 +14893,8 @@ export const useAiStore = defineStore('ai', {
                         this.forgetRunStreamDrive(frame.runId)
                         clearPendingToolPartSeqs(frame.runId)
                     }
+                    // 非当前轮宿主的迟到终态也按记录收口/作废（旧 run 记录清除；不切当前新轮）。
+                    this.settlePendingAiTaskNavigationAfterTerminal(frame.runId ?? seqRunId ?? null)
                 }
                 return
             }
@@ -14489,6 +14908,9 @@ export const useAiStore = defineStore('ai', {
             // 不重复累加文本、不重建段、不重放工具卡。只做"同序号去重"，**不做连续性判定** ——
             // 心跳不占业务 seq、归档续收本就会跳号，序号断层是正常现象（R2-3）。
             if (seq !== null && isAlreadyApplied(message, seq)) {
+                if (isTerminalFrame(frame)) {
+                    this.settlePendingAiTaskNavigationAfterTerminal(frame.runId ?? seqRunId)
+                }
                 return
             }
 
@@ -15005,6 +15427,8 @@ export const useAiStore = defineStore('ai', {
                 if (terminalRunId !== null) {
                     clearRecoveryEntries(terminalRunId)
                 }
+                // 轮终态（done/error 含取消）处理完成后只补切一次待补切 AI 导航；工具超时不走此出口。
+                this.settlePendingAiTaskNavigationAfterTerminal(frame.runId ?? terminalRunId ?? null)
             }
         },
 
@@ -15499,7 +15923,15 @@ export const useAiStore = defineStore('ai', {
                         runId,
                         args: parseToolArgs(frame.args),
                         budgetMs: deriveFrontendToolBudgetMs(frame.timeoutSeconds),
-                        expiresAt: frame.expiresAt
+                        expiresAt: frame.expiresAt,
+                        ...(identity !== null && sessionId !== ''
+                            ? {
+                                navigation: {
+                                    identityFingerprint: identityFingerprint(identity),
+                                    sourceSessionId: sessionId
+                                }
+                            }
+                            : {})
                     })
                 } catch (error) {
                     logCaughtError(error, 'stores/ai.ts:13021')

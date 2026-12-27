@@ -50,7 +50,7 @@
  * （**异步挂起类**不再迟到 / 丢失；**同步阻塞主线程类**的边界见 `runWithBudget` 的说明）。
  */
 
-import {isEmpty, isFinite, isNil, isNumber, isObjectLike, sortBy} from 'lodash'
+import {isEmpty, isFinite, isNil, isNumber, isObjectLike, sortBy, trim} from 'lodash'
 import {HTTP_TIMEOUT_MS} from '@/utils/time-constants'
 import {toSafeEpochMs} from '@/utils/safe-time'
 import {
@@ -65,7 +65,13 @@ import {
     type WorkspacePageId
 } from '@/types/tools'
 import {currentUiDomVersion} from '@/utils/ai-dom-tools'
-import {dispatchUiEvent, getPageHandler, useWorkspaceStore, type UiEventLifetime} from '@/stores/workspace'
+import {
+    dispatchUiEvent,
+    getPageHandler,
+    useWorkspaceStore,
+    type AiTaskNavigationSource,
+    type UiEventLifetime
+} from '@/stores/workspace'
 import {useTaskStore} from '@/stores/task'
 import {currentAiEpoch, listAiRegions} from '@/utils/ai-regions'
 import {formatUiReceipt, sanitizeUiCode} from '@/utils/ui-receipt'
@@ -90,6 +96,30 @@ export interface FrontendToolCall {
     budgetMs?: number
     /** 帧内服务端绝对到期时刻（epoch 毫秒；Long 为十进制字符串，兼容旧 number）；有效时优先于 budgetMs，且不在隐藏页恢复后重新计时。 */
     expiresAt?: number | string
+    /** AI 导航来源（由 stores/ai.ts 从真实轮次现场捕获；runId/toolCallId 取本对象自身字段）。 */
+    navigation?: {
+        identityFingerprint: string
+        sourceSessionId: string
+    }
+}
+
+/** 从调用上下文构造结构化导航来源；缺任一真实字段时不登记待补切记录。 */
+function aiTaskNavigationOf(call: FrontendToolCall, targetTaskId: string): AiTaskNavigationSource | null {
+    const navigation = call.navigation
+    if (navigation === undefined
+        || typeof call.runId !== 'string' || trim(call.runId) === ''
+        || typeof call.toolCallId !== 'string' || trim(call.toolCallId) === ''
+        || trim(navigation.identityFingerprint) === ''
+        || trim(navigation.sourceSessionId) === ''
+        || toTaskIdText(targetTaskId) === null) {
+        return null
+    }
+    return {
+        identityFingerprint: navigation.identityFingerprint,
+        sourceSessionId: navigation.sourceSessionId,
+        runId: call.runId,
+        toolCallId: call.toolCallId
+    }
 }
 
 /**
@@ -797,11 +827,11 @@ async function dispatchFrontendToolInner(
     // 因此根本不可达），而带上 page 又是拿列表缓存猜类型（缺失即 EXPORT 兜底）⇒ 导入任务可能被
     // 送进导出向导。两条都不再成立：类型先查权威来源，页面就绪再回灌。
     if (call.name === 'restore_task') {
-        return await runRestoreTask(call.args, lifetime)
+        return await runRestoreTask(call, lifetime)
     }
     // 路由 2：工作区动作表（补丁②：导航 + 蓝本别名）
     if (findWorkspaceAction(call.name)) {
-        return await runNavigateTo(call.args, lifetime)
+        return await runNavigateTo(call, lifetime)
     }
     // 路由 3：ui_event 同名动作（AI 经契约层驱动工作区：导航/刷新/触发下载）
     if (isUiEventType(call.name)) {
@@ -1046,7 +1076,8 @@ function taskTypeUnknown(taskId: number | string): FrontendToolExecution {
  * 模型只给任务号即可；`navigate_to` 给了 page 也仍以服务端类型为准（见 {@link runNavigateTo}）。
  * 路由 push 结算即导航成功；之后只复核任务身份是否落到目标值。
  */
-async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLifetime): Promise<FrontendToolExecution> {
+async function runRestoreTask(call: FrontendToolCall, lifetime: UiEventLifetime): Promise<FrontendToolExecution> {
+    const args = call.args
     const taskId = toTaskIdText(args.taskId)
     if (taskId === null) {
         return makeExecution({
@@ -1071,6 +1102,10 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
     const workspace = useWorkspaceStore()
     const context = workspace.snapshot()
     if (context.pageId === page && context.taskId === taskId) {
+        // UI_ALREADY_ON_PAGE 早退也必须维护导航记录：新 AI 导航作废/替换旧 run 的待补切记录。
+        if (call.navigation !== undefined) {
+            workspace.clearPendingAiTaskNavigation()
+        }
         return makeExecution({
             outcome: 'ok',
             availability: 'available',
@@ -1078,8 +1113,12 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
             result: `已打开任务 #${taskId}。`
         })
     }
-    const outcome = await dispatchUiEvent({type: 'restore_task', taskId, taskType}, lifetime)
+    const navigation = aiTaskNavigationOf(call, taskId)
+    const outcome = await dispatchUiEvent({type: 'restore_task', taskId, taskType}, lifetime, navigation ?? undefined)
     if (!outcome.handled) {
+        if (navigation !== null) {
+            useWorkspaceStore().clearPendingAiTaskNavigation()
+        }
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
@@ -1088,6 +1127,9 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
     }
     // 路由已提交：成功判据只保留任务身份；页面 handler / 详情加载不得把导航改判成失败。
     if (!(await isTaskIdentityBoundWithinTimeout(taskId))) {
+        if (navigation !== null) {
+            useWorkspaceStore().clearPendingAiTaskNavigation()
+        }
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
@@ -1114,8 +1156,8 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
  * 查不到（任务不存在 / 读取失败）就 **fail-closed 不导航** —— 冷缓存下"按列表缓存兜底成 EXPORT"
  * 正是导入任务被误送进导出向导的根因。
  */
-async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLifetime): Promise<FrontendToolExecution> {
-    const intent = resolveNavigateIntent(args)
+async function runNavigateTo(call: FrontendToolCall, lifetime: UiEventLifetime): Promise<FrontendToolExecution> {
+    const intent = resolveNavigateIntent(call.args)
     if (!intent) {
         return makeExecution({
             outcome: 'failed',
@@ -1149,6 +1191,9 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
     // 批 A（A-01/A-02）：同页同参幂等直返（导航重试风暴的根因就是"每次都当真执行"）。
     // 已在目标页且任务身份一致 ⇒ 成功 no-op；不再拿页面 handler / 详情探针把成功改判失败。
     if (page === context.pageId && (intent.taskId === null || intent.taskId === context.taskId)) {
+        if (call.navigation !== undefined) {
+            workspace.clearPendingAiTaskNavigation()
+        }
         return makeExecution({
             outcome: 'ok',
             availability: 'available',
@@ -1159,8 +1204,15 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
     const event: UiEvent = intent.taskId === null
         ? {type: 'open_page', page}
         : {type: 'restore_task', taskId: intent.taskId, ...(taskType === null ? {} : {taskType})}
-    const outcome = await dispatchUiEvent(event, lifetime)
+    const navigation = intent.taskId === null ? null : aiTaskNavigationOf(call, intent.taskId)
+    if (intent.taskId === null && call.navigation !== undefined) {
+        workspace.clearPendingAiTaskNavigation()
+    }
+    const outcome = await dispatchUiEvent(event, lifetime, navigation ?? undefined)
     if (!outcome.handled) {
+        if (navigation !== null) {
+            workspace.clearPendingAiTaskNavigation()
+        }
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
@@ -1170,6 +1222,9 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
     // 路由已成功 ⇒ 导航这一事实已成立。页面 handler 未注册、详情仍在加载都不得改判失败；
     // 只有任务身份没有落到目标值才是真实失败面。
     if (intent.taskId !== null && !(await isTaskIdentityBoundWithinTimeout(intent.taskId))) {
+        if (navigation !== null) {
+            workspace.clearPendingAiTaskNavigation()
+        }
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
