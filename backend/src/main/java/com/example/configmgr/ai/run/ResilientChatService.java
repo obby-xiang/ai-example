@@ -4491,7 +4491,8 @@ public class ResilientChatService {
                 }
             }
         }
-        return Strings.CS.equals(text, actualText.toString()) && Strings.CS.equals(reasoning, actualReasoning.toString());
+        return Strings.CS.equals(StringUtils.defaultString(text), actualText.toString())
+                && Strings.CS.equals(StringUtils.defaultString(reasoning), actualReasoning.toString());
     }
 
     private void populatePlainAssistant(SseChatEmitter out, List<TranscriptEntry> entries, int index,

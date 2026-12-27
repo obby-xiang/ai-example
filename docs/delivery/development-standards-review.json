@@ -400,6 +400,57 @@
           "reason": "逐文件逐 hunk 审查最终暂存 2 项目文件（TranscriptEntries.java 1 文件 3 hunks +8/−2；TranscriptEntriesTest.java +151 按 v4 排除；ledger 自身除外）；最终指纹 sha256:7e876f0865d5a33dda074da0b29d5983daed2b20c2620165652578284e7d5271 与暂存 index 一致；git diff --cached --check 0；IDEA Reformat Code 2026.3.1 format.bat -allowDefaults 1/1 OK 且前后 SHA-256 一致无 diff；Maven -o -B -s maven-settings.xml -Djacoco.skip=true -DskipTests compile BUILD SUCCESS（Compiling 419 source files）；原始 RED 66 run/3 fail/0 error 与 GREEN 66 run/0 fail/0 error 证据见 implementation/json/red.log、green.log；独立 DeepSeek agent-2115 与 K3.1 Pro agent-2187 均 APPROVED。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:2a3b7e75a19cbec14a13edb055caccf7bff8006ce516bfd73fb1499ec8c5a787",
+      "status": "reviewed",
+      "reason": "本批为 Transcript 空值兜底 Task 2 提交门禁逐文件逐 hunk 自检：仅暂存 2 个批准项目文件加本 ledger；纳管 1 个生产 Java 文件 backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java（1 文件 1 hunk +2/−1：isPersistedSegmentContentComplete 最终比较将期望 text 与 reasoning 先经 StringUtils.defaultString 归一为空串，再与实际 segments 拼接值做 Strings.CS.equals），测试文件 TerminalTranscriptRecoveryTest.java（+60，按 v4 排除于指纹与 files）；IDEA Reformat Code 2026.3.1 format.bat -allowDefaults 1/1 OK 且格式化前后 SHA-256 一致无 diff；Maven -o -B -s maven-settings.xml -Djacoco.skip=true -DskipTests compile BUILD SUCCESS（Compiling 419 source files）；施工 RED 3 run/2 error/0 failure 与定向 GREEN 3/0/0、目标三类 112/112 证据见 implementation/persisted/red.log、green-targeted.log、green.log；最终指纹 sha256:2a3b7e75a19cbec14a13edb055caccf7bff8006ce516bfd73fb1499ec8c5a787 与暂存 index 一致；独立 DeepSeek 审查 agent-2118 与 K3.1 Pro 终审 agent-2188（k3-final-review.md）均 APPROVED。",
+      "reviewedAt": "2026-12-27T13:55:32+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检（DeepSeek/deepseek-flash agent-2115）；独立 DeepSeek 审查 agent-2118（deepseek-review.md）与 K3.1 Pro 终审 agent-2188（k3-final-review.md）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "ResilientChatService.isPersistedSegmentContentComplete 对期望 text 与 reasoning 先调用 StringUtils.defaultString 归一为空串后再与 segments 实际拼接结果做 Strings.CS.equals 比较；tool-only 持久化条目缺少 text/reasoning 段且字段为 null 时与空串等价复用。",
+          "reason": "修复 persisted Transcript 中 text/reasoning 为 null 的合法条目因 Strings.CS.equals(null, \"\") 恒 false 导致终态归档恢复抛 Terminal transcript entries unresolved 的问题。",
+          "impact": "仅改变期望 text/reasoning 为 null 时的比较结果；非空字符串仍按原严格比较，文本失配、reasoning 失配、toolId 不同及其他身份/segments/工具校验保持不变；不涉及 JSON 协议、Redis、SSE、取消路径或前端。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "1 文件 1 hunk（+2/−1）：isPersistedSegmentContentComplete 末尾 return 从 Strings.CS.equals(text, actualText.toString()) && Strings.CS.equals(reasoning, actualReasoning.toString()) 改为期望 text、reasoning 各经 StringUtils.defaultString 后比较，实际值仍为 actualText/actualReasoning.toString()；方法保持短小、无新增分支/异常/日志/依赖或协议变化；IDEA Reformat 前后 SHA-256 一致无 diff。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "无 pom/依赖变化；使用文件已有 Apache Commons Lang 单参 StringUtils.defaultString(str)（§2.3.2 明确未废弃重载）完成 null 归一，比较继续复用 Strings.CS.equals，未手写 null 三元或引入第二套工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "isPersistedSegmentContentComplete 方法 ≤50 行、圈复杂度未增；return 表达式断行符合项目格式；未改集合返回、Optional、Boolean、import、Javadoc 或 Lombok；StringUtils.defaultString 单参重载符合 §2.3.2 且未使用已废弃的 defaultString(str, nullDefault)。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch、日志、限流或异常控制流；null 归一后正常返回布尔比较结果，不静默吞异常；原有 unresolved 拒绝路径与日志保持不变。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无前端、用户可见文案、i18n、卡片、滚动或交互改动；仅后端 persisted transcript 条目内容等价校验。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis 键/脚本/线程池/并发共享状态/SSE/模型 HTTP 协议，也未改取消路径；仅对内存中的期望 text/reasoning 做 null 到空串归一，无共享可变状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、流式分帧、代理对/字素截断或转录磁盘格式；StringUtils.defaultString 只处理 null，非空字符串文本字节不变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查最终暂存 2 项目文件（ResilientChatService.java 1 hunk +2/−1；TerminalTranscriptRecoveryTest.java +60 按 v4 排除；ledger 自身除外）；最终指纹 sha256:2a3b7e75a19cbec14a13edb055caccf7bff8006ce516bfd73fb1499ec8c5a787 与暂存 index 一致；git diff --cached --check 0；IDEA Reformat 1/1 OK 且前后 SHA-256 一致无 diff；Maven compile BUILD SUCCESS（419 source files）；独立 DeepSeek agent-2118 与 K3.1 Pro agent-2188 终审均 APPROVED，Sse 既有 chars 断言失败已登记且不属本批路径。"
+        }
+      }
     }
   ]
 }

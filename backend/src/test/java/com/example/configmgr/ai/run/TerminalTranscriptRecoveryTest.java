@@ -1404,6 +1404,66 @@ class TerminalTranscriptRecoveryTest {
     }
 
     @Test
+    void terminalTimelineReusesPersistedToolSegmentsWhenPersistedTextIsNull() {
+        PersistedTimelineFixture fixture = persistedTimelineFixture("", "");
+        this.persisted.replaceAll(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId())
+                ? entry.withContent(null, "") : entry);
+        TranscriptEntry persisted = this.persisted.stream()
+                .filter(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId()))
+                .findFirst().orElseThrow();
+        assertThat(persisted.text()).isNull();
+        assertThat(persisted.reasoning()).isEmpty();
+        assertThat(persisted.segments()).extracting(TranscriptEntry.SegmentView::kind)
+                .doesNotContain("text");
+
+        List<TranscriptEntry> completed = completeTerminalTimeline(fixture.snapshot(), fixture.freshEntries());
+
+        assertThat(completed).isNotNull();
+        TranscriptEntry actual = completed.stream()
+                .filter(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId()))
+                .findFirst().orElseThrow();
+        assertThat(actual.text()).isNull();
+        assertThat(actual.reasoning()).isEmpty();
+        assertThat(actual.segments()).isEqualTo(persisted.segments());
+    }
+
+    @Test
+    void terminalTimelineReusesPersistedToolSegmentsWhenPersistedReasoningIsNull() {
+        PersistedTimelineFixture fixture = persistedTimelineFixture("", "");
+        this.persisted.replaceAll(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId())
+                ? entry.withContent("", null) : entry);
+        TranscriptEntry persisted = this.persisted.stream()
+                .filter(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId()))
+                .findFirst().orElseThrow();
+        assertThat(persisted.text()).isEmpty();
+        assertThat(persisted.reasoning()).isNull();
+        assertThat(persisted.segments()).extracting(TranscriptEntry.SegmentView::kind)
+                .doesNotContain("reasoning");
+
+        List<TranscriptEntry> completed = completeTerminalTimeline(fixture.snapshot(), fixture.freshEntries());
+
+        assertThat(completed).isNotNull();
+        TranscriptEntry actual = completed.stream()
+                .filter(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId()))
+                .findFirst().orElseThrow();
+        assertThat(actual.text()).isEmpty();
+        assertThat(actual.reasoning()).isNull();
+        assertThat(actual.segments()).isEqualTo(persisted.segments());
+    }
+
+    @Test
+    void terminalTimelineRejectsPersistedEntryWhoseTextDoesNotMatchSegments() {
+        PersistedTimelineFixture fixture = persistedTimelineFixture();
+        this.persisted.replaceAll(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId())
+                ? entry.withContent("不一致的持久化正文", entry.reasoning()) : entry);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> completeTerminalTimeline(fixture.snapshot(), fixture.freshEntries()))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Terminal transcript entries unresolved");
+    }
+
+    @Test
     void terminalTimelineRejectsPersistedEntryWithDifferentToolId() {
         PersistedTimelineFixture fixture = persistedTimelineFixture();
         List<TranscriptEntry> fresh = new ArrayList<>(fixture.freshEntries());
