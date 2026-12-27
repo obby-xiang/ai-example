@@ -288,6 +288,67 @@
           "reason": "逐文件逐 hunk 审查最终暂存 9 文件（5 覆盖 + 3 测试排除 + ledger 自身）；git diff --cached 的 4 tracked 文件与已批准 final-fix-3/actual-diff.patch 除 §36 第 845 行本机绝对路径按 pre-commit DC-08 替换为 <LOGIC_ITEMS> 占位符外逐字一致（+390/−32），archive 与 ledger 为 §9.6 机械迁移；最终指纹 sha256:e682c299dde1436c7f0e670fb0be1b970425b28af363cc38d5c36bca99ef1c7f；RED 16F/10P→GREEN 26/0、typecheck/lint/build EXIT=0、回归 22 文件 211 tests 144 pass/67 BASE fail（失败名与 BASELINE 逐项一致）、真实 watch/tool 反序与 STALE 回执 allPass=true；证据在 final-fix-1/2/3/，IMPORT 原始 allPass=false 标 FAIL、未把 NOT_RUN 写成通过；reviewedAt 使用 2026-12-27 +08:00。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:9c6b15a4b4487dc909d6cdac35501da736401d5c113a583a0ed9648dc512e28b",
+      "status": "reviewed",
+      "reason": "本批为 Transcript 方案返修 Task 1（settle 后关闭 park reasoning 回放）提交门禁逐文件逐 hunk 自检：仅暂存 8 个批准项目文件加本 ledger；纳管 3 个生产 Java 文件（SpToolCallingManager 10 hunks +38/−6、ResilientChatService 3 hunks +10/−5、RunStore 2 hunks +7/−3）与 5 个测试/替身按 v4 排除；IDEA Reformat Code 2026.3.1 format.bat -allowDefaults 对 3 生产文件 3/3 OK 且前后 SHA-256 一致无 diff；Maven compile BUILD SUCCESS（classes up to date，前序测试实际编译 419 源）；指纹 sha256:9c6b15a4b4487dc909d6cdac35501da736401d5c113a583a0ed9648dc512e28b 与最终暂存 index 一致；证据见 implementation/task1/，不将 BASE 既有 11 项失败写成通过。",
+      "reviewedAt": "2026-12-27T13:33:38+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检（DeepSeek/deepseek-flash agent-2115）；独立 DeepSeek 审查 agent-2118 与 K3.1 Pro 终审 agent-2186（k3-final-review.md）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "正常工具跳 settle 后关闭本 turn 后续 park 的 reasoning 回填（TurnTextCapture.settledToolHop 初始 false，commitSettledSegment 清段并置 true，跨 attempt reset 保留，park commitSegment 不改变）；RunStore 对已存非空 String reasoning 仅在 incoming 严格更长且 startsWith(existing) 时允许 CAS 延长，相等/不同/缩短/纯空白拒绝，空串/null/缺失与非 String 保持既有写入。",
+          "reason": "修复多响应工具循环中已 settle 上一响应的 reasoning 被回填到后续 park assistant 导致终态 Transcript 拒绝；同时保留首次 settle 前单响应空/部分 metadata 与 retry prefix 恢复。",
+          "impact": "仅影响 park 收尾 reasoning 回填门控与既有 reasoning CAS 延长判定；正文、工具执行/任务创建、SSE/模型协议、raw SHA-1 Lua、PTTL、runEpoch/fence/lease/updatedAtMs/runstate、终态 Transcript 与 Task 2 persisted null 兜底保持不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "10 hunks（+38/−6）：类 Javadoc、TurnTextCapture 新增 settledToolHop 字段（初始 false）与同步 commitSettledSegment/isSettledToolHop，reset 保留标记、park commitSegment 不置位；persistSuspendedBatch 改 commitParkedTurnText（commitSegment），settleBatch 改 commitSettledTurnText（commitSettledSegment）；新增短 helper 并同步 settle 后省略、既有 metadata 保留、不影响正文/工具/任务/终态 Transcript 注释；未触碰超长 executeToolCallsInLocale；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "3 hunks（+10/−5）：restoreParkedReasoning 在读 accumulator 前检查 state.turnTextBody.isSettledToolHop() 为 true 直接返回；Javadoc 更新为 settle 后未知新增 reasoning 省略、既有 metadata 保持原样、不影响正文/工具/任务/终态 Transcript；保留 settled=false 时 Accumulator 原文候选与 RunStore CAS 调用，未改调用点和 Task 2 方法；IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "2 hunks（+7/−3）：Javadoc 更新严格真前缀与空串/null/非 String 现有写入规则；isAssistantReasoningRestoredIfSuspended 对 existing 非空 String 增加 StringUtils.isBlank(text) 或 reasoning.length() <= text.length() 或 !reasoning.startsWith(text) 拒绝，严格更长且 startsWith 才继续 reasoningRestoredJson 与 raw SHA-1 CAS；既有 Lua、PTTL、协议树保留与不推进字段未改；IDEA Reformat 无 diff。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "无 pom/依赖变化；新逻辑复用既有 StringUtils.isBlank、JDK String.startsWith/length、既有 Spring TurnTextCapture 与 synchronized 策略，无新增 Commons/Guava/Spring 能力或手写同义工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "修改方法均低于 50 行（RunStore 约 28 行、restoreParkedReasoning 15 行、提交 helper ≤6 行），圈复杂度低；isSettledToolHop 符合 is 前缀；共享状态以既有 synchronized 保护；startsWith/length 前已有 reasoning 非空与 instanceof String 非 null 守卫；无新返回集合、Lombok、Boolean 或 import 违规。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "生产 diff 未新增或修改 catch/日志调用；restoreParkedReasoning 在 settledToolHop=true 时按批准规格静默省略，不产生异常/WARN，也不吞异常；SpToolCallingManager/RunStore 原有 WARN+Throwable 与上下文保留。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无前端、用户可见文案、i18n、卡片/滚动/表单改动；仅内部工具跳 reasoning 回填与 CAS 门控，终态 Transcript 呈现/恢复协议未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "RunStore 继续使用既有 raw SHA-1 双键 Lua、剩余 PTTL，不推进 runEpoch/updatedAtMs/fence/lease/runstate；仅 Java 侧 existing 非空 String 真前缀延长判定；TurnTextCapture settledToolHop 以同步方法与跨 attempt reset 保护；无新增 Redis 键/脚本、线程、拓扑判断、API/SSE 协议变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无 UTF-8 流解码、SSE/JSON 分帧、代理对/字素簇截断或用户可见文本改动；仅对已解析非空 String reasoning 使用 length/startsWith 做既有 UTF-16 前缀比较，未触碰文本解析路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查最终暂存 8 项目文件（覆盖 3 生产文件：SpToolCallingManager 10 hunks +38/−6、ResilientChatService 3 hunks +10/−5、RunStore 2 hunks +7/−3；5 测试/替身按 v4 排除；ledger 自身除外）；最终指纹 sha256:9c6b15a4b4487dc909d6cdac35501da736401d5c113a583a0ed9648dc512e28b 与暂存 index 一致；IDEA Reformat Code 2026.3.1 format.bat -allowDefaults 3/3 OK 且前后 SHA-256 一致无 diff；Maven -o -B -s maven-settings.xml -Djacoco.skip=true -DskipTests compile BUILD SUCCESS（classes up to date，前序测试运行实际编译 419 源）；RED 9/6F、定向 GREEN 10/0、四类完整 80/11F 与 BASE 70/11F 同名失败已对照（未写成通过）；独立 DeepSeek agent-2118 与 K3.1 Pro agent-2186 均 APPROVED；git diff --cached --check 0。"
+        }
+      }
     }
   ]
 }

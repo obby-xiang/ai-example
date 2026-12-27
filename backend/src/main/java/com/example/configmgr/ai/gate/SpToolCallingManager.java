@@ -727,7 +727,10 @@ public class SpToolCallingManager implements ToolCallingManager {
      *
      * <p>每个工具跳只取走当前正文与推理段，并在该跳聚合消息持久化后同时清空。终态、取消与失败的
      * 正文只写当前段；已经落库的正文由各自的 assistant(tool_calls) 消息承载，不再用字符偏移推算。
-     * park 标记把工具循环的正常 returnDirect 收流与真正的上游完成区分开，每次 attempt 重置。
+     * 正常 settle 会置位 {@code settledToolHop}，该标记跨 attempt reset 保留：本 turn 一旦 settle，后续 park
+     * 不再恢复来源无法确认的新增 reasoning，已有 metadata 保持原样，不影响正文、工具、任务或终态 Transcript；
+     * park 的 segment 提交不改变该标记。park 标记把工具循环的正常 returnDirect 收流与真正的上游完成区分开，
+     * 每次 attempt 重置。
      *
      * <p>正文、推理与 park 标记跨消费、工具执行和尝试收尾线程读写均同步
      * （{@link StringBuilder} 自身不保证并发）；pending flush 回调在锁外执行，保持与消费端一致的锁序。
@@ -744,8 +747,11 @@ public class SpToolCallingManager implements ToolCallingManager {
 
         private Runnable pendingSegmentFlush;
 
+        private boolean settledToolHop;
+
         /**
          * 每次 attempt 重置正文、推理与 park 标记，并种入尚未落库的纠正正文前缀段。
+         * {@code settledToolHop} 保留：同一 turn 内一旦正常 settle，retry attempt 也不得重新开启 reasoning 恢复。
          */
         public synchronized void reset(String segment) {
             this.segment.setLength(0);
@@ -805,11 +811,27 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
 
         /**
-         * 当前段已随本跳聚合消息持久化；重复提交只是幂等清空。
+         * park 的当前段已随本跳聚合消息持久化；重复提交只是幂等清空，不改变 {@code settledToolHop}。
          */
         public synchronized void commitSegment() {
             this.segment.setLength(0);
             this.reasoningSegment.setLength(0);
+        }
+
+        /**
+         * 正常 settle 的当前段已随本跳聚合消息持久化：原子清空当前段并关闭本 turn 后续 park reasoning 恢复。
+         */
+        public synchronized void commitSettledSegment() {
+            this.segment.setLength(0);
+            this.reasoningSegment.setLength(0);
+            this.settledToolHop = true;
+        }
+
+        /**
+         * 当前 turn 是否已发生正常 settle；true 时 restore 直接跳过，既有 metadata 原样保留。
+         */
+        public synchronized boolean isSettledToolHop() {
+            return this.settledToolHop;
         }
 
         public synchronized void markParked(RunParkedException parked) {
@@ -1402,7 +1424,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         this.store.saveSuspended(state.runId, state.assistant.getText(), state.out.transcriptFullText(), pendings,
                 suspendedHistory, this.codec, state.assistant.getMetadata());
         if (isSuspendedHopPersisted(state.runId, state.assistant)) {
-            commitTurnText(state.prompt);
+            commitParkedTurnText(state.prompt);
         }
         boolean publishAhead = this.gate.canPublishRequestsAheadOfLoop();
         if (!publishAhead) {
@@ -1650,7 +1672,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 .toList();
         boolean settled = isToolHopSettled(state.runId, budget.persistedHistory(), settledToolCallIds);
         if (settled) {
-            commitTurnText(state.prompt);
+            commitSettledTurnText(state.prompt);
         }
         checkCancelled(state.runId);
         if (!settled) {
@@ -5710,12 +5732,22 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 当前正文段已随本跳聚合消息落库，清空后开始下一段。
+     * 挂起批已随本跳聚合消息落库：清空当前正文/推理段，不改变 {@code settledToolHop}。
      */
-    private void commitTurnText(Prompt prompt) {
+    private void commitParkedTurnText(Prompt prompt) {
         TurnTextCapture capture = turnTextOf(prompt);
         if (capture != null) {
             capture.commitSegment();
+        }
+    }
+
+    /**
+     * 正常 settle 的本跳聚合消息已落库：原子清空当前段并关闭本 turn 后续 park reasoning 恢复。
+     */
+    private void commitSettledTurnText(Prompt prompt) {
+        TurnTextCapture capture = turnTextOf(prompt);
+        if (capture != null) {
+            capture.commitSettledSegment();
         }
     }
 

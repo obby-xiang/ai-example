@@ -118,6 +118,8 @@ class CreateEntryHitlProtectionTest {
 
     private static final String CALL_ID = "call-create-entry";
 
+    private static final String READ_CALL_ID = "call-list-config-defs";
+
 
     private static final String DEF_040 = "MERP_HTAX_SS_040";
 
@@ -443,6 +445,86 @@ class CreateEntryHitlProtectionTest {
         submitDecision(RUN_ID, CALL_ID, true);
         org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
                 .chatCompletionStream(any(ChatCompletionRequest.class), any());
+    }
+
+    @Test
+    void normalSettledToolHopDoesNotRestorePreviousReasoningIntoSecondParkedResponse() {
+        useRealChatClient();
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(reasoningDeltaChunk("第一响应思考"),
+                                toolCallChunk(READ_CALL_ID, AiToolNames.LIST_CONFIG_DEFS, "{}")),
+                        Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, ARGUMENTS)));
+
+        chat();
+
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        assertThat(reasoningMetadata(snapshot)).as("第二响应没有 reasoning，A2 不得继承第一响应内容")
+                .isIn(null, "");
+        List<Message> history = this.codec.deserializeAll(snapshot.getMessageJson());
+        assertThat(history).as("第一响应的读取工具已正常 settle 并进入历史")
+                .anyMatch(message -> message instanceof AssistantMessage assistant
+                        && assistant.getToolCalls().stream().anyMatch(call -> READ_CALL_ID.equals(call.id())));
+    }
+
+    @Test
+    void lateReasoningAfterSettledToolHopIsNotRestoredIntoSecondParkedResponse() {
+        useRealChatClient();
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(reasoningDeltaChunk("第一响应思考头"),
+                                toolCallChunk(READ_CALL_ID, AiToolNames.LIST_CONFIG_DEFS, "{}"),
+                                reasoningDeltaChunk("第一响应思考尾")),
+                        Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, ARGUMENTS)));
+
+        chat();
+
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        assertThat(reasoningMetadata(snapshot)).as("settle 后到达的上一响应 reasoning 不得进入第二响应")
+                .isIn(null, "");
+    }
+
+    @Test
+    void settledToolHopKeepsExistingMetadataWhenOldReasoningSharesExistingPrefix() {
+        useRealChatClient();
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(reasoningDeltaChunk("R-head-old"),
+                                toolCallChunk(READ_CALL_ID, AiToolNames.LIST_CONFIG_DEFS, "{}")),
+                        Flux.just(toolCallChunkWithReasoning(CALL_ID, AiToolNames.CREATE_TASK, ARGUMENTS,
+                                "R-head")));
+
+        chat();
+
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        assertThat(reasoningMetadata(snapshot))
+                .as("settle 后不写；已存在的聚合 metadata 即使与旧响应同前缀也必须原样保留")
+                .isEqualTo("R-head");
+    }
+
+    @Test
+    void retrySeededOldReasoningAfterSettledToolHopIsNotRestoredIntoLaterPark() {
+        useRealChatClient();
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(reasoningDeltaChunk("R1-OLD-REASONING"),
+                                toolCallChunk(READ_CALL_ID, AiToolNames.LIST_CONFIG_DEFS, "{}")),
+                        Flux.just(textChunk("")),
+                        Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, ARGUMENTS)));
+
+        chat();
+
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        assertThat(reasoningMetadata(snapshot))
+                .as("上一 attempt 已正常 settle，retry seed 的旧全文不得回填到后续 park")
+                .isIn(null, "");
+        org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(3))
+                .chatCompletionStream(any(ChatCompletionRequest.class), any());
+    }
+
+    private static Object reasoningMetadata(RunSnapshot snapshot) {
+        return snapshot.getAssistantMetadata() == null ? null
+                : snapshot.getAssistantMetadata().get("reasoningContent");
     }
 
     private static ChatCompletionChunk reasoningDeltaChunk(String reasoning) {

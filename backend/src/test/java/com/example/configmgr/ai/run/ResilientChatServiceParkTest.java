@@ -23,6 +23,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -35,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -203,6 +205,69 @@ class ResilientChatServiceParkTest {
 		assertThat(wire.types()).doesNotContain("done", "error");
 	}
 
+	/** 首次正常 settle 前，部分 metadata 按严格真前缀延长为当前响应完整值。 */
+	@Test
+	void parkedReasoningExtendsPartialMetadataWhenCurrentResponseIsStrictPrefix() {
+		seedParkedSnapshot("call-1", "前缀");
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.concat(
+				Flux.just(reasoningChunk("前缀-完整")),
+				Flux.error(new RunParkedException(RUN_ID, "call-1", PendingToolCall.KIND_CONFIRM))));
+		SseChatEmitter out = this.registry.of(RUN_ID);
+
+		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
+
+		assertThat(this.store.get(RUN_ID).getAssistantMetadata())
+			.as("首次 settle 前，部分 metadata 按严格真前缀延长为完整当前响应")
+			.containsEntry("reasoningContent", "前缀-完整");
+	}
+
+	/** 首次正常 settle 前，空串 metadata 仍可恢复当前响应完整值。 */
+	@Test
+	void parkedReasoningReplacesEmptyMetadataWhenNoToolHopSettled() {
+		seedParkedSnapshot("call-1", "");
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.concat(
+				Flux.just(reasoningChunk("完整思考")),
+				Flux.error(new RunParkedException(RUN_ID, "call-1", PendingToolCall.KIND_CONFIRM))));
+		SseChatEmitter out = this.registry.of(RUN_ID);
+
+		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
+
+		assertThat(this.store.get(RUN_ID).getAssistantMetadata())
+			.as("首次 settle 前，空串 metadata 可恢复当前响应")
+			.containsEntry("reasoningContent", "完整思考");
+	}
+
+	/** 首次正常 settle 前的 retry prefix 与当前累计按严格真前缀延长恢复。 */
+	@Test
+	void retryPrefixBeforeAnySettledToolHopIsRestored() {
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setAssistantMetadata(Map.of("reasoningContent", "首轮"));
+		this.store.save(snapshot);
+		AtomicInteger calls = new AtomicInteger();
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+			if (calls.getAndIncrement() == 0) {
+				return Flux.just(reasoningOnlyReplyChunk("首轮前缀"));
+			}
+			RunSnapshot parked = this.store.get(RUN_ID);
+			PendingToolCall pending = new PendingToolCall();
+			pending.setToolCallId("call-retry");
+			pending.setName("create_task");
+			pending.setKind(PendingToolCall.KIND_CONFIRM);
+			pending.setStatus(PendingToolCall.PENDING);
+			parked.setInFlightToolCalls(new ArrayList<>(List.of(pending)));
+			this.store.save(parked);
+			return Flux.error(new RunParkedException(RUN_ID, "call-retry", PendingToolCall.KIND_CONFIRM));
+		});
+		SseChatEmitter out = this.registry.of(RUN_ID);
+
+		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
+
+		assertThat(this.store.get(RUN_ID).getAssistantMetadata())
+			.as("首次 settle 前 retry prefix 与当前累计按真前缀延长恢复")
+			.containsEntry("reasoningContent", "首轮前缀");
+		verify(this.chatModel, times(2)).stream(any(Prompt.class));
+	}
+
 	/** 新 park（不同 toolCallId，即使 reasoning 为空）不得被旧 park 的 reasoning 回填。 */
 	@Test
 	void parkedReasoningIsNotWrittenIntoNewerParkForAnotherToolCall() {
@@ -267,6 +332,15 @@ class ResilientChatServiceParkTest {
 			.properties(Map.of("reasoningContent", reasoning))
 			.build();
 		return new ChatResponse(List.of(new Generation(message)));
+	}
+
+	private static ChatResponse reasoningOnlyReplyChunk(String reasoning) {
+		AssistantMessage message = AssistantMessage.builder()
+			.content("")
+			.properties(Map.of("reasoningContent", reasoning))
+			.build();
+		return new ChatResponse(List.of(new Generation(message,
+			ChatGenerationMetadata.builder().finishReason("stop").build())));
 	}
 
 }

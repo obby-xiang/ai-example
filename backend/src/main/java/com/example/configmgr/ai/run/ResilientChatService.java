@@ -6607,15 +6607,20 @@ public class ResilientChatService {
     /**
      * 挂起收尾时补齐当前 assistant 的 reasoning。
      *
-     * <p>
-     * 工具执行点构造 {@code assistant(tool_calls)} 时，下游消费（{@code consume}）可能还没收到
+     * <p>本 turn 已发生正常工具跳 settle（{@link SpToolCallingManager.TurnTextCapture#isSettledToolHop()}）时
+     * 直接跳过：settle 后新增的 reasoning 来源无法确认，按既有约定省略恢复，既有 metadata 保持原样，不影响正文、
+     * 工具、任务或终态 Transcript；该标记随 retry attempt 保留，上一 attempt 已 settle 时 seed 的旧全文也不会再回填。
+     *
+     * <p>尚未 settle 时，工具执行点构造 {@code assistant(tool_calls)} 时下游消费（{@code consume}）可能还没收到
      * 与工具调用同批到达的最后一个 reasoning 分片（ChatClient 的 {@code publishOn} 会让消费落后于
-     * 模型内部的工具执行），于是快照 metadata 的 {@code reasoningContent} 为空；但本轮累加器已经
-     * 拿到完整 B。这里只把<b>当前尝试</b>的 B 回填到仍为空的 metadata，供续跑重建；
-     * 不复制上一响应、不跨源，写入按原 park toolCallId、取消状态和原文 CAS 回填
+     * 模型内部的工具执行），于是快照 metadata 的 {@code reasoningContent} 为空或只有部分值；这里只把
+     * <b>当前响应</b>的累计推理原文作为候选，按原 park toolCallId、取消状态和严格真前缀 CAS 回填
      * （{@link RunStore#isAssistantReasoningRestoredIfSuspended(String, String, String)}），不整快照 save。
      */
     private void restoreParkedReasoning(AttemptLoopState state, AttemptRound round, String toolCallId) {
+        if (state.turnTextBody.isSettledToolHop()) {
+            return;
+        }
         String reasoning = round.accumulator.reasoningText();
         if (StringUtils.isEmpty(reasoning)) {
             return;

@@ -466,6 +466,34 @@ class SpToolCallingManagerRecoveryTest {
 		assertThat(after.getRound()).as("被拒写的工具跳不得推进 round").isEqualTo(roundBefore);
 	}
 
+	@Test
+	void turnTextCaptureSettledToolHopLifecycle() {
+		SpToolCallingManager.TurnTextCapture capture = new SpToolCallingManager.TurnTextCapture();
+		assertThat(capture.isSettledToolHop()).isFalse();
+
+		capture.append("park正文");
+		capture.appendReasoning("park推理");
+		capture.commitSegment();
+		assertThat(capture.segmentText()).isEmpty();
+		assertThat(capture.reasoningText()).isEmpty();
+		assertThat(capture.isSettledToolHop()).as("park 的段提交不置 settled 标记").isFalse();
+
+		capture.append("settle正文");
+		capture.appendReasoning("settle推理");
+		capture.commitSettledSegment();
+		assertThat(capture.segmentText()).isEmpty();
+		assertThat(capture.reasoningText()).isEmpty();
+		assertThat(capture.isSettledToolHop()).as("正常 settle 清段并置 settled 标记").isTrue();
+
+		capture.reset("重试前缀");
+		assertThat(capture.segmentText()).isEqualTo("重试前缀");
+		assertThat(capture.reasoningText()).isEmpty();
+		assertThat(capture.isSettledToolHop()).as("retry attempt reset 保留 settled 标记").isTrue();
+
+		capture.commitSegment();
+		assertThat(capture.isSettledToolHop()).as("settle 后的 park 段提交仍保持 settled 标记").isTrue();
+	}
+
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────
 
 	private RunSnapshot seedSnapshot() {

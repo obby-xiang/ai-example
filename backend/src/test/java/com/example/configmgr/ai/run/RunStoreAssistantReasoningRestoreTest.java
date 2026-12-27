@@ -151,6 +151,63 @@ class RunStoreAssistantReasoningRestoreTest {
     }
 
     @Test
+    void extendsReasoningOnlyWhenIncomingIsStrictPrefixAndPreservesRunFieldsAndPttl() throws Exception {
+        String raw = minimalRaw(RUN_ID, RunSnapshot.SUSPENDED, false, TOOL_CALL_ID,
+                "{\"reasoningContent\":\"R-head\",\"other\":\"keep\"}", true);
+        seedSnapshot(RUN_ID, raw, Duration.ofHours(26));
+        seedAuxKeys(RUN_ID);
+        this.fake.advanceTime(Duration.ofMinutes(5));
+        String snapshotKey = this.storeA.runKey(RUN_ID);
+        String stateKey = this.storeA.runStateKey(RUN_ID);
+        String fenceKey = this.storeA.fenceKey(RUN_ID);
+        String leaseKey = this.storeA.runLeaseKey(RUN_ID);
+        long pttlBefore = this.fake.pttlMs(snapshotKey);
+        Duration stateExpiryBefore = this.fake.expiry(stateKey);
+        Duration fenceExpiryBefore = this.fake.expiry(fenceKey);
+        Duration leaseExpiryBefore = this.fake.expiry(leaseKey);
+        this.fake.scriptBodies.clear();
+
+        boolean restored = this.storeA.isAssistantReasoningRestoredIfSuspended(RUN_ID, TOOL_CALL_ID, "R-head-tail");
+
+        assertThat(restored).isTrue();
+        JsonNode tree = ProtocolJson.EXTRA_BODY_READER.readTree(this.fake.string(snapshotKey));
+        assertThat(tree.path("assistantMetadata").path("reasoningContent").asText()).isEqualTo("R-head-tail");
+        assertThat(tree.path("assistantMetadata").path("other").asText()).isEqualTo("keep");
+        assertThat(tree.path("runEpoch").asText()).isEqualTo("2");
+        assertThat(tree.path("updatedAtMs").asLong()).isEqualTo(1000L);
+        assertThat(this.fake.pttlMs(snapshotKey)).as("有效 PTTL 保持").isEqualTo(pttlBefore);
+        assertThat(this.fake.string(stateKey)).as("runstate 不推进").isEqualTo(RunSnapshot.SUSPENDED);
+        assertThat(this.fake.expiry(stateKey)).isEqualTo(stateExpiryBefore);
+        assertThat(this.fake.string(fenceKey)).as("fence 不推进").isEqualTo("7");
+        assertThat(this.fake.expiry(fenceKey)).isEqualTo(fenceExpiryBefore);
+        assertThat(this.fake.string(leaseKey)).as("lease 不动").isEqualTo("3|inst-a");
+        assertThat(this.fake.expiry(leaseKey)).isEqualTo(leaseExpiryBefore);
+        assertThat(this.fake.scriptBodies).hasSize(1);
+    }
+
+    @Test
+    void rejectsEqualDifferentShorterAndBlankExistingReasoning() {
+        assertRestoreRejected("同一思考", "同一思考");
+        assertRestoreRejected("R-head", "R-heaX");
+        assertRestoreRejected("已有思考", "新思考");
+        assertRestoreRejected("R-head-tail", "R-head");
+        assertRestoreRejected("   ", "   后续");
+    }
+
+    private void assertRestoreRejected(String existingReasoning, String incomingReasoning) {
+        String raw = minimalRaw(RUN_ID, RunSnapshot.SUSPENDED, false, TOOL_CALL_ID,
+                "{\"reasoningContent\":\"" + existingReasoning + "\",\"other\":\"keep\"}", true);
+        seedSnapshot(RUN_ID, raw, Duration.ofHours(26));
+        seedRunState(RUN_ID, RunSnapshot.SUSPENDED);
+
+        boolean restored = this.storeA.isAssistantReasoningRestoredIfSuspended(RUN_ID, TOOL_CALL_ID,
+                incomingReasoning);
+
+        assertThat(restored).as("existing=%s incoming=%s", existingReasoning, incomingReasoning).isFalse();
+        assertThat(this.fake.string(this.storeA.runKey(RUN_ID))).isEqualTo(raw);
+    }
+
+    @Test
     void rejectsNewerParkWithDifferentToolCallId() {
         String raw = minimalRaw(RUN_ID, RunSnapshot.SUSPENDED, false, "call-newer", null, false);
         seedSnapshot(RUN_ID, raw, Duration.ofHours(26));

@@ -450,8 +450,9 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	/**
-	 * 挂起 reasoning 回填的进程内复刻：runstate/快照非取消、SUSPENDED、原 toolCallId 在 inFlightToolCalls、
-	 * reasoning 尚未存在时只更新 assistantMetadata.reasoningContent 与 presence；不推进 updatedAtMs/索引。
+	 * 挂起 reasoning 回填的进程内复刻：runstate/快照非取消、SUSPENDED、原 toolCallId 在 inFlightToolCalls；
+	 * 已存非空字符串仅在 incoming 严格更长且以其为真前缀时允许延长，相等/不同/缩短/纯空白拒绝；空串、缺失与
+	 * 非 String 保持既有写入行为；只更新 assistantMetadata.reasoningContent 与 presence，不推进 updatedAtMs/索引。
 	 */
 	@Override
 	public boolean isAssistantReasoningRestoredIfSuspended(String runId, String toolCallId, String reasoning) {
@@ -469,7 +470,8 @@ public class InMemoryRunStore extends RunStore {
 			return false;
 		}
 		Object existing = stored.getAssistantMetadata().get("reasoningContent");
-		if (existing instanceof String text && !text.isEmpty()) {
+		if (existing instanceof String text && !text.isEmpty()
+				&& (text.isBlank() || reasoning.length() <= text.length() || !reasoning.startsWith(text))) {
 			return false;
 		}
 		Map<String, Object> restored = new LinkedHashMap<>(stored.getAssistantMetadata());

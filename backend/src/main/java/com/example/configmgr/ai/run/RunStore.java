@@ -2815,8 +2815,10 @@ public class RunStore {
      *
      * <p>只读一次快照原文并复用既有记录校验（{@link #validateSnapshotRecord}、{@link #SNAPSHOT_READER}、
      * {@link #openSnapshotWriteScope}、{@link #validateStoredSnapshotWriteContext}）：runstate 已 CANCELLED、
-     * 快照非 SUSPENDED 或 cancelled、原 toolCallId 不在 inFlightToolCalls、reasoning 已有非空字符串或版本
-     * 已漂移均返回 false 且不写；缺失/过期/无有效 PTTL 返回 false。读取后的任何变化由原始 JSON SHA-1 的
+     * 快照非 SUSPENDED 或 cancelled、原 toolCallId 不在 inFlightToolCalls、reasoning 不满足可回填规则或版本
+     * 已漂移均返回 false 且不写；缺失/过期/无有效 PTTL 返回 false。已存非空字符串仅当本次 incoming 严格更长
+     * 且以其为真前缀（{@code startsWith}）时才允许 CAS 延长；相等、不同、缩短与纯空白 existing 均拒绝，
+     * 空串/null/缺失与非 String existing 保持既有写入行为。读取后的任何变化由原始 JSON SHA-1 的
      * 双键 Lua CAS 拒绝。协议树经 {@link ProtocolJson#EXTRA_BODY_READER} 保留 decimal scale、大整数、
      * JSON null、未知嵌套与空容器，只改 assistantMetadata.reasoningContent 与 assistantMetadataPresent；
      * 不推进 runEpoch/updatedAtMs/fence/lease/runstate，不调用 afterSnapshotWrite。
@@ -2844,7 +2846,9 @@ public class RunStore {
                 return false;
             }
             Object existing = snapshot.getAssistantMetadata().get(ASSISTANT_REASONING_METADATA_KEY);
-            if (existing instanceof String text && StringUtils.isNotEmpty(text)) {
+            if (existing instanceof String text && StringUtils.isNotEmpty(text)
+                    && (StringUtils.isBlank(text) || reasoning.length() <= text.length()
+                    || !reasoning.startsWith(text))) {
                 return false;
             }
             String json = reasoningRestoredJson(stored, reasoning, runId);
