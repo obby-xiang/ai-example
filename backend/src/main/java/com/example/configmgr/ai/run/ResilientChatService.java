@@ -11,6 +11,7 @@ import com.example.configmgr.ai.context.ContextEstimator;
 import com.example.configmgr.ai.context.ContextMeter;
 import com.example.configmgr.ai.context.ContextState;
 import com.example.configmgr.ai.context.MemoryWindow;
+import com.example.configmgr.ai.form.HostFormParkFailedException;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.HostLaunchFinalFact;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
@@ -1441,6 +1442,15 @@ public class ResilientChatService {
             restoreParkedReasoning(state, round, parked.toolCallId());
             stopKeepalive(state.keepalive);
             parkTurn(state.runId, state.sessionId, parked);
+            return AttemptStep.RETURN;
+        }
+        HostFormParkFailedException parkFailed = findHostFormParkFailed(error);
+        if (parkFailed != null) {
+            stopKeepalive(state.keepalive);
+            log.warn("host form park failed during turn; keep/restore SUSPENDED and close stream as recoverable unconfirmed runId={} sessionId={} form={} taskId={}",
+                    state.runId, state.sessionId, parkFailed.getForm(), parkFailed.getTaskId(), parkFailed);
+            keepSuspendedAfterParkFailure(state.runId);
+            emitRecoverableUnknown(state.runId, state.sessionId, state.budgetedAttempts, state.out);
             return AttemptStep.RETURN;
         }
         emitFirstByte(state.attempt, round.startedAtMs, round.accumulator);
@@ -3415,7 +3425,7 @@ public class ResilientChatService {
 
     private CancelledPersistence persistCancelledSnapshot(String runId, String sessionId, Accumulator accumulator,
                                                           int attempts, RunSnapshot snapshot, String partial,
-                                                          boolean userStopped) {
+                                                          boolean userStopped, int upstreamEvents, int partialChars) {
         if (snapshot == null) {
             return new CancelledPersistence(null, List.of(), false, false);
         }
@@ -3435,6 +3445,11 @@ public class ResilientChatService {
         snapshot.setStatus(RunSnapshot.CANCELLED);
         snapshot.setCancelled(true);
         snapshot.setAttempts(attempts);
+        // B2：取消终帧元数据随快照持久化 —— 跨实例 wake 补帧与本地 emit 必须产出同一份 done
+        // （userStopped 区分用户停止与决策取消；attempts 含 0；partialChars/upstreamEvents 同源）。
+        snapshot.setUserStopped(userStopped);
+        snapshot.setUpstreamEvents(upstreamEvents);
+        snapshot.setPartialChars(partialChars);
         clearExportCorrectionPrefix(snapshot);
         snapshot.setError("AI_RUN_CANCELLED：本轮已取消");
         // RT-20：取消态快照/记忆同样是答案面 —— 旧驱动（丢租/fence 已被接管）不得写入。
@@ -3772,8 +3787,9 @@ public class ResilientChatService {
         // 不再让 emitCancelOutcomes 重复 cancelPendings / 重复整表读。
         this.store.cancelPendings(runId);
         List<PendingToolCall> cancelledPendings = this.store.pendingsLenient(runId);
+        int upstreamEvents = watchdog == null ? 0 : watchdog.upstreamEvents();
         CancelledPersistence persistence = persistCancelledSnapshot(runId, sessionId, accumulator, attempts, snapshot,
-                terminalText.partial(), userStopped);
+                terminalText.partial(), userStopped, upstreamEvents, partialChars);
         terminalSnapshot = persistence.snapshot();
         List<Message> history = persistence.history();
         if (persistence.persisted()) {
@@ -3791,7 +3807,7 @@ public class ResilientChatService {
         // 结算/轮末照发，行为不变。
         try {
             emitCancelTerminalFrames(runId, sessionId, accumulator, attempts, watchdog, out, turn, userStopped,
-                    partialChars, cancelledPendings);
+                    partialChars, upstreamEvents, cancelledPendings);
         } finally {
             // F：统一终态出口的进程内清理（终帧之后；幂等，失败只 WARN）。落库过的取消态直接交出。
             clearTerminalRunState(runId, terminalSnapshot);
@@ -3815,7 +3831,7 @@ public class ResilientChatService {
 
     private void emitCancelTerminalFrames(String runId, String sessionId, Accumulator accumulator, int attempts,
                                           StreamWatchdog watchdog, SseChatEmitter out, TurnContext turn,
-                                          boolean userStopped, int partialChars,
+                                          boolean userStopped, int partialChars, int upstreamEvents,
                                           List<PendingToolCall> cancelledPendings) {
         emitCancelOutcomes(runId, out, cancelledPendings);
         // park 结算：取消是这些卡的终局 —— 批循环早在 park 处穿出，这条
@@ -3824,12 +3840,12 @@ public class ResilientChatService {
         // 判定与幂等都在闸门侧（见 ConfirmGate#settleCancelledToolCalls），本类只决定时机。
         settleCancelledFromPark(runId, cancelledPendings);
         log.info("AI turn cancelled runId={} sessionId={} attempts={} upstreamEvents={} lastFrames=[{}]", runId, sessionId,
-                attempts, watchdog == null ? 0 : watchdog.upstreamEvents(), accumulator == null ? "" : accumulator.tailSummary());
+                attempts, upstreamEvents, accumulator == null ? "" : accumulator.tailSummary());
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("cancelled", true);
         extra.put("userStopped", userStopped);
         extra.put("attempts", attempts);
-        extra.put("upstreamEvents", watchdog == null ? 0 : watchdog.upstreamEvents());
+        extra.put("upstreamEvents", upstreamEvents);
         extra.put("partialChars", partialChars);
         putParamsLocked(extra, turn);
         // T5：取消也收尾正文段（半截正文不写进历史，但"这一段到此为止"必须显式告知前端）
@@ -3839,7 +3855,7 @@ public class ResilientChatService {
         out.done(accumulator == null ? Map.of() : accumulator.usage(turn.promptEstimate()),
                 doneModel(accumulator, turn), extra, context);
         AiTrace.event("turn_cancelled", "attempts", attempts, "partialChars", partialChars, "upstreamEvents",
-                watchdog == null ? 0 : watchdog.upstreamEvents());
+                upstreamEvents);
         emitTurnEnd(runId, sessionId, "cancelled", StreamViolationException.CANCELLED, attempts, accumulator, turn,
                 watchdog);
     }
@@ -6546,6 +6562,44 @@ public class ResilientChatService {
      * <p><b>每次判定只读一次</b>：调用方把读到的状态传给重试判据，不得在读失败后再次读取或折叠成
      * "不是挂起轮"。
      */
+    private static HostFormParkFailedException findHostFormParkFailed(Throwable error) {
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth < 16) {
+            if (current instanceof HostFormParkFailedException failed) {
+                return failed;
+            }
+            Throwable cause = current.getCause();
+            if (cause == current) {
+                break;
+            }
+            current = cause;
+            depth += 1;
+        }
+        return null;
+    }
+
+    /**
+     * 宿主准备卡挂起失败后保持/恢复 {@code SUSPENDED}：不得停在 {@code RUNNING}（否则后续 resume 退化为
+     * {@code ALREADY_RUNNING}），也不得写终态。目标已是 SUSPENDED 或终态时不动。
+     */
+    private void keepSuspendedAfterParkFailure(String runId) {
+        try {
+            RunSnapshot snapshot = this.store.get(runId);
+            if (snapshot == null || RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
+                    || RunSnapshot.isTerminal(snapshot.getStatus())) {
+                return;
+            }
+            snapshot.setStatus(RunSnapshot.SUSPENDED);
+            boolean saved = this.store.isStatusSavedUnlessCancelled(snapshot);
+            if (!saved) {
+                log.warn("restore SUSPENDED after host form park failure refused runId={}", runId);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("restore SUSPENDED after host form park failure failed runId={}", runId, ex);
+        }
+    }
+
     private ParkedRoundState readPersistedParkedRoundState(String runId) {
         try {
             RunSnapshot snapshot = this.store.get(runId);
@@ -6595,8 +6649,8 @@ public class ResilientChatService {
         if (out == null) {
             return;
         }
-        int delivered = out.unresolvedEnding(code, recoverableUnknownMessage(), Map.of("unconfirmed", true));
-        log.info("recoverable unconfirmed outcome delivered runId={} subscribers={} code={}", runId, delivered, code);
+        int queued = out.unresolvedEnding(code, recoverableUnknownMessage(), Map.of("unconfirmed", true));
+        log.info("recoverable unconfirmed outcome queued for delivery runId={} subscribers={} code={}", runId, queued, code);
     }
 
     private static String recoverableUnknownMessage() {

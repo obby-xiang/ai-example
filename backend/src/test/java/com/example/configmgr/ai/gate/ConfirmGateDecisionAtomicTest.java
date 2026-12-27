@@ -25,9 +25,11 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -142,6 +144,25 @@ class ConfirmGateDecisionAtomicTest {
 			.filter(submission -> submission.resumeTrigger().triggered())
 			.count();
 		assertThat(triggered).as("只有唯一写者可以触发续跑").isLessThanOrEqualTo(1L);
+	}
+
+	@Test
+	void approveAfterCancelIsRefusedWithoutApprovalClaimOrResume() {
+		seedSuspendedCard();
+		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
+
+		ConfirmGate.Submission submission = this.instanceA.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
+
+		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
+		assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).getStatus())
+			.as("批准在取消后到达：条目不得被改成 APPROVED").isEqualTo(PendingToolCall.PENDING);
+		verify(this.emitter, never()).confirmDecision(any(PendingToolCall.class), anyString(), any(), anyLong());
+		assertThat(submission.resumeTrigger())
+			.as("取消已确认时不得触发续跑/claim：resumeTrigger 必须是明确的 NOT_APPLICABLE（非派发）")
+			.isEqualTo(ConfirmGate.ResumeTrigger.notApplicable());
+		assertThat(submission.resumeTrigger().triggered()).isFalse();
+		assertThat(submission.resumeTrigger().outcome()).isEqualTo("NOT_APPLICABLE");
+		verify(this.resumeService, never()).resume(anyString());
 	}
 
 	@Test

@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.form.HostFormParkFailedException;
 import com.example.configmgr.ai.form.ImportDefinitionSelectionForm;
 import com.example.configmgr.ai.form.ImportPrepareForm;
 import com.example.configmgr.ai.gate.RunContextRefresher;
@@ -13,6 +14,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.AfterEach;
@@ -179,6 +181,45 @@ class ImportResumeParkTest {
         assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
         assertThat(result.body()).containsEntry("reason", "IMPORT_PRECHECK_CONFIRM_PARKED");
         verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+    }
+
+    @Test
+    void parkFailedInImportSelectionReturnsStateUnknownAndRestoresSuspended() {
+        seedSuspendedImportRun();
+        when(this.importSelectionForm.hasParkedSelectDefinitionsIfDue(eq(RUN_ID), any(AiContext.class), anyList(),
+                anyList())).thenThrow(new HostFormParkFailedException(RUN_ID, TASK_ID, "start_precheck",
+                "Import precheck confirmation could not be parked after definition save runId=" + RUN_ID));
+        when(this.registry.find(RUN_ID)).thenReturn(this.emitter);
+
+        ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+        assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.STATE_UNKNOWN);
+        assertThat(result.body()).containsEntry("resumed", false);
+        assertThat(result.body()).containsEntry("reason", "STATE_UNKNOWN");
+        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+        verify(this.emitter).unresolvedEnding(eq(ErrorCodes.AI_REDIS_UNAVAILABLE), anyString(),
+                eq(Map.of("unconfirmed", true)));
+    }
+
+    @Test
+    void importPrepareParkFailedReturnsStateUnknownAndRestoresSuspended() {
+        seedSuspendedImportRun();
+        when(this.importSelectionForm.hasParkedIfDue(eq(RUN_ID), any(AiContext.class), anyList(), anyList()))
+                .thenReturn(false);
+        when(this.importPrepareForm.parkIfDueAtUpload(eq(RUN_ID), any(AiContext.class), anyList()))
+                .thenReturn(ImportPrepareForm.ParkResult.PARK_FAILED);
+        when(this.registry.find(RUN_ID)).thenReturn(this.emitter);
+
+        ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+        assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.STATE_UNKNOWN);
+        assertThat(result.body()).containsEntry("resumed", false);
+        assertThat(result.body()).containsEntry("reason", "STATE_UNKNOWN");
+        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+        verify(this.emitter).unresolvedEnding(eq(ErrorCodes.AI_REDIS_UNAVAILABLE), anyString(),
+                eq(Map.of("unconfirmed", true)));
     }
 
     private void seedSuspendedImportRun() {

@@ -14,6 +14,7 @@ import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
@@ -160,15 +161,36 @@ class ImportPrepareFormTest {
     }
 
     @Test
-    void strictPathFailsWhenPreflightFails() {
+    void strictPathReturnsParkFailedWhenPreflightFails() {
         when(this.taskService.findById(TASK_ID)).thenReturn(importTask());
         when(this.preflight.inspectStartPrecheckPreparation(anyString(), any(AiContext.class)))
                 .thenReturn(report(false, "hash-bad"));
         AiContext context = AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, "ACTIVE", Map.of());
 
-        assertThatThrownBy(() -> this.form.parkAfterSubmittedSelection(RUN_ID, context, List.of("A", "B"),
-                List.of(new UserMessage("submit"))))
-                .isInstanceOf(IllegalStateException.class);
+        ImportPrepareForm.ParkResult result = this.form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("A", "B"), List.of(new UserMessage("submit")));
+
+        assertThat(result).isEqualTo(ImportPrepareForm.ParkResult.PARK_FAILED);
+        verify(this.store, never()).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), any(), any());
+    }
+
+    @Test
+    void persistedParkFailedPendingIsDetectedBeforeIssuedShortCircuit() {
+        when(this.taskService.findById(TASK_ID)).thenReturn(importTask());
+        PendingToolCall failed = hostPending();
+        failed.setStatus(PendingToolCall.BLOCKED);
+        failed.setOutcome(ToolOutcome.FAILED.wire());
+        failed.setCode("HOST_FORM_PARK_FAILED");
+        failed.setExecuted(false);
+        String toolCallId = ImportPrepareForm.toolCallId(RUN_ID, TASK_ID);
+        when(this.store.pending(RUN_ID, toolCallId)).thenReturn(failed);
+        when(this.store.pendings(RUN_ID)).thenReturn(List.of(failed));
+        AiContext context = AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, "ACTIVE", Map.of());
+
+        ImportPrepareForm.ParkResult result = this.form.parkIfDueAtUpload(RUN_ID, context,
+                List.of(new UserMessage("start")));
+
+        assertThat(result).isEqualTo(ImportPrepareForm.ParkResult.PARK_FAILED);
         verify(this.store, never()).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), any(), any());
     }
 

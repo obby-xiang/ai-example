@@ -30,6 +30,7 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -179,31 +180,148 @@ class EarlyCancelDuringCompactionSnapshotTest {
 	}
 
 	/**
-	 * 重挂（新连接、同一归档）：回放能读到唯一的取消终帧，回放结果标记为"已读到终帧"⇒ 正常收流。
+	 * 重挂（新连接、同一归档）：回放能读到唯一的取消终帧，且完整取消元数据与归档时一致，回放结果标记为
+	 * "已读到终帧" ⇒ 正常收流。
 	 */
 	@Test
 	void reattachAfterAnEarlyCancelReplaysTheSingleCancellationTerminal() {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
 			SseChatEmitter out = this.registry.of(RUN_ID);
-			this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out);
-		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+			FrameWire wire = FrameWire.attachTo(out);
+			// 带非空 params 且用户参数未被放行 ⇒ paramsLocked=true，取消终帧与回放都必须如实携带
+			this.service.chat(RUN_ID,
+					new AiChatRequest(SESSION_ID, "你好", null, null, null,
+							new AiChatRequest.Params(0.7, null, null), null, null, null), out);
 
-		// 另一条连接（同一份外置状态）：这就是 GET /api/ai/events/{runId} 的回放路径
-		SseChatEmitter reattached = new SseChatEmitter(RUN_ID, this.store, this.frames,
-				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
-				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(),
-				new NoopWakeBus(), null, null);
-		FrameWire wire = new FrameWire();
-		SseChatEmitter.ReplayResult plan = reattached.replayToWithStatus(wire.emitter(), null);
+			RunSnapshot snapshot = this.store.get(RUN_ID);
+			assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+			assertThat(snapshot.isCancelled()).isTrue();
+			assertThat(snapshot.getUserStopped()).isTrue();
+			assertThat(snapshot.getAttempts()).isZero();
+			assertThat(snapshot.getUpstreamEvents()).isZero();
+			assertThat(snapshot.getPartialChars()).isZero();
+			assertThat(snapshot.getParamsLocked()).isTrue();
 
-		assertThat(plan.staged()).as("重挂必须能补到帧").isPositive();
-		assertThat(plan.terminalFrame()).as("回放读到终帧 ⇒ 客户端可以收流（不悬挂）").isTrue();
-		List<Map<String, Object>> frames = wire.frames();
-		assertThat(FrameContract.oneOfType(frames, "done")).as("重挂读到的是那一条取消终帧")
-			.containsEntry("cancelled", true);
-		assertThat(FrameContract.type(frames.get(frames.size() - 1))).as("终帧是回放末帧").isEqualTo("done");
-		assertThat(reattached.isTerminalFrameArchived()).isEqualTo(Boolean.TRUE);
+			Map<String, Object> expectedFields = Map.of(
+					"cancelled", true, "userStopped", true, "attempts", 0L,
+					"upstreamEvents", 0L, "partialChars", 0L, "paramsLocked", true);
+			Map<String, Object> liveDone = singleDone(wire.frames(), "实时");
+			assertCancelDoneFields(liveDone, expectedFields);
+
+			Map<String, Object> archivedDone = singleDone(this.store.events(RUN_ID), "归档");
+			assertCancelDoneFields(archivedDone, expectedFields);
+
+			// 另一条连接（同一份外置状态）：这就是 GET /api/ai/events/{runId} 的回放路径
+			SseChatEmitter reattached = new SseChatEmitter(RUN_ID, this.store, this.frames,
+					Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
+					AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(),
+					new NoopWakeBus(), null, null);
+			FrameWire replayWire = new FrameWire();
+			SseChatEmitter.ReplayResult plan = reattached.replayToWithStatus(replayWire.emitter(), null);
+
+			assertThat(plan.staged()).as("重挂必须能补到帧").isPositive();
+			assertThat(plan.terminalFrame()).as("回放读到终帧 ⇒ 客户端可以收流（不悬挂）").isTrue();
+			List<Map<String, Object>> frames = replayWire.frames();
+			Map<String, Object> replayedDone = singleDone(frames, "回放");
+			assertCancelDoneFields(replayedDone, expectedFields);
+			assertThat(cancelFieldValues(replayedDone)).as("回放字段与归档逐字段同值")
+				.isEqualTo(cancelFieldValues(archivedDone));
+			assertThat(FrameContract.type(frames.get(frames.size() - 1))).as("终帧是回放末帧").isEqualTo("done");
+			assertThat(reattached.isTerminalFrameArchived()).isEqualTo(Boolean.TRUE);
 		}
+	}
+
+	/**
+	 * 决策取消（{@code userStopped=false}）的归档回放：较新的取消快照字段（userStopped/attempts/
+	 * upstreamEvents/partialChars/paramsLocked）必须原样回放，且与归档时逐字段一致。
+	 */
+	@Test
+	void reattachAfterDecisionCancelReplaysCompleteCancelMetadata() {
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+			snapshot.setTenantId(1L);
+			snapshot.setUserId(101L);
+			snapshot.setModelId("test-model");
+			long now = System.currentTimeMillis();
+			snapshot.setCreatedAtMs(now);
+			snapshot.setTurnStartedAtMs(now - 1L);
+			snapshot.setAttempts(1);
+			snapshot.setParamsLocked(true);
+			snapshot.setAssistantContent("半截导出正文");
+			snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("你好"))));
+			snapshot.setContext(AiContext.empty().toMap());
+			this.store.save(snapshot);
+
+			this.service.cancelParkedForDecision(RUN_ID);
+
+			RunSnapshot cancelled = this.store.get(RUN_ID);
+			assertThat(cancelled.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+			assertThat(cancelled.isCancelled()).isTrue();
+			assertThat(cancelled.getUserStopped()).as("决策取消不是主动停止整轮").isFalse();
+			assertThat(cancelled.getAttempts()).isEqualTo(1);
+			assertThat(cancelled.getUpstreamEvents()).isZero();
+			assertThat(cancelled.getPartialChars()).isEqualTo("半截导出正文".length());
+			assertThat(cancelled.getParamsLocked()).isTrue();
+
+			Map<String, Object> expectedFields = Map.of(
+					"cancelled", true, "userStopped", false, "attempts", 1L,
+					"upstreamEvents", 0L, "partialChars", (long) "半截导出正文".length(), "paramsLocked", true);
+			Map<String, Object> archivedDone = singleDone(this.store.events(RUN_ID), "归档");
+			assertCancelDoneFields(archivedDone, expectedFields);
+
+			SseChatEmitter reattached = new SseChatEmitter(RUN_ID, this.store, this.frames,
+					Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
+					AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(),
+					new NoopWakeBus(), null, null);
+			FrameWire replayWire = new FrameWire();
+			SseChatEmitter.ReplayResult plan = reattached.replayToWithStatus(replayWire.emitter(), null);
+
+			assertThat(plan.terminalFrame()).isTrue();
+			Map<String, Object> replayedDone = singleDone(replayWire.frames(), "回放");
+			assertCancelDoneFields(replayedDone, expectedFields);
+			assertThat(cancelFieldValues(replayedDone)).as("回放字段与归档逐字段同值")
+				.isEqualTo(cancelFieldValues(archivedDone));
+			assertThat(reattached.isTerminalFrameArchived()).isEqualTo(Boolean.TRUE);
+		}
+	}
+
+	private static Map<String, Object> singleDone(List<Map<String, Object>> frames, String label) {
+		List<Map<String, Object>> dones = frames.stream()
+				.filter(frame -> "done".equals(String.valueOf(frame.get("type")))).toList();
+		assertThat(dones).as(label + " 取消终帧恰一条").hasSize(1);
+		return dones.getFirst();
+	}
+
+	private static void assertCancelDoneFields(Map<String, Object> frame, Map<String, Object> expected) {
+		assertThat(frame).containsEntry("type", "done");
+		assertThat(cancelFieldValues(frame)).isEqualTo(normalizeCancelFields(expected));
+	}
+
+	private static Map<String, Object> cancelFieldValues(Map<String, Object> frame) {
+		Map<String, Object> values = new LinkedHashMap<>();
+		values.put("cancelled", frame.get("cancelled"));
+		values.put("userStopped", frame.get("userStopped"));
+		values.put("attempts", asLong(frame.get("attempts")));
+		values.put("upstreamEvents", asLong(frame.get("upstreamEvents")));
+		values.put("partialChars", asLong(frame.get("partialChars")));
+		values.put("paramsLocked", frame.get("paramsLocked"));
+		return values;
+	}
+
+	private static Map<String, Object> normalizeCancelFields(Map<String, Object> expected) {
+		Map<String, Object> values = new LinkedHashMap<>();
+		values.put("cancelled", expected.get("cancelled"));
+		values.put("userStopped", expected.get("userStopped"));
+		values.put("attempts", asLong(expected.get("attempts")));
+		values.put("upstreamEvents", asLong(expected.get("upstreamEvents")));
+		values.put("partialChars", asLong(expected.get("partialChars")));
+		values.put("paramsLocked", expected.get("paramsLocked"));
+		return values;
+	}
+
+	private static Long asLong(Object value) {
+		assertThat(value).as("取消元数据数值字段存在").isInstanceOf(Number.class);
+		return ((Number) value).longValue();
 	}
 
 }

@@ -178,12 +178,18 @@ public class ImportDefinitionSelectionForm extends HostForm {
             ImportPrepareForm.ParkResult result = this.importPrepareForm.parkAfterSubmittedSelection(runId, context,
                     submitted, history);
             if (result == ImportPrepareForm.ParkResult.PARK_FAILED) {
-                throw new IllegalStateException("Import precheck confirmation could not be parked after definition save");
+                log.warn("import precheck confirmation could not be parked after definition save runId={} taskId={}",
+                        runId, context.getTaskId());
+                throw new HostFormParkFailedException(runId, context.getTaskId(), "start_precheck",
+                        "Import precheck confirmation could not be parked after definition save runId=" + runId);
             }
             return result == ImportPrepareForm.ParkResult.PARKED;
+        } catch (HostFormParkFailedException ex) {
+            throw ex;
         } catch (RuntimeException ex) {
             log.error("submitted import definition selection failed; resume must not hand off runId={}", runId, ex);
-            throw ex;
+            throw new HostFormParkFailedException(runId, context.getTaskId(), "start_precheck",
+                    "Submitted import definition selection failed runId=" + runId, ex);
         }
     }
 

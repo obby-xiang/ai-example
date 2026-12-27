@@ -126,10 +126,18 @@ public class ImportPrepareForm extends HostForm {
         }
         AiContext uploadContext = AiContext.of(context.getPage(), selected.getType().name(),
                 selected.getCurrentStep(), selected.getId(), selected.getStatus().name(), context.getExtra());
-        ParkResult result = parkIfDue(runId, uploadContext, history, true, true, selected);
+        ParkResult result;
+        try {
+            result = parkIfDue(runId, uploadContext, history, true, true, selected);
+        } catch (RuntimeException ex) {
+            log.warn("import precheck confirmation was not parked after definition save runId={} taskId={}", runId,
+                    taskId, ex);
+            return ParkResult.PARK_FAILED;
+        }
         if (result != ParkResult.PARKED) {
-            throw new IllegalStateException("Import precheck confirmation was not parked after definition save runId="
-                    + runId + " taskId=" + taskId + " result=" + result);
+            log.warn("import precheck confirmation was not parked after definition save runId={} taskId={} result={}",
+                    runId, taskId, result);
+            return ParkResult.PARK_FAILED;
         }
         return ParkResult.PARKED;
     }
@@ -146,6 +154,10 @@ public class ImportPrepareForm extends HostForm {
                 return ParkResult.NOT_DUE;
             }
             String toolCallId = toolCallId(runId, taskId);
+            ParkResult persisted = persistedParkResult(runId, toolCallId);
+            if (persisted != null) {
+                return persisted;
+            }
             List<PendingToolCall> pendings = this.store.pendings(runId);
             if (hasIssued(runId, toolCallId)
                     || MapUtils.isNotEmpty(ObjectUtils.getIfNull(this.store.ledgerFor(runId, toolCallId),
@@ -178,6 +190,58 @@ public class ImportPrepareForm extends HostForm {
             }
             return ParkResult.NOT_DUE;
         }
+    }
+
+    /**
+     * 是否已有持久化的挂起失败终态（{@code BLOCKED + failed + HOST_FORM_PARK_FAILED}）或条目状态不可核验。
+     *
+     * <p>续跑侧用于"挂起写失败后快照没有 inFlight、也不是新的 start_review 批次"的手动重试：
+     * 即使本次不满足重新挂卡条件（任务已终态/无新批次），也必须按 {@code PARK_FAILED} 失败关闭，
+     * 不得回落成交棒模型。
+     */
+    public boolean persistedParkFailed(String runId, AiContext context) {
+        if (runId == null || context == null || context.getTaskId() == null || context.getTaskId() <= 0L
+                || !isParkEnabled()) {
+            return false;
+        }
+        return persistedParkResult(runId, toolCallId(runId, context.getTaskId())) == ParkResult.PARK_FAILED;
+    }
+
+    /**
+     * 已持久化的宿主准备卡条目：本 {@code toolCallId} 已经收敛成
+     * {@code BLOCKED + failed + HOST_FORM_PARK_FAILED} 时稳定返回 {@code PARK_FAILED}，
+     * 让续跑在 {@code hasIssued} 短路之前就识别失败（不得回落成 {@code NOT_DUE} 再交棒模型）。
+     *
+     * @return {@code null} = 无该条目（按正常判据继续）；{@code NOT_DUE} = 已挂起/已发起的宿主条目；
+     * {@code PARK_FAILED} = 已持久化的挂起失败或状态不可核验（失败关闭）
+     */
+    private ParkResult persistedParkResult(String runId, String toolCallId) {
+        PendingToolCall pending;
+        try {
+            pending = this.store.pending(runId, toolCallId);
+        } catch (RuntimeException ex) {
+            log.warn("host start_precheck persisted pending read failed runId={} toolCallId={} (treating as failed closed)",
+                    runId, toolCallId, ex);
+            return ParkResult.PARK_FAILED;
+        }
+        if (pending == null) {
+            return null;
+        }
+        if (isParkFailedPending(pending)) {
+            return ParkResult.PARK_FAILED;
+        }
+        if (pending.isHostIssued()) {
+            return ParkResult.NOT_DUE;
+        }
+        log.warn("host start_precheck persisted pending state unverifiable runId={} toolCallId={} (treating as failed closed)",
+                runId, toolCallId);
+        return ParkResult.PARK_FAILED;
+    }
+
+    static boolean isParkFailedPending(PendingToolCall pending) {
+        return PendingToolCall.BLOCKED.equals(pending.getStatus())
+                && pending.effectiveOutcome() == ToolOutcome.FAILED
+                && "HOST_FORM_PARK_FAILED".equals(pending.getCode());
     }
 
     private Task readyUploadTask(String runId, Long taskId, AiContext context,

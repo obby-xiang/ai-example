@@ -8,7 +8,6 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -92,20 +91,9 @@ public class CancelledRunFinalizer {
     }
 
     /**
-     * 取消收尾的进程内互斥（按 runId 分条）。
-     *
-     * <p>为什么需要：交棒执行体与驱动线程可能同时收尾同一轮（交棒刚取到租，驱动线程的写门又恰好
-     * 恢复）。判据必须是"读快照判终态"与"写终态"的<b>原子</b>组合，否则两边都读到 SUSPENDED
-     * ⇒ 两条终帧。条带化（而不是 Map）避免"每 run 一个监视器"的常驻增长。
-     */
-    private static final int MONITOR_STRIPES = 64;
-
-    /**
      * 回退重试调度器关闭时等待在飞重试收尾的上界（毫秒）。
      */
     private static final long RETRY_EXECUTOR_SHUTDOWN_MILLIS = 2_000L;
-
-    private final Object[] finalizeMonitors = new Object[MONITOR_STRIPES];
 
     private final ObjectProvider<ResumeService> resumeServiceProvider;
 
@@ -175,9 +163,6 @@ public class CancelledRunFinalizer {
             var future = this.retryExecutor.schedule(task, millis, TimeUnit.MILLISECONDS);
             return () -> future.cancel(false);
         };
-        for (int i = 0; i < MONITOR_STRIPES; i++) {
-            this.finalizeMonitors[i] = new Object();
-        }
     }
 
     /**
@@ -215,8 +200,7 @@ public class CancelledRunFinalizer {
      * 真正的去重/归属键是 {@link LocalRunKey}（见 {@link #isHandedOff}）。
      */
     public Object finalizeMonitor(String runId) {
-        int hash = ObjectUtils.hashCode(runId);
-        return this.finalizeMonitors[(hash & 0x7fffffff) % MONITOR_STRIPES];
+        return RunFinalizeMonitors.forRun(runId);
     }
 
     /**

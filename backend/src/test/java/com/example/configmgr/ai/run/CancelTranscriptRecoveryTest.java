@@ -75,7 +75,11 @@ class CancelTranscriptRecoveryTest {
 		ResilientChatService service = service(snapshot, emitter, transcript, List.of(), rejected);
 
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-			snapshot, "", false);
+			snapshot, "", false, 3, 12);
+		// B2：取消终帧元数据随快照持久化（决策取消 userStopped=false 与真实计数）
+		assertThat(snapshot.getUserStopped()).isFalse();
+		assertThat(snapshot.getUpstreamEvents()).isEqualTo(3);
+		assertThat(snapshot.getPartialChars()).isEqualTo(12);
 
 		ArgumentCaptor<List<TranscriptEntry>> entries = entries();
 		verify(transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
@@ -123,7 +127,7 @@ class CancelTranscriptRecoveryTest {
 		ResilientChatService service = service(snapshot, emitter, transcript, List.of(created, host), host);
 
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-			snapshot, "", false);
+			snapshot, "", false, 0, 0);
 
 		ArgumentCaptor<List<TranscriptEntry>> entries = entries();
 		verify(transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
@@ -158,7 +162,7 @@ class CancelTranscriptRecoveryTest {
 			pending(callId, "create_task", PendingToolCall.REJECTED));
 
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-			snapshot, "", false);
+			snapshot, "", false, 0, 0);
 
 		verify(transcript, never()).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
@@ -178,7 +182,7 @@ class CancelTranscriptRecoveryTest {
 			pending(callId, "create_task", PendingToolCall.REJECTED));
 
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-			snapshot, "", false);
+			snapshot, "", false, 0, 0);
 
 		verify(transcript, never()).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
@@ -203,7 +207,7 @@ class CancelTranscriptRecoveryTest {
 			pending(callId, "create_task", PendingToolCall.REJECTED));
 
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-			snapshot, "", false);
+			snapshot, "", false, 0, 0);
 
 		verify(transcript, never()).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
@@ -228,7 +232,7 @@ class CancelTranscriptRecoveryTest {
 			pending(callId, "create_task", PendingToolCall.REJECTED));
 
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-			snapshot, "", false);
+			snapshot, "", false, 0, 0);
 
 		verify(transcript, never()).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
@@ -255,7 +259,7 @@ class CancelTranscriptRecoveryTest {
 			pending(callId, "create_task", PendingToolCall.REJECTED));
 
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-			snapshot, "", false);
+			snapshot, "", false, 0, 0);
 
 		verify(transcript, never()).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
@@ -277,7 +281,7 @@ class CancelTranscriptRecoveryTest {
 			pending(callId, "create_task", PendingToolCall.REJECTED));
 
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-			snapshot, "", false);
+			snapshot, "", false, 0, 0);
 
 		ArgumentCaptor<List<TranscriptEntry>> entries = entries();
 		verify(transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
@@ -307,7 +311,7 @@ class CancelTranscriptRecoveryTest {
 			pending(callId, "create_task", PendingToolCall.REJECTED));
 
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-			snapshot, "", false);
+			snapshot, "", false, 0, 0);
 
 		ArgumentCaptor<List<TranscriptEntry>> entries = entries();
 		verify(transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
@@ -343,9 +347,9 @@ class CancelTranscriptRecoveryTest {
 			pending(callId, "create_task", PendingToolCall.REJECTED));
 
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-			snapshot, "", false);
+			snapshot, "", false, 0, 0);
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-			snapshot, "", false);
+			snapshot, "", false, 0, 0);
 
 		ArgumentCaptor<List<TranscriptEntry>> entries = entries();
 		verify(transcript, times(2)).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
@@ -376,7 +380,7 @@ class CancelTranscriptRecoveryTest {
 			pending(callId, "create_task", PendingToolCall.REJECTED));
 
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-			snapshot, "", false);
+			snapshot, "", false, 0, 0);
 
 		verify(transcript, never()).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
@@ -390,7 +394,7 @@ class CancelTranscriptRecoveryTest {
 		ResilientChatService service = service(snapshot, emitter, transcript(), List.of(), null);
 
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-			snapshot, "", false);
+			snapshot, "", false, 0, 0);
 
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
 		assertThat(snapshot.isCancelled()).isTrue();

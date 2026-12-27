@@ -1,19 +1,24 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
@@ -30,19 +35,25 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongConsumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -133,6 +144,7 @@ class SpToolCallingManagerHostStartCallbackTest {
 		this.store.save(snapshot);
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
+		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
 		when(this.toolRegistry.riskOf(AiToolNames.START_EXPORT)).thenReturn(ToolMeta.RiskLevel.READ);
 		when(this.draftStore.readConfirmed(eq(RUN_ID), anyString()))
 			.thenReturn(new ExportFilterDraftStore.Draft(
@@ -469,21 +481,105 @@ class SpToolCallingManagerHostStartCallbackTest {
 	}
 
 	@Test
+	void cancelledBeforeClaimCreatesNoJobAndWritesNoClaim() {
+		this.store.setDeepCopyPending(true);
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
+
+		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).isEqualTo(SpToolCallingManager.CANCELLED_BEFORE_CLAIM_TEXT);
+		verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
+		assertThat(this.store.claimedBy(RUN_ID, pending.getToolCallId())).as("取消先于 claim：不得写认领").isNull();
+		assertThat(this.store.idemFor(RUN_ID, pending.getToolCallId())).as("取消先于 claim：不得写执行台账").isNull();
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.getStatus()).isEqualTo(PendingToolCall.CANCELLED);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.CANCELLED);
+		assertThat(settled.effectiveCode()).isEqualTo(ToolOutcome.CODE_RUN_CANCELLED);
+		assertThat(settled.isExecuted()).isFalse();
+		assertThat(settled.getCreatedJobId()).isNull();
+	}
+
+	@Test
 	void jobLaunchSurvivesCancellationAfterClaim() {
 		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+		AtomicReference<Job> launchedJob = new AtomicReference<>();
 		when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
-			RunSnapshot snapshot = this.store.get(RUN_ID);
-			snapshot.setStatus(RunSnapshot.CANCELLED);
-			this.store.save(snapshot);
-			return launched(invocation.getArgument(0), job(LocalDateTime.now()));
+			Job job = job(LocalDateTime.now());
+			launchedJob.set(job);
+			invocation.getArgument(1, LongConsumer.class).accept(job.getId());
+			return launched(invocation.getArgument(0), job);
 		});
 
 		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
 
 		assertThat(text).contains("作业 #" + JOB_ID);
 		PendingToolCall settled = settled(pending);
-		assertThat(settled.isExecuted()).as("作业已创建后的结算不得被取消丢弃").isTrue();
+		assertThat(settled.isExecuted()).as("claim 先于取消：作业已真实创建，结算不得被伪造为未执行").isTrue();
 		assertThat(settled.getCreatedJobId()).isEqualTo(JOB_ID);
+		assertThat(settled.getStatus()).isNotEqualTo(PendingToolCall.CANCELLED);
+		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+		assertThat(this.store.claimedBy(RUN_ID, pending.getToolCallId())).isNotNull();
+		assertThat(this.store.idemFor(RUN_ID, pending.getToolCallId())).isNotNull()
+			.containsEntry("createdJobId", String.valueOf(JOB_ID));
+
+		// 作业在取消到达前真实完成：完成状态与 createdJobId 必须保留，不得被取消收尾改写成未启动
+		Job completedJob = launchedJob.get();
+		assertThat(completedJob).isNotNull();
+		completedJob.setStatus(Job.JobStatus.COMPLETED);
+		when(this.jobService.findById(JOB_ID)).thenReturn(completedJob);
+
+		// 随后取消到达：快照记录本次取消事实（取消元数据与唯一归档终帧同源）
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setModelId("m-claim-cancel");
+		long now = System.currentTimeMillis();
+		snapshot.setCreatedAtMs(now);
+		snapshot.setTurnStartedAtMs(now - 1L);
+		snapshot.setAttempts(1);
+		snapshot.setParamsLocked(true);
+		snapshot.setAssistantContent("已启动导出");
+		snapshot.setMessageJson(new MessageJsonCodec().serializeAll(List.of(new UserMessage("请启动导出"))));
+		this.store.save(snapshot);
+		StoreFrameStore frameStore = new StoreFrameStore(this.store);
+		RunRegistry frameRegistry = new RunRegistry(this.store, null, frameStore, null, null, null);
+		ResilientChatService chat = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
+				new MessageJsonCodec(), this.store, frameRegistry, this.toolRegistry, mock(ContextBuilder.class),
+				mock(AiSessionService.class), new AiProperties(), this.cancellations, new ToolActivityBeacon(),
+				mock(ScheduledExecutorService.class));
+
+		chat.cancelParked(RUN_ID);
+
+		// 作业与已结算条目保留：真实完成状态不被取消改写/伪造未启动
+		assertThat(this.jobService.findById(JOB_ID).getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
+		assertThat(launchedJob.get().getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
+		PendingToolCall afterCancel = settled(pending);
+		assertThat(afterCancel.isExecuted()).isTrue();
+		assertThat(afterCancel.getStatus()).isNotEqualTo(PendingToolCall.CANCELLED);
+		assertThat(afterCancel.getCreatedJobId()).isEqualTo(JOB_ID);
+		assertThat(afterCancel.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+		assertThat(this.store.idemFor(RUN_ID, pending.getToolCallId())).isNotNull()
+			.containsEntry("createdJobId", String.valueOf(JOB_ID));
+
+		RunSnapshot cancelled = this.store.get(RUN_ID);
+		assertThat(cancelled.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+		assertThat(cancelled.isCancelled()).isTrue();
+		assertThat(cancelled.getUserStopped()).isTrue();
+		assertThat(cancelled.getAttempts()).isEqualTo(1);
+		assertThat(cancelled.getUpstreamEvents()).isZero();
+		assertThat(cancelled.getPartialChars()).isEqualTo("已启动导出".length());
+		assertThat(cancelled.getParamsLocked()).as("冻结参数锁标记保留到快照").isTrue();
+
+		List<Map<String, Object>> terminal = this.store.events(RUN_ID).stream()
+			.filter(frame -> "done".equals(frame.get("type")) || "error".equals(frame.get("type"))).toList();
+		assertThat(terminal).as("取消收尾只归档一条终帧").hasSize(1);
+		Map<String, Object> done = terminal.getFirst();
+		assertThat(done).containsEntry("type", "done").containsEntry("cancelled", true)
+			.containsEntry("userStopped", true).containsEntry("paramsLocked", true);
+		assertThat(((Number) done.get("attempts")).longValue()).isEqualTo(1L);
+		assertThat(((Number) done.get("upstreamEvents")).longValue()).isZero();
+		assertThat(((Number) done.get("partialChars")).longValue()).isEqualTo((long) "已启动导出".length());
 	}
 
 	@Test
@@ -1053,6 +1149,99 @@ class SpToolCallingManagerHostStartCallbackTest {
 		job.setJobType(Job.JobType.EXPORT);
 		job.setStatus(Job.JobStatus.RUNNING);
 		return job;
+	}
+
+	/** 内存归档替身：把 TestRunStore 的事件表适配成 FrameStore（取消终帧真实归档可读）。 */
+	private static final class StoreFrameStore implements FrameStore {
+
+		private final InMemoryRunStore store;
+
+		private final AtomicLong localSeq = new AtomicLong();
+
+		private StoreFrameStore(InMemoryRunStore store) {
+			this.store = store;
+		}
+
+		@Override
+		public long nextSeq(String runId) {
+			long local = this.localSeq.incrementAndGet();
+			long persisted = Math.max(this.store.lastIssuedSeq(runId), this.store.lastEventSeq(runId));
+			long next = Math.max(local, persisted + 1L);
+			this.store.recordIssuedSeq(runId, next);
+			return next;
+		}
+
+		@Override
+		public void append(String runId, Map<String, Object> frame) {
+			this.store.appendEvent(runId, frame);
+		}
+
+		@Override
+		public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
+				long expectedEpoch) {
+			long seq = nextSeq(runId);
+			if (seq <= 0L) {
+				return AppendResult.skipped();
+			}
+			frame.put("seq", seq);
+			byte[] payload = payloadFactory == null ? null : payloadFactory.payload(frame);
+			if (payloadFactory != null && payload == null) {
+				return AppendResult.skipped();
+			}
+			append(runId, frame);
+			return new AppendResult(seq, payload);
+		}
+
+		@Override
+		public List<Map<String, Object>> readFrom(String runId, long afterSeq, int limit) {
+			List<Map<String, Object>> out = new ArrayList<>();
+			for (Map<String, Object> frame : this.store.events(runId)) {
+				long seqNo = frame.get("seq") instanceof Number number ? number.longValue() : 0L;
+				if (seqNo > afterSeq && (limit <= 0 || out.size() < limit)) {
+					out.add(frame);
+				}
+			}
+			return out;
+		}
+
+		@Override
+		public ReadResult readFromWithStatus(String runId, long afterSeq, int limit) {
+			return new ReadResult(readFrom(runId, afterSeq, limit), false, false, 0L, 0L);
+		}
+
+		@Override
+		public ReadResult replayMeta(String runId, long afterSeq) {
+			return new ReadResult(List.of(), false, false, 0L, 0L);
+		}
+
+		@Override
+		public OptionalLong lastSeqIfKnown(String runId) {
+			return OptionalLong.of(lastSeq(runId));
+		}
+
+		@Override
+		public List<RawFrame> readRawFrom(String runId, long afterSeq, int limit) {
+			return List.of();
+		}
+
+		@Override
+		public RawReadResult readRawFromWithStatus(String runId, long afterSeq, int limit) {
+			return new RawReadResult(List.of(), false);
+		}
+
+		@Override
+		public RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
+			return null;
+		}
+
+		@Override
+		public long lastSeq(String runId) {
+			return this.store.lastEventSeq(runId);
+		}
+
+		@Override
+		public void forget(String runId) {
+		}
 	}
 
 	private PendingToolCall hostPending(String status) {

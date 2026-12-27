@@ -14,6 +14,7 @@ import com.example.configmgr.ai.context.MemoryWindow;
 import com.example.configmgr.ai.context.SystemMessages;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.form.ExportStartForm;
+import com.example.configmgr.ai.form.HostFormParkFailedException;
 import com.example.configmgr.ai.form.ImportPrepareForm;
 import com.example.configmgr.ai.gate.HostLaunchFinalFact;
 import com.example.configmgr.ai.gate.RunContextRefresher;
@@ -2011,10 +2012,9 @@ public class ResumeService {
                 this.reviewAssignmentForm.parkIfDue(state.runId, state.nextHopContext, state.settledInBatch,
                         state.history);
         if (result == com.example.configmgr.ai.form.ReviewAssignmentForm.ParkResult.PARK_FAILED) {
-            state.body.put("taskId", state.nextHopContext.getTaskId());
             log.warn("host review assignment form park failed; resume will not hand off to the model runId={} taskId={}",
                     state.runId, state.nextHopContext.getTaskId());
-            return resumeStatusWriteRefused(state.runId, state.body);
+            return parkFailedResume(state, null);
         }
         if (result != com.example.configmgr.ai.form.ReviewAssignmentForm.ParkResult.PARKED) {
             return null;
@@ -2034,22 +2034,33 @@ public class ResumeService {
         }
         boolean precheckFallbackAllowed = hasStartReview || !isTerminalUploadTask(state.nextHopContext);
         String reason = null;
-        if (this.importDefinitionSelectionForm != null
-                && this.importDefinitionSelectionForm.hasParkedSelectDefinitionsIfDue(state.runId,
-                state.nextHopContext, state.settledInBatch, state.history)) {
-            reason = "IMPORT_SELECT_SAVED_PRECHECK_PARKED";
-        } else if (this.importDefinitionSelectionForm != null
+        if (this.importDefinitionSelectionForm != null) {
+            try {
+                if (this.importDefinitionSelectionForm.hasParkedSelectDefinitionsIfDue(state.runId,
+                        state.nextHopContext, state.settledInBatch, state.history)) {
+                    reason = "IMPORT_SELECT_SAVED_PRECHECK_PARKED";
+                }
+            } catch (HostFormParkFailedException ex) {
+                return parkFailedResume(state, ex);
+            }
+        }
+        if (reason == null && this.importPrepareForm != null
+                && this.importPrepareForm.persistedParkFailed(state.runId, state.nextHopContext)) {
+            log.warn("host start_precheck persisted park failure; resume will not hand off to the model runId={} taskId={}",
+                    state.runId, state.nextHopContext.getTaskId());
+            return parkFailedResume(state, null);
+        }
+        if (reason == null && this.importDefinitionSelectionForm != null
                 && this.importDefinitionSelectionForm.hasParkedIfDue(state.runId, state.nextHopContext,
                 state.settledInBatch, state.history)) {
             reason = "IMPORT_DEFINITION_FORM_PARKED";
-        } else if (this.importPrepareForm != null && precheckFallbackAllowed) {
+        } else if (reason == null && this.importPrepareForm != null && precheckFallbackAllowed) {
             com.example.configmgr.ai.form.ImportPrepareForm.ParkResult park =
                     this.importPrepareForm.parkIfDueAtUpload(state.runId, state.nextHopContext, state.history);
             if (park == com.example.configmgr.ai.form.ImportPrepareForm.ParkResult.PARK_FAILED) {
-                state.body.put("taskId", state.nextHopContext.getTaskId());
                 log.warn("host start_precheck park failed; resume will not hand off to the model runId={} taskId={}",
                         state.runId, state.nextHopContext.getTaskId());
-                return resumeStatusWriteRefused(state.runId, state.body);
+                return parkFailedResume(state, null);
             }
             if (park == com.example.configmgr.ai.form.ImportPrepareForm.ParkResult.PARKED) {
                 reason = "IMPORT_PRECHECK_CONFIRM_PARKED";
@@ -2062,6 +2073,58 @@ public class ResumeService {
         state.body.put("reason", reason);
         state.body.put("taskId", state.nextHopContext.getTaskId());
         return new ResumeResult(Outcome.ACCEPTED, state.body);
+    }
+
+    /**
+     * 导入准备卡挂起失败（{@code PARK_FAILED} 或受控 {@link HostFormParkFailedException}）的统一续跑收敛：
+     * 保持/恢复 {@code SUSPENDED}（不得停在续跑中途写的 {@code RUNNING}），并返回
+     * {@code STATE_UNKNOWN}（HTTP 503、{@code resumed=false}），不交棒模型。
+     */
+    private ResumeResult parkFailedResume(ResumeState state, HostFormParkFailedException failure) {
+        if (failure != null) {
+            log.warn("import host form park failed during resume; converge as STATE_UNKNOWN runId={} taskId={} form={}",
+                    state.runId, failure.getTaskId(), failure.getForm(), failure);
+        }
+        state.body.put("taskId", state.nextHopContext.getTaskId());
+        restoreSuspendedAfterParkFailure(state);
+        ResumeResult result = resumeStatusWriteRefused(state.runId, state.body);
+        if (result.outcome() == Outcome.STATE_UNKNOWN) {
+            emitRecoverableUnknownForParkFailure(state);
+        }
+        return result;
+    }
+
+    /**
+     * PARK_FAILED 收敛为 STATE_UNKNOWN 后，向当前/重挂订阅投递既有 recoverable-unknown 结局并收流；
+     * 无订阅或无 emitter 时由 {@link SseChatEmitter#unresolvedEnding} 不产生任何错误事实，
+     * 取消/已决路径不投递，重复 resume 由写出器的幂等标记抑制重复帧。
+     */
+    private void emitRecoverableUnknownForParkFailure(ResumeState state) {
+        SseChatEmitter out = this.registry == null ? null : this.registry.find(state.runId);
+        if (out == null) {
+            return;
+        }
+        String sessionId = state.sessionId != null ? state.sessionId
+                : state.snapshot == null ? null : state.snapshot.getSessionId();
+        int attempts = state.snapshot == null ? 0 : state.snapshot.getAttempts();
+        ResilientChatService.emitRecoverableUnknown(state.runId, sessionId, attempts, out);
+    }
+
+    private void restoreSuspendedAfterParkFailure(ResumeState state) {
+        try {
+            RunSnapshot snapshot = state.snapshot;
+            if (snapshot == null || RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
+                    || RunSnapshot.isTerminal(snapshot.getStatus())) {
+                return;
+            }
+            snapshot.setStatus(RunSnapshot.SUSPENDED);
+            boolean restored = this.store.isStatusSavedUnlessCancelled(snapshot);
+            if (!restored) {
+                log.warn("restore SUSPENDED after import host form park failure refused runId={}", state.runId);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("restore SUSPENDED after import host form park failure failed runId={}", state.runId, ex);
+        }
     }
 
     private static boolean isTerminalUploadTask(AiContext context) {

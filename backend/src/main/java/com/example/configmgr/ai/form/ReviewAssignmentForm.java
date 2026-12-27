@@ -63,7 +63,7 @@ public class ReviewAssignmentForm extends HostForm {
 
     @Autowired
     public ReviewAssignmentForm(RunStore store, RunRegistry registry, ConfirmGate gate, MessageJsonCodec codec,
-                                 AiProperties properties, ReviewService reviewService) {
+                                AiProperties properties, ReviewService reviewService) {
         super(store, registry, gate, codec, properties);
         this.reviewService = reviewService;
     }
@@ -102,9 +102,12 @@ public class ReviewAssignmentForm extends HostForm {
             return ParkResult.NOT_DUE;
         }
         Long taskId = context.getTaskId();
-        if (taskId != null && taskId > 0L && hasSuccessfulStartReview(settledBatch)) {
+        if (taskId != null && taskId > 0L) {
             ParkResult persisted = persistedReviewParkResult(runId, toolCallId(runId, taskId));
-            if (persisted != null) {
+            if (persisted == ParkResult.PARK_FAILED) {
+                return persisted;
+            }
+            if (persisted != null && hasSuccessfulStartReview(settledBatch)) {
                 return persisted;
             }
         }

@@ -1,13 +1,16 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
@@ -29,6 +32,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
@@ -44,8 +48,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -100,6 +107,8 @@ class CancelDuringRetryBackoffTest {
 
 	private final ChatMemory chatMemory = mock(ChatMemory.class);
 
+	private final ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
+
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
 	private final ContextBuilder contextBuilder = mock(ContextBuilder.class);
@@ -115,9 +124,11 @@ class CancelDuringRetryBackoffTest {
 	private ResilientChatService service;
 
 	private ResilientChatService buildService(RunRegistry runRegistry) {
-		return new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store, runRegistry,
-				this.toolRegistry, this.contextBuilder, this.sessionService, this.properties, this.cancellations,
-				this.beacon, this.watchdogExecutor);
+		ResilientChatService built = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec,
+				this.store, runRegistry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
+				this.cancellations, this.beacon, this.watchdogExecutor);
+		ReflectionTestUtils.setField(built, "transcript", this.transcript);
+		return built;
 	}
 
 	/** 取消事实（模拟 {@code POST /api/ai/cancel/{runId}} 已置位本地标志）。 */
@@ -125,10 +136,19 @@ class CancelDuringRetryBackoffTest {
 
 	private final AtomicInteger streams = new AtomicInteger();
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void setUp() {
+		// 租户/用户身份上下文：InMemoryRunStore 的租约代次读取（heldRunEpoch）要求已建立身份作用域
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(java.util.Optional.of(this.runtime));
+		when(this.providerRegistry.target(any(), eq("ci-stub"))).thenReturn(java.util.Optional.of(
+				new AiConfigService.ChatTarget(new AiConfigService.ResolvedProvider(null, "prov", "http://localhost",
+						"/chat/completions", "ci-stub", "", "fp", false), "ci-stub")));
+		when(this.providerRegistry.forFrozenRequest(any(), eq("ci-stub"), any(), any(), anyBoolean(), any()))
+			.thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "w30-cancel-retry-watchdog");
 			thread.setDaemon(true);
@@ -142,7 +162,15 @@ class CancelDuringRetryBackoffTest {
 			.thenAnswer(invocation -> this.cancelled.get() ? CancellationRegistry.CancelState.CANCELLED
 					: CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
+		when(this.transcript.isAppended(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), eq(500)))
+			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
+		when(this.transcript.isRemoved(anyString(), anyLong(), anyLong(), any(), anyLong())).thenReturn(true);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setModelId("ci-stub");
+		snapshot.setCreatedAtMs(System.currentTimeMillis());
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
 	}
@@ -150,6 +178,9 @@ class CancelDuringRetryBackoffTest {
 	@AfterEach
 	void tearDown() {
 		this.watchdogExecutor.shutdownNow();
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	@Test
@@ -166,6 +197,9 @@ class CancelDuringRetryBackoffTest {
 			return Flux.just(chunk("迟到的正文"), terminal("stop"));
 		});
 
+		RunSnapshot before = this.store.get(RUN_ID);
+		before.setParamsLocked(true);
+		this.store.save(before);
 		FrameWire wire = runTurn();
 
 		assertThat(this.streams.get())
@@ -174,9 +208,93 @@ class CancelDuringRetryBackoffTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
 		assertThat(snapshot.isCancelled()).as("取消终态必须自带 cancelled 位").isTrue();
-		assertThat(doneFrames(wire)).as("取消只出一条 done，且带 cancelled=true")
+		assertThat(snapshot.getUserStopped()).as("用户停止：快照记录 userStopped=true").isTrue();
+		assertThat(snapshot.getAttempts()).isEqualTo(1);
+		assertThat(snapshot.getUpstreamEvents()).isNotNull();
+		assertThat(snapshot.getPartialChars()).as("首个尝试在事件边界失败，无正文半截").isZero();
+		assertThat(snapshot.getParamsLocked()).as("冻结参数锁标记随取消快照保留").isTrue();
+		assertThat(doneFrames(wire)).as("取消只出一条 done，且带 cancelled=true 与快照同源的完整取消元数据")
 			.hasSize(1)
-			.allSatisfy(frame -> assertThat(frame).containsEntry("cancelled", true));
+			.allSatisfy(frame -> {
+				assertThat(frame).containsEntry("cancelled", true).containsEntry("userStopped", true)
+					.containsEntry("paramsLocked", true);
+				assertThat(((Number) frame.get("attempts")).longValue()).isEqualTo(snapshot.getAttempts());
+				assertThat(((Number) frame.get("upstreamEvents")).longValue())
+					.isEqualTo(snapshot.getUpstreamEvents().longValue());
+				assertThat(((Number) frame.get("partialChars")).longValue())
+					.isEqualTo(snapshot.getPartialChars().longValue());
+			});
+	}
+
+	@Test
+	void decisionCancelLiveDoneCarriesUserStoppedFalseAndSnapshotFacts() {
+		InMemoryFrameStore frames = new InMemoryFrameStore();
+		RunRegistry frameRegistry = new RunRegistry(this.store, null, frames, null, null, null);
+		ResilientChatService svc = buildService(frameRegistry);
+		svc.setCancelFinalizer(newFinalizer());
+		this.cancelled.set(true);
+		RunSnapshot seeded = this.store.get(RUN_ID);
+		seeded.setParamsLocked(true);
+		this.store.save(seeded);
+
+		svc.cancelParkedForDecision(RUN_ID);
+
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+		assertThat(snapshot.isCancelled()).isTrue();
+		assertThat(snapshot.getUserStopped()).as("决策取消不是主动停止整轮").isFalse();
+		assertThat(snapshot.getAttempts()).isZero();
+		assertThat(snapshot.getUpstreamEvents()).isNotNull();
+		assertThat(snapshot.getPartialChars()).isZero();
+		assertThat(snapshot.getParamsLocked()).isTrue();
+		List<Map<String, Object>> archived = doneFrames(frames.readFrom(RUN_ID, 0, 0));
+		assertThat(archived).as("决策取消只归档一条 done，完整字段与快照同源")
+			.hasSize(1)
+			.allSatisfy(frame -> {
+				assertThat(frame).containsEntry("cancelled", true).containsEntry("userStopped", false)
+					.containsEntry("paramsLocked", true);
+				assertThat(((Number) frame.get("attempts")).longValue()).isZero();
+				assertThat(((Number) frame.get("partialChars")).longValue()).isZero();
+				assertThat(((Number) frame.get("upstreamEvents")).longValue())
+					.isEqualTo(snapshot.getUpstreamEvents().longValue());
+			});
+	}
+
+	@Test
+	void repeatedCancelYieldsOneDoneAndOneCancelledWrite() {
+		InMemoryFrameStore frames = new InMemoryFrameStore();
+		RunRegistry frameRegistry = new RunRegistry(this.store, null, frames, null, null, null);
+		ResilientChatService svc = buildService(frameRegistry);
+		svc.setCancelFinalizer(newFinalizer());
+		this.cancelled.set(true);
+		RunSnapshot seeded = this.store.get(RUN_ID);
+		seeded.setAttempts(0);
+		seeded.setParamsLocked(true);
+		seeded.setAssistantContent("半截正文");
+		this.store.save(seeded);
+
+		svc.cancelParked(RUN_ID);
+		svc.cancelParked(RUN_ID);
+
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+		assertThat(snapshot.isCancelled()).isTrue();
+		assertThat(snapshot.getUserStopped()).isTrue();
+		assertThat(snapshot.getAttempts()).isZero();
+		assertThat(snapshot.getUpstreamEvents()).isZero();
+		assertThat(snapshot.getPartialChars()).isEqualTo("半截正文".length());
+		assertThat(snapshot.getParamsLocked()).isTrue();
+		assertThat(((CopyStore) this.store).cancelledSaves()).as("重复取消只落一次 CANCELLED").isEqualTo(1);
+		assertThat(doneFrames(frames.readFrom(RUN_ID, 0, 0))).as("重复取消只归档一条 done，完整字段与快照同源")
+			.hasSize(1)
+			.allSatisfy(frame -> {
+				assertThat(frame).containsEntry("cancelled", true).containsEntry("userStopped", true)
+					.containsEntry("paramsLocked", true);
+				assertThat(((Number) frame.get("attempts")).longValue()).isZero();
+				assertThat(((Number) frame.get("upstreamEvents")).longValue()).isZero();
+				assertThat(((Number) frame.get("partialChars")).longValue())
+					.isEqualTo((long) "半截正文".length());
+			});
 	}
 
 	@Test
@@ -324,7 +442,13 @@ class CancelDuringRetryBackoffTest {
 		assertThat(archived).as("只允许一条 done（cancelled=true）").hasSize(1)
 			.allSatisfy(frame -> assertThat(frame).containsEntry("cancelled", true));
 		assertThat(doneFrames(wire)).as("不得再发 done{cancelled:false}").hasSize(1)
-			.allSatisfy(frame -> assertThat(frame).containsEntry("cancelled", true));
+			.allSatisfy(frame -> {
+				assertThat(frame).containsEntry("cancelled", true).containsEntry("userStopped", true);
+				assertThat(((Number) frame.get("attempts")).longValue()).isEqualTo(1L);
+			});
+		assertThat(snapshot.getUserStopped()).isTrue();
+		assertThat(snapshot.getPartialChars()).isNotNull();
+		assertThat(snapshot.getUpstreamEvents()).isNotNull();
 		assertThat(((CopyStore) this.store).doneSaves()).as("DONE 被状态 CAS 拒写：这一笔不得落库").isZero();
 		assertThat(((CopyStore) this.store).cancelledSaves()).as("复读发现取消 ⇒ 取消收尾落 CANCELLED").isEqualTo(1);
 	}
@@ -554,6 +678,15 @@ class CancelDuringRetryBackoffTest {
 			catch (Exception ex) {
 				throw new IllegalStateException(ex);
 			}
+		}
+
+		@Override
+		public boolean isStatusSavedUnlessCancelled(RunSnapshot snapshot) {
+			boolean saved = super.isStatusSavedUnlessCancelled(snapshot);
+			if (saved && RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
+				this.cancelledSaves.incrementAndGet();
+			}
+			return saved;
 		}
 
 		@Override

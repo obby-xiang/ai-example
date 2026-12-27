@@ -20,6 +20,7 @@ import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.form.ExportStartForm;
+import com.example.configmgr.ai.form.HostFormParkFailedException;
 import com.example.configmgr.ai.form.ImportPrepareForm;
 import com.example.configmgr.ai.form.ReviewAssignmentForm;
 import com.example.configmgr.ai.form.FormIssue;
@@ -1009,7 +1010,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (result == ReviewAssignmentForm.ParkResult.PARK_FAILED) {
             log.warn("host review assignment form park failed at first-round handoff runId={} taskId={}",
                     state.runId, handoff.context().getTaskId());
-            throw new IllegalStateException("Review assignment form was not parked runId=" + state.runId);
+            throw new HostFormParkFailedException(state.runId, handoff.context().getTaskId(), "review_assign",
+                    "Review assignment form was not parked runId=" + state.runId);
         }
         if (result != ReviewAssignmentForm.ParkResult.PARKED) {
             return null;
@@ -1037,7 +1039,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (result == ImportPrepareForm.ParkResult.PARK_FAILED) {
             log.warn("host start_precheck park failed at first-round handoff runId={} taskId={}",
                     state.runId, handoff.context().getTaskId());
-            throw new IllegalStateException("Import precheck confirmation was not parked runId=" + state.runId);
+            throw new HostFormParkFailedException(state.runId, handoff.context().getTaskId(), "start_precheck",
+                    "Import precheck confirmation was not parked runId=" + state.runId);
         }
         if (result != ImportPrepareForm.ParkResult.PARKED) {
             return null;

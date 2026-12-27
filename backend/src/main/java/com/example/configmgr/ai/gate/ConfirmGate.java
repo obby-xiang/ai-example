@@ -2065,6 +2065,13 @@ public class ConfirmGate {
         if (!PendingToolCall.PENDING.equals(pending.getStatus())) {
             return new Submission(Outcome.DUPLICATE, pending, false, null);
         }
+        // B2：claim 前批准路径加入取消检查 —— 取消已确认的轮次不得再被批准进入 claim/执行；
+        // 已 claim 的作业不回滚、不伪造未启动（claim 点保持既有线性化语义）。
+        if (approved && isCancelConfirmed(runId)) {
+            log.warn("confirm approval refused: run already cancelled runId={} toolCallId={} (no approve, no claim)",
+                    runId, toolCallId);
+            return new Submission(Outcome.DUPLICATE, pending, false, null);
+        }
         rejectUnexpectedImportSubmission(runId, pending, approved, importSubmission);
         ExportSubmission exportSubmission = null;
         if (approved && AiToolNames.START_EXPORT.equals(pending.getName())) {

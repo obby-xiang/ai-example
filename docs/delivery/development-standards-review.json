@@ -283,6 +283,132 @@
           "reason": "逐文件逐 hunk 审查最终暂存 6 项（4 份文档 + 2026-12-27 日归档 + ledger 自身），5 个 covered 文件与记录 files 一致；最终指纹 sha256:fb39c5df895a3a138e826093e25580fdf3ad136990c709123c6206904748234b 与暂存 index 一致；2026-12-27 日归档 5 条历史评审按 §9.6 原顺序/原 fingerprint 机械迁出且 deepEqual 原 HEAD reviews，archiveIndex 追加 date=2026-12-27/path/count=5；独立 DeepSeek 文档审查 review-action-docs-deepseek-review.md DOC_REVIEW_PASS、K3.1 Pro 方案独立审查 start-review-action-plan-k3-review-r3.md APPROVED、K3.1 Pro 文档独立终审 review-action-docs-k3-review.md APPROVED；本批文档-only 无功能逻辑变化，测试、编译、服务、真实模型、真实浏览器、多实例、Cluster 与受控滚动均 NOT_RUN，未将静态文档审查写成实测通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:fcc0545e37d4cfd855938aacc2673511d2812275f91e1b6b3eb0efa50562b857",
+      "status": "reviewed",
+      "reason": "本批为后端 PARK_FAILED 固定收口、取消终帧元数据、claim 前取消拒绝与 unresolvedEnding 仅 SENT 标记的最终暂存提交：27 文件（12 个生产 Java + 14 个测试 Java + docs/test-cases/ai-conversation-create-task.md），其中 4 个 untracked 新增文件（HostFormParkFailedException.java、RunFinalizeMonitors.java、ResumeServiceParkFailedDeliveryTest.java、SseChatEmitterUnresolvedEndingRaceTest.java 的 r7 握手表决版本，blob 35a0206c）全部纳入；backend-review-r7.diff 与 logic-backend-worktree 工作树 tracked diff + 4 untracked 逐字节一致，仅相对 r6 修正新增竞态测试握手（source fix 经 backend-test-flake-review.md APPROVED）。交付 worktree 12 个生产文件执行 IDEA Reformat Code（IntelliJ IDEA 2026.3.1 Formatter CLI，隔离临时配置）：9 个无变化、3 个仅排版空白（ImportPrepareForm Javadoc 续行、ReviewAssignmentForm 构造参数缩进、SseChatEmitter Javadoc 续行，diff -w=0，无行为/文案变化）。本轮真实执行：mvn -o -B -s maven-settings.xml -DskipTests clean compile BUILD SUCCESS；r5 13 类同 JVM 163/0/0/0 BUILD SUCCESS；r5 相邻 6 类 42/0/0/0 BUILD SUCCESS；r3 批准 24 类 396 run 中 1 failure+2 errors 均为 BASE 既有（ConfirmGateDecisionAtomicTest.walDecidedCardIsRepairedAndThenDriven、DefinitionSelectionFormSettlementTest export filter CURRENCY 2 errors），其余 393 pass，单列不冒称全绿。独立审查：backend-final-deepseek-review.md APPROVED、final-k31-delivery-review.md 后端 APPROVED、r5 真实模型 PARK A/B/C 17/17 与全量证据保留；多实例/Cluster/滚动/真实 DB 成功+Redis 失败与 list_tasks 跨身份隔离均 NOT_RUN 或未修，未外推。",
+      "reviewedAt": "2026-12-28T07:47:00+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检与交付执行 agent-386（DeepSeek/deepseek-flash）；独立 DeepSeek 最终后端审查 backend-final-deepseek-review.md APPROVED；独立测试修复复审 backend-test-flake-review.md APPROVED；K3.1 Pro 最终交付审查 final-k31-delivery-review.md 后端 APPROVED",
+      "specChanges": [
+        {
+          "change": "PARK_FAILED（宿主准备卡/复核表挂起写失败）从裸 IllegalStateException 或按上游故障处理改为受控 HostFormParkFailedException：首轮 handleAttemptError 停 keepalive、恢复/保持 SUSPENDED、投递既有 recoverable-unknown（AI_REDIS_UNAVAILABLE + unconfirmed）并 RETURN，不重试不写终态；续跑统一 parkFailedResume 恢复 SUSPENDED 并返回既有 STATE_UNKNOWN（HTTP 503、resumed=false），持久化 BLOCKED+failed+HOST_FORM_PARK_FAILED 在 hasIssued 短路前失败关闭。",
+          "reason": "修复异常/取消链路中准备卡挂起写失败后回落为模型交棒、裸异常重试或重复 resume 返回 ACCEPTED 的缺口；用户批准的后端异常与取消规格与 r4/r5 复审要求。",
+          "impact": "仅影响 ai/form、ai/gate、ai/run 的 PARK_FAILED 首轮与续跑收敛路径；取消/已决路径经 cancelStateOutcome 分流不投递新错误帧；不新增错误码/错误卡模型，不驱动模型；前端/协议其余部分不变。"
+        },
+        {
+          "change": "取消终帧元数据与幂等：RunSnapshot 新增 userStopped/upstreamEvents/partialChars 并通过 persistCancelledSnapshot 持久化，live done、wake/events 补帧与 archive replay 使用同一组字段；取消收尾与终帧补写共用每 run 进程内条带监视器（RunFinalizeMonitors），跨实例以快照取消事实为准。",
+          "reason": "修复取消 done 元数据跨实例/补帧/重放丢失或与 live 不一致，以及同实例补帧与取消收尾竞态导致唯一取消终帧被抢先归档的问题。",
+          "impact": "影响 RunSnapshot 序列化（additive nullable 字段）与 ResilientChatService/SseChatEmitter/CancelledRunFinalizer 的取消终帧出帧路径；非取消终态与既有 done 结构不变；跨实例一致性未在多实例环境验证。"
+        },
+        {
+          "change": "ConfirmGate 批准路径增加取消检查：approved 且取消已确认时返回既有 DUPLICATE（HTTP 409），不写决策、不发帧、不触发 resume 或 claim；claim 点的 RunStore 六键原子脚本取消键前置检查保持不变，claim 后不回滚、不伪造未启动。",
+          "reason": "修复取消先于 claim 时仍可能被批准进入执行，使已取消轮次产生作业的竞态；同时保留 claim 后已发生副作用的线性化语义。",
+          "impact": "仅影响 ConfirmGate.doSubmitDecision 的批准分支；拒绝路径不变；确认后已 claim 的作业完成状态与台账保留；无新响应码。"
+        },
+        {
+          "change": "SseChatEmitter.unresolvedEnding 仅在真实写出成功（直写成功或异步 SENT）后才置已投递标记：每订阅以有界 AtomicReference<QueuedFrame> 记录待投递引用，入队不置位；close/evict/写失败/超时/池饱和/池拒绝/提交异常清引用允许后续 resume 或新订阅重试；日志口径统一为 queued for delivery。",
+          "reason": "修复 r4 复审指出的入队即置已投递导致发送失败/断连后永久抑制未知结局的问题，并确保多订阅与重试只投递一次真实 SENT。",
+          "impact": "影响 SseChatEmitter 未知结局/降级结局投递与 beginDrive/closeSubscription 的本地状态；不新增错误码、线程或归档帧；跨实例重复抑制边界不在本轮单实例验证范围。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostFormParkFailedException.java",
+          "status": "checked",
+          "reason": "新增受控异常 extends IllegalStateException，只携带 runId/taskId/form 归因字段并保留 message/cause；作为 PARK_FAILED 统一信号供 ResilientChatService/ResumeService 识别，不参与业务分支、无新错误码。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ImportDefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "hasParkedSelectDefinitionsIfDue 在 PARK_FAILED 时 WARN 并抛 HostFormParkFailedException，其他 RuntimeException 也转该受控异常保留 cause；不再抛裸 IllegalStateException，原 returned boolean 语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ImportPrepareForm.java",
+          "status": "checked",
+          "reason": "persistedParkResult/persistedParkFailed 在 hasIssued 前识别 BLOCKED+failed+HOST_FORM_PARK_FAILED，读失败/不可核验 fail-closed；parkAfterSubmittedSelection 异常转 PARK_FAILED 并 WARN；Javadoc 续行缩进为 IDEA 机械格式（diff -w=0）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ReviewAssignmentForm.java",
+          "status": "checked",
+          "reason": "parkIfDue 对 taskId>0 先查 persistedReviewParkResult，PARK_FAILED 在 hasSuccessfulStartReview 批次门前直接返回，NOT_DUE/null 仍按原逻辑；构造参数续行缩进为 IDEA 机械格式（diff -w=0）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "doSubmitDecision 在 PENDING 判定后新增 approved && isCancelConfirmed(runId) 返回既有 DUPLICATE 并于 WARN 记录 no approve, no claim；不写决策/不发帧/不触发 resume，claim 原子脚本与已决/拒绝分支未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "首轮 parkReviewAssignmentFormIfDue 与 parkImportPrepareFormIfDue 在 PARK_FAILED 时改抛受控 HostFormParkFailedException（保留原消息），使 handleAttemptError 可识别；ParkResult 其它分支与 handoff 流程不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java",
+          "status": "checked",
+          "reason": "删除实例条带 MONITOR_STRIPES/finalizeMonitors 与构造初始化，finalizeMonitor(runId) 改委托 RunFinalizeMonitors.forRun(runId)，使取消收尾与 SseChatEmitter 补帧共享同一把 per-run 监视器。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "handleAttemptError 经 findHostFormParkFailed（深度 16/自环保护）识别受控异常后 keepSuspendedAfterParkFailure + emitRecoverableUnknown + RETURN；persistCancelledSnapshot 写 userStopped/upstreamEvents/partialChars，cancelTerminalLocked 单次计算 upstreamEvents 同源传给快照与 live done；emitRecoverableUnknown 日志改 queued，行为与既有错误码不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "parkReviewAssignmentForm/parkImportForms 的 PARK_FAILED 与持久化失败统一走 parkFailedResume：写 taskId、restoreSuspendedAfterParkFailure（非终态才写 SUSPENDED，isStatusSavedUnlessCancelled 写门）、resumeStatusWriteRefused，仅 Outcome.STATE_UNKNOWN 时 emitRecoverableUnknownForParkFailure；取消/未知取消由 cancelStateOutcome 分流不投递，不交棒模型。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunFinalizeMonitors.java",
+          "status": "checked",
+          "reason": "新增包私有 final 工具类：固定 64 条带静态 Object 数组（类加载时初始化），forRun 使用既有 ObjectUtils.hashCode 计算槽位；无无界 Map、无新线程/调度器，供取消收尾与补帧共享锁。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "新增三个 additive 字段 userStopped(Boolean)/upstreamEvents(Integer)/partialChars(Integer)，均 @JsonProperty 显式字段名与 @JsonInclude(NON_NULL)，可由既有 Jackson RunStore reader/writer 持久化；非取消终态保持 null 不输出。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "Subscription 新增有界 pendingUnresolvedEnding 引用；unresolvedEnding 入队不置位、hasPending 防重入、markUnresolvedEndingDelivered 仅在 isFrameWrittenDirect 成功与异步 SENT 回调置位；closeSubscription/beginDrive 清引用；putSnapshotTerminalFacts 对 cancelled 回填 attempts(含0)/userStopped(含false)/upstreamEvents/partialChars/paramsLocked；tryBackfillTerminalFrame 非持 emitLock 时取 per-run 监视器并锁内重读，持锁时走 Locked 防锁序反转；日志改 queued；Javadoc 续行缩进为 IDEA 机械格式（diff -w=0）。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "仅更新 import-park-failed、import-review-form-park-failed、import-negative-inflight-runner 三行测试用例期望：首轮受控未知结局、SUSPENDED、手动/重复/自动 resume 503+STATE_UNKNOWN、无模型交棒证据、在途预检 NOT_DUE 与 DOM 节点集合差集；与最终实现一致，不改其他文档行。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批无 pom.xml/package.json/lockfile 依赖变更；HostFormParkFailedException/RunFinalizeMonitors 复用既有 IllegalStateException、ObjectUtils.hashCode 与固定数组条带，ResilientChatService/ResumeService 复用既有 store/isStatusSavedUnlessCancelled/unresolvedEnding，不引入新第三方库或自写解析/重试工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "生产新增/修改方法均 ≤50 行（findHostFormParkFailed/keepSuspendedAfterParkFailure/parkFailedResume/restoreSuspendedAfterParkFailure/persistedParkResult 等），显式大括号；集合/Map 不返回 null，Boolean 三态用 BooleanUtils.isTrue 与 @JsonInclude(NON_NULL)；RunSnapshot 三字段显式 @JsonProperty；每订阅引用为 AtomicReference 有界；HostFormParkFailedException 继承 ISE 保留异常族，不使用新 ObjectMapper/Lombok 敏感字段。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "所有新增 catch 均记录 WARN 及以上并携带 Throwable 与 runId/taskId/toolCallId/form 上下文（persistedParkResult、restoreSuspendedAfterParkFailure、keepSuspendedAfterParkFailure、findHostFormParkFailed 分支等），无吞异常；日志参数化且不含上游原始响应/完整 Prompt；r5/r6 将 unresolvedEnding/降级入队日志由 delivered 改为 queued for delivery，避免入队冒充送达；未新增限流/采样开关。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "故障/挂起失败路径继续使用既有中性 recoverable-unknown 用户文案（code=AI_REDIS_UNAVAILABLE、unconfirmed=true，不声称成功/失败/取消），HTTP 503 与 resumed=false 通过既有 AiController 映射；PARK_FAILED 的 SUSPENDED 快照、pending BLOCKED/failed 状态与刷新恢复行为保持/收口一致；无前端文件或卡片渲染变更，仅更新 docs/test-cases 用例期望。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "SSE 取消终帧字段在快照/live/wake/归档回放同源并保持 done 幂等；unresolvedEnding 以每订阅引用+仅 SENT 置位防重复，close/evict/写失败/超时/池拒绝/提交异常可重试，beginDrive 复位；共享 per-run 监视器锁序为 monitor→emitLock 且持 emitLock 回填不取锁避免反转；ConfirmGate 批准前取消检查与 RunStore claim 取消键原子检查并存，不新增错误码/无界结构；单实例真实证据边界保留。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "本批未改任何 UTF-8 流式解码、SSE 分帧、代理对/字素簇截断或二次转码逻辑；SseChatEmitter 仅新增取消元数据键与 pendingUnresolvedEnding 引用、日志文字，取消 partialChars 沿用既有 StringUtils.length 计数；RunSnapshot 字段由既有 Jackson UTF-8 reader/writer 处理；IDEA 格式化仅改 Javadoc/构造参数续行缩进，不改变文本内容或换行语义。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查最终暂存 27 项（12 生产 Java + 14 测试 Java + 1 测试文档；13 个 covered 文件与记录 files 一致，最终指纹 sha256:fcc0545e37d4cfd855938aacc2673511d2812275f91e1b6b3eb0efa50562b857 与暂存 index 匹配）；backend-review-r7.diff 与 logic-backend-worktree 当前 diff 完全一致；本轮真实执行 compile BUILD SUCCESS、r5 13 类同 JVM 163/0/0/0、r5 相邻 42/0/0/0、r3 24 类 396 run 中仅 BASE 既有 1 failure + 2 errors（ConfirmGateDecisionAtomicTest.walDecidedCardIsRepairedAndThenDriven、DefinitionSelectionFormSettlementTest CURRENCY 2 errors）单列；独立审查 backend-final-deepseek-review.md、final-k31-delivery-review.md 后端 APPROVED、backend-test-flake-review.md APPROVED；真实模型 PARK A/B/C 17/17 等证据边界与多实例/Cluster/滚动/真实 DB 成功+Redis 失败、list_tasks 跨身份隔离 NOT_RUN/未修均如实保留。"
+        }
+      }
     }
   ]
 }

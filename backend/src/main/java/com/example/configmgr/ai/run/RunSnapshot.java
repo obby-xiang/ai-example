@@ -167,6 +167,30 @@ public class RunSnapshot {
     private boolean cancelled;
 
     /**
+     * 取消终局的来源：{@code true} = 用户主动停止整轮，{@code false} = 决策/拒绝取消；非取消终态为 {@code null}。
+     *
+     * <p>持久化后由终帧补帧（{@code SseChatEmitter.doneFrameFromSnapshot}）回填，保证同实例本地出帧与
+     * 跨实例快照补帧产出同一份 {@code done{cancelled:true}} 元数据。
+     */
+    @JsonProperty("userStopped")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean userStopped;
+
+    /**
+     * 取消终帧附加事实（与 live 取消出帧同源）：本轮上游事件数。
+     */
+    @JsonProperty("upstreamEvents")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Integer upstreamEvents;
+
+    /**
+     * 取消终帧附加事实（与 live 取消出帧同源）：已展示的正文累计字符数。
+     */
+    @JsonProperty("partialChars")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Integer partialChars;
+
+    /**
      * 完整请求历史（每条一个 {@code MessageJsonCodec} JSON 字符串）。
      */
     @JsonProperty("messageJson")

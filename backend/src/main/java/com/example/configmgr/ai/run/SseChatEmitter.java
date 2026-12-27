@@ -653,6 +653,14 @@ public class SseChatEmitter {
     private final AtomicBoolean terminalFrameSeen = new AtomicBoolean(false);
 
     /**
+     * 首轮已向当前订阅真实写出 recoverable-unknown（error + unconfirmed）的幂等标记：
+     * 只有真实 send 返回成功（SENT）才置位；无订阅、仅入队、断连/写失败/超时/池拒绝/提交异常
+     * 均不置位，后续 resume/新订阅可重试。新的驱动（{@link #beginDrive()}）复位，
+     * 允许后续真正恢复驱动的新失败重新收尾。
+     */
+    private final AtomicBoolean unresolvedEndingDelivered = new AtomicBoolean(false);
+
+    /**
      * 统一终帧对账的有界失败计数：归档读不出 / 补帧暂不可确认时累计，预算耗尽后明确 degraded。
      */
     private static final int TERMINAL_RECONCILE_MAX_ATTEMPTS = 3;
@@ -1454,6 +1462,7 @@ public class SseChatEmitter {
         // 分页回放的暂存也一并释放（否则关闭的连接会留下最多一页的帧引用）。
         synchronized (this.emitLock) {
             abortReplayLocked(sub);
+            sub.pendingUnresolvedEnding.set(null);
         }
         sub.liveQueued.set(0);
         sub.identityDegradedQueued.set(0);
@@ -2034,6 +2043,10 @@ public class SseChatEmitter {
             // 驱动代次自增：已排程的"离线终帧宽限"到点看到代次变化即放弃（重驱动进行中）。
             token = this.driveGeneration.incrementAndGet();
             this.terminalFrameSeen.set(false);
+            this.unresolvedEndingDelivered.set(false);
+            for (Subscription sub : this.subscribers) {
+                sub.pendingUnresolvedEnding.set(null);
+            }
         }
         stopAttachKeepalive();
         long floor = -1L;
@@ -3894,7 +3907,8 @@ public class SseChatEmitter {
      * @param code    复用既有机器码（本路径 = {@code AI_REDIS_UNAVAILABLE}）
      * @param message 中性用户文案（不声称成功/失败/取消）
      * @param extra   additive 键（{@code null}/空 = 只有 code/message）
-     * @return 收到本帧的订阅者数（{@code 0} = 此刻没有连接，也没有需要解开的等待）
+     * @return 本次排入结局帧的订阅者数（{@code 0} = 此刻没有连接，或已有待投递/已投递结局）；
+     * 入队不等于送达，真实写出成功（SENT）后才记为已投递
      */
     public int unresolvedEnding(String code, String message, Map<String, Object> extra) {
         return unresolvedEnding(code, message, extra, false);
@@ -3911,8 +3925,11 @@ public class SseChatEmitter {
         try {
             synchronized (this.emitLock) {
                 // 锁内复查：真实终帧（done/error）刚落档/刚被唤醒补到 ⇒ 绝不再追加合成 error
-                // （否则前端先收 done 再收 error，轮次被改写）。
-                if (this.terminating.get() || this.terminalFrameSeen.get() || this.subscribers.isEmpty()) {
+                // （否则前端先收 done 再收 error，轮次被改写）；同一轮已有待投递的
+                // recoverable-unknown（初始目标尚未全部失败/成功）或已有真实 SENT，
+                // 都不开启重复投递、不向后续重挂订阅重复发帧。
+                if (this.terminating.get() || this.terminalFrameSeen.get() || this.subscribers.isEmpty()
+                        || this.unresolvedEndingDelivered.get() || hasPendingUnresolvedEnding()) {
                     return 0;
                 }
                 Map<String, Object> frame = frame("error");
@@ -3932,6 +3949,10 @@ public class SseChatEmitter {
                     if (sub.closed || sub.evicted.get()) {
                         continue;
                     }
+                    QueuedFrame queued = new QueuedFrame(payload, false, identityDegraded);
+                    if (!sub.pendingUnresolvedEnding.compareAndSet(null, queued)) {
+                        continue;
+                    }
                     // 结局帧必须是这条连接上的最后一帧 —— 若该订阅者还在分页回放，
                     // 先放弃后续页（暂存里是更早的归档帧，排在结局帧之后会造成乱序）。
                     abortReplayLocked(sub);
@@ -3939,7 +3960,7 @@ public class SseChatEmitter {
                     sub.terminating = true;
                     // 回放批标记：结局帧不受实时队列容量限制（与 finishDegradedReplay 同口径）。
                     // 身份降级是<b>帧级</b>许可：只这一帧跳过身份闸。
-                    sub.queue.add(new QueuedFrame(payload, false, identityDegraded));
+                    sub.queue.add(queued);
                     if (identityDegraded) {
                         sub.identityDegradedQueued.incrementAndGet();
                     }
@@ -3954,11 +3975,36 @@ public class SseChatEmitter {
         for (Subscription sub : targets) {
             completeWhenDrained(sub);
         }
-        log.info("resume degraded outcome delivered runId={} subscribers={} code={}", this.runId, targets.size(), code);
+        log.info("resume degraded outcome queued runId={} subscribers={} code={}", this.runId, targets.size(), code);
         return targets.size();
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────────
+
+    /**
+     * 当前仍有初始目标订阅的 unresolvedEnding 帧等待写出结果。调用方须持有 {@code emitLock}。
+     */
+    private boolean hasPendingUnresolvedEnding() {
+        for (Subscription sub : this.subscribers) {
+            if (sub.pendingUnresolvedEnding.get() != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 真实写出成功（SENT）后确认 unresolvedEnding 已投递：只处理仍匹配当前待投递引用的帧，
+     * 置位全局标记并清空引用；已因 close/evict/失败清空的引用（或普通帧）不会置位。
+     */
+    private void markUnresolvedEndingDelivered(Subscription sub, QueuedFrame frame) {
+        synchronized (this.emitLock) {
+            if (sub.pendingUnresolvedEnding.get() == frame) {
+                sub.pendingUnresolvedEnding.set(null);
+                this.unresolvedEndingDelivered.set(true);
+            }
+        }
+    }
 
     /**
      * 返回该 transcript 条目的完整帧段序。挂起续跑会换掉进程内 emitter，本地时间线不完整时，
@@ -5979,6 +6025,31 @@ public class SseChatEmitter {
     }
 
     private TerminalReconcileResult tryBackfillTerminalFrame(RunSnapshot snapshot, TenantUser identity, String reason) {
+        // 同实例互斥（B2）：与取消收尾 cancelTerminal 共用 per-run 监视器（锁序 = 监视器 → emitLock）。
+        // 若当前线程已持归档锁（写门拒写等从 emit 路径触发的回填），不再取监视器，避免锁序反转。
+        if (Thread.holdsLock(this.emitLock)) {
+            return tryBackfillTerminalFrameLocked(snapshot, identity, reason);
+        }
+        synchronized (RunFinalizeMonitors.forRun(this.runId)) {
+            RunSnapshot latest = snapshot;
+            try {
+                RunSnapshot reread = this.store == null ? null
+                        : this.store.get(this.runId, identity.tenantId(), identity.userId());
+                if (reread != null) {
+                    latest = reread;
+                }
+            } catch (RuntimeException ex) {
+                log.warn("terminal frame backfill snapshot refresh failed runId={} reason={} (using caller snapshot)", this.runId,
+                        reason, ex);
+            }
+            if (!RunSnapshot.isTerminal(latest.getStatus())) {
+                return TerminalReconcileResult.NOT_TERMINAL;
+            }
+            return tryBackfillTerminalFrameLocked(latest, identity, reason);
+        }
+    }
+
+    private TerminalReconcileResult tryBackfillTerminalFrameLocked(RunSnapshot snapshot, TenantUser identity, String reason) {
         BackfillOwnership ownership;
         try {
             ownership = resolveBackfillOwnership();
@@ -6047,7 +6118,7 @@ public class SseChatEmitter {
             frame.put("code", ErrorCodes.AI_RESUME_FAILED);
             frame.put("message", aiUnavailableMessage());
         }
-        putSnapshotTerminalFacts(frame, snapshot);
+        putSnapshotTerminalFacts(frame, snapshot, false);
         return frame;
     }
 
@@ -6055,19 +6126,39 @@ public class SseChatEmitter {
         Map<String, Object> frame = frame("done");
         frame.put("runId", this.runId);
         frame.put("cancelled", cancelled);
-        putSnapshotTerminalFacts(frame, snapshot);
+        putSnapshotTerminalFacts(frame, snapshot, cancelled);
         return frame;
     }
 
-    private static void putSnapshotTerminalFacts(Map<String, Object> frame, RunSnapshot snapshot) {
+    /**
+     * 快照终态回填的公共事实。取消轮（{@code cancelled=true}）额外回填取消终帧元数据：
+     * {@code userStopped} / {@code attempts}（含 0）/ {@code upstreamEvents} / {@code partialChars} 与
+     * {@code paramsLocked} —— 与 live 取消出帧逐字段同源，跨实例 wake/events 补帧不得丢字段。
+     */
+    private static void putSnapshotTerminalFacts(Map<String, Object> frame, RunSnapshot snapshot, boolean cancelled) {
         if (StringUtils.isNotBlank(snapshot.getModelId())) {
             frame.put("model", snapshot.getModelId());
         }
         if (MapUtils.isNotEmpty(snapshot.getContext())) {
             frame.put("context", new LinkedHashMap<>(snapshot.getContext()));
         }
-        if (snapshot.getAttempts() > 0) {
+        if (cancelled || snapshot.getAttempts() > 0) {
             frame.put("attempts", snapshot.getAttempts());
+        }
+        if (!cancelled) {
+            return;
+        }
+        if (snapshot.getUserStopped() != null) {
+            frame.put("userStopped", snapshot.getUserStopped());
+        }
+        if (snapshot.getUpstreamEvents() != null) {
+            frame.put("upstreamEvents", snapshot.getUpstreamEvents());
+        }
+        if (snapshot.getPartialChars() != null) {
+            frame.put("partialChars", snapshot.getPartialChars());
+        }
+        if (BooleanUtils.isTrue(snapshot.getParamsLocked())) {
+            frame.put("paramsLocked", true);
         }
     }
 
@@ -6147,7 +6238,7 @@ public class SseChatEmitter {
         if (extra != null) {
             markers.putAll(extra);
         }
-        int delivered = unresolvedEnding(ErrorCodes.AI_REDIS_UNAVAILABLE, aiUnavailableMessage(), markers,
+        int queued = unresolvedEnding(ErrorCodes.AI_REDIS_UNAVAILABLE, aiUnavailableMessage(), markers,
                 true);
         // <b>收口</b>：合成终帧已表达"这一轮在这个连接上的终点"。
         // 置 terminating ⇒ 之后的心跳/业务帧不再扇出（否则前端会在已终结的流上收到迟到内容，
@@ -6157,8 +6248,8 @@ public class SseChatEmitter {
         // 而那条路径刚刚已经跑过（当时 terminating 还没置）—— 不在这里补，这条"已终态 + 无订阅者"
         // 的写出器会一直留在注册表里（持有订阅表/队列/唤醒目标）。recycled 的 CAS 保证只跑一次。
         fireRecycleIfTerminal();
-        log.warn("{}: closed via recovery failure chain runId={} subscribers={} (client got typed error instead of waiting for a terminal frame)",
-                reason, this.runId, delivered);
+        log.warn("{}: closed via recovery failure chain runId={} subscribers={} (typed error queued for delivery instead of waiting for a terminal frame)",
+                reason, this.runId, queued);
     }
 
     /**
@@ -6359,7 +6450,7 @@ public class SseChatEmitter {
         for (Subscription sub : targets) {
             completeWhenDrained(sub);
         }
-        log.warn("{}: degraded error delivered to current subscribers runId={} subscribers={}", reason, this.runId,
+        log.warn("{}: degraded error queued for delivery to current subscribers runId={} subscribers={}", reason, this.runId,
                 targets.size());
         return targets.size();
     }
@@ -7338,6 +7429,7 @@ public class SseChatEmitter {
         if (!isFrameWrittenDirect(sub, frame.payload)) {
             return DrainWriteOutcome.STOP;
         }
+        markUnresolvedEndingDelivered(sub, frame);
         return DrainWriteOutcome.WRITTEN;
     }
 
@@ -7414,7 +7506,10 @@ public class SseChatEmitter {
                 }
             }, result -> {
                 switch (result.outcome()) {
-                    case SENT -> resumeDrainAfterWrite(sub);
+                    case SENT -> {
+                        markUnresolvedEndingDelivered(sub, frame);
+                        resumeDrainAfterWrite(sub);
+                    }
                     case FAILED -> {
                         logWriteFailure(result.failure());
                         evict(sub, "write failed (client disconnected)");
@@ -7967,6 +8062,14 @@ public class SseChatEmitter {
          * 包②：本订阅者是否因<b>写超时</b>被摘除（去重日志/计数用；与 {@link #evicted} 分开口径）。
          */
         final AtomicBoolean writeTimedOut = new AtomicBoolean(false);
+
+        /**
+         * 当前已入队但尚未确认写出的 unresolvedEnding 帧（按引用识别，不按 payload 文本猜类型）。
+         * 只有真实 send 返回成功（SENT）才由 {@link SseChatEmitter#markUnresolvedEndingDelivered}
+         * 置位全局已投递标记并清空；close/evict/写失败/超时/池拒绝/提交异常清空引用但不置位，
+         * 使后续 resume/新订阅可重试；每订阅最多一条，结构有界。
+         */
+        final AtomicReference<QueuedFrame> pendingUnresolvedEnding = new AtomicReference<>();
 
         /**
          * <b>已排入但尚未收尾</b>的身份降级终结局条数（许可位在

@@ -143,6 +143,20 @@ class ImportDefinitionSelectionFormTest {
     }
 
     @Test
+    void submittedDefinitionsParkFailureRaisesTypedParkFailed() {
+        ImportDefinitionSelectionForm form = form(catalog("ORDER", "ROLE"));
+        ImportPrepareForm prepareForm = mock(ImportPrepareForm.class);
+        when(prepareForm.parkAfterSubmittedSelection(eq(RUN_ID), any(AiContext.class),
+                eq(List.of("ORDER", "ROLE")), anyList())).thenReturn(ImportPrepareForm.ParkResult.PARK_FAILED);
+        form.setImportPrepareForm(prepareForm);
+
+        assertThatThrownBy(() -> form.hasParkedSelectDefinitionsIfDue(RUN_ID, context(Map.of()),
+                List.of(submittedForm("{\"defCodes\":[\"ORDER\",\"ROLE\"]}")), List.of()))
+                .isInstanceOf(HostFormParkFailedException.class)
+                .hasMessageContaining("Import precheck confirmation could not be parked after definition save");
+    }
+
+    @Test
     void emptyOrInvalidSubmittedDefinitionsDoNotPark() {
         ImportDefinitionSelectionForm form = form(catalog("ORDER", "ROLE"));
         ImportPrepareForm prepareForm = mock(ImportPrepareForm.class);

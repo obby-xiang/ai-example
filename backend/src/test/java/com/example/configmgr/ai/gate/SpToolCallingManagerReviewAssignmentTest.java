@@ -2,6 +2,7 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.form.HostFormParkFailedException;
 import com.example.configmgr.ai.form.ImportPrepareForm;
 import com.example.configmgr.ai.form.ReviewAssignmentForm;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
@@ -396,7 +397,7 @@ class SpToolCallingManagerReviewAssignmentTest {
         this.store.failHostFormPark = true;
 
         assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), response()))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(HostFormParkFailedException.class)
                 .hasMessageContaining("Review assignment form was not parked");
 
         PendingToolCall review = this.store.pending(RUN_ID, HOST_FORM_ID);
@@ -432,7 +433,7 @@ class SpToolCallingManagerReviewAssignmentTest {
         this.store.failHostFormPark = true;
 
         assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), response()))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(HostFormParkFailedException.class)
                 .hasMessageContaining("Review assignment form was not parked");
 
         PendingToolCall review = this.store.pending(RUN_ID, HOST_FORM_ID);
@@ -455,7 +456,7 @@ class SpToolCallingManagerReviewAssignmentTest {
         this.store.pendingReadThrowsForHostReview = true;
 
         assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), response()))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(HostFormParkFailedException.class)
                 .hasMessageContaining("Review assignment form was not parked");
 
         assertThat(this.store.pendingsLenient(RUN_ID))
@@ -472,7 +473,7 @@ class SpToolCallingManagerReviewAssignmentTest {
         this.store.pendingReadThrowsForHostReview = true;
 
         assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), response()))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(HostFormParkFailedException.class)
                 .hasMessageContaining("Review assignment form was not parked");
 
         assertThat(this.store.pendingsLenient(RUN_ID))
@@ -515,7 +516,7 @@ class SpToolCallingManagerReviewAssignmentTest {
         this.store.failHostFormPark = true;
 
         assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), response()))
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(HostFormParkFailedException.class)
                 .hasMessageContaining("Import precheck confirmation was not parked");
 
         PendingToolCall startReview = this.store.pending(RUN_ID, "call-review-1");

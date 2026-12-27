@@ -8,6 +8,7 @@ import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.form.HostFormParkFailedException;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
@@ -300,6 +301,52 @@ class ResilientChatServiceParkTest {
 	}
 
 	/** 非 park 的正常错误仍按失败收尾（本批没有把失败路径一起改掉）。 */
+	@Test
+	void hostFormParkFailedCauseKeepsSuspendedWithoutDoneOrRetry() {
+		RunSnapshot running = this.store.get(RUN_ID);
+		running.setStatus(RunSnapshot.RUNNING);
+		this.store.save(running);
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.error(new RuntimeException("wrapped",
+				new HostFormParkFailedException(RUN_ID, 42L, "start_precheck",
+						"Import precheck confirmation was not parked runId=" + RUN_ID))));
+		SseChatEmitter out = this.registry.of(RUN_ID);
+		FrameWire wire = FrameWire.attachTo(out);
+
+		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
+
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).as("受控挂起失败必须保持/恢复 SUSPENDED，不得写 DONE/FAILED")
+			.isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(snapshot.getError()).isNull();
+		assertThat(snapshot.getFinalText()).isNull();
+		assertThat(wire.types()).as("可恢复未知只投递中性 unconfirmed，不发 done")
+			.contains("error")
+			.doesNotContain("done");
+		assertThat(out.isTerminalFrameArchived()).as("unconfirmed 不入归档，后续仍可显式 resume").isFalse();
+		verify(this.chatModel, times(1)).stream(any(Prompt.class));
+	}
+
+	@Test
+	void recoverableUnknownEndingIsNotRepeatedForLaterSubscriber() {
+		RunSnapshot running = this.store.get(RUN_ID);
+		running.setStatus(RunSnapshot.RUNNING);
+		this.store.save(running);
+		SseChatEmitter out = this.registry.of(RUN_ID);
+		FrameWire first = FrameWire.attachTo(out);
+
+		ResilientChatService.emitRecoverableUnknown(RUN_ID, SESSION_ID, 1, out);
+
+		assertThat(FrameWire.normalize(first.frames())).singleElement().satisfies(frame -> assertThat(frame)
+			.containsEntry("type", "error").containsEntry("code", "AI_REDIS_UNAVAILABLE")
+			.containsEntry("unconfirmed", true));
+		assertThat(out.subscriberCount()).isZero();
+
+		FrameWire second = FrameWire.attachTo(out);
+		ResilientChatService.emitRecoverableUnknown(RUN_ID, SESSION_ID, 1, out);
+
+		assertThat(second.size()).as("首轮已投递 unconfirmed，后续重复出口不得再发").isZero();
+	}
+
 	@Test
 	void ordinaryFailureStillEndsWithAnErrorFrame() {
 		when(this.chatModel.stream(any(Prompt.class)))

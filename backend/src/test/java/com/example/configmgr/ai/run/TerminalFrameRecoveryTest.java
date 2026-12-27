@@ -107,6 +107,49 @@ class TerminalFrameRecoveryTest {
 	}
 
 	@Test
+	void cancelledSnapshotBackfillCarriesCancelTerminalMetadata() {
+		InMemoryRunStore store = new InMemoryRunStore();
+		InMemoryFrameStore frames = new InMemoryFrameStore();
+		RunSnapshot snapshot = cancelledSnapshot(store, true);
+		store.save(snapshot);
+
+		SseChatEmitter cancelled = emitter(store, frames, Runnable::run);
+		assertThat(cancelled.reconcileTerminalFrame("test-cancelled-metadata"))
+			.isEqualTo(SseChatEmitter.TerminalReconcileResult.TERMINAL_BACKFILLED);
+		Map<String, Object> done = frames.readFrom(RUN_ID, 0L, 0).getFirst();
+		assertThat(done).containsEntry("type", "done").containsEntry("cancelled", true)
+			.containsEntry("userStopped", true).containsEntry("attempts", 0)
+			.containsEntry("upstreamEvents", 7).containsEntry("partialChars", 42)
+			.containsEntry("paramsLocked", true).containsEntry("model", "m-cancel");
+
+		InMemoryRunStore decisionStore = new InMemoryRunStore();
+		InMemoryFrameStore decisionFrames = new InMemoryFrameStore();
+		decisionStore.save(cancelledSnapshot(decisionStore, false));
+		SseChatEmitter decisionCancelled = emitter(decisionStore, decisionFrames, Runnable::run);
+		assertThat(decisionCancelled.reconcileTerminalFrame("test-decision-cancel"))
+			.isEqualTo(SseChatEmitter.TerminalReconcileResult.TERMINAL_BACKFILLED);
+		assertThat(decisionFrames.readFrom(RUN_ID, 0L, 0).getFirst())
+			.containsEntry("cancelled", true).containsEntry("userStopped", false)
+			.containsEntry("attempts", 0);
+	}
+
+	private RunSnapshot cancelledSnapshot(InMemoryRunStore store, boolean userStopped) {
+		RunSnapshot snapshot = store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(TENANT);
+		snapshot.setUserId(USER);
+		snapshot.setModelId("m-cancel");
+		snapshot.setContext(Map.of("taskId", "t-9"));
+		snapshot.setAttempts(0);
+		snapshot.setStatus(RunSnapshot.CANCELLED);
+		snapshot.setCancelled(true);
+		snapshot.setUserStopped(userStopped);
+		snapshot.setUpstreamEvents(7);
+		snapshot.setPartialChars(42);
+		snapshot.setParamsLocked(true);
+		return snapshot;
+	}
+
+	@Test
 	void writeGateRefusalNotifiesSubscriberAndCurrentOwnerBackfillsWithoutDuplicate() {
 		FakeLeaseRedis redis = new FakeLeaseRedis();
 		LeaseService leaseA = new LeaseService(redis.redis, this.properties, new FakeRenewScheduler(), "inst-a");
@@ -254,6 +297,32 @@ class TerminalFrameRecoveryTest {
 		List<Map<String, Object>> received = FrameWire.normalize(replay.frames());
 		assertThat(received).noneMatch(frame -> "error".equals(frame.get("type")));
 		assertThat(received.stream().filter(frame -> "done".equals(frame.get("type"))).count()).isEqualTo(1);
+	}
+
+	@Test
+	void unresolvedEndingRequiresCurrentSubscriberAndDoesNotRepeatForLaterSubscriber() {
+		InMemoryRunStore store = new InMemoryRunStore();
+		InMemoryFrameStore frames = new InMemoryFrameStore();
+		seedSnapshot(store, RunSnapshot.SUSPENDED, null, "model-u", Map.of(), 0);
+		SseChatEmitter out = emitter(store, frames, Runnable::run);
+
+		assertThat(out.unresolvedEnding("AI_REDIS_UNAVAILABLE", "unconfirmed", Map.of("unconfirmed", true)))
+			.as("无当前订阅不产生错误事实").isZero();
+		assertThat(frames.readFrom(RUN_ID, 0L, 0)).isEmpty();
+
+		FrameWire first = FrameWire.attachTo(out);
+		assertThat(out.unresolvedEnding("AI_REDIS_UNAVAILABLE", "unconfirmed", Map.of("unconfirmed", true)))
+			.isEqualTo(1);
+		assertThat(FrameWire.normalize(first.frames())).singleElement().satisfies(frame -> assertThat(frame)
+			.containsEntry("type", "error").containsEntry("code", "AI_REDIS_UNAVAILABLE")
+			.containsEntry("unconfirmed", true));
+		assertThat(out.subscriberCount()).isZero();
+		assertThat(frames.readFrom(RUN_ID, 0L, 0)).isEmpty();
+
+		FrameWire second = FrameWire.attachTo(out);
+		assertThat(out.unresolvedEnding("AI_REDIS_UNAVAILABLE", "unconfirmed", Map.of("unconfirmed", true)))
+			.as("首轮已投递 unconfirmed 后不得向新订阅重复发帧").isZero();
+		assertThat(second.size()).isZero();
 	}
 
 	@Test

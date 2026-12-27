@@ -382,6 +382,28 @@ class ResumeServiceReviewAssignmentTest {
         verify(this.preflight, never()).inspectStartPrecheckPreparation(anyString(), any(AiContext.class));
         verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
         verify(this.jobService, never()).createAndStartPrecheck(any(), anyString(), any());
+        // B1 review-form 同源收敛：快照保持/恢复 SUSPENDED，重复手动 resume 仍 503 STATE_UNKNOWN（不得 ALREADY_RUNNING）
+        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        ResumeService.ResumeResult again = this.service.resume(RUN_ID);
+        assertThat(again.outcome()).isEqualTo(ResumeService.Outcome.STATE_UNKNOWN);
+        assertThat(again.body()).containsEntry("reason", "STATE_UNKNOWN")
+                .containsEntry("resumed", false);
+        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+    }
+
+    @Test
+    void reviewFormParkFailureDeliversRecoverableUnknownOutcomeToCurrentEmitter() {
+        seedUploadReviewRun(List.of(settledStartReview()));
+        this.store.failHostFormPark = true;
+        when(this.registry.find(RUN_ID)).thenReturn(this.emitter);
+
+        ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+        assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.STATE_UNKNOWN);
+        verify(this.emitter).unresolvedEnding(eq(ErrorCodes.AI_REDIS_UNAVAILABLE), anyString(),
+                eq(Map.of("unconfirmed", true)));
+        verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
     }
 
     @Test
@@ -491,6 +513,63 @@ class ResumeServiceReviewAssignmentTest {
                 .noneMatch(pending -> pending != null && pending.isHostIssued()
                         && PendingToolCall.PENDING.equals(pending.getStatus()));
         verify(this.preflight, times(1)).inspectStartPrecheckPreparation(anyString(), any(AiContext.class));
+        verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+        verify(this.jobService, never()).createAndStartPrecheck(any(), anyString(), any());
+        // B1 导入路径同源收敛：快照 SUSPENDED，重复手动 resume 仍 503 STATE_UNKNOWN（不得交棒模型）
+        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        ResumeService.ResumeResult again = this.service.resume(RUN_ID);
+        assertThat(again.outcome()).isEqualTo(ResumeService.Outcome.STATE_UNKNOWN);
+        assertThat(again.body()).containsEntry("reason", "STATE_UNKNOWN")
+                .containsEntry("resumed", false)
+                .containsEntry("code", ErrorCodes.AI_REDIS_UNAVAILABLE);
+        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        assertThat(this.store.pending(RUN_ID, ImportPrepareForm.toolCallId(RUN_ID, TASK_ID)).getCode())
+                .isEqualTo("HOST_FORM_PARK_FAILED");
+        verify(this.preflight, times(1)).inspectStartPrecheckPreparation(anyString(), any(AiContext.class));
+        verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+        verify(this.jobService, never()).createAndStartPrecheck(any(), anyString(), any());
+    }
+
+    @Test
+    void persistedPrecheckParkFailureWithoutInFlightStillFailsClosedOnRepeatedResume() {
+        when(this.reviewService.assignablePrecheckForReview(TASK_ID)).thenReturn(null);
+        seedUploadReviewRun(List.of());
+        PendingToolCall failed = new PendingToolCall();
+        failed.setToolCallId(ImportPrepareForm.toolCallId(RUN_ID, TASK_ID));
+        failed.setName(AiToolNames.START_PRECHECK);
+        failed.setType("function");
+        failed.setArguments("{\"taskId\":" + TASK_ID + "}");
+        failed.setKind(PendingToolCall.KIND_CONFIRM);
+        failed.setHostIssued(true);
+        failed.setStatus(PendingToolCall.BLOCKED);
+        failed.setOutcome(ToolOutcome.FAILED.wire());
+        failed.setCode("HOST_FORM_PARK_FAILED");
+        failed.setReason("表单未能打开，本次未执行；请稍后重试。");
+        failed.setResultText("表单未能打开，本次未执行；请稍后重试。");
+        this.store.putPending(RUN_ID, failed);
+
+        ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+        assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.STATE_UNKNOWN);
+        assertThat(result.body()).containsEntry("reason", "STATE_UNKNOWN")
+                .containsEntry("resumed", false)
+                .containsEntry("code", ErrorCodes.AI_REDIS_UNAVAILABLE);
+        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        PendingToolCall precheck = this.store.pending(RUN_ID, ImportPrepareForm.toolCallId(RUN_ID, TASK_ID));
+        assertThat(precheck.getStatus()).isEqualTo(PendingToolCall.BLOCKED);
+        assertThat(precheck.getCode()).isEqualTo("HOST_FORM_PARK_FAILED");
+        verify(this.preflight, never()).inspectStartPrecheckPreparation(anyString(), any(AiContext.class));
+        verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+        verify(this.jobService, never()).createAndStartPrecheck(any(), anyString(), any());
+
+        ResumeService.ResumeResult again = this.service.resume(RUN_ID);
+
+        assertThat(again.outcome()).isEqualTo(ResumeService.Outcome.STATE_UNKNOWN);
+        assertThat(again.body()).containsEntry("reason", "STATE_UNKNOWN")
+                .containsEntry("resumed", false)
+                .containsEntry("code", ErrorCodes.AI_REDIS_UNAVAILABLE);
+        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        verify(this.preflight, never()).inspectStartPrecheckPreparation(anyString(), any(AiContext.class));
         verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
         verify(this.jobService, never()).createAndStartPrecheck(any(), anyString(), any());
     }
