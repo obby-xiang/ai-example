@@ -349,6 +349,57 @@
           "reason": "逐文件逐 hunk 审查最终暂存 8 项目文件（覆盖 3 生产文件：SpToolCallingManager 10 hunks +38/−6、ResilientChatService 3 hunks +10/−5、RunStore 2 hunks +7/−3；5 测试/替身按 v4 排除；ledger 自身除外）；最终指纹 sha256:9c6b15a4b4487dc909d6cdac35501da736401d5c113a583a0ed9648dc512e28b 与暂存 index 一致；IDEA Reformat Code 2026.3.1 format.bat -allowDefaults 3/3 OK 且前后 SHA-256 一致无 diff；Maven -o -B -s maven-settings.xml -Djacoco.skip=true -DskipTests compile BUILD SUCCESS（classes up to date，前序测试运行实际编译 419 源）；RED 9/6F、定向 GREEN 10/0、四类完整 80/11F 与 BASE 70/11F 同名失败已对照（未写成通过）；独立 DeepSeek agent-2118 与 K3.1 Pro agent-2186 均 APPROVED；git diff --cached --check 0。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7e876f0865d5a33dda074da0b29d5983daed2b20c2620165652578284e7d5271",
+      "status": "reviewed",
+      "reason": "本批为非 JSON 工具结果日志 Task 2 提交门禁逐文件逐 hunk 自检：仅暂存 2 个批准项目文件加本 ledger；纳管 1 个生产 Java 文件 backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java（1 文件 3 hunks +8/−2：新增 org.apache.commons.lang3.Strings import、isJsonObjectDocument Javadoc 同步、blank 后 `{` 候选预检），测试文件 TranscriptEntriesTest.java（+151，按 v4 排除于指纹与 files）；IDEA Reformat Code 2026.3.1 format.bat -allowDefaults 1/1 OK 且格式化前后 SHA-256 一致无 diff；Maven -o -B -s maven-settings.xml -Djacoco.skip=true -DskipTests compile BUILD SUCCESS（Compiling 419 source files）；证据 implementation/json/red.log（TranscriptEntriesTest 47 run/3 fail/0 error，TranscriptWritePointsTest 19/0，合计 66/3/0）与 green.log（47/0/0 + 19/0/0 = 66/0/0）；最终指纹 sha256:7e876f0865d5a33dda074da0b29d5983daed2b20c2620165652578284e7d5271 与暂存 index 一致；独立 DeepSeek 审查 agent-2115 与 K3.1 Pro 终审 agent-2187（k3-final-review.md）均 APPROVED。",
+      "reviewedAt": "2026-12-27T13:39:06+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检（DeepSeek/deepseek-flash agent-2118）；独立 DeepSeek 审查 agent-2115（deepseek-review.md）与 K3.1 Pro 终审 agent-2187（k3-final-review.md）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "TranscriptEntries.isJsonObjectDocument 在 StringUtils.isBlank 早退后新增 `{` 候选预检：以 StringUtils.stripStart(text, null) 去除前导 Java 空白并用 Strings.CS.startsWith(..., \"{\") 判断；非左花括号候选直接返回 false、不进入 Jackson 解析、不记录日志；左花括号候选继续原 JSON_DOCUMENT_READER（FAIL_ON_TRAILING_TOKENS）与 JsonProcessingException catch，解析失败仍记录 WARN+Throwable 且只记长度；Javadoc 同步描述。",
+          "reason": "消除合法 plain text、数组、scalar/null、空白以及非 `{` 畸形 JSON 候选反复进入 Jackson 异常路径产生的 WARN+堆栈，同时保留以 `{` 开头的真实畸形对象与尾随/附件后缀告警。",
+          "impact": "仅改变非 `{` 候选是否调用 Jackson 与该路径是否记录 WARN；所有输入布尔返回值、submittedValues 门控与写入原文、resultText、状态字段、JSON_DOCUMENT_READER/mapper/catch 以及重复调用无缓存/去重语义保持不变；不涉及 Redis、SSE、模型协议、前端或持久化格式。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "1 文件 3 hunks（+8/−2）：import org.apache.commons.lang3.Strings；Javadoc 更新为进入解析前 stripStart 预检左花括号、非 object 候选不解析不记录日志、只有左花括号候选解析失败才 WARN+异常（仅长度）；isJsonObjectDocument 在 StringUtils.isBlank 返回 false 后新增 `if (!Strings.CS.startsWith(StringUtils.stripStart(text, null), \"{\")) return false;`，其余仍调用原 JSON_DOCUMENT_READER.readValue(text) 与原 catch；方法 16 行，未改 reader/mapper/catch/submittedValues/resultText；IDEA Reformat 前后 SHA-256 一致无 diff。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "无 pom/依赖变化；预检复用项目锁定的 Commons Lang StringUtils.stripStart（Character.isWhitespace 口径，符合 §2.3.1 去空白要求）与规范要求的 Strings.CS.startsWith（替代 3.18 已废弃的 StringUtils.startsWith），未新增依赖或手写空白解析器。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "isJsonObjectDocument 共 16 行（≤50）、圈复杂度远低于 20；新增 if 带显式大括号；Strings.CS.startsWith 符合 §2.3.2；Javadoc 使用多行块注释并同步当前行为；无集合返回、Lombok、Boolean、import、Tab 或缩进违规；IDEA Reformat 2026.3.1 format.bat -allowDefaults 前后 SHA-256 一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "非 `{` 候选在进入 Jackson 前返回 false，不再把合法 plain text 当异常控制流也不再输出 WARN；`{` 候选解析失败仍走原 catch 记录 WARN+JsonProcessingException 并保留 textLength 上下文、不打印原文；未新增静默 catch、吞异常或日志限流。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无前端、用户可见文案、i18n、卡片/滚动/表单或交互改动；仅后端工具结果 submittedValues 门控前的 JSON object 候选预检与 WARN 路径。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis 键/脚本/CAS、线程池、并发共享状态、SSE/模型 HTTP 协议或前端 API；预检只处理本地不可变 String，无共享可变状态或并发语义变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "预检采用 Java Character.isWhitespace 口径：BOM/NBSP 非 Java 空白直接 false 无 WARN，全角空格/`\\f` 被 stripStart 剥离后进入 Jackson 仍 false+WARN，SPACE/TAB/CR/LF 对象保持 true；测试锁定 BOM/NBSP/全角空格/`\\f`及普通 JSON 空白边界，未改 UTF-8 流解码、截断或分帧。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查最终暂存 2 项目文件（TranscriptEntries.java 1 文件 3 hunks +8/−2；TranscriptEntriesTest.java +151 按 v4 排除；ledger 自身除外）；最终指纹 sha256:7e876f0865d5a33dda074da0b29d5983daed2b20c2620165652578284e7d5271 与暂存 index 一致；git diff --cached --check 0；IDEA Reformat Code 2026.3.1 format.bat -allowDefaults 1/1 OK 且前后 SHA-256 一致无 diff；Maven -o -B -s maven-settings.xml -Djacoco.skip=true -DskipTests compile BUILD SUCCESS（Compiling 419 source files）；原始 RED 66 run/3 fail/0 error 与 GREEN 66 run/0 fail/0 error 证据见 implementation/json/red.log、green.log；独立 DeepSeek agent-2115 与 K3.1 Pro agent-2187 均 APPROVED。"
+        }
+      }
     }
   ]
 }

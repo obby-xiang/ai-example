@@ -1,5 +1,9 @@
 package com.example.configmgr.ai.history;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.context.RollingSummarizer;
 import com.example.configmgr.ai.context.ToolResultClearing;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -9,7 +13,11 @@ import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.assertj.core.api.InstanceOfAssertFactories;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -26,6 +34,24 @@ import static org.assertj.core.api.Assertions.assertThat;
  * B2 展示历史投影：工具原文优先取 pending.resultText、占位符/合成消息不写、entryId 稳定。
  */
 class TranscriptEntriesTest {
+
+	private Logger transcriptEntriesLogger;
+
+	private ListAppender<ILoggingEvent> logAppender;
+
+	@BeforeEach
+	void attachTranscriptEntriesLogger() {
+		this.transcriptEntriesLogger = (Logger) LoggerFactory.getLogger(TranscriptEntries.class);
+		this.logAppender = new ListAppender<>();
+		this.logAppender.start();
+		this.transcriptEntriesLogger.addAppender(this.logAppender);
+	}
+
+	@AfterEach
+	void detachTranscriptEntriesLogger() {
+		this.transcriptEntriesLogger.detachAppender(this.logAppender);
+		this.logAppender.stop();
+	}
 
 	@Test
 	void visibleReasoningToleratesNullCallsAndStates() {
@@ -504,6 +530,131 @@ class TranscriptEntriesTest {
 
 		assertThat(TranscriptEntries.toolCallState(pending, PendingToolCall.EXECUTED))
 				.doesNotContainKey("submittedValues");
+	}
+
+	@Test
+	void plainTextResultsDoNotEnterJacksonWarningPath() {
+		String first = "已打开任务 #1569。";
+		PendingToolCall firstPending = frontendResult(first);
+		Map<String, Object> firstState = TranscriptEntries.toolCallState(firstPending,
+				PendingToolCall.FRONTEND_RESULT);
+		Map<String, Object> firstRepeat = TranscriptEntries.toolCallState(firstPending,
+				PendingToolCall.FRONTEND_RESULT);
+
+		assertThat(firstState).doesNotContainKey("submittedValues");
+		assertThat(firstRepeat).isEqualTo(firstState);
+		assertThat(firstPending.getResultText()).isEqualTo(first);
+		assertThat(firstPending.getStatus()).isEqualTo(PendingToolCall.FRONTEND_RESULT);
+
+		String second = "已提交：导出范围 华北";
+		PendingToolCall secondPending = frontendResult(second);
+		assertThat(TranscriptEntries.toolCallState(secondPending, PendingToolCall.FRONTEND_RESULT))
+				.doesNotContainKey("submittedValues");
+		Map<String, Object> fromStates = TranscriptEntries.statesFrom(List.of(secondPending),
+				Map.of(secondPending.getToolCallId(), PendingToolCall.FRONTEND_RESULT));
+		assertThat(fromStates).containsOnlyKeys(secondPending.getToolCallId());
+		assertThat(fromStates.get(secondPending.getToolCallId()))
+				.asInstanceOf(InstanceOfAssertFactories.MAP)
+				.doesNotContainKey("submittedValues");
+		assertThat(secondPending.getResultText()).isEqualTo(second);
+		assertThat(secondPending.getStatus()).isEqualTo(PendingToolCall.FRONTEND_RESULT);
+		assertThat(warnEvents()).isEmpty();
+	}
+
+	@Test
+	void legalObjectResultsKeepParsingWithoutWarnings() {
+		String raw = "{\"region\":\"HB\",\"compress\":true}";
+		assertThat(stateFor(raw)).containsEntry("submittedValues", raw);
+
+		String padded = " \n\t{\"region\":\"HB\"}\r\n";
+		PendingToolCall paddedPending = frontendResult(padded);
+		assertThat(TranscriptEntries.toolCallState(paddedPending, PendingToolCall.FRONTEND_RESULT))
+				.containsEntry("submittedValues", padded);
+		assertThat(paddedPending.getResultText()).isEqualTo(padded);
+		assertThat(warnEvents()).isEmpty();
+	}
+
+	@Test
+	void nonObjectJsonAndBlankResultsDoNotWarn() {
+		for (String raw : List.of("[]", "[{\"region\":\"HB\"}]", "\"HB\"", "42", "true", "null", "", "   ",
+				"\t\n")) {
+			assertNonObjectWithoutWarnings(raw);
+		}
+		assertThat(warnEvents()).isEmpty();
+	}
+
+	@Test
+	void malformedObjectsStartingWithBraceStillWarnWithThrowable() {
+		for (String raw : List.of("{\"region\":\"HB\"", "{", "{bad}", "{\"region\":\"HB\"}{\"region\":\"SH\"}",
+				"{\"region\":\"HB\"}\n已提交，稍后可在卡片中查看",
+				"{\"fileId\":\"f-1\"}\n附件元数据（仅文件名/大小/fileId，文件内容不在上下文中）："
+						+ "report=月报.xlsx（12 字节，fileId=f-1）")) {
+			assertMalformedObjectWarns(raw);
+		}
+	}
+
+	@Test
+	void repeatedMalformedObjectStillWarnsPerCallAndKeepsState() {
+		String raw = "{\"region\":\"HB\"";
+		PendingToolCall pending = frontendResult(raw);
+
+		Map<String, Object> first = TranscriptEntries.toolCallState(pending, PendingToolCall.FRONTEND_RESULT);
+		Map<String, Object> second = TranscriptEntries.toolCallState(pending, PendingToolCall.FRONTEND_RESULT);
+
+		assertThat(first).doesNotContainKey("submittedValues");
+		assertThat(second).isEqualTo(first);
+		assertThat(pending.getResultText()).isEqualTo(raw);
+		assertThat(warnEvents()).hasSize(2);
+	}
+
+	@Test
+	void malformedNonObjectCandidatesDoNotWarn() {
+		for (String raw : List.of("[1,2", "\"abc", "tru", "nul")) {
+			assertNonObjectWithoutWarnings(raw);
+		}
+		assertThat(warnEvents()).isEmpty();
+	}
+
+	@Test
+	void leadingBomNbspFullwidthSpaceAndControlWhitespaceFollowMatrix() {
+		assertNonObjectWithoutWarnings("\uFEFF{\"region\":\"HB\"}");
+		assertNonObjectWithoutWarnings("\u00A0{\"region\":\"HB\"}");
+		assertThat(warnEvents()).isEmpty();
+
+		assertMalformedObjectWarns("\u3000{\"region\":\"HB\"}");
+		assertMalformedObjectWarns("\f{\"region\":\"HB\"}");
+
+		this.logAppender.list.clear();
+		String whitespacePadded = " \t\r\n{\"region\":\"HB\"} \t\n";
+		assertThat(stateFor(whitespacePadded)).containsEntry("submittedValues", whitespacePadded);
+		assertThat(warnEvents()).isEmpty();
+	}
+
+	private List<ILoggingEvent> warnEvents() {
+		return this.logAppender.list.stream()
+			.filter(event -> event.getLevel() == Level.WARN)
+			.toList();
+	}
+
+	private void assertNonObjectWithoutWarnings(String raw) {
+		PendingToolCall pending = frontendResult(raw);
+		assertThat(TranscriptEntries.toolCallState(pending, PendingToolCall.FRONTEND_RESULT))
+				.as("input=%s", raw).doesNotContainKey("submittedValues");
+		assertThat(pending.getResultText()).isEqualTo(raw);
+	}
+
+	private void assertMalformedObjectWarns(String raw) {
+		this.logAppender.list.clear();
+		PendingToolCall pending = frontendResult(raw);
+
+		assertThat(TranscriptEntries.toolCallState(pending, PendingToolCall.FRONTEND_RESULT))
+				.as("input=%s", raw).doesNotContainKey("submittedValues");
+		assertThat(pending.getResultText()).isEqualTo(raw);
+		assertThat(warnEvents()).as("input=%s", raw).singleElement().satisfies(event -> {
+			assertThat(event.getLevel()).isEqualTo(Level.WARN);
+			assertThat(event.getFormattedMessage()).contains("textLength=" + raw.length());
+			assertThat(event.getThrowableProxy()).isNotNull();
+		});
 	}
 
 	@Test

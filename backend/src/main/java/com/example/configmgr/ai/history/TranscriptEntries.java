@@ -21,6 +21,7 @@ import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -419,14 +420,19 @@ public final class TranscriptEntries {
      * <p>只有对象能承载"提交值"；数组、标量与 {@code null} 不是表单值，坏 JSON 与普通文本同理。
      * 校验必须覆盖整段原文：{@code readTree} 只认首个根节点，对象后附另一个 JSON 或说明文本
      * 都会被它漏过。故用 {@link AiJsonUtils#OBJECT_MAPPER} 派生、启用
-     * {@link DeserializationFeature#FAIL_ON_TRAILING_TOKENS} 的 {@link ObjectReader} 做完整文档校验；
-     * 不可解析按非 JSON 对象处理，记录 WARN（仅长度，不记原文）。
+     * {@link DeserializationFeature#FAIL_ON_TRAILING_TOKENS} 的 {@link ObjectReader} 做完整文档校验。
+     * 进入解析前先去除前导 Java 空白并预检首个字符是否为左花括号（{@code &#123;}）：非该候选直接按
+     * 普通文本返回 false，不进入解析、不记录日志；只有左花括号候选解析失败时才按非 JSON 对象处理，
+     * 记录 WARN 与异常（仅长度，不记原文）。
      *
      * @param text 工具结果原文，可为空
      * @return 整段原文是 JSON 对象文档时为 {@code true}
      */
     private static boolean isJsonObjectDocument(String text) {
         if (StringUtils.isBlank(text)) {
+            return false;
+        }
+        if (!Strings.CS.startsWith(StringUtils.stripStart(text, null), "{")) {
             return false;
         }
         try {
