@@ -27,7 +27,7 @@ import {
   type ToolRunStatus
 } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
-import { isBlankText, isStartLaunchTool } from '@/utils/blocks'
+import { isBlankText, isStartLaunchTool, parseReviewAssignmentResult } from '@/utils/blocks'
 import { parseToolArgs } from '@/utils/frontend-tools'
 import { parseImportPrepareSubmission } from '@/utils/import-prepare-submission'
 import { translate } from '@/composables/useCopy'
@@ -756,7 +756,8 @@ function confirmDecisionOutcome(frame: { decision?: unknown; status?: unknown })
  * 错误类型均不恢复（不写 `submittedValues`）。
  */
 export function submittedValuesFromResult(name: string, result: string | null | undefined): Record<string, unknown> | null {
-  if ((name !== GENERATIVE_FORM_TOOL && name !== 'start_export' && name !== 'start_precheck')
+  if ((name !== GENERATIVE_FORM_TOOL && name !== 'start_export' && name !== 'start_precheck'
+          && name !== 'start_review')
       || typeof result !== 'string' || result === '') {
     return null
   }
@@ -773,6 +774,10 @@ export function submittedValuesFromResult(name: string, result: string | null | 
   if (name === 'start_precheck') {
     const submission = parseImportPrepareSubmission(parsed)
     return submission === null ? null : submission as unknown as Record<string, unknown>
+  }
+  if (name === 'start_review') {
+    const reviewResult = parseReviewAssignmentResult(parsed)
+    return reviewResult === null ? null : reviewResult as unknown as Record<string, unknown>
   }
   return parsed as Record<string, unknown>
 }
@@ -988,6 +993,9 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
                   ? translate('ai.panel.toolKindMismatch')
                   : '该工具不在当前工作区上下文的披露范围内，未执行')
         : rejected ? (existing?.reason ?? '用户拒绝执行') : null
+      const reviewResult = frame.name === 'start_review' && status === 'succeeded' && !blocked && !rejected
+        ? submittedValuesFromResult('start_review', frame.result)
+        : null
       upsertToolPart(message, {
         toolCallId: frame.toolCallId,
         name: frame.name,
@@ -1015,6 +1023,9 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         reason,
         requiresAction: false
       })
+      if (reviewResult) {
+        canWriteSubmittedValuesToMessage(message, frame.toolCallId, reviewResult, { overwrite: false })
+      }
       break
     }
     case 'confirm_request':

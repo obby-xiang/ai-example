@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
 import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage, ToolPart } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
 import { mirrorStorageKey } from '@/utils/ai-identity'
@@ -29,6 +30,13 @@ const api = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
+vi.mock('@/api/definitions', () => ({
+  definitionsApi: {
+    listDefinitions: vi.fn(async () => [
+      { code: 'A', name: '甲', level: 'GLOBAL', description: '', sortOrder: 1, fields: [] }
+    ])
+  }
+}))
 
 class ResizeObserverStub {
   observe(): void {}
@@ -56,17 +64,32 @@ const NAV_TOOL_ID = 'nav-restore'
 const CONFIRM_ARGS = JSON.stringify({ taskType: 'EXPORT', title: '待决恢复验收', defCodes: [] })
 const GF_ARGS = JSON.stringify({
   form: {
-    purpose: 'ASSIGN_REVIEWER',
-    title: '选择复核人',
+    purpose: 'SELECT_DEFINITIONS',
+    title: '选择配置项',
     fields: [{
-      key: 'reviewerId',
-      label: '复核人',
-      type: 'single_select',
+      key: 'defCodes',
+      label: '配置项',
+      type: 'multi_select',
       required: true,
-      options: [{ value: '102', label: '复核人02' }, { value: '103', label: '复核人03' }]
+      options: [{ value: 'A', label: '甲' }],
+      defaultValue: ['A']
     }]
   }
 })
+const REVIEW_PREFLIGHT = {
+  target: {
+    review: {
+      taskId: '3',
+      precheckJobId: '41',
+      reviewerId: null,
+      options: [{ value: '102', label: '复核人02' }, { value: '103', label: '复核人03' }]
+    }
+  },
+  impact: '批准后把当前任务提交给所选复核人。',
+  checks: [],
+  reportHash: 'hash-review'
+}
+const REVIEW_TOOL_ID = 'sr-restore'
 const NAV_ARGS = JSON.stringify({ page: 'tasks' })
 
 function mirrorMessage(id: string, role: 'user' | 'assistant', text: string): ChatMessage {
@@ -178,8 +201,8 @@ function toolPartOf(toolCallId: string): ToolPart | null {
 async function mountPanel(options: { realForm?: boolean } = {}): Promise<ReturnType<typeof mount>> {
   const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
   const global = options.realForm
-    ? { stubs: { ...stubs, FormRenderer: false } }
-    : { stubs: { ...stubs } }
+    ? { plugins: [ElementPlus], stubs: { ...stubs, FormRenderer: false } }
+    : { plugins: [ElementPlus], stubs: { ...stubs } }
   const wrapper = mount(AiPanel, { global })
   await flushPromises()
   return wrapper
@@ -705,5 +728,59 @@ describe('待决卡恢复归属与执行顺序：过期镜像', () => {
     expect(store.messages.some((message) => message.pendingCall !== null)).toBe(false)
     expect(api.confirm).not.toHaveBeenCalled()
     expect(api.cancel).toHaveBeenCalledTimes(1)
+  }, 20000)
+
+  it('过期镜像 start_review：恢复同一张专用确认卡并保留 target.review/options，不重调模型/分配', async () => {
+    writeStaleMirror(STALE_RUN)
+    api.history.mockResolvedValue(historyWithPendingTool(
+      REVIEW_TOOL_ID, 'start_review', '{}', 'CONFIRM', { preflight: REVIEW_PREFLIGHT }
+    ))
+    api.runsCurrent.mockResolvedValue(snapshot([{
+      ...pendingEntry(REVIEW_TOOL_ID, 'CONFIRM', 'start_review', '{}'),
+      preflight: REVIEW_PREFLIGHT
+    }]))
+    const store = useAiStore()
+
+    await store.loadHistory()
+    await flushPromises()
+    await flushPromises()
+
+    const part = toolPartOf(REVIEW_TOOL_ID)
+    expect(part).toMatchObject({
+      name: 'start_review', kind2: 'CONFIRM', status: 'pending', requiresAction: true
+    })
+    expect(part?.preflight?.target.review).toMatchObject({
+      taskId: '3', precheckJobId: '41',
+      options: [{ value: '102', label: '复核人02' }, { value: '103', label: '复核人03' }]
+    })
+    expect(part?.submittedValues).toBeUndefined()
+    expect(store.activeForm).toBeNull()
+    expect(api.confirm).not.toHaveBeenCalled()
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
+    expect(api.chat).not.toHaveBeenCalled()
+
+    const reattachAfterFirst = api.reattachRun.mock.calls.length
+    expect(reattachAfterFirst).toBe(1)
+    store.writeMirrorNow()
+    await store.loadHistory()
+    await flushPromises()
+    await flushPromises()
+
+    expect(toolPartOf(REVIEW_TOOL_ID)).toMatchObject({ requiresAction: true, status: 'pending' })
+    const occurrences = store.messages
+      .flatMap((message) => message.parts)
+      .filter((candidate) => candidate.kind === 'tool' && candidate.toolCallId === REVIEW_TOOL_ID)
+    expect(occurrences).toHaveLength(1)
+    expect(api.reattachRun.mock.calls.length).toBe(reattachAfterFirst)
+    expect(api.confirm).not.toHaveBeenCalled()
+    expect(api.chat).not.toHaveBeenCalled()
+
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-testid="start-review-card"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="card-title-sr-restore"]').text()).toBe('提交复核')
+    expect(wrapper.find('[data-testid="start-review-option-102"]').exists()).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
+    wrapper.unmount()
   }, 20000)
 })

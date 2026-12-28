@@ -72,6 +72,18 @@ export type PendingStatus =
  * （`taskId` 不存在），卡头因此走「创建…任务」句式，不套 `任务 #<id>` 模板。</li>
  * </ul>
  */
+export interface ToolPreflightReviewOption {
+  value: string
+  label: string
+}
+
+export interface ToolPreflightReviewTarget {
+  taskId: string | null
+  precheckJobId: string | null
+  reviewerId: string | null
+  options: ToolPreflightReviewOption[]
+}
+
 export interface ToolPreflightTarget {
   /** 任务 id（demo 卡面渲染为「任务 #5」）；`create_task` 无此键 */
   taskId?: string | number
@@ -81,6 +93,8 @@ export interface ToolPreflightTarget {
   type?: string
   /** 任务状态（demo：「进行中」）；`create_task` 无此键 */
   status?: string
+  /** start_review 动作预检：任务/预检/显式复核人与服务端候选（`reviewerId` 为 null 表示未指定） */
+  review?: ToolPreflightReviewTarget
   /** Excel 写入工具：当前/目标 Workbook ID 与名称（D0） */
   workbookId?: string
   workbookName?: string

@@ -135,6 +135,21 @@ export interface ImportPrepareSubmission {
   serverFiles: ImportPrepareSubmissionServerFile[]
 }
 
+/** start_review 批准时随 /api/ai/confirm 携带的复核人白名单提交值。 */
+export interface ReviewSubmission {
+  reviewerId: string
+}
+
+/** start_review 权威工具结果（ReviewAssignmentForm.successResultJson）。 */
+export interface ReviewAssignmentResult {
+  taskId: string | null
+  reviewerId: string | null
+  reviewerName: string
+  reviewStatus: string | null
+  currentStep: string
+  reviewPrecheckJobId: string | null
+}
+
 /** HITL 确认/拒绝请求体（POST /api/ai/confirm）。 */
 export interface ConfirmRequest {
   runId: string
@@ -147,6 +162,8 @@ export interface ConfirmRequest {
   input?: ExportJobInput
   /** 仅批准 start_precheck 时携带的导入准备白名单元数据；拒绝/取消及其它工具不得携带。 */
   importSubmission?: ImportPrepareSubmission
+  /** 仅批准 start_review 时携带的复核人白名单提交值；拒绝/取消及其它工具不得携带。 */
+  reviewSubmission?: ReviewSubmission
 }
 
 /** 前端确认调用选项（仅本地控制，不进入 POST /api/ai/confirm 请求体）。 */

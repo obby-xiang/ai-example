@@ -851,6 +851,112 @@
           "reason": "r6 已批准 diff 7007 行/38 路径，应用后 38 路径 Git blob 与 start-review-action-worktree 全一致；IDEA Reformat 仅 2 文件机械空白，主仓 hash 前后一致；交付 worktree clean compile 422 源文件 BUILD SUCCESS，目标 3 类测试 92 项 0F/0E/0S（ToolPreflightServiceTest 79、ConfirmGateReviewAssignmentTest 11、AiControllerConfirmReviewRejectionTest 2），无 BASE 既有失败项；真实模型/浏览器/E2E/服务/全量测试 NOT_RUN，提交前不绕过 pre-commit。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:96c5a2566a33053d465c5ddb59e6e09ee0a1961e83b4ef64a51027c8960faa52",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 自检 start_review 前端 r2 已批准 diff：15 个跟踪修改 + 2 个未跟踪新文件共 17 路径（12 个非测试纳管文件 + 5 个测试文件），与 start-review-frontend-worktree 逐字节一致；StartReviewCard 专用确认卡、AI 面板接入、reviewSubmission 白名单映射与同步、旧 ASSIGN_REVIEWER 表单清理、权威结果解析（含空白 reviewerName 接受与 reviewerId 回退）及中英文案均符合批准设计；定向 Vitest、BASE 失败对照、typecheck/lint/build 通过，真实模型/浏览器/E2E NOT_RUN。",
+      "reviewedAt": "2026-12-28T11:45:33+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检与交付执行 agent-2118（DeepSeek/deepseek-flash）；独立 DeepSeek 复核 start-review-frontend-r2-deepseek-review.md APPROVED；K3.1 Pro 终审 start-review-frontend-k3-final-review.md APPROVED",
+      "specChanges": [
+        {
+          "change": "start_review 前端改为 KIND_CONFIRM 专用复核人参数卡，提交使用 reviewSubmission={reviewerId} 白名单，权威结果仅来自后端工具结果/历史 TOOL responseData；删除旧 ASSIGN_REVIEWER 独立 generative_form 消费链与 start_review 全状态隐藏规则",
+          "reason": "落实已批准的 2026-12-27-start-review-action-tool-design.md 单一动作链规格，避免无参先成功、旧 purpose 双轨和本地伪造复核事实",
+          "impact": "影响 AiPanel 卡片分发、StartReviewCard、FormRenderer/form-schema、store confirm/历史恢复、parts/blocks 解析与中英文 i18n；其他 CONFIRM、SELECT_DEFINITIONS、导出筛选与导入准备卡保持"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "删除 shouldShowToolPart/canCopyToolPart 的 start_review 隐藏与复制排除、旧 ASSIGN_REVIEWER 标题映射；待决/提交中与只读分支分别接入 StartReviewCard 且不渲染 hitl-gate/独立 GF；decide 输入联合类型加入 ReviewSubmission，保留普通 CONFIRM、导出筛选与导入准备卡路径。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/FormRenderer.vue",
+          "status": "checked",
+          "reason": "删除 ASSIGN_REVIEWER 专用 single_select empty 提示、reviewSummaryRows facts、isReviewSubmitBlocked 及其 imports/template 分支；SELECT_DEFINITIONS 的选项加载、快照提交与固定筛选渲染路径不变。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/StartReviewCard.vue",
+          "status": "checked",
+          "reason": "新增专用确认卡：只读 preflight.target.review.options 闭集，缺省不预选、显式合法候选预填、空候选提示并禁提交可取消、提交中/业务保护禁用；只读展示权威结果 reviewerName/currentStep/reviewStatus，空或仅空白 reviewerName 回退 reviewerId，不直出结果 JSON。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "新增 tool.start_review.title/summary 与 ai.startReview 复核人/提交/取消/空候选/步骤状态英文字样，删除旧 ai.gf.purpose.assignReviewer、reviewAssignment 与旧复核错误文案；其他工具与表单文案保持。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "新增 tool.start_review.title/summary 与 ai.startReview 中文文案并与英文称谓一致，删除旧 ASSIGN_REVIEWER purpose/reviewAssignment 复核文案；其他工具与表单文案保持。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "confirm 仅对批准 start_review 将白名单 {reviewerId} 映射 reviewSubmission，缺失/非法本地 400 拒绝且不请求/不写 submittedValues；成功与 409 幂等受理各同步 import.syncReview 一次，失败/取消/停止/未知不触发；markGateSyncing 保留已有权威 submittedValues；历史成功从 TOOL responseData 严格解析；删除旧 GF 复核提交与拒绝分支。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "新增 ReviewSubmission 与 ReviewAssignmentResult 类型并在 ConfirmRequest 增加 reviewSubmission 可选白名单字段；既有 input/importSubmission 与确认响应类型保持。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "为 ToolPreflightTarget 增加 review 目标及 ToolPreflightReviewOption/Target 类型，taskId/precheckJobId/reviewerId/options 与后端 preflight target 形状一致，实时与历史摘要共用。"
+        },
+        {
+          "path": "frontend/src/types/form-schema.ts",
+          "status": "checked",
+          "reason": "删除 ASSIGN_REVIEWER_FORM_PURPOSE、REVIEWER_FIELD_KEY、复核 schema/字段/选项解析及用途分支，parseFormSchema 仅接受 SELECT_DEFINITIONS；选择卡字段校验和固定筛选共享 schema 类型保持。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "新增 reviewTargetOf、parseReviewAssignmentResult、reviewResultOf、startReviewInitialReviewerId、hasStartReviewResult、isStartReviewSubmitting；parseReviewAssignmentResult 接受字符串空/仅空白 reviewerName 并继续拒绝缺失/null/非字符串；调整只读/提交中/状态判定支持 start_review 且不改导出/预检启动工具语义。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "submittedValuesFromResult 增加 start_review 严格结果解析；tool_result 成功帧仅在权威 JSON 合法时 first-wins 写 submittedValues，失败/取消/非 JSON 不写入，既有前端工具与导出/预检路径保持。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "摘要模板新增 start_review 走 tool.start_review.summary；其他工具摘要映射与参数读取保持。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖或配置；前端复用 lodash isEmpty/trim、既有 Tailwind 卡片样式与 syncReviewTaskAfterAccepted；预检候选与权威结果解析集中在 blocks.ts helper，未复制第二套解析逻辑。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本批无后端 Java 改动；前端沿用 Vue 3 script setup/TypeScript 与现有类型命名，decide/confirm 仅扩展最小联合类型；vue-tsc --noEmit、eslint src 与构建均退出 0。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "不新增吞异常或限流逻辑；非法 reviewerSubmission 以本地可重试 ApiError 拒绝且不伪造成功；StartReviewCard 只展示权威人读字段与 reviewerId 回退，不输出原始结果 JSON 或敏感信息。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "专用卡缺省不预选、显式合法候选预填、候选闭集、空候选禁提交可取消、提交中禁用并显示进度；只读权威结果空/空白名称回退 reviewerId；中英文复核人称谓与步骤/状态一致，旧独立复核表单入口删除。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅批准 start_review 携带 reviewSubmission={reviewerId} 且不与 input/importSubmission 混用；同 toolCallId 防重与 409 guard 复用，成功/409 同步一次，409 不覆盖先到权威 submittedValues；权威结果只来自工具结果帧与历史 TOOL responseData；未改后端 Redis/confirm 契约。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 编解码、SSE 分帧、代理对/字素簇或截断逻辑；仅新增 JSON 结果严格解析、字符串空白判断与 i18n JSON 文案，不涉及流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已批准 r2 diff 3715 行/17 路径应用后 17 路径字节与 Git blob 均与 start-review-frontend-worktree 一致；交付 worktree 定向 Vitest 199 passed/93 failed（93 项与 BASE base-parts-fail.txt 名单一致）、聚焦 58/58（含 6 项空白 reviewerName 回归）、typecheck/lint/build 退出 0；真实模型/浏览器/E2E/服务 NOT_RUN，未绕过 pre-commit。"
+        }
+      }
     }
   ]
 }

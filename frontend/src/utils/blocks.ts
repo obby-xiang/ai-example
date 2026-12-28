@@ -11,8 +11,8 @@
  * {@link isBlockExpanded}，用户触碰记录存 store 的 `expandedBlocks`（会话内内存态）。
  */
 import {isEmpty, isFinite, isNil, isObjectLike, last, toUpper, trim} from 'lodash'
-import {GENERATIVE_FORM_TOOL, type ImportPrepareSubmission, type MessagePart, type ReasoningPart, type ToolPart, type ToolRunStatus} from '@/types/ai'
-import type {SseExportFilterPending, SseImportPreparePending, ToolPreflight, ToolPreflightSummary} from '@/types/sse'
+import {GENERATIVE_FORM_TOOL, type ImportPrepareSubmission, type MessagePart, type ReasoningPart, type ReviewAssignmentResult, type ToolPart, type ToolRunStatus} from '@/types/ai'
+import type {SseExportFilterPending, SseImportPreparePending, ToolPreflight, ToolPreflightReviewOption, ToolPreflightReviewTarget, ToolPreflightSummary} from '@/types/sse'
 import {parseImportPrepareSubmission} from '@/utils/import-prepare-submission'
 import {DEFINITION_DISPLAY_SNAPSHOT_KEY, parseFormSchema, type FormSpec} from '@/types/form-schema'
 import {conditionSummaryText, conditionSummaryView, isConditionEmpty, type ConditionOperator, type ConditionSummaryView, type FieldQueryCondition} from '@/types/condition'
@@ -384,6 +384,97 @@ export function importPreparePendingOf(part: ToolPart): SseImportPreparePending 
             .filter((code) => code !== '')
         : []
     return {taskId, defCodes}
+}
+
+/**
+ * `start_review` 预检目标：只从权威 `preflight.target.review` 读取，
+ * `options` 收敛为 `{value,label}` 闭集；缺省/非法形状一律空候选（仍可查看与取消）。
+ */
+export function reviewTargetOf(part: ToolPart | null | undefined): ToolPreflightReviewTarget | null {
+    if (!part || part.name !== 'start_review') {
+        return null
+    }
+    const raw = part.preflight?.target?.review
+    if (!isObjectLike(raw) || Array.isArray(raw)) {
+        return null
+    }
+    const record = raw as unknown as Record<string, unknown>
+    const options: ToolPreflightReviewOption[] = []
+    const seen = new Set<string>()
+    for (const item of Array.isArray(record.options) ? record.options : []) {
+        if (!isObjectLike(item) || Array.isArray(item)) {
+            continue
+        }
+        const option = item as Record<string, unknown>
+        if (typeof option.value !== 'string' || option.value === '' || seen.has(option.value)) {
+            continue
+        }
+        seen.add(option.value)
+        options.push({
+            value: option.value,
+            label: typeof option.label === 'string' && option.label !== '' ? option.label : option.value
+        })
+    }
+    const reviewerId = typeof record.reviewerId === 'string' && record.reviewerId !== ''
+        ? record.reviewerId
+        : null
+    return {
+        taskId: toTaskIdText(record.taskId),
+        precheckJobId: toTaskIdText(record.precheckJobId),
+        reviewerId,
+        options
+    }
+}
+
+/** 严格解析后端 `ReviewAssignmentForm.successResultJson` 权威结果；不明形状一律不采用。 */
+export function parseReviewAssignmentResult(value: unknown): ReviewAssignmentResult | null {
+    if (!isObjectLike(value) || Array.isArray(value)) {
+        return null
+    }
+    const raw = value as Record<string, unknown>
+    const allowed = new Set(['taskId', 'reviewerId', 'reviewerName', 'reviewStatus', 'currentStep', 'reviewPrecheckJobId'])
+    if (Object.keys(raw).some((key) => !allowed.has(key))) {
+        return null
+    }
+    const nullableString = (item: unknown): string | null | undefined => item === null
+        ? null
+        : typeof item === 'string' ? item : undefined
+    const reviewerId = raw.reviewerId
+    if (typeof reviewerId !== 'string' || !/^[1-9][0-9]*$/.test(reviewerId)) {
+        return null
+    }
+    if (typeof raw.reviewerName !== 'string'
+        || typeof raw.currentStep !== 'string' || raw.currentStep === '') {
+        return null
+    }
+    const taskId = nullableString(raw.taskId)
+    const reviewStatus = nullableString(raw.reviewStatus)
+    const reviewPrecheckJobId = nullableString(raw.reviewPrecheckJobId)
+    if (taskId === undefined || reviewStatus === undefined || reviewPrecheckJobId === undefined) {
+        return null
+    }
+    return {
+        taskId,
+        reviewerId,
+        reviewerName: raw.reviewerName,
+        reviewStatus,
+        currentStep: raw.currentStep,
+        reviewPrecheckJobId
+    }
+}
+
+/** `start_review` 段上的权威结果（仅来自后端结果 JSON / 历史响应）。 */
+export function reviewResultOf(part: ToolPart): ReviewAssignmentResult | null {
+    return part.name === 'start_review' ? parseReviewAssignmentResult(part.submittedValues) : null
+}
+
+/** 显式合法 reviewerId 才预填；缺省/非候选值一律不预选。 */
+export function startReviewInitialReviewerId(part: ToolPart): string {
+    const target = reviewTargetOf(part)
+    if (!target || target.reviewerId === null) {
+        return ''
+    }
+    return target.options.some((option) => option.value === target.reviewerId) ? target.reviewerId : ''
 }
 
 /** 统一入口：ToolPart 走 WeakMap；原串走有界 LRU；空值直接 null。 */
@@ -849,6 +940,19 @@ export function startLaunchSubmissionOf(
     return null
 }
 
+/** `start_review` 是否已有后端权威结果（仅成功工具结果 JSON / 历史响应）。 */
+export function hasStartReviewResult(part: ToolPart): boolean {
+    return reviewResultOf(part) !== null
+}
+
+/** `start_review` 提交中：已批准进入执行、但权威结果尚未到达。 */
+export function isStartReviewSubmitting(part: ToolPart): boolean {
+    return part.name === 'start_review'
+        && part.decision === 'approved'
+        && part.status === 'running'
+        && !hasStartReviewResult(part)
+}
+
 /** 启动工具是否已有权威提交快照（有效 submittedValues 或完整 preflight submission）。 */
 export function hasStartSubmissionSnapshot(part: ToolPart): boolean {
     if (part.name === 'start_precheck') {
@@ -859,11 +963,17 @@ export function hasStartSubmissionSnapshot(part: ToolPart): boolean {
         return isObjectLike(part.submittedValues)
             && Array.isArray((part.submittedValues as Record<string, unknown>).items)
     }
+    if (part.name === 'start_review') {
+        return hasStartReviewResult(part)
+    }
     return false
 }
 
 /** 提交中：提前批准帧已到（approved + running），但尚无权威提交快照。 */
 export function isStartToolSubmitting(part: ToolPart): boolean {
+    if (part.name === 'start_review') {
+        return isStartReviewSubmitting(part)
+    }
     return isStartLaunchTool(part.name)
         && part.decision === 'approved'
         && part.status === 'running'
@@ -874,6 +984,14 @@ export function isStartToolSubmitting(part: ToolPart): boolean {
 const NON_DECISION_STATUSES: ReadonlySet<ToolRunStatus> = new Set(['pending', 'blocked', 'unknown', 'skipped'])
 
 export function isReadOnlyCard(part: ToolPart): boolean {
+    if (part.name === 'start_review') {
+        if (hasStartReviewResult(part) && part.decision !== 'rejected' && part.decision !== 'cancel') {
+            return true
+        }
+        if (isStartReviewSubmitting(part)) {
+            return false
+        }
+    }
     if (part.requiresAction) {
         return false
     }
@@ -991,6 +1109,24 @@ function statusReadOnlyState(part: ToolPart): ReadOnlyState {
 }
 
 export function readOnlyStateOf(part: ToolPart): ReadOnlyState {
+    if (part.name === 'start_review') {
+        if (part.status === 'cancelled' || part.decision === 'cancel') {
+            return 'cancelled'
+        }
+        if (part.status === 'rejected' || part.decision === 'rejected') {
+            return 'rejected'
+        }
+        if (part.status === 'failed') {
+            return 'failed'
+        }
+        if (part.status === 'blocked' || part.status === 'skipped') {
+            return 'notExecuted'
+        }
+        if (part.status === 'expired') {
+            return 'expired'
+        }
+        return hasStartReviewResult(part) || part.status === 'succeeded' ? 'submitted' : 'expired'
+    }
     if (part.name === GENERATIVE_FORM_TOOL) {
         return formReadOnlyState(part)
     }
@@ -1148,6 +1284,9 @@ export function cardStatusOf(part: ToolPart, options: CardStatusOptions = {}): C
     if (isReadOnlyCard(part)) {
         const state = readOnlyStateOf(part)
         return {key: state, label: translate(readOnlyLabelKeyOf(part, state)), tone: readOnlyToneOf(part, state)}
+    }
+    if (isStartReviewSubmitting(part)) {
+        return {key: 'submitting', label: translate('ai.card.status.submitting'), tone: 'primary'}
     }
     if (isFormAwaitingOutcome(part)) {
         return {key: 'submitted', label: translate(READ_ONLY_LABEL_KEY.submitted), tone: READ_ONLY_TONE.submitted}

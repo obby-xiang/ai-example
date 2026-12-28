@@ -509,6 +509,17 @@
                                   :submit-handler="readonlyImportPrepareSubmitHandler"
                               />
                             </template>
+                            <template v-else-if="part.name === 'start_review'">
+                              <StartReviewCard
+                                  :part="part"
+                                  readonly
+                                  :submitting="false"
+                                  :business-write-blocked="true"
+                                  :server-error="part.reason"
+                                  :read-only-reason="readOnlyReasonText(part) || null"
+                                  :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
+                              />
+                            </template>
                             <template v-else-if="part.name !== GENERATIVE_FORM_TOOL">
                               <div
                                   :class="['flex max-h-[min(280px,35vh)] flex-col gap-[8px] overflow-y-auto', SCROLLBAR_CLASS]">
@@ -663,7 +674,7 @@
                                   <!-- 确认卡保持单层：标题直接表达动作，字段表只保留必要业务参数，
                                        状态仅由卡头 chip 表达；不重复操作行或后端开发向说明。
                                        待决与只读卡均保留必要后果。 -->
-                                  <div v-if="!exportFilterPending(part) && !importPreparePending(part)" data-testid="hitl-gate">
+                                  <div v-if="!exportFilterPending(part) && !importPreparePending(part) && part.name !== 'start_review'" data-testid="hitl-gate">
                                     <!-- 字段表在内滚动；后果说明与操作按钮在外。 -->
                                     <div
                                         v-if="!isEmpty(gateRows(part))"
@@ -732,6 +743,19 @@
                                       :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part)"
                                       :launch-handler="(input) => decide(true, part.toolCallId, input)"
                                       @update:model-value="part.exportFilterDraft = $event"
+                                      @cancel="decide(false, part.toolCallId)"
+                                  />
+                                  <!-- 宿主待决 start_review：专用复核卡替代通用确认卡面（只读预检候选与显式值，
+                                       提交映射 reviewSubmission 走同一 decide / ai.confirm）。 -->
+                                  <StartReviewCard
+                                      v-else-if="part.name === 'start_review'"
+                                      :part="part"
+                                      :submitting="isStartToolSubmitting(part)"
+                                      :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part) || isSessionExpiredReadOnly"
+                                      :readonly="isSessionExpiredReadOnly"
+                                      :read-only-reason="isSessionExpiredReadOnly ? readOnlyReasonText(part) || null : null"
+                                      :server-error="part.reason"
+                                      @submit="(submission) => decide(true, part.toolCallId, submission, {propagateError: true})"
                                       @cancel="decide(false, part.toolCallId)"
                                   />
                                   <!-- 宿主待决 start_precheck：专用准备卡替代通用确认卡面（不渲染第二张确认卡，
@@ -1396,6 +1420,7 @@ import {escapeProtocolTagLiterals, projectToolResultText} from '@/utils/display-
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import ImportPrepareCard from '@/components/AiPanel/ImportPrepareCard.vue'
+import StartReviewCard from '@/components/AiPanel/StartReviewCard.vue'
 import UploadHandoffCard from '@/components/AiPanel/UploadHandoffCard.vue'
 import ContextPill from '@/components/AiPanel/ContextPill.vue'
 import ReasoningHeader from '@/components/AiPanel/ReasoningHeader.vue'
@@ -1413,6 +1438,7 @@ import {
   type ConfirmCallOptions,
   type ImportPrepareSubmission,
   type MessagePart,
+  type ReviewSubmission,
   type TextPart,
   type ToolPart
 } from '@/types/ai'
@@ -3630,9 +3656,6 @@ function isBlockPartSignatureMatch(part: MessagePart, signature: BlockPartSignat
 }
 
 function shouldShowToolPart(part: ToolPart): boolean {
-  if (part.name === 'start_review') {
-    return false
-  }
   if (isSystemRejectPhantom(part.name, part.userTextCode)) {
     return false
   }
@@ -3647,14 +3670,8 @@ function shouldShowToolPart(part: ToolPart): boolean {
       || part.userTextCode !== 'TOOL_ALREADY_CLAIMED'
 }
 
-/**
- * 复制资格与可见块过滤独立：按工具段自身语义判定是否进入复制；
- * 仅成功的 start_review 不参与复制。
- */
+/** 复制资格与可见块过滤独立：按工具段自身语义判定是否进入复制。 */
 function canCopyToolPart(part: ToolPart): boolean {
-  if (part.name === 'start_review' && part.status === 'succeeded') {
-    return false
-  }
   if (isSystemRejectPhantom(part.name, part.userTextCode)) {
     return false
   }
@@ -4175,17 +4192,13 @@ function cardStatusTestId(part: ToolPart): string {
 }
 
 const FORM_PURPOSE_TITLE_KEYS = {
-  SELECT_DEFINITIONS: 'ai.gf.purpose.selectDefinitions',
-  ASSIGN_REVIEWER: 'ai.gf.purpose.assignReviewer'
+  SELECT_DEFINITIONS: 'ai.gf.purpose.selectDefinitions'
 } as const
 
 function formCardTitle(part: ToolPart): string {
   const spec = cardFormSpec(part)
   if (spec?.purpose === 'SELECT_DEFINITIONS') {
     return t(FORM_PURPOSE_TITLE_KEYS.SELECT_DEFINITIONS)
-  }
-  if (spec?.purpose === 'ASSIGN_REVIEWER') {
-    return t(FORM_PURPOSE_TITLE_KEYS.ASSIGN_REVIEWER)
   }
   return trim(spec?.title) || t('ai.gf.title')
 }
@@ -5203,7 +5216,8 @@ function keepCurrentCardExpanded(toolCallId: string): void {
   }
 }
 
-async function decide(approved: boolean, toolCallId: string, input?: ExportJobInput | ImportPrepareSubmission,
+async function decide(approved: boolean, toolCallId: string,
+                      input?: ExportJobInput | ImportPrepareSubmission | ReviewSubmission,
                       options?: ConfirmCallOptions): Promise<void> {
   if (ai.isBusinessWriteBlocked) {
     return

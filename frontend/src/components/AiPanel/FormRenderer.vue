@@ -133,11 +133,6 @@
                 {{ option.label ?? option.value }}
               </option>
             </select>
-            <div
-                v-if="isEmpty(optionsOf(field))"
-                class="mt-[5px] text-[11.8px] leading-[1.5] text-[#57606a]"
-                data-testid="gf-reviewer-empty"
-            >{{ t('ai.gf.reviewAssignment.noCandidates') }}</div>
           </template>
           <TaxUnitMultiSelect
               v-else-if="field.type === 'multi_select' && isTaxUnitField(field)"
@@ -279,22 +274,6 @@
           </span>
         </div>
         <div
-            v-if="reviewSummaryRows.length > 0"
-            class="rounded-[8px] border border-solid border-[#eef0f3] bg-[#f6f7f9] px-[10px] py-[6px]"
-            data-testid="gf-review-assignment-facts"
-        >
-          <div
-              v-for="row in reviewSummaryRows"
-              :key="row.key"
-              class="flex gap-[10px] py-[2px] text-[12.2px] leading-[1.5]"
-          >
-            <span class="flex-[0_0_88px] text-[#8b949e]">{{ row.label }}</span>
-            <span class="min-w-0 flex-1 break-words text-[#1f2328]" :data-testid="`gf-review-fact-${row.key}`">{{
-                row.value
-              }}</span>
-          </div>
-        </div>
-        <div
             v-if="readonly && readOnlyReason"
             class="whitespace-pre-wrap break-words rounded-[8px] border border-solid px-[10px] py-[7px] text-[11.9px] leading-[1.6]"
             :class="readOnlyReasonTone === 'neutral'
@@ -330,7 +309,7 @@
           type="button"
           data-testid="gf-submit"
           :class="GF_SUBMIT"
-          :disabled="isFormDisabled || businessWriteBlocked || isSelectionSubmitBlocked || isReviewSubmitBlocked"
+          :disabled="isFormDisabled || businessWriteBlocked || isSelectionSubmitBlocked"
           @click="onSubmit"
       >
         <span
@@ -345,17 +324,15 @@
 
 <script setup lang="ts">
 /**
- * 表单卡体：生成式表单支持 SELECT_DEFINITIONS 配置选择与仅宿主的 ASSIGN_REVIEWER 复核人单选；
+ * 表单卡体：生成式表单仅支持 SELECT_DEFINITIONS 配置选择；
  * 固定筛选复用 text / enum(radio) / multi_select / tax-units / sections / defaultValue / required。
  * 宿主统一提供业务卡头与卡片外壳。
  */
 import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {
-  ASSIGN_REVIEWER_FORM_PURPOSE,
   DEFINITION_DISPLAY_SNAPSHOT_KEY,
   EMPTY_FORM_FIELD_OPTIONS,
-  REVIEWER_FIELD_KEY,
   SELECTION_FORM_PURPOSE,
   buildInitialValues,
   checkFormIssues,
@@ -785,65 +762,6 @@ const isSelectionEmpty = computed(() => {
 const isSelectionSubmitBlocked = computed(() => isSelectionForm.value && (typeof props.readonly !== 'boolean' || !props.readonly)
     && (isSelectionEmpty.value || !selectionLoaded.value || selectionLoading.value || selectionError.value))
 
-const isReviewAssignmentForm = computed(() => props.schema.purpose === ASSIGN_REVIEWER_FORM_PURPOSE)
-
-const isReviewSubmitBlocked = computed(() => {
-  if (!isReviewAssignmentForm.value) {
-    return false
-  }
-  return props.schema.fields.some((field) => {
-    const options = optionsOf(field)
-    if (isEmpty(options)) {
-      return true
-    }
-    const value = textValue(field.key)
-    return value !== '' && !options.some((option) => option.value === value)
-  })
-})
-
-const reviewSummaryRows = computed<Array<{ key: string; label: string; value: string }>>(() => {
-  if (!isReviewAssignmentForm.value || typeof props.readonly !== 'boolean' || !props.readonly) {
-    return []
-  }
-  const values = props.initialValues
-  if (!values) {
-    return []
-  }
-  const reviewerId = isString(values[REVIEWER_FIELD_KEY]) ? values[REVIEWER_FIELD_KEY] : ''
-  if (isEmpty(reviewerId)) {
-    return []
-  }
-  const field = props.schema.fields.find((candidate) => candidate.key === REVIEWER_FIELD_KEY)
-  const option = (field?.options ?? []).find((candidate) => candidate.value === reviewerId)
-  const reviewerName = isString(values.reviewerName) && !isEmpty(values.reviewerName)
-      ? values.reviewerName
-      : (option?.label ?? reviewerId)
-  const rows: Array<{ key: string; label: string; value: string }> = [{
-    key: 'reviewerName',
-    label: t('ai.gf.reviewAssignment.reviewerName'),
-    value: reviewerName
-  }]
-  if (isString(values.currentStep) && !isEmpty(values.currentStep)) {
-    rows.push({
-      key: 'currentStep',
-      label: t('ai.gf.reviewAssignment.currentStep'),
-      value: t(`ai.gf.reviewAssignment.steps.${values.currentStep}`) === `ai.gf.reviewAssignment.steps.${values.currentStep}`
-          ? values.currentStep
-          : t(`ai.gf.reviewAssignment.steps.${values.currentStep}`)
-    })
-  }
-  if (isString(values.reviewStatus) && !isEmpty(values.reviewStatus)) {
-    rows.push({
-      key: 'reviewStatus',
-      label: t('ai.gf.reviewAssignment.reviewStatus'),
-      value: t(`ai.gf.reviewAssignment.statuses.${values.reviewStatus}`) === `ai.gf.reviewAssignment.statuses.${values.reviewStatus}`
-          ? values.reviewStatus
-          : t(`ai.gf.reviewAssignment.statuses.${values.reviewStatus}`)
-    })
-  }
-  return rows
-})
-
 function freezeSelectionSnapshot(values: Record<string, unknown>): Array<Record<string, unknown>> | null {
   const field = selectionField.value
   if (field === null) {
@@ -1047,7 +965,7 @@ function onCancel(): void {
 
 function onSubmit(): void {
   if (isFormDisabled.value || (typeof props.businessWriteBlocked === 'boolean' && props.businessWriteBlocked)
-      || isSelectionSubmitBlocked.value || isReviewSubmitBlocked.value) {
+      || isSelectionSubmitBlocked.value) {
     return
   }
   const issues = checkFormIssues(validationSchema.value, model.value, externalOptions.value)

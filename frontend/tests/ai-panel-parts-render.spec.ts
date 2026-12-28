@@ -6681,8 +6681,8 @@ describe('Task 2 · 成功启动工具不展示最终事实自由文本', () => 
   })
 })
 
-describe('2026-12-25 · start_review 全状态不展示普通工具卡；未登记通用工具不生成普通卡', () => {
-  const ASSIGN_ARGS = JSON.stringify({
+describe('2026-12-27 · start_review 专用确认卡与权威结果；旧 ASSIGN_REVIEWER 不再渲染', () => {
+  const OLD_ASSIGN_ARGS = JSON.stringify({
     form: {
       purpose: 'ASSIGN_REVIEWER',
       title: '提交复核',
@@ -6695,36 +6695,74 @@ describe('2026-12-25 · start_review 全状态不展示普通工具卡；未登�
       }]
     }
   })
+  const REVIEW_OPTIONS = [{ value: '102', label: '复核人02' }, { value: '103', label: '复核人03' }]
+  const REVIEW_RESULT = {
+    taskId: '3',
+    reviewerId: '102',
+    reviewerName: '复核人02',
+    reviewStatus: 'PENDING_REVIEW',
+    currentStep: 'REVIEW',
+    reviewPrecheckJobId: '41'
+  }
+  const REVIEW_PREFLIGHT = {
+    target: {
+      review: { taskId: '3', precheckJobId: '41', reviewerId: null, options: REVIEW_OPTIONS }
+    },
+    impact: '批准后把当前任务提交给所选复核人。'
+  }
 
-  it('成功 start_review 内部卡不渲染；正文、其他成功工具卡与 ASSIGN_REVIEWER 复核表单仍显示', async () => {
+  it('待决 start_review 渲染自身专用确认卡：标题/单选项/选择提交，旧 ASSIGN_REVIEWER 不再出现', async () => {
+    const store = useAiStore()
+    store.sessionId = 'sess-sr-pending'
+    store.activeRunId = 'run-sr'
+    const wrapper = await mountPanel([buildMessage([{
+      kind: 'tool', seg: 0, toolCallId: 'sr-pending', name: 'start_review', kind2: 'CONFIRM',
+      status: 'pending', args: '{}', result: null, requiresAction: true,
+      preflight: REVIEW_PREFLIGHT as never
+    }])])
+
+    expect(wrapper.find('[data-testid="pending-card-sr-pending"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-card"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="card-title-sr-pending"]').text()).toBe('提交复核')
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-option-102"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-option-103"]').exists()).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect(wrapper.find('[data-testid="gf-review-assignment-facts"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('审核人')
+    wrapper.unmount()
+  })
+
+  it('成功 start_review 只读展示权威结果（reviewerName/currentStep/reviewStatus），正文与其他工具卡保留', async () => {
     const wrapper = await mountPanel([buildMessage([
       { kind: 'text', seg: 0, text: '已提交复核。', streaming: false },
       {
-        kind: 'tool', seg: 1, toolCallId: 'sr-ok', name: 'start_review', kind2: 'BACKEND', status: 'succeeded',
-        args: '{"taskId":3}', result: '已受理提交复核，等待复核人处理', requiresAction: false
+        kind: 'tool', seg: 1, toolCallId: 'sr-ok', name: 'start_review', kind2: 'CONFIRM',
+        status: 'succeeded', outcome: 'ok', decision: 'approved',
+        args: '{}', result: JSON.stringify(REVIEW_RESULT), requiresAction: false,
+        preflight: REVIEW_PREFLIGHT as never, submittedValues: REVIEW_RESULT
       },
       {
-        kind: 'tool', seg: 2, toolCallId: 'other-ok', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded',
-        args: '{}', result: '任务清单', requiresAction: false
-      },
-      {
-        kind: 'tool', seg: 3, toolCallId: 'gf-review', name: 'generative_form', kind2: 'FRONTEND', status: 'succeeded',
-        args: ASSIGN_ARGS, result: '', requiresAction: false, submittedValues: { reviewerId: '102' }
+        kind: 'tool', seg: 2, toolCallId: 'other-ok', name: 'get_workspace_state', kind2: 'BACKEND',
+        status: 'succeeded', args: '{}', result: '任务清单', requiresAction: false
       }
     ])])
 
+    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-readonly"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="tool-card-sr-ok"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('其他操作')
     expect(wrapper.find('[data-testid="msg-bubble-a-1"]').text()).toContain('已提交复核。')
     expect(wrapper.find('[data-testid="tool-card-other-ok"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('读取工作区状态')
-    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="card-title-gf-review"]').text()).toBe('提交复核')
-    const store = useAiStore()
-    expect(store.messages[0]?.parts.some((part) => part.kind === 'tool' && part.toolCallId === 'sr-ok')).toBe(true)
+    expect(wrapper.get('[data-testid="card-title-sr-ok"]').text()).toBe('提交复核')
+    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('复核人02')
+    expect(wrapper.get('[data-testid="start-review-fact-currentStep"]').text()).toBe('复核确认')
+    expect(wrapper.get('[data-testid="start-review-fact-reviewStatus"]').text()).toBe('待复核')
+    wrapper.unmount()
   })
 
-  it('start_review 所有状态均不渲染普通工具卡，原 ToolPart 与消息 errorCard 保留', async () => {
+  it('start_review 非成功状态仍显示自身卡（不隐藏），原 ToolPart 与消息 errorCard 保留', async () => {
     const { buildErrorCard } = await import('@/utils/error-card')
     const statuses: ToolPart['status'][] = [
       'running', 'pending', 'failed', 'rejected', 'cancelled', 'expired', 'blocked', 'unknown', 'skipped'
@@ -6734,11 +6772,12 @@ describe('2026-12-25 · start_review 全状态不展示普通工具卡；未登�
       seg: index,
       toolCallId: `sr-${status}`,
       name: 'start_review',
-      kind2: 'BACKEND' as const,
+      kind2: 'CONFIRM' as const,
       status,
-      args: '{"taskId":3}',
+      args: '{}',
       result: '提交复核结果',
       reason: '复核人不可用',
+      preflight: REVIEW_PREFLIGHT as never,
       requiresAction: false
     })))
     const errorCard = buildErrorCard('UPSTREAM_STREAM_ERROR', '提交复核失败')
@@ -6746,11 +6785,13 @@ describe('2026-12-25 · start_review 全状态不展示普通工具卡；未登�
     message.errorCard = errorCard
     const wrapper = await mountPanel([message])
 
-    expect(wrapper.findAll('[data-testid^="tool-card-sr-"]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-testid="hitl-receipt"]')).toHaveLength(0)
+    const visibleStatuses = statuses.filter((status) => status !== 'skipped')
+    expect(wrapper.findAll('[data-testid^="tool-card-sr-"]').length
+      + wrapper.findAll('[data-testid^="pending-card-sr-"]').length
+      + wrapper.findAll('[data-testid="hitl-receipt"]').length).toBeGreaterThanOrEqual(visibleStatuses.length)
     expect(wrapper.text()).not.toContain('其他操作')
+    expect(wrapper.text()).toContain('提交复核')
     expect(wrapper.text()).not.toContain('start_review')
-    expect(wrapper.text()).not.toContain('提交复核结果')
     const errorCardEl = wrapper.find('[data-testid="error-card-a-1"]')
     expect(errorCardEl.exists()).toBe(true)
     expect(errorCardEl.text()).toContain(errorCard!.title)
@@ -6766,27 +6807,38 @@ describe('2026-12-25 · start_review 全状态不展示普通工具卡；未登�
     wrapper.unmount()
   })
 
-  it('实时 running → succeeded 后 start_review 均不显示普通工具卡，原段保留', async () => {
+  it('实时 running → succeeded 后显示同一张卡：提交中 → 权威只读结果，原段保留', async () => {
     const store = useAiStore()
     const message = buildMessage([{
-      kind: 'tool', seg: 0, toolCallId: 'sr-live', name: 'start_review', kind2: 'BACKEND', status: 'running',
-      args: '{"taskId":3}', result: '', requiresAction: false
+      kind: 'tool', seg: 0, toolCallId: 'sr-live', name: 'start_review', kind2: 'CONFIRM', status: 'running',
+      decision: 'approved', args: '{}', result: '', requiresAction: false,
+      preflight: REVIEW_PREFLIGHT as never
     }])
     const wrapper = await mountPanel([message])
-    expect(wrapper.find('[data-testid="tool-card-sr-live"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tool-card-sr-live"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-card"]').exists()).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect(wrapper.get('[data-testid="start-review-submit"]').text()).toContain('提交中')
 
     const liveParts = store.messages[0]!.parts
     const segment = liveParts.find((part) => part.kind === 'tool' && part.toolCallId === 'sr-live') as ToolPart
-    const updated: MessagePart = { ...segment, status: 'succeeded', result: '已受理提交复核，等待复核人处理' }
+    const updated: MessagePart = {
+      ...segment,
+      status: 'succeeded',
+      outcome: 'ok',
+      result: JSON.stringify(REVIEW_RESULT),
+      submittedValues: REVIEW_RESULT
+    }
     liveParts.splice(liveParts.indexOf(segment), 1, updated)
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.find('[data-testid="tool-card-sr-live"]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('其他操作')
+    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('复核人02')
+    expect(wrapper.find('[data-testid="start-review-submit"]').exists()).toBe(false)
     expect(store.messages[0]?.parts.some((part) => part.kind === 'tool' && part.toolCallId === 'sr-live')).toBe(true)
   })
 
-  it('历史成功 start_review 经 buildHistoryMessages 后渲染仍不显示内部卡且保留正文', async () => {
+  it('历史成功 start_review 经 buildHistoryMessages 解析 TOOL responseData 权威结果并只读渲染', async () => {
     const store = useAiStore()
     store.sessionId = 'sess-start-review-history'
     const messages = store.buildHistoryMessages([{
@@ -6798,18 +6850,42 @@ describe('2026-12-25 · start_review 全状态不展示普通工具卡；未登�
         { kind: 'text', text: '已提交复核。', seq: '1' },
         { kind: 'tool', toolCallId: 'sr-history', seq: '2' }
       ],
-      toolCalls: [{ id: 'sr-history', type: 'function', name: 'start_review', arguments: '{"taskId":3}' }],
-      toolCallStates: { 'sr-history': { status: 'EXECUTED', kind: 'BACKEND', outcome: 'ok' } }
+      toolCalls: [{ id: 'sr-history', type: 'function', name: 'start_review', arguments: '{"reviewerId":"102"}' }],
+      toolCallStates: {
+        'sr-history': {
+          status: 'EXECUTED', kind: 'CONFIRM', outcome: 'ok', decision: 'approved',
+          preflight: REVIEW_PREFLIGHT
+        }
+      }
+    }, {
+      type: 'TOOL',
+      toolResponses: [{ id: 'sr-history', name: 'start_review', responseData: JSON.stringify(REVIEW_RESULT) }]
     }] as never)
     const historyPart = messages
       .flatMap((message) => message.parts)
       .find((part) => part.kind === 'tool' && part.toolCallId === 'sr-history')
-    expect(historyPart).toMatchObject({ name: 'start_review', status: 'succeeded' })
+    expect(historyPart).toMatchObject({
+      name: 'start_review', status: 'succeeded', decision: 'approved', submittedValues: REVIEW_RESULT
+    })
 
     const wrapper = await mountPanel(messages)
-    expect(wrapper.find('[data-testid="tool-card-sr-history"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-readonly"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('复核人02')
     expect(wrapper.text()).toContain('已提交复核。')
     expect(wrapper.text()).not.toContain('其他操作')
+    wrapper.unmount()
+  })
+
+  it('旧 ASSIGN_REVIEWER generative_form 数据不再显示独立复核表单', async () => {
+    const wrapper = await mountPanel([buildMessage([{
+      kind: 'tool', seg: 0, toolCallId: 'gf-review-old', name: 'generative_form', kind2: 'FRONTEND',
+      status: 'succeeded', args: OLD_ASSIGN_ARGS, result: '', requiresAction: false,
+      submittedValues: { reviewerId: '102' }
+    }])])
+    expect(wrapper.find('[data-testid="gf-review-assignment-facts"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gf-field-gf-review-old-reviewerId"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="ro-form-gf-review-old"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('未登记通用 CONFIRM（失败/待决）不生成“其他操作”或空白卡，原 ToolPart 与消息 errorCard 保留', async () => {

@@ -184,7 +184,7 @@ describe('ImportWizard import.syncReview handler', () => {
     api.getTask.mockClear()
     api.getTask.mockResolvedValueOnce(importTask('REVIEW', 3, 'PENDING_REVIEW'))
 
-    const result = await handler!({taskId: '3', toolCallId: 'gf-review-1'})
+    const result = await handler!({taskId: '3', toolCallId: 'sr-review-1'})
     await flushMany()
 
     expect(typeof result).toBe('string')
@@ -202,7 +202,7 @@ describe('ImportWizard import.syncReview handler', () => {
     const handler = getPageHandler('import.syncReview')!
     api.getTask.mockClear()
 
-    const result = await handler({taskId: '99', toolCallId: 'gf-review-old'})
+    const result = await handler({taskId: '99', toolCallId: 'sr-review-old'})
     await flushMany()
 
     expect(result).toMatchObject({ok: false})
@@ -218,7 +218,7 @@ describe('ImportWizard import.syncReview handler', () => {
     const pending = deferred<Task>()
     api.getTask.mockReturnValueOnce(pending.promise)
 
-    const promised = handler({taskId: '3', toolCallId: 'gf-review-late'})
+    const promised = handler({taskId: '3', toolCallId: 'sr-review-late'})
     await flushPromises()
     routeHolder.route.query.taskId = '4'
     await flushMany()
@@ -240,7 +240,7 @@ describe('ImportWizard import.syncReview handler', () => {
     api.getTask.mockClear()
     api.getTask.mockRejectedValueOnce(new Error('task request failed'))
 
-    const result = await handler({taskId: '3', toolCallId: 'gf-review-fail'})
+    const result = await handler({taskId: '3', toolCallId: 'sr-review-fail'})
     await flushMany()
 
     expect(result).toMatchObject({ok: false})
@@ -254,7 +254,7 @@ describe('ImportWizard import.syncReview handler', () => {
     api.getTask.mockClear()
     api.getTask.mockResolvedValueOnce(importTask('PRECHECK', 3))
 
-    const result = await handler({taskId: '3', toolCallId: 'gf-review-not-yet'})
+    const result = await handler({taskId: '3', toolCallId: 'sr-review-not-yet'})
     await flushMany()
 
     expect(result).toMatchObject({ok: false})

@@ -15,7 +15,7 @@
 import {defineStore, getActivePinia} from 'pinia'
 import {markRaw, nextTick, watch} from 'vue'
 import {findLast, get, head, isEmpty, isFinite, isNil, isObjectLike, last, nth, size, trim, uniq} from 'lodash'
-import {importPreflightSubmission, isBlankText, startLaunchSubmissionOf} from '@/utils/blocks'
+import {importPreflightSubmission, isBlankText, reviewTargetOf, startLaunchSubmissionOf} from '@/utils/blocks'
 import {ApiError, FRONTEND_ERROR_CODES} from '@/api/http'
 import {aiApi, type AiHistoryPage} from '@/api/ai'
 import {
@@ -138,6 +138,7 @@ import {
     type MessagePart,
     type MessageTruncationFields,
     type PendingToolCall,
+    type ReviewSubmission,
     type SessionPurgeResponse,
     type ToolPart,
     type ToolPartPatch,
@@ -158,23 +159,13 @@ import {
 } from '@/utils/form-draft'
 import {workspaceOwnerEvidence} from '@/utils/workspace-owner'
 import {
-    ASSIGN_REVIEWER_FORM_PURPOSE,
     DEFINITION_DISPLAY_SNAPSHOT_KEY,
-    REVIEWER_FIELD_KEY,
     parseFormSchema,
     checkFormIssues
 } from '@/types/form-schema'
 
-const REVIEW_ASSIGNMENT_REJECTION_CODES = new Set([
-    'REVIEWER_INVALID',
-    'REVIEWER_SELF_NOT_ALLOWED',
-    'REVIEW_STATE_INVALID',
-    'REVIEW_IMPORT_STALE',
-    'PRECHECK_STALE'
-])
-
 /**
- * 复核人表单受理后的页面同步现场（提交时刻捕获）。
+ * 复核提交受理后的页面同步现场（提交时刻捕获）。
  */
 interface ReviewTaskSync {
     taskId: string
@@ -183,16 +174,44 @@ interface ReviewTaskSync {
     identity: AiIdentity | null
 }
 
-function reviewAssignmentSubmittedValues(form: FormSpec, values: Record<string, unknown>): Record<string, unknown> {
-    const reviewerId = typeof values[REVIEWER_FIELD_KEY] === 'string' ? values[REVIEWER_FIELD_KEY] as string : ''
-    const field = form.fields.find((candidate) => candidate.key === REVIEWER_FIELD_KEY)
-    const option = (field?.options ?? []).find((candidate) => candidate.value === reviewerId)
-    return {
-        reviewerId,
-        reviewerName: option?.label ?? reviewerId,
-        currentStep: 'REVIEW',
-        reviewStatus: 'PENDING_REVIEW'
+/** start_review 批准提交白名单：仅 reviewerId 十进制正整数文本，其余形状本地拒绝。 */
+function parseReviewSubmission(input: unknown): ReviewSubmission | null {
+    if (!isObjectLike(input) || Array.isArray(input)) {
+        return null
     }
+    const raw = input as Record<string, unknown>
+    if (Object.keys(raw).length !== 1 || typeof raw.reviewerId !== 'string'
+        || !/^[1-9][0-9]*$/.test(raw.reviewerId)) {
+        return null
+    }
+    return {reviewerId: raw.reviewerId}
+}
+
+/** 提交时刻的复核同步现场：任务号优先权威预检，其次当前工作区；缺任务号不同步。 */
+function reviewTaskSyncOf(
+    part: ToolPart | null,
+    toolCallId: string,
+    sessionId: string,
+    identity: AiIdentity | null
+): ReviewTaskSync | null {
+    if (!part || part.name !== 'start_review') {
+        return null
+    }
+    const targetTaskId = reviewTargetOf(part)?.taskId ?? null
+    const workspaceTaskId = (() => {
+        try {
+            const value = getActivePinia() ? useWorkspaceStore().taskId : null
+            return value === null || value === undefined ? null : String(value)
+        } catch (error) {
+            logCaughtError(error, 'stores/ai.ts:reviewTaskSync')
+            return null
+        }
+    })()
+    const taskId = targetTaskId ?? workspaceTaskId
+    if (taskId === null || taskId === '') {
+        return null
+    }
+    return {taskId, toolCallId, sessionId, identity}
 }
 import {baseErrorCode, buildErrorCard} from '@/utils/error-card'
 import {
@@ -6631,6 +6650,12 @@ export const useAiStore = defineStore('ai', {
                                     submittedValuesFromResult(name, state.submittedValues) ?? undefined
                             }
                         }
+                        // start_review 权威结果：后端历史把工具结果原文放在 TOOL 条目 responseData，
+                        // 仅成功终态且形状严格匹配时解析为 submittedValues（不采本地提交候选）。
+                        if (name === 'start_review' && mappedStatus === 'succeeded'
+                            && part.submittedValues === undefined && typeof matched?.responseData === 'string') {
+                            part.submittedValues = submittedValuesFromResult(name, matched.responseData) ?? undefined
+                        }
                         part.userTextCode = matched?.userTextCode === undefined ? state?.userTextCode : matched.userTextCode
                         part.userTextArgs = matched?.userTextArgs === undefined ? state?.userTextArgs : matched.userTextArgs
                         if (matched) {
@@ -10305,6 +10330,7 @@ export const useAiStore = defineStore('ai', {
             if (!host) {
                 return
             }
+            const existing = findToolPart(host, toolCallId)
             this.upsertToolPart(host, {
                 toolCallId,
                 name: pending.name,
@@ -10312,7 +10338,7 @@ export const useAiStore = defineStore('ai', {
                 status: 'pending',
                 decision: undefined,
                 decidedAt: undefined,
-                submittedValues: undefined,
+                ...(existing?.submittedValues === undefined ? {submittedValues: undefined} : {}),
                 reason: null,
                 requiresAction: true
             })
@@ -10629,7 +10655,7 @@ export const useAiStore = defineStore('ai', {
          * （既有调用方的兼容路径）。
          */
         async confirm(approved: boolean, reason?: string, toolCallId?: string,
-                      input?: ExportJobInput | ImportPrepareSubmission,
+                      input?: ExportJobInput | ImportPrepareSubmission | ReviewSubmission,
                       options?: ConfirmCallOptions): Promise<void> {
             if (this.isBusinessWriteBlocked) {
                 return
@@ -10704,10 +10730,19 @@ export const useAiStore = defineStore('ai', {
             const ownerEvidence = workspaceOwnerEvidence(recovery?.context, recovery?.byToolCallId.get(toolCallId), targetPart)
             const exportInput = name === 'start_export' && input ? input as ExportJobInput : null
             const importSubmission = name === 'start_precheck' && approved ? parseImportPrepareSubmission(input) : null
+            const reviewSubmission = name === 'start_review' && approved ? parseReviewSubmission(input) : null
+            const reviewSync = name === 'start_review' && approved
+                ? reviewTaskSyncOf(targetPart, toolCallId, this.sessionId, this.sessionIdentity)
+                : null
             try {
                 if (name === 'start_precheck' && approved && importSubmission === null) {
                     // 缺/坏提交候选不得静默省略后请求批准：按本地失败回退（与后端 400 同一失败面，可重试）。
                     const message = translate('ai.notice.decisionFailed')
+                    throw new ApiError(message, 400, ErrorCode.BAD_REQUEST, {message})
+                }
+                if (name === 'start_review' && approved && reviewSubmission === null) {
+                    // 复核批准只接受白名单 reviewerId；缺/坏候选不得请求批准，保持卡可重试。
+                    const message = translate('ai.startReview.invalidReviewer')
                     throw new ApiError(message, 400, ErrorCode.BAD_REQUEST, {message})
                 }
                 await aiApi.confirm(
@@ -10717,7 +10752,8 @@ export const useAiStore = defineStore('ai', {
                         approved,
                         reason: reason ?? null,
                         ...(exportInput ? {input: exportInput} : {}),
-                        ...(importSubmission ? {importSubmission} : {})
+                        ...(importSubmission ? {importSubmission} : {}),
+                        ...(reviewSubmission ? {reviewSubmission} : {})
                     },
                     // R7：身份头显式随请求发出（拦截器在微任务里跑，点击后立刻切身份时它读到的是新身份）。
                     {headers: identityHeaders(identityAtDecision), workspaceOwnerEvidence: ownerEvidence}
@@ -10753,6 +10789,10 @@ export const useAiStore = defineStore('ai', {
                         })
                         deriveProjections(host)
                     }
+                }
+                // start_review 成功/幂等受理后只读同步导入向导一次（失败/取消/停止不触发）。
+                if (reviewSync !== null) {
+                    this.syncReviewTaskAfterAccepted(reviewSync)
                 }
                 // 决策送达 ⇒ 带 lastSeq 重连收流（挂起期连接已被服务端收掉）。
                 // 顺序先于 clearSuspendedIfNoOtherConfirms：后者在多卡批次里可能把 suspended 置 false，
@@ -10806,6 +10846,9 @@ export const useAiStore = defineStore('ai', {
                     // 3 秒未达则拉 runs/current 落真实裁决回执。
                     this.markGateSyncing(toolCallId, {name, kind})
                     this.armGateSync(toolCallId)
+                    if (reviewSync !== null) {
+                        this.syncReviewTaskAfterAccepted(reviewSync)
+                    }
                     return
                 }
                 // 后端明确"条目已不存在/已过期" ⇒ 这不是可重试失败。
@@ -11036,9 +11079,7 @@ export const useAiStore = defineStore('ai', {
                             : error.message
                     return {ok: false, rejected: detail, issues: [], retryable: true, tooLarge: true}
                 }
-                const reviewBusinessRejection = error instanceof ApiError
-                    && REVIEW_ASSIGNMENT_REJECTION_CODES.has(error.code)
-                if (error instanceof ApiError && (error.code === ErrorCode.FORM_RESULT_REJECTED || reviewBusinessRejection)) {
+                if (error instanceof ApiError && error.code === ErrorCode.FORM_RESULT_REJECTED) {
                     // 400 + status:"PENDING"：挂起仍在等待 —— 不置 notice 打断填写，由表单卡展示拒绝原因，
                     // 用户改值后用同一 toolCallId 重发，或改发取消
                     const body = error.bodyAs<{ reasons?: unknown; issues?: unknown; retryable?: unknown }>()
@@ -11052,8 +11093,7 @@ export const useAiStore = defineStore('ai', {
                             .filter((item): item is Record<string, unknown> => isObjectLike(item))
                             .map((item) => ({
                                 key: typeof item.key === 'string' ? item.key : '',
-                                code: typeof item.code === 'string' ? item.code
-                                    : reviewBusinessRejection ? error.code : 'FORM_RESULT_REJECTED',
+                                code: typeof item.code === 'string' ? item.code : 'FORM_RESULT_REJECTED',
                                 message: typeof item.message === 'string' ? item.message : ''
                             }))
                         : []
@@ -11061,7 +11101,7 @@ export const useAiStore = defineStore('ai', {
                         ok: false,
                         rejected: detail,
                         issues,
-                        retryable: reviewBusinessRejection ? false : body?.retryable !== false,
+                        retryable: body?.retryable !== false,
                         // FORM_RESULT_REJECTED 内层 issue code = RESULT_TOO_LARGE 时与
                         // FRONTEND_RESULT_TOO_LARGE 同语义（体积超限 ⇒ 缩短可重试）
                         ...(issues.some((issue) => issue.code === 'RESULT_TOO_LARGE') ? {tooLarge: true} : {})
@@ -11935,9 +11975,6 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const resultText = JSON.stringify(values)
-            const submittedValuesForPart = form.form.purpose === ASSIGN_REVIEWER_FORM_PURPOSE
-                ? reviewAssignmentSubmittedValues(form.form, values)
-                : values
             form.values = {...values}
             form.cancelling = false
             form.status = 'submitting'
@@ -11953,16 +11990,6 @@ export const useAiStore = defineStore('ai', {
             const syncFence = submittedDefCodes === null || syncTaskId === null
                 ? null
                 : issueSelectionSyncFence(this.sessionIdentity, this.sessionId, syncTaskId)
-            // 复核人表单受理后的页面同步现场：任务号/会话/身份一律取提交时刻，回包后再核对是否仍为原现场。
-            const reviewSync: ReviewTaskSync | null = form.form.purpose === ASSIGN_REVIEWER_FORM_PURPOSE
-                && syncTaskId !== null
-                ? {
-                    taskId: String(syncTaskId),
-                    toolCallId: form.toolCallId,
-                    sessionId: this.sessionId,
-                    identity: this.sessionIdentity
-                }
-                : null
             const outcome = await this.submitFrontendToolResult(form.toolCallId, resultText, 'http-post', false, form.runId, 'ok')
             /**
              * 等待回包期间本轮被停止 ⇒ `isStillSameRound` 会让结果表现为 `ok=false`。
@@ -11985,10 +12012,7 @@ export const useAiStore = defineStore('ai', {
                     form.error = null
                     form.fieldErrors = []
                     if (!outcome.duplicate) {
-                        this.writeSubmittedValues(form.toolCallId, submittedValuesForPart)
-                    }
-                    if (reviewSync !== null) {
-                        this.syncReviewTaskAfterAccepted(reviewSync)
+                        this.writeSubmittedValues(form.toolCallId, values)
                     }
                 }
                 return
@@ -12014,7 +12038,7 @@ export const useAiStore = defineStore('ai', {
                 // 409 DUPLICATE = 该 toolCallId 已是终态（他端先提交）—— 本地这份值不是
                 // 权威提交值，不写回（既不覆盖先到帧值，也不写入空段冒充「同值」）。正常 ok 路径照旧。
                 if (!outcome.duplicate) {
-                    this.writeSubmittedValues(form.toolCallId, submittedValuesForPart)
+                    this.writeSubmittedValues(form.toolCallId, values)
                 }
                 if (outcome.ok && submittedDefCodes !== null) {
                     // 后端已在 GF 结算链写完选择：前端只读同步，绝不二次保存。
@@ -12028,9 +12052,6 @@ export const useAiStore = defineStore('ai', {
                     // 这一张已结算（提交成功 / 409 已在他处提交）⇒ 同批里还有人等就按到达序补下一张。
                     // 结算记录本身留在 `activeForm` 上（既有口径：结局帧到达才 drop），补卡只是换掉它。
                     this.promoteNextForm()
-                }
-                if (reviewSync !== null) {
-                    this.syncReviewTaskAfterAccepted(reviewSync)
                 }
                 return
             }

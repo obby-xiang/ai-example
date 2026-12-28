@@ -1,11 +1,9 @@
 /**
- * 表单 schema：生成式表单支持 SELECT_DEFINITIONS 配置选择与仅宿主的 ASSIGN_REVIEWER 复核人单选；
+ * 表单 schema：生成式表单仅支持 SELECT_DEFINITIONS 配置选择；
  * 同一份字段模型仍供固定筛选共享渲染使用。
  *
  * 生成式表单 SELECT_DEFINITIONS：恰好一个 `defCodes/multi_select/required=true` 字段，
  * `options` 为当次完整目录，`defaultValue` 是其非重复子集。
- * 生成式表单 ASSIGN_REVIEWER：仅宿主可构造，恰好一个 `reviewerId/single_select/required=true` 字段，
- * 选项允许空数组仅展示，禁止 `defaultValue` 与展示快照。
  * 固定筛选复用 `FormSpec` 的 text / enum（radio）/ multi_select / tax-units / sections 字段；
  * 它由 `utils/export-filter-form.ts` 直接构造，不经过生成式表单解析。
  *
@@ -54,10 +52,6 @@ export interface FormSpec {
 
 /** 选择用途：提交值可并列携带仅用于展示的定义快照。 */
 export const SELECTION_FORM_PURPOSE = 'SELECT_DEFINITIONS'
-/** 宿主复核人单选用途：仅宿主 ReviewAssignmentForm 可构造。 */
-export const ASSIGN_REVIEWER_FORM_PURPOSE = 'ASSIGN_REVIEWER'
-/** 复核人单选字段键。 */
-export const REVIEWER_FIELD_KEY = 'reviewerId'
 /** 选择提交的展示快照键（不是表单字段，不参与业务校验）。 */
 export const DEFINITION_DISPLAY_SNAPSHOT_KEY = 'definitionDisplaySnapshot'
 
@@ -66,7 +60,6 @@ export const SELECTION_FIELD_KEY = 'defCodes'
 
 const FORM_KEYS = new Set(['purpose', 'title', 'fields'])
 const FIELD_KEYS = new Set(['key', 'label', 'type', 'required', 'options', 'defaultValue'])
-const REVIEW_FIELD_KEYS = new Set(['key', 'label', 'type', 'required', 'options'])
 
 /** 结构化取值问题：key 归属字段、code 机器可读、message 人读兜底。 */
 export interface FormValueIssue {
@@ -151,7 +144,7 @@ function parseSelectionDefault(raw: unknown, options: readonly FormFieldOption[]
 }
 
 /**
- * 防御性解析 `args.form`：接受 SELECT_DEFINITIONS 配置选择与 ASSIGN_REVIEWER 复核人单选两种契约；
+ * 防御性解析 `args.form`：仅接受 SELECT_DEFINITIONS 配置选择契约；
  * 任何不符形状返回 null。合法性由后端闸门最终裁决，前端只避免渲染一张注定不可用的卡。
  */
 export function parseFormSchema(raw: unknown): FormSpec | null {
@@ -160,9 +153,6 @@ export function parseFormSchema(raw: unknown): FormSpec | null {
   }
   if (raw.title !== undefined && !isString(raw.title)) {
     return null
-  }
-  if (raw.purpose === ASSIGN_REVIEWER_FORM_PURPOSE) {
-    return parseReviewAssignmentSchema(raw)
   }
   if (raw.purpose !== SELECTION_FORM_PURPOSE) {
     return null
@@ -179,55 +169,6 @@ export function parseFormSchema(raw: unknown): FormSpec | null {
     ...(typeof raw.title === 'string' && !isEmpty(raw.title) ? { title: raw.title } : {}),
     fields: [field]
   }
-}
-
-function parseReviewAssignmentSchema(raw: Record<string, unknown>): FormSpec | null {
-  if (!isArray(raw.fields) || size(raw.fields) !== 1) {
-    return null
-  }
-  const field = parseReviewAssignmentField(head(raw.fields))
-  if (field === null) {
-    return null
-  }
-  return {
-    purpose: ASSIGN_REVIEWER_FORM_PURPOSE,
-    ...(typeof raw.title === 'string' && !isEmpty(raw.title) ? { title: raw.title } : {}),
-    fields: [field]
-  }
-}
-
-function parseReviewAssignmentField(raw: unknown): FormFieldSpec | null {
-  if (!isRecord(raw) || Object.keys(raw).some((key) => !REVIEW_FIELD_KEYS.has(key))) {
-    return null
-  }
-  if (raw.key !== REVIEWER_FIELD_KEY || raw.type !== 'single_select' || raw.required !== true) {
-    return null
-  }
-  if (!isString(raw.label) || isEmpty(raw.label)) {
-    return null
-  }
-  const options = parseReviewOptions(raw.options)
-  if (options === null) {
-    return null
-  }
-  return {
-    key: REVIEWER_FIELD_KEY,
-    label: raw.label,
-    type: 'single_select',
-    required: true,
-    options
-  }
-}
-
-/** 复核人候选允许空数组（仅宿主表单展示）；非空时沿用与选择卡相同的严格选项校验。 */
-function parseReviewOptions(raw: unknown): FormFieldOption[] | null {
-  if (!isArray(raw)) {
-    return null
-  }
-  if (isEmpty(raw)) {
-    return []
-  }
-  return parseOptions(raw)
 }
 
 /** 按 schema 建初始值模型：defaultValue 类型相符才采用，否则给类型空值。 */
