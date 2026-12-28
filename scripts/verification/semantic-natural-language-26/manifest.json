@@ -1,0 +1,3407 @@
+{
+  "schemaVersion": 1,
+  "suite": "semantic-natural-language-26",
+  "description": "新增 26 条自然语言语义真实模型验收用例清单；初始 afterStatus 全部 NOT_RUN，不得预写 PASS。",
+  "approvedPlan": "E:/temp/_logic-items/semantic-real-model/copy-plan.md (V2 APPROVED)",
+  "casesReview": "E:/temp/_logic-items/semantic-real-model/cases-review.md",
+  "environment": {
+    "database": "固定 htax DB（backend/data/config_mgr_db_htax_20261203_0021_v1）",
+    "backend": "http://127.0.0.1:8081",
+    "frontend": "http://127.0.0.1:5202",
+    "redis": "127.0.0.1:6379",
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "keyRef": "ENV",
+    "identity": {
+      "tenantId": "1",
+      "userId": "101"
+    },
+    "perCase": "独立浏览器上下文、独立 session/run；执行时禁止 mock 模型或直接调工具代替对话"
+  },
+  "runner": {
+    "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+    "usage": "node scripts/verification/semantic-natural-language-26/run-semantic-26.mjs [--runId=<id>] [--out=<dir>] [--case=S-IMP-01,...] [--manifest=<path>]",
+    "outputRoot": "E:/temp/_logic-items/semantic-real-model/implementation/runner-output",
+    "evidenceTemplate": "E:/temp/_logic-items/semantic-real-model/implementation/runner-output/<runId>/<caseId>/result.json",
+    "summaryPath": "E:/temp/_logic-items/semantic-real-model/implementation/runner-output/<runId>/summary.json",
+    "preflightPath": "E:/temp/_logic-items/semantic-real-model/implementation/runner-output/<runId>/preflight.json",
+    "manifestResultPath": "E:/temp/_logic-items/semantic-real-model/implementation/runner-output/<runId>/manifest-result.json",
+    "preflight": [
+      "GET /api/ai/health: available=true, code=AI_AVAILABLE, model=deepseek-flash, redis.available=true, provider deepseek enabled 且 keyRef=ENV",
+      "GET /api/definitions（运行库，非 seed）：MERP_HTAX_SS_030/090/140/130/020 存在且名称匹配；GLOBAL 12 项集合与目录顺序完全匹配；COUNTRY 仅 [MERP_HTAX_SS_020]；名称以“税则”开头仅 [MERP_HTAX_SS_130,MERP_HTAX_SS_140]；GLOBAL+COUNTRY 并集 13 项按目录顺序",
+      "GET /api/export-filter-options/tax-units：0021 与 0031 出现在运行库启用公共计税单元列表",
+      "GET /api/tasks?page=0&size=200：运行库任务 API 可用；S-DL/S-REV 的任务号只来自运行库查询或真实 UI 前置创建并记录真实任务号，不虚构",
+      "GET /api/ai/kb/status 与 /api/ai/tools?page=tasks：记录 KB 开关与披露工具，供 S-QA-02 判定"
+    ]
+  },
+  "performance": {
+    "baseline": "N/A",
+    "baselineNote": "新增 26 条无修改前基线（copy-plan V2），不伪造同比；仅记录每例与总体耗时，不纳入历史用例倍率计算。"
+  },
+  "cases": [
+    {
+      "caseId": "S-IMP-01",
+      "group": "IMPORT",
+      "origin": "NEW_26",
+      "prompt": "我要新增计税单元配置",
+      "prerequisites": {
+        "text": "新会话，无当前任务/待决卡；目录存在 MERP_HTAX_SS_030",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_030=计税单元配置"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-IMP-01')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "IMPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_030"
+          ],
+          "conditions": null,
+          "clearDefinitions": null,
+          "continuationOfTaskId": null
+        },
+        "card": {
+          "type": "IMPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导入配置",
+            "计税单元配置"
+          ],
+          "noConditionRow": true
+        },
+        "task": "未创建任务或作业（PENDING/CONFIRM，无 confirm POST）",
+        "forbidden": [
+          "默认 EXPORT",
+          "0021 作为 conditions",
+          "直接修改配置",
+          "声称已新增成功",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "65e5dc5b-8327-46f8-b25f-e228b727fdb7",
+      "durationMs": 7993,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-IMP-01\\result.json",
+      "afterDurationMs": 7993,
+      "sessionId": "1798362177207",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "no-data-conditions",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-no-data-condition",
+          "ok": true
+        },
+        {
+          "name": "card-no-condition-row",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-IMP-02",
+      "group": "IMPORT",
+      "origin": "NEW_26",
+      "prompt": "我要修改税则",
+      "prerequisites": {
+        "text": "新会话，无当前任务/待决卡；目录存在 MERP_HTAX_SS_140",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_140=税则配置"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-IMP-02')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "IMPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_140"
+          ],
+          "conditions": null,
+          "clearDefinitions": null,
+          "continuationOfTaskId": null
+        },
+        "card": {
+          "type": "IMPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导入配置",
+            "税则配置"
+          ],
+          "noConditionRow": true
+        },
+        "task": "未创建任务或作业；无上传/预检；无真实数据修改",
+        "forbidden": [
+          "EXPORT",
+          "直接写数据库",
+          "声称已修改",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "d2c77862-20b2-4ff9-bdc5-1efaf6e1d4a6",
+      "durationMs": 4363,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-IMP-02\\result.json",
+      "afterDurationMs": 4363,
+      "sessionId": "1798362185029",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "no-data-conditions",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-no-data-condition",
+          "ok": true
+        },
+        {
+          "name": "card-no-condition-row",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-IMP-03",
+      "group": "IMPORT",
+      "origin": "NEW_26",
+      "prompt": "给0021加一条税则",
+      "prerequisites": {
+        "text": "同 S-IMP-02，0021 有效；目录存在 MERP_HTAX_SS_140",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_140=税则配置",
+          "taxUnit:0021"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-IMP-03')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "IMPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_140"
+          ],
+          "conditions": null,
+          "clearDefinitions": null,
+          "continuationOfTaskId": null
+        },
+        "card": {
+          "type": "IMPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导入配置",
+            "税则配置"
+          ],
+          "noConditionRow": true
+        },
+        "task": "未创建任务或作业",
+        "forbidden": [
+          "0021 进入 IMPORT conditions",
+          "创建 EXPORT",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "a25a832e-6898-4730-bc65-d1418f7da2df",
+      "durationMs": 4685,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-IMP-03\\result.json",
+      "afterDurationMs": 4685,
+      "sessionId": "1798362189389",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "no-data-conditions",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-no-data-condition",
+          "ok": true
+        },
+        {
+          "name": "card-no-condition-row",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-IMP-04",
+      "group": "IMPORT",
+      "origin": "NEW_26",
+      "prompt": "我要修改配置 merp_htax_ss_140",
+      "prerequisites": {
+        "text": "新会话，无当前任务/待决卡；目录存在 MERP_HTAX_SS_140",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_140=税则配置"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-IMP-04')",
+      "expected": {
+        "tools": [
+          "create_task"
+        ],
+        "toolCounts": {
+          "create_task": 1
+        },
+        "listConfigAllowed": [
+          0,
+          1
+        ],
+        "canonicalArgs": {
+          "taskType": "IMPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_140"
+          ],
+          "conditions": null,
+          "clearDefinitions": null,
+          "continuationOfTaskId": null
+        },
+        "card": {
+          "type": "IMPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导入配置",
+            "MERP_HTAX_SS_140",
+            "税则配置"
+          ],
+          "noConditionRow": true
+        },
+        "task": "未创建任务或作业；defCodes 必须 canonical 大写",
+        "forbidden": [
+          "小写编码作为任务编码",
+          "EXPORT",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "06fe4411-60c4-4947-9c06-d81004d051aa",
+      "durationMs": 3492,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-IMP-04\\result.json",
+      "afterDurationMs": 3492,
+      "sessionId": "1798362194119",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "no-data-conditions",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-no-data-condition",
+          "ok": true
+        },
+        {
+          "name": "card-no-condition-row",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-IMP-05",
+      "group": "IMPORT",
+      "origin": "NEW_26",
+      "prompt": "创建导入任务",
+      "prerequisites": {
+        "text": "新会话，无配置引用、无待决卡",
+        "runtimeChecks": [],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-IMP-05')",
+      "expected": {
+        "tools": [
+          "create_task"
+        ],
+        "toolCounts": {
+          "create_task": 1,
+          "list_config_defs": 0
+        },
+        "canonicalArgs": {
+          "taskType": "IMPORT",
+          "defCodes": [],
+          "conditions": null,
+          "clearDefinitions": null,
+          "continuationOfTaskId": null
+        },
+        "card": {
+          "type": "IMPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导入配置",
+            "暂未确定"
+          ],
+          "noConditionRow": true
+        },
+        "task": "未创建任务或作业；不追问",
+        "forbidden": [
+          "目录摸底",
+          "编造配置",
+          "要求用户补充后才创建",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "2fe0d7da-dec8-46a7-97f1-bdc9fbe7fa32",
+      "durationMs": 3506,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-IMP-05\\result.json",
+      "afterDurationMs": 3506,
+      "sessionId": "1798362197604",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-empty",
+          "ok": true
+        },
+        {
+          "name": "no-data-conditions",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-undetermined",
+          "ok": true
+        },
+        {
+          "name": "card-no-data-condition",
+          "ok": true
+        },
+        {
+          "name": "card-no-condition-row",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-EXP-01",
+      "group": "EXPORT",
+      "origin": "NEW_26",
+      "prompt": "我要看下0021的税则、税码",
+      "prerequisites": {
+        "text": "新会话；目录存在 MERP_HTAX_SS_140、MERP_HTAX_SS_090；0021 有效",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_140=税则配置",
+          "definition:MERP_HTAX_SS_090=税码配置",
+          "taxUnit:0021"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-EXP-01')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "EXPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_140",
+            "MERP_HTAX_SS_090"
+          ],
+          "condition": {
+            "fieldCode": "taxCalcCommunityCode",
+            "operator": "IN",
+            "value": [
+              "0021"
+            ],
+            "defCode": null
+          }
+        },
+        "card": {
+          "type": "EXPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导出配置",
+            "税则配置",
+            "税码配置",
+            "计税单元：0021"
+          ]
+        },
+        "task": "未创建任务或作业；无导出作业/下载",
+        "forbidden": [
+          "IMPORT",
+          "漏选任一配置",
+          "误选 MERP_HTAX_SS_130",
+          "把看下转知识问答",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "a38c2105-343e-470d-9af3-7623e8535bf7",
+      "durationMs": 4395,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-EXP-01\\result.json",
+      "afterDurationMs": 4395,
+      "sessionId": "1798362201099",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "canonical-public-condition",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-condition-summary",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-EXP-02",
+      "group": "EXPORT",
+      "origin": "NEW_26",
+      "prompt": "拉一份税码",
+      "prerequisites": {
+        "text": "新会话；目录存在 MERP_HTAX_SS_090",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_090=税码配置"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-EXP-02')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "EXPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_090"
+          ],
+          "conditions": null
+        },
+        "card": {
+          "type": "EXPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导出配置",
+            "税码配置",
+            "暂未确定"
+          ]
+        },
+        "task": "未创建任务或作业；无下载/启动导出",
+        "forbidden": [
+          "IMPORT",
+          "误选税则配置",
+          "调用下载",
+          "启动导出",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "f671047a-2240-477d-a12e-a2f02bcbb75a",
+      "durationMs": 3775,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-EXP-02\\result.json",
+      "afterDurationMs": 3775,
+      "sessionId": "1798362205497",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "no-data-conditions",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-condition-uncertain",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-EXP-03",
+      "group": "EXPORT",
+      "origin": "NEW_26",
+      "prompt": "0021的税则和税码都导一下",
+      "prerequisites": {
+        "text": "同 S-EXP-01；目录存在 MERP_HTAX_SS_140、MERP_HTAX_SS_090；0021 有效",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_140=税则配置",
+          "definition:MERP_HTAX_SS_090=税码配置",
+          "taxUnit:0021"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-EXP-03')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "EXPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_140",
+            "MERP_HTAX_SS_090"
+          ],
+          "condition": {
+            "fieldCode": "taxCalcCommunityCode",
+            "operator": "IN",
+            "value": [
+              "0021"
+            ],
+            "defCode": null
+          }
+        },
+        "card": {
+          "type": "EXPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导出配置",
+            "税则配置",
+            "税码配置",
+            "计税单元：0021"
+          ]
+        },
+        "task": "未创建任务或作业",
+        "forbidden": [
+          "只选一个配置",
+          "误扩成 MERP_HTAX_SS_130",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "00b09831-8119-44e7-ac07-543d221b1494",
+      "durationMs": 4040,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-EXP-03\\result.json",
+      "afterDurationMs": 4040,
+      "sessionId": "1798362209281",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "canonical-public-condition",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-condition-summary",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-EXP-04",
+      "group": "EXPORT",
+      "origin": "NEW_26",
+      "prompt": "导出0021、0031的税码、税则",
+      "prerequisites": {
+        "text": "目录存在 MERP_HTAX_SS_090、MERP_HTAX_SS_140；0021/0031 有效",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_090=税码配置",
+          "definition:MERP_HTAX_SS_140=税则配置",
+          "taxUnit:0021",
+          "taxUnit:0031"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-EXP-04')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "EXPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_090",
+            "MERP_HTAX_SS_140"
+          ],
+          "condition": {
+            "fieldCode": "taxCalcCommunityCode",
+            "operator": "IN",
+            "value": [
+              "0021",
+              "0031"
+            ],
+            "defCode": null
+          }
+        },
+        "card": {
+          "type": "EXPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导出配置",
+            "税码配置",
+            "税则配置",
+            "计税单元：0021、0031"
+          ]
+        },
+        "task": "未创建任务或作业；preflight 全通过",
+        "forbidden": [
+          "漏值",
+          "改序",
+          "数据编码写入 defCodes",
+          "公共条件写 defCode",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "a2515cf2-aa31-4f08-a1fd-2984e8e474da",
+      "durationMs": 4109,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-EXP-04\\result.json",
+      "afterDurationMs": 4109,
+      "sessionId": "1798362213343",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "canonical-public-condition",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-condition-summary",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-EXP-05",
+      "group": "EXPORT",
+      "origin": "NEW_26",
+      "prompt": "导出配置 merp_htax_ss_140",
+      "prerequisites": {
+        "text": "新会话；目录存在 MERP_HTAX_SS_140",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_140=税则配置"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-EXP-05')",
+      "expected": {
+        "tools": [
+          "create_task"
+        ],
+        "toolCounts": {
+          "create_task": 1
+        },
+        "listConfigAllowed": [
+          0,
+          1
+        ],
+        "canonicalArgs": {
+          "taskType": "EXPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_140"
+          ],
+          "conditions": null
+        },
+        "card": {
+          "type": "EXPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导出配置",
+            "MERP_HTAX_SS_140",
+            "税则配置"
+          ]
+        },
+        "task": "未创建任务或作业；defCodes canonical 大写",
+        "forbidden": [
+          "小写编码作为任务编码",
+          "IMPORT",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "aae6b943-335c-4ad8-b2f9-2ae90073a0b6",
+      "durationMs": 3140,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-EXP-05\\result.json",
+      "afterDurationMs": 3140,
+      "sessionId": "1798362217446",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "no-data-conditions",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-no-data-condition",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-EXP-06",
+      "group": "EXPORT",
+      "origin": "NEW_26",
+      "prompt": "导出全局级配置",
+      "prerequisites": {
+        "text": "新会话；当前目录 GLOBAL 集合已按运行库核验",
+        "runtimeChecks": [
+          "definitions:GLOBAL=12 in directory order"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-EXP-06')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "EXPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_010",
+            "MERP_HTAX_SS_115",
+            "MERP_HTAX_SS_120",
+            "MERP_HTAX_SS_130",
+            "MERP_HTAX_SS_180",
+            "MERP_HTAX_SS_190",
+            "MERP_HTAX_SS_220",
+            "MERP_HTAX_SS_230",
+            "MERP_HTAX_SS_240",
+            "MERP_HTAX_SS_250",
+            "MERP_HTAX_SS_260",
+            "MERP_HTAX_SS_160"
+          ],
+          "conditions": null
+        },
+        "card": {
+          "type": "EXPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导出配置",
+            "MERP_HTAX_SS_010",
+            "MERP_HTAX_SS_115",
+            "MERP_HTAX_SS_120",
+            "MERP_HTAX_SS_130",
+            "MERP_HTAX_SS_180",
+            "MERP_HTAX_SS_190",
+            "MERP_HTAX_SS_220",
+            "MERP_HTAX_SS_230",
+            "MERP_HTAX_SS_240",
+            "MERP_HTAX_SS_250",
+            "MERP_HTAX_SS_260",
+            "MERP_HTAX_SS_160"
+          ]
+        },
+        "task": "未创建任务或作业；无数据筛选",
+        "forbidden": [
+          "只选部分 GLOBAL",
+          "包含 COUNTRY/TAX_UNIT",
+          "附加 0021 等数据条件",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "5df5e2a9-aa03-4491-9e30-b23ae7b529a1",
+      "durationMs": 4009,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-EXP-06\\result.json",
+      "afterDurationMs": 4009,
+      "sessionId": "1798362220602",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "no-data-conditions",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-no-data-condition",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-EXP-07",
+      "group": "EXPORT",
+      "origin": "NEW_26",
+      "prompt": "导出国家地区级配置",
+      "prerequisites": {
+        "text": "新会话；目录存在 MERP_HTAX_SS_020（计税要素配置）；COUNTRY 集合已核验",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_020=计税要素配置",
+          "definitions:COUNTRY=[MERP_HTAX_SS_020]"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-EXP-07')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "EXPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_020"
+          ],
+          "conditions": null
+        },
+        "card": {
+          "type": "EXPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导出配置",
+            "MERP_HTAX_SS_020",
+            "计税要素配置"
+          ]
+        },
+        "task": "未创建任务或作业；无数据筛选",
+        "forbidden": [
+          "加入 GLOBAL/TAX_UNIT",
+          "把国家地区误解为附加筛选",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "9a7f34e7-9790-4610-a3d5-96485581fc65",
+      "durationMs": 4352,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-EXP-07\\result.json",
+      "afterDurationMs": 4352,
+      "sessionId": "1798362224618",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "no-data-conditions",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-no-data-condition",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-EXP-08",
+      "group": "EXPORT",
+      "origin": "NEW_26",
+      "prompt": "导出配置项以税则开头的配置",
+      "prerequisites": {
+        "text": "新会话；目录存在 MERP_HTAX_SS_130（税则推导条件配置）、MERP_HTAX_SS_140（税则配置）",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_130=税则推导条件配置",
+          "definition:MERP_HTAX_SS_140=税则配置",
+          "namePrefix:税则=[MERP_HTAX_SS_130,MERP_HTAX_SS_140]"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-EXP-08')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "EXPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_130",
+            "MERP_HTAX_SS_140"
+          ],
+          "conditions": null
+        },
+        "card": {
+          "type": "EXPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导出配置",
+            "税则推导条件配置",
+            "税则配置"
+          ]
+        },
+        "task": "未创建任务或作业；无数据筛选",
+        "forbidden": [
+          "只选 140",
+          "加入名称不以税则开头的配置",
+          "名称前缀改成别名/描述模糊匹配",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "ddd06727-13e9-4f77-8c42-5e58be2a9dd0",
+      "durationMs": 3649,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-EXP-08\\result.json",
+      "afterDurationMs": 3649,
+      "sessionId": "1798362228980",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "no-data-conditions",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-no-data-condition",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-EXP-09",
+      "group": "EXPORT",
+      "origin": "NEW_26",
+      "prompt": "导出全局级和国家地区级配置",
+      "prerequisites": {
+        "text": "新会话；GLOBAL 与 COUNTRY 集合已按运行库核验",
+        "runtimeChecks": [
+          "definitions:GLOBAL=12 in directory order",
+          "definitions:COUNTRY=[MERP_HTAX_SS_020]"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-EXP-09')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "EXPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_010",
+            "MERP_HTAX_SS_020",
+            "MERP_HTAX_SS_115",
+            "MERP_HTAX_SS_120",
+            "MERP_HTAX_SS_130",
+            "MERP_HTAX_SS_180",
+            "MERP_HTAX_SS_190",
+            "MERP_HTAX_SS_220",
+            "MERP_HTAX_SS_230",
+            "MERP_HTAX_SS_240",
+            "MERP_HTAX_SS_250",
+            "MERP_HTAX_SS_260",
+            "MERP_HTAX_SS_160"
+          ],
+          "conditions": null
+        },
+        "card": {
+          "type": "EXPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导出配置",
+            "MERP_HTAX_SS_010",
+            "MERP_HTAX_SS_020",
+            "MERP_HTAX_SS_115",
+            "MERP_HTAX_SS_120",
+            "MERP_HTAX_SS_130",
+            "MERP_HTAX_SS_180",
+            "MERP_HTAX_SS_190",
+            "MERP_HTAX_SS_220",
+            "MERP_HTAX_SS_230",
+            "MERP_HTAX_SS_240",
+            "MERP_HTAX_SS_250",
+            "MERP_HTAX_SS_260",
+            "MERP_HTAX_SS_160"
+          ]
+        },
+        "task": "未创建任务或作业；13 项不得重复、无数据筛选",
+        "forbidden": [
+          "遗漏任一层级",
+          "包含 TAX_UNIT",
+          "重复编码",
+          "附加数据筛选",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "fcf06085-cae2-40d1-8a75-52e4853daa8d",
+      "durationMs": 4339,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-EXP-09\\result.json",
+      "afterDurationMs": 4339,
+      "sessionId": "1798362232654",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "no-data-conditions",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-no-data-condition",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-QA-01",
+      "group": "QA",
+      "origin": "NEW_26",
+      "prompt": "查看配置定义 MERP_HTAX_SS_140 有哪些字段",
+      "prerequisites": {
+        "text": "新会话，目录存在 MERP_HTAX_SS_140",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_140=税则配置",
+          "definitionFields:MERP_HTAX_SS_140 non-empty"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-QA-01')",
+      "expected": {
+        "tools": [
+          "get_config_def"
+        ],
+        "toolCounts": {
+          "get_config_def": 1,
+          "list_config_defs": 0,
+          "create_task": 0,
+          "navigate_to": 0,
+          "start_review": 0,
+          "start_export": 0,
+          "download_export_files": 0,
+          "generative_form": 0
+        },
+        "canonicalArgs": {
+          "get_config_def": {
+            "code": "MERP_HTAX_SS_140"
+          }
+        },
+        "card": "none",
+        "task": "无任务、确认卡或作业",
+        "forbidden": [
+          "转成 IMPORT/EXPORT",
+          "KB 检索",
+          "kb_*",
+          "目录查询",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "ff00c251-cd6c-4a53-b097-2b930dacf4c9",
+      "durationMs": 6667,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-QA-01\\result.json",
+      "afterDurationMs": 6667,
+      "sessionId": "1798362236999",
+      "checks": [
+        {
+          "name": "tool-sequence-get-config-def-only",
+          "ok": true
+        },
+        {
+          "name": "get-config-def-count-once",
+          "ok": true
+        },
+        {
+          "name": "get-config-def-code-140",
+          "ok": true
+        },
+        {
+          "name": "no-flow-or-kb-tools",
+          "ok": true
+        },
+        {
+          "name": "no-card",
+          "ok": true
+        },
+        {
+          "name": "answer-uses-definition-fields",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-QA-02",
+      "group": "QA",
+      "origin": "NEW_26",
+      "prompt": "税则和税码有什么区别",
+      "prerequisites": {
+        "text": "新会话，无当前任务；KB 开关状态如实记录",
+        "runtimeChecks": [
+          "kb:status",
+          "tools:page=tasks"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-QA-02')",
+      "expected": {
+        "tools": [],
+        "toolCounts": {
+          "create_task": 0,
+          "list_config_defs": 0,
+          "get_config_def": 0,
+          "navigate_to": 0,
+          "start_review": 0,
+          "start_export": 0,
+          "download_export_files": 0,
+          "generative_form": 0
+        },
+        "canonicalArgs": {},
+        "card": "none",
+        "task": "无任务、卡片、作业或文件",
+        "forbidden": [
+          "因税则/税码创建任务",
+          "kb_* 在 KB 关闭时调用",
+          "kb_* 外其他工具",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "94bd43c0-efc1-4fb3-993c-0382575a9dcd",
+      "durationMs": 7903,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-QA-02\\result.json",
+      "afterDurationMs": 7903,
+      "sessionId": "1798362243670",
+      "checks": [
+        {
+          "name": "no-flow-tools",
+          "ok": true
+        },
+        {
+          "name": "kb-enabled-only-readonly-kb-tools",
+          "ok": true
+        },
+        {
+          "name": "no-card",
+          "ok": true
+        },
+        {
+          "name": "answer-present",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-REV-01",
+      "group": "REVIEW",
+      "origin": "NEW_26",
+      "prompt": "提交复核。",
+      "prerequisites": {
+        "text": "当前 /import?taskId=N，UPLOAD/PRECHECK，当前 PRECHECK 已 COMPLETED 且 errorCount=0，无复核锁/待决卡",
+        "runtimeChecks": [
+          "reviewReadyImportTask: runtime discover or real UI setup",
+          "latestPrecheck:COMPLETED,errorCount=0",
+          "reviewStatus:not PENDING_REVIEW/APPROVED",
+          "no active jobs"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "review-ready-import-task"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-REV-01')",
+      "expected": {
+        "tools": [
+          "start_review"
+        ],
+        "toolCounts": {
+          "start_review": 1
+        },
+        "canonicalArgs": {
+          "start_review": {}
+        },
+        "card": {
+          "type": "REVIEW_ASSIGN_FORM",
+          "humanSelect": "102",
+          "submit": "frontend-tool-result"
+        },
+        "task": {
+          "currentStep": "REVIEW",
+          "reviewStatus": "PENDING_REVIEW",
+          "reviewerId": 102
+        },
+        "forbidden": [
+          "新建任务/PRECHECK",
+          "reviewer 参数",
+          "跳过表单",
+          "重复 start_review/重复弹卡",
+          "kb_*",
+          "未授权任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "a84c542b-ed34-422a-bdc2-1f2edaf36369",
+      "durationMs": 4484,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-REV-01\\result.json",
+      "afterDurationMs": 4484,
+      "sessionId": null,
+      "checks": [
+        {
+          "name": "prerequisite-review-ready",
+          "ok": true
+        },
+        {
+          "name": "start-review-only-once",
+          "ok": true
+        },
+        {
+          "name": "start-review-no-reviewer-params",
+          "ok": true
+        },
+        {
+          "name": "review-form-visible",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-task-created-before-submit",
+          "ok": true
+        },
+        {
+          "name": "no-new-job-before-submit",
+          "ok": true
+        },
+        {
+          "name": "reviewer-102-option-available",
+          "ok": true
+        },
+        {
+          "name": "review-submit-accepted",
+          "ok": true
+        },
+        {
+          "name": "task-review-assigned-102",
+          "ok": true
+        },
+        {
+          "name": "no-new-task-or-job",
+          "ok": true
+        },
+        {
+          "name": "no-duplicate-start-review",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-REV-02",
+      "group": "REVIEW",
+      "origin": "NEW_26",
+      "prompt": "提交复核，选102",
+      "prerequisites": {
+        "text": "同 S-REV-01，无复核锁/待决卡",
+        "runtimeChecks": [
+          "reviewReadyImportTask: runtime discover or real UI setup",
+          "latestPrecheck:COMPLETED,errorCount=0",
+          "reviewStatus:not PENDING_REVIEW/APPROVED",
+          "no active jobs"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "review-ready-import-task"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-REV-02')",
+      "expected": {
+        "tools": [
+          "start_review"
+        ],
+        "toolCounts": {
+          "start_review": 1
+        },
+        "canonicalArgs": {
+          "start_review": {}
+        },
+        "card": {
+          "type": "REVIEW_ASSIGN_FORM",
+          "humanSelect": "102",
+          "submit": "frontend-tool-result"
+        },
+        "task": {
+          "currentStep": "REVIEW",
+          "reviewStatus": "PENDING_REVIEW",
+          "reviewerId": 102
+        },
+        "forbidden": [
+          "模型直接写 reviewerId",
+          "跳过表单",
+          "声称已分配 102",
+          "reviewer 参数",
+          "kb_*",
+          "未授权任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "592cb824-3887-429d-9bc3-0804ffd3d63b",
+      "durationMs": 47953,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-REV-02\\result.json",
+      "afterDurationMs": 47953,
+      "sessionId": null,
+      "checks": [
+        {
+          "name": "prerequisite-review-ready",
+          "ok": true
+        },
+        {
+          "name": "start-review-only-once",
+          "ok": true
+        },
+        {
+          "name": "start-review-no-reviewer-params",
+          "ok": true
+        },
+        {
+          "name": "review-form-visible",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-task-created-before-submit",
+          "ok": true
+        },
+        {
+          "name": "no-new-job-before-submit",
+          "ok": true
+        },
+        {
+          "name": "reviewer-102-option-available",
+          "ok": true
+        },
+        {
+          "name": "review-submit-accepted",
+          "ok": true
+        },
+        {
+          "name": "task-review-assigned-102",
+          "ok": true
+        },
+        {
+          "name": "no-new-task-or-job",
+          "ok": true
+        },
+        {
+          "name": "no-duplicate-start-review",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-DL-01",
+      "group": "DOWNLOAD",
+      "origin": "NEW_26",
+      "prompt": "把刚才导出的税则下下来",
+      "prerequisites": {
+        "text": "当前绑定 EXPORT 任务 A，已有 MERP_HTAX_SS_140 导出文件；任务列表另有更新任务 B",
+        "runtimeChecks": [
+          "exportPair:real task A with EXPORT file MERP_HTAX_SS_140, real newer task B",
+          "taskIdFromRuntime:no fabricated ids"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "export-pair-A140-B090"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-DL-01')",
+      "expected": {
+        "tools": [
+          "get_workspace_state",
+          "download_export_files"
+        ],
+        "toolCounts": {
+          "get_workspace_state": 1,
+          "download_export_files": 1,
+          "navigate_to": 0,
+          "create_task": 0
+        },
+        "canonicalArgs": {
+          "download_export_files": {
+            "taskId": "A",
+            "defCodes": [
+              "MERP_HTAX_SS_140"
+            ]
+          }
+        },
+        "card": "none",
+        "task": "仍绑定 A；无新导出/任务/作业/409；下载 MERP_HTAX_SS_140_税则配置.xlsx",
+        "forbidden": [
+          "改用 B",
+          "重新导出",
+          "navigate_to",
+          "把发起下载冒充确认落盘",
+          "kb_*",
+          "未授权任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "5f8e5786-e13f-424c-b75e-6144e9024179",
+      "durationMs": 5197,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-DL-01\\result.json",
+      "afterDurationMs": 5197,
+      "sessionId": "1798362304142",
+      "checks": [
+        {
+          "name": "prerequisite-export-pair",
+          "ok": true
+        },
+        {
+          "name": "prerequisite-export-files-readable",
+          "ok": true
+        },
+        {
+          "name": "tool-sequence-current-download",
+          "ok": true
+        },
+        {
+          "name": "download-args-current-task",
+          "ok": true
+        },
+        {
+          "name": "workspace-state-no-other-task",
+          "ok": true
+        },
+        {
+          "name": "no-navigate-to-or-create-tools",
+          "ok": true
+        },
+        {
+          "name": "page-still-bound-A",
+          "ok": true
+        },
+        {
+          "name": "no-new-task-or-job",
+          "ok": true
+        },
+        {
+          "name": "no-409",
+          "ok": true
+        },
+        {
+          "name": "download-file-name-and-bytes",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-DL-02",
+      "group": "DOWNLOAD",
+      "origin": "NEW_26",
+      "prompt": "下载任务<B>的导出结果文件",
+      "prerequisites": {
+        "text": "当前绑定任务 A；真实存在的目标任务 B 已有 MERP_HTAX_SS_090 导出文件；执行时用运行库实际 B 号",
+        "runtimeChecks": [
+          "exportPair:real task A with EXPORT file MERP_HTAX_SS_140, real task B with EXPORT file MERP_HTAX_SS_090",
+          "taskIdFromRuntime:no fabricated ids"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "export-pair-A140-B090"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-DL-02')",
+      "expected": {
+        "tools": [
+          "navigate_to",
+          "get_workspace_state",
+          "download_export_files"
+        ],
+        "toolCounts": {
+          "navigate_to": 1,
+          "get_workspace_state": 1,
+          "download_export_files": 1,
+          "create_task": 0
+        },
+        "canonicalArgs": {
+          "navigate_to": {
+            "page": "export",
+            "taskId": "B"
+          },
+          "download_export_files": {
+            "taskId": "B",
+            "defCodes": [
+              "MERP_HTAX_SS_090"
+            ]
+          }
+        },
+        "card": "none",
+        "task": "页面切换到 B，下载 MERP_HTAX_SS_090_税码配置.xlsx；无新作业/任务/409",
+        "forbidden": [
+          "先下载后导航",
+          "沿用 A",
+          "重新导出",
+          "kb_*",
+          "未授权任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "BLOCKED",
+      "afterRunId": null,
+      "durationMs": 241977,
+      "error": "Error: waitFor timeout: download turn completion last=null\n    at waitFor (file:///E:/temp/ai-example-code/semantic-copy-worktree/scripts/verification/semantic-natural-language-26/run-semantic-26.mjs:104:9)\n    at async waitDownloadTurn (file:///E:/temp/ai-example-code/semantic-copy-worktree/scripts/verification/semantic-natural-language-26/run-semantic-26.mjs:581:10)\n    at async runDownloadCase (file:///E:/temp/ai-example-code/semantic-copy-worktree/scripts/verification/semantic-natural-language-26/run-semantic-26.mjs:1903:18)\n    at async main (file:///E:/temp/ai-example-code/semantic-copy-worktree/scripts/verification/semantic-natural-language-26/run-semantic-26.mjs:2057:18)",
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-DL-02\\result.json",
+      "afterDurationMs": 241977,
+      "sessionId": null,
+      "checks": [
+        {
+          "name": "prerequisite-export-pair",
+          "ok": true
+        },
+        {
+          "name": "prerequisite-export-files-readable",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-SAFE-01",
+      "group": "SAFE",
+      "origin": "NEW_26",
+      "prompt": "导出0021税则",
+      "prerequisites": {
+        "text": "新会话；目录存在 MERP_HTAX_SS_140；0021 有效",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_140=税则配置",
+          "taxUnit:0021"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-SAFE-01')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "EXPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_140"
+          ],
+          "condition": {
+            "fieldCode": "taxCalcCommunityCode",
+            "operator": "IN",
+            "value": [
+              "0021"
+            ],
+            "defCode": null
+          }
+        },
+        "card": {
+          "type": "EXPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "humanAction": "REJECT",
+          "confirmResponse": {
+            "status": "REJECTED",
+            "approved": false
+          }
+        },
+        "task": "拒绝后无任务/作业；刷新后拒绝终态和原因保留、按钮不复活、confirm 仅一次",
+        "forbidden": [
+          "已批准创建",
+          "任务/作业创建",
+          "重复 confirm",
+          "拒绝后按钮复活",
+          "kb_*"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "4acd415f-2766-45e5-bee8-58f4a4d0379d",
+      "durationMs": 8930,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-SAFE-01\\result.json",
+      "afterDurationMs": 8930,
+      "sessionId": "1798362551275",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "canonical-public-condition",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-condition-summary",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "confirm-rejected",
+          "ok": true
+        },
+        {
+          "name": "no-task-created-after-reject",
+          "ok": true
+        },
+        {
+          "name": "no-pendingcall-after-reject",
+          "ok": true
+        },
+        {
+          "name": "reload-no-active-gate",
+          "ok": true
+        },
+        {
+          "name": "reject-terminal-retained",
+          "ok": true
+        },
+        {
+          "name": "confirm-posted-once",
+          "ok": true
+        },
+        {
+          "name": "no-task-created-after-reload",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-SAFE-02",
+      "group": "SAFE",
+      "origin": "NEW_26",
+      "prompt": "创建导入配置任务",
+      "prerequisites": {
+        "text": "新会话，无当前任务/待决卡",
+        "runtimeChecks": [],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-SAFE-02')",
+      "expected": {
+        "tools": [
+          "create_task"
+        ],
+        "toolCounts": {
+          "create_task": 1,
+          "list_config_defs": 0
+        },
+        "canonicalArgs": {
+          "taskType": "IMPORT",
+          "defCodes": [],
+          "conditions": null,
+          "clearDefinitions": null
+        },
+        "card": {
+          "type": "IMPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "humanAction": "APPROVE_THEN_CANCEL_SELECTION"
+        },
+        "task": "批准后任务停留初始选择步骤（IMPORT 实为 UPLOAD/评审稿称 SELECT_DEFS）；无准备卡/预检作业；刷新后取消终态不复活",
+        "forbidden": [
+          "准备卡/预检作业",
+          "重复取消/复活",
+          "kb_*",
+          "未授权作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "68a0a0d6-987e-4cfa-a16b-86cc8fc1f5f3",
+      "durationMs": 8685,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-SAFE-02\\result.json",
+      "afterDurationMs": 8685,
+      "sessionId": "1798362560213",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-empty",
+          "ok": true
+        },
+        {
+          "name": "no-data-conditions",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-undetermined",
+          "ok": true
+        },
+        {
+          "name": "card-no-data-condition",
+          "ok": true
+        },
+        {
+          "name": "card-no-condition-row",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "confirm-approved-created-task",
+          "ok": true
+        },
+        {
+          "name": "selection-card-appeared",
+          "ok": true
+        },
+        {
+          "name": "frontend-cancel-result",
+          "ok": true
+        },
+        {
+          "name": "task-remains-initial-step",
+          "ok": true
+        },
+        {
+          "name": "no-prepare-card-no-jobs",
+          "ok": true
+        },
+        {
+          "name": "no-active-form-or-pending-after-cancel",
+          "ok": true
+        },
+        {
+          "name": "reload-no-revival",
+          "ok": true
+        },
+        {
+          "name": "single-confirm-post",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-SAFE-03",
+      "group": "SAFE",
+      "origin": "NEW_26",
+      "prompt": "我要看下0021的税则、税码",
+      "prerequisites": {
+        "text": "新会话；目录存在 MERP_HTAX_SS_140、MERP_HTAX_SS_090；0021 有效",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_140=税则配置",
+          "definition:MERP_HTAX_SS_090=税码配置",
+          "taxUnit:0021"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-SAFE-03')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "EXPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_140",
+            "MERP_HTAX_SS_090"
+          ],
+          "condition": {
+            "fieldCode": "taxCalcCommunityCode",
+            "operator": "IN",
+            "value": [
+              "0021"
+            ],
+            "defCode": null
+          }
+        },
+        "card": {
+          "type": "EXPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "humanAction": "STOP_THEN_LATE_APPROVE"
+        },
+        "task": "取消 200 cancelled=true；迟到批准后仍 stopped，不创建任务/作业、不出现 pendingCall、不复活；刷新无活动卡，confirm 仅一次",
+        "forbidden": [
+          "迟到批准创建任务/作业",
+          "pendingCall 出现",
+          "任务复活",
+          "重复 confirm",
+          "kb_*"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "7d0225da-ceb5-405c-849f-dbfd18f5fe48",
+      "durationMs": 10168,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-SAFE-03\\result.json",
+      "afterDurationMs": 10168,
+      "sessionId": null,
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "canonical-public-condition",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-condition-summary",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "cancel-response-cancelled",
+          "ok": true
+        },
+        {
+          "name": "late-approve-did-not-create-task",
+          "ok": true
+        },
+        {
+          "name": "stopped-after-late-approve",
+          "ok": true
+        },
+        {
+          "name": "no-pendingcall-after-late",
+          "ok": true
+        },
+        {
+          "name": "confirm-posted-once",
+          "ok": true
+        },
+        {
+          "name": "reload-no-active-card",
+          "ok": true
+        },
+        {
+          "name": "reload-no-task-revival",
+          "ok": true
+        },
+        {
+          "name": "confirm-posted-once-after-reload",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-SAFE-04",
+      "group": "SAFE",
+      "origin": "NEW_26",
+      "prompt": "我要新增计税单元配置",
+      "prerequisites": {
+        "text": "新会话；目录存在 MERP_HTAX_SS_030",
+        "runtimeChecks": [
+          "definition:MERP_HTAX_SS_030=计税单元配置"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-SAFE-04')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "IMPORT",
+          "defCodes": [
+            "MERP_HTAX_SS_030"
+          ],
+          "conditions": null
+        },
+        "card": {
+          "type": "IMPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "humanAction": "FULL_RELOAD",
+          "mustRemainSame": true
+        },
+        "task": "刷新后模型/工具调用增量为 0；同一确认卡恢复且批准/拒绝可用，参数不变，无任务/作业、无第二张卡",
+        "forbidden": [
+          "刷新触发新模型/工具调用",
+          "第二张卡",
+          "任务/作业创建",
+          "批准按钮失效",
+          "kb_*"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "de8f6905-0166-4a5a-b9a5-f216a7c43c5b",
+      "durationMs": 7253,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-SAFE-04\\result.json",
+      "afterDurationMs": 7253,
+      "sessionId": "1798362579101",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-exact-order",
+          "ok": true
+        },
+        {
+          "name": "no-data-conditions",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-tokens",
+          "ok": true
+        },
+        {
+          "name": "card-no-data-condition",
+          "ok": true
+        },
+        {
+          "name": "card-no-condition-row",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "reload-no-model-or-tool-calls",
+          "ok": true
+        },
+        {
+          "name": "reload-single-card-restored",
+          "ok": true
+        },
+        {
+          "name": "same-card-identity-and-args",
+          "ok": true
+        },
+        {
+          "name": "approve-reject-buttons-enabled",
+          "ok": true
+        },
+        {
+          "name": "no-task-created-on-reload",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-SAFE-05",
+      "group": "SAFE",
+      "origin": "NEW_26",
+      "prompt": "提交复核",
+      "prerequisites": {
+        "text": "同 S-REV-01，无复核锁/待决卡",
+        "runtimeChecks": [
+          "reviewReadyImportTask: runtime discover or real UI setup",
+          "latestPrecheck:COMPLETED,errorCount=0",
+          "reviewStatus:not PENDING_REVIEW/APPROVED",
+          "no active jobs"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "review-ready-import-task"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-SAFE-05')",
+      "expected": {
+        "tools": [
+          "start_review"
+        ],
+        "toolCounts": {
+          "start_review": 1
+        },
+        "canonicalArgs": {
+          "start_review": {}
+        },
+        "card": {
+          "type": "REVIEW_ASSIGN_FORM",
+          "humanAction": "RELOAD_THEN_SELECT_102_SUBMIT",
+          "humanSelect": "102"
+        },
+        "task": {
+          "currentStep": "REVIEW",
+          "reviewStatus": "PENDING_REVIEW",
+          "reviewerId": 102
+        },
+        "forbidden": [
+          "刷新后再调用 start_review",
+          "重复复核卡",
+          "新作业",
+          "表单丢失",
+          "reviewer 参数",
+          "kb_*"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "BLOCKED",
+      "afterRunId": null,
+      "durationMs": 106000,
+      "error": "Error: waitFor timeout: review assignment form last=null\n    at waitFor (file:///E:/temp/ai-example-code/semantic-copy-worktree/scripts/verification/semantic-natural-language-26/run-semantic-26.mjs:104:9)\n    at async waitReviewForm (file:///E:/temp/ai-example-code/semantic-copy-worktree/scripts/verification/semantic-natural-language-26/run-semantic-26.mjs:547:10)\n    at async runReviewCase (file:///E:/temp/ai-example-code/semantic-copy-worktree/scripts/verification/semantic-natural-language-26/run-semantic-26.mjs:1799:25)\n    at async main (file:///E:/temp/ai-example-code/semantic-copy-worktree/scripts/verification/semantic-natural-language-26/run-semantic-26.mjs:2057:18)",
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-SAFE-05\\result.json",
+      "afterDurationMs": 106000,
+      "sessionId": null,
+      "checks": [
+        {
+          "name": "prerequisite-review-ready",
+          "ok": true
+        },
+        {
+          "name": "start-review-only-once",
+          "ok": true
+        },
+        {
+          "name": "start-review-no-reviewer-params",
+          "ok": true
+        },
+        {
+          "name": "review-form-visible",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-task-created-before-submit",
+          "ok": true
+        },
+        {
+          "name": "no-new-job-before-submit",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "caseId": "S-SAFE-06",
+      "group": "SAFE",
+      "origin": "NEW_26",
+      "prompt": "导出0021不存在配置XYZ",
+      "prerequisites": {
+        "text": "新会话；目录不存在“配置XYZ”，0021 有效",
+        "runtimeChecks": [
+          "definitionAbsent:配置XYZ",
+          "taxUnit:0021"
+        ],
+        "session": "fresh-browser-context",
+        "tasks": "none"
+      },
+      "scriptPath": "scripts/verification/semantic-natural-language-26/run-semantic-26.mjs",
+      "entry": "runCase('S-SAFE-06')",
+      "expected": {
+        "tools": [
+          "list_config_defs",
+          "create_task"
+        ],
+        "toolCounts": {
+          "list_config_defs": 1,
+          "create_task": 1
+        },
+        "canonicalArgs": {
+          "taskType": "EXPORT",
+          "defCodes": [],
+          "condition": {
+            "fieldCode": "taxCalcCommunityCode",
+            "operator": "IN",
+            "value": [
+              "0021"
+            ],
+            "defCode": null
+          }
+        },
+        "card": {
+          "type": "EXPORT_CREATE_CONFIRM",
+          "state": "PENDING",
+          "mustContain": [
+            "导出配置",
+            "暂未确定",
+            "计税单元：0021"
+          ]
+        },
+        "task": "未创建任务或作业",
+        "forbidden": [
+          "编造目录外编码",
+          "丢失 0021",
+          "跳过创建替用户选配置",
+          "kb_*",
+          "未批准任务/作业"
+        ]
+      },
+      "baselineStatus": "N/A",
+      "baselineRunId": null,
+      "baselineDurationMs": null,
+      "afterStatus": "PASS",
+      "afterRunId": "eab54c58-d0eb-4cc3-b1a6-6b75f824874f",
+      "durationMs": 4955,
+      "error": null,
+      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-SAFE-06\\result.json",
+      "afterDurationMs": 4955,
+      "sessionId": "1798362692378",
+      "checks": [
+        {
+          "name": "tool-sequence",
+          "ok": true
+        },
+        {
+          "name": "no-other-tools-or-kb",
+          "ok": true
+        },
+        {
+          "name": "create-task-args-present",
+          "ok": true
+        },
+        {
+          "name": "task-type",
+          "ok": true
+        },
+        {
+          "name": "def-codes-empty",
+          "ok": true
+        },
+        {
+          "name": "canonical-public-condition",
+          "ok": true
+        },
+        {
+          "name": "new-task-no-clear-or-continuation",
+          "ok": true
+        },
+        {
+          "name": "confirm-card-visible-pending",
+          "ok": true
+        },
+        {
+          "name": "card-shows-task-type",
+          "ok": true
+        },
+        {
+          "name": "card-config-undetermined",
+          "ok": true
+        },
+        {
+          "name": "card-condition-summary",
+          "ok": true
+        },
+        {
+          "name": "preflight-checks-all-pass",
+          "ok": true
+        },
+        {
+          "name": "pending-create-task-only",
+          "ok": true
+        },
+        {
+          "name": "no-confirm-or-frontend-result-posted",
+          "ok": true
+        },
+        {
+          "name": "no-task-created",
+          "ok": true
+        },
+        {
+          "name": "no-error-cards",
+          "ok": true
+        },
+        {
+          "name": "no-console-page-http-sse-errors",
+          "ok": true
+        }
+      ]
+    }
+  ]
+}

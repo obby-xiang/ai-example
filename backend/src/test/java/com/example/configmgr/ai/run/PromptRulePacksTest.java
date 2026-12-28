@@ -16,6 +16,8 @@ class PromptRulePacksTest {
             - 用户再次明确要求完整导出终态任务时新建任务，不重复启动旧任务；已有成功 EXPORT 作业不得重复导出，其他合法启动不能只凭任务 status 拒绝。
             - 完整 EXPORT 按依赖顺序推进：create_task 成功后，下一批单独 navigate_to 打开对应向导，再由宿主完成固定配置选择、筛选核对和启动确认。创建或导航不得与同批后续动作并排；用户限定创建后停止时不自动导航。
             - IMPORT 使用现有导入向导、配置与文件准备、预检和确认流程，不进入 EXPORT 筛选，不自动复核或发布；预检 PENDING 与真实作业号只按工具实际结果陈述。
+            - 新增、添加、修改、编辑、调整、变更配置走 IMPORT；查看、查询、拉取、导出、拿一份配置走 EXPORT；仅询问业务概念时不创建任务。
+            - 用户明确给出的配置引用与筛选条件必须同时进入同一次 create_task，不得漏任一；字段值中的非枚举符号不得拆分，必须原样保留。
             """;
 
     private static final String NAVIGATION_RULES =
@@ -34,7 +36,13 @@ class PromptRulePacksTest {
             """;
 
     private static final String SNAPSHOT_RULES =
-            "任务已保存选择、步骤、最近作业、导出文件数量与编码以 get_workspace_state 为快照来源；页面实时未提交选择以当前同步的工作区为准，单个作业详情以 check_job_status 的真实 jobId 为来源。不得凭历史、旧快照或任务 status 推断，也不得把任务 ID 当 jobId。FAILED/COMPLETED 只表示相应任务或作业状态，不单独证明文件数量、可下载性或下载授权。";
+            "任务已保存选择、步骤、最近作业、导出文件数量与编码以 get_workspace_state 为快照来源；页面实时未提交选择以当前同步的工作区为准，单个作业详情以 check_job_status 的真实 jobId 为来源。不得凭历史、旧快照或任务 status 推断，也不得把任务 ID 当 jobId。FAILED/COMPLETED 只表示相应任务或作业状态，不单独证明文件数量、可下载性或下载授权。回答当前任务/工作区状态、已保存配置项、已确认筛选条件、最近作业、导出文件等当前事实前，以及执行依赖这些事实的后续动作前，若当前系统工作区快照未直接给出该事实且尚无当前权威结果，必须先调用 get_workspace_state 读取当前快照；同一会话、同一任务且上下文未变化、已有当前权威结果时，标题询问、对同一事实的复述/改写或重复问句直接复用已有权威结果，不重复读取；当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集，不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作；用户已明确给出 jobId 或当前任务上下文已有真实 jobId 并只查询该单个作业状态/进度时，直接使用 check_job_status 的实时结果，不再额外调用 get_workspace_state。刷新、切换/恢复任务、页面或任务上下文变化后，历史消息、先前工具结果与旧快照不能替代本次当前读取，即使上次结果相同，仍必须先读取当前快照。没有当前事实需求（如通用知识问答、纯概念解释）时不调用；同一轮已读取当前结果后不重复调用；下载等既有规则要求先获取当前可下载文件清单的场景仍按原规则执行。";
+
+    private static final String LIST_TASKS_RULES = """
+            任务列表：
+            - list_tasks 仅在用户明确要求浏览/列举任务列表，或明确要求按编号查找某个任务时使用；不得为“当前/这个/该任务”的状态核对而调用。
+            - 回答当前任务状态、已保存配置、筛选、作业、文件等当前事实时，只使用 get_workspace_state 及相应权威专用工具，不得调用 list_tasks 代替，不得从历史任务列表挑选其他任务事实。
+            """;
 
     @Test
     void createTaskRulesOwnOnlyCrossToolWorkflow() {
@@ -85,6 +93,56 @@ class PromptRulePacksTest {
                 .isEqualTo(PromptRulePacks.SECTION_OPEN + FACT_RULES + "\n" + FINAL_FACT_RULES
                         + SNAPSHOT_RULES + "\n" + PromptRulePacks.SECTION_CLOSE);
         assertThat(baseRules).contains(FINAL_FACT_RULES).doesNotContain(SNAPSHOT_RULES);
+    }
+
+    @Test
+    void snapshotRulesRequireCurrentFactRereadWithoutForcingEveryTurn() {
+        String workspaceRules = PromptRulePacks.render(Set.of(AiToolNames.GET_WORKSPACE_STATE));
+        String baseRules = PromptRulePacks.render(Set.of());
+
+        assertThat(workspaceRules).contains(
+                "回答当前任务/工作区状态、已保存配置项、已确认筛选条件、最近作业、导出文件等当前事实前",
+                "以及执行依赖这些事实的后续动作前",
+                "若当前系统工作区快照未直接给出该事实且尚无当前权威结果，必须先调用 get_workspace_state 读取当前快照",
+                "历史消息、先前工具结果与旧快照不能替代本次当前读取",
+                "即使上次结果相同，仍必须先读取当前快照",
+                "没有当前事实需求（如通用知识问答、纯概念解释）时不调用",
+                "同一轮已读取当前结果后不重复调用")
+                .doesNotContain("必须先调用 get_workspace_state 读取当前快照；历史消息");
+        assertThat(baseRules).doesNotContain("必须先调用 get_workspace_state 读取当前快照");
+    }
+
+    @Test
+    void snapshotRulesSeparateStableReuseAndDedicatedJobTool() {
+        String workspaceRules = PromptRulePacks.render(Set.of(AiToolNames.GET_WORKSPACE_STATE));
+        String jobRules = PromptRulePacks.render(Set.of(AiToolNames.CHECK_JOB_STATUS));
+
+        assertThat(workspaceRules).isEqualTo(jobRules).contains(
+                "同一会话、同一任务且上下文未变化、已有当前权威结果时",
+                "标题询问、对同一事实的复述/改写或重复问句直接复用已有权威结果，不重复读取",
+                "当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集",
+                "不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作",
+                "用户已明确给出 jobId 或当前任务上下文已有真实 jobId 并只查询该单个作业状态/进度时，直接使用 check_job_status 的实时结果，不再额外调用 get_workspace_state",
+                "刷新、切换/恢复任务、页面或任务上下文变化后，历史消息、先前工具结果与旧快照不能替代本次当前读取，即使上次结果相同，仍必须先读取当前快照",
+                "没有当前事实需求（如通用知识问答、纯概念解释）时不调用",
+                "同一轮已读取当前结果后不重复调用",
+                "下载等既有规则要求先获取当前可下载文件清单的场景仍按原规则执行")
+                .doesNotContain("回答当前任务/工作区状态、已保存配置项、已确认筛选条件、最近作业、导出文件等当前事实前，以及执行依赖这些事实的后续动作前，必须先调用 get_workspace_state 读取当前快照");
+    }
+
+    @Test
+    void listTasksRulesRestrictUseAndForbidCurrentFactSubstitution() {
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.LIST_TASKS));
+        String combined = PromptRulePacks.render(Set.of(AiToolNames.GET_WORKSPACE_STATE, AiToolNames.LIST_TASKS));
+
+        assertThat(rules).contains(
+                        "任务列表：",
+                        "list_tasks 仅在用户明确要求浏览/列举任务列表，或明确要求按编号查找某个任务时使用；不得为“当前/这个/该任务”的状态核对而调用。",
+                        "回答当前任务状态、已保存配置、筛选、作业、文件等当前事实时，只使用 get_workspace_state 及相应权威专用工具，不得调用 list_tasks 代替，不得从历史任务列表挑选其他任务事实。")
+                .isEqualTo(PromptRulePacks.SECTION_OPEN + LIST_TASKS_RULES + FACT_RULES + "\n" + FINAL_FACT_RULES
+                        + PromptRulePacks.SECTION_CLOSE);
+        assertThat(combined).contains("任务列表：");
+        assertThat(PromptRulePacks.render(Set.of())).doesNotContain("不得调用 list_tasks 代替");
     }
 
     @Test

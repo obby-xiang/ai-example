@@ -474,6 +474,77 @@
           "reason": "逐文件逐 hunk 审查交付暂存 8 项（5 生产 frontend/src + 3 frontend/tests；covered 5 生产文件与 files 一致，指纹 sha256:3555431eba09d6f9c3549d7eb86cfaa61defd191a78eb05d0273f6935264c0c6 与暂存 index 匹配）；交付 worktree detached d5b92ca0，git apply --check/apply 批准 frontend-review.diff，无行为改写；typecheck/lint/build 实际执行 PASS；批准 3 文件 Vitest 3 files/51 tests PASS，11 文件 2 failed/9 passed、3 failed/91 passed（94），BASE 对照 3 文件 40 failed/11 passed（51）、11 文件 5 failed/89 passed（94），既有 3 项失败（ai-frontend-tool-abandon-writes 2 条、ai-tenant-duplicate-tab-identity 1 条）逐项披露；独立 frontend-final-deepseek-review.md 与 final-k31-delivery-review.md 前端 APPROVED；真实 r8 证据与多实例/Cluster/滚动/严格窗口 NOT_RUN 及 list_tasks 跨身份隔离未修边界保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:411f5e99d3f73603864453a55d475e5ef91cd0a3dc3d70ec6bf4723f7d7cf35f",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 审查语义批暂存 12 文件（v4 covered 4：PromptRulePacks.java、ResilientChatService.java、AiTools.java 三个 backend/src/main/java 生产文件与 docs/test-cases/ai-conversation-create-task.md；8 个 backend/src/test 契约测试与 scripts/verification/semantic-natural-language-26 独立验收脚本按 v4 排除）；交付 worktree detached BASE d37b5a708dfcad65717086a07d68f576b8eef6ba，git apply --check/apply 批准 semantic-review-final.diff，暂存 diff 5957 条增删行与批准 diff 逐行一致，无行为改写；仅模型可见提示/规则/工具描述文案、契约测试与测试文档变化，未改控制流、参数结构、业务/数据逻辑或协议；实际编译 421 source files BUILD SUCCESS，相关契约测试 9 类 56 tests 0 failures BUILD SUCCESS；IDEA Reformat NOT_RUN（交付 worktree 未在 IDEA MCP 打开，仅主仓 ai-example-main-v2 打开），未用人工读写/IDEA apply_patch 冒充格式化；预提交 secret scan 44 条 PATH 为批准文件中的本机证据路径误报，按 pre-commit 文档化 AI_SECRETS_ALLOW=1 放行且 standards 门禁未豁免；独立 DeepSeek semantic-final-independent-review.md 与 K3.1 Pro semantic-final-k31-review.md APPROVED；真实模型/浏览器本轮 NOT_RUN。",
+      "reviewedAt": "2026-12-28T08:04:00+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检与交付执行 agent-2118（DeepSeek/deepseek-flash）；独立 DeepSeek 审查 semantic-final-independent-review.md APPROVED；K3.1 Pro 最终审查 semantic-final-k31-review.md APPROVED；文档更新 semantic-docs-final-update.md",
+      "specChanges": [
+        {
+          "change": "系统提示、规则包与工具描述语义更新：PromptRulePacks.java 新增 list_tasks 仅用户明确浏览/列举或按编号查找规则与 IMPORT/EXPORT 意图映射；ResilientChatService.java 的 SYSTEM_PROMPT 规则 1/2 明确配置引用与 conditions 同时写入 create_task、业务概念只读不启任务、下载前 get_workspace_state 核对、同会话已有权威结果复用、用户新配置/筛选值优先于旧快照及刷新/切换后重读；AiTools.java 更新 list_config_defs 名称前缀集合与目录顺序、list_tasks 使用边界、get_workspace_state 当前事实读取与复用、check_job_status 已知 jobId 直用、create_task 配置引用/准确编码归一/点名保序/conditions schema 与公共计税单元不写 defCode/非枚举符号不拆分、start_review 复核或预检重试描述与返回文案。",
+          "reason": "按已批准 copy-plan V2 与新增 26 条自然语言语义验收用例对齐模型可见指引，修复自然语言创建任务、查询、导出、复核与预检路径中的模型指令歧义；解析与业务实现保持原样，仅以清晰规则约束模型工具选择和参数填写。",
+          "impact": "仅影响模型输入提示、@Tool description、@ToolParam 描述与 startReview 返回文本；工具集合、schema 结构、参数类型、控制流、API/SSE 协议与 Redis 状态均未变；契约测试与文档同步最终文案，真实模型/浏览器本轮未复跑，历史 r8 与 attempt6 证据边界保留。"
+        },
+        {
+          "change": "docs/test-cases/ai-conversation-create-task.md 新增第 37 与 37.1 节：同步 26 条 S-IMP/S-EXP/S-QA/S-REV/S-DL/S-SAFE 自然语言语义用例的前置、预期工具/参数/卡片、禁止行为、预检与断言口径；记录 2026-12-28 r8 最终 26/26 PASS，并保留 2026-12-27 attempt6 的 24 PASS/2 BLOCKED（S-DL-02、S-SAFE-05 后续修复转 PASS）历史说明与间歇失败边界。",
+          "reason": "同步已批准的 cases-review.md 与 copy-plan.md 用例及真实证据，使 AI 对话验收文档统一维护于该文件并如实披露历史 BLOCKED、后续 PASS 与未覆盖环境。",
+          "impact": "仅测试文档内容更新，不改变运行时代码、API、测试断言或验收执行；多实例、Cluster、滚动、跨身份 list_tasks 数据隔离等未覆盖边界继续标为 NOT_RUN/未修。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "逐 hunk 检查：promptRulePacks 拼接顺序新增 appendListTasksRules(disclosedTools, sb)，并新增 private static appendListTasksRules(Set<String>, StringBuilder) 仅在披露 LIST_TASKS 时追加浏览/列举与按编号查找约束；任务规则新增 IMPORT/EXPORT 意图映射与配置引用/筛选条件不可漏；事实规则补充 get_workspace_state 当前事实读取/稳定复用/新值优先/刷新重读/jobId 直用边界；仅字符串文案与规则块拼接变化，无控制流、参数、返回值或异常变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 检查 SYSTEM_PROMPT 行动原则 1 与 2 两段文本：原则 1 明确配置引用与筛选条件同时写入 create_task、IMPORT 配置变更与 EXPORT 查看导出的动词映射、业务概念只读不启任务、下载前 get_workspace_state 核对；原则 2 补充同会话已有权威结果复用、用户新配置引用/筛选值优先于旧快照和旧空集、刷新/切换后重读；两 hunk 均为纯 prompt 字符串，同文件其他逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 检查 @Tool 与 @ToolParam 文案及 startReview 返回字符串：list_config_defs 名称前缀集合选择与目录顺序/用户点名顺序、list_tasks 使用边界、get_workspace_state 当前事实读取与复用/新值优先/禁止 list_tasks 替代、check_job_status 已知 jobId 直用、create_task 意图映射/配置引用/准确编码归一/保序/conditions schema/公共计税单元不写 defCode/非枚举符号不拆分、start_review 复核或预检重试描述与返回文案；工具集合、参数类型、schema 结构与业务实现均未变。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "新增第 37/37.1 节共 87 行：同步 cases-review.md 与 copy-plan.md 的 26 条 S-IMP/S-EXP/S-QA/S-REV/S-DL/S-SAFE 用例表、运行环境、preflight、禁止行为与断言口径；记录 2026-12-28 r8 最终 26/26 PASS 与 2026-12-27 attempt6 24 PASS/2 BLOCKED 的历史保留说明（S-DL-02、S-SAFE-05 后续修复转 PASS）、契约 9 类 56 tests 最终描述哈希与多实例/Cluster/滚动/跨身份隔离 NOT_RUN 边界；仅测试文档更新。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批无 pom.xml、package.json 或依赖变更；PromptRulePacks.java 新增的 appendListTasksRules 仅使用既有 Set<String>、StringBuilder 与 AiToolNames.LIST_TASKS，ResilientChatService.java 与 AiTools.java 仅修改既有文本字面量，未新增第三方库、公共工具调用或自写解析器。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "纳管三个 Java 文件仅改字符串常量、@Tool/@ToolParam 描述和 startReview 返回文案；新增 private static appendListTasksRules(Set<String>, StringBuilder) 沿用同类既有 appendFactRules 结构，无新集合默认 null、Boolean 三态、ObjectMapper、Lombok 或 API 签名变化，未触发 50 行/复杂度限制；IDEA Reformat NOT_RUN：IDEA MCP 当前仅打开主仓 ai-example-main-v2，交付 worktree 未打开，无项目内可用 IDEA Reformat 能力，未用人工读写或 IDEA apply_patch 代替，git diff --check 无空白错误且批准 diff 增删行逐行一致。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "PromptRulePacks.java、ResilientChatService.java 与 AiTools.java 的 hunk 均为提示/描述/返回文本修改，未新增 catch、日志、限流或异常分支；既有异常与日志代码未改，startReview 仅返回模型可见提示字符串，不涉及 Throwable/原因链或敏感信息脱敏。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "PromptRulePacks.java、ResilientChatService.java 与 AiTools.java 文案更新模型可见交互约束：IMPORT/EXPORT 意图映射、list_tasks 仅用户明确列举或按编号查找、get_workspace_state 当前事实读取与稳定复用及新值优先、create_task 名称/编码/顺序/conditions schema、start_review 复核或预检重试用语；未改前端组件、用户可见 UI 文案、选择卡/筛选卡/确认卡结构或按钮行为。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "仅 @Tool description/@ToolParam 描述、SYSTEM_PROMPT 与 startReview 返回字符串变化，未改 API/SSE 帧协议、取消幂等、Redis 键/TTL/锁、确认卡状态机或模型调用资源边界；create_task 参数 schema 与 JSON 字段未变，ToolDefinitionConvergenceTest 仅描述文本哈希随文案更新。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8/SSE 流式分帧、代理对/字素簇截断、二次转码或 stream 解析代码；新增提示文本中的中文字符与 NFKC/大小写归一规则仅为既有 Java UTF-8 字符串字面量，不新增编解码路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 审查暂存 12 文件；v4 covered 4 文件与 files 一致，指纹 sha256:411f5e99d3f73603864453a55d475e5ef91cd0a3dc3d70ec6bf4723f7d7cf35f 与当前暂存 index 匹配，8 个 backend/src/test 契约测试与 scripts/verification/semantic-natural-language-26 独立验收脚本按 v4 排除；交付 worktree detached BASE d37b5a70，git apply --check/apply semantic-review-final.diff，暂存 diff 5957 条增删行与批准 diff 逐行一致；实际编译 mvn -o -B -s maven-settings.xml -DskipTests clean compile：Compiling 421 source files with javac [debug parameters release 21] BUILD SUCCESS；相关契约测试 9 类（PromptOnlyAlignmentContractTest、PromptRulePacksTest、ToolDefinitionConvergenceTest、AiToolsToolSchemaTest、CreateTaskOpenWizardPromptContractTest、SystemPromptNewTaskCreationTest、SystemPromptRuleConflictUnificationTest、LanguagePolicyTest、SystemPromptHitlConfirmTest）Tests run: 56, Failures: 0, Errors: 0, Skipped: 0, BUILD SUCCESS，与 condition-prompt-related.log 56 tests 一致，编译文件数由 419 增至 421 因 BASE 已含 HostFormParkFailedException 与 RunFinalizeMonitors；IDEA Reformat NOT_RUN 且未用其他工具冒充；预提交敏感扫描 44 条 PATH 均为批准文件中的本机绝对证据路径误报，按 pre-commit 文档化 AI_SECRETS_ALLOW=1 放行（standards 门禁未豁免）；真实模型/浏览器本轮 NOT_RUN，历史 r8/attempt6/间歇失败证据与多实例/Cluster 边界保留；独立 semantic-final-independent-review.md 与 semantic-final-k31-review.md APPROVED、semantic-docs-final-update.md 已核对。"
+        }
+      }
     }
   ]
 }

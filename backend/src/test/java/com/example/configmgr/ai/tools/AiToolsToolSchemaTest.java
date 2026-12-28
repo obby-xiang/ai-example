@@ -48,6 +48,62 @@ class AiToolsToolSchemaTest {
     }
 
     @Test
+    void listTasksDescriptionRestrictsUseToExplicitTaskListBrowseOrLookup() throws Exception {
+        ToolCallback listTasks = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
+                        .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
+                .filter(callback -> AiToolNames.LIST_TASKS.equals(callback.getToolDefinition().name()))
+                .findFirst()
+                .orElseThrow();
+
+        assertThat(listTasks.getToolDefinition().description())
+                .contains("仅在用户明确要求浏览/列举任务列表，或明确要求按编号查找某个任务时使用")
+                .contains("不得为“当前/这个/该任务”的状态核对而调用")
+                .contains("只使用 get_workspace_state 及相应权威专用工具，不得调用本工具代替")
+                .contains("不得从历史任务列表挑选其他任务事实")
+                .doesNotContain("已知任务需要工作区快照时用 get_workspace_state");
+    }
+
+    @Test
+    void getWorkspaceStateDescriptionSeparatesStableReuseFromFreshReadAndForbidsListTasksSubstitution() throws Exception {
+        ToolCallback getWorkspaceState = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
+                        .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
+                .filter(callback -> AiToolNames.GET_WORKSPACE_STATE.equals(callback.getToolDefinition().name()))
+                .findFirst()
+                .orElseThrow();
+
+        assertThat(getWorkspaceState.getToolDefinition().description())
+                .contains("用户询问当前任务/工作区状态、已保存配置项、已确认筛选条件、最近作业、导出文件等当前事实")
+                .contains("若当前系统工作区快照未直接给出该事实且尚无当前权威结果，必须先调用本工具读取当前快照")
+                .contains("同一会话、同一任务且上下文未变化、已有当前权威结果时")
+                .contains("标题询问、对同一事实的复述/改写或重复问句直接复用已有权威结果，不重复调用本工具")
+                .contains("当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集")
+                .contains("不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作")
+                .contains("用户已明确给出 jobId 或当前任务上下文已有真实 jobId 并只查询该单个作业状态/进度时，直接使用 check_job_status 的实时结果，不再额外调用本工具")
+                .contains("刷新、切换/恢复任务、页面或任务上下文变化后，历史消息、先前工具结果与旧快照不能替代本次当前读取")
+                .contains("即使上次结果相同，仍必须先读取当前快照")
+                .contains("没有当前事实需求时不调用")
+                .contains("同一轮已读取当前结果后不重复调用")
+                .contains("只使用本工具及相应权威专用工具，不得调用 list_tasks 代替")
+                .contains("不得从历史任务列表挑选其他任务事实")
+                .doesNotContain("动作前，必须先调用本工具读取当前快照；历史消息");
+    }
+
+    @Test
+    void checkJobStatusDescriptionDirectsKnownJobIdToDedicatedToolWithoutExtraWorkspaceRead() throws Exception {
+        ToolCallback checkJobStatus = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
+                        .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
+                .filter(callback -> AiToolNames.CHECK_JOB_STATUS.equals(callback.getToolDefinition().name()))
+                .findFirst()
+                .orElseThrow();
+
+        assertThat(checkJobStatus.getToolDefinition().description())
+                .contains("仅在用户明确询问进度或排查失败时使用")
+                .contains("用户已明确给出 jobId 或当前任务上下文已有真实 jobId 并只查询该单个作业状态/进度时，直接调用本工具读取实时结果，不再额外调用 get_workspace_state 核对最近作业")
+                .contains("没有 jobId 且当前有绑定任务时，先由 get_workspace_state 获取最近作业")
+                .contains("不得把任务 ID 当 jobId");
+    }
+
+    @Test
     void startReviewSchemaAcceptsNoCandidateParameterAndDeclaresPrecheckGate() throws Exception {
         ToolCallback startReview = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
                         .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
@@ -60,7 +116,9 @@ class AiToolsToolSchemaTest {
         document.path("properties").fieldNames().forEachRemaining(propertyNames::add);
         assertThat(propertyNames).isEmpty();
         assertThat(startReview.getToolDefinition().description())
-                .contains("提交复核", "最新预检", "不指定或编造复核人");
+                .contains("提交复核", "最新预检", "不指定或编造复核人",
+                        "重新预检", "预检失败后重试", "不要求当前最新预检已完成或通过", "预检准备确认卡")
+                .doesNotContain("预检完成后明确要求");
     }
 
     @Test
@@ -97,16 +155,19 @@ class AiToolsToolSchemaTest {
         assertThat(createTask.getToolDefinition().description())
                 .contains("配置引用决策（只决定是否调用 list_config_defs 校准）：")
                 .contains("无具体配置引用（含仅“配置”泛称）：直接调用本工具创建；不调用 list_config_defs，也不调用任何其他只读工具摸底；不因配置或可选条件未确定而追问。")
-                .contains("准确配置编码（含 Unicode NFKC 与大小写变体）：直接调用本工具创建，编码写入 defCodes；工具按目录权威编码归一，不强制先调用 list_config_defs。")
-                .contains("一个或多个名称、简称、别名或模糊描述：只做一次定向目录校准——先且仅调用一次 list_config_defs；校准后只使用目录权威编码；匹配多个配置时全部包含并去重；单个引用按目录语义尽量理解并校准；NEW 确实无法识别时省略 defCodes 交创建后的选择卡。")
-                .contains("多个配置名称或引用同时出现时，按常见中英文及全角列表分隔符（含 +、＋、顿号、逗号、斜杠、竖线、分号、空白及“和/与/及”等）拆分，逐项识别并全部包含、保序去重；混合、连续或末尾分隔符不得漏项，也不得把分隔符并入编码。")
+                .contains("准确配置编码（与目录编码逐字一致，或仅 Unicode NFKC 与大小写/全角/连字符差异）：直接调用本工具创建，但 defCodes 必须写入目录权威大写编码（如输入为小写或全角，先按 Unicode NFKC 并转为大写后写入，例如 merp_htax_ss_140 写为 MERP_HTAX_SS_140）；不强制先调用 list_config_defs。含中文名称、数字前缀与名称拼接或无法确认属于目录编码的字符串不属于准确配置编码，按名称或未知引用先调用一次 list_config_defs 核对；目录中不存在该名称时省略 defCodes 交选择卡；无论配置名称是否匹配目录，用户同时明确给出的数据编码或筛选值仍必须写入 conditions，不是只有目录未匹配时才写，不得因名称已匹配目录而省略，也不得并入 defCodes，不得把整段拼接文本当作编码直建。")
+                .contains("一个或多个名称、简称、别名或模糊描述：只做一次定向目录校准——先且仅调用一次 list_config_defs；校准后只使用目录权威编码；用户点名的多个配置全部包含并写入 defCodes，按用户点名顺序保序去重（不得留空或省略），由层级或名称前缀等集合条件选出的多个配置按目录返回顺序复制；单个引用按目录语义尽量理解并校准；NEW 确实无法识别时省略 defCodes 交创建后的选择卡。")
+                .contains("多个配置名称或引用同时出现时，按常见中英文及全角列表分隔符（含 +、＋、顿号、逗号、斜杠、竖线、分号、空白及“和/与/及”等）拆分，逐项识别并全部包含、按用户点名顺序保序去重（不得改成目录顺序）；混合、连续或末尾分隔符不得漏项，也不得把分隔符并入编码。")
                 .contains("EXPORT 中原始数据编码与配置名称同现时分别写入 conditions 和 defCodes，不得把限定词拼入 defCodes；EXPORT 中多配置公共计税单元合并为一个公共条件并取值并集。")
                 .contains("NEW EXPORT 确实无筛选时省略 conditions 或传 {}，交后续筛选卡。")
                 .contains("结果只返回真实任务事实、下一步和有效条件摘要，不返回被丢弃的原始条件。")
+                .contains("当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集")
+                .contains("不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作")
                 .doesNotContain("准确配置编码可直接调用本工具；其他明确或疑似配置引用必须先且仅调用一次 list_config_defs",
                         "完全没有配置引用时可省略且不摸底",
                         "唯一确定后使用目录权威编码",
-                        "NEW 无法唯一确定时才省略 defCodes 交选择卡");
+                        "NEW 无法唯一确定时才省略 defCodes 交选择卡",
+                        "目录中不存在该名称时省略 defCodes 交选择卡，用户同时给出的数据编码仍应写入 conditions");
 
         Method createTaskMethod = AiTools.class.getMethod("createTask", String.class, String[].class,
                 AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
@@ -131,6 +192,11 @@ class AiToolsToolSchemaTest {
         assertThat(conditions.description())
                 .contains("用户已给出公共条件时不得按无筛选省略")
                 .contains("明确清空全部条件才传 {}")
+                .contains("配置名称已匹配目录时，用户同时明确给出的数据编码或筛选值仍必须写入 conditions，不是只有目录未匹配时才写")
+                .contains("多个配置与公共条件按现有规则处理")
+                .contains("conditions 只接受既定对象 schema 与 fields 数组结构（{\"fields\":[...]}）")
+                .contains("字段值按既定规则使用原始字符串数组（仅既有允许的 EQ 单值等等价标量可由宿主归一，不改变合法输入范围）")
+                .contains("禁止额外嵌套包装、字符串化 JSON 或凭空改形，不得省略 fields")
                 .contains("公共计税单元在单配置和多配置下都不写 defCode，只作用于 TAX_UNIT")
                 .contains("多配置分别给出不同值时也合并为一个公共条件，value 取并集去重保序，非法值由预检过滤并保留审计")
                 .contains("其他多配置专属字段必须带目标 defCode，同配置同字段不得重复")
