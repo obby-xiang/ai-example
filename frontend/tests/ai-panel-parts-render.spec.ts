@@ -6711,7 +6711,7 @@ describe('2026-12-27 · start_review 专用确认卡与权威结果；旧 ASSIGN
     impact: '批准后把当前任务提交给所选复核人。'
   }
 
-  it('待决 start_review 渲染自身专用确认卡：标题/单选项/选择提交，旧 ASSIGN_REVIEWER 不再出现', async () => {
+  it('待决 start_review 渲染自身专用确认卡：标题/下拉必填/选择提交，旧 ASSIGN_REVIEWER 不再出现', async () => {
     const store = useAiStore()
     store.sessionId = 'sess-sr-pending'
     store.activeRunId = 'run-sr'
@@ -6726,6 +6726,12 @@ describe('2026-12-27 · start_review 专用确认卡与权威结果；旧 ASSIGN
     expect(wrapper.get('[data-testid="card-title-sr-pending"]').text()).toBe('提交复核')
     expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
+    expect(wrapper.find('input[type="radio"]').exists()).toBe(false)
+    const select = wrapper.get('[data-testid="start-review-options"]')
+    expect(select.element.tagName).toBe('SELECT')
+    expect((select.element as HTMLSelectElement).required).toBe(true)
+    expect(select.attributes('name')).toBe('reviewerId')
+    expect((select.element as HTMLSelectElement).value).toBe('')
     expect(wrapper.find('[data-testid="start-review-option-102"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="start-review-option-103"]').exists()).toBe(true)
     expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)

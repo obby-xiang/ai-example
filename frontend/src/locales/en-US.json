@@ -422,6 +422,8 @@
     },
     "startReview": {
       "reviewerLabel": "Reviewer",
+      "reviewerRequired": "Required",
+      "reviewerPlaceholder": "Select a reviewer",
       "reviewerName": "Reviewer",
       "currentStep": "Current step",
       "reviewStatus": "Review status",

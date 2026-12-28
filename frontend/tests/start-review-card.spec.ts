@@ -338,19 +338,46 @@ describe('类型契约：reviewSubmission 与 target.review/options 实时/历�
 })
 
 describe('StartReviewCard 专用确认卡', () => {
-  it('缺省 reviewerId 不预选；选择候选后可提交，关闭集外值不可提交', async () => {
+  it('缺省 reviewerId 不预选；下拉必填且选择候选后可提交，关闭集外值不可提交', async () => {
     const wrapper = mount(StartReviewCard, {
       props: { part: pendingPart(), submitting: false, businessWriteBlocked: false }
     })
-    const radios = wrapper.findAll('[data-testid^="start-review-option-"]')
-    expect(radios).toHaveLength(2)
-    expect(radios.every((radio) => (radio.element as HTMLInputElement).checked)).toBe(false)
+    expect(wrapper.find('input[type="radio"]').exists()).toBe(false)
+    expect(wrapper.find('[role="radiogroup"]').exists()).toBe(false)
+    const select = wrapper.get('[data-testid="start-review-options"]')
+    expect(select.element.tagName).toBe('SELECT')
+    expect((select.element as HTMLSelectElement).required).toBe(true)
+    expect(select.attributes('required')).toBeDefined()
+    expect(select.attributes('name')).toBe('reviewerId')
+    expect(select.attributes('aria-required')).toBe('true')
+    expect((select.element as HTMLSelectElement).value).toBe('')
+    expect(select.findAll('option')).toHaveLength(3)
+    expect(select.findAll('option')[0]?.text()).toBe('请选择复核人')
+    const options = wrapper.findAll('[data-testid^="start-review-option-"]')
+    expect(options).toHaveLength(2)
+    expect(options.every((option) => option.element.tagName === 'OPTION')).toBe(true)
+    const label = wrapper.get('[data-testid="start-review-reviewer-label"]')
+    expect(label.element.tagName).toBe('LABEL')
+    expect(label.attributes('for')).toBe(select.attributes('id'))
+    expect(label.text()).toContain('*')
     const submit = wrapper.get('[data-testid="start-review-submit"]')
     expect((submit.element as HTMLButtonElement).disabled).toBe(true)
     await submit.trigger('click')
     expect(wrapper.emitted('submit')).toBeUndefined()
 
-    await wrapper.get('[data-testid="start-review-option-103"]').setValue()
+    await select.setValue('103')
+    expect((select.element as HTMLSelectElement).value).toBe('103')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(false)
+
+    await select.setValue('')
+    expect((select.element as HTMLSelectElement).value).toBe('')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(true)
+    expect(select.findAll('option')[0]?.attributes('disabled')).toBeDefined()
+    await submit.trigger('click')
+    expect(wrapper.emitted('submit')).toBeUndefined()
+
+    await select.setValue('103')
+    expect((select.element as HTMLSelectElement).value).toBe('103')
     expect((submit.element as HTMLButtonElement).disabled).toBe(false)
     await submit.trigger('click')
     expect(wrapper.emitted('submit')).toEqual([[{ reviewerId: '103' }]])
@@ -377,14 +404,18 @@ describe('StartReviewCard 专用确认卡', () => {
         businessWriteBlocked: false
       }
     })
+    expect(wrapper.find('input[type="radio"]').exists()).toBe(false)
+    const select = wrapper.get('[data-testid="start-review-options"]')
+    expect(select.element.tagName).toBe('SELECT')
+    expect((select.element as HTMLSelectElement).value).toBe('')
     expect(wrapper.findAll('[data-testid^="start-review-option-"]')
-      .every((radio) => !(radio.element as HTMLInputElement).checked)).toBe(true)
+      .every((option) => option.element.tagName === 'OPTION')).toBe(true)
     const submit = wrapper.get('[data-testid="start-review-submit"]')
     expect((submit.element as HTMLButtonElement).disabled).toBe(true)
     await submit.trigger('click')
     expect(wrapper.emitted('submit')).toBeUndefined()
 
-    await wrapper.get('[data-testid="start-review-option-102"]').setValue()
+    await select.setValue('102')
     expect((submit.element as HTMLButtonElement).disabled).toBe(false)
     await submit.trigger('click')
     expect(wrapper.emitted('submit')).toEqual([[{ reviewerId: '102' }]])
@@ -399,6 +430,8 @@ describe('StartReviewCard 专用确认卡', () => {
       }
     })
     expect(empty.get('[data-testid="start-review-empty"]').text()).toContain('暂无可选复核人')
+    expect(empty.find('select').exists()).toBe(false)
+    expect(empty.find('input[type="radio"]').exists()).toBe(false)
     expect(empty.findAll('[data-testid^="start-review-option-"]')).toHaveLength(0)
     expect((empty.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
     const cancel = empty.get('[data-testid="start-review-cancel"]')
@@ -476,6 +509,17 @@ describe('StartReviewCard 专用确认卡', () => {
     expect(wrapper.text()).toContain('Reviewer')
     expect(wrapper.get('[data-testid="start-review-empty"]').text()).toContain('No reviewer')
     expect(wrapper.get('[data-testid="start-review-cancel"]').text()).toBe('Cancel')
+
+    const ready = mount(StartReviewCard, {
+      props: {
+        part: pendingPart({ preflight: reviewPreflight() }),
+        submitting: false,
+        businessWriteBlocked: false
+      }
+    })
+    const select = ready.get('[data-testid="start-review-options"]')
+    expect(select.findAll('option')[0]?.text()).toBe('Select a reviewer')
+    expect(ready.get('[data-testid="start-review-reviewer-label"]').text()).toContain('*')
   })
 })
 
@@ -853,10 +897,17 @@ describe('AiPanel 接入：start_review 专用卡与只读权威结果', () => {
     expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="form-renderer-stub"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="start-review-option-103"]').exists()).toBe(true)
+    expect(wrapper.find('input[type="radio"]').exists()).toBe(false)
+    const select = wrapper.get('[data-testid="start-review-options"]')
+    expect(select.element.tagName).toBe('SELECT')
+    expect((select.element as HTMLSelectElement).required).toBe(true)
+    expect((select.element as HTMLSelectElement).value).toBe('')
+    expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
     expect(api.confirm).not.toHaveBeenCalled()
     expect(syncHandler).not.toHaveBeenCalled()
 
-    await wrapper.get('[data-testid="start-review-option-102"]').setValue()
+    await select.setValue('102')
+    expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(false)
     await wrapper.get('[data-testid="start-review-submit"]').trigger('click')
     await vi.waitFor(() => expect(api.confirm).toHaveBeenCalledTimes(1))
     expect(api.confirm.mock.calls[0]?.[0]).toMatchObject({
@@ -942,7 +993,12 @@ describe('刷新恢复：同一张 start_review 卡，不重调模型、不重�
     expect(wrapper.find('[data-testid="start-review-card"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="card-title-sr-history"]').text()).toBe('提交复核')
-    expect((wrapper.get('[data-testid="start-review-option-102"]').element as HTMLInputElement).checked).toBe(false)
+    expect(wrapper.find('input[type="radio"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-option-102"]').exists()).toBe(true)
+    const select = wrapper.get('[data-testid="start-review-options"]')
+    expect(select.element.tagName).toBe('SELECT')
+    expect((select.element as HTMLSelectElement).value).toBe('')
+    expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
     wrapper.unmount()
   }, 20000)
 

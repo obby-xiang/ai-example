@@ -422,6 +422,8 @@
     },
     "startReview": {
       "reviewerLabel": "复核人",
+      "reviewerRequired": "必填",
+      "reviewerPlaceholder": "请选择复核人",
       "reviewerName": "复核人",
       "currentStep": "当前步骤",
       "reviewStatus": "复核状态",

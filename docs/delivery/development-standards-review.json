@@ -1134,6 +1134,72 @@
           "reason": "逐文件逐 hunk 复核 13 个纳管非测试文件与已审查 diff 一致；r3-red.log 旧生产代码 88 tests/2 failures/0 errors 先行 RED，r3-green-targeted.log 修复后 88/0/0 BUILD SUCCESS，r3-compile.log clean compile 422 source files BUILD SUCCESS，r3-green-backend-final.log 194 tests/5 failures/0 errors 与 base-failures.log 的 5 项 BASE 既有失败逐名一致无新增；IDEA Reformat 在主仓 projectPath 经临时 junction 覆盖 5 个后端生产文件结果 ok 且无 diff，junction 已删除；真实模型/浏览器/E2E/8081/5202/Redis 故障注入/多实例及本轮前端 typecheck/lint/build 均 NOT_RUN，未绕过 pre-commit。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f6841a61a6c5a09bd5ddd4bd4b74c234e3f45af9c8d50b53419310f51b0de6ea",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 复核 start-review-dropdown 批次当前暂存 diff（3 个纳管非测试文件 + 3 个排除测试文件，测试文件不进入 covered/fingerprint）：StartReviewCard.vue 将复核人 radio 组改为原生 select 必填下拉；空占位 option 加 disabled；select('') 在未禁用时显式清空 selected 并令 submitDisabled 立即生效，合法候选白名单、默认空与 emit {reviewerId:selected.value} 提交载荷保持不变；zh-CN/en-US locale 仅新增 reviewerRequired 与 reviewerPlaceholder 两键；3 个测试文件适配 select 定位并补充 103→空值→禁提交不 emit→再选 103 提交断言。git diff --cached 与 start-review-dropdown-r2.diff 的 SHA-256 均为 cc241015294496b0d04219e86c2d3d3198e0be2cbd815c0b4dde3905548cc05f；r2 RED 1 failed | 34 passed (35)，r2 GREEN 35 passed (35)、16 passed (16)、8 passed | 226 skipped (234)，r2 typecheck/lint/build 日志均通过；真实浏览器、服务与真实模型按边界 NOT_RUN，未写成通过。",
+      "reviewedAt": "2026-12-28T20:25:43+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检与交付执行 agent-2118（DeepSeek/deepseek-flash）；独立 DeepSeek 复审 start-review-dropdown-deepseek-review-r2.md APPROVED；K3.1 Pro 终审 start-review-dropdown-k3-review.md APPROVED",
+      "specChanges": [
+        {
+          "change": "复核卡复核人控件由 radio 单选组改为原生 select 必填下拉，label 通过 for/id 关联并显示可见必填标记与 sr-only 必填文案，新增中英文 reviewerRequired 与 reviewerPlaceholder 文案，保留 start-review-options 与 start-review-option-{value} 定位",
+          "reason": "用户明确要求将 start_review 复核人选择改为原生下拉单选必填，并提供 label for/id、required 可见标识与 aria-required",
+          "impact": "仅影响 frontend/src/components/AiPanel/StartReviewCard.vue 的复核人控件模板与局部标识计算、中英文 startReview 文案及 3 个既有前端测试文件的控件断言；服务端候选来源、父组件提交链、后端协议与其他流程不变"
+        },
+        {
+          "change": "空占位 option 设置为 disabled；未禁用控件时 select('') 显式将 selected 清为空串并提前返回，submitDisabled 立即为 true，点击不 emit 旧 reviewerId；重新选择合法候选后才恢复提交",
+          "reason": "根修前次独立审查阻断 B1：先选合法复核人再切空占位会导致 DOM 显示为空但 selected 保留旧值且仍可提交，违反必填与显式空值语义",
+          "impact": "仅影响 StartReviewCard.vue 的空值状态一致性与对应 start-review-card.spec.ts 的 103→空值→禁提交不 emit→再选 103 提交覆盖；合法候选白名单、默认空、提交载荷 {reviewerId}、取消/恢复/空候选/只读与后端逻辑不变"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/StartReviewCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：模板 hunk 移除 radio 组与 RADIO_INPUT/radioName，改为 label for/id 与原生 select required name=reviewerId aria-required，空占位 option value 空串并 disabled，保留 data-testid 定位；脚本 hunk 以 reviewerSelectId 替换 radioName 且 selected 默认空串不变；select(value) hunk 先判 controlsDisabled，空串显式清空 selected，非空仍按 options 白名单写入，submitDisabled 与 submit emit 载荷不变。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "startReview 段落仅新增 reviewerRequired（Required）与 reviewerPlaceholder（Select a reviewer）两键，供 StartReviewCard 必填 sr-only 文案与空占位 option 使用；未修改或删除其他英文键。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "startReview 段落仅新增 reviewerRequired（必填）与 reviewerPlaceholder（请选择复核人）两键，供 StartReviewCard 必填 sr-only 文案与空占位 option 使用；未修改或删除其他中文键。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；组件继续使用 Vue 原生 select/option、既有 Tailwind 类与 vue-i18n 键；未引入 lodash/新工具库或自写替代实现，测试沿用既有 vitest 与 @vue/test-utils 断言。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅涉及前端 Vue 模板/脚本、中英文 locale JSON 与前端测试，无 Java 后端类、集合/数组返回、ObjectMapper、Optional 或 Long 转换改动，Java 风格条款不适用。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改动错误捕获、告警展示、日志或异常分支；submitDisabled 早退是既有前端交互校验，空串清空不引入异常吞没、静默降级或日志变化。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "复核人控件改为原生 select 必填下拉并默认空，空占位 disabled；空值清空后 submitDisabled=true 且不 emit，重选合法服务端候选才可提交；label/aria 与可见必填标识保留，中英文文案走 i18n，卡片 testid 与取消/恢复/空候选/只读交互未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 /api/ai/confirm 的 reviewSubmission 载荷结构、SSE 协议、Redis 键/TTL、取消幂等、模型调用资源边界或并发控制；仅调整前端 select 本地 selected 状态与 option disabled 属性。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 编解码、代理对/字素簇处理、流式分帧或截断逻辑；新增 locale 值为固定中英文纯文本，select 值比较仍为服务端候选字符串等值判断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 检查当前暂存 diff（SHA-256 cc241015294496b0d04219e86c2d3d3198e0be2cbd815c0b4dde3905548cc05f）与 start-review-dropdown-r2.diff 完全一致；r2 RED 1 failed | 34 passed (35)，r2 GREEN 35 passed (35)、16 passed (16)、8 passed | 226 skipped (234)，r2 typecheck/lint/build 日志均通过；真实浏览器、服务与真实模型 NOT_RUN，未将 skipped/NOT_RUN 写成通过；当前提交门禁将执行 check-d6-sync --standards 与完整 pre-commit，未绕过。"
+        }
+      }
     }
   ]
 }

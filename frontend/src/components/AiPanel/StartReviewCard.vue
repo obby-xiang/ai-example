@@ -34,43 +34,38 @@
         @submit.prevent="submit"
     >
       <div class="min-w-0">
-        <span
+        <label
             :id="reviewerLabelId"
+            :for="reviewerSelectId"
             class="mb-[4px] block text-[11.9px] leading-[1.5] text-[#57606a]"
             data-testid="start-review-reviewer-label"
-        >{{ t('ai.startReview.reviewerLabel') }}</span>
+        >{{ t('ai.startReview.reviewerLabel') }}<span class="text-[#c0392b]" aria-hidden="true"> *</span><span class="sr-only">{{ t('ai.startReview.reviewerRequired') }}</span></label>
         <div
             v-if="options.length === 0"
             class="rounded-[8px] border border-solid border-[#eef0f3] bg-[#fbfcfd] px-[9px] py-[8px] text-[12.2px] leading-[1.55] text-[#57606a]"
             data-testid="start-review-empty"
         >{{ t('ai.startReview.noCandidates') }}
         </div>
-        <div
+        <select
             v-else
-            role="radiogroup"
-            :aria-labelledby="reviewerLabelId"
-            class="flex min-w-0 flex-col gap-[6px]"
+            :id="reviewerSelectId"
+            name="reviewerId"
+            required
+            class="w-full border rounded-[8px] px-[9px] py-[6px] font-[inherit] text-[13px] leading-[normal] text-[#1f2328] [outline:none] transition-colors duration-[150ms] motion-reduce:transition-none focus:border-[#2563eb] focus-visible:ring-2 focus-visible:ring-[#2563eb] focus-visible:ring-offset-1 disabled:cursor-default disabled:bg-[#f6f7f9] disabled:text-[#8b949e] border-solid border-[#e3e6ea] bg-white"
+            :value="selected"
+            :disabled="controlsDisabled"
+            :aria-required="true"
             data-testid="start-review-options"
+            @change="select(($event.target as HTMLSelectElement).value)"
         >
-          <label
+          <option value="" disabled>{{ t('ai.startReview.reviewerPlaceholder') }}</option>
+          <option
               v-for="option in options"
               :key="option.value"
-              class="flex min-w-0 cursor-pointer items-center gap-[8px] rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[10px] py-[7px] text-[12.6px] leading-[1.5] text-[#1f2328]"
-              :class="controlsDisabled ? 'cursor-default opacity-60' : ''"
-          >
-            <input
-                type="radio"
-                :name="radioName"
-                :value="option.value"
-                :class="RADIO_INPUT"
-                :checked="selected === option.value"
-                :disabled="controlsDisabled"
-                :data-testid="`start-review-option-${option.value}`"
-                @change="select(option.value)"
-            >
-            <span class="min-w-0 flex-1 break-words">{{ option.label }}</span>
-          </label>
-        </div>
+              :value="option.value"
+              :data-testid="`start-review-option-${option.value}`"
+          >{{ option.label }}</option>
+        </select>
       </div>
       <div
           v-if="errorText"
@@ -145,14 +140,12 @@ const emit = defineEmits<{
   cancel: []
 }>()
 
-const RADIO_INPUT = 'm-0 h-[14px] w-[14px] flex-none accent-[#2563eb]'
-
 const { t } = useI18n()
 
 const target = computed(() => reviewTargetOf(props.part))
 const options = computed(() => target.value?.options ?? [])
 const selected = ref('')
-const radioName = computed(() => `start-review-reviewer-${props.part.toolCallId}`)
+const reviewerSelectId = computed(() => `start-review-reviewer-${props.part.toolCallId}`)
 const reviewerLabelId = computed(() => `start-review-reviewer-label-${props.part.toolCallId}`)
 
 watch(
@@ -230,7 +223,14 @@ const submitDisabled = computed(() => controlsDisabled.value
     || !options.value.some((option) => option.value === selected.value))
 
 function select(value: string): void {
-  if (!controlsDisabled.value && options.value.some((option) => option.value === value)) {
+  if (controlsDisabled.value) {
+    return
+  }
+  if (value === '') {
+    selected.value = ''
+    return
+  }
+  if (options.value.some((option) => option.value === value)) {
     selected.value = value
   }
 }
