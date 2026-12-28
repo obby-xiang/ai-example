@@ -545,6 +545,51 @@
           "reason": "逐文件逐 hunk 审查暂存 12 文件；v4 covered 4 文件与 files 一致，指纹 sha256:411f5e99d3f73603864453a55d475e5ef91cd0a3dc3d70ec6bf4723f7d7cf35f 与当前暂存 index 匹配，8 个 backend/src/test 契约测试与 scripts/verification/semantic-natural-language-26 独立验收脚本按 v4 排除；交付 worktree detached BASE d37b5a70，git apply --check/apply semantic-review-final.diff，暂存 diff 5957 条增删行与批准 diff 逐行一致；实际编译 mvn -o -B -s maven-settings.xml -DskipTests clean compile：Compiling 421 source files with javac [debug parameters release 21] BUILD SUCCESS；相关契约测试 9 类（PromptOnlyAlignmentContractTest、PromptRulePacksTest、ToolDefinitionConvergenceTest、AiToolsToolSchemaTest、CreateTaskOpenWizardPromptContractTest、SystemPromptNewTaskCreationTest、SystemPromptRuleConflictUnificationTest、LanguagePolicyTest、SystemPromptHitlConfirmTest）Tests run: 56, Failures: 0, Errors: 0, Skipped: 0, BUILD SUCCESS，与 condition-prompt-related.log 56 tests 一致，编译文件数由 419 增至 421 因 BASE 已含 HostFormParkFailedException 与 RunFinalizeMonitors；IDEA Reformat NOT_RUN 且未用其他工具冒充；预提交敏感扫描 44 条 PATH 均为批准文件中的本机绝对证据路径误报，按 pre-commit 文档化 AI_SECRETS_ALLOW=1 放行（standards 门禁未豁免）；真实模型/浏览器本轮 NOT_RUN，历史 r8/attempt6/间歇失败证据与多实例/Cluster 边界保留；独立 semantic-final-independent-review.md 与 semantic-final-k31-review.md APPROVED、semantic-docs-final-update.md 已核对。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:81d1f9679d879a1364463a82d59a727a263d097a147c598064f04c1448192c82",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查新增文档 54 行（唯一 v4 covered 文件 docs/research/跨身份任务与接口可见性证据-2026-12-28.md）：确认仅登记 session-phase-b B2 真实 SSE 证据、AI 工具链与共享 REST 静态代码事实、已有隔离边界及不再施工结论，不含代码、配置、测试或运行时改动；暂存指纹 sha256:81d1f9679d879a1364463a82d59a727a263d097a147c598064f04c1448192c82 与当前 index 一致；终审 identity-evidence-k3-final-review.md APPROVED（K3.1 Pro agent-2192）；编译、测试、服务、真实模型、浏览器与真实 Redis 本轮均 NOT_RUN，文档中的真实调用证据仅引用既有 r8/session-phase-b 记录，未改写为本次实测。",
+      "reviewedAt": "2026-12-28T09:03:00+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检与交付执行 agent-386（DeepSeek/deepseek-flash）；终审 identity-evidence-k3-final-review.md APPROVED（agent-2192，kimi-code/k3.1-pro）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/research/跨身份任务与接口可见性证据-2026-12-28.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对新建证据文档 54 行：第一节记录 session-phase-b B2-switch-after-refresh-1442 中 tenantId=2,userId=201 调用 list_tasks 返回 #2020 等 401 条任务及 answerAvoids101Facts=false；第二节登记 AiTools.java:309-332、TaskService.java:90-92、TaskRepository.java:36-37 静态事实；第三节登记共享 REST 按 ID 操作及缺少 tenant_id 的静态核对；第四节列出现有 tenant+user 隔离边界并明确不得外推；第五节只登记证据与提交、不继续分析施工。无代码、配置、测试或运行时变更；文档中仓外证据路径为原样证据定位，预提交敏感扫描命中按既有门禁流程处理。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本次仅新增 docs/research 证据文档，未改 pom.xml、package.json、依赖或任何复用实现，不涉及公共工具或解析器。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本次仅新增 Markdown 证据文档，未修改 Java 源码、集合/Boolean/JSON/方法规模或 API 签名。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本次仅新增证据文档，未新增或修改 catch、日志、限流、异常输出或敏感信息处理代码；文档只登记历史证据事实，不输出原始异常体。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本次仅新增证据登记文档，不改前端组件、用户可见产品文案、i18n、卡片交互或提交流程。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "文档仅静态登记共享 REST 与 list_tasks 跨身份可见性事实，不改 API/SSE 协议、Redis 键/TTL、锁、状态机或多实例行为。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本次仅新增 UTF-8 Markdown 文档，不改流式解析、UTF-8 解码、代理对/字素簇截断或二次转码代码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 审查新增证据文档 54 行与暂存 index 一致，v4 covered 仅该文档，fingerprint sha256:81d1f9679d879a1364463a82d59a727a263d097a147c598064f04c1448192c82 与暂存内容匹配；K3 终审 identity-evidence-k3-final-review.md APPROVED；本次仅文档提交，编译、单元/集成测试、服务启动、真实模型、真实浏览器、真实 Redis/Cluster 均 NOT_RUN，未将历史真实证据改写为本次实测。"
+        }
+      }
     }
   ]
 }
