@@ -6,6 +6,7 @@ import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.ConflictException;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.export.filter.ExportFilterConditionValidator;
@@ -19,10 +20,12 @@ import com.example.configmgr.export.filter.TaxUnitCatalog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
+import com.example.configmgr.task.entity.Reviewer;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
+import com.example.configmgr.task.service.ReviewService;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -1478,6 +1481,97 @@ class ToolPreflightServiceTest {
 						.isInstanceOf(IllegalStateException.class)
 						.hasMessageContaining("CURRENCY"));
 		verify(draftStore, never()).write(anyString(), anyString(), anyList());
+	}
+
+	@Test
+	void startReviewPreflightExposesOnlyReviewTargetAndKeepsReadyIdempotentHashEqual() {
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		stubTask(task);
+		ReviewService reviewService = mock(ReviewService.class);
+		TestService preflight = new TestService(this.jobService, this.taskFileRepository, null);
+		preflight.setReviewService(reviewService);
+		when(reviewService.listReviewers()).thenReturn(List.of(
+				reviewer("101", "当前用户"), reviewer("102", "复核人02"), reviewer("103", "")));
+		when(reviewService.inspectAssignment(5L, 102L))
+				.thenReturn(new ReviewService.AssignmentInspection(ReviewService.AssignmentStatus.READY,
+						task, precheck()))
+				.thenReturn(new ReviewService.AssignmentInspection(ReviewService.AssignmentStatus.IDEMPOTENT,
+						task, precheck()));
+		AiContext context = AiContext.of("import", "IMPORT", "PRECHECK", 5L, "ACTIVE", Map.of());
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.EN)) {
+			ToolPreflightService.PreflightReport ready = preflight.inspect("start_review",
+					"{\"reviewerId\":\"102\"}", context);
+			ToolPreflightService.PreflightReport idempotent = preflight.inspect("start_review",
+					"{\"reviewerId\":\"102\"}", context);
+
+			assertThat(ready.pass()).isTrue();
+			assertThat(idempotent.pass()).isTrue();
+			assertThat(idempotent.reportHash()).isEqualTo(ready.reportHash());
+			assertThat(ready.target()).containsOnlyKeys("review");
+			Map<String, Object> review = reviewTarget(ready);
+			assertThat(review).containsEntry("taskId", "5").containsEntry("precheckJobId", "9")
+					.containsEntry("reviewerId", "102");
+			assertThat((List<Map<String, Object>>) review.get("options")).hasSize(2)
+					.extracting(option -> option.get("value")).containsExactly("102", "103");
+			assertThat(ready.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+					.contains("TASK_EXISTS", "TYPE_MATCH", "REVIEW_ASSIGNMENT");
+		}
+	}
+
+	@Test
+	void startReviewPreflightAllowsOmittedReviewerAndFailsClosedOnInvalidReviewerOrDrift() {
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		stubTask(task);
+		ReviewService reviewService = mock(ReviewService.class);
+		TestService preflight = new TestService(this.jobService, this.taskFileRepository, null);
+		preflight.setReviewService(reviewService);
+		when(reviewService.listReviewers()).thenReturn(List.of(reviewer("102", "复核人02")));
+		when(reviewService.assignablePrecheckForReview(5L)).thenReturn(precheck());
+		when(reviewService.inspectAssignment(5L, 103L))
+				.thenThrow(new ConflictException(ErrorCodes.REVIEWER_INVALID, "not a candidate"));
+		AiContext context = AiContext.of("import", "IMPORT", "PRECHECK", 5L, "ACTIVE", Map.of());
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.EN)) {
+			ToolPreflightService.PreflightReport omitted = preflight.inspect("start_review", "{}", context);
+			assertThat(omitted.pass()).isTrue();
+			assertThat(reviewTarget(omitted)).containsEntry("reviewerId", null)
+					.containsEntry("options", List.of(Map.of("value", "102", "label", "复核人02")));
+
+			ToolPreflightService.PreflightReport invalid = preflight.inspect("start_review",
+					"{\"reviewerId\":\"103\"}", context);
+			assertThat(invalid.pass()).isFalse();
+			ToolPreflightService.PreflightReport.Check assignment = invalid.checks().stream()
+					.filter(item -> "REVIEW_ASSIGNMENT".equals(item.code())).findFirst().orElseThrow();
+			assertThat(assignment.pass()).isFalse();
+			assertThat(assignment.args()).containsEntry("errorCode", ErrorCodes.REVIEWER_INVALID);
+
+			ToolPreflightService.PreflightReport extra = preflight.inspect("start_review",
+					"{\"taskId\":\"5\"}", context);
+			assertThat(extra.pass()).isFalse();
+			ToolPreflightService.PreflightReport wrongType = preflight.inspect("start_review",
+					"{\"reviewerId\":102}", context);
+			assertThat(wrongType.pass()).isFalse();
+
+			when(reviewService.listReviewers()).thenReturn(List.of(reviewer("101", "当前用户")));
+			ToolPreflightService.PreflightReport emptyCandidates = preflight.inspect("start_review", "{}", context);
+			assertThat(emptyCandidates.pass()).isTrue();
+			assertThat((List<?>) reviewTarget(emptyCandidates).get("options")).isEmpty();
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> reviewTarget(ToolPreflightService.PreflightReport report) {
+		return (Map<String, Object>) report.target().get("review");
+	}
+
+	private static Reviewer reviewer(String id, String name) {
+		Reviewer reviewer = new Reviewer();
+		reviewer.setId(id);
+		reviewer.setName(name);
+		return reviewer;
 	}
 
 	// ── helpers ────────────────────────────────────────────────────────────

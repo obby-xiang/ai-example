@@ -104,7 +104,7 @@ class AiToolsToolSchemaTest {
     }
 
     @Test
-    void startReviewSchemaAcceptsNoCandidateParameterAndDeclaresPrecheckGate() throws Exception {
+    void startReviewSchemaExposesOnlyOptionalReviewerIdAndRequiresRealAssignment() throws Exception {
         ToolCallback startReview = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
                         .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
                 .filter(callback -> AiToolNames.START_REVIEW.equals(callback.getToolDefinition().name()))
@@ -114,11 +114,22 @@ class AiToolsToolSchemaTest {
         JsonNode document = AiJsonUtils.OBJECT_MAPPER.readTree(startReview.getToolDefinition().inputSchema());
         List<String> propertyNames = new ArrayList<>();
         document.path("properties").fieldNames().forEachRemaining(propertyNames::add);
-        assertThat(propertyNames).isEmpty();
+        assertThat(propertyNames).containsExactly("reviewerId");
+        assertThat(document.path("properties").path("reviewerId").path("type").asText()).isEqualTo("string");
+        assertThat(document.path("required").toString()).doesNotContain("reviewerId");
         assertThat(startReview.getToolDefinition().description())
-                .contains("提交复核", "最新预检", "不指定或编造复核人",
-                        "重新预检", "预检失败后重试", "不要求当前最新预检已完成或通过", "预检准备确认卡")
-                .doesNotContain("预检完成后明确要求");
+                .contains("reviewerId", "提交复核", "用户明确提交", "真实分配", "任务号只取当前任务上下文")
+                .doesNotContain("预检准备确认卡", "不指定或编造复核人");
+
+        List<String> methodParams = new ArrayList<>();
+        for (Method method : AiTools.class.getDeclaredMethods()) {
+            if ("startReview".equals(method.getName())) {
+                for (Class<?> parameter : method.getParameterTypes()) {
+                    methodParams.add(parameter.getSimpleName());
+                }
+            }
+        }
+        assertThat(methodParams).containsExactly("String", "ToolContext");
     }
 
     @Test

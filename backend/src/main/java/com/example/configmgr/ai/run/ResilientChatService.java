@@ -39,6 +39,7 @@ import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -1449,7 +1450,7 @@ public class ResilientChatService {
             stopKeepalive(state.keepalive);
             log.warn("host form park failed during turn; keep/restore SUSPENDED and close stream as recoverable unconfirmed runId={} sessionId={} form={} taskId={}",
                     state.runId, state.sessionId, parkFailed.getForm(), parkFailed.getTaskId(), parkFailed);
-            keepSuspendedAfterParkFailure(state.runId);
+            keepSuspendedAfterParkFailure(state.runId, parkFailed);
             emitRecoverableUnknown(state.runId, state.sessionId, state.budgetedAttempts, state.out);
             return AttemptStep.RETURN;
         }
@@ -5324,7 +5325,7 @@ public class ResilientChatService {
     private static final String MEMORY_FACTS_HEADER = "内部记忆业务事实（非用户输入）：";
 
     private static final List<String> HOST_TOOL_CALL_ID_PREFIXES = List.of(
-            "host-def-form-", "host-import-def-form-", "host-review-assign-form-",
+            "host-def-form-", "host-import-def-form-",
             "host-start-export-", "host-start-precheck-", "host-nav-");
 
     /**
@@ -5353,20 +5354,17 @@ public class ResilientChatService {
         if (MapUtils.isEmpty(hostPendingsById)) {
             return messages;
         }
-        AiContext context = AiContext.empty();
-        try {
-            RunSnapshot snapshot = this.store.get(runId);
-            if (snapshot != null) {
-                context = AiContext.fromMap(snapshot.getContext());
-            }
-        } catch (RuntimeException ex) {
-            log.warn("long-term memory projection context unreadable runId={} (facts keep identity unknown)", runId, ex);
-        }
-        return projectHostToolHistory(messages, hostPendingsById, context);
+        return projectHostToolHistory(messages, hostPendingsById);
     }
 
     private static boolean isHostToolCall(PendingToolCall pending) {
-        if (pending == null || !pending.isHostIssued() || StringUtils.isBlank(pending.getToolCallId())) {
+        if (pending == null || StringUtils.isBlank(pending.getToolCallId())) {
+            return false;
+        }
+        if (AiToolNames.START_REVIEW.equals(pending.getName())) {
+            return pending.isResolved();
+        }
+        if (!pending.isHostIssued()) {
             return false;
         }
         String toolCallId = pending.getToolCallId();
@@ -5374,8 +5372,7 @@ public class ResilientChatService {
     }
 
     private List<Message> projectHostToolHistory(List<Message> messages,
-                                                 Map<String, PendingToolCall> hostPendingsById,
-                                                 AiContext context) {
+                                                 Map<String, PendingToolCall> hostPendingsById) {
         Set<String> hostIds = hostPendingsById.keySet();
         Map<String, String> responseDataById = collectToolResponseData(messages);
         Set<String> removedHostIds = new LinkedHashSet<>();
@@ -5392,7 +5389,7 @@ public class ResilientChatService {
         if (CollectionUtils.isEmpty(removedHostIds)) {
             return messages;
         }
-        String facts = buildMemoryFacts(removedHostIds, hostPendingsById, responseDataById, context);
+        String facts = buildMemoryFacts(removedHostIds, hostPendingsById, responseDataById);
         if (StringUtils.isNotBlank(facts)) {
             projected.add(new UserMessage(facts));
         }
@@ -5485,14 +5482,14 @@ public class ResilientChatService {
     }
 
     private String buildMemoryFacts(Set<String> hostIds, Map<String, PendingToolCall> hostPendingsById,
-                                    Map<String, String> responseDataById, AiContext context) {
+                                    Map<String, String> responseDataById) {
         List<String> lines = new ArrayList<>();
         for (String hostId : hostIds) {
             PendingToolCall pending = hostPendingsById.get(hostId);
             if (pending == null) {
                 continue;
             }
-            String line = hostToolFactLine(pending, responseDataById.get(hostId), context);
+            String line = hostToolFactLine(pending, responseDataById.get(hostId));
             if (StringUtils.isNotBlank(line)) {
                 lines.add(line);
             }
@@ -5503,8 +5500,11 @@ public class ResilientChatService {
         return MEMORY_FACTS_HEADER + "\n" + StringUtils.join(lines, "\n");
     }
 
-    private String hostToolFactLine(PendingToolCall pending, String responseData, AiContext context) {
+    private String hostToolFactLine(PendingToolCall pending, String responseData) {
         String toolCallId = pending.getToolCallId();
+        if (AiToolNames.START_REVIEW.equals(pending.getName())) {
+            return startReviewFactLine(pending, responseData);
+        }
         if (toolCallId.startsWith("host-start-export-")) {
             return launchFactLine(pending, responseData, "导出作业", List.of("taskId", "jobId", "defCodes",
                     "configSummary", "conditions", "conditionSummary"));
@@ -5515,11 +5515,6 @@ public class ResilientChatService {
         }
         if (toolCallId.startsWith("host-def-form-") || toolCallId.startsWith("host-import-def-form-")) {
             String line = selectionFactLine(pending, responseData);
-            if (line != null) {
-                return line;
-            }
-        } else if (toolCallId.startsWith("host-review-assign-form-")) {
-            String line = reviewFactLine(pending, responseData, context);
             if (line != null) {
                 return line;
             }
@@ -5577,16 +5572,14 @@ public class ResilientChatService {
         return "- 配置选择：defCodes=" + defCodes;
     }
 
-    private String reviewFactLine(PendingToolCall pending, String responseData, AiContext context) {
+    private String startReviewFactLine(PendingToolCall pending, String responseData) {
         JsonNode root = parseFactJson(pending, responseData);
         if (root == null) {
             return null;
         }
         List<String> segments = new ArrayList<>();
-        if (context != null && context.getTaskId() != null) {
-            segments.add("taskId=" + context.getTaskId());
-        }
-        for (String field : List.of("reviewerId", "reviewerName", "reviewStatus", "currentStep")) {
+        for (String field : List.of("taskId", "reviewerId", "reviewerName", "reviewStatus", "currentStep",
+                "reviewPrecheckJobId")) {
             String value = jsonText(root, field);
             if (value != null) {
                 segments.add(field + "=" + value);
@@ -6579,25 +6572,65 @@ public class ResilientChatService {
         return null;
     }
 
+    private void keepSuspendedAfterParkFailure(String runId, HostFormParkFailedException failure) {
+        keepSuspendedAfterParkFailure(this.store, runId, failure);
+    }
+
     /**
-     * 宿主准备卡挂起失败后保持/恢复 {@code SUSPENDED}：不得停在 {@code RUNNING}（否则后续 resume 退化为
-     * {@code ALREADY_RUNNING}），也不得写终态。目标已是 SUSPENDED 或终态时不动。
+     * 宿主准备卡挂起失败后在同一受守卫快照写中恢复 {@code SUSPENDED} 与失败 {@code start_review}
+     * {@code inFlightToolCalls}（{@code isStatusSavedUnlessCancelled}）：不依赖 pending 补偿写或历史写，
+     * 终态不写；写失败/被拒时保留旧持久状态（通常 {@code RUNNING}），交给续跑既有
+     * {@code ALREADY_RUNNING}/未知路径，不进入 {@code rebuildWithoutTools}。目标状态与失败条目已一致时不写。
      */
-    private void keepSuspendedAfterParkFailure(String runId) {
+    static boolean keepSuspendedAfterParkFailure(RunStore store, String runId, HostFormParkFailedException failure) {
         try {
-            RunSnapshot snapshot = this.store.get(runId);
-            if (snapshot == null || RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
-                    || RunSnapshot.isTerminal(snapshot.getStatus())) {
-                return;
+            RunSnapshot snapshot = store.get(runId);
+            if (snapshot == null || RunSnapshot.isTerminal(snapshot.getStatus())) {
+                return false;
             }
-            snapshot.setStatus(RunSnapshot.SUSPENDED);
-            boolean saved = this.store.isStatusSavedUnlessCancelled(snapshot);
+            List<PendingToolCall> failedInFlight = failure instanceof SpToolCallingManager.StartReviewParkFailedException startReview
+                    ? startReview.getFailedInFlightToolCalls() : List.of();
+            boolean statusChanged = !RunSnapshot.SUSPENDED.equals(snapshot.getStatus());
+            boolean inFlightChanged = CollectionUtils.isNotEmpty(failedInFlight)
+                    && !sameStartReviewInFlight(snapshot.getInFlightToolCalls(), failedInFlight);
+            if (!statusChanged && !inFlightChanged) {
+                return true;
+            }
+            if (statusChanged) {
+                snapshot.setStatus(RunSnapshot.SUSPENDED);
+            }
+            if (inFlightChanged) {
+                snapshot.setInFlightToolCalls(new ArrayList<>(failedInFlight));
+            }
+            boolean saved = store.isStatusSavedUnlessCancelled(snapshot);
             if (!saved) {
                 log.warn("restore SUSPENDED after host form park failure refused runId={}", runId);
             }
+            return saved;
         } catch (RuntimeException ex) {
             log.warn("restore SUSPENDED after host form park failure failed runId={}", runId, ex);
+            return false;
         }
+    }
+
+    private static boolean sameStartReviewInFlight(List<PendingToolCall> current, List<PendingToolCall> failed) {
+        if (CollectionUtils.isEmpty(current) || current.size() != failed.size()) {
+            return false;
+        }
+        for (int index = 0; index < failed.size(); index++) {
+            PendingToolCall left = current.get(index);
+            PendingToolCall right = failed.get(index);
+            if (left == null || right == null
+                    || !Objects.equals(left.getToolCallId(), right.getToolCallId())
+                    || !Objects.equals(left.getName(), right.getName())
+                    || !Objects.equals(left.getStatus(), right.getStatus())
+                    || !Objects.equals(left.getOutcome(), right.getOutcome())
+                    || !Objects.equals(left.getCode(), right.getCode())
+                    || left.isExecuted() != right.isExecuted()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private ParkedRoundState readPersistedParkedRoundState(String runId) {

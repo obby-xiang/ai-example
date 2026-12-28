@@ -337,15 +337,6 @@ public class ResumeService {
     private com.example.configmgr.ai.form.ImportPrepareForm importPrepareForm;
 
     @Autowired(required = false)
-    private com.example.configmgr.ai.form.ReviewAssignmentForm reviewAssignmentForm;
-
-    @Autowired(required = false)
-    public void setReviewAssignmentForm(
-            com.example.configmgr.ai.form.ReviewAssignmentForm reviewAssignmentForm) {
-        this.reviewAssignmentForm = reviewAssignmentForm;
-    }
-
-    @Autowired(required = false)
     public void setImportDefinitionSelectionForm(
             com.example.configmgr.ai.form.ImportDefinitionSelectionForm importDefinitionSelectionForm) {
         this.importDefinitionSelectionForm = importDefinitionSelectionForm;
@@ -1561,6 +1552,10 @@ public class ResumeService {
         if (result != null) {
             return result;
         }
+        result = startReviewParkFailedResume(state);
+        if (result != null) {
+            return reconcileAdmissionFailure(state, result);
+        }
         result = liveDriverResumeResult(state);
         if (result != null) {
             return reconcileAdmissionFailure(state, result);
@@ -1586,7 +1581,16 @@ public class ResumeService {
             return reconcileAdmissionFailure(state, result);
         }
         result = authorityResumeResult(state);
-        return result == null ? null : reconcileAdmissionFailure(state, result);
+        if (result != null) {
+            return reconcileAdmissionFailure(state, result);
+        }
+        if (forceTakeover && RunSnapshot.RUNNING.equals(state.snapshot.getStatus())
+                && !hasResumableToolFacts(state)) {
+            log.warn("zombie takeover refused: stale RUNNING run has no provable inFlight/pending fact runId={} sessionId={} (converge as STATE_UNKNOWN, no rebuildWithoutTools/handoff)",
+                    state.runId, state.sessionId);
+            return reconcileAdmissionFailure(state, resumeStatusWriteRefused(state.runId, state.body));
+        }
+        return null;
     }
 
     private ResumeResult reconcileAdmissionFailure(ResumeState state, ResumeResult result) {
@@ -1679,6 +1683,9 @@ public class ResumeService {
         if (denied != null) {
             return denied;
         }
+        if (!hasResumableToolFacts(state)) {
+            return null;
+        }
         log.warn("zombie run takeover runId={} sessionId={} inactive {}ms (snapshot {}ms / last business frame {}ms, threshold {})",
                 state.runId, state.sessionId, System.currentTimeMillis() - activeAtMs,
                 System.currentTimeMillis() - state.snapshot.getUpdatedAtMs(),
@@ -1688,6 +1695,11 @@ public class ResumeService {
         state.body.put("activeAtMs", activeAtMs);
         state.body.put("activeAgeMs", activeAgeMs);
         return null;
+    }
+
+    private static boolean hasResumableToolFacts(ResumeState state) {
+        return CollectionUtils.isNotEmpty(state.snapshot.getInFlightToolCalls())
+                || CollectionUtils.isNotEmpty(state.pendings);
     }
 
     private ResumeResult activityResumeResult(ResumeState state, boolean driverAlive, long activeAtMs,
@@ -1993,10 +2005,6 @@ public class ResumeService {
         if (result != null) {
             return result;
         }
-        result = parkReviewAssignmentForm(state);
-        if (result != null) {
-            return result;
-        }
         result = parkImportForms(state);
         if (result != null) {
             return result;
@@ -2004,35 +2012,65 @@ public class ResumeService {
         return parkExportStart(state);
     }
 
-    private ResumeResult parkReviewAssignmentForm(ResumeState state) {
-        if (this.reviewAssignmentForm == null) {
+    /**
+     * 续跑在工具重建与驱动模型之前，只依据既有快照 {@code inFlightToolCalls} 与 pending 表识别
+     * {@code start_review} 挂起失败：{@code inFlightToolCalls} 中 {@code start_review} 的 pending
+     * 缺失/不可读或为 park-failed，或 pending 表存在 park-failed 条目，统一按 STATE_UNKNOWN 收口，
+     * 不重新开放失败卡、不驱动模型；无 {@code start_review} 事实时返回 null 保持原恢复行为。
+     * 在 RUNNING 准入判定之前调用，使后续可读 pending/inFlight 的失败轮严格 503 而不退化为 ALREADY_RUNNING。
+     */
+    private ResumeResult startReviewParkFailedResume(ResumeState state) {
+        if (state.nextHopContext == null) {
+            state.nextHopContext = AiContext.fromMap(state.snapshot.getContext());
+        }
+        for (PendingToolCall item : CollectionUtils.emptyIfNull(state.snapshot.getInFlightToolCalls())) {
+            if (item == null || !AiToolNames.START_REVIEW.equals(item.getName())) {
+                continue;
+            }
+            String toolCallId = item.getToolCallId();
+            PendingToolCall effective = persistedPending(state.runId, toolCallId);
+            if (effective == null) {
+                log.warn("start_review persisted state could not be read; failing closed runId={} toolCallId={}",
+                        state.runId, toolCallId);
+                return parkFailedResume(state, null);
+            }
+            if (isParkFailedStartReview(effective)) {
+                log.warn("start_review persisted park failure; resume will not hand off to the model runId={} taskId={}",
+                        state.runId, state.nextHopContext.getTaskId());
+                return parkFailedResume(state, null);
+            }
+        }
+        for (PendingToolCall pending : CollectionUtils.emptyIfNull(state.pendings)) {
+            if (isParkFailedStartReview(pending)) {
+                log.warn("start_review persisted park failure found in pending table; resume will not hand off to the model runId={} taskId={} toolCallId={}",
+                        state.runId, state.nextHopContext.getTaskId(), pending.getToolCallId());
+                return parkFailedResume(state, null);
+            }
+        }
+        return null;
+    }
+
+    private PendingToolCall persistedPending(String runId, String toolCallId) {
+        if (StringUtils.isBlank(toolCallId)) {
             return null;
         }
-        com.example.configmgr.ai.form.ReviewAssignmentForm.ParkResult result =
-                this.reviewAssignmentForm.parkIfDue(state.runId, state.nextHopContext, state.settledInBatch,
-                        state.history);
-        if (result == com.example.configmgr.ai.form.ReviewAssignmentForm.ParkResult.PARK_FAILED) {
-            log.warn("host review assignment form park failed; resume will not hand off to the model runId={} taskId={}",
-                    state.runId, state.nextHopContext.getTaskId());
-            return parkFailedResume(state, null);
-        }
-        if (result != com.example.configmgr.ai.form.ReviewAssignmentForm.ParkResult.PARKED) {
+        try {
+            return this.store.pendingLenient(runId, toolCallId);
+        } catch (RuntimeException ex) {
+            log.warn("start_review persisted state could not be read runId={} toolCallId={}",
+                    runId, toolCallId, ex);
             return null;
         }
-        state.body.put("resumed", false);
-        state.body.put("reason", "REVIEW_ASSIGNMENT_FORM_PARKED");
-        state.body.put("taskId", state.nextHopContext.getTaskId());
-        return new ResumeResult(Outcome.ACCEPTED, state.body);
+    }
+
+    private static boolean isParkFailedStartReview(PendingToolCall pending) {
+        return pending != null && AiToolNames.START_REVIEW.equals(pending.getName())
+                && PendingToolCall.BLOCKED.equals(pending.getStatus())
+                && pending.effectiveOutcome() == ToolOutcome.FAILED
+                && "HOST_FORM_PARK_FAILED".equals(pending.getCode());
     }
 
     private ResumeResult parkImportForms(ResumeState state) {
-        boolean hasStartReview = CollectionUtils.emptyIfNull(state.settledInBatch).stream()
-                .anyMatch(pending -> pending != null && AiToolNames.START_REVIEW.equals(pending.getName()));
-        if (hasStartReview && !com.example.configmgr.ai.form.ReviewAssignmentForm.hasSuccessfulStartReview(
-                state.settledInBatch)) {
-            return null;
-        }
-        boolean precheckFallbackAllowed = hasStartReview || !isTerminalUploadTask(state.nextHopContext);
         String reason = null;
         if (this.importDefinitionSelectionForm != null) {
             try {
@@ -2054,7 +2092,8 @@ public class ResumeService {
                 && this.importDefinitionSelectionForm.hasParkedIfDue(state.runId, state.nextHopContext,
                 state.settledInBatch, state.history)) {
             reason = "IMPORT_DEFINITION_FORM_PARKED";
-        } else if (reason == null && this.importPrepareForm != null && precheckFallbackAllowed) {
+        } else if (reason == null && this.importPrepareForm != null
+                && !isTerminalUploadTask(state.nextHopContext)) {
             com.example.configmgr.ai.form.ImportPrepareForm.ParkResult park =
                     this.importPrepareForm.parkIfDueAtUpload(state.runId, state.nextHopContext, state.history);
             if (park == com.example.configmgr.ai.form.ImportPrepareForm.ParkResult.PARK_FAILED) {

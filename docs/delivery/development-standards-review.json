@@ -715,6 +715,142 @@
           "reason": "逐 hunk 核对最终暂存 61 路径与批准 patch；worktree detached 8a3d4444，git apply --check/apply 后 61 路径与 tool-pruning-frontend-worktree 字节一致；yarn typecheck、yarn lint、yarn build EXIT=0；定向 7 文件 GREEN 102 failed/286 passed (388) 对 BASE 102 failed/300 passed (402)，失败标题集合 comm 无差异；其余 20 文件 62 failed/242 passed (304) 对 BASE 65 failed/241 passed (306)，only green 为空且 only base 仅被删除/修正的 3 条；脚本与 E2E 语法检查通过，stub --self-check 剩余 17 项非本批且未做 BASE 同命令对照，不计为通过；真实模型、浏览器/Playwright E2E、服务启动 NOT_RUN；独立 DeepSeek 与 K3.1 Pro 审查均 APPROVED。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c274f381b488ec3a42c7526c479581cb64c0c9223e837ce82d9e15a6dda0630e",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 审查最终暂存 38 路径：v4 covered 16 个后端生产 Java 文件（15 修改 + 新增 ReviewSubmission.java），22 个 backend/src/test 测试文件按 v4 排除；指纹 sha256:c274f381b488ec3a42c7526c479581cb64c0c9223e837ce82d9e15a6dda0630e 与当前暂存 index 匹配。交付 worktree detached b4366f248d285724a6f1b784f02d29d272e251f5，批准 r6 diff 应用后 38 路径 Git blob 与 start-review-action-worktree 全一致，未改主仓。IDEA Reformat Code（MCP reformat_file，经临时 junction 命中交付 worktree）覆盖 16 个生产 Java：14 个无变化，SpToolCallingManager/ToolPreflightService 仅续行参数缩进空白，--ignore-all-space/--ignore-cr-at-eol 比较 0 差异，主仓同名文件 SHA-256 前后一致。交付侧 yarn 无前端改动；后端 clean compile 422 源文件 BUILD SUCCESS，目标 3 类 92 项测试 0F/0E/0S，无 BASE 既有失败。独立 DeepSeek 审查 start-review-backend-r6-deepseek-review.md 与 K3.1 Pro 终审 start-review-backend-k3-final-review.md 均 APPROVED。真实模型、浏览器/E2E、服务启动、全量后端测试 NOT_RUN。",
+      "reviewedAt": "2026-12-28T11:22:35+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检与交付执行 agent-385（DeepSeek/deepseek-flash）；独立 DeepSeek 审查 start-review-backend-r6-deepseek-review.md APPROVED（agent-386）；K3.1 Pro 终审 start-review-backend-k3-final-review.md APPROVED（agent-2193）",
+      "specChanges": [
+        {
+          "change": "start_review 从纯意图工具改为 DANGER/W 动作工具：仅暴露可选 reviewerId，任务号只取当前权威上下文，用户确认后真实调用 ReviewService.assignReviewer 并返回权威任务结果；确认请求新增 reviewSubmission 白名单参数，preflight 生成 target.review 并保持 READY/IDEMPOTENT reportHash 一致；旧 ASSIGN_REVIEWER 复核表单/宿主前缀链整域删除。",
+          "reason": "用户批准的 start_review 动作化规格及 r5/r6 审查要求，使复核人选择、确认提交与真实分配同层完成并失败关闭。",
+          "impact": "影响 AiTools、ConfirmGate、ToolPreflightService、AiController、ConfirmRequest、ReviewSubmission、ReviewService、ResilientChatService、SpToolCallingManager 及相关测试；手工复核 REST/Service、其他确认卡/配置项选择路径不变，未改前端。"
+        },
+        {
+          "change": "无 inFlightToolCalls 或 pending 事实的 stale RUNNING 不再 zombie takeover/drive，而经既有 session gate/authority 后返回 STATE_UNKNOWN（HTTP 503、resumed=false、AI_REDIS_UNAVAILABLE）；存在正常 inFlight/pending 证据的 zombie takeover 保持 ACCEPTED，startup/运行期 sweep/worker 共用 ResumeService 边界。",
+          "reason": "全写失败场景下旧 RUNNING 无任何可证明事实，若继续交棒模型会违反 park-failed 首轮失败不得交棒/第二卡的约束；避免新增错误码或第二套状态机。",
+          "impact": "影响 ResumeService 准入/恢复判断与 StartupResumeRunner 共用恢复路径；普通 resume、取消、session gate、authority 与正常 pending/inFlight 恢复保持，相关测试预期已同步并保留正控。"
+        },
+        {
+          "change": "长期记忆与工具结果投影改用原生 start_review 权威结果字段 taskId/reviewerId/reviewerName/reviewStatus/currentStep/reviewPrecheckJobId；旧 host-review-assign-form- 前缀、applyHostReviewAssignment 与 reviewFactLine 不再保留。",
+          "reason": "start_review 已成为真实动作工具，旧本地复核表单草稿不再是权威事实来源。",
+          "impact": "仅影响 start_review 相关工具结果/记忆投影与旧宿主表单链；手工复核入口及其返回契约不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormPurposes.java",
+          "status": "checked",
+          "reason": "删除 ASSIGN_REVIEWER 常量与 isReviewAssignment 判定，只保留 SELECT_DEFINITIONS 用途及 isSelectDefinitions；Javadoc 同步为仅配置项选择语义，旧复核表单调用链已一并删除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "移除 RunStore 依赖与构造注入及 verifyReviewAssignmentBinding、复核 schema/结果/宿主绑定分支，只保留 SELECT_DEFINITIONS 校验；Javadoc/import 清理，非法模型表单仍按既有 SCHEMA_REJECTED 拒绝；IDEA Reformat 无改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java",
+          "status": "checked",
+          "reason": "删除 PURPOSE_ASSIGN_REVIEWER、REVIEWER_ID_KEY、SINGLE_SELECT、ASSIGN_REVIEWER_FIELD_ATTRIBUTES 及 review assignment argument/schema/result/option 校验方法与 hostIssued 参数；保留 SELECT_DEFINITIONS 与通用表单白名单/长度限制，保留路径 schema 与回灌行为不变；IDEA Reformat 无改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "Javadoc 去除旧 ASSIGN_REVIEWER 说明；formArguments 调用 GenerativeFormRules.argumentIssues 去掉已删除的 hostIssued 参数，仍先限长再同一白名单校验并以 WARN 记录失败，挂起/去重/发帧逻辑未改；IDEA Reformat 无改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ReviewAssignmentForm.java",
+          "status": "checked",
+          "reason": "删除 HostForm 继承、RunStore/RunRegistry/ConfirmGate/MessageJsonCodec/ReviewService 依赖、旧复核表单挂起/park/回灌与 toolCallId 前缀；收缩为 parseReviewerId、reviewerOptions、canonicalArguments、successResultJson 静态纯函数并保留候选过滤/顺序与权威结果 JSON 语义；IDEA Reformat 无改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "submitDecision 增加可选 reviewSubmission；新增 rejectUnexpectedReviewSubmission 仅批准 start_review 消费，校验 ReviewSubmission 未知字段/类型、reviewerId 正整数、身份/任务/候选/基线与批准时预检，写回规范化 arguments/preflight 后再消费 pending；保留拒绝/取消不消费及原 400/409 业务码，移除 applyHostReviewAssignment 旧宿主链；IDEA Reformat 无改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "移除 reviewAssignmentForm/importPrepareForm 旧 setter 与 parkReviewAssignmentFormIfDue、hostHandoffIfDue 旧链；start_review 作为 DANGER 动作走确认门，saveSuspended 失败时 convergeStartReviewParkFailed 尽力收敛 pending 并抛 StartReviewParkFailedException 携带失败 inFlight；IDEA Reformat 仅调整 convergeStartReviewParkFailed 续行参数缩进，无行为差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "新增 START_REVIEW 可预检与 inspectStartReview/reviewTarget/reviewChecks，读取当前权威任务/身份，生成 target.review={taskId,precheckJobId,reviewerId,options} 并保持 READY/IDEMPOTENT reportHash 一致；reviewChecks 复用 REVIEW_ASSIGNMENT 码；reviewTarget 用 ListUtils.defaultIfNull(options, List.of()) 等价空值归一；IDEA Reformat 仅调整 excelWriteChecks/inspectStartPrecheckLaunch 续行缩进，无行为差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "调整 start_review 宿主事实与记忆投影：删除旧 reviewFactLine/host prefix 依赖，新增 startReviewFactLine 权威字段投影与 keepSuspendedAfterParkFailure 受守卫快照写（SUSPENDED + 失败 inFlight，终态/历史不写）；保留其他启动恢复与模型续跑路径不变；IDEA Reformat 无改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "新增 startReviewParkFailedResume 在 RUNNING 判前识别 start_review park-failed/pending 缺失/不可读并返回 STATE_UNKNOWN 503；新增 hasResumableToolFacts 与准入守卫，无 inFlight/pending 证据的 stale RUNNING zombie/startup 不再 takeover/drive，保留有正常证据正控与 session gate/authority 优先；删除 reviewAssignmentForm 旧 park 字段并保留 parkImportForms；IDEA Reformat 无改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "仅更新 START_REVIEW 常量 Javadoc 为提交复核动作与当前权威任务上下文；常量值仍为 start_review，未改其他工具名；IDEA Reformat 无改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "startReview 改为 DANGER/W 动作工具（可选 reviewerId），按当前上下文任务与身份调用 ReviewService.assignReviewer，返回权威任务 JSON（taskId/reviewerId/reviewerName/reviewStatus/currentStep/reviewPrecheckJobId），缺少任务/身份失败关闭；新增 ReviewService 注入并移除旧纯意图固定文本分支；IDEA Reformat 无改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "confirm 接口将 ConfirmRequest.reviewSubmission 传入 ConfirmGate.submitDecision，并将 ReviewSubmission 业务拒绝映射为既有 400/409 错误响应；保留原确认/拒绝/取消与 importSubmission 路径；IDEA Reformat 无改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/ConfirmRequest.java",
+          "status": "checked",
+          "reason": "record 新增 reviewSubmission 字段（@JsonProperty）并保留旧 6/7 参构造器委派；保留原输入字段与 Jackson 反序列化，拒绝/取消及其他工具不消费该字段；IDEA Reformat 无改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/ReviewSubmission.java",
+          "status": "checked",
+          "reason": "新增白名单 DTO：@JsonAnySetter 记录未知字段、setReviewerId 仅接受文本并显式标记非文本错误，提供 reviewerId/hasReviewerIdTypeError/hasUnknownFields（CollectionUtils.isNotEmpty）与安全 toString；不接受 taskId 等字段，不静默丢弃未知字段；IDEA Reformat 无改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/ReviewService.java",
+          "status": "checked",
+          "reason": "新增只读 inspectAssignment（READY/IDEMPOTENT）与 AssignmentStatus/AssignmentInspection record，复用 isIdempotentAssignment 检查同提交人/复核人/绑定、最新有效 PRECHECK、轮次与输入快照；保持手工 assignReviewer 真实分配与幂等路径不变；IDEA Reformat 无改动。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅复用现有 commons-collections4 CollectionUtils/ListUtils、Spring/Jackson 与项目既有 ReviewService/ToolPreflightService；未新增 pom/依赖、线程池、ObjectMapper 或自写同义工具；ReviewSubmission 使用既有 Jackson 注解，ReviewSubmission 与 ReviewService 新增逻辑均落在现有包内。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "16 个生产 Java 均执行 IDEA Reformat Code（MCP reformat_file，经临时 junction 命中交付 worktree；14 文件无变化，SpToolCallingManager/ToolPreflightService 仅续行缩进空白，--ignore-all-space/--ignore-cr-at-eol 0 差异）；新增/修改代码使用 CollectionUtils.isNotEmpty、ListUtils.defaultIfNull，record/枚举/私有方法显式大括号且无包装类型 == 或新 ObjectMapper。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增/调整预检拒绝与恢复守卫日志均 WARN 并带 taskId/reviewerId/runId/code/异常上下文；ReviewSubmission 仅记录白名单错误，不打印原始请求体；保留既有 400/409 业务码及 STATE_UNKNOWN 503 语义，未新增吞异常或限流。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "start_review 确认卡/宿主复核语义改为动作工具：确认提交 reviewerId 白名单参数、权威结果字段投影；旧 ASSIGN_REVIEWER 复核表单/宿主前缀链删除，其他配置项选择、筛选卡、导入准备卡用户交互不变；未改前端文件。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "reviewSubmission 只走既有 /api/ai/confirm 请求白名单与 ConfirmGate；start_review 仅在用户确认后真实分配，READY/IDEMPOTENT reportHash 与预检目标保持一致；无证据 stale RUNNING 不再 zombie takeover，有证据正控保持；不新增 Redis 键/TTL/命令或状态机，session gate/authority 及取消优先顺序保持。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8、SSE 分帧、代理对/字素簇或二次转码逻辑；本批只调整确认参数/预检/恢复判断与 Javadoc，新增字段均为结构化 JSON 标量或对象。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "r6 已批准 diff 7007 行/38 路径，应用后 38 路径 Git blob 与 start-review-action-worktree 全一致；IDEA Reformat 仅 2 文件机械空白，主仓 hash 前后一致；交付 worktree clean compile 422 源文件 BUILD SUCCESS，目标 3 类测试 92 项 0F/0E/0S（ToolPreflightServiceTest 79、ConfirmGateReviewAssignmentTest 11、AiControllerConfirmReviewRejectionTest 2），无 BASE 既有失败项；真实模型/浏览器/E2E/服务/全量测试 NOT_RUN，提交前不绕过 pre-commit。"
+        }
+      }
     }
   ]
 }

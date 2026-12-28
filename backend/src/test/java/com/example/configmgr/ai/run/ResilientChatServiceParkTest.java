@@ -9,12 +9,15 @@ import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.form.HostFormParkFailedException;
+import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -323,6 +326,45 @@ class ResilientChatServiceParkTest {
 			.contains("error")
 			.doesNotContain("done");
 		assertThat(out.isTerminalFrameArchived()).as("unconfirmed 不入归档，后续仍可显式 resume").isFalse();
+		verify(this.chatModel, times(1)).stream(any(Prompt.class));
+	}
+
+	@Test
+	void startReviewParkFailedCauseRestoresSuspendedAndFailedInFlightInSameWrite() {
+		RunSnapshot running = this.store.get(RUN_ID);
+		running.setStatus(RunSnapshot.RUNNING);
+		running.setInFlightToolCalls(new ArrayList<>());
+		this.store.save(running);
+		PendingToolCall failed = new PendingToolCall();
+		failed.setToolCallId("call-review-1");
+		failed.setName(AiToolNames.START_REVIEW);
+		failed.setType("function");
+		failed.setKind(PendingToolCall.KIND_CONFIRM);
+		failed.setStatus(PendingToolCall.BLOCKED);
+		failed.setOutcome(ToolOutcome.FAILED.wire());
+		failed.setCode("HOST_FORM_PARK_FAILED");
+		failed.setExecuted(false);
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.error(new RuntimeException("wrapped",
+				new SpToolCallingManager.StartReviewParkFailedException(RUN_ID, 42L,
+						"Review confirmation was not parked runId=" + RUN_ID,
+						new IllegalStateException("save failed"), List.of(failed)))));
+		SseChatEmitter out = this.registry.of(RUN_ID);
+		FrameWire wire = FrameWire.attachTo(out);
+
+		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
+
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(snapshot.getInFlightToolCalls()).hasSize(1);
+		PendingToolCall restored = snapshot.getInFlightToolCalls().getFirst();
+		assertThat(restored.getToolCallId()).isEqualTo("call-review-1");
+		assertThat(restored.getName()).isEqualTo(AiToolNames.START_REVIEW);
+		assertThat(restored.getStatus()).isEqualTo(PendingToolCall.BLOCKED);
+		assertThat(restored.effectiveOutcome()).isEqualTo(ToolOutcome.FAILED);
+		assertThat(restored.getCode()).isEqualTo("HOST_FORM_PARK_FAILED");
+		assertThat(restored.isExecuted()).isFalse();
+		assertThat(snapshot.getError()).isNull();
+		assertThat(wire.types()).contains("error").doesNotContain("done");
 		verify(this.chatModel, times(1)).stream(any(Prompt.class));
 	}
 

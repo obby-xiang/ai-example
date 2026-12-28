@@ -6,6 +6,7 @@ import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,6 +23,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -100,9 +102,11 @@ class ResumeZombieTakeoverRecheckTest {
 
 	private final ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
 
+	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
+
 	private final ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-			mock(SpToolCallingManager.class), this.executor, this.properties,
-			this.cancellations, mock(ToolResultLimiter.class));
+			this.toolCallingManager, this.executor, this.properties,
+			this.cancellations, new ToolResultLimiter(this.properties));
 
 	@BeforeEach
 	void setUp() {
@@ -121,6 +125,8 @@ class ResumeZombieTakeoverRecheckTest {
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
 			.thenReturn(new Prompt(List.of()));
+		when(this.toolCallingManager.resolvePending(anyString(), any(Prompt.class), any(PendingToolCall.class)))
+			.thenReturn("作业正在执行");
 		// 续跑驱动同步跑完（断言的是"有没有接管"，不是线程时序）
 		doAnswer(invocation -> {
 			invocation.getArgument(0, Runnable.class).run();
@@ -221,14 +227,35 @@ class ResumeZombieTakeoverRecheckTest {
 	}
 
 	/**
-	 * 真僵尸（无驱动登记 + 业务活动仍超龄）：复核不得把接管能力整体关掉。
+	 * 真僵尸（无驱动登记 + 业务活动仍超龄）但没有任何可证明的 {@code inFlight/pending} 事实：
+	 * 基础设施全写失败后可能留下的旧 {@code RUNNING} 不得默认 rebuildWithoutTools/交棒，
+	 * 必须按既有可恢复未知出口收敛为 {@code STATE_UNKNOWN}，不驱动、不写状态。
+	 */
+	@Test
+	void aTrulyStaleRoundWithoutResumableFactsFailsClosedAsStateUnknown() {
+		seedStaleRunning();
+		when(this.chatService.isDriving(RUN_ID)).thenReturn(false);
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID, true);
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.STATE_UNKNOWN);
+		assertThat(result.body()).containsEntry("resumed", false)
+			.containsEntry("reason", "STATE_UNKNOWN")
+			.containsEntry("code", com.example.configmgr.common.ErrorCodes.AI_REDIS_UNAVAILABLE);
+		verify(this.chatService, never()).driveResumed(any(), any(), any(), any(), any());
+		verify(this.executor, never()).execute(any(Runnable.class));
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.RUNNING);
+	}
+
+	/**
+	 * 真僵尸（无驱动登记 + 业务活动仍超龄）且有正常待决工具事实：复核不得把接管能力整体关掉。
 	 *
 	 * <p>它同时是<b>跨实例</b>的对照面（{@code isDriving=false} ⇒ 本进程没有同实例驱动视图，
 	 * fence 能真正隔开两个进程）：fresh 抢租后照旧<b>接管</b>，不进入"重挂租约"分支。
 	 */
 	@Test
-	void aTrulyStaleRoundWithNoLiveDriverIsStillTakenOver() {
-		seedStaleRunning();
+	void aTrulyStaleRoundWithNormalInFlightIsStillTakenOver() {
+		seedStaleRunningWithNormalPending();
 		when(this.chatService.isDriving(RUN_ID)).thenReturn(false);
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID, true);
@@ -251,6 +278,27 @@ class ResumeZombieTakeoverRecheckTest {
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("问题"))));
 		this.store.save(snapshot);
 		// save 会把 updatedAtMs 刷成"现在"：超龄现场只能在落库之后铺（本替身返回同一对象引用）
+		snapshot.setUpdatedAtMs(System.currentTimeMillis() - Duration.ofMinutes(10).toMillis());
+	}
+
+	/** RUNNING 超龄但带正常待决工具（inFlight + pending 可证明运行事实）。 */
+	private void seedStaleRunningWithNormalPending() {
+		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setStatus(RunSnapshot.RUNNING);
+		snapshot.setProviderId(7L);
+		snapshot.setModelId("model-x");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("问题"))));
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("call-check-job");
+		pending.setName(AiToolNames.CHECK_JOB_STATUS);
+		pending.setType("function");
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		pending.setStatus(PendingToolCall.PENDING);
+		snapshot.setInFlightToolCalls(new java.util.ArrayList<>(List.of(pending)));
+		this.store.save(snapshot);
+		this.store.putPending(RUN_ID, pending);
 		snapshot.setUpdatedAtMs(System.currentTimeMillis() - Duration.ofMinutes(10).toMillis());
 	}
 

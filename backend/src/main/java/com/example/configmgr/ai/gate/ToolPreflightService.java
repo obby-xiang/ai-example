@@ -2,11 +2,13 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.form.ImportPrepareSubmission;
+import com.example.configmgr.ai.form.ReviewAssignmentForm;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ReplyLanguage;
 import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
 import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
@@ -23,6 +25,7 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
+import com.example.configmgr.task.service.ReviewService;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSteps;
 import com.example.configmgr.definition.entity.ConfigDefinition;
@@ -42,6 +45,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -56,6 +60,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -137,6 +142,7 @@ public class ToolPreflightService {
         CREATE_CONTINUATION("续接目标可用", "Continuation target valid"),
         CREATE_CLEAR_DEFINITIONS("清空配置参数可用", "Clear-definitions flag valid"),
         IMPORT_SUBMISSION("导入提交内容可用", "Import submission valid"),
+        REVIEW_ASSIGNMENT("复核提交条件", "Review assignment conditions"),
         EXCEL_PAGE("Excel 编辑页", "Excel editor page"),
         EXCEL_WORKBOOK("目标 Workbook 一致", "Target workbook matches");
 
@@ -240,6 +246,8 @@ public class ToolPreflightService {
      */
     private final DefinitionService definitionService;
 
+    private ReviewService reviewService;
+
     @Autowired
     public ToolPreflightService(JobService jobService, TaskFileRepository taskFileRepository,
                                 DefinitionService definitionService) {
@@ -248,14 +256,21 @@ public class ToolPreflightService {
         this.definitionService = definitionService;
     }
 
+    @Autowired(required = false)
+    public void setReviewService(ReviewService reviewService) {
+        this.reviewService = reviewService;
+    }
+
     /**
-     * 该工具是否走预检（{@link AiToolNames.ConfirmTool} 的作业工具 + {@code create_task}）。
+     * 该工具是否走预检（{@link AiToolNames.ConfirmTool} 的作业工具、{@code create_task}、
+     * Excel 写入工具与 {@code start_review} 动作工具）。
      */
     public static boolean isSupported(String toolName) {
         if (AiToolNames.ConfirmTool.of(toolName).isPresent()) {
             return true;
         }
-        return TOOL_CREATE_TASK.equals(toolName) || AiToolNames.EXCEL_REPLACE.equals(toolName)
+        return TOOL_CREATE_TASK.equals(toolName) || AiToolNames.START_REVIEW.equals(toolName)
+                || AiToolNames.EXCEL_REPLACE.equals(toolName)
                 || AiToolNames.EXCEL_EDIT.equals(toolName) || AiToolNames.EXCEL_HISTORY.equals(toolName);
     }
 
@@ -660,6 +675,9 @@ public class ToolPreflightService {
         if (AiToolNames.START_PRECHECK.equals(toolName)) {
             return inspectStartPrecheckLaunch(argumentsJson, context);
         }
+        if (AiToolNames.START_REVIEW.equals(toolName)) {
+            return inspectStartReview(argumentsJson, context);
+        }
         if (AiToolNames.EXCEL_REPLACE.equals(toolName) || AiToolNames.EXCEL_EDIT.equals(toolName)
                 || AiToolNames.EXCEL_HISTORY.equals(toolName)) {
             return inspectExcelWrite(toolName, argumentsJson, context);
@@ -817,7 +835,7 @@ public class ToolPreflightService {
     }
 
     private static List<PreflightReport.Check> excelWriteChecks(AiContext context, boolean argsParsed,
-            String requestedWorkbook, String currentWorkbookId, String workbookName, boolean english) {
+                                                                String requestedWorkbook, String currentWorkbookId, String workbookName, boolean english) {
         boolean pageOk = context != null && "excel-editor".equals(context.getPage());
         boolean workbookMatched = argsParsed && StringUtils.isNotBlank(requestedWorkbook)
                 && StringUtils.equals(requestedWorkbook, currentWorkbookId);
@@ -946,6 +964,187 @@ public class ToolPreflightService {
     }
 
     /**
+     * {@code start_review} 的动作预检：任务号只取当前权威上下文，复核人候选来自服务端配置；
+     * 只读判定 READY/IDEMPOTENT 并生成 {@code target.review}。展示状态不参与指纹，READY 与
+     * IDEMPOTENT 保持同一报告指纹，供数据库已分配后的幂等重放通过执行前复核。
+     */
+    private PreflightReport inspectStartReview(String argumentsJson, AiContext context) {
+        boolean english = isEnglish();
+        Long taskId = context == null ? null : context.getTaskId();
+        Optional<Task> found = taskId == null ? Optional.empty() : this.jobService.findTask(taskId);
+        Task task = found.orElse(null);
+        ReviewArguments args = parseReviewArguments(argumentsJson);
+        TenantUser current = RequestContextUtils.currentOrNull();
+        List<Map<String, Object>> options = reviewOptions(current);
+        ReviewInspection checked = inspectReviewAssignment(taskId, task, args, current, english);
+        ReviewService.AssignmentInspection inspection = checked.inspection();
+        Long precheckId = inspection != null && inspection.precheck() != null
+                ? inspection.precheck().getId() : latestPrecheckId(taskId);
+        Map<String, Object> target = reviewTarget(taskId, precheckId, args.reviewerId(), options);
+        List<PreflightReport.Check> checks = reviewChecks(taskId, task, args, checked, english);
+        boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
+        String impact = reviewImpact(inspection, english);
+        String reportHash = reportHash(AiToolNames.START_REVIEW, target, checks, "review_assignment", null, null);
+        return new PreflightReport(pass, target, checks, impact, null, null, null, reportHash);
+    }
+
+    private static ReviewArguments parseReviewArguments(String argumentsJson) {
+        if (StringUtils.isBlank(argumentsJson)) {
+            return new ReviewArguments(true, null, false, null);
+        }
+        JsonNode node;
+        try {
+            node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+        } catch (Exception ex) {
+            log.warn("Failed to parse start_review arguments; failing closed", ex);
+            return new ReviewArguments(false, null, false, ErrorCodes.REVIEW_STATE_INVALID);
+        }
+        if (node == null || !node.isObject()) {
+            return new ReviewArguments(false, null, false, ErrorCodes.REVIEW_STATE_INVALID);
+        }
+        for (Iterator<String> names = node.fieldNames(); names.hasNext(); ) {
+            if (!ReviewAssignmentForm.FIELD_KEY.equals(names.next())) {
+                return new ReviewArguments(false, null, false, ErrorCodes.REVIEW_STATE_INVALID);
+            }
+        }
+        JsonNode reviewer = node.get(ReviewAssignmentForm.FIELD_KEY);
+        if (reviewer == null || reviewer.isNull()) {
+            return new ReviewArguments(true, null, false, null);
+        }
+        if (!reviewer.isTextual()) {
+            return new ReviewArguments(false, null, true, ErrorCodes.REVIEWER_INVALID);
+        }
+        Long reviewerId = ReviewAssignmentForm.parseReviewerId(reviewer.asText());
+        return reviewerId == null
+                ? new ReviewArguments(false, null, true, ErrorCodes.REVIEWER_INVALID)
+                : new ReviewArguments(true, reviewerId, true, null);
+    }
+
+    private List<Map<String, Object>> reviewOptions(TenantUser current) {
+        if (this.reviewService == null || current == null) {
+            return List.of();
+        }
+        return ReviewAssignmentForm.reviewerOptions(this.reviewService.listReviewers(), current.userId());
+    }
+
+    private ReviewInspection inspectReviewAssignment(Long taskId, Task task, ReviewArguments args,
+                                                     TenantUser current, boolean english) {
+        if (taskId == null || task == null) {
+            return new ReviewInspection(null, ErrorCodes.REVIEW_STATE_INVALID,
+                    english ? "Current task was not found" : "未找到当前任务");
+        }
+        if (task.getType() != Task.TaskType.IMPORT) {
+            return new ReviewInspection(null, ErrorCodes.REVIEW_STATE_INVALID,
+                    english ? "Review assignment requires an IMPORT task" : "提交复核仅支持 IMPORT 任务");
+        }
+        if (!args.isValid()) {
+            return new ReviewInspection(null, args.failureCode(), reviewFailureDetail(args.failureCode(), english));
+        }
+        if (this.reviewService == null || current == null) {
+            return new ReviewInspection(null, ErrorCodes.REVIEW_STATE_INVALID,
+                    english ? "Review assignment service is unavailable" : "复核分配服务当前不可用");
+        }
+        try {
+            if (args.isProvided()) {
+                return new ReviewInspection(this.reviewService.inspectAssignment(taskId, args.reviewerId()),
+                        null, "");
+            }
+            Job precheck = this.reviewService.assignablePrecheckForReview(taskId);
+            if (precheck == null) {
+                return new ReviewInspection(null, ErrorCodes.REVIEW_STATE_INVALID,
+                        english ? "Task state does not allow review assignment" : "当前任务状态不允许提交复核");
+            }
+            return new ReviewInspection(new ReviewService.AssignmentInspection(
+                    ReviewService.AssignmentStatus.READY, task, precheck), null, "");
+        } catch (CodedIllegalArgumentException ex) {
+            log.warn("start_review preflight rejected by argument rule taskId={} reviewerId={} code={}",
+                    taskId, args.reviewerId(), ex.getCode(), ex);
+            return new ReviewInspection(null, ex.getCode(), reviewFailureDetail(ex.getCode(), english));
+        } catch (ConflictException ex) {
+            log.warn("start_review preflight rejected by task state taskId={} reviewerId={} code={}",
+                    taskId, args.reviewerId(), ex.getCode(), ex);
+            return new ReviewInspection(null, ex.getCode(), reviewFailureDetail(ex.getCode(), english));
+        }
+    }
+
+    private Long latestPrecheckId(Long taskId) {
+        if (taskId == null || this.jobService == null) {
+            return null;
+        }
+        return this.jobService.latestPrecheck(taskId).map(Job::getId).orElse(null);
+    }
+
+    private static Map<String, Object> reviewTarget(Long taskId, Long precheckId, Long reviewerId,
+                                                    List<Map<String, Object>> options) {
+        Map<String, Object> review = new LinkedHashMap<>();
+        review.put("taskId", taskId == null ? null : String.valueOf(taskId));
+        review.put("precheckJobId", precheckId == null ? null : String.valueOf(precheckId));
+        review.put("reviewerId", reviewerId == null ? null : String.valueOf(reviewerId));
+        review.put("options", ListUtils.defaultIfNull(options, List.of()));
+        Map<String, Object> target = new LinkedHashMap<>();
+        target.put("review", review);
+        return target;
+    }
+
+    private List<PreflightReport.Check> reviewChecks(Long taskId, Task task, ReviewArguments args,
+                                                     ReviewInspection checked, boolean english) {
+        List<PreflightReport.Check> checks = new ArrayList<>(3);
+        boolean exists = task != null;
+        checks.add(PreflightReport.check(CheckCode.TASK_EXISTS, exists, argsOf("taskId", taskId),
+                exists ? "" : english ? "Task #" + taskId + " not found (or not accessible)"
+                        : "未找到任务 #" + taskId + "（或当前无权访问）"));
+        boolean typeMatch = task != null && task.getType() == Task.TaskType.IMPORT;
+        checks.add(PreflightReport.check(CheckCode.TYPE_MATCH, typeMatch,
+                argsOf("taskId", taskId, "taskType", task == null ? null : String.valueOf(task.getType())),
+                typeMatch ? "" : english ? "Review assignment requires an IMPORT task" : "提交复核仅支持 IMPORT 任务"));
+        Long precheckId = checked.inspection() != null && checked.inspection().precheck() != null
+                ? checked.inspection().precheck().getId() : latestPrecheckId(taskId);
+        Map<String, Object> reviewArgs = argsOf("taskId", taskId, "precheckJobId", precheckId,
+                "reviewerId", args.reviewerId() == null ? null : String.valueOf(args.reviewerId()));
+        if (checked.failureCode() != null) {
+            reviewArgs.put("errorCode", checked.failureCode());
+        }
+        boolean pass = checked.inspection() != null;
+        String detail = pass ? "" : StringUtils.defaultIfBlank(checked.failureDetail(),
+                reviewFailureDetail(checked.failureCode(), english));
+        checks.add(PreflightReport.check(CheckCode.REVIEW_ASSIGNMENT, pass, reviewArgs, detail));
+        return checks;
+    }
+
+    private static String reviewImpact(ReviewService.AssignmentInspection inspection, boolean english) {
+        if (inspection == null) {
+            return "";
+        }
+        if (inspection.status() == ReviewService.AssignmentStatus.IDEMPOTENT) {
+            return english ? "Reviewer assignment already exists; returns the same authoritative result"
+                    : "复核分配已存在，将幂等返回既有权威结果";
+        }
+        return english ? "Will assign the confirmed reviewer after user submission"
+                : "用户确认提交后将分配复核人并提交复核";
+    }
+
+    private static String reviewFailureDetail(String code, boolean english) {
+        String normalized = StringUtils.defaultString(code);
+        if (ErrorCodes.REVIEWER_INVALID.equals(normalized)) {
+            return english ? "Reviewer is not in the configured candidate list" : "复核人不在候选列表";
+        }
+        if (ErrorCodes.REVIEWER_SELF_NOT_ALLOWED.equals(normalized)) {
+            return english ? "Submitter must not assign themselves as reviewer" : "提交人不能自提名";
+        }
+        if (ErrorCodes.REVIEW_IMPORT_STALE.equals(normalized)) {
+            return english ? "Review input snapshot is stale; recheck the task" : "复核输入快照已变化，请重新核对任务";
+        }
+        return english ? "Current task state does not allow review assignment" : "当前任务状态不允许提交复核";
+    }
+
+    private record ReviewArguments(boolean isValid, Long reviewerId, boolean isProvided, String failureCode) {
+    }
+
+    private record ReviewInspection(ReviewService.AssignmentInspection inspection, String failureCode,
+                                    String failureDetail) {
+    }
+
+    /**
      * 准备阶段预检（挂起准备卡）：校验未取消且未成功发布的 IMPORT、UPLOAD 步骤、选择已初始化且 items 非空、
      * 无在途作业/runner 冲突与目标一致；缺 UPLOAD 仅作为卡片提示不阻断挂卡。{@code reportHash} 为
      * {@code preparationHash}（不含卡内可变上传内容/版本/数量）。
@@ -988,7 +1187,7 @@ public class ToolPreflightService {
      * @return 报告 + 可选规范化提交值（候选无效或报告未通过时为 {@code null}）
      */
     public ImportLaunchInspection inspectStartPrecheckLaunch(String argumentsJson, AiContext context,
-                                                            ImportPrepareSubmission candidate) {
+                                                             ImportPrepareSubmission candidate) {
         boolean english = isEnglish();
         Long taskId = taskIdOf(argumentsJson);
         Optional<Task> found = jobService.findTask(taskId);

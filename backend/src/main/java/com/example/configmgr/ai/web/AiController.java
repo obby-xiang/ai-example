@@ -1232,6 +1232,10 @@ public class AiController {
     private ConfirmGate.Submission submitConfirmation(ConfirmRequest request, boolean approved, String reason) {
         AiTrace.bind(request.runId(), null);
         try {
+            if (request.reviewSubmission() != null) {
+                return this.confirmGate.submitDecision(request.runId(), request.toolCallId(), approved, reason,
+                        request.input(), request.importSubmission(), request.reviewSubmission());
+            }
             if (request.importSubmission() == null) {
                 if (request.input() == null) {
                     return this.confirmGate.submitDecision(request.runId(), request.toolCallId(), approved, reason);
@@ -1259,10 +1263,37 @@ public class AiController {
                     duplicateToolCall(request.runId(), request.toolCallId(), submission.pending().getStatus()));
         }
         if (submission.outcome() == ConfirmGate.Outcome.REJECTED) {
-            return json(HttpStatus.CONFLICT, errorBodyForRun(request.runId(), ErrorCodes.PRECHECK_STALE,
-                    "导出筛选内容需要重新核对，请刷新后重试。"));
+            return confirmationRejected(request, submission);
         }
         return null;
+    }
+
+    private ResponseEntity<?> confirmationRejected(ConfirmRequest request, ConfirmGate.Submission submission) {
+        FrontendToolGuard.Verdict verdict = submission.verdict();
+        String code = verdict == null ? null : verdict.code();
+        if (ErrorCodes.REVIEWER_INVALID.equals(code) || ErrorCodes.REVIEWER_SELF_NOT_ALLOWED.equals(code)) {
+            return json(HttpStatus.BAD_REQUEST, errorBodyForRun(request.runId(), code,
+                    reviewConflictMessage(code)));
+        }
+        if (ErrorCodes.REVIEW_STATE_INVALID.equals(code) || ErrorCodes.REVIEW_IMPORT_STALE.equals(code)) {
+            return json(HttpStatus.CONFLICT, errorBodyForRun(request.runId(), code,
+                    reviewConflictMessage(code)));
+        }
+        return json(HttpStatus.CONFLICT, errorBodyForRun(request.runId(), ErrorCodes.PRECHECK_STALE,
+                "导出筛选内容需要重新核对，请刷新后重试。"));
+    }
+
+    private static String reviewConflictMessage(String code) {
+        if (ErrorCodes.REVIEWER_INVALID.equals(code)) {
+            return "复核人参数无效，请重新选择。";
+        }
+        if (ErrorCodes.REVIEWER_SELF_NOT_ALLOWED.equals(code)) {
+            return "提交人不能将自己指派为复核人。";
+        }
+        if (ErrorCodes.REVIEW_IMPORT_STALE.equals(code)) {
+            return "预检快照已过期，请重新预检后再提交复核。";
+        }
+        return "当前任务状态不允许提交复核，请刷新后重试。";
     }
 
     private ResponseEntity<?> confirmationResponse(ConfirmRequest request, ConfirmGate.Submission submission,

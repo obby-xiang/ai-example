@@ -1,6 +1,8 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
@@ -22,7 +24,6 @@ import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.form.HostFormParkFailedException;
 import com.example.configmgr.ai.form.ImportPrepareForm;
-import com.example.configmgr.ai.form.ReviewAssignmentForm;
 import com.example.configmgr.ai.form.FormIssue;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.form.GenerativeFormRules;
@@ -481,20 +482,6 @@ public class SpToolCallingManager implements ToolCallingManager {
     @Autowired(required = false)
     public void setCreateTaskReferenceResolver(CreateTaskReferenceResolver resolver) {
         this.createTaskReferenceResolver = resolver;
-    }
-
-    private ReviewAssignmentForm reviewAssignmentForm;
-
-    @Autowired(required = false)
-    public void setReviewAssignmentForm(ReviewAssignmentForm reviewAssignmentForm) {
-        this.reviewAssignmentForm = reviewAssignmentForm;
-    }
-
-    private ImportPrepareForm importPrepareForm;
-
-    @Autowired(required = false)
-    public void setImportPrepareForm(ImportPrepareForm importPrepareForm) {
-        this.importPrepareForm = importPrepareForm;
     }
 
     @Autowired
@@ -978,104 +965,10 @@ public class SpToolCallingManager implements ToolCallingManager {
         try {
             executeBatch(state, pendings);
             recordSettledBatchTranscript(runId, snapshot, assistant, pendings);
-            String parkedReviewForm = parkReviewAssignmentFormIfDue(state, pendings);
-            if (parkedReviewForm != null) {
-                throw new RunParkedException(runId, parkedReviewForm, PendingToolCall.KIND_FRONTEND);
-            }
-            String parkedImportPrecheck = parkImportPrepareFormIfDue(state, pendings);
-            if (parkedImportPrecheck != null) {
-                throw new RunParkedException(runId, parkedImportPrecheck, PendingToolCall.KIND_CONFIRM);
-            }
             return settleBatch(state, chatResponse, pendings);
         } finally {
             this.gate.disarm(runId, gateWaitIds);
         }
-    }
-
-    /**
-     * 首轮批间交棒点：已结算结构化 start_review 时复用与续跑完全相同的宿主复核表单挂起判据。
-     */
-    private String parkReviewAssignmentFormIfDue(ToolBatchState state, List<PendingToolCall> pendings) {
-        ReviewAssignmentForm form = this.reviewAssignmentForm;
-        if (form == null) {
-            return null;
-        }
-        HostHandoff handoff = hostHandoffIfDue(state, pendings);
-        if (handoff == null || handoff.settled().stream()
-                .noneMatch(item -> AiToolNames.START_REVIEW.equals(item.getName()))) {
-            return null;
-        }
-        ReviewAssignmentForm.ParkResult result = form.parkIfDue(state.runId, handoff.context(),
-                handoff.settled(), handoff.history(), state.assistant.getText(), state.assistant.getMetadata());
-        if (result == ReviewAssignmentForm.ParkResult.PARK_FAILED) {
-            log.warn("host review assignment form park failed at first-round handoff runId={} taskId={}",
-                    state.runId, handoff.context().getTaskId());
-            throw new HostFormParkFailedException(state.runId, handoff.context().getTaskId(), "review_assign",
-                    "Review assignment form was not parked runId=" + state.runId);
-        }
-        if (result != ReviewAssignmentForm.ParkResult.PARKED) {
-            return null;
-        }
-        Long taskId = handoff.context().getTaskId();
-        if (taskId == null) {
-            throw new IllegalStateException("Review assignment form parked without taskId runId=" + state.runId);
-        }
-        return ReviewAssignmentForm.toolCallId(state.runId, taskId);
-    }
-
-    /**
-     * 首轮批间交棒点：复核未挂且批内存在成功结算的 start_review 时，回退同一个宿主 start_precheck 准备卡。
-     */
-    private String parkImportPrepareFormIfDue(ToolBatchState state, List<PendingToolCall> pendings) {
-        ImportPrepareForm form = this.importPrepareForm;
-        if (form == null) {
-            return null;
-        }
-        HostHandoff handoff = hostHandoffIfDue(state, pendings);
-        if (handoff == null || !ReviewAssignmentForm.hasSuccessfulStartReview(handoff.settled())) {
-            return null;
-        }
-        ImportPrepareForm.ParkResult result = form.parkIfDueAtUpload(state.runId, handoff.context(), handoff.history());
-        if (result == ImportPrepareForm.ParkResult.PARK_FAILED) {
-            log.warn("host start_precheck park failed at first-round handoff runId={} taskId={}",
-                    state.runId, handoff.context().getTaskId());
-            throw new HostFormParkFailedException(state.runId, handoff.context().getTaskId(), "start_precheck",
-                    "Import precheck confirmation was not parked runId=" + state.runId);
-        }
-        if (result != ImportPrepareForm.ParkResult.PARKED) {
-            return null;
-        }
-        Long taskId = handoff.context().getTaskId();
-        if (taskId == null) {
-            throw new IllegalStateException("Import precheck parked without taskId runId=" + state.runId);
-        }
-        return ImportPrepareForm.toolCallId(state.runId, taskId);
-    }
-
-    private HostHandoff hostHandoffIfDue(ToolBatchState state, List<PendingToolCall> pendings) {
-        if (state.budgetArmed || state.haltedBy != null) {
-            return null;
-        }
-        List<PendingToolCall> settled = new ArrayList<>(pendings.size());
-        for (PendingToolCall item : pendings) {
-            PendingToolCall fresh = this.store.pendingLenient(state.runId, item.getToolCallId());
-            settled.add(ObjectUtils.getIfNull(fresh, item));
-        }
-        RunSnapshot fresh = this.store.get(state.runId);
-        if (fresh == null) {
-            return null;
-        }
-        AiContext context = AiContext.fromMap(fresh.getContext());
-        List<Message> history = new ArrayList<>(CollectionUtils.isEmpty(fresh.getMessageJson())
-                ? state.prompt.getInstructions() : this.codec.deserializeAll(fresh.getMessageJson()));
-        history.add(state.assistant);
-        if (!state.responses.isEmpty()) {
-            history.add(ToolResponseMessage.builder().responses(state.responses).build());
-        }
-        return new HostHandoff(settled, context, history);
-    }
-
-    private record HostHandoff(List<PendingToolCall> settled, AiContext context, List<Message> history) {
     }
 
     private void bindPendingArguments(String runId, AiContext context, List<PendingToolCall> pendings) {
@@ -1424,8 +1317,19 @@ public class SpToolCallingManager implements ToolCallingManager {
         List<Message> suspendedHistory = SyntheticMessages.withoutCorrectionInstruction(
                 CollectionUtils.isEmpty(state.snapshot.getMessageJson()) ? state.prompt.getInstructions()
                         : this.codec.deserializeAll(state.snapshot.getMessageJson()));
-        this.store.saveSuspended(state.runId, state.assistant.getText(), state.out.transcriptFullText(), pendings,
-                suspendedHistory, this.codec, state.assistant.getMetadata());
+        try {
+            this.store.saveSuspended(state.runId, state.assistant.getText(), state.out.transcriptFullText(), pendings,
+                    suspendedHistory, this.codec, state.assistant.getMetadata());
+        } catch (RuntimeException ex) {
+            if (hasStartReviewPending(state.suspended)) {
+                List<PendingToolCall> failedInFlight = convergeStartReviewParkFailed(state.runId,
+                        state.suspended, ex);
+                Long taskId = state.context == null ? null : state.context.getTaskId();
+                throw new StartReviewParkFailedException(state.runId, taskId,
+                        "Review confirmation was not parked runId=" + state.runId, ex, failedInFlight);
+            }
+            throw ex;
+        }
         if (isSuspendedHopPersisted(state.runId, state.assistant)) {
             commitParkedTurnText(state.prompt);
         }
@@ -1443,6 +1347,67 @@ public class SpToolCallingManager implements ToolCallingManager {
             recordPendingTranscript(state.runId, state.snapshot, state.prompt, state.assistant, pendings);
         }
         this.gate.publishRequestsForParkedBatch(state.runId, state.suspended);
+    }
+
+    /**
+     * 检查本批是否存在 {@code start_review} 确认条目。
+     */
+    private static boolean hasStartReviewPending(List<PendingToolCall> pendings) {
+        return CollectionUtils.emptyIfNull(pendings).stream()
+                .anyMatch(pending -> pending != null && AiToolNames.START_REVIEW.equals(pending.getName()));
+    }
+
+    /**
+     * 挂起保存失败时把本批 {@code start_review} 确认条目收敛为未执行的持久失败终态；
+     * 即使 pending 补偿写也失败，返回的失败条目仍由上层在同一受守卫快照写中恢复为
+     * {@code SUSPENDED + 失败 inFlight}，续跑据此在重建/驱动前直接收敛为 STATE_UNKNOWN。
+     */
+    private List<PendingToolCall> convergeStartReviewParkFailed(String runId, List<PendingToolCall> pendings,
+                                                                RuntimeException cause) {
+        List<PendingToolCall> failedInFlight = new ArrayList<>();
+        for (PendingToolCall pending : CollectionUtils.emptyIfNull(pendings)) {
+            if (pending == null || !AiToolNames.START_REVIEW.equals(pending.getName())) {
+                continue;
+            }
+            log.warn("start_review confirmation could not be parked runId={} toolCallId={}", runId,
+                    pending.getToolCallId(), cause);
+            pending.setStatus(PendingToolCall.BLOCKED);
+            pending.setOutcome(ToolOutcome.FAILED.wire());
+            pending.setCode("HOST_FORM_PARK_FAILED");
+            pending.setReason("复核确认卡未能打开，本次未执行；请稍后重试。");
+            pending.setResultText("复核确认卡未能打开，本次未执行；请稍后重试。");
+            pending.setExecuted(false);
+            pending.setExecutedBy(null);
+            pending.setResolvedAtMs(System.currentTimeMillis());
+            failedInFlight.add(pending);
+            try {
+                this.store.putPending(runId, pending);
+            } catch (RuntimeException nested) {
+                log.warn("start_review park-failure convergence also failed (entry stays PENDING) runId={} toolCallId={}",
+                        runId, pending.getToolCallId(), nested);
+            }
+        }
+        return failedInFlight;
+    }
+
+    /**
+     * {@code start_review} 挂起失败异常：携带失败待决条目，供 {@code ResilientChatService}
+     * 在同一受守卫快照写中恢复 {@code SUSPENDED + 失败 inFlight}，不依赖 pending 补偿写或历史写。
+     */
+    public static final class StartReviewParkFailedException extends HostFormParkFailedException {
+
+        private final List<PendingToolCall> failedInFlightToolCalls;
+
+        public StartReviewParkFailedException(String runId, Long taskId, String message, Throwable cause,
+                                              List<PendingToolCall> failedInFlightToolCalls) {
+            super(runId, taskId, "start_review", message, cause);
+            this.failedInFlightToolCalls = List.copyOf(
+                    ObjectUtils.getIfNull(failedInFlightToolCalls, List.<PendingToolCall>of()));
+        }
+
+        public List<PendingToolCall> getFailedInFlightToolCalls() {
+            return this.failedInFlightToolCalls;
+        }
     }
 
     private void executeBatch(ToolBatchState state, List<PendingToolCall> pendings) {
@@ -4902,6 +4867,14 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (current instanceof AiStateUnavailableException unavailable
                     && StringUtils.isNotBlank(unavailable.getCode())) {
                 return unavailable.getCode();
+            }
+            if (current instanceof CodedIllegalArgumentException codedArg
+                    && StringUtils.isNotBlank(codedArg.getCode())) {
+                return codedArg.getCode();
+            }
+            if (current instanceof CodedIllegalStateException codedState
+                    && StringUtils.isNotBlank(codedState.getCode())) {
+                return codedState.getCode();
             }
             if (current.getCause() == current) {
                 break;

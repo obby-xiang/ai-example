@@ -98,7 +98,7 @@ class GenerativeFormContractTest {
 	}
 
 	@Test
-	void guardRejectsModelIssuedAssignReviewerFormAndPointsAtHostForm() {
+	void guardRejectsRemovedAssignReviewerPurposeWithoutLegacyHostHint() {
 		String args = "{\"form\":{\"purpose\":\"ASSIGN_REVIEWER\",\"title\":\"提交复核\","
 				+ "\"fields\":[{\"key\":\"reviewerId\",\"label\":\"审核人\",\"type\":\"single_select\","
 				+ "\"required\":true,\"options\":[{\"value\":\"102\",\"label\":\"复核人02\"}]}]}}";
@@ -106,7 +106,8 @@ class GenerativeFormContractTest {
 				args, context(List.of()));
 
 		assertRejected(verdict, GenerativeFormRules.SCHEMA_REJECTED);
-		assertThat(verdict.render()).contains("ASSIGN_REVIEWER", "仅宿主", GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS);
+		assertThat(verdict.render()).contains("purpose", GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS)
+				.doesNotContain("仅宿主复核表单", "ASSIGN_REVIEWER 仅宿主");
 	}
 
 	@Test

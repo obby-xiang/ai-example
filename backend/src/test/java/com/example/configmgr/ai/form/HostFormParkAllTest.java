@@ -70,7 +70,7 @@ class HostFormParkAllTest {
 
 	private static final String MODEL_TEXT = "先确认复核人，再提交复核。";
 
-	private static final String MODEL_REASONING = "需要先调用 start_review，由宿主挂复核人表单。";
+	private static final String MODEL_REASONING = "需要先调用 create_task，再由宿主打开后续确认卡。";
 
 	private RequestContextUtils.SafeCloseable identity;
 
@@ -270,13 +270,13 @@ class HostFormParkAllTest {
 		AssistantMessage modelAssistant = AssistantMessage.builder()
 			.content(MODEL_TEXT)
 			.properties(modelMetadata())
-			.toolCalls(List.of(new AssistantMessage.ToolCall(MODEL_CALL, "function", AiToolNames.START_REVIEW, "{}")))
+			.toolCalls(List.of(new AssistantMessage.ToolCall(MODEL_CALL, "function", AiToolNames.CREATE_TASK, "{}")))
 			.build();
 		ToolResponseMessage modelResponse = ToolResponseMessage.builder()
-			.responses(List.of(new ToolResponseMessage.ToolResponse(MODEL_CALL, AiToolNames.START_REVIEW,
-					"已收到提交复核请求")))
+			.responses(List.of(new ToolResponseMessage.ToolResponse(MODEL_CALL, AiToolNames.CREATE_TASK,
+					"已收到创建任务请求")))
 			.build();
-		return List.of(new UserMessage("提交复核"), modelAssistant, modelResponse);
+		return List.of(new UserMessage("创建任务"), modelAssistant, modelResponse);
 	}
 
 	private static void assertOriginalPairAndBlankHostAssistant(List<Message> saved) {

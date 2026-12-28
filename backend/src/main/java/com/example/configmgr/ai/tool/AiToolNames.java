@@ -58,7 +58,7 @@ public final class AiToolNames {
     public static final String GENERATIVE_FORM = "generative_form";
 
     /**
-     * 结构化提交复核意图：模型只表达意图，复核人选择与分配由宿主复核表单完成。
+     * 提交复核动作：用户确认复核人后真实分配，任务号只取当前权威任务上下文。
      */
     public static final String START_REVIEW = "start_review";
 

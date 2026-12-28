@@ -429,7 +429,7 @@ class ReasoningReplayRequestTest {
 
 	@Test
 	void modelAndHostToolAssistantsReplaySameReasoningWithoutLeakingOpaqueMetadata() throws Exception {
-		String reasoning = "需要先调用 start_review，再由宿主挂复核人表单。";
+		String reasoning = "需要先调用 start_review，再由宿主打开预检准备卡。";
 		Map<String, Object> modelMetadata = new LinkedHashMap<>();
 		modelMetadata.put("reasoningContent", reasoning);
 		modelMetadata.put(ReasoningOrigin.KEY_PROVIDER_ID, "7");
@@ -438,19 +438,20 @@ class ReasoningReplayRequestTest {
 		AssistantMessage modelAssistant = AssistantMessage.builder()
 			.content("先确认复核人，再提交复核。")
 			.properties(modelMetadata)
-			.toolCalls(List.of(new AssistantMessage.ToolCall("call-review-1", "function", "start_review", "{}")))
+			.toolCalls(List.of(new AssistantMessage.ToolCall("call-review-1", "function", "start_review",
+					"{\"reviewerId\":\"102\"}")))
 			.build();
 		Map<String, Object> hostMetadata = new LinkedHashMap<>();
 		hostMetadata.put("reasoningContent", reasoning);
 		hostMetadata.put(ReasoningOrigin.KEY_PROVIDER_ID, "7");
 		hostMetadata.put(ReasoningOrigin.KEY_MODEL_ID, "model-a");
-		hostMetadata.put("toolCallStates", Map.of("host-review-1", Map.of("status", "PENDING",
+		hostMetadata.put("toolCallStates", Map.of("host-precheck-1", Map.of("status", "PENDING",
 				"transcriptReasoningVisible", false)));
 		AssistantMessage hostAssistant = AssistantMessage.builder()
 			.content("")
 			.properties(hostMetadata)
-			.toolCalls(List.of(new AssistantMessage.ToolCall("host-review-1", "function", "generative_form",
-					"{\"form\":{}}")))
+			.toolCalls(List.of(new AssistantMessage.ToolCall("host-precheck-1", "function", "start_precheck",
+					"{\"taskId\":\"77\"}")))
 			.build();
 		List<Message> history = List.of(
 				new UserMessage("开始"),
@@ -459,7 +460,7 @@ class ReasoningReplayRequestTest {
 						new ToolResponseMessage.ToolResponse("call-review-1", "start_review", "ok-1"))).build(),
 				hostAssistant,
 				ToolResponseMessage.builder().responses(List.of(
-						new ToolResponseMessage.ToolResponse("host-review-1", "generative_form", "ok-2"))).build());
+						new ToolResponseMessage.ToolResponse("host-precheck-1", "start_precheck", "ok-2"))).build());
 
 		OpenAiApi api = mock(OpenAiApi.class);
 		ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
@@ -482,12 +483,12 @@ class ReasoningReplayRequestTest {
 		assertThat(assistants.get(1).reasoningContent()).as("宿主工具 assistant 同源回放 reasoning_content")
 			.isEqualTo(reasoning);
 		assertThat(assistants.get(1).toolCalls()).extracting(OpenAiApi.ChatCompletionMessage.ToolCall::id)
-			.containsExactly("host-review-1");
+			.containsExactly("host-precheck-1");
 		assertThat(captor.getValue().messages().stream()
 			.filter(message -> message.role() == ChatCompletionMessage.Role.TOOL)
 			.map(ChatCompletionMessage::toolCallId).toList())
 			.as("两组 tool call 与 tool response 配对完整")
-			.containsExactly("call-review-1", "host-review-1");
+			.containsExactly("call-review-1", "host-precheck-1");
 		String requestJson = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
 			.writeValueAsString(captor.getValue());
 		assertThat(requestJson).doesNotContain("vendorOpaqueField").doesNotContain("toolCallStates");

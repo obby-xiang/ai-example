@@ -3,6 +3,7 @@ package com.example.configmgr.ai.tools;
 import com.example.configmgr.ai.run.AiTaskCreationStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
@@ -14,7 +15,9 @@ import com.example.configmgr.file.StoredFile;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskFileRepository;
+import com.example.configmgr.task.entity.ReviewStatus;
 import com.example.configmgr.task.repo.TaskRepository;
+import com.example.configmgr.task.service.ReviewService;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
@@ -36,6 +39,12 @@ import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * S5.a 用例（移植自 glm-5.3 {@code AiToolsTest}）：AI 工具<b>直调</b>（不经过模型），
@@ -254,11 +263,67 @@ class AiToolsInvocationTest {
                 .doesNotContain("start_precheck", "start_import", "start_publish",
                         "select_definitions", "confirm_step");
         assertThat(AiToolNames.ALL).contains(AiToolNames.START_REVIEW);
-        assertThat(aiTools.startReview()).contains("提交复核").doesNotContain("reviewerId");
+        java.lang.reflect.Method startReview = java.util.Arrays.stream(AiTools.class.getDeclaredMethods())
+                .filter(method -> "startReview".equals(method.getName()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(startReview.getParameterTypes()).containsExactly(String.class, ToolContext.class);
+        assertThat(startReview.getAnnotation(org.springframework.ai.tool.annotation.Tool.class).description())
+                .contains("reviewerId", "提交复核", "用户明确提交", "真实分配");
         String text = aiTools.createTask("不应创建的导入任务", new String[0], null, null, null, null, null,
                 ctx("s-neg-import"));
         Task task = taskRepository.findById(firstId(text)).orElseThrow();
         assertThat(task.getType()).isEqualTo(Task.TaskType.EXPORT);
+    }
+
+    @Test
+    void startReviewRequiresAuthoritativeTaskAndValidReviewerAndReturnsRealAssignmentJson() throws Exception {
+        AiTools tools = new AiTools(null, null, null);
+        ReviewService reviewService = mock(ReviewService.class);
+        tools.setReviewService(reviewService);
+        Task assigned = new Task();
+        assigned.setId(61L);
+        assigned.setReviewerId(102L);
+        assigned.setReviewerName("复核人02");
+        assigned.setReviewStatus(ReviewStatus.PENDING_REVIEW);
+        assigned.setCurrentStep("REVIEW");
+        assigned.setReviewPrecheckJobId(88L);
+        when(reviewService.assignReviewer(61L, 102L)).thenReturn(assigned);
+
+        String json = tools.startReview("102", reviewContext(61L, "1", "101"));
+
+        JsonNode result = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readTree(json);
+        assertThat(result.path("taskId").asText()).isEqualTo("61");
+        assertThat(result.path("reviewerId").asText()).isEqualTo("102");
+        assertThat(result.path("reviewerName").asText()).isEqualTo("复核人02");
+        assertThat(result.path("reviewStatus").asText()).isEqualTo("PENDING_REVIEW");
+        assertThat(result.path("currentStep").asText()).isEqualTo("REVIEW");
+        assertThat(result.path("reviewPrecheckJobId").asText()).isEqualTo("88");
+        verify(reviewService).assignReviewer(61L, 102L);
+
+        assertThatThrownBy(() -> tools.startReview("102", reviewContext(null, "1", "101")))
+                .isInstanceOfSatisfying(ConflictException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("REVIEW_STATE_INVALID"));
+        assertThatThrownBy(() -> tools.startReview("102", reviewContext(61L, "1", "202")))
+                .isInstanceOfSatisfying(ConflictException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("REVIEW_STATE_INVALID"));
+        for (String invalid : new String[]{null, "", " ", "abc", "0", "102.0"}) {
+            assertThatThrownBy(() -> tools.startReview(invalid, reviewContext(61L, "1", "101")))
+                    .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                            ex -> assertThat(ex.getCode()).isEqualTo("REVIEWER_INVALID"));
+        }
+    }
+
+    private static ToolContext reviewContext(Long taskId, String tenantId, String userId) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("runId", "run-review-action");
+        envelope.put("createdBy", "test");
+        envelope.put("requestExtraBodyPresent", false);
+        envelope.put("language", "ZH");
+        envelope.put("tenantId", tenantId);
+        envelope.put("userId", userId);
+        envelope.put("context", taskId == null ? Map.of() : Map.of("taskId", String.valueOf(taskId)));
+        return new ToolContext(Map.of("runId", "run-review-action", "executionEnvelope", envelope));
     }
 
     // ───────────────────────── helpers ─────────────────────────

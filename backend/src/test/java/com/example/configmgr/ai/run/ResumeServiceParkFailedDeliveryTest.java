@@ -4,7 +4,6 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.form.ImportPrepareForm;
-import com.example.configmgr.ai.form.ReviewAssignmentForm;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
@@ -146,8 +145,6 @@ class ResumeServiceParkFailedDeliveryTest {
                 mock(com.example.configmgr.export.filter.ExportFilterConditionValidator.class));
         this.service.setContextRefresher(refresher);
         this.service.setTaskSlotResolver(new TaskSlotResolver(this.taskService));
-        this.service.setReviewAssignmentForm(new ReviewAssignmentForm(this.store, this.registry, this.confirmGate,
-                this.codec, this.properties, this.reviewService));
         this.service.setImportPrepareForm(new ImportPrepareForm(this.store, this.registry, this.confirmGate,
                 this.codec, this.properties, this.taskService, this.jobService, this.preflight));
     }
@@ -160,7 +157,6 @@ class ResumeServiceParkFailedDeliveryTest {
     @Test
     void parkFailedResumeDeliversOneUnconfirmedFrameAndClosesStream() {
         seedUploadReviewRun();
-        this.store.failHostFormPark = true;
         FrameWire wire = FrameWire.attachTo(this.emitter);
 
         ResumeService.ResumeResult result = this.service.resume(RUN_ID);
@@ -177,7 +173,7 @@ class ResumeServiceParkFailedDeliveryTest {
         assertThat(this.emitter.subscriberCount()).isZero();
         verify(wire.emitter()).complete();
         assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-        PendingToolCall review = this.store.pending(RUN_ID, ReviewAssignmentForm.toolCallId(RUN_ID, TASK_ID));
+        PendingToolCall review = this.store.pending(RUN_ID, CALL_START_REVIEW);
         assertThat(review).isNotNull();
         assertThat(review.getStatus()).isEqualTo(PendingToolCall.BLOCKED);
         assertThat(review.effectiveOutcome()).isEqualTo(ToolOutcome.FAILED);
@@ -190,7 +186,6 @@ class ResumeServiceParkFailedDeliveryTest {
     @Test
     void repeatedResumeDoesNotResendUnconfirmedFrameToNewSubscriber() {
         seedUploadReviewRun();
-        this.store.failHostFormPark = true;
         FrameWire first = FrameWire.attachTo(this.emitter);
         assertThat(this.service.resume(RUN_ID).outcome()).isEqualTo(ResumeService.Outcome.STATE_UNKNOWN);
         assertThat(FrameWire.normalize(first.frames())).hasSize(1);
@@ -207,7 +202,6 @@ class ResumeServiceParkFailedDeliveryTest {
     @Test
     void noCurrentSubscriberCreatesNoErrorFactAndLaterSubscriberReceivesOne() {
         seedUploadReviewRun();
-        this.store.failHostFormPark = true;
 
         assertThat(this.service.resume(RUN_ID).outcome()).isEqualTo(ResumeService.Outcome.STATE_UNKNOWN);
         assertThat(this.emitter.subscriberCount()).isZero();
@@ -229,8 +223,7 @@ class ResumeServiceParkFailedDeliveryTest {
     @Test
     void cancelledParkFailureDoesNotDeliverUnconfirmedFrame() {
         seedUploadReviewRun();
-        this.store.failHostFormPark = true;
-        this.store.cancelOnParkFailure = true;
+        this.store.parkFailureTriggered = true;
         FrameWire wire = FrameWire.attachTo(this.emitter);
 
         ResumeService.ResumeResult result = this.service.resume(RUN_ID);
@@ -245,7 +238,6 @@ class ResumeServiceParkFailedDeliveryTest {
     @Test
     void firstRoundUnconfirmedDeliverySuppressesLaterResumeFrame() {
         seedUploadReviewRun();
-        this.store.failHostFormPark = true;
         FrameWire first = FrameWire.attachTo(this.emitter);
 
         ResilientChatService.emitRecoverableUnknown(RUN_ID, SESSION_ID, 1, this.emitter);
@@ -271,12 +263,12 @@ class ResumeServiceParkFailedDeliveryTest {
         snapshot.setModelId("test-model");
         snapshot.setStatus(RunSnapshot.SUSPENDED);
         snapshot.setContext(AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, "COMPLETED", null).toMap());
-        PendingToolCall settledStartReview = settledStartReview();
+        PendingToolCall parkFailedStartReview = parkFailedStartReview();
         snapshot.setMessageJson(this.codec.serializeAll(
                 List.of(new SystemMessage(SYSTEM_TEXT), new UserMessage("提交复核"))));
-        snapshot.setInFlightToolCalls(new ArrayList<>(List.of(settledStartReview)));
+        snapshot.setInFlightToolCalls(new ArrayList<>(List.of(parkFailedStartReview)));
         this.store.save(snapshot);
-        this.store.putPending(RUN_ID, settledStartReview);
+        this.store.putPending(RUN_ID, parkFailedStartReview);
     }
 
     private static Task uploadTask() {
@@ -297,43 +289,26 @@ class ResumeServiceParkFailedDeliveryTest {
         return task;
     }
 
-    private static PendingToolCall settledStartReview() {
+    private static PendingToolCall parkFailedStartReview() {
         PendingToolCall startReview = new PendingToolCall();
         startReview.setToolCallId(CALL_START_REVIEW);
         startReview.setName(AiToolNames.START_REVIEW);
         startReview.setType("function");
-        startReview.setArguments("{}");
-        startReview.setKind(PendingToolCall.KIND_BACKEND);
-        startReview.setStatus(PendingToolCall.EXECUTED);
-        startReview.setOutcome(ToolOutcome.OK.wire());
-        startReview.setExecuted(true);
-        startReview.setResultText("已收到提交复核请求");
+        startReview.setArguments("{\"reviewerId\":\"102\"}");
+        startReview.setKind(PendingToolCall.KIND_CONFIRM);
+        startReview.setStatus(PendingToolCall.BLOCKED);
+        startReview.setOutcome(ToolOutcome.FAILED.wire());
+        startReview.setCode("HOST_FORM_PARK_FAILED");
+        startReview.setExecuted(false);
         return startReview;
     }
 
     private static final class TestRunStore extends InMemoryRunStore {
 
-        private boolean failHostFormPark;
-
-        private boolean cancelOnParkFailure;
-
         private volatile boolean parkFailureTriggered;
 
         private TestRunStore(boolean deepCopyPending) {
             super(deepCopyPending);
-        }
-
-        @Override
-        public void saveSuspended(String runId, String assistantContent, String fullText,
-                                  List<PendingToolCall> items, List<Message> history, MessageJsonCodec codec,
-                                  Map<String, Object> assistantMetadata) {
-            if (this.failHostFormPark && items.stream().anyMatch(item -> item != null && item.isHostIssued())) {
-                if (this.cancelOnParkFailure) {
-                    this.parkFailureTriggered = true;
-                }
-                throw new IllegalStateException("simulated host form park snapshot write failure");
-            }
-            super.saveSuspended(runId, assistantContent, fullText, items, history, codec, assistantMetadata);
         }
     }
 }

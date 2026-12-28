@@ -5,7 +5,10 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ConflictException;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.file.StoredFile;
 import com.example.configmgr.job.entity.Job;
@@ -472,6 +475,70 @@ class ReviewServiceTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
+    }
+
+    @Test
+    void inspectAssignmentReportsReadyWithoutWritingTaskOrLocking() throws Exception {
+        TaskSeed seed = assignableTask("review-inspect-ready");
+        Task before = taskRepository.findById(seed.taskId()).orElseThrow();
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            ReviewService.AssignmentInspection inspection = this.reviewService.inspectAssignment(seed.taskId(), 102L);
+
+            assertThat(inspection.status()).isEqualTo(ReviewService.AssignmentStatus.READY);
+            assertThat(inspection.task().getId()).isEqualTo(seed.taskId());
+            assertThat(inspection.precheck().getId()).isEqualTo(seed.precheckId());
+        }
+        Task after = taskRepository.findById(seed.taskId()).orElseThrow();
+        assertThat(after.getVersion()).isEqualTo(before.getVersion());
+        assertThat(after.getReviewStatus()).isNull();
+        assertThat(after.getReviewerId()).isNull();
+        assertThat(after.getReviewPrecheckJobId()).isNull();
+    }
+
+    @Test
+    void inspectAssignmentReportsIdempotentAndPreservesBusinessConflictCodes() throws Exception {
+        TaskSeed seed = assignableTask("review-inspect-idempotent");
+        assign(seed.taskId(), 101, 102);
+        Task assigned = taskRepository.findById(seed.taskId()).orElseThrow();
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            ReviewService.AssignmentInspection inspection = this.reviewService.inspectAssignment(seed.taskId(), 102L);
+            assertThat(inspection.status()).isEqualTo(ReviewService.AssignmentStatus.IDEMPOTENT);
+            assertThat(inspection.task().getReviewerId()).isEqualTo(102L);
+            assertThat(inspection.task().getReviewPrecheckJobId()).isEqualTo(seed.precheckId());
+            assertThat(inspection.precheck().getId()).isEqualTo(seed.precheckId());
+            assertThat(taskRepository.findById(seed.taskId()).orElseThrow().getVersion())
+                    .isEqualTo(assigned.getVersion());
+
+            assertThatThrownBy(() -> this.reviewService.inspectAssignment(seed.taskId(), 103L))
+                    .isInstanceOfSatisfying(ConflictException.class,
+                            ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.REVIEW_STATE_INVALID));
+            assertThatThrownBy(() -> this.reviewService.inspectAssignment(seed.taskId(), 999L))
+                    .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                            ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.REVIEWER_INVALID));
+        }
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 201L)) {
+            assertThatThrownBy(() -> this.reviewService.inspectAssignment(seed.taskId(), 102L))
+                    .isInstanceOfSatisfying(ConflictException.class,
+                            ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.REVIEW_STATE_INVALID));
+        }
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 102L)) {
+            assertThatThrownBy(() -> this.reviewService.inspectAssignment(seed.taskId(), 102L))
+                    .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                            ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.REVIEWER_SELF_NOT_ALLOWED));
+        }
+        TaskSeed drifted = assignableTask("review-inspect-drift");
+        assign(drifted.taskId(), 101, 102);
+        TaskFile upload = taskFileRepository
+                .findByTaskIdAndDefCodeAndFileType(drifted.taskId(), REVIEW_DEF, "UPLOAD").orElseThrow();
+        fileStorage.write(fileStorage.resolve(upload.getStoragePath()),
+                "drifted-inspect".getBytes(StandardCharsets.UTF_8));
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            assertThatThrownBy(() -> this.reviewService.inspectAssignment(drifted.taskId(), 102L))
+                    .isInstanceOf(ConflictException.class)
+                    .hasMessageContaining(ErrorCodes.REVIEW_IMPORT_STALE);
+        }
     }
 
     @Test

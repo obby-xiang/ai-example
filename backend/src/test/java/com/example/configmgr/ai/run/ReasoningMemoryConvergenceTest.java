@@ -344,25 +344,29 @@ class ReasoningMemoryConvergenceTest {
 	}
 
 	@Test
-	void precheckSelectionReviewAndNavigationFactsKeepTheirOwnFields() {
+	void precheckSelectionAndNativeStartReviewFactsKeepTheirOwnFields() {
 		String precheckId = "host-start-precheck-" + RUN_ID + "-77";
 		String selectionId = "host-def-form-" + RUN_ID + "-77";
-		String reviewId = "host-review-assign-form-" + RUN_ID + "-77";
+		String reviewId = "call-start-review-" + RUN_ID + "-77";
 		PendingToolCall precheck = precheckPending(precheckId);
 		PendingToolCall selection = frontendPending(selectionId, "{\"defCodes\":[\"CFG_A\",\"CFG_B\"]}");
-		PendingToolCall review = frontendPending(reviewId, "");
+		PendingToolCall review = nativeStartReviewPending(reviewId,
+				"{\"taskId\":\"77\",\"reviewerId\":\"501\",\"reviewerName\":\"审核员甲\","
+						+ "\"reviewStatus\":\"PENDING_REVIEW\",\"currentStep\":\"REVIEW\",\"reviewPrecheckJobId\":\"88\"}");
 		List<Message> history = new ArrayList<>();
 		history.add(new UserMessage("导入并复核"));
 		history.add(assistantWithToolCalls(List.of(
 				new AssistantMessage.ToolCall(precheckId, "function", "start_precheck", "{\"taskId\":\"77\"}"),
 				new AssistantMessage.ToolCall(selectionId, "function", AiToolNames.GENERATIVE_FORM, "{}"),
-				new AssistantMessage.ToolCall(reviewId, "function", AiToolNames.GENERATIVE_FORM, "{}"))));
+				new AssistantMessage.ToolCall(reviewId, "function", AiToolNames.START_REVIEW,
+						"{\"reviewerId\":\"501\"}"))));
 		history.add(toolResponses(
 				new ToolResponseMessage.ToolResponse(precheckId, "start_precheck", "预检作业已创建（作业 #89）。"),
 				new ToolResponseMessage.ToolResponse(selectionId, AiToolNames.GENERATIVE_FORM,
 						"{\"defCodes\":[\"CFG_A\",\"CFG_B\"]}"),
-				new ToolResponseMessage.ToolResponse(reviewId, AiToolNames.GENERATIVE_FORM,
-						"{\"reviewerId\":\"501\",\"reviewerName\":\"审核员甲\",\"reviewStatus\":\"PENDING_REVIEW\",\"currentStep\":\"REVIEW\"}")));
+				new ToolResponseMessage.ToolResponse(reviewId, AiToolNames.START_REVIEW,
+						"{\"taskId\":\"77\",\"reviewerId\":\"501\",\"reviewerName\":\"审核员甲\","
+								+ "\"reviewStatus\":\"PENDING_REVIEW\",\"currentStep\":\"REVIEW\",\"reviewPrecheckJobId\":\"88\"}")));
 
 		List<Message> written = convergeStoredHistory(history, AiContext.of("import", "IMPORT", "UPLOAD", 77L, null),
 				precheck, selection, review);
@@ -376,8 +380,8 @@ class ReasoningMemoryConvergenceTest {
 		assertThat(facts).as("选择事实取 submittedValues.defCodes").contains("- 配置选择：defCodes=[CFG_A, CFG_B]");
 		String reviewLine = facts.lines().filter(line -> line.startsWith("- 复核：")).findFirst().orElseThrow();
 		assertThat(reviewLine).contains("taskId=77", "reviewerId=501", "reviewerName=审核员甲",
-						"reviewStatus=PENDING_REVIEW", "currentStep=REVIEW")
-			.doesNotContain("reviewerId=null", "reviewName");
+						"reviewStatus=PENDING_REVIEW", "currentStep=REVIEW", "reviewPrecheckJobId=88")
+			.doesNotContain("reviewerId=null", "reviewName", "host-review-assign-form-");
 		assertThat(written).noneMatch(message -> message instanceof AssistantMessage assistant
 				&& assistant.getToolCalls().stream().anyMatch(call -> precheckId.equals(call.id())
 						|| selectionId.equals(call.id()) || reviewId.equals(call.id())));
@@ -573,6 +577,14 @@ class ReasoningMemoryConvergenceTest {
 		PendingToolCall pending = hostPending(toolCallId, AiToolNames.GENERATIVE_FORM, PendingToolCall.KIND_FRONTEND,
 				PendingToolCall.FRONTEND_RESULT);
 		pending.setResultText(resultText);
+		return pending;
+	}
+
+	private static PendingToolCall nativeStartReviewPending(String toolCallId, String resultText) {
+		PendingToolCall pending = ordinaryPending(toolCallId, AiToolNames.START_REVIEW, false, resultText);
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setStatus(PendingToolCall.APPROVED);
+		pending.setArguments("{\"reviewerId\":\"501\"}");
 		return pending;
 	}
 

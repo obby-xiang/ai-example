@@ -2,10 +2,10 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.form.ExportStartForm;
-import com.example.configmgr.ai.form.FormIssue;
 import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.form.ImportPrepareSubmission;
 import com.example.configmgr.ai.form.ReviewAssignmentForm;
+import com.example.configmgr.ai.web.ReviewSubmission;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.jackson.JsonValues;
@@ -64,6 +64,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -2025,7 +2026,14 @@ public class ConfirmGate {
      */
     public Submission submitDecision(String runId, String toolCallId, boolean approved, String reason,
                                      ExportJobInput input, ImportPrepareSubmission importSubmission) {
-        Submission submission = doSubmitDecision(runId, toolCallId, approved, reason, input, importSubmission);
+        return submitDecision(runId, toolCallId, approved, reason, input, importSubmission, null);
+    }
+
+    public Submission submitDecision(String runId, String toolCallId, boolean approved, String reason,
+                                     ExportJobInput input, ImportPrepareSubmission importSubmission,
+                                     ReviewSubmission reviewSubmission) {
+        Submission submission = doSubmitDecision(runId, toolCallId, approved, reason, input, importSubmission,
+                reviewSubmission);
         traceDecision(runId, toolCallId, approved ? "approve" : "reject", submission.pending(),
                 String.valueOf(submission.outcome()), "user");
         return submission;
@@ -2054,7 +2062,8 @@ public class ConfirmGate {
      * 打成 NPE。这是刻意的降级分支，不是给生产路径留的后门。
      */
     private Submission doSubmitDecision(String runId, String toolCallId, boolean approved, String reason,
-                                        ExportJobInput input, ImportPrepareSubmission importSubmission) {
+                                        ExportJobInput input, ImportPrepareSubmission importSubmission,
+                                        ReviewSubmission reviewSubmission) {
         PendingToolCall pending = pendingForWrite(runId, toolCallId);
         if (pending == null) {
             return new Submission(Outcome.NOT_FOUND, null, false, null);
@@ -2073,6 +2082,12 @@ public class ConfirmGate {
             return new Submission(Outcome.DUPLICATE, pending, false, null);
         }
         rejectUnexpectedImportSubmission(runId, pending, approved, importSubmission);
+        rejectUnexpectedReviewSubmission(runId, pending, approved, reviewSubmission);
+        if (approved && AiToolNames.START_REVIEW.equals(pending.getName()) && input != null) {
+            log.warn("export input is not accepted for start_review runId={} toolCallId={}", runId,
+                    pending.getToolCallId());
+            throw new IllegalArgumentException("Export input is not accepted for start_review");
+        }
         ExportSubmission exportSubmission = null;
         if (approved && AiToolNames.START_EXPORT.equals(pending.getName())) {
             exportSubmission = prepareExportConfirmation(runId, pending, input);
@@ -2080,6 +2095,12 @@ public class ConfirmGate {
         if (approved && AiToolNames.START_PRECHECK.equals(pending.getName())) {
             requireImportSubmission(runId, pending, importSubmission);
             verifyImportPrecheckConfirmation(runId, pending, importSubmission);
+        }
+        if (approved && AiToolNames.START_REVIEW.equals(pending.getName())) {
+            FrontendToolGuard.Verdict rejection = prepareStartReviewConfirmation(runId, pending, reviewSubmission);
+            if (rejection != null) {
+                return new Submission(Outcome.REJECTED, pending, false, rejection);
+            }
         }
         applyPendingDecision(runId, pending, approved, reason);
         RunStore.DecisionClaim claim;
@@ -2196,6 +2217,136 @@ public class ConfirmGate {
                     runId, pending.getToolCallId(), pending.getName(), approved);
             throw new IllegalArgumentException("Import submission is only accepted when approving start_precheck");
         }
+    }
+
+    private void rejectUnexpectedReviewSubmission(String runId, PendingToolCall pending, boolean approved,
+                                                  ReviewSubmission reviewSubmission) {
+        if (reviewSubmission == null) {
+            return;
+        }
+        if (!approved || !AiToolNames.START_REVIEW.equals(pending.getName())) {
+            log.warn("review submission is only accepted when approving start_review runId={} toolCallId={} tool={} approved={}",
+                    runId, pending.getToolCallId(), pending.getName(), approved);
+            throw new IllegalArgumentException("Review submission is only accepted when approving start_review");
+        }
+    }
+
+    /**
+     * 批准 {@code start_review} 前的提交校验与写回：只接受白名单 {@code reviewerId}，重新判定
+     * READY/IDEMPOTENT、核对卡片基线未漂移并重算批准时预检；成功后把规范化参数与预检写回 pending，
+     * 业务拒绝保持 pending 未消费并保留真实错误码。
+     */
+    private FrontendToolGuard.Verdict prepareStartReviewConfirmation(String runId, PendingToolCall pending,
+                                                                     ReviewSubmission reviewSubmission) {
+        if (reviewSubmission == null) {
+            return reviewRejection(ErrorCodes.REVIEWER_INVALID, "reviewerId is required");
+        }
+        if (reviewSubmission.hasUnknownFields()) {
+            return reviewRejection(ErrorCodes.REVIEWER_INVALID,
+                    "reviewSubmission contains fields outside the whitelist");
+        }
+        if (reviewSubmission.hasReviewerIdTypeError()) {
+            return reviewRejection(ErrorCodes.REVIEWER_INVALID, "reviewerId must be a string");
+        }
+        Long reviewerId = ReviewAssignmentForm.parseReviewerId(reviewSubmission.reviewerId());
+        if (reviewerId == null) {
+            return reviewRejection(ErrorCodes.REVIEWER_INVALID,
+                    "reviewerId must be a positive decimal integer string");
+        }
+        RunSnapshot snapshot = this.store.get(runId);
+        TenantUser current = RequestContextUtils.currentOrNull();
+        if (snapshot == null || current == null || snapshot.getTenantId() == null || snapshot.getUserId() == null
+                || current.tenantId() != snapshot.getTenantId() || current.userId() != snapshot.getUserId()) {
+            return reviewRejection(ErrorCodes.REVIEW_STATE_INVALID,
+                    "Review submission identity or run is not authoritative");
+        }
+        AiContext context = AiContext.fromMap(snapshot.getContext());
+        Long taskId = context.getTaskId();
+        if (taskId == null || taskId <= 0L) {
+            return reviewRejection(ErrorCodes.REVIEW_STATE_INVALID, "Current task is missing");
+        }
+        Map<String, Object> stored = pending.getPreflight();
+        if (!hasReviewBaseline(stored, taskId, null)) {
+            return reviewRejection(ErrorCodes.REVIEW_STATE_INVALID,
+                    "Review confirmation baseline is invalid or stale");
+        }
+        if (this.reviewService == null || this.preflight == null) {
+            return reviewRejection(ErrorCodes.REVIEW_STATE_INVALID, "Review assignment service is unavailable");
+        }
+        return applyStartReviewApproval(pending, reviewerId, context, taskId, stored);
+    }
+
+    private FrontendToolGuard.Verdict applyStartReviewApproval(PendingToolCall pending, Long reviewerId,
+                                                               AiContext context, Long taskId,
+                                                               Map<String, Object> stored) {
+        try {
+            ReviewService.AssignmentInspection inspection = this.reviewService.inspectAssignment(taskId, reviewerId);
+            String arguments = ReviewAssignmentForm.canonicalArguments(reviewerId);
+            ToolPreflightService.PreflightReport report = this.preflight.inspect(
+                    AiToolNames.START_REVIEW, arguments, context);
+            if (report == null || !report.pass()) {
+                return reviewRejection(reviewReportFailureCode(report), "Review submission preflight failed");
+            }
+            Long precheckId = inspection.precheck() == null ? null : inspection.precheck().getId();
+            if (!hasReviewBaseline(stored, taskId, precheckId) || !hasMatchingReviewOptions(stored, report.target())) {
+                return reviewRejection(ErrorCodes.REVIEW_STATE_INVALID,
+                        "Review confirmation baseline changed before approval");
+            }
+            pending.setArguments(arguments);
+            pending.setPreflight(report.asMap());
+            return null;
+        } catch (CodedIllegalArgumentException ex) {
+            log.warn("start_review approval rejected by argument rule toolCallId={} code={}",
+                    pending.getToolCallId(), ex.getCode(), ex);
+            return reviewRejection(ex.getCode(), StringUtils.defaultIfBlank(ex.getMessage(), ex.getCode()));
+        } catch (ConflictException ex) {
+            log.warn("start_review approval rejected by task state toolCallId={} code={}",
+                    pending.getToolCallId(), ex.getCode(), ex);
+            return reviewRejection(ex.getCode(), StringUtils.defaultIfBlank(ex.getMessage(), ex.getCode()));
+        }
+    }
+
+    private static FrontendToolGuard.Verdict reviewRejection(String code, String message) {
+        List<String> reasons = List.of(StringUtils.defaultString(message));
+        return new FrontendToolGuard.Verdict(false, code, StringUtils.defaultString(message), reasons, List.of());
+    }
+
+    private static boolean hasReviewBaseline(Map<String, Object> stored, Long taskId, Long precheckId) {
+        Map<String, Object> review = reviewTargetOf(stored);
+        if (review == null || taskId == null) {
+            return false;
+        }
+        if (!Objects.equals(String.valueOf(taskId), String.valueOf(review.get("taskId")))) {
+            return false;
+        }
+        return precheckId == null || Objects.equals(String.valueOf(precheckId),
+                String.valueOf(review.get("precheckJobId")));
+    }
+
+    private static boolean hasMatchingReviewOptions(Map<String, Object> stored, Map<String, Object> freshTarget) {
+        Map<String, Object> storedReview = reviewTargetOf(stored);
+        Map<String, Object> freshReview = freshTarget == null ? null : reviewTargetOf(Map.of("target", freshTarget));
+        return storedReview != null && freshReview != null
+                && Objects.equals(storedReview.get("options"), freshReview.get("options"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> reviewTargetOf(Map<String, Object> preflight) {
+        Object target = preflight == null ? null : preflight.get("target");
+        Object review = target instanceof Map<?, ?> targetMap ? targetMap.get("review") : null;
+        return review instanceof Map<?, ?> reviewMap ? (Map<String, Object>) reviewMap : null;
+    }
+
+    private static String reviewReportFailureCode(ToolPreflightService.PreflightReport report) {
+        if (report != null) {
+            for (ToolPreflightService.PreflightReport.Check check : report.checks()) {
+                Object code = check.args() == null ? null : check.args().get("errorCode");
+                if (code instanceof String text && StringUtils.isNotBlank(text)) {
+                    return text;
+                }
+            }
+        }
+        return ErrorCodes.REVIEW_STATE_INVALID;
     }
 
     /**
@@ -2605,10 +2756,6 @@ public class ConfirmGate {
     private Submission submitAcceptedFrontendResult(String runId, String toolCallId, PendingToolCall pending,
                                                     String result, String source, String outcome, String code,
                                                     FrontendToolGuard.Verdict verdict) {
-        HostReviewAssignment assignment = applyHostReviewAssignment(runId, pending, result, outcome);
-        if (assignment.rejection() != null) {
-            return new Submission(Outcome.REJECTED, pending, false, assignment.rejection());
-        }
         pending.setStatus(PendingToolCall.FRONTEND_RESULT);
         ToolOutcome declared = ToolOutcome.fromWire(outcome);
         // 表单已经通过结构化复核并被本入口受理；空对象与留空提交同样是确定结果。
@@ -2624,8 +2771,7 @@ public class ConfirmGate {
         // 批 A：前端机器码随条目落库（入口已归一；未带 = null）。
         pending.setCode(code);
         pending.setReason("source=" + (StringUtils.defaultIfBlank(source, "http-post")));
-        String resultText = assignment.resultText() != null ? assignment.resultText()
-                : StringUtils.defaultString(result);
+        String resultText = StringUtils.defaultString(result);
         pending.setResultText(resultText);
         pending.setResolvedAtMs(System.currentTimeMillis());
         markDecisionRecoveryDue(runId);
@@ -2646,62 +2792,6 @@ public class ConfirmGate {
         }
         // ===== 校验与消费分离（2026-10-29 修复批）=====
         return new Submission(Outcome.ACCEPTED, pending, woke, null, maybeTriggerResume(runId, woke));
-    }
-
-    /**
-     * 宿主复核人单选卡的专用业务提交 hook：在 OK/结果帧/决策/结算之前完成
-     * {@link ReviewService#assignReviewer(Long, Long)}；业务拒绝时保持 pending 未消费。
-     */
-    private HostReviewAssignment applyHostReviewAssignment(String runId, PendingToolCall pending, String result,
-                                                           String outcome) {
-        if (pending == null || !ReviewAssignmentForm.isAssignReviewerArguments(pending.getArguments())) {
-            return HostReviewAssignment.proceed(null);
-        }
-        if (!ReviewAssignmentForm.isHostAssignReviewerEntry(this.store, runId, pending)) {
-            return HostReviewAssignment.reject(ErrorCodes.REVIEW_STATE_INVALID,
-                    "复核表单归属无效：必须是当前身份与任务绑定的宿主表单");
-        }
-        if (this.reviewService == null) {
-            return HostReviewAssignment.reject(ErrorCodes.REVIEW_STATE_INVALID, "复核分配服务当前不可用");
-        }
-        if (StringUtils.isNotBlank(outcome) && ToolOutcome.fromWire(outcome) != ToolOutcome.OK) {
-            return HostReviewAssignment.reject(ErrorCodes.REVIEW_STATE_INVALID, "复核表单仅接受成功提交");
-        }
-        Long taskId = ReviewAssignmentForm.verifiedHostTaskId(this.store, runId, pending.getToolCallId(),
-                pending.getArguments());
-        if (taskId == null) {
-            return HostReviewAssignment.reject(ErrorCodes.REVIEW_STATE_INVALID,
-                    "复核表单任务或身份绑定已失效");
-        }
-        Long reviewerId = JsonValues.longValueExact(ReviewAssignmentForm.reviewerIdOf(result));
-        if (reviewerId == null || reviewerId <= 0L) {
-            return HostReviewAssignment.reject(ErrorCodes.REVIEWER_INVALID, "复核人参数无效");
-        }
-        try {
-            Task task = this.reviewService.assignReviewer(taskId, reviewerId);
-            return HostReviewAssignment.proceed(ReviewAssignmentForm.successResultJson(task));
-        } catch (CodedIllegalArgumentException ex) {
-            return HostReviewAssignment.reject(ex.getCode(), StringUtils.defaultIfBlank(ex.getMessage(), ex.getCode()));
-        } catch (ConflictException ex) {
-            return HostReviewAssignment.reject(ex.getCode(), StringUtils.defaultIfBlank(ex.getMessage(), ex.getCode()));
-        } catch (RuntimeException ex) {
-            log.error("host review assignment submission failed runId={} taskId={}", runId, taskId, ex);
-            return HostReviewAssignment.reject(ErrorCodes.REVIEW_STATE_INVALID, "复核分配未完成，请稍后重试");
-        }
-    }
-
-    private record HostReviewAssignment(String resultText, FrontendToolGuard.Verdict rejection) {
-
-        static HostReviewAssignment proceed(String resultText) {
-            return new HostReviewAssignment(resultText, null);
-        }
-
-        static HostReviewAssignment reject(String code, String message) {
-            List<FormIssue> issues = List.of(FormIssue.field(ReviewAssignmentForm.FIELD_KEY, code, message));
-            FrontendToolGuard.Verdict verdict = new FrontendToolGuard.Verdict(false, code, message,
-                    List.of(message), issues);
-            return new HostReviewAssignment(null, verdict);
-        }
     }
 
     /**

@@ -6,7 +6,10 @@ import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.ProtocolJson;
+import com.example.configmgr.ai.form.ReviewAssignmentForm;
 import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.CheckJobStatusResult;
 import com.example.configmgr.ai.tool.ContextBuilder;
@@ -34,6 +37,7 @@ import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskFile;
+import com.example.configmgr.task.service.ReviewService;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.extern.slf4j.Slf4j;
@@ -120,6 +124,8 @@ public class AiTools {
 
     private ExportFilterDraftStore exportFilterDraftStore;
 
+    private ReviewService reviewService;
+
     @Autowired
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService,
                    RunStore runStore, DefinitionSlotCatalog definitionSlotCatalog) {
@@ -133,6 +139,11 @@ public class AiTools {
     @Autowired(required = false)
     public void setExportFilterDraftStore(ExportFilterDraftStore exportFilterDraftStore) {
         this.exportFilterDraftStore = exportFilterDraftStore;
+    }
+
+    @Autowired(required = false)
+    public void setReviewService(ReviewService reviewService) {
+        this.reviewService = reviewService;
     }
 
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService, RunStore runStore) {
@@ -612,20 +623,45 @@ public class AiTools {
         }
     }
 
-    // ==================== 复核流程（结构化意图：仅宿主可挂复核人表单） ====================
+    // ==================== 复核流程（动作工具：用户确认后真实分配复核人） ====================
 
     /**
-     * 提交复核意图：模型只做结构化表达，不指定候选人也不写任务；宿主在批间交棒点读取最新
-     * PRECHECK 与任务状态，满足条件才挂起 {@code generative_form(purpose=ASSIGN_REVIEWER)}。
+     * 提交复核动作：用户确认卡收集并确认复核人后，调用 {@link ReviewService#assignReviewer(Long, Long)}
+     * 真实分配；任务号只取当前权威任务上下文，只有真实分配成功或既有幂等分配才返回权威结果。
      */
     @Tool(name = AiToolNames.START_REVIEW, description = """
-            当用户在导入任务中明确要求“提交复核/提交审核/进入复核”，或要求“重新预检/重新执行预检/预检失败后重试”时调用，仅表达进入复核或预检重试流程的意图；不要求当前最新预检已完成或通过。不创建任务、不指定或编造复核人、不传候选人，也不修改任务或作业。宿主会读取当前任务步骤、最新预检与复核状态，并按真实状态决定：满足复核条件时打开审核人单选表单；任务处于上传步骤且复核不可分配时回退打开预检准备确认卡；其他不满足场景不打开表单，按真实状态拒绝或继续。\
+            当用户在导入任务中明确要求“提交复核/提交审核/进入复核”时调用，实际提交复核动作；由确认卡收集并确认复核人，必须由用户明确提交后才分配。reviewerId 可选，必须为服务端候选中的十进制正整数字符串；省略时卡片不预选，提供合法候选时卡片预填。任务号只取当前任务上下文，不接受任务号参数。只有真实分配成功或同提交人、同复核人、同绑定预检的既有幂等分配才返回权威结果；不创建任务、不启动作业。空候选可查看并取消但不可提交；非候选、自提名、空值、类型错误、任务锁定/取消/已发布、预检失效、在途冲突和输入快照漂移均失败关闭。\
             """)
     @ToolScope("task:IMPORT")
-    @ToolRisk(ToolMeta.RiskLevel.READ)
-    @ToolCategory(ToolMeta.Category.U)
-    public String startReview() {
-        return "已收到提交复核或预检重试请求；由宿主按当前任务步骤与最新预检结果决定打开审核人选择表单、回退预检准备卡，或按真实状态继续。";
+    @ToolRisk(ToolMeta.RiskLevel.DANGER)
+    @ToolCategory(ToolMeta.Category.W)
+    public String startReview(
+            @ToolParam(description = "复核人 ID，十进制正整数字符串；可选。省略时卡片默认不选，合法候选由卡片预填；必须由用户明确提交。", required = false) String reviewerId,
+            ToolContext toolContext) {
+        Map<String, Object> context = toolContext == null ? null : toolContext.getContext();
+        ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromToolContext(context);
+        TenantUser current = RequestContextUtils.currentOrNull();
+        if (envelope == null || current == null || current.tenantId() != envelope.tenantId()
+                || current.userId() != envelope.userId()) {
+            throw new ConflictException(ErrorCodes.REVIEW_STATE_INVALID,
+                    "Review assignment requires the authoritative current task and identity");
+        }
+        Long taskId = JsonValues.longValueExact(envelope.context().get("taskId"));
+        if (taskId == null || taskId <= 0L) {
+            throw new ConflictException(ErrorCodes.REVIEW_STATE_INVALID,
+                    "Review assignment requires the authoritative current task");
+        }
+        Long parsedReviewerId = ReviewAssignmentForm.parseReviewerId(reviewerId);
+        if (parsedReviewerId == null) {
+            throw new CodedIllegalArgumentException(ErrorCodes.REVIEWER_INVALID,
+                    "reviewerId must be a positive decimal integer string");
+        }
+        if (this.reviewService == null) {
+            throw new CodedIllegalStateException(ErrorCodes.TOOL_EXECUTION_FAILED,
+                    "Review assignment service is unavailable");
+        }
+        Task task = this.reviewService.assignReviewer(taskId, parsedReviewerId);
+        return ReviewAssignmentForm.successResultJson(task);
     }
 
     private static Task.TaskType resolveCreateTaskType(String raw) {

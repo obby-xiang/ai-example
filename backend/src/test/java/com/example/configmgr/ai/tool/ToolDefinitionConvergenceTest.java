@@ -63,7 +63,7 @@ class ToolDefinitionConvergenceTest {
             list_tasks|desc=199bfd28f5cb4c6ca086f61d81ecd882cf5c6688cd0c78054dc1562c2d343c77|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[*]|risk=READ|channel=BACKEND|category=R
             navigate_to|desc=e3f5637ac9d3468cd01e6cf05ce74aae2860b0d1b17d698fc59f8f91d53232b5|schema=d477114c30b15e4df36868d9782e8db3f69d3e169c7a22e5a53e15111865ec60|scope=[*]|risk=READ|channel=FRONTEND|category=U
             read_tool_result|desc=3db43c21ba4e618942f6590c09f3fd6697e4df81e5dc2d090f307676249a9193|schema=fd8944d3df8ce517ef52de333d49e95fa8eb8797997a64c8f84cff73d5efa357|scope=[*]|risk=READ|channel=BACKEND|category=R
-            start_review|desc=0a6ee6765fa41cc33c3ed67f5337f53b3b25d23c25ec3754db7370fcec9af346|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[task:IMPORT]|risk=READ|channel=BACKEND|category=U""";
+            start_review|desc=30e778d23b8b05cbed1c8f14675bdac975630d59d5c7cbd86494b055ed743999|schema=68877baa733d20aa3c2a22dfada101051acd715b9b88c9fcd175cb3fb00369e8|scope=[task:IMPORT]|risk=DANGER|channel=BACKEND|category=W""";
 
     @Test
     void twentyToolsKeepExactDefinitionsAcrossAnnotationOnlySource() {

@@ -346,42 +346,9 @@ class SpToolCallingManagerImportPrecheckTest {
     }
 
     @Test
-    void successfulStartReviewPredicateRequiresResolvedOkStartReview() {
-        PendingToolCall ok = new PendingToolCall();
-        ok.setToolCallId("call-review-ok");
-        ok.setName(AiToolNames.START_REVIEW);
-        ok.setStatus(PendingToolCall.EXECUTED);
-        ok.setOutcome(ToolOutcome.OK.wire());
-        assertThat(ReviewAssignmentForm.hasSuccessfulStartReview(List.of(ok))).isTrue();
-
-        PendingToolCall failed = new PendingToolCall();
-        failed.setToolCallId("call-review-failed");
-        failed.setName(AiToolNames.START_REVIEW);
-        failed.setStatus(PendingToolCall.EXECUTED);
-        failed.setOutcome(ToolOutcome.FAILED.wire());
-        PendingToolCall cancelled = new PendingToolCall();
-        cancelled.setToolCallId("call-review-cancelled");
-        cancelled.setName(AiToolNames.START_REVIEW);
-        cancelled.setStatus(PendingToolCall.CANCELLED);
-        cancelled.setOutcome(ToolOutcome.CANCELLED.wire());
-        PendingToolCall pending = new PendingToolCall();
-        pending.setToolCallId("call-review-pending");
-        pending.setName(AiToolNames.START_REVIEW);
-        pending.setStatus(PendingToolCall.PENDING);
-        PendingToolCall other = new PendingToolCall();
-        other.setToolCallId("call-workspace");
-        other.setName(AiToolNames.GET_WORKSPACE_STATE);
-        other.setStatus(PendingToolCall.EXECUTED);
-        other.setOutcome(ToolOutcome.OK.wire());
-        PendingToolCall okNotResolved = new PendingToolCall();
-        okNotResolved.setToolCallId("call-review-ok-but-pending");
-        okNotResolved.setName(AiToolNames.START_REVIEW);
-        okNotResolved.setStatus(PendingToolCall.PENDING);
-        okNotResolved.setOutcome(ToolOutcome.OK.wire());
-
-        assertThat(ReviewAssignmentForm.hasSuccessfulStartReview(
-                List.of(failed, cancelled, pending, other, okNotResolved))).isFalse();
-        assertThat(ReviewAssignmentForm.hasSuccessfulStartReview(List.of(failed, ok))).isTrue();
+    void startReviewIsAnActionConfirmToolNotAJobConfirmTool() {
+        assertThat(ToolPreflightService.isSupported(AiToolNames.START_REVIEW)).isTrue();
+        assertThat(AiToolNames.ConfirmTool.of(AiToolNames.START_REVIEW)).isEmpty();
     }
 
     private SpToolCallingManager manager(AiProperties properties, ExecutorService toolTimeoutExecutor) {

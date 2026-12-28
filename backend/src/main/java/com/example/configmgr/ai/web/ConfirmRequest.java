@@ -18,17 +18,26 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  *                         由确认门对照服务端 pending/草案复核，不作为直接授权依据。
  * @param importSubmission 仅批准 {@code start_precheck} 时携带的导入准备白名单元数据；
  *                         拒绝/取消及其它工具不得携带或消费该字段。
+ * @param reviewSubmission 仅批准 {@code start_review} 时携带的复核人白名单参数；
+ *                         拒绝/取消及其它工具不得携带或消费该字段。
  */
 public record ConfirmRequest(@JsonProperty("runId") String runId,
                              @JsonProperty("toolCallId") String toolCallId, @JsonProperty("approved") Boolean approved,
                              @JsonProperty("reason") String reason,
                              @JsonProperty("context") AiChatRequest.Context context,
                              @JsonProperty("input") ExportJobInput input,
-                             @JsonProperty("importSubmission") ImportPrepareSubmission importSubmission) {
+                             @JsonProperty("importSubmission") ImportPrepareSubmission importSubmission,
+                             @JsonProperty("reviewSubmission") ReviewSubmission reviewSubmission) {
 
     public ConfirmRequest(String runId, String toolCallId, Boolean approved, String reason,
                           AiChatRequest.Context context, ExportJobInput input) {
-        this(runId, toolCallId, approved, reason, context, input, null);
+        this(runId, toolCallId, approved, reason, context, input, null, null);
+    }
+
+    public ConfirmRequest(String runId, String toolCallId, Boolean approved, String reason,
+                          AiChatRequest.Context context, ExportJobInput input,
+                          ImportPrepareSubmission importSubmission) {
+        this(runId, toolCallId, approved, reason, context, input, importSubmission, null);
     }
 
     @Override

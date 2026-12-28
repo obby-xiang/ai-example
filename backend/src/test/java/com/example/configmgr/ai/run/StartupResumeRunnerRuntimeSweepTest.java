@@ -7,6 +7,7 @@ import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import org.springframework.ai.chat.prompt.Prompt;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
@@ -132,8 +133,10 @@ class StartupResumeRunnerRuntimeSweepTest {
 
 	private final ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
 
+	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
+
 	private final ResumeService service = new ResumeService(this.store, mock(RunRegistry.class), this.codec,
-			this.chatService, mock(SpToolCallingManager.class), this.executor,
+			this.chatService, this.toolCallingManager, this.executor,
 			this.properties, this.cancellations, new ToolResultLimiter(this.properties));
 
 	private final AiAvailability availability = mock(AiAvailability.class);
@@ -146,6 +149,10 @@ class StartupResumeRunnerRuntimeSweepTest {
 		when(this.availability.isAvailable()).thenReturn(true);
 		when(this.sessionGate.acquire(anyString(), anyString(), anyString())).thenReturn(null);
 		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
+		when(this.chatService.buildResumedPrompt(anyString(), anyString(), any(AiContext.class), any()))
+			.thenReturn(new Prompt(List.of()));
+		when(this.toolCallingManager.resolvePending(anyString(), any(Prompt.class), any(PendingToolCall.class)))
+			.thenReturn("作业正在执行");
 		ReflectionTestUtils.setField(this.service, "sessionGate", this.sessionGate);
 	}
 
@@ -178,10 +185,10 @@ class StartupResumeRunnerRuntimeSweepTest {
 		assertThat(parked.getStatus()).as("接管后转 RUNNING（交给续跑路径）").isEqualTo(RunSnapshot.RUNNING);
 	}
 
-	/** 僵尸 RUNNING（超龄、无租约、无活订阅）→ 带 {@code forceTakeover} 走既有接管分支。 */
+	/** 僵尸 RUNNING（超龄、无租约、无活订阅）且有正常待决工具事实 → 带 {@code forceTakeover} 走既有接管分支。 */
 	@Test
 	void sweepTakesOverZombieRunningRoundWithTakeoverFlag() {
-		seed(RUN_ZOMBIE, RunSnapshot.RUNNING, STALE);
+		seedZombieWithNormalPending();
 
 		Map<String, Object> report = this.runner.sweep();
 
@@ -189,6 +196,19 @@ class StartupResumeRunnerRuntimeSweepTest {
 		assertThat(resumedOutcomes(report)).containsEntry(RUN_ZOMBIE, "ACCEPTED");
 		assertThat(((List<Map<String, Object>>) report.get("resumed")).get(0))
 			.containsEntry("zombieTakeover", true);
+	}
+
+	/** 僵尸 RUNNING 超龄但没有任何可证明的 inFlight/pending 事实：启动/运行期恢复也必须收敛为 STATE_UNKNOWN，不交棒。 */
+	@Test
+	void sweepFailsClosedZombieRunningWithoutEvidenceAsStateUnknown() {
+		seed(RUN_ZOMBIE, RunSnapshot.RUNNING, STALE);
+
+		Map<String, Object> report = this.runner.sweep();
+
+		assertThat(resumedRunIds(report)).containsExactly(RUN_ZOMBIE);
+		assertThat(resumedOutcomes(report)).containsEntry(RUN_ZOMBIE, "STATE_UNKNOWN");
+		org.mockito.Mockito.verify(this.executor, org.mockito.Mockito.never()).execute(any(Runnable.class));
+		assertThat(this.store.get(RUN_ZOMBIE).getStatus()).isEqualTo(RunSnapshot.RUNNING);
 	}
 
 	/** 窗口内（150s）的 RUNNING 仍是活轮：扫码不得借"低频"之名缩短 180s（到期时刻未到 ⇒ 不进候选）。 */
@@ -236,7 +256,7 @@ class StartupResumeRunnerRuntimeSweepTest {
 			}
 		};
 		this.store.useLeaseFacility(leases);
-		seed(RUN_ZOMBIE, RunSnapshot.RUNNING, STALE);
+		seedZombieWithNormalPending();
 
 		Map<String, Object> unavailable = this.runner.sweep();
 
@@ -269,7 +289,7 @@ class StartupResumeRunnerRuntimeSweepTest {
 			}
 		};
 		this.store.useLeaseFacility(leases);
-		seed(RUN_ZOMBIE, RunSnapshot.RUNNING, STALE);
+		seedZombieWithNormalPending();
 
 		Map<String, Object> unavailable = this.runner.sweep();
 
@@ -353,6 +373,24 @@ class StartupResumeRunnerRuntimeSweepTest {
 			long atMs = System.currentTimeMillis() - businessAge.toMillis();
 			snapshot.setUpdatedAtMs(atMs);
 			this.store.appendEvent(runId, Map.of("type", "tool_start", "seq", 1L, "atMs", atMs));
+			return snapshot;
+		}
+	}
+
+	/** 超龄 RUNNING 但带正常待决工具（inFlight + pending 可证明运行事实）。 */
+	private RunSnapshot seedZombieWithNormalPending() {
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_ID, USER_ID)) {
+			RunSnapshot snapshot = seed(RUN_ZOMBIE, RunSnapshot.RUNNING, STALE);
+			PendingToolCall pending = new PendingToolCall();
+			pending.setToolCallId("tc-sweep-zombie-1");
+			pending.setName("check_job_status");
+			pending.setType("function");
+			pending.setKind(PendingToolCall.KIND_BACKEND);
+			pending.setStatus(PendingToolCall.PENDING);
+			snapshot.setInFlightToolCalls(new ArrayList<>(List.of(pending)));
+			this.store.save(snapshot);
+			this.store.seedPending(RUN_ZOMBIE, pending);
+			snapshot.setUpdatedAtMs(System.currentTimeMillis() - STALE.toMillis());
 			return snapshot;
 		}
 	}

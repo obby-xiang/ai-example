@@ -4,6 +4,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
@@ -74,6 +75,34 @@ public class ReviewService {
             log.warn("precheck is not assignable for review assignment taskId={}", taskId, ex);
             return null;
         }
+    }
+
+    /**
+     * 只读复核提交判定：区分首次可分配（READY）与同提交人、同复核人、同绑定 PRECHECK、当前轮次
+     * 且输入快照未漂移的既有幂等分配（IDEMPOTENT），并返回权威任务与 PRECHECK；其他锁定、取消、
+     * 已发布、旧轮次、快照漂移、非候选或自提名继续抛既有业务异常。本方法不写任务、不锁任务行。
+     */
+    @Transactional(readOnly = true)
+    public AssignmentInspection inspectAssignment(Long taskId, Long reviewerId) {
+        if (taskId == null || taskId <= 0L) {
+            throw new ConflictException(ErrorCodes.REVIEW_STATE_INVALID, "Task id is required for review assignment");
+        }
+        long currentUserId = RequestContextUtils.getUserId();
+        requireReviewerCandidate(reviewerId);
+        if (Objects.equals(currentUserId, reviewerId)) {
+            throw new CodedIllegalArgumentException(ErrorCodes.REVIEWER_SELF_NOT_ALLOWED,
+                    "Submitter must not assign themselves as reviewer");
+        }
+        Task task = taskService.findByIdRaw(taskId)
+                .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
+        requireImportTask(task);
+        if (isIdempotentAssignment(task, currentUserId, reviewerId)) {
+            return new AssignmentInspection(AssignmentStatus.IDEMPOTENT, task, latestPrecheck(taskId));
+        }
+        assertAssignableTaskState(task);
+        Job precheck = requireAssignablePrecheck(task);
+        assertSnapshotInputCurrent(taskId, precheck);
+        return new AssignmentInspection(AssignmentStatus.READY, task, precheck);
     }
 
     @Transactional
@@ -285,6 +314,20 @@ public class ReviewService {
     private static ConflictException stale(String detail) {
         return new ConflictException(ErrorCodes.REVIEW_IMPORT_STALE,
                 "Review snapshot is stale: " + detail + " (" + ErrorCodes.REVIEW_IMPORT_STALE + ")");
+    }
+
+    /**
+     * 只读复核状态：首次可分配或同提交人同复核人同绑定预检的既有幂等分配。
+     */
+    public enum AssignmentStatus {
+        READY,
+        IDEMPOTENT
+    }
+
+    /**
+     * {@link #inspectAssignment(Long, Long)} 的只读结果：权威状态、任务快照与绑定 PRECHECK。
+     */
+    public record AssignmentInspection(AssignmentStatus status, Task task, Job precheck) {
     }
 
     /**
