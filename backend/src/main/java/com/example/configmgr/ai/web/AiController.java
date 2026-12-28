@@ -17,8 +17,6 @@ import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.context.ContextStateStore;
 import com.example.configmgr.ai.context.ContextCompactor;
 import com.example.configmgr.ai.context.ContextBreakdownService;
-import com.example.configmgr.ai.resultview.ToolResultViewProvider;
-import com.example.configmgr.ai.resultview.ResultView;
 import com.example.configmgr.ai.run.ReplyLanguage;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.session.AiSessionService;
@@ -289,19 +287,6 @@ public class AiController {
      */
     @Autowired(required = false)
     private ConversationTranscriptStore transcript;
-
-    /**
-     * 历史面的**结果视图投影器**（与帧面同一批 Bean）。
-     *
-     * <p>`resultView` 分两种通道：实时帧仍由结构化数据源确定性构造；归档历史保留当时的结果原文，
-     * 可解析时才重建视图，解析失败则保留原文，绝不改用当前数据库重算历史。这样不必往
-     * 任何持久面（含 Redis 对话面）补数据，也不会用今天的任务状态改写过去。
-     *
-     * <p>字段注入的理由同既有各组件：构造器签名不变 ⇒ 既有 {@code new AiController(...)} 用例零触碰；
-     * 未注入时历史载荷**不产** {@code resultView} 键（旧形态逐字不变）。
-     */
-    @Autowired(required = false)
-    private List<ToolResultViewProvider> resultViewProviders = List.of();
 
     /**
      * S6 尾项（批3二）：错误体的码级本地化。**字段注入**的理由同既有各组件 —— 构造器签名不变 ⇒
@@ -2841,7 +2826,7 @@ public class AiController {
      * B2：transcript 条目 → 既有 history 载荷形状。
      *
      * <p>只做形状映射，不做排序/去重（存储读取时已完成 last-wins + turnStartedAtMs 排序）。
-     * 工具结果由 {@link #transcriptToolResponse(TranscriptEntry)} 按写入的 outcome 单次投影（含 resultView），
+     * 工具结果由 {@link #transcriptToolResponse(TranscriptEntry)} 按写入的 outcome 单次投影，
      * 展示历史的卡面语义与实时帧同源。
      */
     private List<Map<String, Object>> transcriptItems(List<TranscriptEntry> entries) {
@@ -3010,47 +2995,7 @@ public class AiController {
                 item.put(TruncationContract.RETURNED_CHARS_FIELD, entry.toolReturnedChars());
             }
         }
-        if (entryOutcome == ToolOutcome.OK) {
-            Map<String, Object> view = historicalResultView(entry.toolCallId(), entry.name(), entry.result());
-            if (MapUtils.isNotEmpty(view)) {
-                item.put("resultView", view);
-            }
-        }
         return item;
-    }
-
-    /**
-     * 历史 / transcript 共用的归档视图构造：只读持久化结果原文（{@code historical=true}），不查当前业务库。
-     */
-    private Map<String, Object> historicalResultView(String toolCallId, String toolName, String resultText) {
-        if (this.resultViewProviders.isEmpty() || StringUtils.isBlank(toolName) || StringUtils.isBlank(toolCallId)) {
-            return Map.of();
-        }
-        for (ToolResultViewProvider provider : this.resultViewProviders) {
-            boolean supported;
-            try {
-                supported = provider.canSupport(toolName);
-            } catch (RuntimeException ex) {
-                log.warn("history resultView canSupport failed (no view this time, card shape without view) tool={} toolCallId={}",
-                        toolName, toolCallId, ex);
-                continue;
-            }
-            if (!supported) {
-                continue;
-            }
-            try {
-                // Task 6 / BZ-33：历史是"重放"，不是"重新查库"。投影器据此改用那次调用的结果原文，
-                // 不得用当前业务库改写归档卡面（不能每次 /history 都重跑 taskService.findAll()）。
-                ResultView view = provider.build(toolCallId, toolName, resultText, true);
-                return view == null ? Map.of() : view.toMap();
-            } catch (RuntimeException ex) {
-                log.warn(
-                        "history resultView build failed (no view this time, card shape without view) tool={} toolCallId={}",
-                        toolName, toolCallId, ex);
-                return Map.of();
-            }
-        }
-        return Map.of();
     }
 
     /**

@@ -121,6 +121,7 @@ class SpToolCallingManagerLanguageScopeTest {
 
     @BeforeEach
     void setUp() {
+        SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
         this.timeoutPool = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "ai-tool-timeout-language");
             thread.setDaemon(true);

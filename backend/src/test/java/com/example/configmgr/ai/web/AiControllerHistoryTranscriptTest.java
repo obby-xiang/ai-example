@@ -13,10 +13,8 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.run.PendingToolCall;
-import com.example.configmgr.ai.resultview.ListTasksResultViewProvider;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.task.entity.Task;
-import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -88,8 +86,6 @@ class AiControllerHistoryTranscriptTest {
 		}
 	}
 
-	private List<com.example.configmgr.ai.resultview.ToolResultViewProvider> resultViewProviders = List.of();
-
 	private MockMvc mockMvc() {
 		AiController controller = new AiController(this.availability, provider(), provider(), provider(),
 				this.chatMemory, this.sessionGate, mock(ConfirmGate.class), this.runStore,
@@ -98,7 +94,6 @@ class AiControllerHistoryTranscriptTest {
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(controller, "transcript", this.transcript);
 		ReflectionTestUtils.setField(controller, "contextStateStore", this.contextStateStore);
-		ReflectionTestUtils.setField(controller, "resultViewProviders", this.resultViewProviders);
 		return com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 	}
 
@@ -295,16 +290,7 @@ class AiControllerHistoryTranscriptTest {
 	}
 
 	@Test
-	void transcriptSuccessfulListTasksReturnsHistoricalResultViewWithoutCurrentDatabase() throws Exception {
-		Task today = new Task();
-		today.setId(99L);
-		today.setType(Task.TaskType.EXPORT);
-		today.setTitle("今天的标题");
-		today.setCurrentStep("EXPORT");
-		today.setStatus(Task.TaskStatus.ACTIVE);
-		TaskService taskService = mock(TaskService.class);
-		when(taskService.findAll()).thenReturn(List.of(today));
-		this.resultViewProviders = List.of(new ListTasksResultViewProvider(taskService, new AiProperties()));
+	void transcriptHistoricalListTasksResponseOmitsRemovedResultViewKey() throws Exception {
 		String historicalText = "（共 2 条，本次返回 2 条）\n"
 				+ "- #7 [EXPORT] 当时的标题 步骤:EXPORT 状态:ACTIVE\n"
 				+ "- #8 [IMPORT] 另一条 步骤:SELECT_DEFS 状态:ACTIVE";
@@ -314,110 +300,7 @@ class AiControllerHistoryTranscriptTest {
 
 		mockMvc().perform(get("/api/ai/history/1001"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.kind").value("table"))
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.id").value("rv-tool-list-ok"))
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").isString())
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").value("7"))
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].title")
-						.value("当时的标题"))
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[1].id").isString())
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[1].id").value("8"));
-
-		verify(taskService, never()).findAll();
-	}
-
-	@Test
-	void transcriptNonSuccessfulListTasksDoesNotProduceResultView() throws Exception {
-		TaskService taskService = mock(TaskService.class);
-		this.resultViewProviders = List.of(new ListTasksResultViewProvider(taskService, new AiProperties()));
-		String historicalText = "- #7 [EXPORT] 当时的标题 步骤:EXPORT 状态:ACTIVE";
-		for (ToolOutcome outcome : List.of(ToolOutcome.FAILED, ToolOutcome.CANCELLED, ToolOutcome.UNKNOWN)) {
-			TranscriptEntry entry = productionToolEntry(transcriptTool("tool-list-" + outcome.wire(), "list_tasks",
-					outcome, null, historicalText, null));
-			stubPage(List.of(entry), 1L, null, false);
-
-			mockMvc().perform(get("/api/ai/history/1001"))
-					.andExpect(status().isOk())
-					.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView").doesNotExist());
-		}
-
-		verify(taskService, never()).findAll();
-	}
-
-	@Test
-	void transcriptUnparseableOkListTasksFallsBackToRawTextWithoutResultView() throws Exception {
-		TaskService taskService = mock(TaskService.class);
-		this.resultViewProviders = List.of(new ListTasksResultViewProvider(taskService, new AiProperties()));
-		String rawText = "- #7 [IMPORT] 旧形态只有三列";
-		TranscriptEntry entry = productionToolEntry(transcriptTool("tool-list-bad", "list_tasks", ToolOutcome.OK,
-				null, rawText, null));
-		stubPage(List.of(entry), 1L, null, false);
-
-		mockMvc().perform(get("/api/ai/history/1001"))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData").value(rawText))
 				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView").doesNotExist());
-
-		verify(taskService, never()).findAll();
-	}
-
-	@Test
-	void transcriptCanSupportFailureFallsBackToRawTextWithoutResultView() throws Exception {
-		this.resultViewProviders = List.of(new com.example.configmgr.ai.resultview.ToolResultViewProvider() {
-			@Override
-			public boolean canSupport(String toolName) {
-				throw new IllegalStateException("canSupport broken");
-			}
-
-			@Override
-			public com.example.configmgr.ai.resultview.ResultView build(String toolCallId, String toolName,
-					String resultText) {
-				return null;
-			}
-		});
-		String rawText = "（共 2 条，本次返回 2 条）\n"
-				+ "- #7 [EXPORT] 当时的标题 步骤:EXPORT 状态:ACTIVE\n"
-				+ "- #8 [IMPORT] 另一条 步骤:SELECT_DEFS 状态:ACTIVE";
-		TranscriptEntry entry = productionToolEntry(transcriptTool("tool-list-broken", "list_tasks", ToolOutcome.OK,
-				null, rawText, null));
-		stubPage(List.of(entry), 1L, null, false);
-
-		mockMvc().perform(get("/api/ai/history/1001"))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData").value(rawText))
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView").doesNotExist());
-	}
-
-	/** 分页由读页口承担：只投影本页，resultView provider 只被调用本页次数。 */
-	@Test
-	void onlyTheRequestedPageIsProjected() throws Exception {
-		stubPage(List.of(productionToolEntry(transcriptTool("c-19", "list_tasks", ToolOutcome.OK, null, "[]",
-				null))), 20L, "c-19", true);
-		java.util.concurrent.atomic.AtomicInteger builds = new java.util.concurrent.atomic.AtomicInteger();
-		this.resultViewProviders = List.of(new com.example.configmgr.ai.resultview.ToolResultViewProvider() {
-			@Override
-			public boolean canSupport(String toolName) {
-				return "list_tasks".equals(toolName);
-			}
-
-			@Override
-			public com.example.configmgr.ai.resultview.ResultView build(String toolCallId, String toolName,
-					String resultText) {
-				builds.incrementAndGet();
-				return null;
-			}
-		});
-
-		mockMvc().perform(get("/api/ai/history/1001").param("before", "19").param("latest", "1"))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.total").isString())
-			.andExpect(jsonPath("$.data.total").value("20"))
-			.andExpect(jsonPath("$.data.count").value(1))
-			.andExpect(jsonPath("$.data.hasMore").value(true))
-			.andExpect(jsonPath("$.data.nextCursor").value("c-19"));
-
-		org.assertj.core.api.Assertions.assertThat(builds.get())
-			.as("只投影本页（1 条），不得为 20 条全量构造 resultView").isEqualTo(1);
 	}
 
 	/** 空 transcript ⇒ 空历史（不再回落 chat:mem）。 */

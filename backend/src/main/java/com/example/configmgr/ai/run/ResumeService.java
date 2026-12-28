@@ -1552,6 +1552,10 @@ public class ResumeService {
         if (result != null) {
             return result;
         }
+        result = pendingSettlementWriteUnconfirmedResume(state);
+        if (result != null) {
+            return reconcileAdmissionFailure(state, result);
+        }
         result = startReviewParkFailedResume(state);
         if (result != null) {
             return reconcileAdmissionFailure(state, result);
@@ -2010,6 +2014,23 @@ public class ResumeService {
             return result;
         }
         return parkExportStart(state);
+    }
+
+    /**
+     * 工具结算 pending 写入不可确认（预检失败/不可用写 pending 时状态设施不可用）的续跑收敛：
+     * 只认恢复写入时置位的快照内部标记，在工具重建与模型交棒之前统一按 STATE_UNKNOWN 收口，
+     * 保留原 pending/inFlight 的 PRECHECK_FAILED/PRECHECK_UNAVAILABLE 语义；正常挂起批不置位。
+     */
+    private ResumeResult pendingSettlementWriteUnconfirmedResume(ResumeState state) {
+        if (state.snapshot == null || !state.snapshot.isPendingSettlementWriteUnconfirmed()) {
+            return null;
+        }
+        if (state.nextHopContext == null) {
+            state.nextHopContext = AiContext.fromMap(state.snapshot.getContext());
+        }
+        log.warn("pending settlement write unconfirmed; resume will not hand off to the model runId={} taskId={}",
+                state.runId, state.nextHopContext.getTaskId());
+        return parkFailedResume(state, null);
     }
 
     /**

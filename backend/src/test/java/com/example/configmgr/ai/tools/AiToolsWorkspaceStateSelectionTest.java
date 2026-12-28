@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.tools;
 
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.job.service.JobService;
@@ -27,7 +26,7 @@ class AiToolsWorkspaceStateSelectionTest {
     private final TaskService taskService = mock(TaskService.class);
 
     private final AiTools tools = new AiTools(mock(DefinitionService.class), this.taskService,
-            mock(JobService.class), mock(RunStore.class), mock(DefinitionSlotCatalog.class));
+            mock(JobService.class), mock(RunStore.class));
 
     @Test
     void workspaceStateShowsSavedDefCodesAndInitializedTrue() {
@@ -99,7 +98,7 @@ class AiToolsWorkspaceStateSelectionTest {
         ExportFilterDraftStore store = mock(ExportFilterDraftStore.class);
         when(store.readLatestConfirmed(TASK_ID)).thenReturn(List.of());
         AiTools localTools = new AiTools(mock(DefinitionService.class), localTasks, localJobs,
-                mock(RunStore.class), mock(DefinitionSlotCatalog.class));
+                mock(RunStore.class));
         localTools.setExportFilterDraftStore(store);
 
         String text = localTools.getWorkspaceState(TASK_ID);

@@ -11,7 +11,6 @@ import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiToolNames;
-import com.example.configmgr.ai.tool.CheckJobStatusResult;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.PlainTextToolResultConverter;
 import com.example.configmgr.ai.tool.ToolCategory;
@@ -21,15 +20,11 @@ import com.example.configmgr.ai.tool.ToolRisk;
 import com.example.configmgr.ai.tool.ToolScope;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
-import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.common.ConflictException;
-import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.data.service.ConditionOperators;
 import com.example.configmgr.definition.entity.ConfigDefinition;
-import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
@@ -105,8 +100,7 @@ import java.util.stream.Collectors;
  * <li>算子闭集 → {@link ConditionOperators}（{@code ConditionEvaluator}、向导守卫、
  *     预检摘要共用；{@code @ToolParam} 描述引用 {@link ConditionOperators#JOINED_NAMES}，类初始化对账）。</li>
  * </ul>
- * 配置定义目录（{@link #listConfigDefs}）遵循<b>完整目录 + 总数 + 稳定顺序</b>；未知编码
- * （{@link #getConfigDef}）以"稳定码 + 入参编码"进统一信封的 {@code target}，不靠中文关键字表达。
+ * 配置定义目录（{@link #listConfigDefs}）遵循<b>完整目录 + 总数 + 稳定顺序</b>。
  */
 @Slf4j
 @Component
@@ -120,20 +114,17 @@ public class AiTools {
 
     private final RunStore runStore;
 
-    private final DefinitionSlotCatalog definitionSlotCatalog;
-
     private ExportFilterDraftStore exportFilterDraftStore;
 
     private ReviewService reviewService;
 
     @Autowired
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService,
-                   RunStore runStore, DefinitionSlotCatalog definitionSlotCatalog) {
+                   RunStore runStore) {
         this.definitionService = definitionService;
         this.taskService = taskService;
         this.jobService = jobService;
         this.runStore = runStore;
-        this.definitionSlotCatalog = definitionSlotCatalog;
     }
 
     @Autowired(required = false)
@@ -144,11 +135,6 @@ public class AiTools {
     @Autowired(required = false)
     public void setReviewService(ReviewService reviewService) {
         this.reviewService = reviewService;
-    }
-
-    public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService, RunStore runStore) {
-        this(definitionService, taskService, jobService, runStore,
-                new DefinitionSlotCatalog(definitionService));
     }
 
     public AiTools(DefinitionService definitionService, TaskService taskService, JobService jobService) {
@@ -180,8 +166,8 @@ public class AiTools {
      * 不把截断清单当完整目录。
      */
     @Tool(name = AiToolNames.LIST_CONFIG_DEFS, description = """
-            读取配置定义目录，用于配置定义问答、按定义层级选择编码，以及 create_task 决策表要求的名称、简称、别名或模糊描述的一次定向目录校准。配置泛称或无具体配置引用时不调用本工具；KB 与 get_config_def 不代替本目录。
-            先分离数据编码与配置引用。用户明确按名称包含、关键词或相关语义筛选配置时，从目录中选择所有符合的配置并去重；用户明确要求名称以某个前缀开头时，仅按目录名称前缀选择全部匹配配置并按目录顺序保留，不得只取首项，也不得扩展为别名或描述匹配；点名单个配置时，结合目录登记的全称、简称、别名和描述理解用户意图并按目录现有项校准。目录名称去掉末尾通用类型后缀“配置”后的完整业务术语也是通用简称；可对名称做 Unicode NFKC、英文统一小写、常见连字符及下划线与空白差异归一，错字、重复、拼音、谐音或部分名等常见表达可结合目录语义理解，但不得编造目录外配置。NEW 中确实无法识别时交创建后的选择卡，不反复查询、不追加 KB/get_config_def/目录调用。仅指定层级时选择该层级全部编码，多个层级取并集去重；同时存在具体定义引用时取交集。国家/国家地区=COUNTRY、计税单元层级=TAX_UNIT、全局=GLOBAL。结果提供 code/name/level/description 与层级分布；本工具无 level/levels 入参。目录行按稳定顺序返回，每行格式为“- 编码（名称）层级:LEVEL 说明:DESC”；按层级或名称前缀等集合条件选出的多个配置，create_task 的 defCodes 必须按目录返回顺序逐字复制各 code，不得自行重排、只取首项，也不得把层级或前缀文字写入 defCodes；用户按名称或编码逐个点名的多个配置保持用户点名顺序，不得改成目录顺序。\
+            读取配置定义目录，仅用于创建或续接任务前的配置名称、简称、别名、定义层级选择或模糊描述的一次定向目录校准，以及用户明确要求浏览配置目录或询问配置业务用途的场景；不得用于回答字段类型、必填、主键、引用、枚举值、字段结构或技术 schema，用户询问这些内容时不要调用本工具，不得编造字段信息，应按业务知识库可用信息回答，未知时说明无法提供或引导用户在配置定义管理侧查看。配置泛称或无具体配置引用时不调用本工具；KB 不代替本目录。
+            先分离数据编码与配置引用。用户明确按名称包含、关键词或相关语义筛选配置时，从目录中选择所有符合的配置并去重；用户明确要求名称以某个前缀开头时，仅按目录名称前缀选择全部匹配配置并按目录顺序保留，不得只取首项，也不得扩展为别名或描述匹配；点名单个配置时，结合目录登记的全称、简称、别名和描述理解用户意图并按目录现有项校准。目录名称去掉末尾通用类型后缀“配置”后的完整业务术语也是通用简称；可对名称做 Unicode NFKC、英文统一小写、常见连字符及下划线与空白差异归一，错字、重复、拼音、谐音或部分名等常见表达可结合目录语义理解，但不得编造目录外配置。NEW 中确实无法识别时交创建后的选择卡，不反复查询、不追加 KB/目录调用。仅指定层级时选择该层级全部编码，多个层级取并集去重；同时存在具体定义引用时取交集。国家/国家地区=COUNTRY、计税单元层级=TAX_UNIT、全局=GLOBAL。结果提供 code/name/level/description 与层级分布；本工具无 level/levels 入参。目录行按稳定顺序返回，每行格式为“- 编码（名称）层级:LEVEL 说明:DESC”；按层级或名称前缀等集合条件选出的多个配置，create_task 的 defCodes 必须按目录返回顺序逐字复制各 code，不得自行重排、只取首项，也不得把层级或前缀文字写入 defCodes；用户按名称或编码逐个点名的多个配置保持用户点名顺序，不得改成目录顺序。\
             """,
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
@@ -207,145 +193,17 @@ public class AiTools {
         return defs.stream().filter(def -> def.getLevel() == level).count();
     }
 
-    /**
-     * 读取单个配置定义的字段详情。
-     *
-     * <p><b>未知编码 = 结构化 not-found</b>：不再让 {@code definitionService.findByCode}
-     * 的默认文案直接上抛，而是抛携带稳定码 {@code RESOURCE_NOT_FOUND} 的
-     * {@link com.example.configmgr.common.ResourceNotFoundException}，并把<b>入参编码</b>放进统一信封的
-     * {@code target}（{@code ToolResultEnvelope#TARGET_KEYS} 已登记 {@code code}）—— 模型/前端拿到的是
-     * "码 + 参数"，不是一句只能靠关键词猜的中文。异常携带稳定业务码并附中文模型回执，不以其承担前端本地化。
-     */
-    @Tool(name = AiToolNames.GET_CONFIG_DEF, description = """
-            仅在用户明确询问已确知配置定义编码的字段、选项或引用详情时使用。返回该定义的基本信息、层级和固定字段元数据；不用于名称/别名/层级解析，不代替 list_config_defs，也不作为任务动作前置。\
-            """,
-            resultConverter = PlainTextToolResultConverter.class)
-    @ToolScope("*")
-    @ToolRisk(ToolMeta.RiskLevel.READ)
-    @ToolCategory(ToolMeta.Category.R)
-    public String getConfigDef(
-            @ToolParam(description = "已确知的配置定义编码，大小写敏感。") String code) {
-        String requested = StringUtils.trimToEmpty(code);
-        ConfigDefinition def;
-        try {
-            def = definitionService.findByCode(requested);
-        } catch (ResourceNotFoundException ex) {
-            throw new ResourceNotFoundException(ex.getCode(),
-                    "配置定义不存在或不可用；需要定位编码时使用 list_config_defs。");
-        }
-        StringBuilder sb = new StringBuilder();
-        sb.append("配置定义: ").append(def.getCode()).append("（").append(def.getName()).append("）\n");
-        sb.append("层级: ").append(def.getLevel()).append("\n");
-        if (def.getDescription() != null) {
-            sb.append("说明: ").append(def.getDescription()).append("\n");
-        }
-        sb.append("字段:\n");
-        CollectionUtils.emptyIfNull(def.getFields()).forEach(f -> {
-            sb.append("  - ").append(f.getCode()).append("（").append(f.getLabel()).append("）")
-                    .append(" 类型:").append(f.getFieldType())
-                    .append(f.isRequired() ? " [必填]" : "")
-                    .append(f.isKey() ? " [主键]" : "")
-                    .append(f.getRefDefCode() != null ? " 引用:" + f.getRefDefCode() : "")
-                    .append(configFieldOptions(f))
-                    .append("\n");
-        });
-        return sb.toString();
-    }
-
-    private String configFieldOptions(ConfigField field) {
-        List<SlotDefinition.SlotOption> options = this.definitionSlotCatalog.options(field.getOptionsJson());
-        if (options.isEmpty()) {
-            return "";
-        }
-        String values = options.stream()
-                .map(option -> option.value() + (option.value().equals(option.label()) ? "" : "(" + option.label() + ")"))
-                .collect(Collectors.joining(","));
-        return field.getFieldType() == ConfigField.FieldType.STRING
-                ? " 开放建议(非闭集):" + values : " 可选值:" + values;
-    }
-
-    // ==================== 只读：任务与作业 ====================
-
-    /**
-     * {@code list_tasks} 一轮最多回填给模型的任务条数。
-     *
-     * <p>本工具面向“最近工作集”，不是任务全集：按任务记录更新时间倒序取最近 20 条，既能覆盖近期上下文，
-     * 又不会把陈旧任务塞进模型窗口。必须小于 {@code app.ai.result-budget.model.max-rows}（200，见
-     * application.yml），否则二次截断会先于本上限生效，下方“共 N 条仅显示前 M 条”的告知就成了假话。
-     *
-     * <p>超出上限时必须带告知：本工具是模型判断“任务是否存在、处于哪一步”的入口；静默截断会让模型把
-     * 不完整清单当完整清单。
-     */
-    public static final int LIST_TASKS_MAX_ROWS = 20;
+    // ==================== 只读：工作区状态 ====================
 
     /**
      * {@code get_workspace_state} 最多展示的导出文件编码数；超出部分只给省略数量。
      */
     public static final int WORKSPACE_FILES_MAX_CODES = 50;
 
-    /**
-     * {@code list_tasks} 结果行格式（{@code - #7 [EXPORT] 标题 步骤:SELECT_DEFS 状态:ACTIVE}）。
-     *
-     * <p><b>为什么把格式点亮出来</b>：历史归档的 {@code list_tasks} 卡面必须显示<b>当时</b>的结果
-     * （BZ-33：{@code /history} 曾用当前任务表重造卡面，刷新即与同轮文本自相矛盾），
-     * 而当时那次调用的唯一持久事实就是这段回填文本 —— 归档投影按下面这组标记反解它。
-     * 因此格式一改，历史卡面的可解析性就跟着改：生产者（{@link #listTasks()}）与归档投影
-     * （{@code ListTasksResultViewProvider}）必须共用这组常量，不得各写一份字面量。
-     */
-    public static final String LIST_TASKS_ROW_PREFIX = "- #";
-
-    /**
-     * 行内的步骤标记（标题之后、状态之前）。
-     */
-    public static final String LIST_TASKS_STEP_TOKEN = " 步骤:";
-
-    /**
-     * 行内的状态标记（行尾）。
-     */
-    public static final String LIST_TASKS_STATUS_TOKEN = " 状态:";
-
-    /**
-     * 零任务时的原文（归档投影据此识别"当时确实没有任务"的空态）。
-     */
-    public static final String LIST_TASKS_EMPTY_TEXT = "当前没有任务。";
-
-    /**
-     * 超限告知的前缀与后缀（中间是总条数；归档投影据此还原"共 N 条"）。
-     */
-    public static final String LIST_TASKS_TOTAL_PREFIX = "（共 ";
-
-    public static final String LIST_TASKS_TOTAL_SUFFIX = " 条，仅显示前 " + LIST_TASKS_MAX_ROWS + " 条）";
-
-    // 上限的调用前告知：模型据此知道本工具不是全量返回，避免把截断后的列表当成任务的完整集合。
-    @Tool(name = AiToolNames.LIST_TASKS, description = """
-            按更新时间倒序查找最近任务，返回任务 ID、标题、类型、当前步骤和状态，并给出权威总数与本次返回数。最多返回最近 20 条，不能把该清单当任务全集。仅在用户明确要求浏览/列举任务列表，或明确要求按编号查找某个任务时使用；不得为“当前/这个/该任务”的状态核对而调用。回答当前任务状态、已保存配置、筛选、作业、文件等当前事实时，只使用 get_workspace_state 及相应权威专用工具，不得调用本工具代替，不得从历史任务列表挑选其他任务事实。查询单个作业用 check_job_status。只读，不创建任务、不启动作业。\
-            """,
-            resultConverter = PlainTextToolResultConverter.class)
-    @ToolScope("*")
-    @ToolRisk(ToolMeta.RiskLevel.READ)
-    @ToolCategory(ToolMeta.Category.R)
-    public String listTasks() {
-        List<Task> tasks = taskService.findAll();
-        if (tasks.isEmpty()) {
-            return LIST_TASKS_EMPTY_TEXT;
-        }
-        String rows = tasks.stream().limit(LIST_TASKS_MAX_ROWS).map(t ->
-                        String.format("%s%d [%s] %s%s%s%s%s",
-                                LIST_TASKS_ROW_PREFIX, t.getId(), t.getType(), t.getTitle(),
-                                LIST_TASKS_STEP_TOKEN, t.getCurrentStep(),
-                                LIST_TASKS_STATUS_TOKEN, t.getStatus()))
-                .collect(Collectors.joining("\n"));
-        if (tasks.size() <= LIST_TASKS_MAX_ROWS) {
-            return LIST_TASKS_TOTAL_PREFIX + tasks.size() + " 条，本次返回 " + tasks.size()
-                    + " 条）\n" + rows;
-        }
-        return rows + "\n" + LIST_TASKS_TOTAL_PREFIX + tasks.size() + LIST_TASKS_TOTAL_SUFFIX;
-    }
-
     @Tool(name = AiToolNames.GET_WORKSPACE_STATE, description = """
             读取当前页面与宿主绑定任务的快照，用于核对任务类型/步骤/状态、最近一条作业、EXPORT 文件数量与编码、选择是否初始化及已保存配置项、EXPORT 当前任务最近一次已确认的筛选条件（无记录、明确不筛选或完整条件）。无作业或无文件会明确返回；选择初始化为空与未初始化、无已确认筛选记录与用户确认不筛选（全部数据）分别返回。未打开任务时不查询任务、作业或文件。
-            结果不含 storagePath、全部历史作业、文件内容或页面实时未提交选择。需要查找任务用 list_tasks，需要指定作业的最新详情用 check_job_status。只读，不创建或选择任务，不推进步骤。
-            用户询问当前任务/工作区状态、已保存配置项、已确认筛选条件、最近作业、导出文件等当前事实，或在刷新、切换/恢复任务后核对当前事实、执行依赖这些事实的后续动作前，若当前系统工作区快照未直接给出该事实且尚无当前权威结果，必须先调用本工具读取当前快照；同一会话、同一任务且上下文未变化、已有当前权威结果时，标题询问、对同一事实的复述/改写或重复问句直接复用已有权威结果，不重复调用本工具；当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集，不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作；用户已明确给出 jobId 或当前任务上下文已有真实 jobId 并只查询该单个作业状态/进度时，直接使用 check_job_status 的实时结果，不再额外调用本工具。刷新、切换/恢复任务、页面或任务上下文变化后，历史消息、先前工具结果与旧快照不能替代本次当前读取，即使上次结果相同，仍必须先读取当前快照。没有当前事实需求时不调用；同一轮已读取当前结果后不重复调用。回答当前任务状态、已保存配置、筛选、作业、文件等当前事实时，只使用本工具及相应权威专用工具，不得调用 list_tasks 代替，不得从历史任务列表挑选其他任务事实。\
+            结果不含 storagePath、全部历史作业、文件内容或页面实时未提交选择。只读，不创建或选择任务，不推进步骤。
+            用户询问当前任务/工作区状态、已保存配置项、已确认筛选条件、最近作业、导出文件等当前事实，或在刷新、切换/恢复任务后核对当前事实、执行依赖这些事实的后续动作前，若当前系统工作区快照未直接给出该事实且尚无当前权威结果，必须先调用本工具读取当前快照；同一会话、同一任务且上下文未变化、已有当前权威结果时，标题询问、对同一事实的复述/改写或重复问句直接复用已有权威结果，不重复调用本工具；当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集，不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作。刷新、切换/恢复任务、页面或任务上下文变化后，历史消息、先前工具结果与旧快照不能替代本次当前读取，即使上次结果相同，仍必须先读取当前快照。没有当前事实需求时不调用；同一轮已读取当前结果后不重复调用。回答当前任务状态、已保存配置、筛选、作业、文件等当前事实时，只使用本工具。\
             """,
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
@@ -468,39 +326,6 @@ public class AiTools {
         sb.append("已确认筛选条件: ").append(json).append("\n");
     }
 
-    @Tool(name = AiToolNames.CHECK_JOB_STATUS, description = """
-            按真实 jobId 读取单个已有作业的类型、状态、进度和错误数，仅在用户明确询问进度或排查失败时使用。用户已明确给出 jobId 或当前任务上下文已有真实 jobId 并只查询该单个作业状态/进度时，直接调用本工具读取实时结果，不再额外调用 get_workspace_state 核对最近作业。没有 jobId 且当前有绑定任务时，先由 get_workspace_state 获取最近作业；不得把任务 ID 当 jobId。结果不含文件清单、错误明细或下载授权。\
-            """,
-            resultConverter = PlainTextToolResultConverter.class)
-    @ToolScope({"page:tasks", "task:*"})
-    @ToolRisk(ToolMeta.RiskLevel.READ)
-    @ToolCategory(ToolMeta.Category.R)
-    public String checkJobStatus(
-            @ToolParam(description = "已启动作业回复或已有作业信息中的真实作业 ID，不是任务 ID。") Long jobId,
-            ToolContext toolContext) {
-        if (jobId == null) {
-            throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
-                    "ILLEGAL_ARGUMENT：jobId 必填，且必须来自真实作业信息；不要用任务 ID 代替。");
-        }
-        CheckJobStatusResult result = CheckJobStatusResult.of(jobService.findById(jobId));
-        recordJobStatus(toolContext, result.status());
-        return result.displayText();
-    }
-
-    /**
-     * 将本次真实读取到的作业状态写入执行上下文的结构化槽，供结算时持久化；无槽（直调）不缓存。
-     */
-    @SuppressWarnings("unchecked")
-    private static void recordJobStatus(ToolContext toolContext, Job.JobStatus status) {
-        Map<String, Object> context = toolContext == null ? null : toolContext.getContext();
-        if (context == null || status == null) {
-            return;
-        }
-        if (context.get(PendingToolCall.JOB_STATUS) instanceof AtomicReference<?> holder) {
-            ((AtomicReference<Job.JobStatus>) holder).set(status);
-        }
-    }
-
     @Tool(name = AiToolNames.READ_TOOL_RESULT, description = """
             按 toolCallId 分页读取当前 run、当前身份下存在“模型侧截断证据”的非 KB 工具原始结果。没有该证据、结果不存在或不属于当前身份时不能读取；KB 结果使用 kb_read_doc 原生分页。返回工具名、offset/maxChars、originalChars/returnedChars、nextOffset 和 content；nextOffset 非空时以其续读。读取内容是台账原文，不包含后来生成的 conditionSummary 或其他信封投影。\
             """,
@@ -532,8 +357,8 @@ public class AiTools {
      * 与 {@code POST /api/tasks}（{@code TaskController#create}）是同一条路径，标题缺省规则也一致
      * —— 因此"AI 建的任务"与"手点建的任务"在库里的形态没有差别（含 {@code currentStep} 初值与任务变更事件）。
      *
-     * <p><b>为什么需要它</b>：S44d 的 V2/V3 实测里 AI 只能 {@code list_tasks} 选已有任务，
-     * 空任务中心的"帮我新建一个导出任务并导出 CONFIG_CODE"走不通。
+     * <p><b>为什么需要它</b>：S44d 的 V2/V3 实测里空任务中心的
+     * "帮我新建一个导出任务并导出 CONFIG_CODE"走不通。
      * 补齐后的链路：{@code create_task} → {@code navigate_to(page, taskId)}
      * → 宿主配置选择卡 → 筛选启动确认卡 → {@code start_export}。
      *

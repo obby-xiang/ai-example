@@ -218,6 +218,15 @@ public class RunSnapshot {
     private boolean inFlightToolCallsPresent;
 
     /**
+     * 工具结算 pending 写入不可确认后恢复了 {@code SUSPENDED + 失败 inFlight} 的内部标记：
+     * 续跑据此在重建/交棒前收敛为 {@code STATE_UNKNOWN}，不把该轮交给模型；
+     * 正常挂起批不置位。
+     */
+    @JsonProperty("pendingSettlementWriteUnconfirmed")
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    private boolean pendingSettlementWriteUnconfirmed;
+
+    /**
      * 披露上下文快照（{@code AiContext.toMap()}）。
      */
     @JsonProperty("context")

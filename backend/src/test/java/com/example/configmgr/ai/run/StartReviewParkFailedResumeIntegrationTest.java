@@ -156,6 +156,7 @@ class StartReviewParkFailedResumeIntegrationTest {
         when(this.toolRegistry.riskOf(org.mockito.ArgumentMatchers.argThat(
                 name -> name != null && !AiToolNames.START_REVIEW.equals(name)))).thenReturn(ToolMeta.RiskLevel.READ);
         when(this.toolRegistry.categoryOf(anyString())).thenReturn(ToolMeta.Category.W);
+        com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
         this.firstRoundManager = new SpToolCallingManager(this.store, this.registry, mock(ConfirmGate.class),
                 this.toolRegistry, this.codec, mock(ToolActivityBeacon.class), this.cancellations, this.limiter,
                 List.of(), null, null, null, null, this.properties, null);
@@ -367,8 +368,8 @@ class StartReviewParkFailedResumeIntegrationTest {
         snapshot.setContext(AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, "COMPLETED", Map.of()).toMap());
         snapshot.setMessageJson(this.codec.serializeAll(
                 List.of(new SystemMessage(SYSTEM_TEXT), new UserMessage("继续"))));
-        PendingToolCall normal = pending("call-check-job", AiToolNames.CHECK_JOB_STATUS,
-                PendingToolCall.KIND_BACKEND, PendingToolCall.PENDING, "{\"jobId\":\"88\"}");
+        PendingToolCall normal = pending("call-check-job", AiToolNames.GET_WORKSPACE_STATE,
+                PendingToolCall.KIND_BACKEND, PendingToolCall.PENDING, "{}");
         snapshot.setInFlightToolCalls(new ArrayList<>(List.of(normal)));
         this.store.save(snapshot);
         this.store.putPending(RUN_ID, normal);
@@ -413,8 +414,8 @@ class StartReviewParkFailedResumeIntegrationTest {
 
     @Test
     void normalSuspendedPendingStillResumesAndDrivesControlPath() {
-        PendingToolCall normal = pending("call-check-job", AiToolNames.CHECK_JOB_STATUS,
-                PendingToolCall.KIND_BACKEND, PendingToolCall.PENDING, "{\"jobId\":\"88\"}");
+        PendingToolCall normal = pending("call-check-job", AiToolNames.GET_WORKSPACE_STATE,
+                PendingToolCall.KIND_BACKEND, PendingToolCall.PENDING, "{}");
         seedSuspendedRun(List.of(normal), true);
         this.resolvedText.set("作业正在执行");
 
@@ -448,7 +449,7 @@ class StartReviewParkFailedResumeIntegrationTest {
                 new UserMessage("继续"),
                 AssistantMessage.builder()
                         .toolCalls(List.of(new AssistantMessage.ToolCall("call-other", "function",
-                                AiToolNames.CHECK_JOB_STATUS, "{\"jobId\":\"88\"}")))
+                                AiToolNames.GET_WORKSPACE_STATE, "{}")))
                         .build()));
 
         ResumeService.ResumeResult result = this.resumeService.resume(RUN_ID);

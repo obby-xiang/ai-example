@@ -130,6 +130,7 @@ class SpToolCallingManagerTurnBudgetTest {
 
 	@BeforeEach
 	void setUp() {
+		SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
 		this.identity = RequestContextUtils.useContext(1L, 101L);
 		this.properties.getContext().setReserveTokens(0);
 		this.properties.getContext().setL1Percent(70);

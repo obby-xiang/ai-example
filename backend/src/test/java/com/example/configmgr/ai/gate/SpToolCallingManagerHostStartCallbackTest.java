@@ -138,6 +138,7 @@ class SpToolCallingManagerHostStartCallbackTest {
 
 	@BeforeEach
 	void setUp() {
+		SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
 		this.identity = RequestContextUtils.useContext(1L, 101L);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()).toMap());
@@ -389,11 +390,9 @@ class SpToolCallingManagerHostStartCallbackTest {
 		when(holder.getAndSet(any())).thenAnswer(invocation -> takes.getAndIncrement() == 0 ? 700L : null);
 		Class<?> scopeType = Class.forName("com.example.configmgr.ai.gate.SpToolCallingManager$JobExecutionScope");
 		java.lang.reflect.Constructor<?> scopeConstructor = scopeType
-				.getDeclaredConstructor(Prompt.class, java.util.concurrent.atomic.AtomicReference.class,
-						java.util.concurrent.atomic.AtomicReference.class);
+				.getDeclaredConstructor(Prompt.class, java.util.concurrent.atomic.AtomicReference.class);
 		scopeConstructor.setAccessible(true);
-		Object scope = scopeConstructor.newInstance(prompt(), holder,
-				new java.util.concurrent.atomic.AtomicReference<Job.JobStatus>());
+		Object scope = scopeConstructor.newInstance(prompt(), holder);
 		Class<?> executionType = Class.forName("com.example.configmgr.ai.gate.SpToolCallingManager$ToolExecution");
 		java.lang.reflect.Constructor<?> executionConstructor = executionType
 				.getDeclaredConstructor(String.class, boolean.class, boolean.class, boolean.class);

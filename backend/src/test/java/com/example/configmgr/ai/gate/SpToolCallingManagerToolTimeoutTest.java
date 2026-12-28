@@ -120,6 +120,7 @@ class SpToolCallingManagerToolTimeoutTest {
 
 	@BeforeEach
 	void setUp() {
+		SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
 		this.store.seedRun(RUN_ID, SESSION_ID);
 		this.properties.getTool().setExecTimeout(Duration.ofMillis(250L));
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);

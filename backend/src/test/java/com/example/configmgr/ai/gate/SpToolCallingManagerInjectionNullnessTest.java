@@ -8,7 +8,6 @@ import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
-import com.example.configmgr.ai.resultview.ToolResultViewProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -57,29 +56,6 @@ class SpToolCallingManagerInjectionNullnessTest {
                 mock(ToolResultLimiter.class), null);
         assertThat((Collection<?>) ReflectionTestUtils.getField(nullGuards, "frontendGuards"))
                 .as("null 守卫表 → 空表").isEmpty();
-
-        ToolResultViewProvider provider = new ToolResultViewProvider() {
-            @Override
-            public boolean canSupport(String toolName) {
-                return true;
-            }
-
-            @Override
-            public com.example.configmgr.ai.resultview.ResultView build(String toolCallId, String toolName,
-                                                                       String resultText) {
-                return null;
-            }        };
-        nullGuards.setResultViewProviders(null);
-        assertThat((Collection<?>) ReflectionTestUtils.getField(nullGuards, "resultViewProviders"))
-                .as("setter null → 空表").isEmpty();
-        List<ToolResultViewProvider> providerSource = new ArrayList<>(List.of(provider));
-        nullGuards.setResultViewProviders(providerSource);
-        providerSource.clear();
-        @SuppressWarnings("unchecked")
-        List<ToolResultViewProvider> providers = (List<ToolResultViewProvider>) ReflectionTestUtils
-                .getField(nullGuards, "resultViewProviders");
-        assertThat(providers).as("源列表后改不影响注入结果").hasSize(1);
-        assertThatThrownBy(() -> providers.add(provider)).isInstanceOf(UnsupportedOperationException.class);
     }
 
 }

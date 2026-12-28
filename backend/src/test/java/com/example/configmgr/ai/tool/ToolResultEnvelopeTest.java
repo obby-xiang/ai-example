@@ -196,10 +196,10 @@ class ToolResultEnvelopeTest {
 	}
 
 	@Test
-	void checkJobStatusStillProjectsJobStatusInsteadOfStartStatus() throws Exception {
+	void prunedJobStatusToolNoLongerProjectsJobStatusOrStartStatus() throws Exception {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("call-check");
-		pending.setName(AiToolNames.CHECK_JOB_STATUS);
+		pending.setName("check_job_status");
 		pending.setArguments("{\"jobId\":41}");
 		pending.setStatus(PendingToolCall.EXECUTED);
 		pending.setOutcome(ToolOutcome.OK.wire());
@@ -211,8 +211,7 @@ class ToolResultEnvelopeTest {
 				pending.getResultText());
 
 		assertThat(envelope.target()).containsEntry("jobId", "41")
-				.containsEntry("jobStatus", "RUNNING")
-				.doesNotContainKey("status");
+				.doesNotContainKeys("jobStatus", "status");
 	}
 
 	private static PendingToolCall launchPending(String status, ToolOutcome outcome, String jobStatus) {

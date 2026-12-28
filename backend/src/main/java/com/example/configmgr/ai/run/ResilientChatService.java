@@ -208,7 +208,7 @@ public class ResilientChatService {
             你是配置管理 AI 助手。你的目标是帮助用户完成配置定义查询、任务创建与续接、固定导出选择与筛选、既有 AI 导入导出流程、既有文件下载和业务知识解释。
             
             行动原则：
-            1. 先确定用户要的结果。已知信息足够时直接行动；操作请求使用当前披露的工具直接推进，不把创建、续接、导出、筛选、下载转成知识问答，不调用任何 kb_*，也不以 get_config_def 或重复目录读取作前置。用户明确给出的筛选条件必须保留，不因配置未确定而省略；同一轮用户明确给出的配置引用与筛选条件必须同时写入 create_task（defCodes 与 conditions 均不得漏），不得只写其一。知识问题直接回答或按 KB 规则检索。新增、添加、修改、编辑、调整、变更配置走 IMPORT；查看、查询、拉取、导出、拿一份配置走 EXPORT。业务概念问答直接回答或按 KB 只读规则检索，不启动任务，不调用配置目录查询工具、单个配置定义详情工具、创建任务工具、导航工具、复核工具、下载工具或表单工具。用户明确要求下载已有导出文件时，先调用 get_workspace_state 核对当前工作区任务号与当前可下载文件清单，再调用 download_export_files；不得只凭用户原话或历史消息猜测任务号。
+            1. 先确定用户要的结果。已知信息足够时直接行动；操作请求使用当前披露的工具直接推进，不把创建、续接、导出、筛选、下载转成知识问答，不调用任何 kb_*，也不以重复目录读取作前置。用户明确给出的筛选条件必须保留，不因配置未确定而省略；同一轮用户明确给出的配置引用与筛选条件必须同时写入 create_task（defCodes 与 conditions 均不得漏），不得只写其一。知识问题直接回答或按 KB 规则检索。新增、添加、修改、编辑、调整、变更配置走 IMPORT；查看、查询、拉取、导出、拿一份配置走 EXPORT。业务概念问答直接回答或按 KB 只读规则检索，不启动任务，不调用配置目录查询工具、创建任务工具、导航工具、复核工具、下载工具或表单工具。用户明确要求下载已有导出文件时，先调用 get_workspace_state 核对当前工作区任务号与当前可下载文件清单，再调用 download_export_files；不得只凭用户原话或历史消息猜测任务号。
             2. 只输出必要工具调用和简短结果，不写冗长分析，调用工具前不写行动预告；不穷举工具、候选或字段，不自我辩论，不重复校准。一个工具足以满足请求时不追加调用；除核对当前事实所必需的重读外，无信息增益不读取，不以同义查询、目录摸底或重复读取代替行动。依赖前次结果的调用顺序执行，独立调用才可并行；同一轮已取得当前权威结果后，不以相同参数重复确定性调用；同一会话、同一任务且上下文未变化、已有当前权威结果时，标题询问、对同一事实的复述/改写或重复问句直接基于已有权威结果回答，不重复读取；当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集，不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作；在刷新、切换/恢复任务、页面或任务上下文变化后核对当前事实时重新读取，不属于重复调用。
             3. 只使用当前披露的工具和当前真实上下文。跨批后以最新披露、权威页面和任务步骤为准，不要求用户重复原始意图。没有所需事实时，使用现有选择卡或说明可核实的下一步，不猜测参数、编码、状态或结果。
             4. 需要用户确认的动作必须走现有确认卡，模型不得代替用户批准，也不对已有效的同一裁决重复确认。用户后续在确认卡上的明确批准是新的授权，按实际 decision 归因。
@@ -1445,13 +1445,10 @@ public class ResilientChatService {
             parkTurn(state.runId, state.sessionId, parked);
             return AttemptStep.RETURN;
         }
-        HostFormParkFailedException parkFailed = findHostFormParkFailed(error);
-        if (parkFailed != null) {
-            stopKeepalive(state.keepalive);
-            log.warn("host form park failed during turn; keep/restore SUSPENDED and close stream as recoverable unconfirmed runId={} sessionId={} form={} taskId={}",
-                    state.runId, state.sessionId, parkFailed.getForm(), parkFailed.getTaskId(), parkFailed);
-            keepSuspendedAfterParkFailure(state.runId, parkFailed);
-            emitRecoverableUnknown(state.runId, state.sessionId, state.budgetedAttempts, state.out);
+        if (handleHostFormParkFailed(state, error)) {
+            return AttemptStep.RETURN;
+        }
+        if (handlePendingSettlementWriteUnavailable(state, error)) {
             return AttemptStep.RETURN;
         }
         emitFirstByte(state.attempt, round.startedAtMs, round.accumulator);
@@ -1484,6 +1481,35 @@ public class ResilientChatService {
         state.retryAfterMs = outcome.retryAfterMillis();
         emitAttemptRetry(state, round, failure);
         return AttemptStep.CONTINUE;
+    }
+
+    private boolean handleHostFormParkFailed(AttemptLoopState state, Throwable error) {
+        HostFormParkFailedException parkFailed = findHostFormParkFailed(error);
+        if (parkFailed == null) {
+            return false;
+        }
+        stopKeepalive(state.keepalive);
+        log.warn("host form park failed during turn; keep/restore SUSPENDED and close stream as recoverable unconfirmed runId={} sessionId={} form={} taskId={}",
+                state.runId, state.sessionId, parkFailed.getForm(), parkFailed.getTaskId(), parkFailed);
+        keepSuspendedAfterParkFailure(state.runId, parkFailed);
+        emitRecoverableUnknown(state.runId, state.sessionId, state.budgetedAttempts, state.out);
+        return true;
+    }
+
+    private boolean handlePendingSettlementWriteUnavailable(AttemptLoopState state, Throwable error) {
+        SpToolCallingManager.PendingSettlementWriteUnavailableException pendingSettlement =
+                findPendingSettlementWriteUnavailable(error);
+        if (pendingSettlement == null) {
+            return false;
+        }
+        stopKeepalive(state.keepalive);
+        log.warn("pending settlement write unavailable during turn; keep/restore SUSPENDED and close stream as recoverable unconfirmed runId={} sessionId={} toolCallId={}",
+                state.runId, state.sessionId,
+                pendingSettlement.getPending() == null ? null : pendingSettlement.getPending().getToolCallId(),
+                pendingSettlement);
+        keepSuspendedAfterPendingSettlementFailure(this.store, state.runId, pendingSettlement);
+        emitRecoverableUnknown(state.runId, state.sessionId, state.budgetedAttempts, state.out);
+        return true;
     }
 
     private void flushCorrectionPrefixBeforeFailure(AttemptLoopState state, AttemptRound round, Throwable error) {
@@ -3206,7 +3232,6 @@ public class ResilientChatService {
             return new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
                     ToolResultEnvelope.of(outcome, source.effectiveCode(), resultText, source.getArguments(),
                                     source.getCreatedTaskId(), source.getCreatedJobId())
-                            .withJobStatus(source.effectiveJobStatus())
                             .toJson());
         }
         return new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
@@ -6572,8 +6597,37 @@ public class ResilientChatService {
         return null;
     }
 
+    private static SpToolCallingManager.PendingSettlementWriteUnavailableException findPendingSettlementWriteUnavailable(
+            Throwable error) {
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth < 16) {
+            if (current instanceof SpToolCallingManager.PendingSettlementWriteUnavailableException unavailable) {
+                return unavailable;
+            }
+            Throwable cause = current.getCause();
+            if (cause == current) {
+                break;
+            }
+            current = cause;
+            depth += 1;
+        }
+        return null;
+    }
+
     private void keepSuspendedAfterParkFailure(String runId, HostFormParkFailedException failure) {
         keepSuspendedAfterParkFailure(this.store, runId, failure);
+    }
+
+    /**
+     * 工具结算 pending 写入不可确认后在同一受守卫快照写中恢复 {@code SUSPENDED + 失败 inFlight}
+     * 并置位结算写未确认标记；写失败/被拒时保留旧持久状态，不伪造 SUSPENDED。
+     */
+    static boolean keepSuspendedAfterPendingSettlementFailure(RunStore store, String runId,
+                                                              SpToolCallingManager.PendingSettlementWriteUnavailableException failure) {
+        PendingToolCall pending = failure == null ? null : failure.getPending();
+        List<PendingToolCall> failedInFlight = pending == null ? List.of() : List.of(pending);
+        return keepSuspendedWithFailedInFlight(store, runId, failedInFlight, true);
     }
 
     /**
@@ -6583,17 +6637,25 @@ public class ResilientChatService {
      * {@code ALREADY_RUNNING}/未知路径，不进入 {@code rebuildWithoutTools}。目标状态与失败条目已一致时不写。
      */
     static boolean keepSuspendedAfterParkFailure(RunStore store, String runId, HostFormParkFailedException failure) {
+        List<PendingToolCall> failedInFlight = failure instanceof SpToolCallingManager.StartReviewParkFailedException startReview
+                ? startReview.getFailedInFlightToolCalls() : List.of();
+        return keepSuspendedWithFailedInFlight(store, runId, failedInFlight, false);
+    }
+
+    private static boolean keepSuspendedWithFailedInFlight(RunStore store, String runId,
+                                                           List<PendingToolCall> failedInFlight,
+                                                           boolean pendingSettlementWriteUnconfirmed) {
         try {
             RunSnapshot snapshot = store.get(runId);
             if (snapshot == null || RunSnapshot.isTerminal(snapshot.getStatus())) {
                 return false;
             }
-            List<PendingToolCall> failedInFlight = failure instanceof SpToolCallingManager.StartReviewParkFailedException startReview
-                    ? startReview.getFailedInFlightToolCalls() : List.of();
             boolean statusChanged = !RunSnapshot.SUSPENDED.equals(snapshot.getStatus());
             boolean inFlightChanged = CollectionUtils.isNotEmpty(failedInFlight)
                     && !sameStartReviewInFlight(snapshot.getInFlightToolCalls(), failedInFlight);
-            if (!statusChanged && !inFlightChanged) {
+            boolean markerChanged = pendingSettlementWriteUnconfirmed
+                    && !snapshot.isPendingSettlementWriteUnconfirmed();
+            if (!statusChanged && !inFlightChanged && !markerChanged) {
                 return true;
             }
             if (statusChanged) {
@@ -6602,13 +6664,16 @@ public class ResilientChatService {
             if (inFlightChanged) {
                 snapshot.setInFlightToolCalls(new ArrayList<>(failedInFlight));
             }
+            if (markerChanged) {
+                snapshot.setPendingSettlementWriteUnconfirmed(true);
+            }
             boolean saved = store.isStatusSavedUnlessCancelled(snapshot);
             if (!saved) {
-                log.warn("restore SUSPENDED after host form park failure refused runId={}", runId);
+                log.warn("restore SUSPENDED after pending failure refused runId={}", runId);
             }
             return saved;
         } catch (RuntimeException ex) {
-            log.warn("restore SUSPENDED after host form park failure failed runId={}", runId, ex);
+            log.warn("restore SUSPENDED after pending failure failed runId={}", runId, ex);
             return false;
         }
     }

@@ -89,6 +89,7 @@ class ExcelEditConfirmGateIntegrationTest {
                 List.of(), provider, Runnable::run);
         this.gate.setPreflight(this.preflight);
         ToolRegistry toolRegistry = mock(ToolRegistry.class);
+        SpToolCallingManagerTestFactory.stubRegisteredCallbacks(toolRegistry);
         when(toolRegistry.channelOf("excel_edit")).thenReturn(ToolMeta.Channel.FRONTEND);
         when(toolRegistry.riskOf("excel_edit")).thenReturn(ToolMeta.RiskLevel.DANGER);
         when(toolRegistry.categoryOf("excel_edit")).thenReturn(ToolMeta.Category.W);

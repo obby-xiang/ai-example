@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.tools;
 
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
@@ -37,7 +36,7 @@ class AiToolsWorkspaceFactsTest {
     private final JobService jobService = mock(JobService.class);
 
     private final AiTools tools = new AiTools(mock(DefinitionService.class), this.taskService,
-            this.jobService, mock(RunStore.class), mock(DefinitionSlotCatalog.class));
+            this.jobService, mock(RunStore.class));
 
     @Test
     void pageLineComesFirstForSettingsPage() {
@@ -219,7 +218,7 @@ class AiToolsWorkspaceFactsTest {
 
     private AiTools toolsWithStore(ExportFilterDraftStore store) {
         AiTools tools = new AiTools(mock(DefinitionService.class), this.taskService,
-                this.jobService, mock(RunStore.class), mock(DefinitionSlotCatalog.class));
+                this.jobService, mock(RunStore.class));
         tools.setExportFilterDraftStore(store);
         return tools;
     }

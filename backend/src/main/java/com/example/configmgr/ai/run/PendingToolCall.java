@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.gate.HostLaunchFinalFact;
-import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.job.entity.Job;
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -42,7 +41,7 @@ public class PendingToolCall {
     public static final String CREATED_JOB_ID = "createdJobId";
 
     /**
-     * check_job_status 执行时从真实作业读取到的结构化状态在 ToolContext 与持久化条目中的键。
+     * 宿主启动工具已确认的结构化作业状态在持久化条目与台账中的键。
      */
     public static final String JOB_STATUS = "jobStatus";
 
@@ -243,8 +242,7 @@ public class PendingToolCall {
     private Long createdJobId;
 
     /**
-     * 唯一结构化作业状态存储：check_job_status 成功执行时的真实状态，以及宿主启动工具已确认的
-     * 作业状态（不从 resultText 反解）。
+     * 宿主启动工具已确认的结构化作业状态（不从 resultText 反解）。
      */
     @JsonProperty("jobStatus")
     private String jobStatus;
@@ -398,21 +396,6 @@ public class PendingToolCall {
     }
 
     /**
-     * 条目携带的结构化作业状态：仅成功的 {@code check_job_status} 且值属于真实
-     * {@link Job.JobStatus} 枚举时返回状态名；缺失、未知或非成功结局返回 null，不猜。
-     */
-    @JsonIgnore
-    public String effectiveJobStatus() {
-        if (effectiveOutcome() != ToolOutcome.OK
-                || !AiToolNames.CHECK_JOB_STATUS.equals(this.name)
-                || StringUtils.isBlank(this.jobStatus)) {
-            return null;
-        }
-        Job.JobStatus status = EnumUtils.getEnum(Job.JobStatus.class, this.jobStatus);
-        return status == null ? null : status.name();
-    }
-
-    /**
      * 启动工具的结构化作业状态：允许成功与非成功结局读取已确认状态，但值必须属于真实枚举；不猜。
      */
     @JsonIgnore
@@ -422,15 +405,6 @@ public class PendingToolCall {
         }
         Job.JobStatus status = EnumUtils.getEnum(Job.JobStatus.class, this.jobStatus);
         return status == null ? null : status.name();
-    }
-
-    /**
-     * 启动工具投影 {@code target.status}，check_job_status 继续投影 {@code target.jobStatus}。
-     */
-    @JsonIgnore
-    public String effectiveStructuredJobStatus() {
-        return HostLaunchFinalFact.isHostLaunchTool(this.name)
-                ? effectiveLaunchJobStatus() : effectiveJobStatus();
     }
 
     /**
@@ -492,7 +466,7 @@ public class PendingToolCall {
         out.put("resultText", this.resultText);
         out.put(CREATED_TASK_ID, this.createdTaskId == null ? null : String.valueOf(this.createdTaskId));
         out.put(CREATED_JOB_ID, this.createdJobId == null ? null : String.valueOf(this.createdJobId));
-        out.put(JOB_STATUS, effectiveStructuredJobStatus());
+        out.put(JOB_STATUS, effectiveLaunchJobStatus());
         out.put("executed", this.executed);
         out.put("executedBy", this.executedBy);
         out.put("claimedAtMs", Long.toString(this.claimedAtMs));

@@ -153,8 +153,6 @@ class AiToolsInvocationTest {
         }
         assertThat(all).doesNotContain(AiTools.LIST_CONFIG_DEFS_TOTAL_PREFIX);
 
-        String detail = aiTools.getConfigDef("MERP_HTAX_SS_140");
-        assertThat(detail).contains("配置定义: MERP_HTAX_SS_140").contains("taxRuleCode");
     }
 
     // ── 用例 2：工作区快照（无任务给提示，有任务给状态）──
@@ -244,17 +242,10 @@ class AiToolsInvocationTest {
         assertThat(firstId(nextTurn)).as("新一轮可再创建（幂等按轮作用域）").isNotEqualTo(firstId);
     }
 
-    // ── 用例 6：未知配置编码如实回报 ──
-
     @Test
-    void unknownConfigCodeIsReportedAsNotFound() {
-        // P0-1：get_config_def 对不存在的编码抛带码异常（不再返回"未找到"）
-        assertThatThrownBy(() -> aiTools.getConfigDef("NO_SUCH_DEF"))
-                .isInstanceOf(ResourceNotFoundException.class)
-                .hasMessageContaining("不存在: NO_SUCH_DEF");
-        assertThatThrownBy(() -> aiTools.checkJobStatus(999_999L, null))
-                .isInstanceOf(ResourceNotFoundException.class)
-                .hasMessageContaining("不存在: 999999");
+    void removedConfigAndJobToolsHaveNoMethods() {
+        assertThat(java.util.Arrays.stream(AiTools.class.getDeclaredMethods()).map(java.lang.reflect.Method::getName))
+                .doesNotContain("getConfigDef", "listTasks", "checkJobStatus");
     }
 
     @Test

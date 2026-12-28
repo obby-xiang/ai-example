@@ -117,6 +117,7 @@ class SpToolCallingManagerLaunchFactsTest {
 
     @BeforeEach
     void setUp() {
+        SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
         this.identity = RequestContextUtils.useContext(1L, 101L);
         RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
         snapshot.setContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()).toMap());

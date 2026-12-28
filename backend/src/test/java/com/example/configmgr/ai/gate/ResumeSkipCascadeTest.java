@@ -102,6 +102,7 @@ class ResumeSkipCascadeTest {
 
     @BeforeEach
     void setUp() {
+        SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
         when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
                 .thenReturn(new Prompt(List.of()));
         when(this.registry.of(RUN_ID)).thenReturn(this.emitter);

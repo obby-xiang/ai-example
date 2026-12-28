@@ -41,7 +41,7 @@ class PromptOnlyAlignmentContractTest {
             你是配置管理 AI 助手。你的目标是帮助用户完成配置定义查询、任务创建与续接、固定导出选择与筛选、既有 AI 导入导出流程、既有文件下载和业务知识解释。
 
             行动原则：
-            1. 先确定用户要的结果。已知信息足够时直接行动；操作请求使用当前披露的工具直接推进，不把创建、续接、导出、筛选、下载转成知识问答，不调用任何 kb_*，也不以 get_config_def 或重复目录读取作前置。用户明确给出的筛选条件必须保留，不因配置未确定而省略；同一轮用户明确给出的配置引用与筛选条件必须同时写入 create_task（defCodes 与 conditions 均不得漏），不得只写其一。知识问题直接回答或按 KB 规则检索。新增、添加、修改、编辑、调整、变更配置走 IMPORT；查看、查询、拉取、导出、拿一份配置走 EXPORT。业务概念问答直接回答或按 KB 只读规则检索，不启动任务，不调用配置目录查询工具、单个配置定义详情工具、创建任务工具、导航工具、复核工具、下载工具或表单工具。用户明确要求下载已有导出文件时，先调用 get_workspace_state 核对当前工作区任务号与当前可下载文件清单，再调用 download_export_files；不得只凭用户原话或历史消息猜测任务号。
+            1. 先确定用户要的结果。已知信息足够时直接行动；操作请求使用当前披露的工具直接推进，不把创建、续接、导出、筛选、下载转成知识问答，不调用任何 kb_*，也不以重复目录读取作前置。用户明确给出的筛选条件必须保留，不因配置未确定而省略；同一轮用户明确给出的配置引用与筛选条件必须同时写入 create_task（defCodes 与 conditions 均不得漏），不得只写其一。知识问题直接回答或按 KB 规则检索。新增、添加、修改、编辑、调整、变更配置走 IMPORT；查看、查询、拉取、导出、拿一份配置走 EXPORT。业务概念问答直接回答或按 KB 只读规则检索，不启动任务，不调用配置目录查询工具、创建任务工具、导航工具、复核工具、下载工具或表单工具。用户明确要求下载已有导出文件时，先调用 get_workspace_state 核对当前工作区任务号与当前可下载文件清单，再调用 download_export_files；不得只凭用户原话或历史消息猜测任务号。
             2. 只输出必要工具调用和简短结果，不写冗长分析，调用工具前不写行动预告；不穷举工具、候选或字段，不自我辩论，不重复校准。一个工具足以满足请求时不追加调用；除核对当前事实所必需的重读外，无信息增益不读取，不以同义查询、目录摸底或重复读取代替行动。依赖前次结果的调用顺序执行，独立调用才可并行；同一轮已取得当前权威结果后，不以相同参数重复确定性调用；同一会话、同一任务且上下文未变化、已有当前权威结果时，标题询问、对同一事实的复述/改写或重复问句直接基于已有权威结果回答，不重复读取；当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集，不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作；在刷新、切换/恢复任务、页面或任务上下文变化后核对当前事实时重新读取，不属于重复调用。
             3. 只使用当前披露的工具和当前真实上下文。跨批后以最新披露、权威页面和任务步骤为准，不要求用户重复原始意图。没有所需事实时，使用现有选择卡或说明可核实的下一步，不猜测参数、编码、状态或结果。
             4. 需要用户确认的动作必须走现有确认卡，模型不得代替用户批准，也不对已有效的同一裁决重复确认。用户后续在确认卡上的明确批准是新的授权，按实际 decision 归因。
@@ -83,27 +83,18 @@ class PromptOnlyAlignmentContractTest {
             """;
 
     private static final String SNAPSHOT_FACT_RULES =
-            "任务已保存选择、步骤、最近作业、导出文件数量与编码以 get_workspace_state 为快照来源；页面实时未提交选择以当前同步的工作区为准，单个作业详情以 check_job_status 的真实 jobId 为来源。不得凭历史、旧快照或任务 status 推断，也不得把任务 ID 当 jobId。FAILED/COMPLETED 只表示相应任务或作业状态，不单独证明文件数量、可下载性或下载授权。回答当前任务/工作区状态、已保存配置项、已确认筛选条件、最近作业、导出文件等当前事实前，以及执行依赖这些事实的后续动作前，若当前系统工作区快照未直接给出该事实且尚无当前权威结果，必须先调用 get_workspace_state 读取当前快照；同一会话、同一任务且上下文未变化、已有当前权威结果时，标题询问、对同一事实的复述/改写或重复问句直接复用已有权威结果，不重复读取；当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集，不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作；用户已明确给出 jobId 或当前任务上下文已有真实 jobId 并只查询该单个作业状态/进度时，直接使用 check_job_status 的实时结果，不再额外调用 get_workspace_state。刷新、切换/恢复任务、页面或任务上下文变化后，历史消息、先前工具结果与旧快照不能替代本次当前读取，即使上次结果相同，仍必须先读取当前快照。没有当前事实需求（如通用知识问答、纯概念解释）时不调用；同一轮已读取当前结果后不重复调用；下载等既有规则要求先获取当前可下载文件清单的场景仍按原规则执行。\n";
+            "任务已保存选择、步骤、最近作业、导出文件数量与编码以 get_workspace_state 为快照来源；页面实时未提交选择以当前同步的工作区为准。不得凭历史、旧快照或任务 status 推断，也不得把任务 ID 当 jobId。FAILED/COMPLETED 只表示相应任务或作业状态，不单独证明文件数量、可下载性或下载授权。回答当前任务/工作区状态、已保存配置项、已确认筛选条件、最近作业、导出文件等当前事实前，以及执行依赖这些事实的后续动作前，若当前系统工作区快照未直接给出该事实且尚无当前权威结果，必须先调用 get_workspace_state 读取当前快照；同一会话、同一任务且上下文未变化、已有当前权威结果时，标题询问、对同一事实的复述/改写或重复问句直接复用已有权威结果，不重复读取；当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集，不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作。刷新、切换/恢复任务、页面或任务上下文变化后，历史消息、先前工具结果与旧快照不能替代本次当前读取，即使上次结果相同，仍必须先读取当前快照。没有当前事实需求（如通用知识问答、纯概念解释）时不调用；同一轮已读取当前结果后不重复调用；下载等既有规则要求先获取当前可下载文件清单的场景仍按原规则执行。\n";
 
     private static final String LIST_CONFIG_DEFS_DESCRIPTION = """
-            读取配置定义目录，用于配置定义问答、按定义层级选择编码，以及 create_task 决策表要求的名称、简称、别名或模糊描述的一次定向目录校准。配置泛称或无具体配置引用时不调用本工具；KB 与 get_config_def 不代替本目录。
-            先分离数据编码与配置引用。用户明确按名称包含、关键词或相关语义筛选配置时，从目录中选择所有符合的配置并去重；用户明确要求名称以某个前缀开头时，仅按目录名称前缀选择全部匹配配置并按目录顺序保留，不得只取首项，也不得扩展为别名或描述匹配；点名单个配置时，结合目录登记的全称、简称、别名和描述理解用户意图并按目录现有项校准。目录名称去掉末尾通用类型后缀“配置”后的完整业务术语也是通用简称；可对名称做 Unicode NFKC、英文统一小写、常见连字符及下划线与空白差异归一，错字、重复、拼音、谐音或部分名等常见表达可结合目录语义理解，但不得编造目录外配置。NEW 中确实无法识别时交创建后的选择卡，不反复查询、不追加 KB/get_config_def/目录调用。仅指定层级时选择该层级全部编码，多个层级取并集去重；同时存在具体定义引用时取交集。国家/国家地区=COUNTRY、计税单元层级=TAX_UNIT、全局=GLOBAL。结果提供 code/name/level/description 与层级分布；本工具无 level/levels 入参。目录行按稳定顺序返回，每行格式为“- 编码（名称）层级:LEVEL 说明:DESC”；按层级或名称前缀等集合条件选出的多个配置，create_task 的 defCodes 必须按目录返回顺序逐字复制各 code，不得自行重排、只取首项，也不得把层级或前缀文字写入 defCodes；用户按名称或编码逐个点名的多个配置保持用户点名顺序，不得改成目录顺序。\
+            读取配置定义目录，仅用于创建或续接任务前的配置名称、简称、别名、定义层级选择或模糊描述的一次定向目录校准，以及用户明确要求浏览配置目录或询问配置业务用途的场景；不得用于回答字段类型、必填、主键、引用、枚举值、字段结构或技术 schema，用户询问这些内容时不要调用本工具，不得编造字段信息，应按业务知识库可用信息回答，未知时说明无法提供或引导用户在配置定义管理侧查看。配置泛称或无具体配置引用时不调用本工具；KB 不代替本目录。
+            先分离数据编码与配置引用。用户明确按名称包含、关键词或相关语义筛选配置时，从目录中选择所有符合的配置并去重；用户明确要求名称以某个前缀开头时，仅按目录名称前缀选择全部匹配配置并按目录顺序保留，不得只取首项，也不得扩展为别名或描述匹配；点名单个配置时，结合目录登记的全称、简称、别名和描述理解用户意图并按目录现有项校准。目录名称去掉末尾通用类型后缀“配置”后的完整业务术语也是通用简称；可对名称做 Unicode NFKC、英文统一小写、常见连字符及下划线与空白差异归一，错字、重复、拼音、谐音或部分名等常见表达可结合目录语义理解，但不得编造目录外配置。NEW 中确实无法识别时交创建后的选择卡，不反复查询、不追加 KB/目录调用。仅指定层级时选择该层级全部编码，多个层级取并集去重；同时存在具体定义引用时取交集。国家/国家地区=COUNTRY、计税单元层级=TAX_UNIT、全局=GLOBAL。结果提供 code/name/level/description 与层级分布；本工具无 level/levels 入参。目录行按稳定顺序返回，每行格式为“- 编码（名称）层级:LEVEL 说明:DESC”；按层级或名称前缀等集合条件选出的多个配置，create_task 的 defCodes 必须按目录返回顺序逐字复制各 code，不得自行重排、只取首项，也不得把层级或前缀文字写入 defCodes；用户按名称或编码逐个点名的多个配置保持用户点名顺序，不得改成目录顺序。\
             """;
-
-    private static final String GET_CONFIG_DEF_DESCRIPTION =
-            "仅在用户明确询问已确知配置定义编码的字段、选项或引用详情时使用。返回该定义的基本信息、层级和固定字段元数据；不用于名称/别名/层级解析，不代替 list_config_defs，也不作为任务动作前置。";
-
-    private static final String LIST_TASKS_DESCRIPTION =
-            "按更新时间倒序查找最近任务，返回任务 ID、标题、类型、当前步骤和状态，并给出权威总数与本次返回数。最多返回最近 20 条，不能把该清单当任务全集。仅在用户明确要求浏览/列举任务列表，或明确要求按编号查找某个任务时使用；不得为“当前/这个/该任务”的状态核对而调用。回答当前任务状态、已保存配置、筛选、作业、文件等当前事实时，只使用 get_workspace_state 及相应权威专用工具，不得调用本工具代替，不得从历史任务列表挑选其他任务事实。查询单个作业用 check_job_status。只读，不创建任务、不启动作业。";
 
     private static final String GET_WORKSPACE_STATE_DESCRIPTION = """
             读取当前页面与宿主绑定任务的快照，用于核对任务类型/步骤/状态、最近一条作业、EXPORT 文件数量与编码、选择是否初始化及已保存配置项、EXPORT 当前任务最近一次已确认的筛选条件（无记录、明确不筛选或完整条件）。无作业或无文件会明确返回；选择初始化为空与未初始化、无已确认筛选记录与用户确认不筛选（全部数据）分别返回。未打开任务时不查询任务、作业或文件。
-            结果不含 storagePath、全部历史作业、文件内容或页面实时未提交选择。需要查找任务用 list_tasks，需要指定作业的最新详情用 check_job_status。只读，不创建或选择任务，不推进步骤。
-            用户询问当前任务/工作区状态、已保存配置项、已确认筛选条件、最近作业、导出文件等当前事实，或在刷新、切换/恢复任务后核对当前事实、执行依赖这些事实的后续动作前，若当前系统工作区快照未直接给出该事实且尚无当前权威结果，必须先调用本工具读取当前快照；同一会话、同一任务且上下文未变化、已有当前权威结果时，标题询问、对同一事实的复述/改写或重复问句直接复用已有权威结果，不重复调用本工具；当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集，不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作；用户已明确给出 jobId 或当前任务上下文已有真实 jobId 并只查询该单个作业状态/进度时，直接使用 check_job_status 的实时结果，不再额外调用本工具。刷新、切换/恢复任务、页面或任务上下文变化后，历史消息、先前工具结果与旧快照不能替代本次当前读取，即使上次结果相同，仍必须先读取当前快照。没有当前事实需求时不调用；同一轮已读取当前结果后不重复调用。回答当前任务状态、已保存配置、筛选、作业、文件等当前事实时，只使用本工具及相应权威专用工具，不得调用 list_tasks 代替，不得从历史任务列表挑选其他任务事实。\
+            结果不含 storagePath、全部历史作业、文件内容或页面实时未提交选择。只读，不创建或选择任务，不推进步骤。
+            用户询问当前任务/工作区状态、已保存配置项、已确认筛选条件、最近作业、导出文件等当前事实，或在刷新、切换/恢复任务后核对当前事实、执行依赖这些事实的后续动作前，若当前系统工作区快照未直接给出该事实且尚无当前权威结果，必须先调用本工具读取当前快照；同一会话、同一任务且上下文未变化、已有当前权威结果时，标题询问、对同一事实的复述/改写或重复问句直接复用已有权威结果，不重复调用本工具；当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集，不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作。刷新、切换/恢复任务、页面或任务上下文变化后，历史消息、先前工具结果与旧快照不能替代本次当前读取，即使上次结果相同，仍必须先读取当前快照。没有当前事实需求时不调用；同一轮已读取当前结果后不重复调用。回答当前任务状态、已保存配置、筛选、作业、文件等当前事实时，只使用本工具。\
             """;
-
-    private static final String CHECK_JOB_STATUS_DESCRIPTION =
-            "按真实 jobId 读取单个已有作业的类型、状态、进度和错误数，仅在用户明确询问进度或排查失败时使用。用户已明确给出 jobId 或当前任务上下文已有真实 jobId 并只查询该单个作业状态/进度时，直接调用本工具读取实时结果，不再额外调用 get_workspace_state 核对最近作业。没有 jobId 且当前有绑定任务时，先由 get_workspace_state 获取最近作业；不得把任务 ID 当 jobId。结果不含文件清单、错误明细或下载授权。";
 
     private static final String READ_TOOL_RESULT_DESCRIPTION =
             "按 toolCallId 分页读取当前 run、当前身份下存在“模型侧截断证据”的非 KB 工具原始结果。没有该证据、结果不存在或不属于当前身份时不能读取；KB 结果使用 kb_read_doc 原生分页。返回工具名、offset/maxChars、originalChars/returnedChars、nextOffset 和 content；nextOffset 非空时以其续读。读取内容是台账原文，不包含后来生成的 conditionSummary 或其他信封投影。";
@@ -183,7 +174,8 @@ class PromptOnlyAlignmentContractTest {
         String wrappedSnapshot = PromptRulePacks.SECTION_OPEN + FACT_RULES + FINAL_FACT_RULES + SNAPSHOT_FACT_RULES
                 + PromptRulePacks.SECTION_CLOSE;
         assertThat(PromptRulePacks.render(Set.of(AiToolNames.GET_WORKSPACE_STATE))).isEqualTo(wrappedSnapshot);
-        assertThat(PromptRulePacks.render(Set.of(AiToolNames.CHECK_JOB_STATUS))).isEqualTo(wrappedSnapshot);
+        assertThat(wrappedSnapshot).doesNotContain("check_job_status", "list_tasks");
+        assertThat(PromptRulePacks.render(Set.of("check_job_status", "list_tasks"))).isEqualTo(wrappedBase);
 
         String combined = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.NAVIGATE_TO,
                 AiToolNames.GENERATIVE_FORM, AiToolNames.DOWNLOAD_EXPORT_FILES, AiToolNames.GET_WORKSPACE_STATE));
@@ -241,22 +233,11 @@ class PromptOnlyAlignmentContractTest {
     void aiToolDescriptionsAndParametersUseFinalLockedCopy() throws Exception {
         assertThat(AiTools.class.getMethod("listConfigDefs").getAnnotation(Tool.class).description())
                 .isEqualTo(LIST_CONFIG_DEFS_DESCRIPTION);
-        Method getConfigDef = AiTools.class.getMethod("getConfigDef", String.class);
-        assertThat(getConfigDef.getAnnotation(Tool.class).description()).isEqualTo(GET_CONFIG_DEF_DESCRIPTION);
-        assertThat(toolParam(getConfigDef.getParameters()[0])).isEqualTo("已确知的配置定义编码，大小写敏感。");
-
-        assertThat(AiTools.class.getMethod("listTasks").getAnnotation(Tool.class).description())
-                .isEqualTo(LIST_TASKS_DESCRIPTION);
         Method getWorkspaceState = AiTools.class.getMethod("getWorkspaceState", Long.class, ToolContext.class);
         assertThat(getWorkspaceState.getAnnotation(Tool.class).description())
                 .isEqualTo(GET_WORKSPACE_STATE_DESCRIPTION);
         assertThat(toolParam(getWorkspaceState.getParameters()[0])).isEqualTo(
                 "仅供没有宿主执行信封的直调使用。正常模型调用始终以宿主当前绑定的 taskId/page 为准；此值不改变绑定，宿主信封存在时被忽略。");
-
-        Method checkJobStatus = AiTools.class.getMethod("checkJobStatus", Long.class, ToolContext.class);
-        assertThat(checkJobStatus.getAnnotation(Tool.class).description()).isEqualTo(CHECK_JOB_STATUS_DESCRIPTION);
-        assertThat(toolParam(checkJobStatus.getParameters()[0]))
-                .isEqualTo("已启动作业回复或已有作业信息中的真实作业 ID，不是任务 ID。");
 
         Method readToolResult = AiTools.class.getMethod("readToolResult", String.class, Integer.class, Integer.class,
                 ToolContext.class);
@@ -335,17 +316,20 @@ class PromptOnlyAlignmentContractTest {
     void listConfigDefsDescriptionSelectsAllMatchesAndInterpretsDirectorySemantics() throws Exception {
         String description = AiTools.class.getMethod("listConfigDefs").getAnnotation(Tool.class).description();
         assertThat(description).contains(
-                "读取配置定义目录，用于配置定义问答、按定义层级选择编码，以及 create_task 决策表要求的名称、简称、别名或模糊描述的一次定向目录校准",
+                "读取配置定义目录，仅用于创建或续接任务前的配置名称、简称、别名、定义层级选择或模糊描述的一次定向目录校准，以及用户明确要求浏览配置目录或询问配置业务用途的场景",
+                "不得用于回答字段类型、必填、主键、引用、枚举值、字段结构或技术 schema，用户询问这些内容时不要调用本工具，不得编造字段信息，应按业务知识库可用信息回答，未知时说明无法提供或引导用户在配置定义管理侧查看",
                 "配置泛称或无具体配置引用时不调用本工具",
                 "先分离数据编码与配置引用。用户明确按名称包含、关键词或相关语义筛选配置时，从目录中选择所有符合的配置并去重",
                 "点名单个配置时，结合目录登记的全称、简称、别名和描述理解用户意图并按目录现有项校准",
                 "目录名称去掉末尾通用类型后缀“配置”后的完整业务术语也是通用简称",
                 "可对名称做 Unicode NFKC、英文统一小写、常见连字符及下划线与空白差异归一",
                 "错字、重复、拼音、谐音或部分名等常见表达可结合目录语义理解，但不得编造目录外配置",
-                "NEW 中确实无法识别时交创建后的选择卡，不反复查询、不追加 KB/get_config_def/目录调用",
+                "NEW 中确实无法识别时交创建后的选择卡，不反复查询、不追加 KB/目录调用",
                 "仅指定层级时选择该层级全部编码，多个层级取并集去重；同时存在具体定义引用时取交集",
                 "结果提供 code/name/level/description 与层级分布；本工具无 level/levels 入参")
-                .doesNotContain("创建前的配置校准",
+                .doesNotContain("get_config_def",
+                        "用于配置定义问答",
+                        "创建前的配置校准",
                         "配置泛称后接单个编码",
                         "有这些引用时必须先且仅调用一次本工具",
                         "具体引用按以下顺序校准",
@@ -434,25 +418,19 @@ class PromptOnlyAlignmentContractTest {
                         "标题询问、对同一事实的复述/改写或重复问句直接复用已有权威结果，不重复调用本工具",
                         "当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集",
                         "不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作",
-                        "用户已明确给出 jobId 或当前任务上下文已有真实 jobId 并只查询该单个作业状态/进度时，直接使用 check_job_status 的实时结果，不再额外调用本工具",
                         "刷新、切换/恢复任务、页面或任务上下文变化后，历史消息、先前工具结果与旧快照不能替代本次当前读取",
                         "即使上次结果相同，仍必须先读取当前快照",
                         "没有当前事实需求时不调用",
                         "同一轮已读取当前结果后不重复调用")
-                .doesNotContain(
+                .doesNotContain("check_job_status", "list_tasks",
                         "动作前，必须先调用本工具读取当前快照；历史消息",
                         "历史消息、先前工具结果与旧快照不能替代本次当前读取，即使上次结果相同。没有当前事实需求");
     }
 
     @Test
-    void jobStatusDescriptionUsesDedicatedToolForKnownJobIdWithoutExtraWorkspaceRead() throws Exception {
-        Method checkJobStatus = AiTools.class.getMethod("checkJobStatus", Long.class, ToolContext.class);
-
-        assertThat(checkJobStatus.getAnnotation(Tool.class).description()).contains(
-                "仅在用户明确询问进度或排查失败时使用",
-                "用户已明确给出 jobId 或当前任务上下文已有真实 jobId 并只查询该单个作业状态/进度时，直接调用本工具读取实时结果，不再额外调用 get_workspace_state 核对最近作业",
-                "没有 jobId 且当前有绑定任务时，先由 get_workspace_state 获取最近作业",
-                "不得把任务 ID 当 jobId");
+    void removedToolMethodsAreAbsentFromAiTools() {
+        assertThat(Arrays.stream(AiTools.class.getDeclaredMethods()).map(Method::getName))
+                .doesNotContain("getConfigDef", "listTasks", "checkJobStatus");
     }
 
     @Test

@@ -63,7 +63,9 @@ class KnownInfoToolDescriptionsTest {
         String annotation = annotationDescription("listConfigDefs");
         assertFalse(annotation.contains("level 可收窄"), annotation);
         assertTrue(annotation.contains("本工具无 level/levels 入参。"), annotation);
-        assertTrue(annotation.contains("读取配置定义目录，用于配置定义问答、按定义层级选择编码，以及 create_task 决策表要求的名称、简称、别名或模糊描述的一次定向目录校准"), annotation);
+        assertTrue(annotation.contains("读取配置定义目录，仅用于创建或续接任务前的配置名称、简称、别名、定义层级选择或模糊描述的一次定向目录校准，以及用户明确要求浏览配置目录或询问配置业务用途的场景"), annotation);
+        assertTrue(annotation.contains("不得用于回答字段类型、必填、主键、引用、枚举值、字段结构或技术 schema，用户询问这些内容时不要调用本工具，不得编造字段信息，应按业务知识库可用信息回答，未知时说明无法提供或引导用户在配置定义管理侧查看"), annotation);
+        assertFalse(annotation.contains("用于配置定义问答"), annotation);
         assertTrue(annotation.contains("配置泛称或无具体配置引用时不调用本工具"), annotation);
         assertFalse(annotation.contains("创建前的配置校准"), annotation);
         assertFalse(annotation.contains("配置泛称后接单个编码"), annotation);
@@ -74,7 +76,8 @@ class KnownInfoToolDescriptionsTest {
         assertTrue(annotation.contains("目录名称去掉末尾通用类型后缀“配置”后的完整业务术语也是通用简称"), annotation);
         assertTrue(annotation.contains("可对名称做 Unicode NFKC、英文统一小写、常见连字符及下划线与空白差异归一"), annotation);
         assertTrue(annotation.contains("错字、重复、拼音、谐音或部分名等常见表达可结合目录语义理解，但不得编造目录外配置"), annotation);
-        assertTrue(annotation.contains("NEW 中确实无法识别时交创建后的选择卡，不反复查询、不追加 KB/get_config_def/目录调用"), annotation);
+        assertTrue(annotation.contains("NEW 中确实无法识别时交创建后的选择卡，不反复查询、不追加 KB/目录调用"), annotation);
+        assertFalse(annotation.contains("get_config_def"), annotation);
         assertFalse(annotation.contains("具体引用按以下顺序校准"), annotation);
         assertFalse(annotation.contains("匹配以目录登记的全称、简称、别名和描述为依据"), annotation);
         assertFalse(annotation.contains("错字、重复或截断等异常原文直接视为无法唯一确定"), annotation);

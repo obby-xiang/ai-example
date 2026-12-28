@@ -87,6 +87,7 @@ class KnowledgeReadDeduplicationTest {
 
     @BeforeEach
     void setUp() {
+        SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
         this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
         RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
         snapshot.setTenantId(1L);

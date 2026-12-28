@@ -186,7 +186,7 @@ class TerminalToolPairingTest {
 	}
 
 	@Test
-	void failureHistoryCarriesStructuredJobStatusForSettledCheckJobStatus() throws Exception {
+	void failureHistoryOmitsRemovedCheckJobStatusFact() throws Exception {
 		ResilientChatService service = service();
 		PendingToolCall check = pending(CALL_A);
 		check.setName("check_job_status");
@@ -209,7 +209,7 @@ class TerminalToolPairingTest {
 			.orElseThrow(() -> new AssertionError("历史缺少工具响应配对"));
 		ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(paired.getResponses().getFirst().responseData());
 		assertThat(envelope.message()).isEqualTo("作业 #41 [EXPORT] 状态:RUNNING 进度:1/4 错误:0");
-		assertThat(envelope.target()).containsEntry("jobId", "41").containsEntry("jobStatus", "FAILED");
+		assertThat(envelope.target()).containsEntry("jobId", "41").doesNotContainKey("jobStatus");
 	}
 
 	@Test

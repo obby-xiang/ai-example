@@ -19,23 +19,12 @@ class AiToolsControlFlowTest {
     private final AiTools tools = new AiTools(definitionService, taskService, mock(JobService.class));
 
     @Test
-    void emptyCatalogTaskAndWorkspaceBranchesKeepTheirText() {
+    void emptyCatalogAndWorkspaceBranchesKeepTheirText() {
         when(definitionService.findAll()).thenReturn(List.of());
-        when(taskService.findAll()).thenReturn(List.of());
 
         assertThat(tools.listConfigDefs()).isEqualTo(AiTools.LIST_CONFIG_DEFS_EMPTY_TEXT);
-        assertThat(tools.listTasks()).isEqualTo(AiTools.LIST_TASKS_EMPTY_TEXT);
         assertThat(tools.getWorkspaceState(null))
                 .startsWith("页面：任务中心（tasks）\n")
                 .contains("当前未打开任何任务；本结果不含任务、作业或文件信息。");
-
-        ConfigDefinition definition = new ConfigDefinition();
-        definition.setCode("DOC");
-        definition.setName("文档");
-        definition.setLevel(ConfigDefinition.ConfigLevel.GLOBAL);
-        definition.setDescription("既有说明");
-        definition.setFields(null);
-        when(definitionService.findByCode("DOC")).thenReturn(definition);
-        assertThat(tools.getConfigDef("DOC")).contains("说明: 既有说明");
     }
 }

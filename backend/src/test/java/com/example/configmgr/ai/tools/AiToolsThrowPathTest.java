@@ -73,19 +73,11 @@ class AiToolsThrowPathTest {
 
     @Test
     void readPathNotFoundThrowsWithResourceNotFoundCode() {
-        assertThatThrownBy(() -> aiTools.getConfigDef("NO_SUCH_DEF"))
-                .isInstanceOfSatisfying(ResourceNotFoundException.class, ex -> {
-                    assertThat(ex.getCode()).isEqualTo(ResourceNotFoundException.DEFAULT_CODE);
-                    assertThat(ex.getMessage()).contains("不存在: NO_SUCH_DEF");
-                });
         assertThatThrownBy(() -> aiTools.getWorkspaceState(999999L))
                 .isInstanceOfSatisfying(ResourceNotFoundException.class, ex -> {
                     assertThat(ex.getCode()).isEqualTo(ResourceNotFoundException.DEFAULT_CODE);
                     assertThat(ex.getMessage()).contains("任务 不存在: 999999");
                 });
-        assertThatThrownBy(() -> aiTools.checkJobStatus(999999L, null))
-                .isInstanceOf(ResourceNotFoundException.class)
-                .hasMessageContaining("不存在");
     }
 
     // ───────────────────────── helpers ─────────────────────────

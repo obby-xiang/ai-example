@@ -17,7 +17,7 @@ class RunStoreJobFactTest {
     private final RunStore store = new RunStore(this.fake.redis, new AiProperties());
 
     @Test
-    void executionLedgerRoundTripPreservesStructuredJobStatus() throws Exception {
+    void executionLedgerOmitsRemovedCheckJobStatusFact() throws Exception {
         PendingToolCall pending = new PendingToolCall();
         pending.setToolCallId("call-job-status");
         pending.setName("check_job_status");
@@ -33,7 +33,7 @@ class RunStoreJobFactTest {
                     "作业 #41 [EXPORT] 状态:RUNNING 进度:1/4 错误:0");
 
             assertThat(this.store.ledger("run-job-status-ledger")).singleElement().satisfies(record ->
-                    assertThat(record).containsEntry("jobStatus", "FAILED"));
+                    assertThat(record).doesNotContainKey("jobStatus"));
         }
     }
 

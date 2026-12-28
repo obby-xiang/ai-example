@@ -352,6 +352,7 @@ class SpToolCallingManagerImportPrecheckTest {
     }
 
     private SpToolCallingManager manager(AiProperties properties, ExecutorService toolTimeoutExecutor) {
+        SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
         SpToolCallingManager created = new SpToolCallingManager(this.store, this.registry, this.gate,
                 this.toolRegistry, new MessageJsonCodec(), new ToolActivityBeacon(), this.cancellations,
                 new ToolResultLimiter(properties), List.of(), this.preflight, null, null, null, properties,

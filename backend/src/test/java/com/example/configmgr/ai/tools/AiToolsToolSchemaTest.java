@@ -32,39 +32,24 @@ class AiToolsToolSchemaTest {
     }
 
     @Test
-    void checkJobStatusSchemaExposesOnlyJobIdAndKeepsToolContextHidden() throws Exception {
-        ToolCallback checkJobStatus = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
-                        .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
-                .filter(callback -> AiToolNames.CHECK_JOB_STATUS.equals(callback.getToolDefinition().name()))
-                .findFirst()
-                .orElseThrow();
+    void removedConfigAndTaskJobToolsAreNotDeclared() {
+        List<ToolCallback> callbacks = List.of(MethodToolCallbackProvider.builder()
+                .toolObjects(new AiTools(null, null, null))
+                .build()
+                .getToolCallbacks());
+        List<String> names = new ArrayList<>();
+        for (ToolCallback callback : callbacks) {
+            names.add(callback.getToolDefinition().name());
+        }
 
-        JsonNode document = AiJsonUtils.OBJECT_MAPPER.readTree(checkJobStatus.getToolDefinition().inputSchema());
-        List<String> propertyNames = new ArrayList<>();
-        document.path("properties").fieldNames().forEachRemaining(propertyNames::add);
-        assertThat(propertyNames).containsExactly("jobId");
-        assertThat(checkJobStatus.getToolDefinition().description())
-                .contains("状态", "进度", "错误数", "不得把任务 ID 当 jobId");
+        assertThat(names).doesNotContain("get_config_def", "list_tasks", "check_job_status");
+        assertThat(AiToolNames.ALL).hasSize(17)
+                .doesNotContain("get_config_def", "list_tasks", "check_job_status");
+        assertThat(callbacks).hasSize(14);
     }
 
     @Test
-    void listTasksDescriptionRestrictsUseToExplicitTaskListBrowseOrLookup() throws Exception {
-        ToolCallback listTasks = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
-                        .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
-                .filter(callback -> AiToolNames.LIST_TASKS.equals(callback.getToolDefinition().name()))
-                .findFirst()
-                .orElseThrow();
-
-        assertThat(listTasks.getToolDefinition().description())
-                .contains("仅在用户明确要求浏览/列举任务列表，或明确要求按编号查找某个任务时使用")
-                .contains("不得为“当前/这个/该任务”的状态核对而调用")
-                .contains("只使用 get_workspace_state 及相应权威专用工具，不得调用本工具代替")
-                .contains("不得从历史任务列表挑选其他任务事实")
-                .doesNotContain("已知任务需要工作区快照时用 get_workspace_state");
-    }
-
-    @Test
-    void getWorkspaceStateDescriptionSeparatesStableReuseFromFreshReadAndForbidsListTasksSubstitution() throws Exception {
+    void getWorkspaceStateDescriptionSeparatesStableReuseFromFreshReadAndOwnsJobFacts() throws Exception {
         ToolCallback getWorkspaceState = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
                         .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
                 .filter(callback -> AiToolNames.GET_WORKSPACE_STATE.equals(callback.getToolDefinition().name()))
@@ -78,29 +63,13 @@ class AiToolsToolSchemaTest {
                 .contains("标题询问、对同一事实的复述/改写或重复问句直接复用已有权威结果，不重复调用本工具")
                 .contains("当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集")
                 .contains("不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作")
-                .contains("用户已明确给出 jobId 或当前任务上下文已有真实 jobId 并只查询该单个作业状态/进度时，直接使用 check_job_status 的实时结果，不再额外调用本工具")
                 .contains("刷新、切换/恢复任务、页面或任务上下文变化后，历史消息、先前工具结果与旧快照不能替代本次当前读取")
                 .contains("即使上次结果相同，仍必须先读取当前快照")
                 .contains("没有当前事实需求时不调用")
                 .contains("同一轮已读取当前结果后不重复调用")
-                .contains("只使用本工具及相应权威专用工具，不得调用 list_tasks 代替")
-                .contains("不得从历史任务列表挑选其他任务事实")
+                .contains("回答当前任务状态、已保存配置、筛选、作业、文件等当前事实时，只使用本工具。")
+                .doesNotContain("check_job_status", "list_tasks")
                 .doesNotContain("动作前，必须先调用本工具读取当前快照；历史消息");
-    }
-
-    @Test
-    void checkJobStatusDescriptionDirectsKnownJobIdToDedicatedToolWithoutExtraWorkspaceRead() throws Exception {
-        ToolCallback checkJobStatus = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
-                        .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
-                .filter(callback -> AiToolNames.CHECK_JOB_STATUS.equals(callback.getToolDefinition().name()))
-                .findFirst()
-                .orElseThrow();
-
-        assertThat(checkJobStatus.getToolDefinition().description())
-                .contains("仅在用户明确询问进度或排查失败时使用")
-                .contains("用户已明确给出 jobId 或当前任务上下文已有真实 jobId 并只查询该单个作业状态/进度时，直接调用本工具读取实时结果，不再额外调用 get_workspace_state 核对最近作业")
-                .contains("没有 jobId 且当前有绑定任务时，先由 get_workspace_state 获取最近作业")
-                .contains("不得把任务 ID 当 jobId");
     }
 
     @Test

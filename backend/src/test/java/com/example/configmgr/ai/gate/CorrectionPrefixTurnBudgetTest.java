@@ -88,6 +88,7 @@ class CorrectionPrefixTurnBudgetTest {
 
     @BeforeEach
     void setUp() {
+        SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
         this.snapshot = new RunSnapshot();
         this.snapshot.setRunId(RUN_ID);
         this.snapshot.setSessionId(SESSION_ID);

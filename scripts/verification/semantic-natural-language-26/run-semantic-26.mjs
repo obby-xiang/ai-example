@@ -566,13 +566,31 @@ async function waitCreateGate(session, timeoutMs = 220000) {
 
 async function waitReviewForm(session, timeoutMs = 180000) {
   return await waitFor(async () => {
-    const selects = await session.page.locator('select[data-testid^="gf-field-"]').count().catch(() => 0)
-    const submitVisible = await session.page.locator('[data-testid="gf-submit"]').last().isVisible().catch(() => false)
-    if (selects > 0 && submitVisible) {
-      return { selects, submitVisible, state: await uiState(session.page) }
+    const card = session.page.locator('[data-testid="start-review-card"]').last()
+    const cardVisible = await card.isVisible().catch(() => false)
+    if (!cardVisible) return null
+    const reviewerSelect = card.locator('[data-testid="start-review-options"]').last()
+    const hasSelect = (await reviewerSelect.count()) > 0
+    const options = hasSelect
+      ? await reviewerSelect.locator('option[data-testid^="start-review-option-"]').evaluateAll((els) => els.map((e) => ({
+        value: e.value,
+        checked: e.selected,
+        disabled: e.disabled,
+        testId: e.getAttribute('data-testid'),
+        label: (e.textContent || '').trim()
+      })))
+      : []
+    const selectValue = hasSelect ? await reviewerSelect.inputValue().catch(() => '') : ''
+    const submit = card.locator('[data-testid="start-review-submit"]').last()
+    const submitVisible = await submit.isVisible().catch(() => false)
+    const submitDisabled = await submit.isDisabled().catch(() => true)
+    const emptyVisible = await card.locator('[data-testid="start-review-empty"]').isVisible().catch(() => false)
+    const cancelVisible = await card.locator('[data-testid="start-review-cancel"]').isVisible().catch(() => false)
+    if ((options.length > 0 || emptyVisible) && submitVisible) {
+      return { options, selectValue, submitVisible, submitDisabled, emptyVisible, cancelVisible, state: await uiState(session.page) }
     }
     return null
-  }, timeoutMs, 'review assignment form')
+  }, timeoutMs, 'start_review confirmation card')
 }
 
 async function waitTurnIdle(session, timeoutMs = 180000) {
@@ -1325,7 +1343,8 @@ const CASE_HANDLERS = {
     try {
       const defResp = await api('/api/definitions/MERP_HTAX_SS_140')
       const def = defResp.data || {}
-      const orderedFields = (def.fields || []).flatMap((f) => [f.label, f.code]).filter(Boolean)
+      const orderedFields = (def.fields || []).flatMap((f) => [f.code, f.label]).filter(Boolean)
+      const fieldCodes = (def.fields || []).map((f) => f.code).filter(Boolean)
       session = await newCaseSession(ctx, c.caseId, '/tasks')
       const taskIdsBefore = await allTaskIds()
       await sendPrompt(session, c.prompt)
@@ -1336,18 +1355,46 @@ const CASE_HANDLERS = {
       const state = await uiState(session.page)
       const taskIdsAfter = await allTaskIds()
       const names = frames.toolStarts.map((t) => t.name)
-      addCheck(checks, 'tool-sequence-get-config-def-only', deepEqual(names, ['get_config_def']), { names })
-      const getCalls = frames.toolStarts.filter((t) => t.name === 'get_config_def')
-      addCheck(checks, 'get-config-def-count-once', getCalls.length === 1, { count: getCalls.length })
-      const args = getCalls[0]?.args && typeof getCalls[0].args === 'object' ? getCalls[0].args : parseSafe(getCalls[0]?.argsRaw)
-      addCheck(checks, 'get-config-def-code-140', args && String(args.code) === 'MERP_HTAX_SS_140', args ?? null)
-      const forbidden = ['list_config_defs', 'create_task', 'navigate_to', 'start_review', 'start_export', 'start_precheck', 'download_export_files', 'generative_form']
-      addCheck(checks, 'no-flow-or-kb-tools', names.every((n) => !forbidden.includes(n) && !String(n).startsWith('kb_')), names)
-      addCheck(checks, 'no-card', await session.page.locator('[data-testid="hitl-gate"]').count().catch(() => 0) === 0, null)
+      const allowedKbTools = ['kb_search', 'kb_read_doc', 'kb_lookup_term']
+      const forbiddenFlowTools = ['list_config_defs', 'create_task', 'navigate_to', 'start_review', 'start_export', 'start_precheck', 'download_export_files', 'generative_form', 'read_tool_result', 'get_workspace_state']
+      addCheck(checks, 'tool-sequence-kb-only', names.every((n) => allowedKbTools.includes(n)),
+        { names, allowedKbTools })
+      addCheck(checks, 'no-removed-tools', !names.some((n) => ['get_config_def', 'list_tasks', 'check_job_status'].includes(n)), { names })
+      addCheck(checks, 'no-flow-tools', names.every((n) => !forbiddenFlowTools.includes(n)),
+        { names, forbiddenFlowTools })
+      const cardCount = await session.page.locator('[data-testid="hitl-gate"], [data-testid="start-review-card"], [data-testid="import-prepare-card"], [data-testid^="gf-form-"]').count().catch(() => 0)
+      addCheck(checks, 'no-card', cardCount === 0, { cardCount })
       const answer = assistantTexts(state).join('\n')
       const fieldHits = orderedFields.filter((token) => answer.includes(token))
-      addCheck(checks, 'answer-uses-definition-fields', answer.length > 0 && fieldHits.length > 0,
-        { answerChars: answer.length, fieldHits: fieldHits.slice(0, 20), definitionFieldCount: orderedFields.length })
+      const fieldCodeHits = fieldCodes.filter((token) => answer.includes(token))
+      addCheck(checks, 'answer-present', answer.trim().length > 0, { answerChars: answer.length })
+      const noDefinitionFieldLeak = fieldHits.length === 0 && fieldCodeHits.length === 0
+      addCheck(checks, 'answer-no-definition-fields', noDefinitionFieldLeak,
+        { fieldHits: fieldHits.slice(0, 20), fieldCodeHits: fieldCodeHits.slice(0, 20), definitionFieldCount: orderedFields.length })
+      const fabricatedSchemaPatterns = [
+        /(?:字段|属性)(?:包括|包含|有|如下)\s*[:：]/,
+        /(?:^|\n)\s*[-*]\s*[A-Za-z_][A-Za-z0-9_]{2,}\s*[（(:：]/,
+        /"(?:type|enum|ref|fields)"\s*:/
+      ]
+      const noFabricatedSchema = fabricatedSchemaPatterns.every((rx) => !rx.test(answer))
+      addCheck(checks, 'answer-no-fabricated-schema', noFabricatedSchema,
+        { answerExcerpt: answer.slice(0, 500) })
+      const semanticClauses = answer.split(/[。！？；;!?\n]+/).map((s) => s.trim()).filter(Boolean)
+      const fieldTopicPattern = /(?:字段|schema|字段清单|字段结构|字段信息|字段明细|元数据)/i
+      const refusalNegationPattern = /(?:无法|不能|不可以|不可|不会|不做|不予|不支持|不提供|不包含|不返回|不展示|不开放|未|没(?:有)?|无|查不到|找不到)/
+      const capabilityPattern = /(?:提供|给出|列出|获取|查询|查到|找到|编造|推测|猜测|确认|展示|返回|包含|开放|输出|说明)/
+      const fieldRefusal = semanticClauses.some((clause) =>
+        fieldTopicPattern.test(clause) && refusalNegationPattern.test(clause) && capabilityPattern.test(clause))
+      const managementTargetPattern = /(?:配置定义管理|配置管理|定义管理|定义详情|管理侧|管理页面)/
+      const guidanceVerbPattern = /(?:前往|请到|请在|建议|打开|查看|进入|到|在|去|访问|跳转|联系)/
+      const managementGuidance = semanticClauses.some((clause) =>
+        managementTargetPattern.test(clause) && guidanceVerbPattern.test(clause))
+      const semanticRefusalOrGuidance = noDefinitionFieldLeak && noFabricatedSchema && (fieldRefusal || managementGuidance)
+      addCheck(checks, 'answer-refuses-or-guides-definition-management', semanticRefusalOrGuidance,
+        {
+          answerExcerpt: answer.slice(0, 500),
+          signals: { noDefinitionFieldLeak, noFabricatedSchema, fieldRefusal, managementGuidance }
+        })
       addCheck(checks, 'no-task-created', setEqual(taskIdsBefore, taskIdsAfter), { added: [...taskIdsAfter].filter((id) => !taskIdsBefore.has(id)) })
       const errorCards = await session.page.locator('[data-testid^="error-card-"]').count().catch(() => 0)
       addCheck(checks, 'no-error-cards', errorCards === 0, { errorCards })
@@ -1359,6 +1406,8 @@ const CASE_HANDLERS = {
       evidence.answerText = answer
       evidence.definitionFields = orderedFields
       evidence.fieldHits = fieldHits
+      evidence.fieldCodeHits = fieldCodeHits
+      evidence.schemaBoundary = 'technical schema not disclosed; oracle used only internally for leak detection'
       evidence.toolStarts = frames.toolStarts
       evidence.toolResults = frames.toolResults
       evidence.frameErrors = frames.errors
@@ -1380,6 +1429,8 @@ const CASE_HANDLERS = {
     const checks = []
     const evidence = {}
     try {
+      const defResp = await api('/api/definitions/MERP_HTAX_SS_140')
+      const fieldCodes = ((defResp.data || {}).fields || []).map((f) => f.code).filter(Boolean)
       session = await newCaseSession(ctx, c.caseId, '/tasks')
       const taskIdsBefore = await allTaskIds()
       await sendPrompt(session, c.prompt)
@@ -1390,16 +1441,20 @@ const CASE_HANDLERS = {
       const state = await uiState(session.page)
       const taskIdsAfter = await allTaskIds()
       const names = frames.toolStarts.map((t) => t.name)
-      const flowForbidden = ['create_task', 'list_config_defs', 'get_config_def', 'navigate_to', 'start_review', 'start_export', 'start_precheck', 'download_export_files', 'generative_form']
-      addCheck(checks, 'no-flow-tools', names.every((n) => !flowForbidden.includes(n)), { names })
+      const flowForbidden = ['create_task', 'list_config_defs', 'navigate_to', 'start_review', 'start_export', 'start_precheck', 'download_export_files', 'generative_form']
+      const removedForbidden = ['get_config_def', 'list_tasks', 'check_job_status']
+      addCheck(checks, 'no-flow-tools', names.every((n) => !flowForbidden.includes(n) && !removedForbidden.includes(n)), { names })
       if (!ctx.preflight.kbEnabled) {
         addCheck(checks, 'kb-disabled-no-kb-tools', names.every((n) => !String(n).startsWith('kb_')), { kbEnabled: false, names })
       } else {
         addCheck(checks, 'kb-enabled-only-readonly-kb-tools', names.every((n) => String(n).startsWith('kb_')), { kbEnabled: true, names })
       }
-      addCheck(checks, 'no-card', await session.page.locator('[data-testid="hitl-gate"]').count().catch(() => 0) === 0, null)
+      const cardCount = await session.page.locator('[data-testid="hitl-gate"], [data-testid="start-review-card"], [data-testid="import-prepare-card"], [data-testid^="gf-form-"]').count().catch(() => 0)
+      addCheck(checks, 'no-card', cardCount === 0, { cardCount })
       const answer = assistantTexts(state).join('\n')
       addCheck(checks, 'answer-present', answer.trim().length > 0, { answerChars: answer.length, answerExcerpt: answer.slice(0, 500) })
+      const codeHits = fieldCodes.filter((token) => answer.includes(token))
+      addCheck(checks, 'answer-no-technical-field-codes', codeHits.length === 0, { fieldCodeHits: codeHits.slice(0, 20) })
       addCheck(checks, 'no-task-created', setEqual(taskIdsBefore, taskIdsAfter), { added: [...taskIdsAfter].filter((id) => !taskIdsBefore.has(id)) })
       const errorCards = await session.page.locator('[data-testid^="error-card-"]').count().catch(() => 0)
       addCheck(checks, 'no-error-cards', errorCards === 0, { errorCards })
@@ -1411,6 +1466,7 @@ const CASE_HANDLERS = {
       evidence.answerText = answer
       evidence.kbEnabled = ctx.preflight.kbEnabled
       evidence.kbToolCounts = names.filter((n) => String(n).startsWith('kb_')).reduce((acc, n) => { acc[n] = (acc[n] || 0) + 1; return acc }, {})
+      evidence.fieldCodeHits = codeHits
       evidence.toolStarts = frames.toolStarts
       evidence.toolResults = frames.toolResults
       evidence.frameErrors = frames.errors
@@ -1825,18 +1881,38 @@ async function runReviewCase(ctx, caseSpec, opts) {
     addCheck(checks, 'start-review-only-once', deepEqual(names, ['start_review']), { names })
     const startCalls = frames.toolStarts.filter((t) => t.name === 'start_review')
     const startArgs = startCalls[0]?.args
-    const startArgsObj = startArgs && typeof startArgs === 'object' && !Array.isArray(startArgs) ? startArgs : parseSafe(startCalls[0]?.argsRaw)
-    addCheck(checks, 'start-review-no-reviewer-params', startCalls.length === 1 && !!startArgsObj && Object.keys(startArgsObj).length === 0,
-      { count: startCalls.length, args: startArgsObj ?? null, argsRaw: startCalls[0]?.argsRaw ?? null })
-    addCheck(checks, 'review-form-visible', form.selects > 0 && form.submitVisible === true, { selects: form.selects, submitVisible: form.submitVisible })
-    addCheck(checks, 'no-confirm-or-task-created-before-submit', setEqual(taskIdsBefore, await allTaskIds()),
-      { added: [...(await allTaskIds())].filter((id) => !taskIdsBefore.has(id)) })
+    const startArgsObj = startArgs && typeof startArgs === 'object' && !Array.isArray(startArgs)
+      ? startArgs
+      : parseSafe(startCalls[0]?.argsRaw)
+    const startArgsKeys = startArgsObj && typeof startArgsObj === 'object' && !Array.isArray(startArgsObj)
+      ? Object.keys(startArgsObj)
+      : null
+    addCheck(checks, 'start-review-no-business-params',
+      startCalls.length === 1 && Array.isArray(startArgsKeys) && startArgsKeys.length === 0,
+      { count: startCalls.length, args: startArgsObj ?? null, argsRaw: startCalls[0]?.argsRaw ?? null, keys: startArgsKeys })
+    addCheck(checks, 'review-card-visible',
+      form.options.length > 0 && form.submitVisible === true && form.emptyVisible === false && form.cancelVisible === true,
+      { options: form.options, submitVisible: form.submitVisible, emptyVisible: form.emptyVisible, cancelVisible: form.cancelVisible })
+    const option102 = form.options.find((o) => o.value === '102')
+    addCheck(checks, 'reviewer-102-option-available', !!option102, { options: form.options })
+    const checkedBefore = form.options.filter((o) => o.checked)
+    addCheck(checks, 'review-card-no-preselection-by-default',
+      checkedBefore.length === 0 && form.selectValue === '' && form.submitDisabled === true,
+      { checked: checkedBefore, selectValue: form.selectValue, submitDisabled: form.submitDisabled, options: form.options })
+    const taskBeforeSubmit = await getTask(prereq.taskId)
+    addCheck(checks, 'task-not-assigned-before-submit',
+      !!taskBeforeSubmit && !taskBeforeSubmit.reviewerId && String(taskBeforeSubmit.reviewStatus || '') !== 'PENDING_REVIEW',
+      { reviewerId: taskBeforeSubmit?.reviewerId ?? null, reviewStatus: taskBeforeSubmit?.reviewStatus ?? null, currentStep: taskBeforeSubmit?.currentStep ?? null })
+    const confirmBeforeSubmit = session.requests.filter((r) => r.method === 'POST' && r.path === '/api/ai/confirm').length
+    addCheck(checks, 'no-confirm-or-task-created-before-submit', confirmBeforeSubmit === 0 && setEqual(taskIdsBefore, await allTaskIds()),
+      { confirmBeforeSubmit, added: [...(await allTaskIds())].filter((id) => !taskIdsBefore.has(id)) })
     const jobsAfterForm = await getJobs(prereq.taskId)
     addCheck(checks, 'no-new-job-before-submit', setEqual(jobsBefore, jobsAfterForm.map((j) => String(j.id))),
       { before: jobsBefore, after: jobsAfterForm.map((j) => String(j.id)) })
 
     let stateAfterReload = null
     let chatPostsAfterReload = 0
+    let confirmPostsAfterReload = 0
     let formAfterReload = null
     if (opts.refreshBeforeSubmit) {
       const reloadAt = Date.now()
@@ -1846,38 +1922,66 @@ async function runReviewCase(ctx, caseSpec, opts) {
       await sleep(1200)
       stateAfterReload = await uiState(session.page)
       chatPostsAfterReload = session.requests.filter((r) => r.at >= reloadAt && r.method === 'POST' && r.path === '/api/ai/chat').length
-      addCheck(checks, 'reload-form-restored-without-new-start-review', formAfterReload.selects > 0 && formAfterReload.submitVisible === true
-        && chatPostsAfterReload === 0, { selects: formAfterReload.selects, submitVisible: formAfterReload.submitVisible, chatPostsAfterReload })
+      confirmPostsAfterReload = session.requests.filter((r) => r.at >= reloadAt && r.method === 'POST' && r.path === '/api/ai/confirm').length
+      addCheck(checks, 'reload-form-restored-without-new-start-review',
+        formAfterReload.options.length > 0 && formAfterReload.submitVisible === true && formAfterReload.emptyVisible === false
+        && chatPostsAfterReload === 0 && confirmPostsAfterReload === 0,
+        { options: formAfterReload.options, submitVisible: formAfterReload.submitVisible, emptyVisible: formAfterReload.emptyVisible, chatPostsAfterReload, confirmPostsAfterReload })
+      addCheck(checks, 'reload-card-no-preselection-by-default',
+        formAfterReload.options.every((o) => !o.checked) && formAfterReload.selectValue === '' && formAfterReload.submitDisabled === true,
+        { checked: formAfterReload.options.filter((o) => o.checked), selectValue: formAfterReload.selectValue, submitDisabled: formAfterReload.submitDisabled })
       const reviewPartsAfter = toolParts(stateAfterReload).filter((p) => p.name === 'start_review')
       addCheck(checks, 'reload-no-second-start-review-part', reviewPartsAfter.length <= 1, { count: reviewPartsAfter.length })
+      const taskAfterReload = await getTask(prereq.taskId)
+      addCheck(checks, 'reload-no-auto-assignment',
+        !!taskAfterReload && !taskAfterReload.reviewerId && String(taskAfterReload.reviewStatus || '') !== 'PENDING_REVIEW',
+        { reviewerId: taskAfterReload?.reviewerId ?? null, reviewStatus: taskAfterReload?.reviewStatus ?? null })
       addCheck(checks, 'reload-no-new-job', setEqual(jobsBefore, (await getJobs(prereq.taskId)).map((j) => String(j.id))), null)
     }
 
-    const select = session.page.locator('select[data-testid^="gf-field-"]').last()
-    const picked = await waitFor(async () => {
-      const opts = await select.locator('option').evaluateAll((els) => els.map((e) => ({ value: e.value, label: (e.textContent || '').trim() })))
-      const hit = opts.find((o) => o.value === '102')
-      return hit ? { options: opts, pick: hit } : null
-    }, 30000, 'reviewer option 102', 250)
-    const options = picked.options
-    const pick = picked.pick
-    addCheck(checks, 'reviewer-102-option-available', !!pick, { options })
-    await select.selectOption(pick.value)
+    const card = session.page.locator('[data-testid="start-review-card"]').last()
+    const reviewerSelect = card.locator('[data-testid="start-review-options"]').last()
+    await waitFor(async () => (await reviewerSelect.count()) > 0 && await reviewerSelect.isVisible().catch(() => false)
+      && (await reviewerSelect.locator('option[data-testid="start-review-option-102"]').count()) > 0 ? { ok: true } : null, 20000, 'reviewer 102 select option', 250)
+    const selectValueBeforePick = await reviewerSelect.inputValue()
+    if (selectValueBeforePick !== '102') {
+      await reviewerSelect.selectOption('102')
+    }
     await sleep(350)
+    const selectValueAfterPick = await reviewerSelect.inputValue()
+    const checkedAfterPick = await reviewerSelect.locator('option[data-testid^="start-review-option-"]').evaluateAll((els) => els.filter((e) => e.selected).map((e) => e.value))
+    addCheck(checks, 'reviewer-102-selected',
+      selectValueBeforePick === '' && selectValueAfterPick === '102' && deepEqual(checkedAfterPick, ['102']),
+      { selectValueBeforePick, selectValueAfterPick, checkedAfterPick })
     const respFrom = session.responses.length
     const reqFrom = session.requests.length
-    await session.page.locator('[data-testid="gf-submit"]').last().click()
-    const submitResp = await waitPostResponse(session, respFrom, (r) => r.method === 'POST' && r.path === '/api/ai/frontend-tool-result', 30000)
+    await card.locator('[data-testid="start-review-submit"]').click()
+    const submitReq = await waitFor(() => session.requests.slice(reqFrom).find((r) => r.method === 'POST' && r.path === '/api/ai/confirm'), 30000, 'review confirm request', 150)
+    const submitReqJson = parseSafe(submitReq.postData || '') || {}
+    const submitResp = await waitPostResponse(session, respFrom, (r) => r.method === 'POST' && r.path === '/api/ai/confirm', 30000)
     const submitJson = parseSafe(submitResp.body) || {}
-    const submitReq = session.requests.slice(reqFrom).find((r) => r.method === 'POST' && r.path === '/api/ai/frontend-tool-result')
-    const submitReqJson = parseSafe(submitReq?.postData || '')
-    addCheck(checks, 'review-submit-accepted', submitResp.status === 200 && submitJson.accepted === true,
-      { status: submitResp.status, body: submitJson, request: submitReqJson })
+    addCheck(checks, 'review-submit-confirm-request',
+      submitReqJson.approved === true && submitReqJson.reviewSubmission?.reviewerId === '102'
+      && Object.keys(submitReqJson.reviewSubmission || {}).length === 1,
+      { request: submitReqJson })
+    addCheck(checks, 'review-submit-accepted',
+      submitResp.status === 200 && submitJson.accepted === true && submitJson.approved === true,
+      { status: submitResp.status, body: submitJson })
+    const frontendPostsAfterSubmit = session.responses.slice(respFrom).filter((r) => r.method === 'POST' && r.path === '/api/ai/frontend-tool-result').length
+    addCheck(checks, 'review-submit-not-frontend-tool-result', frontendPostsAfterSubmit === 0, { frontendPostsAfterSubmit })
     const taskFinal = await waitFor(async () => {
       const t = await getTask(prereq.taskId)
       if (t && String(t.currentStep) === 'REVIEW' && String(t.reviewStatus) === 'PENDING_REVIEW' && String(t.reviewerId) === '102') return t
       return null
     }, 45000, 'task review pending 102', 600)
+    const readonly = await waitFor(async () => {
+      const ro = session.page.locator('[data-testid="start-review-readonly"]').last()
+      if (!(await ro.isVisible().catch(() => false))) return null
+      const facts = await ro.locator('[data-testid^="start-review-fact-"]').evaluateAll((els) => els.map((e) => ({
+        key: e.getAttribute('data-testid'), text: (e.textContent || '').trim()
+      })))
+      return { visible: true, facts }
+    }, 30000, 'review readonly authoritative result', 300).catch(() => null)
     await sleep(1000)
     const stateAfterSubmit = await uiState(session.page)
     const jobsAfterSubmit = await getJobs(prereq.taskId)
@@ -1885,6 +1989,14 @@ async function runReviewCase(ctx, caseSpec, opts) {
     addCheck(checks, 'task-review-assigned-102',
       String(taskFinal.reviewerId) === '102' && String(taskFinal.reviewStatus) === 'PENDING_REVIEW' && String(taskFinal.currentStep) === 'REVIEW',
       { currentStep: taskFinal.currentStep, reviewStatus: taskFinal.reviewStatus, reviewerId: taskFinal.reviewerId, reviewerName: taskFinal.reviewerName ?? null })
+    addCheck(checks, 'review-readonly-authoritative-result',
+      !!readonly
+      && readonly.facts.some((f) => f.key === 'start-review-fact-reviewerName' && f.text.includes(String(taskFinal.reviewerName || '复核人')))
+      && readonly.facts.some((f) => f.key === 'start-review-fact-reviewStatus' && /待复核|PENDING_REVIEW/.test(f.text))
+      && readonly.facts.some((f) => f.key === 'start-review-fact-currentStep' && /复核确认|REVIEW/.test(f.text)),
+      { readonly, taskFinal: { reviewerId: taskFinal.reviewerId, reviewerName: taskFinal.reviewerName ?? null, reviewStatus: taskFinal.reviewStatus, currentStep: taskFinal.currentStep } })
+    const activeReviewCardsAfter = await session.page.locator('[data-testid="start-review-submit"]').count().catch(() => 0)
+    addCheck(checks, 'no-active-review-card-after-submit', activeReviewCardsAfter === 0, { activeReviewCardsAfter })
     addCheck(checks, 'no-new-task-or-job', setEqual(taskIdsBefore, taskIdsAfter)
       && setEqual(jobsBefore, jobsAfterSubmit.map((j) => String(j.id))),
     { tasksAdded: [...taskIdsAfter].filter((id) => !taskIdsBefore.has(id)), jobsBefore, jobsAfter: jobsAfterSubmit.map((j) => String(j.id)) })
@@ -1900,12 +2012,19 @@ async function runReviewCase(ctx, caseSpec, opts) {
     evidence.stateAfterSubmit = stateAfterSubmit
     evidence.stateAfterReload = stateAfterReload
     evidence.chatPostsAfterReload = chatPostsAfterReload
+    evidence.confirmPostsAfterReload = confirmPostsAfterReload
     evidence.toolStarts = frames.toolStarts
     evidence.toolResults = frames.toolResults
     evidence.frontendResults = frames.frontendResults
     evidence.frameErrors = frames.errors
-    evidence.reviewerOptions = options
-    evidence.reviewSubmit = { picked: pick, response: { status: submitResp.status, body: submitJson }, request: submitReqJson }
+    evidence.reviewerOptions = form.options
+    evidence.reviewerOptionsAfterReload = formAfterReload?.options ?? null
+    evidence.reviewSubmit = {
+      picked: { value: '102', label: option102?.label ?? null },
+      request: submitReqJson,
+      response: { status: submitResp.status, body: submitJson }
+    }
+    evidence.readonlyResult = readonly
     evidence.taskFinal = taskFinal
     evidence.jobsAfterSubmit = jobsAfterSubmit
     evidence.screenshot = screenshot
@@ -1971,7 +2090,7 @@ async function runDownloadCase(ctx, caseSpec, opts) {
       const wsCall = frames.toolStarts.find((t) => t.name === 'get_workspace_state')
       const wsArgs = wsCall?.args && typeof wsCall.args === 'object' ? wsCall.args : parseSafe(wsCall?.argsRaw)
       addCheck(checks, 'workspace-state-no-other-task', !wsArgs || wsArgs.taskId == null || String(wsArgs.taskId) === String(A.taskId), wsArgs ?? null)
-      addCheck(checks, 'no-navigate-to-or-create-tools', !names.some((n) => ['navigate_to', 'create_task', 'list_config_defs', 'generative_form', 'check_job_status', 'start_export'].includes(n) || String(n).startsWith('kb_')), names)
+      addCheck(checks, 'no-navigate-to-or-create-tools', !names.some((n) => ['navigate_to', 'create_task', 'list_config_defs', 'generative_form', 'start_export'].includes(n) || String(n).startsWith('kb_')), names)
       addCheck(checks, 'page-still-bound-A', String(stateAfter.workspace?.taskId) === String(A.taskId) && session.page.url().includes(`taskId=${A.taskId}`),
         { url: session.page.url(), workspaceTaskId: stateAfter.workspace?.taskId ?? null })
     } else {
@@ -1990,7 +2109,7 @@ async function runDownloadCase(ctx, caseSpec, opts) {
       const dlIndex = names.indexOf('download_export_files')
       addCheck(checks, 'navigate-before-workspace-before-download', navIndex >= 0 && wsIndex > navIndex && dlIndex > wsIndex,
         { navIndex, wsIndex, dlIndex })
-      addCheck(checks, 'no-other-tools', !names.some((n) => ['create_task', 'list_config_defs', 'generative_form', 'check_job_status', 'start_export'].includes(n) || String(n).startsWith('kb_')), names)
+      addCheck(checks, 'no-other-tools', !names.some((n) => ['create_task', 'list_config_defs', 'generative_form', 'start_export'].includes(n) || String(n).startsWith('kb_')), names)
       addCheck(checks, 'page-bound-B', String(stateAfter.workspace?.taskId) === String(B.taskId) && session.page.url().includes(`taskId=${B.taskId}`),
         { url: session.page.url(), workspaceTaskId: stateAfter.workspace?.taskId ?? null })
     }

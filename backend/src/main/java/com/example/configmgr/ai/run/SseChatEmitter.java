@@ -8,7 +8,6 @@ import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.common.LogRateLimits;
-import com.example.configmgr.ai.resultview.ResultView;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -3583,30 +3582,12 @@ public class SseChatEmitter {
      * {@code outcome} 是结局的<b>唯一事实源</b>；host launch 的 {@code outcome}/{@code code}/{@code target}/
      * {@code result} 统一经 {@link ToolResultEnvelope#fromPending} 只读持久化 {@code preflight.finalFact}，
      * 由待决条目唯一 {@code jobStatus} 投影 {@code target.status}，OK 缺 DTO、DTO 畸形、文案或身份不一致时
-     * 投影为 UNKNOWN；其他工具仍从参数 JSON 合并 {@code createdTaskId}/{@code createdJobId}，其中
-     * {@code check_job_status} 成功时投影结构化 {@code target.jobStatus}。条目没有结构化事实时保持缺失，
-     * 不从结果文本反解，非 {@code ok} 结局不暴露 {@code jobStatus}。{@code result} 仍是<b>全文</b>
+     * 投影为 UNKNOWN；其他工具仍从参数 JSON 合并 {@code createdTaskId}/{@code createdJobId}。
+     * 条目没有结构化事实时保持缺失，不从结果文本反解。{@code result} 仍是<b>全文</b>
      * （人读通道，不受模型侧裁剪影响）。
-     *
-     * <p>
-     * <b>resultView（S6 批 2）</b>：{@code tool_result} 的 <b>可选键</b>（帧类型集仍是 16，
-     * 见设计稿 §6）。它是<b>给 UI 的那一份</b>结构化投影，与 {@code result} 同源、不进模型载荷；
-     * 不传（= null）时帧的键集合与不带它时一致。
      */
     public void toolResult(PendingToolCall pending, boolean reused, String result) {
-        isToolResultArchived(pending, reused, result, null, null);
-    }
-
-    /**
-     * 带视图投影的工具结局帧（见 {@link #toolResult(PendingToolCall, boolean, String)}）。
-     *
-     * <p>
-     * {@code resultView} 为<b>不可截字段</b>（{@code FrameSizeLimiter} 只截 {@code text}/{@code result}），
-     * 其规模闸必须由构造方在造视图时完成（设计稿 §6.3-3）—— 这里只管挂键，不做二次裁剪。
-     */
-    public void toolResult(PendingToolCall pending, boolean reused, String result,
-                           ResultView resultView) {
-        isToolResultArchived(pending, reused, result, resultView, null);
+        isToolResultArchived(pending, reused, result, null);
     }
 
     /**
@@ -3616,12 +3597,12 @@ public class SseChatEmitter {
      * {@code taskId}）；缺省 null = 不写该键。
      */
     public void toolResult(PendingToolCall pending, boolean reused, String result,
-                           ResultView resultView, java.util.Map<String, Object> userTextArgs) {
-        isToolResultArchived(pending, reused, result, resultView, userTextArgs);
+                           java.util.Map<String, Object> userTextArgs) {
+        isToolResultArchived(pending, reused, result, userTextArgs);
     }
 
     public boolean isToolResultArchived(PendingToolCall pending, boolean reused, String result,
-                                        ResultView resultView, java.util.Map<String, Object> userTextArgs) {
+                                        java.util.Map<String, Object> userTextArgs) {
         ToolResultEnvelope projected = ToolResultEnvelope.fromPending(pending, pending.getArguments(), result);
         ToolOutcome outcome = ObjectUtils.getIfNull(ToolOutcome.fromWire(projected.outcome()), ToolOutcome.UNKNOWN);
         String code = projected.code();
@@ -3657,9 +3638,6 @@ public class SseChatEmitter {
         frame.put("userTextCode", ToolResultUserText.userTextCode(outcome, pending.getName(), code, displayArgs));
         if (MapUtils.isNotEmpty(effectiveUserTextArgs)) {
             frame.put("userTextArgs", effectiveUserTextArgs);
-        }
-        if (resultView != null) {
-            frame.put("resultView", resultView.toMap());
         }
         // 预检展示摘要（additive 可选键，白名单 target/impact/configSummary/conditionSummary/publishMode）：
         // 刷新恢复走全量帧重放时，已决确认工具的 suspended/confirm_request 帧会被"已决"闸跳过，

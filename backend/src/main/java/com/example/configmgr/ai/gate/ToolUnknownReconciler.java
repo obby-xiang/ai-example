@@ -188,12 +188,12 @@ public class ToolUnknownReconciler {
     /**
      * 对账结论。
      *
-     * @param ledgerHit    是否命中台账（唯一可能"收敛为确定结局"的一跳）
-     * @param outcome      结论结局（只有 {@code ledgerHit && outcome != UNKNOWN} 时才可写回条目）
-     * @param code         结论码（取自台账，可空）
-     * @param text         人读文案（台账原文，或"保持 UNKNOWN + 为什么"的如实措辞）
-     * @param executedBy   台账里的执行者（未命中为空）
-     * @param jobStatus    台账里的结构化作业状态（未命中为空；由 effectiveJobStatus 校验）
+     * @param ledgerHit     是否命中台账（唯一可能"收敛为确定结局"的一跳）
+     * @param outcome       结论结局（只有 {@code ledgerHit && outcome != UNKNOWN} 时才可写回条目）
+     * @param code          结论码（取自台账，可空）
+     * @param text          人读文案（台账原文，或"保持 UNKNOWN + 为什么"的如实措辞）
+     * @param executedBy    台账里的执行者（未命中为空）
+     * @param jobStatus     台账里的结构化作业状态（未命中为空；由宿主启动事实校验）
      * @param createdTaskId 台账里的任务号（未命中为空）
      * @param createdJobId  台账里的作业号（未命中为空）
      * @param finalFact     台账里的宿主启动最终事实（非成功启动或畸形为空）

@@ -1200,6 +1200,382 @@
           "reason": "逐文件逐 hunk 检查当前暂存 diff（SHA-256 cc241015294496b0d04219e86c2d3d3198e0be2cbd815c0b4dde3905548cc05f）与 start-review-dropdown-r2.diff 完全一致；r2 RED 1 failed | 34 passed (35)，r2 GREEN 35 passed (35)、16 passed (16)、8 passed | 226 skipped (234)，r2 typecheck/lint/build 日志均通过；真实浏览器、服务与真实模型 NOT_RUN，未将 skipped/NOT_RUN 写成通过；当前提交门禁将执行 check-d6-sync --standards 与完整 pre-commit，未绕过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:99466e78fd5e74d7424527ccc89e163414c69896cf8ca2afe98994cbf214e586",
+      "status": "reviewed",
+      "reason": "对当前暂存区（89 项未提交变更，其中 check-d6-sync --standards 认定 27 个纳管非测试文件、62 个测试/验收脚本/测试文档被排除）逐文件逐 hunk 静态复核：覆盖 17 工具删除（AiToolNames.ALL 收敛为 17 项，get_config_def/list_tasks/check_job_status 整域删除，CheckJobStatusResult 与 resultview 8 个生产类整文件删除，AiTools/PromptRulePacks/TaskService/TaskRepository 同步清理）、未登记模型工具在 preparePending 与 executeOnce 两处前置失败关闭（仅既有 BLOCKED+FAILED+TOOL_EXECUTION_FAILED，宿主 start_export/start_precheck 显式豁免）、17 处结算写点统一经 putPendingSettlement 并对 AiStateUnavailableException 抛 PendingSettlementWriteUnavailableException（WARN 带上下文后重抛）、ResilientChatService/ResumeService/RunSnapshot/RunStore 的 pending settlement 写失败恢复与 STATE_UNKNOWN 收口（isStatusSavedUnlessCancelled 单次受守卫写、正常挂起批不置位、取消/终态不伪造）、start_review 模型无参数与宿主 reviewSubmission 契约同步、KB-only 的 S-QA-01 边界与 list_config_defs 仅目录校准描述收敛、以及验收脚本 radio→select 适配（该脚本属于排除范围）。生产/文档 diff 与已 APPROVED 的 tool-pruning-post9bf-deepseek-review.md、tool-pruning-post9bf-k3-review.md 基线一致，另仅含 IDEA Reformat（optimizeImports=false）对 ToolUnknownReconciler.java Javadoc 6 行列对齐与 ResilientChatService.java 2 行续行缩进的纯空白机械差异（diff -w 确认忽略空白后完全一致，不改变运行语义与文案）。真实编译与 195/195 可执行真实回归等实证沿用同生产 diff 的既有批准证据，本轮未重跑；IDEA Reformat 仅在临时 Junction 上调用批准 MCP，结束后只删除 Junction，主仓 clean；当前暂存指纹由 check-d6-sync --standards 实算并与本记录一致，完整 pre-commit 在提交时实际执行，无绕过。",
+      "reviewedAt": "2026-12-28T20:55:12+08:00",
+      "reviewer": "agent-2117（DeepSeek/deepseek-flash）提交执行者，对最终暂存区逐文件逐 hunk 静态复核",
+      "specChanges": [
+        {
+          "change": "模型工具集合由 20 个收敛为 17 个：删除 get_config_def、list_tasks、check_job_status 及其专用实现；未登记模型工具名称在 pending/claim 前失败关闭（BLOCKED/FAILED/TOOL_EXECUTION_FAILED），宿主 start_export/start_precheck 豁免。",
+          "reason": "用户规格：C 端不开放技术 schema，任务列表与独立作业查询属重复能力；旧工具与新流程并存无保留价值，按 §2.5 删除死代码。",
+          "impact": "模型披露工具、系统提示与工具描述变化，ToolRegistry 启动校验 ALL=17；旧模型调用不写 PENDING、不 claim、不写台账；共享 REST 与其余 17 工具保持。"
+        },
+        {
+          "change": "删除无生产消费者的通用 ResultView 协议（后端 resultview 8 类、CheckJobStatusResult、SSE/history resultView 键、tool target 的 code 与 check_job_status jobStatus 投影）。",
+          "reason": "唯一生产者 ListTasksResultViewProvider 随工具删除后 ResultView 无实际消费者，按无生产消费者死代码规则整域删除，不保留空壳放行。",
+          "impact": "tool_result 帧与历史载荷不再含 resultView，普通工具 target 不再含 code/jobStatus；宿主启动 finalFact 的 target.status 投影与 parsePublishConflicts 旧冲突表保留。"
+        },
+        {
+          "change": "工具结算 pending 写入遇 AiStateUnavailableException 时抛专用 PendingSettlementWriteUnavailableException；上层恢复 SUSPENDED+失败 inFlight 并置内部标记 pendingSettlementWriteUnconfirmed，续跑在工具重建与模型交棒前按 STATE_UNKNOWN 收口。",
+          "reason": "结算写失败不得伪装成功、不得把未知结局交给模型；保持取消优先、终态守卫与既有 pending 失败语义。",
+          "impact": "恢复/续跑新增可恢复未知结局与快照内部标记（默认 false 不序列化）；正常挂起批不置位；HTTP 503 映射沿用既有；无新增 Redis 键/TTL。"
+        },
+        {
+          "change": "start_review 契约为模型工具无任何业务参数、消息中审核人 ID/姓名不生效，审核人只由宿主复核表单 reviewSubmission 人工选择后经 /api/ai/confirm 提交；统一用例文档同步当前口径并保留历史记录。",
+          "reason": "审核人只能由宿主表单人工选择并提交，模型不得从对话提取或传递审核人，也不保留显式 reviewerId 参数、预填或旧 fallback。",
+          "impact": "工具 schema 参数为空；预检拒绝业务参数；docs/test-cases 与验收脚本按 start-review-card 默认空/人工选择 102/提交契约更新。"
+        },
+        {
+          "change": "S-QA-01 技术 schema 问法规格改为仅允许只读 KB 工具（kb_search/kb_read_doc/kb_lookup_term），禁止目录、流程和已删除工具，不编造字段并引导配置定义管理侧；list_config_defs 描述限定为创建/续接任务前目录校准且禁止技术 schema。",
+          "reason": "技术 schema 不面向 C 端开放，避免目录查询被用于回答字段结构或泄露字段清单。",
+          "impact": "PromptRulePacks 配置目录规则、list_config_defs/get_workspace_state 描述、docs/test-cases/ai-conversation-create-task.md 与 run-semantic-26.mjs/manifest（排除范围）口径同步。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：移除 resultview import、resultViewProviders 注入与 setter、resultViewOf/hasResultViewProvider/emitHistoricalResultView/ensureResumedResultViewBeforeSettlement 及续跑补偿调用；新增未登记模型工具前置拒绝 isUnregisteredModelTool/unregisteredModelToolText/markUnregisteredModelTool/settleUnregisteredModelTool 与 preparePending/executeOnce/addUnregisteredBlockedResponse 分支（布尔方法使用 is 前缀，仅复用既有 BLOCKED+FAILED+TOOL_EXECUTION_FAILED，host start_export/start_precheck 豁免）；17 处结算写点统一改走 putPendingSettlement（仅捕获 AiStateUnavailableException，WARN 带 runId/toolCallId/status 与 Throwable 后抛 PendingSettlementWriteUnavailableException）；删除 check_job_status 的 JobStatus 抓取与 JobExecutionScope.jobStatus/effectiveJobStatus 投影、ResultView 参数与历史分支；提示文案 list_tasks 改 get_workspace_state；新增方法短小、无通配 import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolUnknownReconciler.java",
+          "status": "checked",
+          "reason": "Javadoc @param 列对齐及 jobStatus 说明由 effectiveJobStatus 校验改为宿主启动事实校验；无逻辑、签名或调用链变化。IDEA Reformat（optimizeImports=false）仅调整 6 行 Javadoc 空白列对齐，diff -w 确认忽略空白后与批准内容一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java",
+          "status": "checked",
+          "reason": "整文件删除（原 251 行）：list_tasks 专用结果视图投影器，随 list_tasks 删除后无生产消费者，按 §2.5 整域删除死代码；无残留引用（ResultViewProtocolRemovedTest 断言类型不存在与生产 wiring 移除）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultView.java",
+          "status": "checked",
+          "reason": "整文件删除（原 130 行）：通用 ResultView 协议接口；唯一生产者删除后无任何生产消费者，按 §2.5 删除，不留扩展空壳。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewColumn.java",
+          "status": "checked",
+          "reason": "整文件删除（原 51 行）：ResultView 列模型，仅服务已删除的 resultview 协议与 list_tasks 视图，无独立业务消费者。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewColumnType.java",
+          "status": "checked",
+          "reason": "整文件删除（原 48 行）：ResultView 列类型枚举，仅在已删除的 resultview 协议内部使用，无生产消费者。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewKind.java",
+          "status": "checked",
+          "reason": "整文件删除（原 37 行）：ResultView 种类枚举，仅服务已删除的 resultview 协议，无其他生产引用。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewStatus.java",
+          "status": "checked",
+          "reason": "整文件删除（原 28 行）：ResultView 状态枚举，仅随已删除的 resultview 协议存在，无生产消费者。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViews.java",
+          "status": "checked",
+          "reason": "整文件删除（原 348 行）：ResultView 构造/序列化工具，随协议整体删除；保留的 parsePublishConflicts 位于前端 blocks.ts，与后端该工具类无关，未误删。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ToolResultViewProvider.java",
+          "status": "checked",
+          "reason": "整文件删除（原 55 行）：ResultView 投影器接口，唯一实现 ListTasksResultViewProvider 已删除，无生产消费者，注入点同步移除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "移除 check_job_status 专用 effectiveJobStatus/effectiveStructuredJobStatus 与失效 AiToolNames import；jobStatus 字段与常量注释收敛为宿主启动工具已确认状态；pending 快照 out 的 JOB_STATUS 改 effectiveLaunchJobStatus()；保留 effectiveLaunchJobStatus 的枚举白名单校验、既有 @JsonProperty 显式字段名、构造器 Lombok 访问器与 effectiveOutcome 等未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "新增 appendConfigDirectoryRules：仅当披露 list_config_defs 时注入配置目录规则，限定目录校准与业务用途并禁止技术 schema、要求按 KB 回答并引导定义管理侧；删除 appendListTasksRules；事实规则仅在披露 get_workspace_state 时注入，移除 check_job_status jobId 直查句；均为固定规则文本，无文本匹配或场景特判。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "新增 handleHostFormParkFailed/handlePendingSettlementWriteUnavailable/findPendingSettlementWriteUnavailable 与 keepSuspendedAfterPendingSettlementFailure/keepSuspendedWithFailedInFlight：专用 PendingSettlementWriteUnavailableException 在普通上游分类前处理，WARN 保留异常与 runId/toolCallId，经 isStatusSavedUnlessCancelled 单次受守卫写恢复 SUSPENDED+失败 inFlight+内部标记，写拒绝/取消/终态返回 false 不伪造；删除 source.effectiveJobStatus() 信封投影；系统提示去掉 get_config_def 前置；keepSuspendedWithFailedInFlight 续行缩进由 IDEA 机械对齐 1 格（diff -w 确认纯空白）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "新增 pendingSettlementWriteUnconfirmedResume：仅当快照存在 pendingSettlementWriteUnconfirmed 标记时在工具重建与模型交棒前 parkFailedResume 收口 STATE_UNKNOWN，并接入 reconcileAdmissionFailure；插在 startReviewParkFailedResume 之前保持取消/终态/标记/原守卫顺序；方法短小、无新依赖或 Redis 变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "新增 @JsonProperty(\"pendingSettlementWriteUnconfirmed\") 字段并 @JsonInclude(NON_DEFAULT)：仅作结算写未确认内部标记，默认 false 不序列化，正常挂起批不置位；沿用类既有 Lombok 访问器生成与显式 JSON 字段名，未改其他快照字段或版本。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "保存 pending 记录时 jobStatus 由 pending.effectiveStructuredJobStatus() 改为 pending.effectiveLaunchJobStatus()，仅保留宿主启动工具已确认状态投影，不再输出 check_job_status 的 target.jobStatus；未改 Redis 键、TTL、锁、Lua 或恢复时序。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "移除 ResultView import、toolResult 的 ResultView 重载、isToolResultArchived 的 ResultView 参数与 frame.put(\"resultView\")，保留 text/userTextArgs 与条件摘要既有键；注释同步当前帧形状；未改 SSE 事件类型、分帧、截断或重试语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "删除 GET_CONFIG_DEF/LIST_TASKS/CHECK_JOB_STATUS 常量，ALL 由 20 项收敛为 17 项（list_config_defs、get_workspace_state、read_tool_result、create_task、start_review、3 个前端通道、6 个 Excel、3 个 KB）；保留 start_export/start_precheck 宿主内部协议常量与确认门映射，无其他名称/顺序变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/CheckJobStatusResult.java",
+          "status": "checked",
+          "reason": "整文件删除（原 31 行）：check_job_status 专用结果 DTO 与展示文本；同步删除 AiTools.checkJobStatus 与 ToolResultEnvelope jobStatus 投影后无生产消费者。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "TARGET_KEYS 去掉 get_config_def 专用 code 键；fromPending 不再 withJobStatus(effectiveJobStatus)，删除 withJobStatus 公开重载与私有 target 合并函数及过时注释；hostLaunchEnvelope 保留 target.status 与 finalFact 投影；record 组件、@JsonProperty 显式字段名、截断契约字段与 toJson 语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "删除 get_config_def/list_tasks/check_job_status 三个 @Tool 方法及专用常量与私有函数（configFieldOptions、recordJobStatus、LIST_TASKS_*），同步移除 DefinitionSlotCatalog 构造注入与无生产消费者的 4 参构造器（DefinitionSlotCatalog 本身保留服务筛选/预检）；list_config_defs 描述更新为仅创建/续接前目录校准且禁止技术 schema、按 KB 回答并引导定义管理侧；get_workspace_state 描述去除旧工具指引并保留事实读取规则；类注释同步当前行为，其余 14 个工具方法不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "移除 ToolResultViewProvider 注入、resultView/ResultView import 与 historicalResultView 方法，transcriptToolResponse 不再挂 resultView 键；保留错误码本地化、history 载荷结构与既有其余字段；未改 REST/SSE 协议或其他接口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "删除 findAllOrdered 查询方法（6 行）；经确认仅由 TaskService.findAll() 使用，删除 list_tasks 后无其他生产消费者；保留 findByIdForUpdate 与历史任务 search 查询，无数据库 schema/迁移变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "删除仅被 list_tasks 调用的 findAll()（4 行），无其他生产消费者；保留任务创建、历史检索、事件与事务路径，无事务边界或调用链语义变化。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-28-prune-config-task-job-tools.md",
+          "status": "checked",
+          "reason": "新增实施计划文档（198 行）：记录三工具整域删除、ResultView 空壳删除、未登记失败关闭、用例调整与验收边界，内容与当前实现及已批准审查一致；属 docs 下 Markdown 文档，不参与构建。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-28-prune-config-task-job-tools-design.md",
+          "status": "checked",
+          "reason": "新增设计规格文档（68 行）：明确三项工具删除边界、ResultView 协议整域删除与 parsePublishConflicts 保留、未登记名称管理边界、S-QA-01 仅 KB 只读、start_review 宿主审核人契约；与生产实现及统一用例文档一致。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "统一 AI 对话用例文档同步：工具序列与状态移除 get_config_def/list_tasks/check_job_status 断言；§10 更新 start_review 专用确认卡与 reviewSubmission.reviewerId 契约；§11 改 start-review-card/只读卡与默认空/人工选择 102；§20 同步受理后刷新；§28 进度只走 get_workspace_state；§37 新增 Task4 25 PASS/1 FAIL 与 S-QA-01 KB-only 口径；§38 无参数与宿主表单；§39 保留 Task4 历史证据并标注旧口径为历史；未伪造 PASS 或隐藏原始失败。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批 diff 未新增或升级任何依赖（pom.xml、package.json、锁文件均不在变更内）；删除三工具与 ResultView 空壳后未引入替代实现或新工具类；修改的生产代码继续复用既有 Apache Commons（StringUtils/ObjectUtils/CollectionUtils/MapUtils/BooleanUtils）、Spring 异常与既有 Jackson 显式属性，未手写同义判断或工具；TaskService/TaskRepository 为删除死代码而非改写正确实现；文档不引入依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 检查 Java 形态：集合/Map 返回不返回 null 的既有语义保持；新增辅助方法（isUnregisteredModelTool、markUnregisteredModelTool、settleUnregisteredModelTool、putPendingSettlement、handleHostFormParkFailed、handlePendingSettlementWriteUnavailable、findPendingSettlementWriteUnavailable、pendingSettlementWriteUnconfirmedResume、keepSuspendedWithFailedInFlight）均短小、远低于 50 行与复杂度 20；布尔方法使用 is 前缀；使用 StringUtils.defaultString、CollectionUtils.isNotEmpty/emptyIfNull、BooleanUtils 既有语义；Javadoc 为多行块注释；无通配或 static import（已禁用 optimizeImports，最终未新增通配 import）；PendingToolCall/RunSnapshot 保留 @JsonProperty 显式字段名与既有 Lombok 访问器，未新增 Optional 容器返回、包装 Boolean 比较或隐式 equals/hashCode。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "putPendingSettlement 仅捕获 AiStateUnavailableException，WARN 携带 runId/toolCallId/status 与 Throwable 后抛 PendingSettlementWriteUnavailableException 并保留 cause；ResilientChatService 两个 handler 以 WARN 记录 form/taskId/toolCallId 与异常对象后经受守卫写收口；findPendingSettlementWriteUnavailable 有 16 层深度与自环上限；未新增吞异常 catch、未打印密钥/请求体/实体 JSON；日志为英文参数化占位符、Throwable 末参，模型可见拒绝文本为固定业务码话术。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批无 frontend/src、Vue 组件或可见 i18n 变更（StartReviewCard 必填下拉与中英文 locale 已随基线 9bf80f55 合入，不在本 diff）；仅移除三工具的后端 resultView/失败卡投影并更新模型侧工具描述与 PromptRulePacks（list_config_defs 限定目录校准、get_workspace_state 统一当前事实、start_review 无参数由宿主表单人工选择、KB-only schema 边界），不改变 ToC 卡片布局、滚动、选择恢复或前端渲染路径。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "pending 结算写入统一经 putPendingSettlement，状态设施不可用时抛 PendingSettlementWriteUnavailableException（不吞异常、不伪造状态）；ResilientChatService 以 isStatusSavedUnlessCancelled 单次受守卫写恢复 SUSPENDED+失败 inFlight+内部标记，写被拒/取消/终态保持原持久状态；ResumeService 在工具重建与模型交棒前按 STATE_UNKNOWN 收口并保持取消→终态→标记→start_review 守卫顺序；未登记模型工具在 claim 与台账前拒绝；未新增 Redis 键、TTL、锁、脚本、拓扑分支或本地跨请求事实源；start_review 确认仍走 /api/ai/confirm 与宿主 reviewSubmission。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批 diff 未修改 UTF-8 增量解码、SSE 事件分帧、代理对/字素簇截断或 ToolResultEnvelope 截断契约（仅收窄 TARGET_KEYS 并移除 withJobStatus/resultView）；新增拒绝文本与 prompt 规则为固定中文/英文字符串，不涉及字节流、窗口预算或流式解析边界。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 静态复核当前暂存区 27 个纳管文件（15 个修改生产 Java、9 个删除生产类、3 个文档），记录指纹 sha256:99466e78fd5e74d7424527ccc89e163414c69896cf8ca2afe98994cbf214e586 由 check-d6-sync --standards 实算；生产/文档 diff 与 post9bf DeepSeek/K3 双 APPROVED 审查一致，另仅含 IDEA Reformat 纯空白机械差异 2 文件（diff -w 完全一致、无通配 import、无行为变化），已保存 IDEA 差异与前后 SHA；真实编译 413 源文件 BUILD SUCCESS、定向 JUnit/Vitest、195/195 可执行真实回归+3 NOT_RUN 与 bounds 5/5 沿用同生产 diff 的既有批准证据，本轮未重跑且不冒称重跑；11 个验收脚本 node --check 11/11 RC=0、git diff --check 0 均有日志；IDEA 仅使用批准 MCP 并在结束后删除临时 Junction，主仓 clean；standards 记录仅追加、指纹以最终暂存内容实算，完整 pre-commit 提交时实际执行，无绕过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:003d5dcd221a42bd243c0bb6b472bfb53f6df5ff634b5abec61eff467eabaaa4",
+      "status": "reviewed",
+      "reason": "R3 路径占位修正增量记录：相对上一条指纹 sha256:99466e78… 的暂存内容，只修改 pre-commit 敏感信息扫描命中的 3 个文件 6 行共 8 处本地绝对路径为占位符——docs/superpowers/plans/2026-12-28-prune-config-task-job-tools.md:174-175 两处 converge-remaining 下 scripts 与 import-precheck 本机路径改为 <LOGIC_ITEMS>/…；docs/test-cases/ai-conversation-create-task.md:870 三处（cases-review.md、current-integration-r8-logs/…、new26/attempt6/）与 :982 一处（prune-task4-logs/）本机路径改为 <LOGIC_ITEMS>/…，:1079 一处仓外前端临时副本本机路径改为既有 <TEMP_ROOT>/_prune-task4-runtime；scripts/verification/semantic-natural-language-26/manifest.json:2037 一处（schema-runner-fix-logs/…/S-QA-01/result.json）改为 <LOGIC_ITEMS>/…（该文件在 v4 排除的验收脚本目录，不进入指纹/files）。逐 hunk diff 确认改动仅路径文本，业务语义、断言、证据内容、章节编号、IDEA 机械空白格式化与其余全部暂存内容未改；其余 24 个纳管文件与上一条审查一致，生产 Java 无新增改动。未被扫描命中的既有路径与 manifest 其他历史行保持原样。新指纹 sha256:003d5dcd221a42bd243c0bb6b472bfb53f6df5ff634b5abec61eff467eabaaa4 由 check-d6-sync --standards 对最终暂存区实算；上一条记录保留且 append-only；check-d6-sync --standards 与完整 pre-commit 在本次重新执行，未使用 AI_SECRETS_ALLOW 或删除扫描规则。真实编译与 195/195 可执行真实回归等实证仍沿用同生产 diff 的批准证据，本轮未重跑。",
+      "reviewedAt": "2026-12-28T20:58:30+08:00",
+      "reviewer": "agent-2117（DeepSeek/deepseek-flash）提交执行者，对 R3 路径占位替换逐 hunk 复核",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；沿用上一条审查结论：移除 resultview import、resultViewProviders 注入与 setter、resultViewOf/hasResultViewProvider/emitHistoricalResultView/ensureResumedResultViewBeforeSettlement 及续跑补偿调用；新增未登记模型工具前置拒绝 isUnregisteredModelTool/markUnregisteredModelTool/settleUnregisteredModelTool 与 preparePending/executeOnce/addUnregisteredBlockedResponse 分支（仅复用既有 BLOCKED+FAILED+TOOL_EXECUTION_FAILED，host start_export/start_precheck 豁免）；17 处结算写点统一走 putPendingSettlement（捕获 AiStateUnavailableException 后 WARN 带 runId/toolCallId/status 与 Throwable 再抛 PendingSettlementWriteUnavailableException）；删除 check_job_status JobStatus 抓取/effectiveJobStatus 投影与 ResultView 参数/历史分支；无通配 import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolUnknownReconciler.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；Javadoc @param 列对齐及 jobStatus 说明收敛为宿主启动事实校验，无逻辑/签名变化；IDEA Reformat（optimizeImports=false）仅 6 行 Javadoc 空白列对齐，diff -w 确认忽略空白后与批准内容一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；整文件删除（原 251 行）list_tasks 专用结果视图投影器，随 list_tasks 删除后无生产消费者，按 §2.5 删除死代码，无残留引用。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultView.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；整文件删除（原 130 行）通用 ResultView 协议接口，唯一生产者删除后无任何生产消费者，不留扩展空壳。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewColumn.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；整文件删除（原 51 行）ResultView 列模型，仅服务已删除的 resultview 协议与 list_tasks 视图，无独立业务消费者。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewColumnType.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；整文件删除（原 48 行）ResultView 列类型枚举，仅在已删除的 resultview 协议内部使用。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewKind.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；整文件删除（原 37 行）ResultView 种类枚举，仅服务已删除的 resultview 协议。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewStatus.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；整文件删除（原 28 行）ResultView 状态枚举，仅随已删除的 resultview 协议存在。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViews.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；整文件删除（原 348 行）ResultView 构造/序列化工具；保留的 parsePublishConflicts 位于前端 blocks.ts，与后端该工具类无关，未误删。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ToolResultViewProvider.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；整文件删除（原 55 行）ResultView 投影器接口，唯一实现已删除，注入点同步移除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；移除 check_job_status 专用 effectiveJobStatus/effectiveStructuredJobStatus 与失效 import；jobStatus 注释收敛为宿主启动已确认状态；快照 out 的 JOB_STATUS 改 effectiveLaunchJobStatus()；保留枚举白名单校验、显式 @JsonProperty 名称与 Lombok 访问器。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；新增 appendConfigDirectoryRules 仅在披露 list_config_defs 时注入目录校准/禁止技术 schema/按 KB 回答并引导定义管理规则；删除 appendListTasksRules；事实规则仅在披露 get_workspace_state 时注入并移除 check_job_status 直查句；固定规则文本，无文本匹配特判。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；新增 handleHostFormParkFailed/handlePendingSettlementWriteUnavailable/findPendingSettlementWriteUnavailable 与 keepSuspendedAfterPendingSettlementFailure/keepSuspendedWithFailedInFlight：专用异常在普通上游分类前处理，WARN 保留异常与上下文，经 isStatusSavedUnlessCancelled 单次受守卫写恢复 SUSPENDED+失败 inFlight+内部标记；删除 source.effectiveJobStatus() 投影；系统提示去掉 get_config_def 前置；IDEA 仅对续行缩进 1 格机械对齐（diff -w 一致）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；新增 pendingSettlementWriteUnconfirmedResume 仅凭快照内部标记在工具重建与模型交棒前 parkFailedResume 收口 STATE_UNKNOWN 并接 reconcileAdmissionFailure；保持取消/终态/标记/原 start_review 守卫顺序；方法短小，无新依赖或 Redis 变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；新增 @JsonProperty(\"pendingSettlementWriteUnconfirmed\") 且 @JsonInclude(NON_DEFAULT) 内部标记字段（默认 false 不序列化、正常挂起不置位），沿用既有显式 JSON 字段名与 Lombok 访问器，未改其他快照字段。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；pending 记录 jobStatus 由 pending.effectiveStructuredJobStatus() 改为 pending.effectiveLaunchJobStatus()，只保留宿主启动已确认状态；未改 Redis 键、TTL、锁、Lua 或恢复时序。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；移除 ResultView import、toolResult 的 ResultView 重载、isToolResultArchived 的 ResultView 参数与 resultView 帧键，保留 text/userTextArgs/条件摘要既有键；未改 SSE 事件类型、分帧、截断或重试语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；删除 GET_CONFIG_DEF/LIST_TASKS/CHECK_JOB_STATUS，ALL 收敛为 17 项；保留 start_export/start_precheck 宿主协议常量及确认门映射，无其他工具名/顺序变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/CheckJobStatusResult.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；整文件删除（原 31 行）check_job_status 专用结果 DTO 与展示文本，相关消费链同步删除后无生产消费者。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；TARGET_KEYS 去掉 get_config_def 专用 code 键；fromPending 去掉 withJobStatus(effectiveJobStatus) 并删除 withJobStatus 重载/私有合并函数；hostLaunchEnvelope 保留 target.status 与 finalFact 投影；record 组件、@JsonProperty 名称与截断契约未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；删除 get_config_def/list_tasks/check_job_status 三个 @Tool 方法及专用常量/私有辅助与无生产消费者的 4 参构造器（DefinitionSlotCatalog 本身保留）；list_config_defs 描述更新为仅目录校准且禁止技术 schema、按 KB 回答并引导定义管理侧；get_workspace_state 描述去除旧工具指引；类注释同步，其余 14 个工具方法不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；移除 ToolResultViewProvider 注入、resultview import 与 historicalResultView，transcriptToolResponse 不再挂 resultView 键；保留错误码本地化、history 载荷其他字段与 REST/SSE 契约。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；删除 findAllOrdered 查询方法（6 行），仅被 TaskService.findAll() 使用，删除 list_tasks 后无生产消费者；保留 findByIdForUpdate 与历史任务 search，无 schema/迁移变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "R3 未改动本文件；删除仅被 list_tasks 调用的 findAll()（4 行），保留任务创建、历史检索、事件与事务路径，无事务边界或调用链语义变化。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-28-prune-config-task-job-tools.md",
+          "status": "checked",
+          "reason": "R3 路径占位修正：第 174-175 行两处 converge-remaining 下 scripts 与 import-precheck 的本机绝对路径替换为 <LOGIC_ITEMS>/semantic-real-model/implementation/converge-remaining/... 占位符；逐 hunk diff 确认仅路径文本变化，计划正文、任务步骤、验收与 NOT_RUN 内容未改；其余行为新增实施计划 198 行，与当前实现及批准审查一致。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-28-prune-config-task-job-tools-design.md",
+          "status": "checked",
+          "reason": "R3 未改动本文件；新增设计规格文档 68 行：三工具删除边界、ResultView 协议整域删除与 parsePublishConflicts 保留、未登记名称管理边界、S-QA-01 仅 KB 只读、start_review 宿主审核人契约，与实现及统一用例文档一致。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "R3 路径占位修正：第 870 行三处（cases-review.md、current-integration-r8-logs/…、new26/attempt6/）与第 982 行一处（prune-task4-logs/）替换为 <LOGIC_ITEMS>/semantic-real-model/…，第 1079 行仓外前端临时副本本机绝对路径替换为既有 <TEMP_ROOT>/_prune-task4-runtime；逐 hunk diff 确认仅 5 处路径文本变化，用例断言、Task4 25 PASS/1 FAIL 记录、S-QA-01 KB-only 口径、§38/§39 历史证据边界与章节编号均未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "R3 仅将文档/清单中的 8 处本地绝对路径替换为角度占位符，未改 pom/package/锁文件或任何 import；不新增或升级依赖，不引入替代实现或工具类，此域的依赖与复用结论与上一条记录相同且不受路径文本替换影响。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "R3 未修改任何 .java 源文件（15 个修改生产 Java 与 9 个删除生产类内容与上一条记录完全一致，仅前面已记录的 IDEA 纯空白格式化）；Java 集合/空值/布尔/Javadoc/import/50 行与复杂度等形态检查不因文档路径占位而改变。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "R3 未修改任何日志、异常或 catch 代码，也未改动用户可见运行文案；仅 docs/superpowers/plans、docs/test-cases 与排除范围的 manifest.json 中本地证据路径文本改为占位符，不涉及 WARN+ 记录、Throwable、脱敏或日志级别。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "R3 仅替换文档/验收清单证据路径为 <LOGIC_ITEMS>/<TEMP_ROOT> 占位符，未改 frontend、i18n 文案、ToC 卡片/滚动/选择交互或模型工具描述；本批前端相关 StartReviewCard 下拉与 locale 已是基线 9bf80f55 内容。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "R3 未修改任何生产协议、SSE、Redis、锁、TTL 或恢复代码；仅文档与 v4 排除的 manifest.json 中证据路径改为占位符，pending settlement 状态机/失败关闭/start_review 宿主确认实现与上一条记录一致。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "R3 未修改 UTF-8 编解码、SSE 分帧、代理对/字素簇或截断代码；文档/JSON 中路径替换为 ASCII 占位符及正斜杠，manifest JSON 已实际 JSON.parse 通过，不涉及流式解析语义。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "R3 复核逐 hunk diff（3 文件 6 行、8 处本地绝对路径替换为 <LOGIC_ITEMS>/<TEMP_ROOT> 占位符），确认未改业务语义、断言、证据内容、章节编号或其他文本；替换前后 manifest JSON 均可解析，git diff 仅 6 增 6 删；上一条指纹 sha256:99466e78… 记录保留 append-only，新指纹 sha256:003d5dcd221a42bd243c0bb6b472bfb53f6df5ff634b5abec61eff467eabaaa4 由 check-d6-sync --standards 实算；重新执行 check-d6-sync --standards 与完整 pre-commit，未使用 AI_SECRETS_ALLOW 或删除扫描规则；生产 diff 与 post9bf DeepSeek/K3 双 APPROVED 审查一致并沿用同 diff 编译/真实回归证据（本轮未重跑），IDEA Reformat 机械空白差异与相关日志保留。"
+        }
+      }
     }
   ]
 }

@@ -19,6 +19,7 @@ import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -369,6 +370,120 @@ class ResilientChatServiceParkTest {
 	}
 
 	@Test
+	void preflightPendingWriteUnavailableKeepsSuspendedAndEmitsUnconfirmed() {
+		RunSnapshot running = this.store.get(RUN_ID);
+		running.setStatus(RunSnapshot.RUNNING);
+		this.store.save(running);
+		PendingToolCall failed = precheckFailedPending("call-preflight-1", ToolOutcome.CODE_PRECHECK_FAILED);
+		SpToolCallingManager.PendingSettlementWriteUnavailableException controlled =
+			new SpToolCallingManager.PendingSettlementWriteUnavailableException(RUN_ID, failed,
+				new AiStateUnavailableException("simulated pending write failure"));
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.concat(
+			Flux.just(reasoningChunk("已有思考")),
+			Flux.error(new RuntimeException("wrapped", controlled))));
+		SseChatEmitter out = this.registry.of(RUN_ID);
+		FrameWire wire = FrameWire.attachTo(out);
+
+		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
+
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(snapshot.isPendingSettlementWriteUnconfirmed()).isTrue();
+		assertThat(snapshot.getInFlightToolCalls()).singleElement().satisfies(restored -> {
+			assertThat(restored.getToolCallId()).isEqualTo("call-preflight-1");
+			assertThat(restored.getName()).isEqualTo("create_task");
+			assertThat(restored.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+			assertThat(restored.effectiveOutcome()).isEqualTo(ToolOutcome.FAILED);
+			assertThat(restored.getCode()).isEqualTo(ToolOutcome.CODE_PRECHECK_FAILED);
+			assertThat(restored.isExecuted()).isFalse();
+			assertThat(restored.getResultText()).isEqualTo(failed.getResultText());
+		});
+		assertThat(snapshot.getError()).isNull();
+		assertThat(snapshot.getFinalText()).isNull();
+		List<Map<String, Object>> frames = FrameWire.normalize(wire.frames());
+		assertThat(frames).filteredOn(frame -> "error".equals(frame.get("type"))).singleElement()
+			.satisfies(frame -> assertThat(frame)
+				.containsEntry("code", "AI_REDIS_UNAVAILABLE")
+				.containsEntry("unconfirmed", true));
+		assertThat(frames).as("不得走普通失败分类写 UPSTREAM_STREAM_ERROR_AFTER_PARTIAL")
+			.noneMatch(frame -> "error".equals(frame.get("type"))
+				&& "UPSTREAM_STREAM_ERROR_AFTER_PARTIAL".equals(frame.get("code")));
+		assertThat(wire.types()).doesNotContain("done");
+		assertThat(out.isTerminalFrameArchived()).isFalse();
+		verify(this.chatModel, times(1)).stream(any(Prompt.class));
+		assertThat(out.subscriberCount()).isZero();
+
+		FrameWire later = FrameWire.attachTo(out);
+		ResilientChatService.emitRecoverableUnknown(RUN_ID, SESSION_ID, 1, out);
+		assertThat(later.size()).as("重复出口不得向新订阅再发 unconfirmed").isZero();
+	}
+
+	@Test
+	void preflightUnavailablePendingWriteUnavailableWithoutVisibleOutputAlsoEmitsUnconfirmed() {
+		RunSnapshot running = this.store.get(RUN_ID);
+		running.setStatus(RunSnapshot.RUNNING);
+		this.store.save(running);
+		PendingToolCall failed = precheckFailedPending("call-preflight-2", ToolOutcome.CODE_PRECHECK_UNAVAILABLE);
+		SpToolCallingManager.PendingSettlementWriteUnavailableException controlled =
+			new SpToolCallingManager.PendingSettlementWriteUnavailableException(RUN_ID, failed,
+				new AiStateUnavailableException("simulated pending write failure"));
+		when(this.chatModel.stream(any(Prompt.class)))
+			.thenReturn(Flux.error(new RuntimeException("wrapped", controlled)));
+		SseChatEmitter out = this.registry.of(RUN_ID);
+		FrameWire wire = FrameWire.attachTo(out);
+
+		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
+
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(snapshot.isPendingSettlementWriteUnconfirmed()).isTrue();
+		assertThat(snapshot.getInFlightToolCalls()).singleElement().satisfies(restored -> {
+			assertThat(restored.getToolCallId()).isEqualTo("call-preflight-2");
+			assertThat(restored.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+			assertThat(restored.effectiveOutcome()).isEqualTo(ToolOutcome.FAILED);
+			assertThat(restored.getCode()).isEqualTo(ToolOutcome.CODE_PRECHECK_UNAVAILABLE);
+			assertThat(restored.isExecuted()).isFalse();
+		});
+		assertThat(snapshot.getError()).isNull();
+		assertThat(snapshot.getFinalText()).isNull();
+		List<Map<String, Object>> frames = FrameWire.normalize(wire.frames());
+		assertThat(frames).filteredOn(frame -> "error".equals(frame.get("type"))).singleElement()
+			.satisfies(frame -> assertThat(frame)
+				.containsEntry("code", "AI_REDIS_UNAVAILABLE")
+				.containsEntry("unconfirmed", true));
+		assertThat(wire.types()).doesNotContain("done");
+		assertThat(out.isTerminalFrameArchived()).isFalse();
+		verify(this.chatModel, times(1)).stream(any(Prompt.class));
+	}
+
+	@Test
+	void pendingSettlementWriteUnavailableDoesNotOverrideCancelledSnapshot() {
+		RunSnapshot cancelled = this.store.get(RUN_ID);
+		cancelled.setStatus(RunSnapshot.CANCELLED);
+		cancelled.setCancelled(true);
+		cancelled.setUserStopped(true);
+		this.store.save(cancelled);
+		PendingToolCall failed = precheckFailedPending("call-preflight-3", ToolOutcome.CODE_PRECHECK_FAILED);
+		SpToolCallingManager.PendingSettlementWriteUnavailableException controlled =
+			new SpToolCallingManager.PendingSettlementWriteUnavailableException(RUN_ID, failed,
+				new AiStateUnavailableException("simulated pending write failure"));
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.concat(
+			Flux.just(reasoningChunk("已有思考")),
+			Flux.error(new RuntimeException("wrapped", controlled))));
+		SseChatEmitter out = this.registry.of(RUN_ID);
+		FrameWire wire = FrameWire.attachTo(out);
+
+		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
+
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+		assertThat(snapshot.isCancelled()).isTrue();
+		assertThat(snapshot.isPendingSettlementWriteUnconfirmed()).isFalse();
+		assertThat(snapshot.getInFlightToolCalls()).isEmpty();
+		assertThat(wire.types()).doesNotContain("done");
+	}
+
+	@Test
 	void recoverableUnknownEndingIsNotRepeatedForLaterSubscriber() {
 		RunSnapshot running = this.store.get(RUN_ID);
 		running.setStatus(RunSnapshot.RUNNING);
@@ -400,6 +515,21 @@ class ResilientChatServiceParkTest {
 
 		assertThat(wire.types()).contains("error");
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+	}
+
+	private static PendingToolCall precheckFailedPending(String toolCallId, String code) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(toolCallId);
+		pending.setName("create_task");
+		pending.setType("function");
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setStatus(PendingToolCall.PRECHECK_FAILED);
+		pending.setOutcome(ToolOutcome.FAILED.wire());
+		pending.setCode(code);
+		pending.setReason(code);
+		pending.setExecuted(false);
+		pending.setResultText("未批准·未执行：" + code);
+		return pending;
 	}
 
 	private void seedParkedSnapshot(String toolCallId, String metadataReasoning) {

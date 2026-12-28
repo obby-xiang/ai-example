@@ -169,7 +169,9 @@ class ImportPrecheckTwoStageIntegrationTest {
         this.prepareForm = new ImportPrepareForm(this.store, registry, gate, new MessageJsonCodec(), properties,
                 this.taskService, this.jobService, this.preflight);
         this.timeoutExecutor = Executors.newFixedThreadPool(2);
-        this.manager = new SpToolCallingManager(this.store, registry, gate, mock(ToolRegistry.class),
+        ToolRegistry toolRegistry = mock(ToolRegistry.class);
+        SpToolCallingManagerTestFactory.stubRegisteredCallbacks(toolRegistry);
+        this.manager = new SpToolCallingManager(this.store, registry, gate, toolRegistry,
                 new MessageJsonCodec(), beacon, cancellations, new ToolResultLimiter(properties), List.of(),
                 this.preflight, null, null, null, properties, this.timeoutExecutor);
         this.manager.setJobService(this.jobService);

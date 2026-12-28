@@ -42,6 +42,7 @@ public final class SpToolCallingManagerTestFactory {
                                               ToolResultLimiter limiter, List<FrontendToolGuard> frontendGuards,
                                               ToolPreflightService preflight, ToolResourceLocks resourceLocks,
                                               ToolTargetResolver targetResolver, ToolUnknownReconciler unknownReconciler) {
+        stubRegisteredCallbacks(toolRegistry);
         return new SpToolCallingManager(store, registry, gate, toolRegistry, codec, beacon, cancellations, limiter,
                 frontendGuards, preflight, resourceLocks, targetResolver, unknownReconciler, new AiProperties(), null);
     }
@@ -53,6 +54,7 @@ public final class SpToolCallingManagerTestFactory {
                                               ToolPreflightService preflight, ToolResourceLocks resourceLocks,
                                               ToolTargetResolver targetResolver, ToolUnknownReconciler unknownReconciler,
                                               AiProperties properties) {
+        stubRegisteredCallbacks(toolRegistry);
         return new SpToolCallingManager(store, registry, gate, toolRegistry, codec, beacon, cancellations, limiter,
                 frontendGuards, preflight, resourceLocks, targetResolver, unknownReconciler, properties, null);
     }
@@ -64,7 +66,17 @@ public final class SpToolCallingManagerTestFactory {
                                               ToolPreflightService preflight, ToolResourceLocks resourceLocks,
                                               ToolTargetResolver targetResolver, ToolUnknownReconciler unknownReconciler,
                                               AiProperties properties, java.util.concurrent.ExecutorService executor) {
+        stubRegisteredCallbacks(toolRegistry);
         return new SpToolCallingManager(store, registry, gate, toolRegistry, codec, beacon, cancellations, limiter,
                 frontendGuards, preflight, resourceLocks, targetResolver, unknownReconciler, properties, executor);
+    }
+
+    public static void stubRegisteredCallbacks(ToolRegistry toolRegistry) {
+        if (!org.mockito.Mockito.mockingDetails(toolRegistry).isMock()) {
+            return;
+        }
+        org.mockito.Mockito.lenient()
+                .when(toolRegistry.getCallback(org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(invocation -> org.mockito.Mockito.mock(org.springframework.ai.tool.ToolCallback.class));
     }
 }

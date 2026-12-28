@@ -39,8 +39,8 @@ import java.util.regex.Pattern;
  * <li>{@code outcome}：{@link ToolOutcome} 的线上字面量；</li>
  * <li>{@code retryable}：由 outcome + code 推导（见 {@link ToolOutcome#isRetryable(String)}）；</li>
  * <li>{@code target}：工具参数目标与真实执行产生的可选 {@code taskId}/{@code jobId}；启动工具只读
- * {@code preflight.finalFact} 并由 {@link PendingToolCall#effectiveLaunchJobStatus()} 投影 {@code status}，
- * {@code check_job_status} 投影 {@code jobStatus}；不从 message 反解标识符；</li>
+ * {@code preflight.finalFact} 并由 {@link PendingToolCall#effectiveLaunchJobStatus()} 投影 {@code status}；
+ * 不从 message 反解标识符；</li>
  * <li>{@code message}：原有的人读文本（越 scope/拒绝/超时文案一字不改）；</li>
  * <li>{@code truncated/strategy/originalChars/returnedChars/notice}：<b>统一截断字段契约</b>
  * （G5；定义见 {@link TruncationContract}）—— 与 SSE 帧侧同名字段同源，模型因此能看见
@@ -95,11 +95,8 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
 
     /**
      * 目标资源提取的字段白名单（顺序即序列化顺序）。
-     *
-     * <p>{@code code} 是<b>配置定义编码</b>（{@code get_config_def} 的入参名）：失败信封因此带上
-     * "出错的参数值"，模型/前端拿到的是 {@code code + 参数} 而不是只能靠中文关键词猜的文案。
      */
-    private static final List<String> TARGET_KEYS = List.of("taskId", "jobId", "defCode", "code", "step", "page",
+    private static final List<String> TARGET_KEYS = List.of("taskId", "jobId", "defCode", "step", "page",
             "openWizard");
 
     /**
@@ -174,7 +171,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
 
     /**
      * 从持久化待决条目构造三面同源信封：启动工具只读 finalFact 与 PendingToolCall.jobStatus；
-     * 其它工具保持 preflight 条件摘要与 check_job_status 的结构化状态投影。
+     * 其它工具保持 preflight 条件摘要。
      */
     public static ToolResultEnvelope fromPending(PendingToolCall pending, String argumentsJson, String message) {
         String args = argumentsJson == null ? pending.getArguments() : argumentsJson;
@@ -188,7 +185,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         if (summary instanceof String conditionSummary) {
             envelope = envelope.withConditionSummary(conditionSummary);
         }
-        return envelope.withJobStatus(pending.effectiveJobStatus());
+        return envelope;
     }
 
     private static ToolResultEnvelope hostLaunchEnvelope(PendingToolCall pending, String argumentsJson, String text) {
@@ -289,15 +286,6 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         }
         Map<String, Object> copy = new LinkedHashMap<>(MapUtils.emptyIfNull(target));
         copy.put("status", status);
-        return Collections.unmodifiableMap(copy);
-    }
-
-    private static Map<String, Object> withJobStatus(Map<String, Object> target, String jobStatus) {
-        if (StringUtils.isBlank(jobStatus)) {
-            return target;
-        }
-        Map<String, Object> copy = new LinkedHashMap<>(MapUtils.emptyIfNull(target));
-        copy.put("jobStatus", jobStatus);
         return Collections.unmodifiableMap(copy);
     }
 
@@ -454,20 +442,6 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         copy.put("conditionSummary", conditionSummary);
         return new ToolResultEnvelope(this.ok, this.code, this.outcome, this.retryable, copy, this.message,
                 this.truncated, this.strategy, this.originalChars, this.returnedChars, this.notice, this.targetStatus);
-    }
-
-    /**
-     * 增量附加结构化作业状态：调用方只传执行时捕获并校验过的事实（{@code PendingToolCall#effectiveJobStatus()}）；
-     * 空/未知不写键，其余字段与展示文本不变。
-     */
-    public ToolResultEnvelope withJobStatus(String jobStatus) {
-        if (StringUtils.isBlank(jobStatus)) {
-            return this;
-        }
-        Map<String, Object> copy = withJobStatus(this.target, jobStatus);
-        return new ToolResultEnvelope(this.ok, this.code, this.outcome, this.retryable, copy, this.message,
-                this.truncated, this.strategy, this.originalChars, this.returnedChars, this.notice,
-                TargetStatus.PRESENT);
     }
 
     /**

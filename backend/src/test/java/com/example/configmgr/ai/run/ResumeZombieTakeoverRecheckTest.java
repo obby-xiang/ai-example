@@ -292,7 +292,7 @@ class ResumeZombieTakeoverRecheckTest {
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("问题"))));
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("call-check-job");
-		pending.setName(AiToolNames.CHECK_JOB_STATUS);
+		pending.setName(AiToolNames.GET_WORKSPACE_STATE);
 		pending.setType("function");
 		pending.setKind(PendingToolCall.KIND_BACKEND);
 		pending.setStatus(PendingToolCall.PENDING);

@@ -79,6 +79,7 @@ class SpToolCallingManagerReviewAssignmentTest {
 
     @BeforeEach
     void setUp() {
+        SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
         this.identity = RequestContextUtils.useContext(1L, 101L);
         this.properties.getPark().setEnabled(true);
         when(this.registry.of(RUN_ID)).thenReturn(this.emitter);

@@ -111,6 +111,7 @@ class CreateTaskImportConfirmGateIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
         this.identity = RequestContextUtils.useContext(1L, 101L);
         this.runId = "run-import-gate-" + UUID.randomUUID();
         this.sessionId = "s-import-gate-" + UUID.randomUUID();

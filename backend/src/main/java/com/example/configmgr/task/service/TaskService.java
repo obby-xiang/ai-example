@@ -87,10 +87,6 @@ public class TaskService {
     private final PlatformTransactionManager transactionManager;
     private final AiTaskCreationStore taskCreationStore;
 
-    public List<Task> findAll() {
-        return taskRepository.findAllOrdered();
-    }
-
     /**
      * 历史任务检索（任务中心列表）。
      *

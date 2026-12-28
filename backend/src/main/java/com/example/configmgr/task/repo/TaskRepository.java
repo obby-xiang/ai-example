@@ -31,12 +31,6 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
     Optional<Task> findByIdForUpdate(@Param("id") Long id);
 
     /**
-     * 按任务记录更新时间倒序；同一时间按 id 兜底，保证跨页顺序稳定。
-     */
-    @Query("SELECT t FROM Task t ORDER BY t.updatedAt DESC, t.id DESC")
-    List<Task> findAllOrdered();
-
-    /**
      * 历史任务检索：类型 / 状态 / 关键词（标题或 ID）筛选 + 分页，按创建时间倒序、id 兜底。
      *
      * <p>关键词里的 {@code %} / {@code _} / {@code \} 由调用方按 ESCAPE '\' 口径转义后传入

@@ -109,6 +109,7 @@ class ConfirmGateParkExitRaceTest {
 	@BeforeEach
 	@SuppressWarnings("unchecked")
 	void setUp() {
+		SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
 		this.properties.getPark().setEnabled(true);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);

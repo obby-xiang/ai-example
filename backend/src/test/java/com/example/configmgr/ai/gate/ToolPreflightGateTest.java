@@ -19,6 +19,7 @@ import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.ai.tools.AiTools.CreateTaskFieldQueryCondition;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,6 +51,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -90,7 +92,7 @@ class ToolPreflightGateTest {
 
 	private static final String REPORT_HASH = "3a9f2b1c";
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+	private final TogglePendingStore store = new TogglePendingStore();
 
 	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
@@ -346,6 +348,106 @@ class ToolPreflightGateTest {
 		assertThat(envelope.retryable()).isTrue();
 	}
 
+	// ── ⑥b 预检结算写 pending 不可用：受控异常携带已结算条目 ──────────────────
+
+	@Test
+	void preflightFailurePendingWriteUnavailableThrowsControlledRecovery() {
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class), any(), any(), anyBoolean()))
+			.thenReturn(failingReport());
+		this.store.failPendingWrites = true;
+		FrameWire wire = attach();
+
+		Throwable thrown = catchThrowable(() -> this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+				response("create_task", CREATE_ARGS)));
+
+		assertThat(thrown).isInstanceOf(SpToolCallingManager.PendingSettlementWriteUnavailableException.class);
+		SpToolCallingManager.PendingSettlementWriteUnavailableException failure =
+			(SpToolCallingManager.PendingSettlementWriteUnavailableException) thrown;
+		assertThat(failure.getRunId()).isEqualTo(RUN_ID);
+		assertThat(failure.getCause()).isInstanceOf(AiStateUnavailableException.class);
+		PendingToolCall pending = failure.getPending();
+		assertThat(pending).isNotNull();
+		assertThat(pending.getToolCallId()).isEqualTo(CALL_ID);
+		assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+		assertThat(pending.getOutcome()).isEqualTo(ToolOutcome.FAILED.wire());
+		assertThat(pending.getCode()).isEqualTo(ToolOutcome.CODE_PRECHECK_FAILED);
+		assertThat(pending.getReason()).isEqualTo(ToolOutcome.CODE_PRECHECK_FAILED);
+		assertThat(pending.isExecuted()).isFalse();
+		assertThat(pending.getPreflight()).containsEntry("reportHash", REPORT_HASH);
+		assertThat(pending.getResultText()).contains("预检未通过");
+		assertThat(this.createTaskTool.invocations.get()).isZero();
+		assertThat(this.gate.hasActiveLatch(RUN_ID)).isFalse();
+		assertThat(this.gate.pendingGates()).isZero();
+		assertThat(this.store.pendingsLenient(RUN_ID)).isEmpty();
+		assertThat(FrameContract.types(wire.frames()))
+			.doesNotContain("suspended", "confirm_request", "tool_result", "done");
+	}
+
+	@Test
+	void preflightUnavailablePendingWriteUnavailableThrowsControlledRecovery() {
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class), any(), any(), anyBoolean()))
+			.thenThrow(new IllegalStateException("预检仓储暂时不可用"));
+		this.store.failPendingWrites = true;
+		FrameWire wire = attach();
+
+		Throwable thrown = catchThrowable(() -> this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+				response("create_task", CREATE_ARGS)));
+
+		assertThat(thrown).isInstanceOf(SpToolCallingManager.PendingSettlementWriteUnavailableException.class);
+		SpToolCallingManager.PendingSettlementWriteUnavailableException failure =
+			(SpToolCallingManager.PendingSettlementWriteUnavailableException) thrown;
+		assertThat(failure.getRunId()).isEqualTo(RUN_ID);
+		assertThat(failure.getCause()).isInstanceOf(AiStateUnavailableException.class);
+		PendingToolCall pending = failure.getPending();
+		assertThat(pending).isNotNull();
+		assertThat(pending.getToolCallId()).isEqualTo(CALL_ID);
+		assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+		assertThat(pending.getOutcome()).isEqualTo(ToolOutcome.FAILED.wire());
+		assertThat(pending.getCode()).isEqualTo(ToolOutcome.CODE_PRECHECK_UNAVAILABLE);
+		assertThat(pending.getReason()).isEqualTo(ToolOutcome.CODE_PRECHECK_UNAVAILABLE);
+		assertThat(pending.isExecuted()).isFalse();
+		assertThat(pending.getResultText())
+			.contains(ToolPreflightService.NOT_APPROVED_NOT_EXECUTED + "（" + ToolOutcome.CODE_PRECHECK_UNAVAILABLE + "）")
+			.contains("预检暂不可用");
+		assertThat(this.createTaskTool.invocations.get()).isZero();
+		assertThat(this.gate.hasActiveLatch(RUN_ID)).isFalse();
+		assertThat(this.gate.pendingGates()).isZero();
+		assertThat(this.store.pendingsLenient(RUN_ID)).isEmpty();
+		assertThat(FrameContract.types(wire.frames()))
+			.doesNotContain("suspended", "confirm_request", "tool_result", "done");
+	}
+
+	@Test
+	void createTaskReferenceFailurePendingWriteUnavailableThrowsControlledRecovery() {
+		String original = "{\"title\":\"季度导出\",\"defCodes\":[\"未知字典\"],\"conditions\":{},\"openWizard\":true}";
+		CreateTaskReferenceResolver resolver = mock(CreateTaskReferenceResolver.class);
+		when(resolver.resolve(anyString())).thenReturn(new CreateTaskReferenceResolver.Resolution(
+			CreateTaskReferenceResolver.Status.FAILED, original,
+			CreateTaskReferenceResolver.FAILED_CODE));
+		this.manager.setCreateTaskReferenceResolver(resolver);
+		this.store.failPendingWrites = true;
+
+		Throwable thrown = catchThrowable(() -> this.manager.executeToolCalls(prompt("create_task", original),
+			response("create_task", original)));
+
+		assertThat(thrown).isInstanceOf(SpToolCallingManager.PendingSettlementWriteUnavailableException.class);
+		SpToolCallingManager.PendingSettlementWriteUnavailableException failure =
+			(SpToolCallingManager.PendingSettlementWriteUnavailableException) thrown;
+		assertThat(failure.getCause()).isInstanceOf(AiStateUnavailableException.class);
+		PendingToolCall pending = failure.getPending();
+		assertThat(pending).isNotNull();
+		assertThat(pending.getToolCallId()).isEqualTo(CALL_ID);
+		assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+		assertThat(pending.getOutcome()).isEqualTo(ToolOutcome.FAILED.wire());
+		assertThat(pending.getCode()).isEqualTo(CreateTaskReferenceResolver.FAILED_CODE);
+		assertThat(pending.isExecuted()).isFalse();
+		verify(resolver).resolve(anyString());
+		verifyNoInteractions(this.preflight);
+		assertThat(this.gate.hasActiveLatch(RUN_ID)).isFalse();
+		assertThat(this.gate.pendingGates()).isZero();
+		assertThat(this.store.pendingsLenient(RUN_ID)).isEmpty();
+	}
+
 	// ── ⑦ AR-03：单轮第二次 create_task 直接拒绝（不弹第二张卡、不执行） ──────────
 
 	@Test
@@ -549,6 +651,19 @@ class ToolPreflightGateTest {
 	}
 
 	/** 同批第二调用的真实回调（证明"预检失败不停批"）。 */
+	private static final class TogglePendingStore extends InMemoryRunStore {
+
+		private volatile boolean failPendingWrites;
+
+		@Override
+		public void putPending(String runId, PendingToolCall pending) {
+			if (this.failPendingWrites) {
+				throw new AiStateUnavailableException("simulated pending write failure " + pending.getToolCallId());
+			}
+			super.putPending(runId, pending);
+		}
+	}
+
 	static class FakeStatusTool {
 
 		final AtomicInteger invocations = new AtomicInteger();

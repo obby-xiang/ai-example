@@ -29,13 +29,7 @@ public final class AiToolNames {
 
     public static final String LIST_CONFIG_DEFS = "list_config_defs";
 
-    public static final String GET_CONFIG_DEF = "get_config_def";
-
-    public static final String LIST_TASKS = "list_tasks";
-
     public static final String GET_WORKSPACE_STATE = "get_workspace_state";
-
-    public static final String CHECK_JOB_STATUS = "check_job_status";
 
     /**
      * 读取本轮被截断的工具结果（非 KB；KB 走 {@code kb_read_doc} 原生分页）。
@@ -97,8 +91,8 @@ public final class AiToolNames {
      *
      * <p>{@code ToolRegistry} 启动时校验本表与已注册回调集合完全一致；增删工具必须同步本表。
      */
-    public static final List<String> ALL = List.of(LIST_CONFIG_DEFS, GET_CONFIG_DEF, LIST_TASKS, GET_WORKSPACE_STATE,
-            CHECK_JOB_STATUS, READ_TOOL_RESULT, CREATE_TASK, START_REVIEW,
+    public static final List<String> ALL = List.of(LIST_CONFIG_DEFS, GET_WORKSPACE_STATE,
+            READ_TOOL_RESULT, CREATE_TASK, START_REVIEW,
             DOWNLOAD_EXPORT_FILES, NAVIGATE_TO, GENERATIVE_FORM,
             EXCEL_NAVIGATE, EXCEL_STATE, EXCEL_EDIT, EXCEL_HISTORY, EXCEL_FIND, EXCEL_REPLACE,
             KB_SEARCH, KB_READ_DOC, KB_LOOKUP_TERM);

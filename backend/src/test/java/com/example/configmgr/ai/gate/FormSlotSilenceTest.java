@@ -98,6 +98,7 @@ class FormSlotSilenceTest {
 	@BeforeEach
 	@SuppressWarnings("unchecked")
 	void setUp() {
+		SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
 		// 生产形态：park=true（帧前移/挂起与前移的先后顺序都按生产走）
 		this.properties.getPark().setEnabled(true);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);

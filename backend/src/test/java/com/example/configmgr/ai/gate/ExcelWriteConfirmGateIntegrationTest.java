@@ -110,6 +110,7 @@ class ExcelWriteConfirmGateIntegrationTest {
                 List.of(), provider, Runnable::run);
         this.gate.setPreflight(this.preflight);
         ToolRegistry toolRegistry = mock(ToolRegistry.class);
+        SpToolCallingManagerTestFactory.stubRegisteredCallbacks(toolRegistry);
         when(toolRegistry.channelOf("excel_replace")).thenReturn(ToolMeta.Channel.FRONTEND);
         when(toolRegistry.riskOf("excel_replace")).thenReturn(ToolMeta.RiskLevel.DANGER);
         when(toolRegistry.categoryOf("excel_replace")).thenReturn(ToolMeta.Category.W);
@@ -271,6 +272,7 @@ class ExcelWriteConfirmGateIntegrationTest {
                     List.of(new ExcelToolGuard()), provider, Runnable::run);
             this.gate.setPreflight(preflight);
             ToolRegistry toolRegistry = mock(ToolRegistry.class);
+        SpToolCallingManagerTestFactory.stubRegisteredCallbacks(toolRegistry);
             when(toolRegistry.channelOf("excel_replace")).thenReturn(ToolMeta.Channel.FRONTEND);
             when(toolRegistry.riskOf("excel_replace")).thenReturn(ToolMeta.RiskLevel.DANGER);
             when(toolRegistry.categoryOf("excel_replace")).thenReturn(ToolMeta.Category.W);

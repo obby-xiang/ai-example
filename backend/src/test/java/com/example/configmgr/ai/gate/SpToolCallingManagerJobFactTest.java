@@ -72,6 +72,10 @@ class SpToolCallingManagerJobFactTest {
         this.identity.close();
     }
 
+    {
+        SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
+    }
+
     private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry,
             mock(ConfirmGate.class), this.toolRegistry, new MessageJsonCodec(),
             mock(ToolActivityBeacon.class), this.cancellations, new ToolResultLimiter(this.properties),

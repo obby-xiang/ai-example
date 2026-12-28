@@ -19,19 +19,17 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * S4.4d 用例（S4.4e 扩充）：工具元数据与渐进披露（FR-5.2 三重防线的防线①）。
+ * 工具元数据与渐进披露（FR-5.2 三重防线的防线①）：17 个模型工具的当前契约。
  *
- * <p>覆盖三类容易在改动中悄悄失守的事：
+ * <p>覆盖：
  * <ol>
- * <li><b>通道与风险（S4.4d；工具安全边界批修订）</b>：现存向导动作必须是 {@code FRONTEND} 通道
- * （后端只挂起、不执行副作用）；{@code navigate_to} 保持 {@code READ}（只改路由/任务绑定，可逆且无持久写）；
- * <b>不得</b>升级成 DANGER —— FRONTEND 通道优先，且真正的数据出口由 {@code start_export} 确认门兜底；</li>
- * <li><b>披露边界</b>：导出能力按<b>能成功的步骤</b>披露；非向导页面（配置定义/数据浏览）
- * 与空上下文不披露；导入任务不再披露任何 AI 启动工具，并显式登记 S4.4d 放宽的
- * {@code start_export}（增加 {@code page:tasks}）；</li>
- * <li><b>S4.4e + AR-03 三项</b>：{@code create_task} 的披露范围（任务中心 + 两类向导页，其余页面不披露）
- * 与风险（{@code DANGER}，进确认门）；启动类四个工具一律 {@code DANGER}（确认门，FR-5.3）；
- * 任务 COMPLETED 不再单独收窄 {@code start_export}（是否已有成功作业由预检/域层裁决）。</li>
+ * <li><b>通道与风险</b>：仍在模型披露面的前端通道工具为 {@code FRONTEND}、当前风险为 {@code READ}；
+ * {@code start_review} 保持 IMPORT 任务的 {@code DANGER} 确认门契约；</li>
+ * <li><b>披露边界</b>：三个已删除工具及 {@code start_export}/{@code start_precheck} 宿主内部协议名不进入
+ * 模型注册表/披露面；空上下文与非向导页面不披露已退出动作；EXPORT/EXPORT 与 COMPLETED 保留
+ * 当前下载、导航、create_task、工作区快照等入口；</li>
+ * <li><b>防线一致</b>：{@code ToolRegistry.isContextMatched} 与 {@code forContext} 在全部 17 个注册工具 ×
+ * 代表性上下文上完全一致。</li>
  * </ol>
  */
 @SpringBootTest
@@ -40,18 +38,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 })
 class ToolRegistryDisclosureTest {
 
-    /**
-     * 受页面/任务类型约束的 3 个向导动作（{@code navigate_to} 是任意页面的导航入口，
-     * 披露范围为 {@code *}，不参与"非向导页面不披露"的断言）。
-     */
-    private static final List<String> SCOPED_WIZARD_TOOLS = List.of();
-
     /** 前端通道工具（download_export_files / navigate_to + DC-15 的 generative_form）。 */
     private static final List<String> FRONTEND_TOOLS = List.of("download_export_files",
             "navigate_to", com.example.configmgr.ai.form.GenerativeFormRules.TOOL_NAME);
 
-    /** S4.4e 裁决⑥：必须经确认门的启动类工具（FR-5.3；导入三类已退出 AI 注册）。 */
-    private static final List<String> GATED_START_TOOLS = List.of("start_export");
+    /** 已退出模型注册或宿主内部协议名，不得再出现在模型披露面。 */
+    private static final List<String> RETIRED_MODEL_TOOL_NAMES = List.of(
+            "get_config_def", "list_tasks", "check_job_status", "start_export", "start_precheck");
 
     @Autowired
     private ToolRegistry toolRegistry;
@@ -59,51 +52,31 @@ class ToolRegistryDisclosureTest {
     @Autowired
     private AiTools aiTools;
 
-    /** 会落服务端的向导动作（已退出 AI 注册）。 */
-    private static final List<String> WIZARD_WRITE_TOOLS = List.of();
-
     @Test
     void wizardToolsUseFrontendChannelAndHonestRisk() {
         for (String name : FRONTEND_TOOLS) {
             assertThat(toolRegistry.channelOf(name))
                     .as("%s 的执行通道", name)
                     .isEqualTo(ToolMeta.Channel.FRONTEND);
-            ToolMeta.RiskLevel expected = WIZARD_WRITE_TOOLS.contains(name)
-                    ? ToolMeta.RiskLevel.WRITE
-                    : ToolMeta.RiskLevel.READ;
             assertThat(toolRegistry.riskOf(name))
-                    .as("%s 的风险等级（三个向导动作都会落服务端：条件 PUT / 勾选 / 步骤推进；"
-                            + "FRONTEND 通道优先，风险档只用于如实披露，不新增确认门）", name)
-                    .isEqualTo(expected);
+                    .as("%s 当前为只读/前端回执通道，风险档 READ", name)
+                    .isEqualTo(ToolMeta.RiskLevel.READ);
             assertThat(toolRegistry.getMeta(name)).as("%s 已注册元数据", name).isNotNull();
         }
     }
 
     /**
-     * 确认边界（用户 2026-10-25 裁决）：三个向导动作的"实际后果"不足以进确认门，但**必须**
-     * 走 {@code FRONTEND} 挂起（等前端回执），而不是被风险档误判成后端确认卡；
-     * DANGER 只留给四个 {@code start_*}（后端执行、可造成业务数据落库/发布）。
-     */
-    @Test
-    void wizardWritesAreNeverDanger() {
-        for (String name : WIZARD_WRITE_TOOLS) {
-            assertThat(toolRegistry.riskOf(name)).as(name).isEqualTo(ToolMeta.RiskLevel.WRITE);
-        }
-        for (String name : GATED_START_TOOLS) {
-            assertThat(toolRegistry.riskOf(name)).as(name).isEqualTo(ToolMeta.RiskLevel.DANGER);
-        }
-    }
-
-    /**
-    /**
-     * B3-3：AI 在线编辑器与 9 个表格工具不再注册、不再披露；人工下载与业务主链工具保留。
+     * B3-3 与三工具裁剪后：AI 在线编辑器、表格工具、三个已删除模型工具及宿主内部启动协议名
+     * 不再注册、不再披露；人工下载与业务主链工具保留。
      */
     @Test
     void sheetToolsAndEditorAreNotDisclosed() {
-        List<String> removed = List.of("open_export_file_editor", "read_sheet_summary", "aggregate_sheet",
+        List<String> removed = new ArrayList<>(List.of("open_export_file_editor", "read_sheet_summary", "aggregate_sheet",
                 "inspect_columns", "review_cells", "find_rows", "normalize_column", "replace_values", "update_rows",
-                "undo_last_sheet_edit");
+                "undo_last_sheet_edit"));
+        removed.addAll(RETIRED_MODEL_TOOL_NAMES);
         List<String> disclosed = namesFor(AiContext.of("export", "EXPORT", "EXPORT", 1L, Map.of()));
+        assertThat(com.example.configmgr.ai.tool.AiToolNames.ALL).hasSize(17);
         for (String name : removed) {
             assertThat(toolRegistry.getMeta(name)).as("%s 不应注册元数据", name).isNull();
             assertThat(toolRegistry.getCallback(name)).as("%s 不应注册回调", name).isNull();
@@ -134,67 +107,67 @@ class ToolRegistryDisclosureTest {
     @Test
     void wizardToolsAreNotDisclosedWithoutWorkspaceContext() {
         List<String> names = namesFor(AiContext.empty());
-        assertThat(names).doesNotContainAnyElementsOf(SCOPED_WIZARD_TOOLS);
-        assertThat(names).doesNotContain("create_task");
-        assertThat(names).contains("list_config_defs", "list_tasks", "navigate_to");
+        assertThat(names).contains("list_config_defs", "get_workspace_state", "navigate_to", "create_task");
+        assertThat(names).doesNotContain("get_config_def", "list_tasks", "check_job_status", "start_export",
+                "start_precheck", "start_import", "start_publish", "select_definitions", "confirm_step");
+        assertThat(names).doesNotContain("start_review", "download_export_files");
     }
 
     @Test
     void wizardToolsAreNotDisclosedOnNonWizardPages() {
         for (String page : List.of("definitions", "data")) {
             List<String> names = namesFor(AiContext.of(page, null, null, null, null));
-            assertThat(names).as("页面 %s 不得披露向导动作", page)
-                    .doesNotContainAnyElementsOf(SCOPED_WIZARD_TOOLS);
-            // 创建任务同理：只在任务中心/向导披露（S4.4e 裁决②）
-            assertThat(names).as("页面 %s 不得披露 create_task", page).doesNotContain("create_task");
-            // 导航动作是任意页面进入向导的入口，披露范围最宽
-            assertThat(names).contains("navigate_to");
+            assertThat(names).as("页面 %s 不得披露已退出动作", page)
+                    .doesNotContain("start_export", "start_precheck", "start_import", "start_publish",
+                            "select_definitions", "confirm_step", "get_config_def", "list_tasks", "check_job_status");
+            assertThat(names).as("页面 %s 保留导航与当前任务创建入口", page)
+                    .contains("navigate_to", "create_task");
+            assertThat(names).as("页面 %s 不披露需任务上下文的后端动作", page)
+                    .doesNotContain("start_review", "download_export_files");
         }
     }
 
     /**
-     * 向导动作按能成功的步骤披露，与前端动作表同源：配置选择只在 SELECT_DEFS/UPLOAD，
-     * 步骤推进在整个任务内，导出启动只在 EXPORT。
+     * 披露按现行 scope 生效：下载仅在 EXPORT/EXPORT，start_review 仅在 IMPORT，已退出启动动作永不披露。
      */
     @Test
     void wizardToolDisclosureIsStepScoped() {
         List<String> atSelectDefs = namesFor(AiContext.of("export", "EXPORT", "SELECT_DEFS", 1L, Map.of()));
-        assertThat(atSelectDefs).as("EXPORT/SELECT_DEFS：只剩导航入口，启动工具不可见")
-                .contains("navigate_to")
-                .doesNotContain("start_export", "select_definitions", "confirm_step");
+        assertThat(atSelectDefs).as("EXPORT/SELECT_DEFS：保留导航与创建入口，下载/启动动作不可见")
+                .contains("navigate_to", "create_task")
+                .doesNotContain("start_export", "download_export_files", "select_definitions", "confirm_step");
 
         List<String> atExport = namesFor(AiContext.of("export", "EXPORT", "EXPORT", 1L, Map.of()));
-        assertThat(atExport).as("EXPORT/EXPORT：只剩导航与作业入口")
-                .contains("navigate_to", "start_export")
-                .doesNotContain("select_definitions", "confirm_step");
+        assertThat(atExport).as("EXPORT/EXPORT：保留下载、导航与创建等现行入口，start_export 不再披露")
+                .contains("navigate_to", "download_export_files", "create_task", "get_workspace_state")
+                .doesNotContain("start_export", "select_definitions", "confirm_step");
 
-        // 导入：AI 已不再驱动导入向导，任何步骤都只保留通用导航入口
+        // 导入：AI 已不再驱动导入向导，已退出启动动作在任何步骤都不披露
         for (String step : List.of("UPLOAD", "PRECHECK", "IMPORT", "PUBLISH")) {
             assertThat(namesFor(AiContext.of("import", "IMPORT", step, 1L, Map.of()))).as("IMPORT/%s", step)
                     .contains("navigate_to")
                     .doesNotContain("select_definitions", "confirm_step", "start_precheck", "start_import",
-                            "start_publish");
+                            "start_publish", "start_export");
         }
     }
 
     @Test
     void backendToolDisclosureIsUnchanged() {
-        // 后端作业类工具的披露口径：只在对应任务类型的具体步骤出现
+        // 后端作业类工具的披露口径：下载仅在 EXPORT/EXPORT；start_export 已退出模型披露
         assertThat(namesFor(AiContext.of("export", "EXPORT", "SELECT_DEFS", 1L, Map.of())))
-                .doesNotContain("start_export");
+                .doesNotContain("start_export", "download_export_files");
         assertThat(namesFor(AiContext.of("export", "EXPORT", "EXPORT", 1L, Map.of())))
-                .contains("start_export");
-        // 导入三类启动工具已退出 AI 注册：任何导入步骤都不披露
+                .contains("download_export_files", "navigate_to", "create_task")
+                .doesNotContain("start_export");
+        // 导入启动工具已退出 AI 注册：任何导入步骤都不披露
         for (String step : List.of("UPLOAD", "PRECHECK", "IMPORT", "PUBLISH")) {
             assertThat(namesFor(AiContext.of("import", "IMPORT", step, 1L, Map.of()))).as("IMPORT/%s", step)
-                    .doesNotContain("start_precheck", "start_import", "start_publish");
+                    .doesNotContain("start_precheck", "start_import", "start_publish", "start_export");
         }
-        // S4.4d 既有工具披露调整①：任务中心（向导入口）也披露 start_export，
-        // 使"在任务中心一句话驱动导出"能在同一轮内跑到启动作业（理由见 AiTools#startExport）
-        assertThat(namesFor(AiContext.of("tasks", null, null, null, null))).contains("start_export");
-        // 导入启动工具不放宽：任务中心不披露
+        // 任务中心保留导航与创建入口，不再披露宿主内部协议名 start_export
         assertThat(namesFor(AiContext.of("tasks", null, null, null, null)))
-                .doesNotContain("start_precheck", "start_import", "start_publish");
+                .contains("navigate_to", "create_task")
+                .doesNotContain("start_export", "start_precheck", "start_import", "start_publish");
     }
 
     @Test
@@ -208,34 +181,38 @@ class ToolRegistryDisclosureTest {
     // ── S4.4e 裁决②：create_task 的披露范围与风险 ───────────────────────────────
 
     @Test
-    void createTaskIsDisclosedAtTaskCenterAndWizardPages() {
-        assertThat(namesFor(AiContext.of("tasks", null, null, null, null))).contains("create_task");
-        assertThat(namesFor(AiContext.of("export", "EXPORT", "SELECT_DEFS", 1L, Map.of()))).contains("create_task");
-        assertThat(namesFor(AiContext.of("import", "IMPORT", "UPLOAD", 1L, Map.of()))).contains("create_task");
-        // 非向导页面与空上下文不披露：创建任务只在"任务现场"（任务中心/向导）有意义
-        assertThat(namesFor(AiContext.of("definitions", null, null, null, null))).doesNotContain("create_task");
-        assertThat(namesFor(AiContext.of("data", null, null, null, null))).doesNotContain("create_task");
-        assertThat(namesFor(AiContext.empty())).doesNotContain("create_task");
+    void createTaskIsDisclosedWithDangerRisk() {
+        for (AiContext context : List.of(
+                AiContext.of("tasks", null, null, null, null),
+                AiContext.of("export", "EXPORT", "SELECT_DEFS", 1L, Map.of()),
+                AiContext.of("import", "IMPORT", "UPLOAD", 1L, Map.of()),
+                AiContext.of("definitions", null, null, null, null),
+                AiContext.of("data", null, null, null, null),
+                AiContext.empty())) {
+            assertThat(namesFor(context)).as("当前 scope=* 的 create_task 应披露于 %s", context.getContextKey())
+                    .contains("create_task");
+        }
         // 风险 DANGER（AR-03）：创建占任务号/进列表/可被引用，进确认门；执行通道仍是后端
         assertThat(toolRegistry.riskOf("create_task")).isEqualTo(ToolMeta.RiskLevel.DANGER);
         assertThat(toolRegistry.channelOf("create_task")).isEqualTo(ToolMeta.Channel.BACKEND);
     }
 
     @Test
-    void completedExportTaskKeepsStartExportAvailableForJobFactChecks() {
+    void completedExportTaskKeepsCurrentDownloadAndNavigationEntries() {
         AiContext completed = AiContext.of("export", "EXPORT", "EXPORT", 1L, "COMPLETED", Map.of());
         AiContext active = AiContext.of("export", "EXPORT", "EXPORT", 1L, "ACTIVE", Map.of());
 
-        assertThat(namesFor(completed)).as("任务 COMPLETED 不等于已有成功 EXPORT 作业，披露面不做状态特判")
-                .contains("start_export");
-        assertThat(toolRegistry.isContextMatched("start_export", completed))
-            .as("披露面与执行面同判据；是否有成功作业由预检和 JobService 裁决").isTrue();
-        assertThat(namesFor(completed)).as("下载/查看已有结果的入口必须保留").contains("download_export_files");
-        assertThat(namesFor(active)).as("ACTIVE 任务照旧披露").contains("start_export");
-        assertThat(toolRegistry.isContextMatched("start_export", active)).isTrue();
+        assertThat(namesFor(completed)).as("COMPLETED 仍保留下载、导航、创建与工作区快照等现行入口")
+                .contains("download_export_files", "navigate_to", "create_task", "get_workspace_state")
+                .doesNotContain("start_export");
+        assertThat(namesFor(completed)).as("下载入口在 COMPLETED 仍披露").contains("download_export_files");
+        assertThat(namesFor(active)).as("ACTIVE 同样只披露现行入口，不再披露 start_export")
+                .contains("download_export_files", "navigate_to", "create_task")
+                .doesNotContain("start_export");
         // 导入任务的任何状态都不披露 AI 启动工具（人工导入不受影响）
         AiContext completedImport = AiContext.of("import", "IMPORT", "IMPORT", 2L, "COMPLETED", Map.of());
-        assertThat(namesFor(completedImport)).doesNotContain("start_precheck", "start_import", "start_publish");
+        assertThat(namesFor(completedImport)).doesNotContain("start_precheck", "start_import", "start_publish",
+                "start_export");
     }
 
     @Test
@@ -265,13 +242,20 @@ class ToolRegistryDisclosureTest {
     // ── S4.4e 裁决⑥：启动类工具一律经确认门（FR-5.3） ──────────────────────────
 
     @Test
-    void startToolsRequireConfirmGate() {
-        for (String name : GATED_START_TOOLS) {
-            assertThat(toolRegistry.riskOf(name)).as("%s 必须经确认门（FR-5.3 明文清单）", name)
-                    .isEqualTo(ToolMeta.RiskLevel.DANGER);
-            assertThat(toolRegistry.channelOf(name)).as("%s 仍由后端执行（放行后创建作业）", name)
-                    .isEqualTo(ToolMeta.Channel.BACKEND);
+    void retiredStartToolsAreNotModelRegisteredAndStartReviewKeepsImportConfirmContract() {
+        assertThat(com.example.configmgr.ai.tool.AiToolNames.ALL).hasSize(17)
+                .doesNotContain("start_export", "start_precheck", "get_config_def", "list_tasks", "check_job_status");
+        for (String name : RETIRED_MODEL_TOOL_NAMES) {
+            assertThat(toolRegistry.getMeta(name)).as("%s 不应注册元数据", name).isNull();
+            assertThat(toolRegistry.getCallback(name)).as("%s 不应注册回调", name).isNull();
         }
+        assertThat(toolRegistry.riskOf("start_review")).isEqualTo(ToolMeta.RiskLevel.DANGER);
+        assertThat(toolRegistry.channelOf("start_review")).isEqualTo(ToolMeta.Channel.BACKEND);
+        assertThat(namesFor(AiContext.of("import", "IMPORT", "PRECHECK", 1L, Map.of())))
+                .contains("start_review")
+                .doesNotContain("start_export", "start_precheck");
+        assertThat(namesFor(AiContext.of("export", "EXPORT", "EXPORT", 1L, Map.of())))
+                .doesNotContain("start_review", "start_export");
         // 风险元数据 → 挂起种类 → 确认门 的整条链路由 ConfirmGateWiringTest 锁（无 Redis 的行为用例）
     }
 
@@ -295,11 +279,9 @@ class ToolRegistryDisclosureTest {
                 AiContext.of("import", "IMPORT", "PRECHECK", 1L, Map.of()),
                 AiContext.of("import", "IMPORT", "IMPORT", 1L, Map.of()),
                 AiContext.of("import", "IMPORT", "PUBLISH", 1L, Map.of()));
-        List<String> allTools = List.of("list_config_defs", "get_config_def", "list_tasks", "get_workspace_state",
-                "check_job_status", "create_task", "start_export",
-                "download_export_files", "navigate_to",
-                com.example.configmgr.ai.form.GenerativeFormRules.TOOL_NAME);
+        List<String> allTools = com.example.configmgr.ai.tool.AiToolNames.ALL;
 
+        assertThat(allTools).hasSize(17).doesNotContain("start_export", "start_precheck");
         for (AiContext context : contexts) {
             List<String> disclosed = namesFor(context);
             for (String tool : allTools) {
@@ -307,13 +289,15 @@ class ToolRegistryDisclosureTest {
                         .as("上下文 %s 下 %s 的执行兜底判定应与披露集一致", context.getContextKey(), tool)
                         .isEqualTo(disclosed.contains(tool));
             }
+            assertThat(disclosed).as("上下文 %s 不披露已退出模型工具/宿主内部协议名", context.getContextKey())
+                    .doesNotContain("start_export", "start_precheck", "get_config_def", "list_tasks", "check_job_status");
         }
     }
 
     @Test
     void nullContextAndNullMetadataDefaultsAreStable() throws Exception {
-        assertThat(toolRegistry.isContextMatched("list_tasks", null))
-                .isEqualTo(toolRegistry.isContextMatched("list_tasks", AiContext.empty()));
+        assertThat(toolRegistry.isContextMatched("list_config_defs", null))
+                .isEqualTo(toolRegistry.isContextMatched("list_config_defs", AiContext.empty()));
         assertThat(toolRegistry.riskOf("missing-risk-channel")).isEqualTo(ToolMeta.RiskLevel.READ);
         assertThat(toolRegistry.channelOf("missing-risk-channel")).isEqualTo(ToolMeta.Channel.BACKEND);
 

@@ -107,6 +107,7 @@ class ParkedFrontendExpiryTest {
 	@BeforeEach
 	@SuppressWarnings("unchecked")
 	void setUp() {
+		SpToolCallingManagerTestFactory.stubRegisteredCallbacks(this.toolRegistry);
 		this.properties.getPark().setEnabled(true);
 		this.properties.getHitl().setFrontendToolTimeout(Duration.ofSeconds(1));
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);

@@ -5,14 +5,11 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.history.SyntheticMessages;
-import com.example.configmgr.ai.resultview.ListTasksResultViewProvider;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.SessionGate;
-import com.example.configmgr.task.entity.Task;
-import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -509,26 +506,11 @@ class AiControllerHistoryPayloadTest {
 			.andExpect(jsonPath("$.data.messages.length()").value(0));
 	}
 
-	// ── L-78：历史面重新派生结果视图 ──
+	// ── 历史工具响应不再产生 resultView 键 ──
 
-	/**
-	 * L-78（真机 E2E 批② NFEZUI 域 Z-06 转正）：{@code resultView} 是**帧内字段**，
-	 * 历史重建此前只带 {@code toolCallStates} ⇒ 刷新后卡面回落旧文本形态。
-	 *
-	 * <p>修法 = 历史侧**按工具名从注册表重新派生**：不新增任何持久面（🏛️「AI 对话数据不落库」），
-	 * 读侧投影与帧侧同形。只对**成功结局**出视图（与帧路径 `resultViewOf` 同口径）。
-	 *
-	 * <p>Task 6（BZ-33）：历史侧的行值取自<b>当时那次调用的结果原文</b>，
-	 * 不再重取实时库 —— 本用例故意让实时库返回空列表，行仍必须来自历史文本。
-	 */
 	@Test
-	void historyDerivesResultViewByToolName() throws Exception {
-		TaskService taskService = mock(TaskService.class);
-		when(taskService.findAll()).thenReturn(List.of());
-
+	void historyToolResponseOmitsRemovedResultViewKey() throws Exception {
 		AiController controller = controller(this.availability);
-		ReflectionTestUtils.setField(controller, "resultViewProviders",
-				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		ToolResponseMessage ok = ToolResponseMessage.builder()
@@ -537,109 +519,6 @@ class AiControllerHistoryPayloadTest {
 							"- #7 [IMPORT] 发布用例 步骤:PUBLISH 状态:ACTIVE", "{}").toJson())))
 			.build();
 		when(this.chatMemory.get("1001")).thenReturn(List.of(ok));
-
-		mvc.perform(get("/api/ai/history/1001"))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.kind").value("table"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.id").value("rv-tc-1"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.columns[0].key").value("id"))
-			// 行 id 来自 long（历史文本解析）→ 线上十进制字符串
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").isString())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").value("7"));
-	}
-
-	/**
-	 * BZ-33（S3）：<b>历史 {@code list_tasks} 不得被当前库改写</b>。
-	 *
-	 * <p>缺陷（修复前实测）：历史投影走的是与实时帧同一个 {@code build}，
-	 * 而它只做 {@code taskService.findAll()} —— {@code /history} 因此每次刷新都用<b>今天</b>的任务表
-	 * 重造归档卡面：任务被改名/推进/删除后，归档表格与同轮 assistant 文本自相矛盾；
-	 * {@code meta.truncated{shownRows,totalRows}} 也跟着重算，"共 N 条"可变成与当时不同的数字。
-	 *
-	 * <p>判据：实时库返回一条<b>完全不同</b>的任务（#9，新标题），历史文本记的是当时的 #7；
-	 * 卡面必须显示 #7 的原标题，且 {@code findAll()} <b>一次都不许被调用</b>。
-	 */
-	@Test
-	void historyListViewKeepsTheResultOfThatMomentNotTheCurrentDatabase() throws Exception {
-		Task renamedToday = new Task();
-		renamedToday.setId(9L);
-		renamedToday.setType(Task.TaskType.EXPORT);
-		renamedToday.setTitle("今天的标题");
-		renamedToday.setCurrentStep("EXPORT");
-		renamedToday.setStatus(Task.TaskStatus.COMPLETED);
-		TaskService taskService = mock(TaskService.class);
-		when(taskService.findAll()).thenReturn(List.of(renamedToday));
-
-		AiController controller = controller(this.availability);
-		ReflectionTestUtils.setField(controller, "resultViewProviders",
-				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
-		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
-
-		String historicalText = "- #7 [IMPORT] 当时的标题 步骤:PRECHECK 状态:ACTIVE\n"
-				+ "- #8 [EXPORT] 另一条 步骤:SELECT_DEFS 状态:ACTIVE";
-		ToolResponseMessage ok = ToolResponseMessage.builder()
-			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "list_tasks",
-					com.example.configmgr.ai.tool.ToolResultEnvelope.ok(historicalText, "{}").toJson())))
-			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(ok));
-
-		mvc.perform(get("/api/ai/history/1001"))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").isString())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").value("7"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].title")
-				.value("当时的标题"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].step")
-				.value("PRECHECK"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[1].id").isString())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[1].id").value("8"));
-
-		verify(taskService, never()).findAll();
-	}
-
-	/**
-	 * BZ-33 的另一面：历史文本不是当前行格式（旧会话/其它形态）时<b>不出视图</b>，
-	 * 也不得偷偷回落到实时库 —— 宁可让卡面回到原始文本形态，也不能用今天的库冒充当时的结果。
-	 */
-	@Test
-	void unparseableHistoryTextYieldsNoViewInsteadOfLiveRows() throws Exception {
-		TaskService taskService = mock(TaskService.class);
-		when(taskService.findAll()).thenReturn(List.of());
-
-		AiController controller = controller(this.availability);
-		ReflectionTestUtils.setField(controller, "resultViewProviders",
-				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
-		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
-
-		ToolResponseMessage ok = ToolResponseMessage.builder()
-			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "list_tasks",
-					com.example.configmgr.ai.tool.ToolResultEnvelope.ok("- #7 [IMPORT] 旧形态只有三列", "{}").toJson())))
-			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(ok));
-
-		mvc.perform(get("/api/ai/history/1001"))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView").doesNotExist());
-
-		verify(taskService, never()).findAll();
-	}
-
-	/** 失败结局不出视图（与帧路径同口径：视图是"成功结果"的投影，失败走旧卡面）。 */
-	@Test
-	void historySkipsResultViewForFailedOutcome() throws Exception {
-		TaskService taskService = mock(TaskService.class);
-		when(taskService.findAll()).thenReturn(List.of());
-		AiController controller = controller(this.availability);
-		ReflectionTestUtils.setField(controller, "resultViewProviders",
-				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
-		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
-
-		ToolResponseMessage failed = ToolResponseMessage.builder()
-			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "list_tasks",
-					com.example.configmgr.ai.tool.ToolResultEnvelope.failed("TOOL_FAILED", "任务列表读取失败", "{}")
-						.toJson())))
-			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(failed));
 
 		mvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())

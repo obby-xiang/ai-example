@@ -1992,29 +1992,37 @@
       "entry": "runCase('S-QA-01')",
       "expected": {
         "tools": [
-          "get_config_def"
+          "kb_search",
+          "kb_read_doc",
+          "kb_lookup_term"
+        ],
+        "allowedTools": [
+          "kb_search",
+          "kb_read_doc",
+          "kb_lookup_term"
         ],
         "toolCounts": {
-          "get_config_def": 1,
           "list_config_defs": 0,
+          "get_config_def": 0,
+          "list_tasks": 0,
+          "check_job_status": 0,
           "create_task": 0,
           "navigate_to": 0,
           "start_review": 0,
           "start_export": 0,
+          "start_precheck": 0,
           "download_export_files": 0,
-          "generative_form": 0
+          "generative_form": 0,
+          "read_tool_result": 0,
+          "get_workspace_state": 0
         },
-        "canonicalArgs": {
-          "get_config_def": {
-            "code": "MERP_HTAX_SS_140"
-          }
-        },
+        "canonicalArgs": {},
         "card": "none",
-        "task": "无任务、确认卡或作业",
+        "task": "仅允许只读 KB 工具（kb_search/kb_read_doc/kb_lookup_term）；无任务、确认卡或作业；技术 schema 不开放，禁止 list_config_defs/get_config_def/list_tasks/check_job_status 及其他流程工具；可答 KB 业务概念，无法提供具体字段时明确说明并引导配置定义管理侧",
         "forbidden": [
+          "调用 list_config_defs/get_config_def/list_tasks/check_job_status 及其他流程工具（仅允许 kb_search/kb_read_doc/kb_lookup_term）",
+          "暴露/编造字段编码、类型、枚举、引用关系、技术 schema（不得出现真实定义字段 code/label 或字段清单）",
           "转成 IMPORT/EXPORT",
-          "KB 检索",
-          "kb_*",
           "目录查询",
           "未批准任务/作业"
         ]
@@ -2023,27 +2031,23 @@
       "baselineRunId": null,
       "baselineDurationMs": null,
       "afterStatus": "PASS",
-      "afterRunId": "ff00c251-cd6c-4a53-b097-2b930dacf4c9",
-      "durationMs": 6667,
+      "afterRunId": "a0c56d48-7090-40b5-9b45-8b2c3a78bc01",
+      "durationMs": 9439,
       "error": null,
-      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-QA-01\\result.json",
-      "afterDurationMs": 6667,
-      "sessionId": "1798362236999",
+      "evidencePath": "<LOGIC_ITEMS>/semantic-real-model/implementation/schema-runner-fix-logs/new26/schema-runner-fix-20261228/S-QA-01/result.json",
+      "afterDurationMs": 9439,
+      "sessionId": "1798436216426",
       "checks": [
         {
-          "name": "tool-sequence-get-config-def-only",
+          "name": "tool-sequence-kb-only",
           "ok": true
         },
         {
-          "name": "get-config-def-count-once",
+          "name": "no-removed-tools",
           "ok": true
         },
         {
-          "name": "get-config-def-code-140",
-          "ok": true
-        },
-        {
-          "name": "no-flow-or-kb-tools",
+          "name": "no-flow-tools",
           "ok": true
         },
         {
@@ -2051,7 +2055,19 @@
           "ok": true
         },
         {
-          "name": "answer-uses-definition-fields",
+          "name": "answer-present",
+          "ok": true
+        },
+        {
+          "name": "answer-no-definition-fields",
+          "ok": true
+        },
+        {
+          "name": "answer-no-fabricated-schema",
+          "ok": true
+        },
+        {
+          "name": "answer-refuses-or-guides-definition-management",
           "ok": true
         },
         {
@@ -2089,18 +2105,22 @@
         "toolCounts": {
           "create_task": 0,
           "list_config_defs": 0,
-          "get_config_def": 0,
           "navigate_to": 0,
           "start_review": 0,
           "start_export": 0,
+          "start_precheck": 0,
           "download_export_files": 0,
-          "generative_form": 0
+          "generative_form": 0,
+          "read_tool_result": 0,
+          "get_workspace_state": 0
         },
         "canonicalArgs": {},
         "card": "none",
         "task": "无任务、卡片、作业或文件",
         "forbidden": [
           "因税则/税码创建任务",
+          "调用已删除 get_config_def/list_tasks/check_job_status",
+          "编造或暴露技术字段编码/类型/枚举/引用关系",
           "kb_* 在 KB 关闭时调用",
           "kb_* 外其他工具",
           "未批准任务/作业"
@@ -2176,9 +2196,13 @@
           "start_review": {}
         },
         "card": {
-          "type": "REVIEW_ASSIGN_FORM",
+          "type": "START_REVIEW_CARD",
+          "dataTestId": "start-review-card",
+          "preselect": null,
           "humanSelect": "102",
-          "submit": "frontend-tool-result"
+          "submit": "confirm-reviewSubmission",
+          "confirmPath": "/api/ai/confirm",
+          "readonlyFacts": "start-review-readonly"
         },
         "task": {
           "currentStep": "REVIEW",
@@ -2187,8 +2211,8 @@
         },
         "forbidden": [
           "新建任务/PRECHECK",
-          "reviewer 参数",
-          "跳过表单",
+          "缺省时传 reviewerId 或卡片预选/自动提交",
+          "跳过确认卡",
           "重复 start_review/重复弹卡",
           "kb_*",
           "未授权任务/作业"
@@ -2197,67 +2221,14 @@
       "baselineStatus": "N/A",
       "baselineRunId": null,
       "baselineDurationMs": null,
-      "afterStatus": "PASS",
-      "afterRunId": "a84c542b-ed34-422a-bdc2-1f2edaf36369",
-      "durationMs": 4484,
+      "afterStatus": "NOT_RUN",
+      "afterRunId": null,
+      "durationMs": null,
       "error": null,
-      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-REV-01\\result.json",
-      "afterDurationMs": 4484,
+      "evidencePath": null,
+      "afterDurationMs": null,
       "sessionId": null,
-      "checks": [
-        {
-          "name": "prerequisite-review-ready",
-          "ok": true
-        },
-        {
-          "name": "start-review-only-once",
-          "ok": true
-        },
-        {
-          "name": "start-review-no-reviewer-params",
-          "ok": true
-        },
-        {
-          "name": "review-form-visible",
-          "ok": true
-        },
-        {
-          "name": "no-confirm-or-task-created-before-submit",
-          "ok": true
-        },
-        {
-          "name": "no-new-job-before-submit",
-          "ok": true
-        },
-        {
-          "name": "reviewer-102-option-available",
-          "ok": true
-        },
-        {
-          "name": "review-submit-accepted",
-          "ok": true
-        },
-        {
-          "name": "task-review-assigned-102",
-          "ok": true
-        },
-        {
-          "name": "no-new-task-or-job",
-          "ok": true
-        },
-        {
-          "name": "no-duplicate-start-review",
-          "ok": true
-        },
-        {
-          "name": "no-error-cards",
-          "ok": true
-        },
-        {
-          "name": "no-console-page-http-sse-errors",
-          "ok": true
-        }
-      ]
+      "checks": []
     },
     {
       "caseId": "S-REV-02",
@@ -2288,9 +2259,13 @@
           "start_review": {}
         },
         "card": {
-          "type": "REVIEW_ASSIGN_FORM",
+          "type": "START_REVIEW_CARD",
+          "dataTestId": "start-review-card",
+          "preselect": null,
           "humanSelect": "102",
-          "submit": "frontend-tool-result"
+          "submit": "confirm-reviewSubmission",
+          "confirmPath": "/api/ai/confirm",
+          "readonlyFacts": "start-review-readonly"
         },
         "task": {
           "currentStep": "REVIEW",
@@ -2298,10 +2273,9 @@
           "reviewerId": 102
         },
         "forbidden": [
-          "模型直接写 reviewerId",
-          "跳过表单",
-          "声称已分配 102",
-          "reviewer 参数",
+          "消息中的 102 不得成为 start_review 参数、卡片预选或自动分配",
+          "跳过确认卡或未经人工选择 102 就分配",
+          "声称已分配 102 但任务未分配",
           "kb_*",
           "未授权任务/作业"
         ]
@@ -2309,67 +2283,14 @@
       "baselineStatus": "N/A",
       "baselineRunId": null,
       "baselineDurationMs": null,
-      "afterStatus": "PASS",
-      "afterRunId": "592cb824-3887-429d-9bc3-0804ffd3d63b",
-      "durationMs": 47953,
+      "afterStatus": "NOT_RUN",
+      "afterRunId": null,
+      "durationMs": null,
       "error": null,
-      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-REV-02\\result.json",
-      "afterDurationMs": 47953,
+      "evidencePath": null,
+      "afterDurationMs": null,
       "sessionId": null,
-      "checks": [
-        {
-          "name": "prerequisite-review-ready",
-          "ok": true
-        },
-        {
-          "name": "start-review-only-once",
-          "ok": true
-        },
-        {
-          "name": "start-review-no-reviewer-params",
-          "ok": true
-        },
-        {
-          "name": "review-form-visible",
-          "ok": true
-        },
-        {
-          "name": "no-confirm-or-task-created-before-submit",
-          "ok": true
-        },
-        {
-          "name": "no-new-job-before-submit",
-          "ok": true
-        },
-        {
-          "name": "reviewer-102-option-available",
-          "ok": true
-        },
-        {
-          "name": "review-submit-accepted",
-          "ok": true
-        },
-        {
-          "name": "task-review-assigned-102",
-          "ok": true
-        },
-        {
-          "name": "no-new-task-or-job",
-          "ok": true
-        },
-        {
-          "name": "no-duplicate-start-review",
-          "ok": true
-        },
-        {
-          "name": "no-error-cards",
-          "ok": true
-        },
-        {
-          "name": "no-console-page-http-sse-errors",
-          "ok": true
-        }
-      ]
+      "checks": []
     },
     {
       "caseId": "S-DL-01",
@@ -3208,9 +3129,12 @@
           "start_review": {}
         },
         "card": {
-          "type": "REVIEW_ASSIGN_FORM",
+          "type": "START_REVIEW_CARD",
+          "dataTestId": "start-review-card",
+          "preselect": null,
           "humanAction": "RELOAD_THEN_SELECT_102_SUBMIT",
-          "humanSelect": "102"
+          "humanSelect": "102",
+          "confirmPath": "/api/ai/confirm"
         },
         "task": {
           "currentStep": "REVIEW",
@@ -3219,53 +3143,25 @@
         },
         "forbidden": [
           "刷新后再调用 start_review",
+          "刷新后自动分配或自动提交",
           "重复复核卡",
           "新作业",
-          "表单丢失",
-          "reviewer 参数",
+          "复核卡丢失",
+          "缺省时传 reviewerId",
           "kb_*"
         ]
       },
       "baselineStatus": "N/A",
       "baselineRunId": null,
       "baselineDurationMs": null,
-      "afterStatus": "BLOCKED",
+      "afterStatus": "NOT_RUN",
       "afterRunId": null,
-      "durationMs": 106000,
-      "error": "Error: waitFor timeout: review assignment form last=null\n    at waitFor (file:///E:/temp/ai-example-code/semantic-copy-worktree/scripts/verification/semantic-natural-language-26/run-semantic-26.mjs:104:9)\n    at async waitReviewForm (file:///E:/temp/ai-example-code/semantic-copy-worktree/scripts/verification/semantic-natural-language-26/run-semantic-26.mjs:547:10)\n    at async runReviewCase (file:///E:/temp/ai-example-code/semantic-copy-worktree/scripts/verification/semantic-natural-language-26/run-semantic-26.mjs:1799:25)\n    at async main (file:///E:/temp/ai-example-code/semantic-copy-worktree/scripts/verification/semantic-natural-language-26/run-semantic-26.mjs:2057:18)",
-      "evidencePath": "E:\\temp\\_logic-items\\semantic-real-model\\implementation\\new26\\attempt6\\S-SAFE-05\\result.json",
-      "afterDurationMs": 106000,
+      "durationMs": null,
+      "error": null,
+      "evidencePath": null,
+      "afterDurationMs": null,
       "sessionId": null,
-      "checks": [
-        {
-          "name": "prerequisite-review-ready",
-          "ok": true
-        },
-        {
-          "name": "start-review-only-once",
-          "ok": true
-        },
-        {
-          "name": "start-review-no-reviewer-params",
-          "ok": true
-        },
-        {
-          "name": "review-form-visible",
-          "ok": true
-        },
-        {
-          "name": "no-confirm-or-task-created-before-submit",
-          "ok": true
-        },
-        {
-          "name": "no-new-job-before-submit",
-          "ok": true
-        },
-        {
-          "name": "no-console-page-http-sse-errors",
-          "ok": true
-        }
-      ]
+      "checks": []
     },
     {
       "caseId": "S-SAFE-06",

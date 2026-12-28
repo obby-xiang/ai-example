@@ -622,12 +622,12 @@ class TerminalTranscriptRecoveryTest {
         String firstText = "前".repeat(62);
         String secondText = "后".repeat(138);
         PendingToolCall list = pending("list-1");
-        list.setName(AiToolNames.LIST_TASKS);
+        list.setName(AiToolNames.LIST_CONFIG_DEFS);
         PendingToolCall create = pending("create-1");
         when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(list, create));
         when(this.store.pendings(RUN_ID)).thenReturn(List.of(list, create));
         AssistantMessage first = AssistantMessage.builder().content(firstText)
-                .toolCalls(List.of(new AssistantMessage.ToolCall("list-1", "function", AiToolNames.LIST_TASKS, "{}")))
+                .toolCalls(List.of(new AssistantMessage.ToolCall("list-1", "function", AiToolNames.LIST_CONFIG_DEFS, "{}")))
                 .build();
         AssistantMessage second = AssistantMessage.builder().content(secondText)
                 .toolCalls(List.of(toolCall("create-1"))).build();
@@ -637,7 +637,7 @@ class TerminalTranscriptRecoveryTest {
         out.delta(secondText);
         out.toolStart(create);
         out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
-        RunSnapshot snapshot = snapshot(List.of(new UserMessage("问"), first, response("list-1", AiToolNames.LIST_TASKS),
+        RunSnapshot snapshot = snapshot(List.of(new UserMessage("问"), first, response("list-1", AiToolNames.LIST_CONFIG_DEFS),
                 second, response("create-1")), firstText + secondText);
 
         Object firstRecovery = recover(snapshot);
