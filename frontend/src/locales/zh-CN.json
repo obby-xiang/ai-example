@@ -424,25 +424,11 @@
       "reviewerLabel": "复核人",
       "reviewerRequired": "必填",
       "reviewerPlaceholder": "请选择复核人",
-      "reviewerName": "复核人",
-      "currentStep": "当前步骤",
-      "reviewStatus": "复核状态",
-      "submit": "提交复核",
+      "submit": "提交",
       "submitting": "提交中…",
       "cancel": "取消",
       "noCandidates": "暂无可选复核人，无法提交；可取消后稍后重试",
-      "invalidReviewer": "请选择有效的复核人",
-      "steps": {
-        "REVIEW": "复核确认",
-        "UPLOAD": "准备配置",
-        "PRECHECK": "检查配置",
-        "PUBLISH": "发布配置"
-      },
-      "statuses": {
-        "PENDING_REVIEW": "待复核",
-        "APPROVED": "已通过",
-        "REJECTED": "已驳回"
-      }
+      "invalidReviewer": "请选择有效的复核人"
     },
     "gf": {
       "title": "请填写以下信息",

@@ -78,9 +78,9 @@ public class ReviewService {
     }
 
     /**
-     * 只读复核提交判定：区分首次可分配（READY）与同提交人、同复核人、同绑定 PRECHECK、当前轮次
-     * 且输入快照未漂移的既有幂等分配（IDEMPOTENT），并返回权威任务与 PRECHECK；其他锁定、取消、
-     * 已发布、旧轮次、快照漂移、非候选或自提名继续抛既有业务异常。本方法不写任务、不锁任务行。
+     * 只读复核提交判定：任务可首次分配时返回 READY 及权威任务与 PRECHECK；已分配（PENDING_REVIEW/
+     * APPROVED）、锁定、取消、已发布、旧轮次、快照漂移抛既有冲突，非候选或自提名抛既有业务异常。
+     * 本方法不写任务、不锁任务行。
      */
     @Transactional(readOnly = true)
     public AssignmentInspection inspectAssignment(Long taskId, Long reviewerId) {
@@ -96,9 +96,6 @@ public class ReviewService {
         Task task = taskService.findByIdRaw(taskId)
                 .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
         requireImportTask(task);
-        if (isIdempotentAssignment(task, currentUserId, reviewerId)) {
-            return new AssignmentInspection(AssignmentStatus.IDEMPOTENT, task, latestPrecheck(taskId));
-        }
         assertAssignableTaskState(task);
         Job precheck = requireAssignablePrecheck(task);
         assertSnapshotInputCurrent(taskId, precheck);
@@ -120,9 +117,6 @@ public class ReviewService {
             throw new CodedIllegalArgumentException(ErrorCodes.REVIEWER_SELF_NOT_ALLOWED,
                     "Submitter must not assign themselves as reviewer");
         }
-        if (isIdempotentAssignment(task, currentUserId, reviewerId)) {
-            return task;
-        }
         assertAssignableTaskState(task);
         Job precheck = requireAssignablePrecheck(task);
         assertSnapshotInputCurrent(taskId, precheck);
@@ -135,33 +129,6 @@ public class ReviewService {
         task.setCurrentStep(TaskSteps.REVIEW);
         taskRepository.saveAndFlush(task);
         return task;
-    }
-
-    /**
-     * 同任务、同当前提交人、同复核人、同绑定 PRECHECK 且快照未漂移时幂等返回既有成功；
-     * 任务已取消或已有成功 PUBLISH 时先返回 false，交由任务状态复核抛出冲突；
-     * 快照漂移时抛出真实 stale 冲突，其余 PENDING_REVIEW 差异交给锁定冲突判定。
-     */
-    private boolean isIdempotentAssignment(Task task, long currentUserId, Long reviewerId) {
-        if (task.getStatus() == Task.TaskStatus.CANCELLED || hasSuccessfulPublish(task.getId())) {
-            return false;
-        }
-        if (task.getReviewStatus() != ReviewStatus.PENDING_REVIEW
-                || !Objects.equals(task.getSubmitterId(), currentUserId)
-                || !Objects.equals(task.getReviewerId(), reviewerId)) {
-            return false;
-        }
-        Long boundPrecheckId = task.getReviewPrecheckJobId();
-        if (boundPrecheckId == null) {
-            return false;
-        }
-        Job precheck = latestPrecheck(task.getId());
-        if (!isCompletedWithoutErrors(precheck) || !Objects.equals(precheck.getId(), boundPrecheckId)
-                || !isRoundCurrent(task, precheck)) {
-            return false;
-        }
-        assertSnapshotInputCurrent(task.getId(), precheck);
-        return true;
     }
 
     private static boolean isRoundCurrent(Task task, Job precheck) {
@@ -317,11 +284,10 @@ public class ReviewService {
     }
 
     /**
-     * 只读复核状态：首次可分配或同提交人同复核人同绑定预检的既有幂等分配。
+     * 只读复核状态：任务当前可首次分配。
      */
     public enum AssignmentStatus {
-        READY,
-        IDEMPOTENT
+        READY
     }
 
     /**

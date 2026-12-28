@@ -1,34 +1,6 @@
 <template>
   <div class="flex min-w-0 flex-col" data-testid="start-review-card">
-    <div v-if="props.readonly" class="min-w-0" data-testid="start-review-readonly">
-      <div
-          v-if="summaryRows.length > 0"
-          class="rounded-[8px] border border-solid border-[#eef0f3] bg-[#f6f7f9] px-[10px] py-[6px]"
-          data-testid="start-review-assignment-facts"
-      >
-        <div
-            v-for="row in summaryRows"
-            :key="row.key"
-            class="flex gap-[10px] py-[2px] text-[12.2px] leading-[1.5]"
-        >
-          <span class="flex-[0_0_88px] text-[#8b949e]">{{ row.label }}</span>
-          <span class="min-w-0 flex-1 break-words text-[#1f2328]" :data-testid="`start-review-fact-${row.key}`">{{
-              row.value
-            }}</span>
-        </div>
-      </div>
-      <div
-          v-if="readonlyReasonText"
-          class="mt-[8px] whitespace-pre-wrap break-words rounded-[8px] border border-solid px-[10px] py-[7px] text-[11.9px] leading-[1.6]"
-          :class="props.readOnlyReasonTone === 'neutral'
-            ? 'border-[#e3e6ea] bg-[#f6f7f9] text-[#57606a]'
-            : 'border-[#f0d5d0] bg-[#fdf1ef] text-[#c0392b]'"
-          data-testid="start-review-readonly-reason"
-      >{{ readonlyReasonText }}
-      </div>
-    </div>
     <form
-        v-else
         class="min-w-0"
         :aria-busy="props.submitting ? 'true' : 'false'"
         @submit.prevent="submit"
@@ -39,7 +11,7 @@
             :for="reviewerSelectId"
             class="mb-[4px] block text-[11.9px] leading-[1.5] text-[#57606a]"
             data-testid="start-review-reviewer-label"
-        >{{ t('ai.startReview.reviewerLabel') }}<span class="text-[#c0392b]" aria-hidden="true"> *</span><span class="sr-only">{{ t('ai.startReview.reviewerRequired') }}</span></label>
+        >{{ t('ai.startReview.reviewerLabel') }}<span class="sr-only">{{ t('ai.startReview.reviewerRequired') }}</span></label>
         <div
             v-if="options.length === 0"
             class="rounded-[8px] border border-solid border-[#eef0f3] bg-[#fbfcfd] px-[9px] py-[8px] text-[12.2px] leading-[1.55] text-[#57606a]"
@@ -68,11 +40,14 @@
         </select>
       </div>
       <div
-          v-if="errorText"
-          class="mt-[8px] whitespace-pre-wrap break-words rounded-[8px] border border-solid border-[#f0d5d0] bg-[#fdf1ef] px-[10px] py-[7px] text-[11.9px] leading-[1.6] text-[#c0392b]"
+          v-if="messageText"
+          class="mt-[8px] whitespace-pre-wrap break-words rounded-[8px] border border-solid px-[10px] py-[7px] text-[11.9px] leading-[1.6]"
+          :class="messageTone === 'neutral'
+            ? 'border-[#e3e6ea] bg-[#f6f7f9] text-[#57606a]'
+            : 'border-[#f0d5d0] bg-[#fdf1ef] text-[#c0392b]'"
           role="alert"
           data-testid="start-review-error"
-      >{{ errorText }}
+      >{{ messageText }}
       </div>
       <div class="flex flex-wrap items-center gap-[8px] pt-[10px]" data-testid="start-review-actions">
         <span class="ml-auto flex flex-none items-center gap-[8px] whitespace-nowrap">
@@ -107,7 +82,8 @@
 /**
  * start_review 专用确认卡：只读 `part.preflight.target.review/options`，
  * 审核人只能由用户在宿主表单选择并提交：卡片始终默认空、不读取任何模型/载荷预填、候选为服务端闭集、
- * 空候选禁提交但可取消；提交经宿主 CONFIRM decide/confirm 链映射 reviewSubmission；只读显示后端权威结果。
+ * 空候选禁提交但可取消；提交经宿主 CONFIRM decide/confirm 链映射 reviewSubmission；
+ * 提交/取消后复用同一表单仅只读，成功时以权威 reviewerId 回填原下拉。
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -126,18 +102,20 @@ const props = withDefaults(defineProps<{
   readOnlyReason?: string | null
   readOnlyReasonTone?: 'error' | 'neutral'
   serverError?: string | null
+  selectedReviewerId?: string
 }>(), {
   submitting: false,
   businessWriteBlocked: false,
   readonly: false,
   readOnlyReason: null,
   readOnlyReasonTone: 'error',
-  serverError: null
+  serverError: null,
+  selectedReviewerId: ''
 })
 
 const emit = defineEmits<{
   submit: [submission: ReviewSubmission]
-  cancel: []
+  cancel: [reviewerId: string]
 }>()
 
 const { t } = useI18n()
@@ -148,15 +126,6 @@ const selected = ref('')
 const reviewerSelectId = computed(() => `start-review-reviewer-${props.part.toolCallId}`)
 const reviewerLabelId = computed(() => `start-review-reviewer-label-${props.part.toolCallId}`)
 
-watch(
-    () => options.value.map((option) => `${option.value}\u0000${option.label}`).join('\u0001'),
-    () => {
-      if (!options.value.some((option) => option.value === selected.value)) {
-        selected.value = ''
-      }
-    }
-)
-
 const result = computed<ReviewAssignmentResult | null>(() => {
   if (!props.readonly) {
     return null
@@ -164,59 +133,58 @@ const result = computed<ReviewAssignmentResult | null>(() => {
   return parseReviewAssignmentResult(props.part.submittedValues)
 })
 
-function localizedOr(key: string, fallback: string): string {
-  const translated = t(key)
-  return translated === key ? fallback : translated
+function isOption(value: string): boolean {
+  return value !== '' && options.value.some((option) => option.value === value)
 }
 
-const summaryRows = computed<Array<{ key: string; label: string; value: string }>>(() => {
-  const value = result.value
-  if (value === null) {
-    return []
+function selectionForSync(): string {
+  if (props.readonly) {
+    const authoritative = result.value?.reviewerId ?? ''
+    if (isOption(authoritative)) {
+      return authoritative
+    }
   }
-  const rows: Array<{ key: string; label: string; value: string }> = [{
-    key: 'reviewerName',
-    label: t('ai.startReview.reviewerName'),
-    value: isEmpty(trim(value.reviewerName)) ? (value.reviewerId ?? '') : value.reviewerName
-  }]
-  if (value.currentStep !== '') {
-    rows.push({
-      key: 'currentStep',
-      label: t('ai.startReview.currentStep'),
-      value: localizedOr(`ai.startReview.steps.${value.currentStep}`, value.currentStep)
-    })
+  if (isOption(props.selectedReviewerId)) {
+    return props.selectedReviewerId
   }
-  if (value.reviewStatus !== null && value.reviewStatus !== '') {
-    rows.push({
-      key: 'reviewStatus',
-      label: t('ai.startReview.reviewStatus'),
-      value: localizedOr(`ai.startReview.statuses.${value.reviewStatus}`, value.reviewStatus)
-    })
-  }
-  return rows
-})
+  return isOption(selected.value) ? selected.value : ''
+}
 
-const readonlyReasonText = computed(() => {
-  const explicit = props.readOnlyReason ?? props.serverError ?? ''
-  if (!isEmpty(trim(explicit))) {
+watch(
+    () => [
+      options.value.map((option) => `${option.value}\u0000${option.label}`).join('\u0001'),
+      props.readonly ? '1' : '0',
+      props.selectedReviewerId,
+      result.value?.reviewerId ?? ''
+    ].join('\u0002'),
+    () => {
+      selected.value = selectionForSync()
+    },
+    {immediate: true}
+)
+
+const messageText = computed(() => {
+  const explicit = props.readonly
+      ? (props.readOnlyReason ?? props.serverError ?? '')
+      : (props.serverError ?? '')
+  if (!isBlank(explicit)) {
     return explicit
   }
-  if (props.part.status === 'rejected' || props.part.decision === 'rejected') {
+  if (props.readonly && (props.part.status === 'rejected' || props.part.decision === 'rejected')) {
     return ''
   }
   return isBlank(props.part.reason) ? '' : props.part.reason
 })
 
-const errorText = computed(() => {
-  const candidate = props.serverError ?? props.part.reason ?? ''
-  return isBlank(candidate) ? '' : candidate
-})
+const messageTone = computed<'error' | 'neutral'>(() => props.readonly && props.readOnlyReasonTone === 'neutral'
+    ? 'neutral'
+    : 'error')
 
 function isBlank(value: string | null | undefined): boolean {
   return value === null || value === undefined || isEmpty(trim(value))
 }
 
-const controlsDisabled = computed(() => props.submitting || props.businessWriteBlocked)
+const controlsDisabled = computed(() => props.readonly || props.submitting || props.businessWriteBlocked)
 const cancelDisabled = computed(() => controlsDisabled.value)
 const submitDisabled = computed(() => controlsDisabled.value
     || options.value.length === 0
@@ -246,6 +214,6 @@ function cancel(): void {
   if (cancelDisabled.value) {
     return
   }
-  emit('cancel')
+  emit('cancel', selected.value)
 }
 </script>

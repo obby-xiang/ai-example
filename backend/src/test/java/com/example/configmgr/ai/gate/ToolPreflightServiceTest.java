@@ -1571,7 +1571,7 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
-	void startReviewConfirmationUsesHostSelectedReviewerAndKeepsReadyIdempotentHashEqual() {
+	void startReviewConfirmationUsesHostSelectedReviewerAndRejectsAssignedTask() {
 		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
 		stubTask(task);
 		ReviewService reviewService = mock(ReviewService.class);
@@ -1582,8 +1582,7 @@ class ToolPreflightServiceTest {
 		when(reviewService.inspectAssignment(5L, 102L))
 				.thenReturn(new ReviewService.AssignmentInspection(ReviewService.AssignmentStatus.READY,
 						task, precheck()))
-				.thenReturn(new ReviewService.AssignmentInspection(ReviewService.AssignmentStatus.IDEMPOTENT,
-						task, precheck()));
+				.thenThrow(new ConflictException(ErrorCodes.REVIEW_STATE_INVALID, "already assigned"));
 		when(reviewService.inspectAssignment(5L, 103L))
 				.thenThrow(new ConflictException(ErrorCodes.REVIEWER_INVALID, "not a candidate"));
 		AiContext context = AiContext.of("import", "IMPORT", "PRECHECK", 5L, "ACTIVE", Map.of());
@@ -1591,11 +1590,15 @@ class ToolPreflightServiceTest {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
 				new TenantUser(1L, 101L), RequestContext.EN)) {
 			ToolPreflightService.PreflightReport ready = preflight.inspectStartReviewConfirmation(context, 102L);
-			ToolPreflightService.PreflightReport idempotent = preflight.inspectStartReviewConfirmation(context, 102L);
+			ToolPreflightService.PreflightReport assigned = preflight.inspectStartReviewConfirmation(context, 102L);
 
 			assertThat(ready.pass()).isTrue();
-			assertThat(idempotent.pass()).isTrue();
-			assertThat(idempotent.reportHash()).isEqualTo(ready.reportHash());
+			assertThat(assigned.pass()).isFalse();
+			assertThat(assigned.checks().stream()
+					.filter(item -> "REVIEW_ASSIGNMENT".equals(item.code())).findFirst().orElseThrow().args())
+					.containsEntry("errorCode", ErrorCodes.REVIEW_STATE_INVALID);
+			assertThat(assigned.target()).containsOnlyKeys("review");
+			assertThat(reviewTarget(assigned)).doesNotContainKey("reviewerId");
 			assertThat(ready.target()).containsOnlyKeys("review");
 			Map<String, Object> review = reviewTarget(ready);
 			assertThat(review).containsEntry("taskId", "5").containsEntry("precheckJobId", "9")

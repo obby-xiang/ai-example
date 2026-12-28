@@ -2232,8 +2232,9 @@ public class ConfirmGate {
     }
 
     /**
-     * 批准 {@code start_review} 前的提交校验与写回：只接受白名单 {@code reviewerId}，重新判定
-     * READY/IDEMPOTENT、核对卡片基线未漂移并重算批准时预检；成功后把规范化参数与预检写回 pending，
+     * 批准 {@code start_review} 前的提交校验与写回：只接受白名单 {@code reviewerId}，仅接受
+     * READY 的首次可分配状态；已分配等重复提交按 {@code REVIEW_STATE_INVALID} 等既有冲突码拒绝，
+     * 不幂等成功。核对卡片基线未漂移并重算批准时预检；成功后把规范化参数与预检写回 pending，
      * 业务拒绝保持 pending 未消费并保留真实错误码。
      */
     private FrontendToolGuard.Verdict prepareStartReviewConfirmation(String runId, PendingToolCall pending,

@@ -515,6 +515,7 @@
                                   readonly
                                   :submitting="false"
                                   :business-write-blocked="true"
+                                  :selected-reviewer-id="reviewSelectionOf(part.toolCallId)"
                                   :server-error="part.reason"
                                   :read-only-reason="readOnlyReasonText(part) || null"
                                   :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
@@ -750,13 +751,14 @@
                                   <StartReviewCard
                                       v-else-if="part.name === 'start_review'"
                                       :part="part"
-                                      :submitting="isStartToolSubmitting(part)"
+                                      :submitting="isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part)"
                                       :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part) || isSessionExpiredReadOnly"
                                       :readonly="isSessionExpiredReadOnly"
+                                      :selected-reviewer-id="reviewSelectionOf(part.toolCallId)"
                                       :read-only-reason="isSessionExpiredReadOnly ? readOnlyReasonText(part) || null : null"
                                       :server-error="part.reason"
-                                      @submit="(submission) => decide(true, part.toolCallId, submission, {propagateError: true})"
-                                      @cancel="decide(false, part.toolCallId)"
+                                      @submit="(submission) => onSubmitStartReview(part.toolCallId, submission)"
+                                      @cancel="(reviewerId) => onCancelStartReview(part.toolCallId, reviewerId)"
                                   />
                                   <!-- 宿主待决 start_precheck：专用准备卡替代通用确认卡面（不渲染第二张确认卡，
                                        提交即对同一 toolCallId 走 decide / ai.confirm）。 -->
@@ -1460,9 +1462,11 @@ const {t, locale} = useI18n()
 const ai = useAiStore()
 
 const uploadHandoffSnapshots = ref<Record<string, ActiveUploadHandoff>>({})
+const reviewSelectionSnapshots = ref<Record<string, string>>({})
 
 watch(() => ai.sessionId, () => {
   uploadHandoffSnapshots.value = {}
+  reviewSelectionSnapshots.value = {}
 })
 
 function currentMessageToolCallIds(): Set<string> {
@@ -1484,6 +1488,11 @@ watch(messageToolCallIdSignature, () => {
   for (const toolCallId of Object.keys(uploadHandoffSnapshots.value)) {
     if (!retained.has(toolCallId)) {
       delete uploadHandoffSnapshots.value[toolCallId]
+    }
+  }
+  for (const toolCallId of Object.keys(reviewSelectionSnapshots.value)) {
+    if (!retained.has(toolCallId)) {
+      delete reviewSelectionSnapshots.value[toolCallId]
     }
   }
 })
@@ -5189,6 +5198,28 @@ async function newChat(): Promise<void> {
  */
 function isGateSubmitting(toolCallId: string): boolean {
   return ai.gateSubmissionOf(toolCallId) !== null
+}
+
+/** 记录用户当次在 start_review 复核卡中的复核人选择，仅用于取消/只读后保持原表单选择。 */
+function reviewSelectionOf(toolCallId: string): string {
+  return reviewSelectionSnapshots.value[toolCallId] ?? ''
+}
+
+function rememberReviewSelection(toolCallId: string, reviewerId: string): void {
+  if (isEmpty(trim(reviewerId))) {
+    return
+  }
+  reviewSelectionSnapshots.value = {...reviewSelectionSnapshots.value, [toolCallId]: reviewerId}
+}
+
+function onSubmitStartReview(toolCallId: string, submission: ReviewSubmission): Promise<void> {
+  rememberReviewSelection(toolCallId, submission.reviewerId)
+  return decide(true, toolCallId, submission, {propagateError: true})
+}
+
+function onCancelStartReview(toolCallId: string, reviewerId: string): void {
+  rememberReviewSelection(toolCallId, reviewerId)
+  void decide(false, toolCallId)
 }
 
 /** 该门卡是否处于 409 之后的「已提交，同步中…」瞬态。 */

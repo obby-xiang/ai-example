@@ -398,8 +398,8 @@ class ReviewServiceTest {
     }
 
     @Test
-    void assignSameSubmitterReviewerAndBoundPrecheckIsIdempotentWithoutRewriting() throws Exception {
-        TaskSeed seed = assignableTask("review-assign-idempotent");
+    void assignRepeatForSameSubmitterReviewerAndBoundPrecheckConflictsWithoutRewriting() throws Exception {
+        TaskSeed seed = assignableTask("review-assign-repeat-conflict");
 
         mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
@@ -407,21 +407,19 @@ class ReviewServiceTest {
                 .andExpect(jsonPath("$.data.reviewStatus").value("PENDING_REVIEW"))
                 .andExpect(jsonPath("$.data.reviewerId").value("102"));
         Task afterFirst = taskRepository.findById(seed.taskId()).orElseThrow();
+        assertThat(afterFirst.getReviewStatus().name()).isEqualTo("PENDING_REVIEW");
 
         mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.reviewStatus").value("PENDING_REVIEW"))
-                .andExpect(jsonPath("$.data.reviewerId").value("102"))
-                .andExpect(jsonPath("$.data.reviewerName").value("复核人02"))
-                .andExpect(jsonPath("$.data.submitterId").value("101"))
-                .andExpect(jsonPath("$.data.reviewPrecheckJobId").value(String.valueOf(seed.precheckId())))
-                .andExpect(jsonPath("$.data.currentStep").value("REVIEW"));
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
 
         Task afterRepeat = taskRepository.findById(seed.taskId()).orElseThrow();
         assertThat(afterRepeat.getVersion()).isEqualTo(afterFirst.getVersion());
-        assertThat(afterRepeat.getReviewStatus().name()).isEqualTo(afterFirst.getReviewStatus().name());
-        assertThat(afterRepeat.getReviewPrecheckJobId()).isEqualTo(afterFirst.getReviewPrecheckJobId());
+        assertThat(afterRepeat.getReviewStatus()).isEqualTo(afterFirst.getReviewStatus());
+        assertThat(afterRepeat.getReviewerId()).isEqualTo(afterFirst.getReviewerId()).isEqualTo(102L);
+        assertThat(afterRepeat.getReviewPrecheckJobId()).isEqualTo(seed.precheckId());
+        assertThat(afterRepeat.getCurrentStep()).isEqualTo("REVIEW");
     }
 
     @Test
@@ -455,8 +453,8 @@ class ReviewServiceTest {
     }
 
     @Test
-    void assignDuplicateAfterSnapshotDriftOrNewPrecheckRoundConflicts() throws Exception {
-        TaskSeed drifted = assignableTask("review-assign-idempotent-drift");
+    void assignDuplicateAfterAssignmentWithDriftOrNewPrecheckRoundConflicts() throws Exception {
+        TaskSeed drifted = assignableTask("review-assign-repeat-drift");
         assign(drifted.taskId(), 101, 102);
         TaskFile upload = taskFileRepository
                 .findByTaskIdAndDefCodeAndFileType(drifted.taskId(), REVIEW_DEF, "UPLOAD")
@@ -466,9 +464,9 @@ class ReviewServiceTest {
         mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", drifted.taskId()), 101)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("REVIEW_IMPORT_STALE"));
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
 
-        TaskSeed nextRound = assignableTask("review-assign-idempotent-next-round");
+        TaskSeed nextRound = assignableTask("review-assign-repeat-next-round");
         assign(nextRound.taskId(), 101, 102);
         saveCompletedPrecheckWithSnapshot(nextRound.taskId());
         mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", nextRound.taskId()), 101)
@@ -497,17 +495,15 @@ class ReviewServiceTest {
     }
 
     @Test
-    void inspectAssignmentReportsIdempotentAndPreservesBusinessConflictCodes() throws Exception {
-        TaskSeed seed = assignableTask("review-inspect-idempotent");
+    void inspectAssignmentRejectsAssignedTaskAndPreservesBusinessConflictCodes() throws Exception {
+        TaskSeed seed = assignableTask("review-inspect-assigned-conflict");
         assign(seed.taskId(), 101, 102);
         Task assigned = taskRepository.findById(seed.taskId()).orElseThrow();
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-            ReviewService.AssignmentInspection inspection = this.reviewService.inspectAssignment(seed.taskId(), 102L);
-            assertThat(inspection.status()).isEqualTo(ReviewService.AssignmentStatus.IDEMPOTENT);
-            assertThat(inspection.task().getReviewerId()).isEqualTo(102L);
-            assertThat(inspection.task().getReviewPrecheckJobId()).isEqualTo(seed.precheckId());
-            assertThat(inspection.precheck().getId()).isEqualTo(seed.precheckId());
+            assertThatThrownBy(() -> this.reviewService.inspectAssignment(seed.taskId(), 102L))
+                    .isInstanceOfSatisfying(ConflictException.class,
+                            ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.REVIEW_STATE_INVALID));
             assertThat(taskRepository.findById(seed.taskId()).orElseThrow().getVersion())
                     .isEqualTo(assigned.getVersion());
 
@@ -529,15 +525,14 @@ class ReviewServiceTest {
                             ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.REVIEWER_SELF_NOT_ALLOWED));
         }
         TaskSeed drifted = assignableTask("review-inspect-drift");
-        assign(drifted.taskId(), 101, 102);
         TaskFile upload = taskFileRepository
                 .findByTaskIdAndDefCodeAndFileType(drifted.taskId(), REVIEW_DEF, "UPLOAD").orElseThrow();
         fileStorage.write(fileStorage.resolve(upload.getStoragePath()),
                 "drifted-inspect".getBytes(StandardCharsets.UTF_8));
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             assertThatThrownBy(() -> this.reviewService.inspectAssignment(drifted.taskId(), 102L))
-                    .isInstanceOf(ConflictException.class)
-                    .hasMessageContaining(ErrorCodes.REVIEW_IMPORT_STALE);
+                    .isInstanceOfSatisfying(ConflictException.class,
+                            ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.REVIEW_IMPORT_STALE));
         }
     }
 

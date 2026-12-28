@@ -6734,13 +6734,16 @@ describe('2026-12-27 · start_review 专用确认卡与权威结果；旧 ASSIGN
     expect((select.element as HTMLSelectElement).value).toBe('')
     expect(wrapper.find('[data-testid="start-review-option-102"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="start-review-option-103"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="start-review-reviewer-label"]').text()).not.toContain('*')
+    expect(wrapper.get('[data-testid="start-review-reviewer-label"]').find('.sr-only').text()).toBe('必填')
+    expect(wrapper.get('[data-testid="start-review-submit"]').text()).toBe('提交')
     expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
     expect(wrapper.find('[data-testid="gf-review-assignment-facts"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('审核人')
     wrapper.unmount()
   })
 
-  it('成功 start_review 只读展示权威结果（reviewerName/currentStep/reviewStatus），正文与其他工具卡保留', async () => {
+  it('成功 start_review 只读保持同一表单布局并回填权威 reviewerId，正文与其他工具卡保留', async () => {
     const wrapper = await mountPanel([buildMessage([
       { kind: 'text', seg: 0, text: '已提交复核。', streaming: false },
       {
@@ -6756,15 +6759,23 @@ describe('2026-12-27 · start_review 专用确认卡与权威结果；旧 ASSIGN
     ])])
 
     expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="start-review-readonly"]').exists()).toBe(true)
+    expect(wrapper.find('form').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-reviewer-label"]').exists()).toBe(true)
+    const select = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+    expect(select.value).toBe('102')
+    expect(select.required).toBe(true)
+    expect(select.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-assignment-facts"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="tool-card-sr-ok"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('其他操作')
     expect(wrapper.find('[data-testid="msg-bubble-a-1"]').text()).toContain('已提交复核。')
     expect(wrapper.find('[data-testid="tool-card-other-ok"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="card-title-sr-ok"]').text()).toBe('提交复核')
-    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('复核人02')
-    expect(wrapper.get('[data-testid="start-review-fact-currentStep"]').text()).toBe('复核确认')
-    expect(wrapper.get('[data-testid="start-review-fact-reviewStatus"]').text()).toBe('待复核')
+    const submit = wrapper.get('[data-testid="start-review-submit"]')
+    expect(submit.text()).toBe('提交')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-cancel"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect(wrapper.text()).not.toContain('"reviewerName"')
     wrapper.unmount()
   })
 
@@ -6839,8 +6850,14 @@ describe('2026-12-27 · start_review 专用确认卡与权威结果；旧 ASSIGN
     await wrapper.vm.$nextTick()
 
     expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('复核人02')
-    expect(wrapper.find('[data-testid="start-review-submit"]').exists()).toBe(false)
+    expect(wrapper.find('form').exists()).toBe(true)
+    const select = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+    expect(select.value).toBe('102')
+    expect(select.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-assignment-facts"]').exists()).toBe(false)
+    const submit = wrapper.get('[data-testid="start-review-submit"]')
+    expect(submit.text()).toBe('提交')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(true)
     expect(store.messages[0]?.parts.some((part) => part.kind === 'tool' && part.toolCallId === 'sr-live')).toBe(true)
   })
 
@@ -6875,8 +6892,12 @@ describe('2026-12-27 · start_review 专用确认卡与权威结果；旧 ASSIGN
     })
 
     const wrapper = await mountPanel(messages)
-    expect(wrapper.find('[data-testid="start-review-readonly"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('复核人02')
+    expect(wrapper.find('form').exists()).toBe(true)
+    const select = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+    expect(select.value).toBe('102')
+    expect(select.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-assignment-facts"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="start-review-submit"]').text()).toBe('提交')
     expect(wrapper.text()).toContain('已提交复核。')
     expect(wrapper.text()).not.toContain('其他操作')
     wrapper.unmount()

@@ -359,8 +359,10 @@ describe('StartReviewCard 专用确认卡', () => {
     const label = wrapper.get('[data-testid="start-review-reviewer-label"]')
     expect(label.element.tagName).toBe('LABEL')
     expect(label.attributes('for')).toBe(select.attributes('id'))
-    expect(label.text()).toContain('*')
+    expect(label.text()).not.toContain('*')
+    expect(label.find('.sr-only').text()).toBe('必填')
     const submit = wrapper.get('[data-testid="start-review-submit"]')
+    expect(submit.text()).toBe('提交')
     expect((submit.element as HTMLButtonElement).disabled).toBe(true)
     await submit.trigger('click')
     expect(wrapper.emitted('submit')).toBeUndefined()
@@ -471,7 +473,7 @@ describe('StartReviewCard 专用确认卡', () => {
     expect((blocked.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('只读显示后端权威结果（中英文称谓一致）', async () => {
+  it('只读复用同一表单布局：控件与按钮保留并禁用，成功回填权威 reviewerId，按钮为提交/Submit', async () => {
     const readonlyPart = pendingPart({
       status: 'succeeded',
       decision: 'approved',
@@ -483,18 +485,77 @@ describe('StartReviewCard 专用确认卡', () => {
       props: { part: readonlyPart, readonly: true, submitting: false, businessWriteBlocked: false }
     })
     expect(wrapper.find('[data-testid="start-review-card"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('复核人02')
-    expect(wrapper.get('[data-testid="start-review-fact-currentStep"]').text()).toBe('复核确认')
-    expect(wrapper.get('[data-testid="start-review-fact-reviewStatus"]').text()).toBe('待复核')
-    expect(wrapper.find('[data-testid="start-review-submit"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="start-review-cancel"]').exists()).toBe(false)
+    expect(wrapper.find('form').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-reviewer-label"]').exists()).toBe(true)
+    const select = wrapper.get('[data-testid="start-review-options"]')
+    expect(select.element.tagName).toBe('SELECT')
+    expect((select.element as HTMLSelectElement).value).toBe('102')
+    expect((select.element as HTMLSelectElement).required).toBe(true)
+    expect(select.attributes('aria-required')).toBe('true')
+    expect((select.element as HTMLSelectElement).disabled).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-assignment-facts"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-fact-reviewerName"]').exists()).toBe(false)
+    const submit = wrapper.get('[data-testid="start-review-submit"]')
+    const cancel = wrapper.get('[data-testid="start-review-cancel"]')
+    expect(submit.text()).toBe('提交')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(true)
+    expect((cancel.element as HTMLButtonElement).disabled).toBe(true)
 
     applyLocale('en-US')
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').element.previousElementSibling?.textContent)
-      .toContain('Reviewer')
-    expect(wrapper.get('[data-testid="start-review-fact-currentStep"]').text()).toBe('Review')
-    expect(wrapper.get('[data-testid="start-review-fact-reviewStatus"]').text()).toBe('Pending review')
+    expect(wrapper.get('[data-testid="start-review-submit"]').text()).toBe('Submit')
+    expect((wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement).value).toBe('102')
+    expect(wrapper.get('[data-testid="start-review-reviewer-label"]').text()).not.toContain('*')
+    expect(wrapper.get('[data-testid="start-review-reviewer-label"]').find('.sr-only').text()).toBe('Required')
+  })
+
+  it('只读取消/拒绝后保持同一表单非空白并保留当次选择，不回退摘要', async () => {
+    const rejectedPart = pendingPart({
+      status: 'rejected',
+      decision: 'rejected',
+      requiresAction: false,
+      preflight: reviewPreflight()
+    })
+    const wrapper = mount(StartReviewCard, {
+      props: {
+        part: rejectedPart,
+        readonly: true,
+        selectedReviewerId: '103',
+        submitting: false,
+        businessWriteBlocked: false
+      }
+    })
+    expect(wrapper.find('form').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-reviewer-label"]').exists()).toBe(true)
+    const select = wrapper.get('[data-testid="start-review-options"]')
+    expect(select.element.tagName).toBe('SELECT')
+    expect((select.element as HTMLSelectElement).value).toBe('103')
+    expect((select.element as HTMLSelectElement).disabled).toBe(true)
+    expect(wrapper.text().trim()).not.toBe('')
+    expect(wrapper.find('[data-testid="start-review-assignment-facts"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="start-review-submit"]').text()).toBe('提交')
+    expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-cancel"]').element as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('取消事件携带当次选择；同一实例切只读保留选择；权威 reviewerId 覆盖回填', async () => {
+    const wrapper = mount(StartReviewCard, {
+      props: { part: pendingPart(), submitting: false, businessWriteBlocked: false }
+    })
+    const select = wrapper.get('[data-testid="start-review-options"]')
+    await select.setValue('103')
+    await wrapper.get('[data-testid="start-review-cancel"]').trigger('click')
+    expect(wrapper.emitted('cancel')).toEqual([['103']])
+
+    await wrapper.setProps({ readonly: true, part: pendingPart({ status: 'rejected', decision: 'rejected', requiresAction: false }) })
+    expect((wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement).value).toBe('103')
+    expect((wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement).disabled).toBe(true)
+
+    await wrapper.setProps({
+      part: pendingPart({ status: 'succeeded', decision: 'approved', requiresAction: false, submittedValues: REVIEW_RESULT }),
+      readonly: true
+    })
+    expect((wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement).value).toBe('102')
   })
 
   it('英文界面标题/按钮/空候选文案一致', async () => {
@@ -519,7 +580,9 @@ describe('StartReviewCard 专用确认卡', () => {
     })
     const select = ready.get('[data-testid="start-review-options"]')
     expect(select.findAll('option')[0]?.text()).toBe('Select a reviewer')
-    expect(ready.get('[data-testid="start-review-reviewer-label"]').text()).toContain('*')
+    expect(ready.get('[data-testid="start-review-reviewer-label"]').text()).not.toContain('*')
+    expect(ready.get('[data-testid="start-review-reviewer-label"]').find('.sr-only').text()).toBe('Required')
+    expect(ready.get('[data-testid="start-review-submit"]').text()).toBe('Submit')
   })
 })
 
@@ -923,7 +986,7 @@ describe('AiPanel 接入：start_review 专用卡与只读权威结果', () => {
     wrapper.unmount()
   })
 
-  it('提交后结果显示权威 reviewerName/currentStep/reviewStatus（只读），JSON 原文不直出', async () => {
+  it('提交后同一表单保持只读布局并回填权威 reviewerId，JSON 原文不直出', async () => {
     const store = useAiStore()
     store.messages = [{
       id: 'a-done', role: 'assistant', content: '', reasoning: '', toolRuns: [], pendingCall: null,
@@ -940,12 +1003,106 @@ describe('AiPanel 接入：start_review 专用卡与只读权威结果', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="start-review-readonly"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('复核人02')
-    expect(wrapper.get('[data-testid="start-review-fact-currentStep"]').text()).toBe('复核确认')
-    expect(wrapper.get('[data-testid="start-review-fact-reviewStatus"]').text()).toBe('待复核')
+    expect(wrapper.find('[data-testid="start-review-card"]').exists()).toBe(true)
+    expect(wrapper.find('form').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-reviewer-label"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-reviewer-label"]').text()).not.toContain('*')
+    const select = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+    expect(select.value).toBe('102')
+    expect(select.required).toBe(true)
+    expect(select.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-assignment-facts"]').exists()).toBe(false)
+    const submit = wrapper.get('[data-testid="start-review-submit"]')
+    expect(submit.text()).toBe('提交')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-cancel"]').element as HTMLButtonElement).disabled).toBe(true)
     expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('"reviewerName"')
+    wrapper.unmount()
+  })
+
+  it('点击提交当次同步立即显示提交中，不等待 confirm POST 返回', async () => {
+    const store = useAiStore()
+    armReviewGate(store)
+    let resolveConfirm: (value: unknown) => void = () => undefined
+    api.confirm.mockImplementation(() => new Promise((resolve) => {
+      resolveConfirm = resolve
+    }))
+    const wrapper = await mountPanel()
+    const select = wrapper.get('[data-testid="start-review-options"]')
+    await select.setValue('102')
+    await wrapper.get('[data-testid="start-review-submit"]').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    const submitting = wrapper.get('[data-testid="start-review-submit"]')
+    expect(submitting.text()).toContain('提交中')
+    expect(submitting.text()).not.toContain('提交复核')
+    expect((submitting.element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-cancel"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement).disabled).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement).value).toBe('102')
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+    resolveConfirm({
+      accepted: true, duplicate: false, runId: RUN, toolCallId: TOOL_ID, status: 'APPROVED', approved: true
+    })
+    await flushPromises()
+    wrapper.unmount()
+  })
+
+  it('取消后同一表单保持非空白只读并保留当次选择，按钮仍叫提交', async () => {
+    const store = useAiStore()
+    armReviewGate(store)
+    const wrapper = await mountPanel()
+    const select = wrapper.get('[data-testid="start-review-options"]')
+    await select.setValue('103')
+    await wrapper.get('[data-testid="start-review-cancel"]').trigger('click')
+    await flushPromises()
+
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+    const cancelPayload = api.confirm.mock.calls[0]?.[0] as ConfirmRequest
+    expect(cancelPayload).toMatchObject({ toolCallId: 'sr-1', approved: false, reason: '用户拒绝执行' })
+    expect('reviewSubmission' in cancelPayload).toBe(false)
+    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-card"]').exists()).toBe(true)
+    expect(wrapper.find('form').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-assignment-facts"]').exists()).toBe(false)
+    const readonlySelect = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+    expect(readonlySelect.value).toBe('103')
+    expect(readonlySelect.disabled).toBe(true)
+    const submit = wrapper.get('[data-testid="start-review-submit"]')
+    expect(submit.text()).toBe('提交')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-cancel"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect(wrapper.text().trim()).not.toBe('')
+    wrapper.unmount()
+  })
+
+  it('提交失败经 Vue 事件链传播，不因丢弃 Promise 变成未处理 rejection，卡保持待决可重试', async () => {
+    const store = useAiStore()
+    armReviewGate(store)
+    api.confirm.mockRejectedValueOnce(new ApiError('invalid', 400, 'REVIEWER_INVALID', {
+      code: 'REVIEWER_INVALID',
+      message: '复核人参数无效，请重新选择。'
+    }))
+    const errors: unknown[] = []
+    const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
+    const wrapper = mount(AiPanel, {
+      global: {
+        stubs: { ...baseStubs },
+        config: { errorHandler: (error: unknown) => { errors.push(error) } }
+      }
+    })
+    await flushPromises()
+    const select = wrapper.get('[data-testid="start-review-options"]')
+    await select.setValue('102')
+    await wrapper.get('[data-testid="start-review-submit"]').trigger('click')
+    await vi.waitFor(() => expect(errors).toHaveLength(1))
+    expect(errors[0]).toBeInstanceOf(ApiError)
+    expect(findPart()).toMatchObject({ status: 'pending', requiresAction: true })
+    expect(findPart()?.reason).toContain('复核人参数无效')
+    expect(findPart()?.submittedValues).toBeUndefined()
+    expect(store.gateSubmissionOf(TOOL_ID)).toBeNull()
+    expect(syncHandler).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -1027,9 +1184,13 @@ describe('刷新恢复：同一张 start_review 卡，不重调模型、不重�
     expect(syncHandler).toHaveBeenCalledWith({ taskId: '3', toolCallId: 'sr-history' })
 
     const wrapper = await mountPanel()
-    expect(wrapper.find('[data-testid="start-review-readonly"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('复核人02')
-    expect(wrapper.get('[data-testid="start-review-fact-reviewStatus"]').text()).toBe('待复核')
+    expect(wrapper.find('form').exists()).toBe(true)
+    const select = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+    expect(select.value).toBe('102')
+    expect(select.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-assignment-facts"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="start-review-submit"]').text()).toBe('提交')
+    expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
     wrapper.unmount()
   }, 20000)
 
@@ -1080,7 +1241,7 @@ describe('空白 reviewerName 权威结果、ID 回退与旧冲突表回归', ()
     expect(parseReviewAssignmentResult({ ...REVIEW_RESULT, reviewerName: 102 })).toBeNull()
   })
 
-  it('实时成功 tool_result 的空白 reviewerName 仍写入完整 submittedValues，只读卡回退显示 reviewerId', async () => {
+  it('实时成功 tool_result 的空白 reviewerName 仍写入完整 submittedValues，只读卡回填 reviewerId 并保留表单', async () => {
     const store = useAiStore()
     armReviewGate(store)
     const blank = blankNameResult('')
@@ -1091,12 +1252,13 @@ describe('空白 reviewerName 权威结果、ID 回退与旧冲突表回归', ()
     await flushPromises()
     expect(findPart()?.submittedValues).toEqual(blank)
     const wrapper = await mountPanel()
-    expect(wrapper.find('[data-testid="start-review-readonly"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('102')
+    expect(wrapper.find('form').exists()).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement).value).toBe('102')
+    expect(wrapper.find('[data-testid="start-review-assignment-facts"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('实时成功 tool_result 的仅空白 reviewerName 回退显示 reviewerId', async () => {
+  it('实时成功 tool_result 的仅空白 reviewerName 仍写入权威结果并回填 reviewerId', async () => {
     const store = useAiStore()
     armReviewGate(store)
     const blank = blankNameResult('   ')
@@ -1107,11 +1269,11 @@ describe('空白 reviewerName 权威结果、ID 回退与旧冲突表回归', ()
     await flushPromises()
     expect(findPart()?.submittedValues).toEqual(blank)
     const wrapper = await mountPanel()
-    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('102')
+    expect((wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement).value).toBe('102')
     wrapper.unmount()
   })
 
-  it('历史 TOOL responseData 的空字符串 reviewerName 恢复权威 submittedValues，只读卡回退显示 reviewerId', async () => {
+  it('历史 TOOL responseData 的空字符串 reviewerName 恢复权威 submittedValues，只读卡回填 reviewerId', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
     const blank = blankNameResult('')
@@ -1128,12 +1290,12 @@ describe('空白 reviewerName 权威结果、ID 回退与旧冲突表回归', ()
       status: 'succeeded', decision: 'approved', submittedValues: blank
     })
     const wrapper = await mountPanel()
-    expect(wrapper.find('[data-testid="start-review-readonly"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('102')
+    expect(wrapper.find('form').exists()).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement).value).toBe('102')
     wrapper.unmount()
   }, 20000)
 
-  it('历史 TOOL responseData 的仅空白 reviewerName 回退显示 reviewerId；正常名称保持原样', async () => {
+  it('历史 TOOL responseData 的仅空白 reviewerName 回填 reviewerId；正常名称回填同一权威 reviewerId', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
     const whitespace = blankNameResult('   ')
@@ -1148,7 +1310,7 @@ describe('空白 reviewerName 权威结果、ID 回退与旧冲突表回归', ()
 
     expect(findPart('sr-history')?.submittedValues).toEqual(whitespace)
     const wrapper = await mountPanel()
-    expect(wrapper.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('102')
+    expect((wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement).value).toBe('102')
     wrapper.unmount()
 
     const normal = mount(StartReviewCard, {
@@ -1160,7 +1322,7 @@ describe('空白 reviewerName 权威结果、ID 回退与旧冲突表回归', ()
         readonly: true, submitting: false, businessWriteBlocked: false
       }
     })
-    expect(normal.get('[data-testid="start-review-fact-reviewerName"]').text()).toBe('复核人02')
+    expect((normal.get('[data-testid="start-review-options"]').element as HTMLSelectElement).value).toBe('102')
   })
 
   it('旧发布冲突表回退不受空白 reviewerName 处理影响', async () => {

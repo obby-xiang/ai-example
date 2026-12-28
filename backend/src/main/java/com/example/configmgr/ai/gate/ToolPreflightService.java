@@ -991,8 +991,8 @@ public class ToolPreflightService {
 
     /**
      * 宿主复核表单提交批准时的复核预检：复核人来自宿主表单 {@code reviewSubmission}，并调用
-     * {@link ReviewService#inspectAssignment(Long, Long)} 校验候选、自提名、任务状态与 READY/IDEMPOTENT；
-     * READY 与 IDEMPOTENT 保持同一报告指纹，业务冲突保留真实错误码。
+     * {@link ReviewService#inspectAssignment(Long, Long)} 校验候选、自提名、任务状态与 READY；
+     * 仅 READY 通过，已分配等业务冲突保留真实错误码并失败关闭。
      */
     public PreflightReport inspectStartReviewConfirmation(AiContext context, Long reviewerId) {
         boolean english = isEnglish();
@@ -1137,10 +1137,6 @@ public class ToolPreflightService {
     private static String reviewImpact(ReviewService.AssignmentInspection inspection, boolean english) {
         if (inspection == null) {
             return "";
-        }
-        if (inspection.status() == ReviewService.AssignmentStatus.IDEMPOTENT) {
-            return english ? "Reviewer assignment already exists; returns the same authoritative result"
-                    : "复核分配已存在，将幂等返回既有权威结果";
         }
         return english ? "Will assign the confirmed reviewer after user submission"
                 : "用户确认提交后将分配复核人并提交复核";

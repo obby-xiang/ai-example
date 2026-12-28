@@ -424,25 +424,11 @@
       "reviewerLabel": "Reviewer",
       "reviewerRequired": "Required",
       "reviewerPlaceholder": "Select a reviewer",
-      "reviewerName": "Reviewer",
-      "currentStep": "Current step",
-      "reviewStatus": "Review status",
-      "submit": "Submit for review",
+      "submit": "Submit",
       "submitting": "Submitting…",
       "cancel": "Cancel",
       "noCandidates": "No reviewer is available, so this form cannot be submitted; cancel and try again later",
-      "invalidReviewer": "Select a valid reviewer",
-      "steps": {
-        "REVIEW": "Review",
-        "UPLOAD": "Prepare",
-        "PRECHECK": "Check",
-        "PUBLISH": "Publish"
-      },
-      "statuses": {
-        "PENDING_REVIEW": "Pending review",
-        "APPROVED": "Approved",
-        "REJECTED": "Rejected"
-      }
+      "invalidReviewer": "Select a valid reviewer"
     },
     "gf": {
       "title": "Please fill in the following",

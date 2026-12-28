@@ -107,15 +107,16 @@ class ConfirmGateReviewAssignmentTest {
     }
 
     @Test
-    void idempotentAssignmentIsAcceptedOnApproval() {
+    void alreadyAssignedReviewerIsRejectedOnApprovalWithoutConsumingPending() {
         when(this.reviewService.inspectAssignment(TASK_ID, 102L))
-                .thenReturn(new ReviewService.AssignmentInspection(ReviewService.AssignmentStatus.IDEMPOTENT,
-                        task(102L), precheck()));
+                .thenThrow(new ConflictException(ErrorCodes.REVIEW_STATE_INVALID, "already assigned"));
 
         ConfirmGate.Submission submission = submitApproved("102");
 
-        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).getStatus()).isEqualTo(PendingToolCall.APPROVED);
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.REJECTED);
+        assertThat(submission.verdict().code()).isEqualTo(ErrorCodes.REVIEW_STATE_INVALID);
+        assertUnconsumed();
+        verify(this.reviewService, never()).assignReviewer(any(), any());
     }
 
     @Test
