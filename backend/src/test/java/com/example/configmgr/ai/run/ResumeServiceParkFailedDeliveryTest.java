@@ -294,7 +294,7 @@ class ResumeServiceParkFailedDeliveryTest {
         startReview.setToolCallId(CALL_START_REVIEW);
         startReview.setName(AiToolNames.START_REVIEW);
         startReview.setType("function");
-        startReview.setArguments("{\"reviewerId\":\"102\"}");
+        startReview.setArguments("{}");
         startReview.setKind(PendingToolCall.KIND_CONFIRM);
         startReview.setStatus(PendingToolCall.BLOCKED);
         startReview.setOutcome(ToolOutcome.FAILED.wire());

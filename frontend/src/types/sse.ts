@@ -80,7 +80,6 @@ export interface ToolPreflightReviewOption {
 export interface ToolPreflightReviewTarget {
   taskId: string | null
   precheckJobId: string | null
-  reviewerId: string | null
   options: ToolPreflightReviewOption[]
 }
 
@@ -93,7 +92,7 @@ export interface ToolPreflightTarget {
   type?: string
   /** 任务状态（demo：「进行中」）；`create_task` 无此键 */
   status?: string
-  /** start_review 动作预检：任务/预检/显式复核人与服务端候选（`reviewerId` 为 null 表示未指定） */
+  /** start_review 动作预检：任务/预检与服务端候选（复核人只由宿主表单选择，无模型预填） */
   review?: ToolPreflightReviewTarget
   /** Excel 写入工具：当前/目标 Workbook ID 与名称（D0） */
   workbookId?: string

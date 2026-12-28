@@ -59,11 +59,41 @@ class ReviewAssignmentFormTest {
     }
 
     @Test
-    void canonicalArgumentsContainOnlyReviewerId() throws Exception {
-        JsonNode args = AiJsonUtils.OBJECT_MAPPER.readTree(ReviewAssignmentForm.canonicalArguments(102L));
+    void modelBusinessArgumentsAreRejectedExceptEmptyObject() {
+        assertThat(ReviewAssignmentForm.hasBusinessArguments(null)).isFalse();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("")).isFalse();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("  ")).isFalse();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("{}")).isFalse();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("{\"reviewerId\":\"102\"}")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("{\"taskId\":\"5\"}")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("{\"reviewerId\":102}")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("[]")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("not-json")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("{} {\"reviewerId\":\"102\"}")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("{}{\"reviewerId\":\"102\"}")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("{}{}")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("{}\n{}")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("{} trailing")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("{}说明")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("{}\"text\"")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("{} {")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("null")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("\"text\"")).isTrue();
+        assertThat(ReviewAssignmentForm.hasBusinessArguments("123")).isTrue();
+    }
 
-        assertThat(args.size()).isEqualTo(1);
-        assertThat(args.path("reviewerId").asText()).isEqualTo("102");
+    @Test
+    void hostSubmissionIsPersistedAndReadFromPreflight() {
+        Map<String, Object> submission = ReviewAssignmentForm.submissionMap(102L);
+
+        assertThat(submission).hasSize(1).containsEntry("reviewerId", "102");
+        assertThat(ReviewAssignmentForm.submittedReviewerId(Map.of("submission", submission)))
+                .isEqualTo(102L);
+        assertThat(ReviewAssignmentForm.submittedReviewerId(Map.of())).isNull();
+        assertThat(ReviewAssignmentForm.submittedReviewerId(
+                Map.of("submission", Map.of("reviewerId", "abc")))).isNull();
+        assertThat(ReviewAssignmentForm.submittedReviewerId(
+                Map.of("submission", Map.of("reviewerId", 102)))).isNull();
     }
 
     @Test

@@ -415,13 +415,9 @@ export function reviewTargetOf(part: ToolPart | null | undefined): ToolPreflight
             label: typeof option.label === 'string' && option.label !== '' ? option.label : option.value
         })
     }
-    const reviewerId = typeof record.reviewerId === 'string' && record.reviewerId !== ''
-        ? record.reviewerId
-        : null
     return {
         taskId: toTaskIdText(record.taskId),
         precheckJobId: toTaskIdText(record.precheckJobId),
-        reviewerId,
         options
     }
 }
@@ -466,15 +462,6 @@ export function parseReviewAssignmentResult(value: unknown): ReviewAssignmentRes
 /** `start_review` 段上的权威结果（仅来自后端结果 JSON / 历史响应）。 */
 export function reviewResultOf(part: ToolPart): ReviewAssignmentResult | null {
     return part.name === 'start_review' ? parseReviewAssignmentResult(part.submittedValues) : null
-}
-
-/** 显式合法 reviewerId 才预填；缺省/非候选值一律不预选。 */
-export function startReviewInitialReviewerId(part: ToolPart): string {
-    const target = reviewTargetOf(part)
-    if (!target || target.reviewerId === null) {
-        return ''
-    }
-    return target.options.some((option) => option.value === target.reviewerId) ? target.reviewerId : ''
 }
 
 /** 统一入口：ToolPart 走 WeakMap；原串走有界 LRU；空值直接 null。 */

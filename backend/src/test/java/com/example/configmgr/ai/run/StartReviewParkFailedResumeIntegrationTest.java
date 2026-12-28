@@ -308,7 +308,7 @@ class StartReviewParkFailedResumeIntegrationTest {
         snapshot.setMessageJson(this.codec.serializeAll(
                 List.of(new SystemMessage(SYSTEM_TEXT), new UserMessage("提交复核"))));
         PendingToolCall failedInFlight = pending(CALL_ID, AiToolNames.START_REVIEW,
-                PendingToolCall.KIND_CONFIRM, PendingToolCall.BLOCKED, "{\"reviewerId\":\"102\"}");
+                PendingToolCall.KIND_CONFIRM, PendingToolCall.BLOCKED, "{}");
         failedInFlight.setOutcome(ToolOutcome.FAILED.wire());
         failedInFlight.setCode("HOST_FORM_PARK_FAILED");
         failedInFlight.setExecuted(false);
@@ -465,7 +465,7 @@ class StartReviewParkFailedResumeIntegrationTest {
                 new UserMessage("上一轮"),
                 AssistantMessage.builder()
                         .toolCalls(List.of(new AssistantMessage.ToolCall("call-old-review", "function",
-                                AiToolNames.START_REVIEW, "{\"reviewerId\":\"102\"}")))
+                                AiToolNames.START_REVIEW, "{}")))
                         .build(),
                 new UserMessage("继续")));
 
@@ -534,7 +534,7 @@ class StartReviewParkFailedResumeIntegrationTest {
         Throwable thrown = catchThrowable(() -> this.firstRoundManager.executeToolCalls(prompt(),
                 new ChatResponse(List.of(new Generation(AssistantMessage.builder()
                         .toolCalls(List.of(new AssistantMessage.ToolCall(CALL_ID, "function",
-                                AiToolNames.START_REVIEW, "{\"reviewerId\":\"102\"}")))
+                                AiToolNames.START_REVIEW, "{}")))
                         .build())))));
         assertThat(thrown).isInstanceOf(HostFormParkFailedException.class);
         this.store.setModes(false, false);

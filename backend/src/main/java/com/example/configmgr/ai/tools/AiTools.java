@@ -626,18 +626,18 @@ public class AiTools {
     // ==================== 复核流程（动作工具：用户确认后真实分配复核人） ====================
 
     /**
-     * 提交复核动作：用户确认卡收集并确认复核人后，调用 {@link ReviewService#assignReviewer(Long, Long)}
-     * 真实分配；任务号只取当前权威任务上下文，只有真实分配成功或既有幂等分配才返回权威结果。
+     * 提交复核动作：模型只触发动作链且不接受任何业务参数；复核人只能由宿主复核表单选择并由用户
+     * 明确提交，批准后服务端将宿主选择的复核人经 ToolContext 传入，本方法调用
+     * {@link ReviewService#assignReviewer(Long, Long)} 真实分配（或既有幂等返回）；任务号只取当前
+     * 权威任务上下文，真实分配成功后才返回权威结果。
      */
     @Tool(name = AiToolNames.START_REVIEW, description = """
-            当用户在导入任务中明确要求“提交复核/提交审核/进入复核”时调用，实际提交复核动作；由确认卡收集并确认复核人，必须由用户明确提交后才分配。reviewerId 可选，必须为服务端候选中的十进制正整数字符串；省略时卡片不预选，提供合法候选时卡片预填。任务号只取当前任务上下文，不接受任务号参数。只有真实分配成功或同提交人、同复核人、同绑定预检的既有幂等分配才返回权威结果；不创建任务、不启动作业。空候选可查看并取消但不可提交；非候选、自提名、空值、类型错误、任务锁定/取消/已发布、预检失效、在途冲突和输入快照漂移均失败关闭。\
+            当用户在导入任务中明确要求“提交复核/提交审核/进入复核”时调用，实际提交复核动作；本工具不接受任何业务参数，不得从对话提取或传递审核人，复核人只能由宿主复核表单选择并由用户明确提交。任务号只取当前任务上下文，不接受任务号参数。只有宿主表单提交后真实分配成功或同提交人、同复核人、同绑定预检的既有幂等分配才返回权威结果；不创建任务、不启动作业。空候选可查看并取消但不可提交；非候选、自提名、空值、类型错误、任务锁定/取消/已发布、预检失效、在途冲突和输入快照漂移均失败关闭；携带任何业务参数预检失败关闭，不进入确认卡或分配。\
             """)
     @ToolScope("task:IMPORT")
     @ToolRisk(ToolMeta.RiskLevel.DANGER)
     @ToolCategory(ToolMeta.Category.W)
-    public String startReview(
-            @ToolParam(description = "复核人 ID，十进制正整数字符串；可选。省略时卡片默认不选，合法候选由卡片预填；必须由用户明确提交。", required = false) String reviewerId,
-            ToolContext toolContext) {
+    public String startReview(ToolContext toolContext) {
         Map<String, Object> context = toolContext == null ? null : toolContext.getContext();
         ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromToolContext(context);
         TenantUser current = RequestContextUtils.currentOrNull();
@@ -651,10 +651,12 @@ public class AiTools {
             throw new ConflictException(ErrorCodes.REVIEW_STATE_INVALID,
                     "Review assignment requires the authoritative current task");
         }
-        Long parsedReviewerId = ReviewAssignmentForm.parseReviewerId(reviewerId);
+        Object rawReviewerId = context == null ? null : context.get(ReviewAssignmentForm.TOOL_CONTEXT_REVIEWER_ID);
+        Long parsedReviewerId = rawReviewerId instanceof String text
+                ? ReviewAssignmentForm.parseReviewerId(text) : null;
         if (parsedReviewerId == null) {
-            throw new CodedIllegalArgumentException(ErrorCodes.REVIEWER_INVALID,
-                    "reviewerId must be a positive decimal integer string");
+            throw new ConflictException(ErrorCodes.REVIEW_STATE_INVALID,
+                    "Review assignment requires the reviewer selected in the host form");
         }
         if (this.reviewService == null) {
             throw new CodedIllegalStateException(ErrorCodes.TOOL_EXECUTION_FAILED,

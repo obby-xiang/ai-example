@@ -18,6 +18,8 @@ import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.ai.tools.AiTools;
+import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.ReviewService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +31,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -109,7 +112,7 @@ class SpToolCallingManagerReviewAssignmentTest {
 
     @Test
     void firstRoundStartReviewSuspendsAsConfirmCardWithoutAssigningOrHostFormHandoff() {
-        assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), response("{\"reviewerId\":\"102\"}")))
+        assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), response("{}")))
                 .isInstanceOf(RunParkedException.class)
                 .satisfies(error -> assertThat(((RunParkedException) error).toolCallId()).isEqualTo(CALL_ID));
 
@@ -119,11 +122,28 @@ class SpToolCallingManagerReviewAssignmentTest {
         assertThat(pending.getKind()).isEqualTo(PendingToolCall.KIND_CONFIRM);
         assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
         assertThat(pending.isHostIssued()).isFalse();
-        assertThat(pending.getArguments()).isEqualTo("{\"reviewerId\":\"102\"}");
+        assertThat(pending.getArguments()).isEqualTo("{}");
         assertThat(this.store.pendingsLenient(RUN_ID))
                 .noneMatch(item -> item != null && item.isHostIssued()
                         && AiToolNames.GENERATIVE_FORM.equals(item.getName()));
         verify(this.reviewService, never()).assignReviewer(any(), any());
+    }
+
+    @Test
+    void modelProvidedReviewerArgumentIsRejectedBeforeCardAndNeverAssigned() {
+        org.springframework.ai.model.tool.ToolExecutionResult result = this.manager.executeToolCalls(
+                prompt("提交给复核人102（复核人02）"), response("{\"reviewerId\":\"102\"}"));
+
+        assertThat(result).isNotNull();
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending).isNotNull();
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+        assertThat(pending.getOutcome()).isEqualTo(ToolOutcome.FAILED.wire());
+        assertThat(pending.getCode()).isEqualTo(ToolOutcome.CODE_PRECHECK_FAILED);
+        assertThat(pending.isExecuted()).isFalse();
+        verify(this.reviewService, never()).inspectAssignment(any(), any());
+        verify(this.reviewService, never()).assignReviewer(any(), any());
+        verify(this.gate, never()).awaitDecision(eq(RUN_ID), any(PendingToolCall.class));
     }
 
     @Test
@@ -144,7 +164,7 @@ class SpToolCallingManagerReviewAssignmentTest {
     void saveSuspendedFailureConvergesStartReviewAsParkFailedAndThrowsControlledException() {
         this.store.failStartReviewPark = true;
 
-        assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), response("{\"reviewerId\":\"102\"}")))
+        assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), response("{}")))
                 .isInstanceOf(HostFormParkFailedException.class)
                 .satisfies(error -> {
                     HostFormParkFailedException failure = (HostFormParkFailedException) error;
@@ -167,11 +187,57 @@ class SpToolCallingManagerReviewAssignmentTest {
         verify(this.gate, never()).publishRequestsForParkedBatch(anyString(), any());
     }
 
+    @Test
+    void hostSubmittedReviewerIsInjectedIntoActionToolContextAndAssignedOnlyOnExecution() {
+        AiTools aiTools = new AiTools(null, null, null);
+        aiTools.setReviewService(this.reviewService);
+        Task assigned = new Task();
+        assigned.setId(TASK_ID);
+        assigned.setReviewerId(102L);
+        assigned.setReviewerName("复核人02");
+        assigned.setReviewStatus(com.example.configmgr.task.entity.ReviewStatus.PENDING_REVIEW);
+        assigned.setCurrentStep("REVIEW");
+        assigned.setReviewPrecheckJobId(88L);
+        when(this.reviewService.assignReviewer(TASK_ID, 102L)).thenReturn(assigned);
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId(CALL_ID);
+        pending.setName(AiToolNames.START_REVIEW);
+        pending.setType("function");
+        pending.setArguments("{}");
+        pending.setKind(PendingToolCall.KIND_CONFIRM);
+        pending.setStatus(PendingToolCall.APPROVED);
+        pending.setPreflight(Map.of("submission", Map.of("reviewerId", "102")));
+        Map<String, Object> envelope = new java.util.LinkedHashMap<>();
+        envelope.put("runId", RUN_ID);
+        envelope.put("createdBy", "test");
+        envelope.put("requestExtraBodyPresent", false);
+        envelope.put("language", "ZH");
+        envelope.put("tenantId", "1");
+        envelope.put("userId", "101");
+        envelope.put("context", Map.of("taskId", String.valueOf(TASK_ID)));
+        ToolCallingChatOptions options = ToolCallingChatOptions.builder()
+                .toolCallbacks(List.of(MethodToolCallbackProvider.builder().toolObjects(aiTools).build()
+                        .getToolCallbacks()))
+                .toolContext(Map.of("runId", RUN_ID, "executionEnvelope", envelope))
+                .build();
+        Prompt executionPrompt = new Prompt(List.of(new UserMessage("提交复核")), options);
+
+        String text = this.manager.delegateSingle(executionPrompt, pending);
+
+        assertThat(text).contains("\"taskId\":\"61\"").contains("\"reviewerId\":\"102\"")
+                .contains("\"reviewStatus\":\"PENDING_REVIEW\"");
+        verify(this.reviewService).assignReviewer(TASK_ID, 102L);
+    }
+
     private static Prompt prompt() {
+        return prompt("提交复核");
+    }
+
+    private static Prompt prompt(String userText) {
         ToolCallingChatOptions options = ToolCallingChatOptions.builder()
                 .toolContext(Map.of("runId", RUN_ID))
                 .build();
-        return new Prompt(List.of(new UserMessage("提交复核")), options);
+        return new Prompt(List.of(new UserMessage(userText)), options);
     }
 
     private static ChatResponse response(String arguments) {

@@ -1484,7 +1484,94 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
-	void startReviewPreflightExposesOnlyReviewTargetAndKeepsReadyIdempotentHashEqual() {
+	void startReviewPreflightExposesServerOptionsOnlyAndDefaultsEmpty() {
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		stubTask(task);
+		ReviewService reviewService = mock(ReviewService.class);
+		TestService preflight = new TestService(this.jobService, this.taskFileRepository, null);
+		preflight.setReviewService(reviewService);
+		when(reviewService.listReviewers()).thenReturn(List.of(
+				reviewer("101", "当前用户"), reviewer("102", "复核人02"), reviewer("103", "")));
+		when(reviewService.assignablePrecheckForReview(5L)).thenReturn(precheck());
+		AiContext context = AiContext.of("import", "IMPORT", "PRECHECK", 5L, "ACTIVE", Map.of());
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.EN)) {
+			ToolPreflightService.PreflightReport report = preflight.inspect("start_review", "{}", context);
+
+			assertThat(report.pass()).isTrue();
+			assertThat(report.target()).containsOnlyKeys("review");
+			Map<String, Object> review = reviewTarget(report);
+			assertThat(review).containsEntry("taskId", "5").containsEntry("precheckJobId", "9")
+					.doesNotContainKey("reviewerId");
+			assertThat((List<Map<String, Object>>) review.get("options")).hasSize(2)
+					.extracting(option -> option.get("value")).containsExactly("102", "103");
+			assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
+					.contains("TASK_EXISTS", "TYPE_MATCH", "REVIEW_ASSIGNMENT");
+			org.mockito.Mockito.verify(reviewService, org.mockito.Mockito.never())
+					.inspectAssignment(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+		}
+	}
+
+	@Test
+	void startReviewPreflightRejectsModelReviewerIdAndAnyBusinessArgumentsWithoutInspection() {
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		stubTask(task);
+		ReviewService reviewService = mock(ReviewService.class);
+		TestService preflight = new TestService(this.jobService, this.taskFileRepository, null);
+		preflight.setReviewService(reviewService);
+		AiContext context = AiContext.of("import", "IMPORT", "PRECHECK", 5L, "ACTIVE", Map.of());
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.EN)) {
+			ToolPreflightService.PreflightReport explicit = preflight.inspect("start_review",
+					"{\"reviewerId\":\"102\"}", context);
+
+			assertThat(explicit.pass()).as("模型/伪造 reviewerId 必须预检失败关闭").isFalse();
+			ToolPreflightService.PreflightReport.Check assignment = explicit.checks().stream()
+					.filter(item -> "REVIEW_ASSIGNMENT".equals(item.code())).findFirst().orElseThrow();
+			assertThat(assignment.pass()).isFalse();
+			assertThat(assignment.args()).containsEntry("errorCode", ErrorCodes.REVIEW_STATE_INVALID);
+			org.mockito.Mockito.verifyNoInteractions(reviewService);
+
+			ToolPreflightService.PreflightReport extra = preflight.inspect("start_review",
+					"{\"taskId\":\"5\"}", context);
+			assertThat(extra.pass()).isFalse();
+			ToolPreflightService.PreflightReport wrongType = preflight.inspect("start_review",
+					"{\"reviewerId\":102}", context);
+			assertThat(wrongType.pass()).isFalse();
+			org.mockito.Mockito.verifyNoInteractions(reviewService);
+		}
+	}
+
+	@Test
+	void startReviewPreflightRejectsTrailingTokensWithoutInspection() {
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		stubTask(task);
+		ReviewService reviewService = mock(ReviewService.class);
+		TestService preflight = new TestService(this.jobService, this.taskFileRepository, null);
+		preflight.setReviewService(reviewService);
+		when(reviewService.listReviewers()).thenReturn(List.of(
+				reviewer("101", "当前用户"), reviewer("102", "复核人02")));
+		when(reviewService.assignablePrecheckForReview(5L)).thenReturn(precheck());
+		AiContext context = AiContext.of("import", "IMPORT", "PRECHECK", 5L, "ACTIVE", Map.of());
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.EN)) {
+			ToolPreflightService.PreflightReport trailing = preflight.inspect("start_review",
+					"{} {\"reviewerId\":\"102\"}", context);
+
+			assertThat(trailing.pass()).as("空对象后的尾随 JSON 必须按业务参数失败关闭").isFalse();
+			ToolPreflightService.PreflightReport.Check assignment = trailing.checks().stream()
+					.filter(item -> "REVIEW_ASSIGNMENT".equals(item.code())).findFirst().orElseThrow();
+			assertThat(assignment.pass()).isFalse();
+			assertThat(assignment.args()).containsEntry("errorCode", ErrorCodes.REVIEW_STATE_INVALID);
+			org.mockito.Mockito.verifyNoInteractions(reviewService);
+		}
+	}
+
+	@Test
+	void startReviewConfirmationUsesHostSelectedReviewerAndKeepsReadyIdempotentHashEqual() {
 		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
 		stubTask(task);
 		ReviewService reviewService = mock(ReviewService.class);
@@ -1497,14 +1584,14 @@ class ToolPreflightServiceTest {
 						task, precheck()))
 				.thenReturn(new ReviewService.AssignmentInspection(ReviewService.AssignmentStatus.IDEMPOTENT,
 						task, precheck()));
+		when(reviewService.inspectAssignment(5L, 103L))
+				.thenThrow(new ConflictException(ErrorCodes.REVIEWER_INVALID, "not a candidate"));
 		AiContext context = AiContext.of("import", "IMPORT", "PRECHECK", 5L, "ACTIVE", Map.of());
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
 				new TenantUser(1L, 101L), RequestContext.EN)) {
-			ToolPreflightService.PreflightReport ready = preflight.inspect("start_review",
-					"{\"reviewerId\":\"102\"}", context);
-			ToolPreflightService.PreflightReport idempotent = preflight.inspect("start_review",
-					"{\"reviewerId\":\"102\"}", context);
+			ToolPreflightService.PreflightReport ready = preflight.inspectStartReviewConfirmation(context, 102L);
+			ToolPreflightService.PreflightReport idempotent = preflight.inspectStartReviewConfirmation(context, 102L);
 
 			assertThat(ready.pass()).isTrue();
 			assertThat(idempotent.pass()).isTrue();
@@ -1512,53 +1599,20 @@ class ToolPreflightServiceTest {
 			assertThat(ready.target()).containsOnlyKeys("review");
 			Map<String, Object> review = reviewTarget(ready);
 			assertThat(review).containsEntry("taskId", "5").containsEntry("precheckJobId", "9")
-					.containsEntry("reviewerId", "102");
+					.doesNotContainKey("reviewerId");
 			assertThat((List<Map<String, Object>>) review.get("options")).hasSize(2)
 					.extracting(option -> option.get("value")).containsExactly("102", "103");
-			assertThat(ready.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
-					.contains("TASK_EXISTS", "TYPE_MATCH", "REVIEW_ASSIGNMENT");
-		}
-	}
-
-	@Test
-	void startReviewPreflightAllowsOmittedReviewerAndFailsClosedOnInvalidReviewerOrDrift() {
-		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
-		stubTask(task);
-		ReviewService reviewService = mock(ReviewService.class);
-		TestService preflight = new TestService(this.jobService, this.taskFileRepository, null);
-		preflight.setReviewService(reviewService);
-		when(reviewService.listReviewers()).thenReturn(List.of(reviewer("102", "复核人02")));
-		when(reviewService.assignablePrecheckForReview(5L)).thenReturn(precheck());
-		when(reviewService.inspectAssignment(5L, 103L))
-				.thenThrow(new ConflictException(ErrorCodes.REVIEWER_INVALID, "not a candidate"));
-		AiContext context = AiContext.of("import", "IMPORT", "PRECHECK", 5L, "ACTIVE", Map.of());
-
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
-				new TenantUser(1L, 101L), RequestContext.EN)) {
-			ToolPreflightService.PreflightReport omitted = preflight.inspect("start_review", "{}", context);
-			assertThat(omitted.pass()).isTrue();
-			assertThat(reviewTarget(omitted)).containsEntry("reviewerId", null)
-					.containsEntry("options", List.of(Map.of("value", "102", "label", "复核人02")));
-
-			ToolPreflightService.PreflightReport invalid = preflight.inspect("start_review",
-					"{\"reviewerId\":\"103\"}", context);
-			assertThat(invalid.pass()).isFalse();
-			ToolPreflightService.PreflightReport.Check assignment = invalid.checks().stream()
+			ToolPreflightService.PreflightReport.Check assignment = ready.checks().stream()
 					.filter(item -> "REVIEW_ASSIGNMENT".equals(item.code())).findFirst().orElseThrow();
-			assertThat(assignment.pass()).isFalse();
-			assertThat(assignment.args()).containsEntry("errorCode", ErrorCodes.REVIEWER_INVALID);
+			assertThat(assignment.pass()).isTrue();
+			assertThat(assignment.args()).containsEntry("reviewerId", "102");
 
-			ToolPreflightService.PreflightReport extra = preflight.inspect("start_review",
-					"{\"taskId\":\"5\"}", context);
-			assertThat(extra.pass()).isFalse();
-			ToolPreflightService.PreflightReport wrongType = preflight.inspect("start_review",
-					"{\"reviewerId\":102}", context);
-			assertThat(wrongType.pass()).isFalse();
-
-			when(reviewService.listReviewers()).thenReturn(List.of(reviewer("101", "当前用户")));
-			ToolPreflightService.PreflightReport emptyCandidates = preflight.inspect("start_review", "{}", context);
-			assertThat(emptyCandidates.pass()).isTrue();
-			assertThat((List<?>) reviewTarget(emptyCandidates).get("options")).isEmpty();
+			ToolPreflightService.PreflightReport invalid = preflight.inspectStartReviewConfirmation(context, 103L);
+			assertThat(invalid.pass()).isFalse();
+			ToolPreflightService.PreflightReport.Check rejected = invalid.checks().stream()
+					.filter(item -> "REVIEW_ASSIGNMENT".equals(item.code())).findFirst().orElseThrow();
+			assertThat(rejected.args()).containsEntry("errorCode", ErrorCodes.REVIEWER_INVALID);
+			assertThat(reviewTarget(invalid)).doesNotContainKey("reviewerId");
 		}
 	}
 

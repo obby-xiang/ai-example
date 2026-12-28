@@ -99,7 +99,7 @@ class AiControllerConfirmReviewRejectionTest {
         pending.setToolCallId(CALL);
         pending.setName(AiToolNames.START_REVIEW);
         pending.setType("function");
-        pending.setArguments("{\"reviewerId\":\"102\"}");
+        pending.setArguments("{}");
         pending.setKind(PendingToolCall.KIND_CONFIRM);
         pending.setStatus(PendingToolCall.PENDING);
         return pending;

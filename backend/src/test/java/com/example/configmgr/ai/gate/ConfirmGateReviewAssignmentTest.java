@@ -82,9 +82,8 @@ class ConfirmGateReviewAssignmentTest {
         when(this.reviewService.inspectAssignment(TASK_ID, 102L))
                 .thenReturn(new ReviewService.AssignmentInspection(ReviewService.AssignmentStatus.READY,
                         task(102L), precheck()));
-        when(this.preflight.inspect(eq(AiToolNames.START_REVIEW), eq("{\"reviewerId\":\"102\"}"),
-                any(AiContext.class))).thenReturn(report("approved-hash", "102",
-                List.of(Map.of("value", "102", "label", "复核人02"))));
+        when(this.preflight.inspectStartReviewConfirmation(any(AiContext.class), eq(102L)))
+                .thenReturn(report("approved-hash", List.of(Map.of("value", "102", "label", "复核人02"))));
     }
 
     @AfterEach
@@ -101,8 +100,9 @@ class ConfirmGateReviewAssignmentTest {
         verify(this.reviewService, never()).assignReviewer(any(), any());
         PendingToolCall stored = this.store.pending(RUN_ID, TOOL_CALL_ID);
         assertThat(stored.getStatus()).isEqualTo(PendingToolCall.APPROVED);
-        assertThat(stored.getArguments()).isEqualTo("{\"reviewerId\":\"102\"}");
-        assertThat(stored.getPreflight()).containsEntry("reportHash", "approved-hash");
+        assertThat(stored.getArguments()).as("宿主表单不写回模型工具参数").isEqualTo("{}");
+        assertThat(stored.getPreflight()).containsEntry("reportHash", "approved-hash")
+                .containsEntry("submission", Map.of("reviewerId", "102"));
         assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).isNotNull();
     }
 
@@ -129,6 +129,24 @@ class ConfirmGateReviewAssignmentTest {
         PendingToolCall stored = this.store.pending(RUN_ID, TOOL_CALL_ID);
         assertThat(stored.getStatus()).isEqualTo(PendingToolCall.REJECTED);
         assertThat(stored.getArguments()).isEqualTo("{}");
+    }
+
+    @Test
+    void forgedModelReviewerArgumentsAreRejectedBeforeInspectionOrAssignment() {
+        PendingToolCall forged = pending();
+        forged.setArguments("{\"reviewerId\":\"102\"}");
+        this.store.putPending(RUN_ID, forged);
+
+        ConfirmGate.Submission result = submitApproved("102");
+
+        assertThat(result.outcome()).isEqualTo(ConfirmGate.Outcome.REJECTED);
+        assertThat(result.verdict().code()).isEqualTo(ErrorCodes.REVIEW_STATE_INVALID);
+        PendingToolCall stored = this.store.pending(RUN_ID, TOOL_CALL_ID);
+        assertThat(stored.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(stored.getArguments()).isEqualTo("{\"reviewerId\":\"102\"}");
+        assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).isNull();
+        verify(this.reviewService, never()).inspectAssignment(any(), any());
+        verify(this.reviewService, never()).assignReviewer(any(), any());
     }
 
     @Test
@@ -302,7 +320,6 @@ class ConfirmGateReviewAssignmentTest {
         Map<String, Object> review = new LinkedHashMap<>();
         review.put("taskId", String.valueOf(TASK_ID));
         review.put("precheckJobId", String.valueOf(PRECHECK_ID));
-        review.put("reviewerId", null);
         review.put("options", List.of(Map.of("value", "102", "label", "复核人02")));
         Map<String, Object> target = new LinkedHashMap<>();
         target.put("review", review);
@@ -313,19 +330,18 @@ class ConfirmGateReviewAssignmentTest {
         return preflight;
     }
 
-    private static ToolPreflightService.PreflightReport report(String hash, String reviewerId,
+    private static ToolPreflightService.PreflightReport report(String hash,
                                                                List<Map<String, Object>> options) {
         Map<String, Object> review = new LinkedHashMap<>();
         review.put("taskId", String.valueOf(TASK_ID));
         review.put("precheckJobId", String.valueOf(PRECHECK_ID));
-        review.put("reviewerId", reviewerId);
         review.put("options", options);
         Map<String, Object> target = new LinkedHashMap<>();
         target.put("review", review);
         return new ToolPreflightService.PreflightReport(true, target,
                 List.of(new ToolPreflightService.PreflightReport.Check("REVIEW_ASSIGNMENT", "复核提交条件", true, "",
-                        Map.<String, Object>of("taskId", String.valueOf(TASK_ID)))), "will assign", null, null, null,
-                hash);
+                        Map.<String, Object>of("taskId", String.valueOf(TASK_ID), "reviewerId", "102"))),
+                "will assign", null, null, null, hash);
     }
 
     private static Job precheck() {

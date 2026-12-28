@@ -439,7 +439,7 @@ class ReasoningReplayRequestTest {
 			.content("先确认复核人，再提交复核。")
 			.properties(modelMetadata)
 			.toolCalls(List.of(new AssistantMessage.ToolCall("call-review-1", "function", "start_review",
-					"{\"reviewerId\":\"102\"}")))
+					"{}")))
 			.build();
 		Map<String, Object> hostMetadata = new LinkedHashMap<>();
 		hostMetadata.put("reasoningContent", reasoning);

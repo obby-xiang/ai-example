@@ -359,7 +359,7 @@ class ReasoningMemoryConvergenceTest {
 				new AssistantMessage.ToolCall(precheckId, "function", "start_precheck", "{\"taskId\":\"77\"}"),
 				new AssistantMessage.ToolCall(selectionId, "function", AiToolNames.GENERATIVE_FORM, "{}"),
 				new AssistantMessage.ToolCall(reviewId, "function", AiToolNames.START_REVIEW,
-						"{\"reviewerId\":\"501\"}"))));
+						"{}"))));
 		history.add(toolResponses(
 				new ToolResponseMessage.ToolResponse(precheckId, "start_precheck", "预检作业已创建（作业 #89）。"),
 				new ToolResponseMessage.ToolResponse(selectionId, AiToolNames.GENERATIVE_FORM,
@@ -584,7 +584,7 @@ class ReasoningMemoryConvergenceTest {
 		PendingToolCall pending = ordinaryPending(toolCallId, AiToolNames.START_REVIEW, false, resultText);
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		pending.setStatus(PendingToolCall.APPROVED);
-		pending.setArguments("{\"reviewerId\":\"501\"}");
+		pending.setArguments("{}");
 		return pending;
 	}
 

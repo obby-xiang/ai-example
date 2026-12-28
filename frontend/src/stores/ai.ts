@@ -10747,6 +10747,7 @@ export const useAiStore = defineStore('ai', {
             const ownerEvidence = workspaceOwnerEvidence(recovery?.context, recovery?.byToolCallId.get(toolCallId), targetPart)
             const exportInput = name === 'start_export' && input ? input as ExportJobInput : null
             const importSubmission = name === 'start_precheck' && approved ? parseImportPrepareSubmission(input) : null
+            // 复核人只由宿主表单选择并作为 reviewSubmission 提交；模型工具参数不携带复核人。
             const reviewSubmission = name === 'start_review' && approved ? parseReviewSubmission(input) : null
             const reviewSync = name === 'start_review' && approved
                 ? reviewTaskSyncOf(targetPart, toolCallId, this.sessionId, this.sessionIdentity)

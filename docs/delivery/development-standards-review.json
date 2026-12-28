@@ -1008,6 +1008,132 @@
           "reason": "已批准 diff 463 行/2 路径应用后字节与 Git blob 均一致；交付 worktree 定向 5 文件 203 passed/93 failed（93 项与 BASE base-parts-fail.txt 名单 diff 0）、聚焦 4 文件 62/62、显式时机用例通过、相关回归 392 passed/61 failed（失败名单为 BASE 64 项子集，无新增）、typecheck/lint/build 退出 0；真实模型/浏览器/E2E/服务 NOT_RUN，未绕过 pre-commit。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:1b344c5766c7d6526659cfc8f50fef8e2cefde31d016409d1ad0411c32ca95e6",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 复核 start-review 宿主审核人批次当前暂存 diff（13 个纳管非测试文件 + 16 个测试文件排除于 covered/fingerprint，共 29 文件）：模型 start_review 仅接受 ToolContext 且无任何业务参数，复核人只由宿主表单 reviewSubmission 选择并写入 pending.preflight.submission，再经内部 ToolContext 注入执行；ReviewAssignmentForm.hasBusinessArguments 以 ProtocolJson.READER 派生 FAIL_ON_TRAILING_TOKENS 只读 reader 完整校验文档，空串/空白/单独 {} 合法，业务字段、非对象、坏 JSON、尾随第二对象或文本均 WARN+Throwable 后 fail-closed；前端移除 reviewerId 预填字段与函数，卡片默认空且提交禁用；设计/计划/测试文档同步模型无业务参数、顶层未知字段 Jackson 忽略非拒绝与 reviewSubmission 内部严格拒绝。IDEA Reformat 在主仓 projectPath 经临时 junction 对 5 个后端生产文件执行结果 ok，5 文件 sha256 与整体 diff 均无变化，junction 只删除自身；r3-red.log 88 tests/2 failures 先行 RED，r3-green-targeted.log 88/0 BUILD SUCCESS，r3-compile.log clean compile 422 source files BUILD SUCCESS，r3-green-backend-final.log 194 tests/5 failures 与 base-failures.log 的 5 项 BASE 既有失败逐名一致、无新增失败；真实模型、真实浏览器/E2E、服务 8081/5202、Redis 故障注入/多实例及本轮前端 typecheck/lint/build 均 NOT_RUN，未绕过 pre-commit。",
+      "reviewedAt": "2026-12-28T18:53:30+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检与交付执行 agent-2118（DeepSeek/deepseek-flash）；独立 DeepSeek 审查 start-review-host-reviewer-deepseek-review-r3.md APPROVED；K3.1 Pro 终审 start-review-host-reviewer-k3-final-review.md APPROVED",
+      "specChanges": [
+        {
+          "change": "start_review 模型工具由可选 reviewerId 参数改为仅接收 ToolContext、无任何业务参数；模型或伪造 pending 业务参数（含 reviewerId、尾随第二对象/文本、非对象、坏 JSON）在挂起前/预检/确认门/执行前多层 fail-closed；复核人只能由宿主表单 reviewSubmission 选择提交。",
+          "reason": "用户 2026-12-28 明确审核人只能由宿主表单选择并提交，模型不得从对话提取或传递审核人，消息中出现 ID/姓名也不生效；独立审查发现 OBJECT_MAPPER.readTree 尾随 token 可绕过并要求 FAIL_ON_TRAILING_TOKENS 闭环。",
+          "impact": "影响 AiTools、ReviewAssignmentForm、ToolPreflightService、ConfirmGate、SpToolCallingManager、前端 StartReviewCard/blocks/sse/AiPanel 注释及相关测试与文档；合法空参数 start_review 仍走服务端 options 只读预检、宿主默认空卡、人工选择后经 pending.preflight.submission 与 ToolContext 调用 ReviewService.assignReviewer，READY/IDEMPOTENT、PARK_FAILED 与 syncReview 保持。"
+        },
+        {
+          "change": "前端删除 ToolPreflightReviewTarget.reviewerId 字段与 startReviewInitialReviewerId 预填函数，复核卡始终默认空、无预选且提交禁用，候选只来自服务端 options；消息或旧载荷中的 reviewerId 不生效。",
+          "reason": "宿主复核表单是唯一审核人来源，旧模型参数预填与显式参数链已按用户裁决删除。",
+          "impact": "影响 StartReviewCard.vue、blocks.ts、sse.ts、AiPanel.vue 注释与前端测试；仍由用户从服务端候选人工选择后提交 reviewSubmission={reviewerId}，空候选禁提交可取消、刷新恢复、权威结果展示与提交前零分配保持不变。"
+        },
+        {
+          "change": "/api/ai/confirm 顶层未知字段按既有 Jackson 配置忽略且不生效，只传顶层 reviewerId 而无 reviewSubmission 时因缺少宿主载荷按 REVIEWER_INVALID 拒绝，reviewSubmission 内部未知字段严格拒绝；设计文档第 78 行与计划 Global Constraints 第 17 行同步该区分。",
+          "reason": "修正文档将顶层未知字段误写为请求拒绝且未区分内部白名单的矛盾，与 ConfirmRequest、ObjectMapperCustomizers、ReviewSubmission、ConfirmGate 实际实现对齐。",
+          "impact": "仅修正设计/计划/测试文档表述；实际请求解析与 reviewSubmission 白名单实现未改，模型/伪造工具参数 fail-closed 规则保持不变。"
+        },
+        {
+          "change": "测试用例与文档删除旧显式 reviewerId 模型参数、卡片预填、非法 ID 重试与显式 102 模型参数验收口径，受影响的 S-REV-01/S-REV-02/S-SAFE-05 当前结果重置为 NOT_RUN，历史 PASS 不得冒充当前链证据。",
+          "reason": "旧规格链路与用户最新裁决冲突，历史结果不可外推到新链。",
+          "impact": "影响测试文档第 11 节修订说明与第 38 节用例、第 37.1 节基线哈希历史标注及本批测试夹具参数改空对象；其他用例结果未改，真实模型/浏览器验收仍标 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ReviewAssignmentForm.java",
+          "status": "checked",
+          "reason": "删除 canonicalArguments；新增 PREFLIGHT_SUBMISSION_KEY、TOOL_CONTEXT_REVIEWER_ID、从 ProtocolJson.READER 唯一派生且只启用 FAIL_ON_TRAILING_TOKENS 的私有只读 ObjectReader ARGUMENTS_READER、hasBusinessArguments（空串/空白/单独空对象合法，业务字段/非对象/坏 JSON/尾随 token 返回 true 并保留 WARN 与 Throwable）、submissionMap 与 submittedReviewerId；successResultJson 继续使用 AiJsonUtils，未改共享 mapper 配置。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "prepareStartReviewConfirmation 在 snapshot 校验与分配预检前调用 hasBusinessArguments 拒绝伪造 pending 模型业务参数并返回 REVIEW_STATE_INVALID、pending 保持未消费；applyStartReviewApproval 改调 inspectStartReviewConfirmation(context, reviewerId)，不再改写 pending.arguments，仅将 submission={reviewerId} 写入 pending.preflight，保留 reportHash 基线比对与业务错误分类。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "isPreflightBlocked 对 START_REVIEW 任意业务参数在挂起前走 blockReviewArguments 生成 PRECHECK_FAILED/executed=false/REVIEW_STATE_INVALID 合成失败报告且不形成确认卡；delegateSingle 经 withReviewSubmissionContext 从 pending.preflight.submission 注入内部 ToolContext 键且不覆盖既有键；verifyApprovedReport 对 START_REVIEW 从 submission 取复核人，缺失 settleBlocked，存在时用 inspectStartReviewConfirmation 比对 reportHash；新增 import 保持既有文件风格。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "inspectStartReview 先用 hasBusinessArguments 拒绝任何模型业务参数并返回 invalidReviewArgumentsReport，不触达 reviewOptions/inspectAssignableReview；合法空参数走服务端候选与 inspectAssignableReview 生成 READY 且 target.review 仅含 taskId/precheckJobId/options 无 reviewerId；新增 inspectStartReviewConfirmation 供宿主批准时调用 inspectAssignment 支持 READY/IDEMPOTENT 同 hash 并保留真实错误码；删除 ReviewArguments/parseReviewArguments 与无用 Iterator import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "startReview 签名改为仅接收 ToolContext，删除 reviewerId @ToolParam、schema 属性与参数解析；@Tool 描述改为不接受任何业务参数、不得从对话提取或传递审核人、复核人只由宿主复核表单选择提交；复核人从内部 ToolContext 键读取，缺失/非法抛 ConflictException(REVIEW_STATE_INVALID)，身份与 taskId 校验后调用 assignReviewer 并返回 ReviewAssignmentForm.successResultJson。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-27-start-review-action-tool.md",
+          "status": "checked",
+          "reason": "计划 Goal/Architecture/Global Constraints/Review Focus/Task 1-4 Interfaces 与步骤同步为模型无业务参数、宿主 reviewSubmission 唯一审核人来源、伪造 pending/参数 fail-closed、顶层未知字段按 Jackson 忽略非拒绝且仅顶层 reviewerId 缺载荷时拒绝、reviewSubmission 内部未知字段严格拒绝、pending.preflight.submission + ToolContext 注入、READY/IDEMPOTENT 同指纹，删除显式 reviewerId/预选/非法 ID 重试旧口径。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-27-start-review-action-tool-design.md",
+          "status": "checked",
+          "reason": "设计文档整体改写为模型 start_review 无业务参数、宿主表单唯一审核人来源、pending.preflight.submission 与 ToolContext 注入、READY/IDEMPOTENT、PARK_FAILED 与 syncReview 保持，删除旧 reviewerId 模型参数/预填/重试路径；第 78 行明确区分模型/伪造 pending 参数 fail-closed、/api/ai/confirm 顶层未知字段按既有 Jackson 忽略且不生效、只传顶层 reviewerId 无 reviewSubmission 按 REVIEWER_INVALID 拒绝、reviewSubmission 内部未知字段严格拒绝。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "第 11 节前新增 2026-12-28 规格修订说明取代旧内部意图/ASSIGN_REVIEWER 描述；第 37.1 节更新 start_review 工具描述当前基线哈希并保留旧值标为历史；第 38 节新增 start-review-no-model-params 等 6 条模型无参数与宿主表单专属审核人用例，明确历史 PASS 不认可、真实模型/浏览器 NOT_RUN。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "仅将 start_review 宿主卡片注释同步为只读服务端候选、默认空且不读取任何模型预填；模板、组件属性与渲染行为未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/StartReviewCard.vue",
+          "status": "checked",
+          "reason": "删除 startReviewInitialReviewerId 引入与初始化，selected 固定为空串，watch 仅监听服务端 options 并在当前选择不在新 options 时归空，不再读取 target.reviewerId 预填；空候选禁提交可取消、人工选择后提交 reviewSubmission 与权威结果展示保持不变，注释同步。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "仅在 start_review 确认分支新增注释说明复核人只由宿主表单 reviewSubmission 提交且模型工具参数不携带复核人；parseReviewSubmission/reviewSubmission 映射、reviewSync 与 409 防重逻辑未改。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "ToolPreflightReviewTarget 删除 reviewerId 字段，ToolPreflightTarget.review 注释改为任务/预检/服务端候选且无模型预填；其余 SSE/ToolPart 类型未改。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "reviewTargetOf 删除 reviewerId 读取与返回字段，删除已无消费者的 startReviewInitialReviewerId；parseReviewAssignmentResult 对权威结果 taskId/reviewerId/reviewerName/reviewStatus/currentStep/reviewPrecheckJobId 的严格解析保持不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖或工具库；ReviewAssignmentForm 复用 ProtocolJson.READER 只读派生、StringUtils.isBlank/length 与现有 Jackson reader，前端复用既有 reviewTargetOf/parseReviewAssignmentResult/组件；无重复实现或未授权依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ReviewAssignmentForm 新增私有静态只读 ObjectReader 仅 with(FAIL_ON_TRAILING_TOKENS)，hasBusinessArguments 使用布尔前缀，无新 ObjectMapper/configure/copy；AiTools.startReview 仅接收 ToolContext；删除 canonicalArguments、ReviewArguments、parseReviewArguments 与 startReviewInitialReviewerId 死代码；无废弃引用与无意义默认值包装。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "hasBusinessArguments 对坏 JSON/尾随 token 记录 WARN（argsLength 与 Throwable）后返回 true；AiTools 缺失/非法宿主复核人抛 ConflictException(REVIEW_STATE_INVALID) 且不伪造成功；ConfirmGate/SpToolCallingManager/ToolPreflightService 日志保留 runId/toolCallId/taskId/reviewerId/code 与 Throwable，不打印原始参数体、上游响应或敏感信息。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "复核卡始终默认空、无预选且未选禁提交，候选仅来自服务端 options，提交前零分配；只有用户人工选择 102 并提交 /api/ai/confirm 的 reviewSubmission 后才分配，刷新恢复不重新调用模型或自动分配，PARK_FAILED 与 syncReview 既有交互保持。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "模型/伪造 pending 参数在挂起前、预检、确认门与执行前多层 fail-closed，不形成有效卡且零分配；批准后仅写 pending.preflight.submission，不写回模型 arguments；执行前以宿主复核人重算确认报告并比对 reportHash，READY 与 IDEMPOTENT 同指纹，缺失 submission settleBlocked；未改 Redis 键/TTL/Cluster、SSE 协议或线程池生命周期。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 编解码、SSE 分帧、代理对/字素簇或流式截断逻辑；尾随 token 判定仅对已读入的 start_review 参数字符串做 Jackson 完整 JSON 文档校验，不改变协议文本解码或帧降级路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 复核 13 个纳管非测试文件与已审查 diff 一致；r3-red.log 旧生产代码 88 tests/2 failures/0 errors 先行 RED，r3-green-targeted.log 修复后 88/0/0 BUILD SUCCESS，r3-compile.log clean compile 422 source files BUILD SUCCESS，r3-green-backend-final.log 194 tests/5 failures/0 errors 与 base-failures.log 的 5 项 BASE 既有失败逐名一致无新增；IDEA Reformat 在主仓 projectPath 经临时 junction 覆盖 5 个后端生产文件结果 ok 且无 diff，junction 已删除；真实模型/浏览器/E2E/8081/5202/Redis 故障注入/多实例及本轮前端 typecheck/lint/build 均 NOT_RUN，未绕过 pre-commit。"
+        }
+      }
     }
   ]
 }

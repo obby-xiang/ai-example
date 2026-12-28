@@ -267,9 +267,10 @@ class AiToolsInvocationTest {
                 .filter(method -> "startReview".equals(method.getName()))
                 .findFirst()
                 .orElseThrow();
-        assertThat(startReview.getParameterTypes()).containsExactly(String.class, ToolContext.class);
+        assertThat(startReview.getParameterTypes()).containsExactly(ToolContext.class);
         assertThat(startReview.getAnnotation(org.springframework.ai.tool.annotation.Tool.class).description())
-                .contains("reviewerId", "提交复核", "用户明确提交", "真实分配");
+                .doesNotContain("reviewerId", "预填", "预选")
+                .contains("不接受任何业务参数", "宿主复核表单", "提交复核", "用户明确提交", "真实分配");
         String text = aiTools.createTask("不应创建的导入任务", new String[0], null, null, null, null, null,
                 ctx("s-neg-import"));
         Task task = taskRepository.findById(firstId(text)).orElseThrow();
@@ -277,7 +278,7 @@ class AiToolsInvocationTest {
     }
 
     @Test
-    void startReviewRequiresAuthoritativeTaskAndValidReviewerAndReturnsRealAssignmentJson() throws Exception {
+    void startReviewRequiresHostFormSelectedReviewerAndReturnsRealAssignmentJson() throws Exception {
         AiTools tools = new AiTools(null, null, null);
         ReviewService reviewService = mock(ReviewService.class);
         tools.setReviewService(reviewService);
@@ -290,7 +291,7 @@ class AiToolsInvocationTest {
         assigned.setReviewPrecheckJobId(88L);
         when(reviewService.assignReviewer(61L, 102L)).thenReturn(assigned);
 
-        String json = tools.startReview("102", reviewContext(61L, "1", "101"));
+        String json = tools.startReview(reviewContext(61L, "1", "101", "102"));
 
         JsonNode result = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readTree(json);
         assertThat(result.path("taskId").asText()).isEqualTo("61");
@@ -301,20 +302,27 @@ class AiToolsInvocationTest {
         assertThat(result.path("reviewPrecheckJobId").asText()).isEqualTo("88");
         verify(reviewService).assignReviewer(61L, 102L);
 
-        assertThatThrownBy(() -> tools.startReview("102", reviewContext(null, "1", "101")))
+        assertThatThrownBy(() -> tools.startReview(reviewContext(61L, "1", "101")))
                 .isInstanceOfSatisfying(ConflictException.class,
                         ex -> assertThat(ex.getCode()).isEqualTo("REVIEW_STATE_INVALID"));
-        assertThatThrownBy(() -> tools.startReview("102", reviewContext(61L, "1", "202")))
+        assertThatThrownBy(() -> tools.startReview(reviewContext(null, "1", "101", "102")))
+                .isInstanceOfSatisfying(ConflictException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("REVIEW_STATE_INVALID"));
+        assertThatThrownBy(() -> tools.startReview(reviewContext(61L, "1", "202", "102")))
                 .isInstanceOfSatisfying(ConflictException.class,
                         ex -> assertThat(ex.getCode()).isEqualTo("REVIEW_STATE_INVALID"));
         for (String invalid : new String[]{null, "", " ", "abc", "0", "102.0"}) {
-            assertThatThrownBy(() -> tools.startReview(invalid, reviewContext(61L, "1", "101")))
-                    .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
-                            ex -> assertThat(ex.getCode()).isEqualTo("REVIEWER_INVALID"));
+            assertThatThrownBy(() -> tools.startReview(reviewContext(61L, "1", "101", invalid)))
+                    .isInstanceOfSatisfying(ConflictException.class,
+                            ex -> assertThat(ex.getCode()).isEqualTo("REVIEW_STATE_INVALID"));
         }
     }
 
     private static ToolContext reviewContext(Long taskId, String tenantId, String userId) {
+        return reviewContext(taskId, tenantId, userId, null);
+    }
+
+    private static ToolContext reviewContext(Long taskId, String tenantId, String userId, String submittedReviewerId) {
         Map<String, Object> envelope = new LinkedHashMap<>();
         envelope.put("runId", "run-review-action");
         envelope.put("createdBy", "test");
@@ -323,7 +331,14 @@ class AiToolsInvocationTest {
         envelope.put("tenantId", tenantId);
         envelope.put("userId", userId);
         envelope.put("context", taskId == null ? Map.of() : Map.of("taskId", String.valueOf(taskId)));
-        return new ToolContext(Map.of("runId", "run-review-action", "executionEnvelope", envelope));
+        Map<String, Object> context = new LinkedHashMap<>();
+        context.put("runId", "run-review-action");
+        context.put("executionEnvelope", envelope);
+        if (submittedReviewerId != null) {
+            context.put(com.example.configmgr.ai.form.ReviewAssignmentForm.TOOL_CONTEXT_REVIEWER_ID,
+                    submittedReviewerId);
+        }
+        return new ToolContext(context);
     }
 
     // ───────────────────────── helpers ─────────────────────────

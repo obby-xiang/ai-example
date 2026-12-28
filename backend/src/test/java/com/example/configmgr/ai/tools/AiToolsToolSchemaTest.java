@@ -104,7 +104,7 @@ class AiToolsToolSchemaTest {
     }
 
     @Test
-    void startReviewSchemaExposesOnlyOptionalReviewerIdAndRequiresRealAssignment() throws Exception {
+    void startReviewSchemaExposesNoBusinessParametersAndRequiresHostFormSubmission() throws Exception {
         ToolCallback startReview = java.util.Arrays.stream(MethodToolCallbackProvider.builder()
                         .toolObjects(new AiTools(null, null, null)).build().getToolCallbacks())
                 .filter(callback -> AiToolNames.START_REVIEW.equals(callback.getToolDefinition().name()))
@@ -114,12 +114,12 @@ class AiToolsToolSchemaTest {
         JsonNode document = AiJsonUtils.OBJECT_MAPPER.readTree(startReview.getToolDefinition().inputSchema());
         List<String> propertyNames = new ArrayList<>();
         document.path("properties").fieldNames().forEachRemaining(propertyNames::add);
-        assertThat(propertyNames).containsExactly("reviewerId");
-        assertThat(document.path("properties").path("reviewerId").path("type").asText()).isEqualTo("string");
-        assertThat(document.path("required").toString()).doesNotContain("reviewerId");
+        assertThat(propertyNames).as("start_review 不得暴露 reviewerId 或任何业务参数").isEmpty();
+        assertThat(document.path("required").size()).as("start_review 不得要求模型业务参数").isZero();
         assertThat(startReview.getToolDefinition().description())
-                .contains("reviewerId", "提交复核", "用户明确提交", "真实分配", "任务号只取当前任务上下文")
-                .doesNotContain("预检准备确认卡", "不指定或编造复核人");
+                .as("模型只触发动作，不提取/传递复核人，也不接受预填")
+                .doesNotContain("reviewerId", "预填", "预选", "模型提供")
+                .contains("提交复核", "不接受任何业务参数", "宿主复核表单", "不得从对话提取或传递审核人");
 
         List<String> methodParams = new ArrayList<>();
         for (Method method : AiTools.class.getDeclaredMethods()) {
@@ -129,7 +129,7 @@ class AiToolsToolSchemaTest {
                 }
             }
         }
-        assertThat(methodParams).containsExactly("String", "ToolContext");
+        assertThat(methodParams).containsExactly("ToolContext");
     }
 
     @Test

@@ -2253,6 +2253,10 @@ public class ConfirmGate {
             return reviewRejection(ErrorCodes.REVIEWER_INVALID,
                     "reviewerId must be a positive decimal integer string");
         }
+        if (ReviewAssignmentForm.hasBusinessArguments(pending.getArguments())) {
+            return reviewRejection(ErrorCodes.REVIEW_STATE_INVALID,
+                    "start_review does not accept model business arguments");
+        }
         RunSnapshot snapshot = this.store.get(runId);
         TenantUser current = RequestContextUtils.currentOrNull();
         if (snapshot == null || current == null || snapshot.getTenantId() == null || snapshot.getUserId() == null
@@ -2281,9 +2285,8 @@ public class ConfirmGate {
                                                                Map<String, Object> stored) {
         try {
             ReviewService.AssignmentInspection inspection = this.reviewService.inspectAssignment(taskId, reviewerId);
-            String arguments = ReviewAssignmentForm.canonicalArguments(reviewerId);
-            ToolPreflightService.PreflightReport report = this.preflight.inspect(
-                    AiToolNames.START_REVIEW, arguments, context);
+            ToolPreflightService.PreflightReport report = this.preflight.inspectStartReviewConfirmation(
+                    context, reviewerId);
             if (report == null || !report.pass()) {
                 return reviewRejection(reviewReportFailureCode(report), "Review submission preflight failed");
             }
@@ -2292,8 +2295,10 @@ public class ConfirmGate {
                 return reviewRejection(ErrorCodes.REVIEW_STATE_INVALID,
                         "Review confirmation baseline changed before approval");
             }
-            pending.setArguments(arguments);
-            pending.setPreflight(report.asMap());
+            Map<String, Object> refreshed = new LinkedHashMap<>(report.asMap());
+            refreshed.put(ReviewAssignmentForm.PREFLIGHT_SUBMISSION_KEY,
+                    ReviewAssignmentForm.submissionMap(reviewerId));
+            pending.setPreflight(refreshed);
             return null;
         } catch (CodedIllegalArgumentException ex) {
             log.warn("start_review approval rejected by argument rule toolCallId={} code={}",

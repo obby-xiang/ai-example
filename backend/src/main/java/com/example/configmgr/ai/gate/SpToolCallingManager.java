@@ -24,6 +24,7 @@ import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.form.HostFormParkFailedException;
 import com.example.configmgr.ai.form.ImportPrepareForm;
+import com.example.configmgr.ai.form.ReviewAssignmentForm;
 import com.example.configmgr.ai.form.FormIssue;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.form.GenerativeFormRules;
@@ -1106,6 +1107,12 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private boolean isPreflightBlocked(ToolBatchState state, PendingToolCall pending) {
         if (isCreateTaskReferenceBlocked(pending)) {
+            state.preflightBlocked.add(pending.getToolCallId());
+            return true;
+        }
+        if (AiToolNames.START_REVIEW.equals(pending.getName())
+                && ReviewAssignmentForm.hasBusinessArguments(pending.getArguments())) {
+            blockReviewArguments(state.runId, state.context, pending);
             state.preflightBlocked.add(pending.getToolCallId());
             return true;
         }
@@ -2859,6 +2866,33 @@ public class SpToolCallingManager implements ToolCallingManager {
         log.warn("preflight failed; not entering confirm gate runId={} tool={} failures={} (not parked, no confirm request, not executed)", runId,
                 pending.getName(),
                 report.failures().stream().map(ToolPreflightService.PreflightReport.Check::name).toList());
+    }
+
+    /**
+     * 模型/伪造 {@code start_review} 携带任意业务参数（含 reviewerId）时在挂起前失败关闭：
+     * 复核人只能由宿主复核表单选择并提交，不形成确认卡、不进入分配预检、不执行。
+     */
+    private void blockReviewArguments(String runId, AiContext context, PendingToolCall pending) {
+        Long taskId = context == null ? null : context.getTaskId();
+        Map<String, Object> review = new LinkedHashMap<>();
+        review.put("taskId", taskId == null ? null : String.valueOf(taskId));
+        review.put("precheckJobId", null);
+        review.put("options", List.of());
+        Map<String, Object> target = new LinkedHashMap<>();
+        target.put("review", review);
+        Map<String, Object> checkArgs = new LinkedHashMap<>();
+        checkArgs.put("taskId", taskId);
+        checkArgs.put("errorCode", ErrorCodes.REVIEW_STATE_INVALID);
+        List<ToolPreflightService.PreflightReport.Check> checks = List.of(
+                new ToolPreflightService.PreflightReport.Check(
+                        ToolPreflightService.CheckCode.REVIEW_ASSIGNMENT.code(),
+                        ToolPreflightService.CheckCode.REVIEW_ASSIGNMENT.label(false), false,
+                        ToolPreflightService.NOT_APPROVED_NOT_EXECUTED + "（" + ErrorCodes.REVIEW_STATE_INVALID
+                                + "）：start_review 不接受业务参数；复核人只能由宿主复核表单选择并提交，本次未进入确认卡、未执行。",
+                        checkArgs));
+        ToolPreflightService.PreflightReport report = new ToolPreflightService.PreflightReport(false, target, checks,
+                "", null, null, null, "invalid-review-arguments");
+        blockPreflight(runId, pending, report);
     }
 
     /**
@@ -4894,7 +4928,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 动态披露：本批请求边界之外的"新披露工具"不在旧 options 的 callbacks 里，官方委托按名字
         // 找不到就会抛 No ToolCallback found —— 用当前披露面的 callbacks 副本保证可解析（集合可随披露面
         // 变化，但不是授权：能否执行仍由防线③与确认门/HITL 决定）。
-        Prompt execution = executionPrompt(prompt, pending.getName());
+        Prompt execution = withReviewSubmissionContext(executionPrompt(prompt, pending.getName()), pending);
         ToolExecutionResult result = this.delegate.executeToolCalls(execution,
                 new ChatResponse(List.of(new Generation(single))));
         return result.conversationHistory()
@@ -4906,6 +4940,32 @@ public class SpToolCallingManager implements ToolCallingManager {
                 .map(ToolResponseMessage.ToolResponse::responseData)
                 .findFirst()
                 .orElse(null);
+    }
+
+    /**
+     * 执行 {@code start_review} 时把宿主表单批准的复核人（服务端 pending.preflight.submission）
+     * 经 ToolContext 传入动作工具；模型参数不参与。缺失时不注入，由工具执行侧失败关闭。
+     */
+    private Prompt withReviewSubmissionContext(Prompt prompt, PendingToolCall pending) {
+        if (prompt == null || pending == null || !AiToolNames.START_REVIEW.equals(pending.getName())) {
+            return prompt;
+        }
+        Long reviewerId = ReviewAssignmentForm.submittedReviewerId(pending.getPreflight());
+        if (reviewerId == null || !(prompt.getOptions() instanceof ToolCallingChatOptions options)) {
+            return prompt;
+        }
+        Map<String, Object> existing = options.getToolContext();
+        if (existing != null && existing.containsKey(ReviewAssignmentForm.TOOL_CONTEXT_REVIEWER_ID)) {
+            return prompt;
+        }
+        ToolCallingChatOptions copy = options.copy();
+        if (copy == null) {
+            return prompt;
+        }
+        Map<String, Object> context = existing == null ? new LinkedHashMap<>() : new LinkedHashMap<>(existing);
+        context.put(ReviewAssignmentForm.TOOL_CONTEXT_REVIEWER_ID, String.valueOf(reviewerId));
+        copy.setToolContext(context);
+        return new Prompt(prompt.getInstructions(), copy);
     }
 
     /**
@@ -6065,9 +6125,21 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         ToolPreflightService.PreflightReport fresh;
         try {
-            fresh = this.preflight.inspect(pending.getName(), pending.getArguments(), context,
-                    exportStepPolicy(runId, pending), this.preflight.newSchemaSnapshotContext(),
-                    hasDroppedConditions(pending));
+            if (AiToolNames.START_REVIEW.equals(pending.getName())) {
+                Long reviewerId = ReviewAssignmentForm.submittedReviewerId(pending.getPreflight());
+                if (reviewerId == null) {
+                    log.warn("approved start_review lacks host form submission (not executed) runId={} toolCallId={}",
+                            runId, pending.getToolCallId());
+                    return settleBlocked(runId, pending, ErrorCodes.REVIEW_STATE_INVALID,
+                            ToolPreflightService.NOT_APPROVED_NOT_EXECUTED + "（" + ErrorCodes.REVIEW_STATE_INVALID
+                                    + "）：复核提交缺少宿主表单选择的复核人，本次未执行。");
+                }
+                fresh = this.preflight.inspectStartReviewConfirmation(context, reviewerId);
+            } else {
+                fresh = this.preflight.inspect(pending.getName(), pending.getArguments(), context,
+                        exportStepPolicy(runId, pending), this.preflight.newSchemaSnapshotContext(),
+                        hasDroppedConditions(pending));
+            }
         } catch (RuntimeException ex) {
             log.error("failed to recheck preflight report before execution (not executed; reconfirmation required) runId={} tool={} toolCallId={}", runId,
                     pending.getName(), pending.getToolCallId(), ex);

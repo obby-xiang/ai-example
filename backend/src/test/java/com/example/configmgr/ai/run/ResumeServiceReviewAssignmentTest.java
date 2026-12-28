@@ -247,7 +247,7 @@ class ResumeServiceReviewAssignmentTest {
     private static PendingToolCall approvedStartReview() {
         PendingToolCall startReview = startReviewPending();
         startReview.setStatus(PendingToolCall.APPROVED);
-        startReview.setArguments("{\"reviewerId\":\"102\"}");
+        startReview.setArguments("{}");
         return startReview;
     }
 

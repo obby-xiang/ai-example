@@ -81,7 +81,6 @@ const REVIEW_PREFLIGHT = {
     review: {
       taskId: '3',
       precheckJobId: '41',
-      reviewerId: null,
       options: [{ value: '102', label: '复核人02' }, { value: '103', label: '复核人03' }]
     }
   },

@@ -1,6 +1,6 @@
 /**
  * start_review 实际提交复核动作工具（Task 3）前端回归锁：
- * - 专用确认卡只读 part.preflight.target.review/options：缺省不预选、合法显式值预填、候选闭集、空候选禁提交可取消；
+ * - 专用确认卡只读 part.preflight.target.review/options：默认空、不读取任何模型/载荷预填、候选闭集、空候选禁提交可取消；
  * - 提交走既有 CONFIRM 链并映射 reviewSubmission={reviewerId}，不调用 submitGenerativeForm / frontend-tool-result；
  * - submittedValues 只来自后端权威结果（tool_result / history TOOL response），提交前/失败/取消/停止零分配；
  * - 成功与 409 幂等受理后 import.syncReview 恰一次；失败/取消/停止不触发；409 不覆盖先到权威值；
@@ -66,12 +66,10 @@ const REVIEW_OPTIONS = [
 const REVIEW_TARGET = {
   taskId: '3',
   precheckJobId: '41',
-  reviewerId: null as string | null,
   options: REVIEW_OPTIONS
 }
 
 function reviewPreflight(overrides: {
-  reviewerId?: string | null
   options?: Array<{ value: string; label: string }>
   taskId?: string | null
 } = {}): ToolPreflight {
@@ -80,7 +78,6 @@ function reviewPreflight(overrides: {
       review: {
         taskId: overrides.taskId === undefined ? REVIEW_TARGET.taskId : overrides.taskId,
         precheckJobId: REVIEW_TARGET.precheckJobId,
-        reviewerId: overrides.reviewerId === undefined ? REVIEW_TARGET.reviewerId : overrides.reviewerId,
         options: overrides.options ?? REVIEW_OPTIONS
       }
     },
@@ -235,7 +232,7 @@ function historySucceeded(resultJson = REVIEW_RESULT_JSON): Record<string, unkno
         runId: RUN,
         entryId: 'entry-sr-done',
         segments: [{ kind: 'tool', toolCallId: 'sr-history', seq: '11' }],
-        toolCalls: [{ id: 'sr-history', type: 'function', name: 'start_review', arguments: '{"reviewerId":"102"}' }],
+        toolCalls: [{ id: 'sr-history', type: 'function', name: 'start_review', arguments: '{}' }],
         toolCallStates: {
           'sr-history': {
             status: 'EXECUTED',
@@ -329,13 +326,14 @@ describe('类型契约：reviewSubmission 与 target.review/options 实时/历�
       approved: true,
       reviewSubmission: { reviewerId: '102' }
     }
-    const live: ToolPreflight = reviewPreflight({ reviewerId: '102' })
-    const summary: ToolPreflightSummary = reviewPreflightSummary({ reviewerId: '102' })
+    const live: ToolPreflight = reviewPreflight()
+    const summary: ToolPreflightSummary = reviewPreflightSummary()
     expect(request.reviewSubmission).toEqual({ reviewerId: '102' })
     expect(live.target.review?.options).toEqual(REVIEW_OPTIONS)
     expect(summary.target.review).toMatchObject({
-      taskId: '3', precheckJobId: '41', reviewerId: '102', options: REVIEW_OPTIONS
+      taskId: '3', precheckJobId: '41', options: REVIEW_OPTIONS
     })
+    expect('reviewerId' in (summary.target.review ?? {})).toBe(false)
   })
 })
 
@@ -358,32 +356,38 @@ describe('StartReviewCard 专用确认卡', () => {
     expect(wrapper.emitted('submit')).toEqual([[{ reviewerId: '103' }]])
   })
 
-  it('显式合法 reviewerId 预填并可直接提交；显式非法值不预填且不可提交', async () => {
-    const valid = mount(StartReviewCard, {
+  it('即使旧载荷或消息携带 reviewerId，卡片仍默认空不预填，必须由用户选择后才能提交', async () => {
+    const legacy = reviewPreflight()
+    const legacyTarget = {
+      ...legacy,
+      target: {
+        review: {
+          ...legacy.target.review,
+          reviewerId: '102'
+        }
+      }
+    } as unknown as ToolPreflight
+    const wrapper = mount(StartReviewCard, {
       props: {
-        part: pendingPart({ preflight: reviewPreflight({ reviewerId: '102' }) }),
+        part: pendingPart({
+          args: '{"reviewerId":"102"}',
+          preflight: legacyTarget
+        }),
         submitting: false,
         businessWriteBlocked: false
       }
     })
-    expect((valid.get('[data-testid="start-review-option-102"]').element as HTMLInputElement).checked).toBe(true)
-    const submit = valid.get('[data-testid="start-review-submit"]')
+    expect(wrapper.findAll('[data-testid^="start-review-option-"]')
+      .every((radio) => !(radio.element as HTMLInputElement).checked)).toBe(true)
+    const submit = wrapper.get('[data-testid="start-review-submit"]')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(true)
+    await submit.trigger('click')
+    expect(wrapper.emitted('submit')).toBeUndefined()
+
+    await wrapper.get('[data-testid="start-review-option-102"]').setValue()
     expect((submit.element as HTMLButtonElement).disabled).toBe(false)
     await submit.trigger('click')
-    expect(valid.emitted('submit')).toEqual([[{ reviewerId: '102' }]])
-
-    const invalid = mount(StartReviewCard, {
-      props: {
-        part: pendingPart({ preflight: reviewPreflight({ reviewerId: '999' }) }),
-        submitting: false,
-        businessWriteBlocked: false
-      }
-    })
-    expect(invalid.findAll('[data-testid^="start-review-option-"]')
-      .every((radio) => !(radio.element as HTMLInputElement).checked)).toBe(true)
-    expect((invalid.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
-    await invalid.get('[data-testid="start-review-submit"]').trigger('click')
-    expect(invalid.emitted('submit')).toBeUndefined()
+    expect(wrapper.emitted('submit')).toEqual([[{ reviewerId: '102' }]])
   })
 
   it('空候选（或缺失 target.review）：提示不可提交，仍可取消', async () => {
@@ -414,7 +418,7 @@ describe('StartReviewCard 专用确认卡', () => {
   it('提交中禁用提交与取消并显示提交中；业务保护时禁用操作', async () => {
     const submitting = mount(StartReviewCard, {
       props: {
-        part: pendingPart({ preflight: reviewPreflight({ reviewerId: '102' }) }),
+        part: pendingPart({ preflight: reviewPreflight() }),
         submitting: true,
         businessWriteBlocked: false
       }
@@ -426,7 +430,7 @@ describe('StartReviewCard 专用确认卡', () => {
 
     const blocked = mount(StartReviewCard, {
       props: {
-        part: pendingPart({ preflight: reviewPreflight({ reviewerId: '102' }) }),
+        part: pendingPart({ preflight: reviewPreflight() }),
         submitting: false,
         businessWriteBlocked: true
       }
@@ -439,7 +443,7 @@ describe('StartReviewCard 专用确认卡', () => {
       status: 'succeeded',
       decision: 'approved',
       requiresAction: false,
-      preflight: reviewPreflight({ reviewerId: '102' }),
+      preflight: reviewPreflight(),
       submittedValues: REVIEW_RESULT
     })
     const wrapper = mount(StartReviewCard, {
@@ -875,7 +879,7 @@ describe('AiPanel 接入：start_review 专用卡与只读权威结果', () => {
       streaming: false, done: true,
       parts: [pendingPart({
         toolCallId: 'sr-done', status: 'succeeded', decision: 'approved', requiresAction: false,
-        preflight: reviewPreflight({ reviewerId: '102' }), result: REVIEW_RESULT_JSON,
+        preflight: reviewPreflight(), result: REVIEW_RESULT_JSON,
         submittedValues: REVIEW_RESULT
       })]
     } as ChatMessage]
@@ -1095,7 +1099,7 @@ describe('空白 reviewerName 权威结果、ID 回退与旧冲突表回归', ()
       props: {
         part: pendingPart({
           status: 'succeeded', decision: 'approved', requiresAction: false,
-          preflight: reviewPreflight({ reviewerId: '102' }), submittedValues: REVIEW_RESULT
+          preflight: reviewPreflight(), submittedValues: REVIEW_RESULT
         }),
         readonly: true, submitting: false, businessWriteBlocked: false
       }

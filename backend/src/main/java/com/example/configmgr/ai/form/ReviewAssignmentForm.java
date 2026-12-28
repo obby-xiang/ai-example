@@ -1,9 +1,14 @@
 package com.example.configmgr.ai.form;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.common.GraphemeText;
 import com.example.configmgr.task.entity.Reviewer;
 import com.example.configmgr.task.entity.Task;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectReader;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -20,7 +25,10 @@ import java.util.Set;
  *
  * <p>复核人候选唯一来自 {@link com.example.configmgr.task.service.ReviewService#listReviewers()}，
  * 剔除当前提交人、重复项与非法 ID；成功结果只从真实 {@link Task} 复核字段构造，不从本地草稿伪造。
+ * 模型工具不接受任何业务参数：复核人只在宿主表单提交载荷 {@code reviewSubmission} 中选择，
+ * 批准后由服务端写入 pending 预检 {@code submission} 并在执行时经 ToolContext 传给动作工具。
  */
+@Slf4j
 public final class ReviewAssignmentForm {
 
     public static final String FIELD_KEY = "reviewerId";
@@ -28,6 +36,17 @@ public final class ReviewAssignmentForm {
     public static final String FIELD_LABEL = "审核人";
 
     public static final String TITLE = "提交复核";
+
+    public static final String PREFLIGHT_SUBMISSION_KEY = "submission";
+
+    public static final String TOOL_CONTEXT_REVIEWER_ID = "reviewSubmissionReviewerId";
+
+    /**
+     * 工具参数完整文档读取器：从模型协议只读入口派生，要求整段输入只有一份 JSON 文档，
+     * 拒绝空对象后的第二对象或尾随文本，不修改共享 mapper。
+     */
+    private static final ObjectReader ARGUMENTS_READER = ProtocolJson.READER
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     private ReviewAssignmentForm() {
     }
@@ -78,16 +97,45 @@ public final class ReviewAssignmentForm {
     }
 
     /**
-     * 确认写回的规范化工具参数：只包含十进制字符串 {@code reviewerId}。
+     * 模型调用 {@code start_review} 不得携带任何业务参数：仅空串、空白或单独空 JSON 对象视为无参数，
+     * 其余（含 {@code reviewerId}、未知字段、非对象、坏 JSON、尾随第二对象或文本）一律失败关闭。
      */
-    public static String canonicalArguments(Long reviewerId) {
-        Map<String, Object> arguments = new LinkedHashMap<>();
-        arguments.put(FIELD_KEY, String.valueOf(reviewerId));
-        try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(arguments);
-        } catch (Exception ex) {
-            throw new IllegalStateException("Failed to serialize review assignment arguments", ex);
+    public static boolean hasBusinessArguments(String argumentsJson) {
+        if (StringUtils.isBlank(argumentsJson)) {
+            return false;
         }
+        try {
+            JsonNode node = ARGUMENTS_READER.readTree(argumentsJson);
+            return node == null || !node.isObject() || !node.isEmpty();
+        } catch (Exception ex) {
+            log.warn("Failed to parse start_review arguments; failing closed argsLength={}",
+                    StringUtils.length(argumentsJson), ex);
+            return true;
+        }
+    }
+
+    /**
+     * 宿主表单提交批准后写入 pending 预检的白名单复核人载荷。
+     */
+    public static Map<String, Object> submissionMap(Long reviewerId) {
+        Map<String, Object> submission = new LinkedHashMap<>();
+        submission.put(FIELD_KEY, String.valueOf(reviewerId));
+        return submission;
+    }
+
+    /**
+     * 从已批准 pending 预检的 {@code submission} 读取宿主表单选择的复核人；缺失/非法返回 {@code null}。
+     */
+    public static Long submittedReviewerId(Map<String, Object> preflight) {
+        if (preflight == null) {
+            return null;
+        }
+        Object rawSubmission = preflight.get(PREFLIGHT_SUBMISSION_KEY);
+        if (!(rawSubmission instanceof Map<?, ?> submission)) {
+            return null;
+        }
+        Object rawReviewerId = submission.get(FIELD_KEY);
+        return rawReviewerId instanceof String text ? parseReviewerId(text) : null;
     }
 
     /**

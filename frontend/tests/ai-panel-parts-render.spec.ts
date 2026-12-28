@@ -6706,7 +6706,7 @@ describe('2026-12-27 · start_review 专用确认卡与权威结果；旧 ASSIGN
   }
   const REVIEW_PREFLIGHT = {
     target: {
-      review: { taskId: '3', precheckJobId: '41', reviewerId: null, options: REVIEW_OPTIONS }
+      review: { taskId: '3', precheckJobId: '41', options: REVIEW_OPTIONS }
     },
     impact: '批准后把当前任务提交给所选复核人。'
   }
@@ -6850,7 +6850,7 @@ describe('2026-12-27 · start_review 专用确认卡与权威结果；旧 ASSIGN
         { kind: 'text', text: '已提交复核。', seq: '1' },
         { kind: 'tool', toolCallId: 'sr-history', seq: '2' }
       ],
-      toolCalls: [{ id: 'sr-history', type: 'function', name: 'start_review', arguments: '{"reviewerId":"102"}' }],
+      toolCalls: [{ id: 'sr-history', type: 'function', name: 'start_review', arguments: '{}' }],
       toolCallStates: {
         'sr-history': {
           status: 'EXECUTED', kind: 'CONFIRM', outcome: 'ok', decision: 'approved',

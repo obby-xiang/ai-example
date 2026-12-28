@@ -111,8 +111,8 @@
 <script setup lang="ts">
 /**
  * start_review 专用确认卡：只读 `part.preflight.target.review/options`，
- * 缺省不预选、合法显式值预填、候选闭集、空候选禁提交但可取消；
- * 提交经宿主 CONFIRM decide/confirm 链映射 reviewSubmission；只读显示后端权威结果。
+ * 审核人只能由用户在宿主表单选择并提交：卡片始终默认空、不读取任何模型/载荷预填、候选为服务端闭集、
+ * 空候选禁提交但可取消；提交经宿主 CONFIRM decide/confirm 链映射 reviewSubmission；只读显示后端权威结果。
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -120,8 +120,7 @@ import { isEmpty, trim } from 'lodash'
 import type { ReviewAssignmentResult, ReviewSubmission, ToolPart } from '@/types/ai'
 import {
   parseReviewAssignmentResult,
-  reviewTargetOf,
-  startReviewInitialReviewerId
+  reviewTargetOf
 } from '@/utils/blocks'
 
 const props = withDefaults(defineProps<{
@@ -152,18 +151,15 @@ const { t } = useI18n()
 
 const target = computed(() => reviewTargetOf(props.part))
 const options = computed(() => target.value?.options ?? [])
-const selected = ref(startReviewInitialReviewerId(props.part))
+const selected = ref('')
 const radioName = computed(() => `start-review-reviewer-${props.part.toolCallId}`)
 const reviewerLabelId = computed(() => `start-review-reviewer-label-${props.part.toolCallId}`)
 
 watch(
-    () => [
-      target.value?.reviewerId ?? '',
-      options.value.map((option) => `${option.value}\u0000${option.label}`).join('\u0001')
-    ],
+    () => options.value.map((option) => `${option.value}\u0000${option.label}`).join('\u0001'),
     () => {
       if (!options.value.some((option) => option.value === selected.value)) {
-        selected.value = startReviewInitialReviewerId(props.part)
+        selected.value = ''
       }
     }
 )

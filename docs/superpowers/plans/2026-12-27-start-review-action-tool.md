@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 将 `start_review` 改为 `reviewerId` 参数收集、用户确认和真实审核人分配完成后才成功的动作工具，并同步删除旧纯意图链及更新全部 AI 对话验收。
+**Goal:** 将 `start_review` 改为模型只触发动作、宿主复核表单选择并提交审核人、用户确认和真实审核人分配完成后才成功的动作工具，并同步删除旧纯意图链、模型显式 `reviewerId` 参数/预填及更新全部 AI 对话验收。
 
-**Architecture:** 复用现有 `DANGER → KIND_CONFIRM → ToolPreflightService → ConfirmGate → claim/execute` 链，在 `AiTools.startReview` 中调用 `ReviewService.assignReviewer`。前端以专用 `start_review` 确认卡收集参数并展示权威结果；旧独立 `generative_form(ASSIGN_REVIEWER)` 和预检 fallback 整域删除。
+**Architecture:** 复用现有 `DANGER → KIND_CONFIRM → ToolPreflightService → ConfirmGate → claim/execute` 链，在 `AiTools.startReview(ToolContext)` 中调用 `ReviewService.assignReviewer`；模型侧工具无业务参数，审核人只能由宿主复核表单 `reviewSubmission` 选择并提交，批准后由服务端写入 pending 预检 `submission` 并在执行时注入 ToolContext。前端专用 `start_review` 确认卡只读服务端 options、默认空并展示权威结果；旧独立 `generative_form(ASSIGN_REVIEWER)` 和预检 fallback 整域删除。用户已明确（2026-12-28 修订）：模型不得从对话提取或传递审核人，消息中出现 ID/姓名也不生效；显式 102 模型参数与非法 ID 重试不再认可。
 
 **Tech Stack:** Java 21、Spring AI、Spring Boot、Redis/RunStore、Vue 3、TypeScript、Pinia、Vitest、JUnit/Mockito、真实 DeepSeek 与 Playwright。
 
@@ -13,7 +13,9 @@
 ## Global Constraints
 
 - 只保留新动作链，不保留旧无参工具、独立 `host-review-assign-form-*`、`ASSIGN_REVIEWER` purpose 或兼容分支。
-- `reviewerId` 是唯一模型业务入参；任务号只取权威上下文。缺省不预选、合法显式值预填，两种路径均须用户明确提交。
+- 模型工具 `start_review` 不接受任何业务参数（无 `reviewerId`、无任务号）；不得从对话提取或传递审核人，消息中出现 ID/姓名也不生效；审核人只能由宿主复核表单 `reviewSubmission` 选择并提交。
+- 模型工具参数或伪造 pending 业务参数（含 `reviewerId`）必须 fail-closed：预检失败、不形成有效确认卡、不进入分配或调用 `assignReviewer`；`/api/ai/confirm` 顶层未知字段按既有 Jackson 配置忽略且不生效（不是请求拒绝），只传顶层 `reviewerId` 而无 `reviewSubmission` 时因缺少宿主表单载荷拒绝；`reviewSubmission` 内部未知字段严格拒绝；既有未知字段/未登记工具逻辑保持不变。
+- 复核卡始终默认空、不读取任何模型/载荷预填，候选仅来自服务端 `options`；用户明确提交后才分配。
 - 未提交、拒绝、取消、停止、预检失效和挂起失败均不得产生成功结果或任务分配。
 - 不新增依赖、不扩展通用 `generative_form` purpose、不改变提交后的现行受控续跑规格。
 - 每项生产修改先取得旧生产代码上的预期 RED，再做最小 GREEN；非测试代码须实际编译，前端须 typecheck/lint/build。
@@ -24,7 +26,7 @@
 
 ## Review Focus
 
-- 缺省 `reviewerId`：卡片出现但用户未提交时，任务和工具均不得成功，由 Task 1/3/4 的零分配断言覆盖。
+- 模型无参数时：卡片始终默认空、出现但用户未提交时任务和工具均不得成功，由 Task 1/3/4 的零分配断言覆盖；模型/伪造 `reviewerId` 参数必须预检失败关闭且零分配。
 - 卡片打开后输入或 PRECHECK 漂移：提交必须拒绝且不分配，由 Task 1 的批准时重算测试覆盖。
 - DB 已分配但 Redis/终帧失败：重试必须幂等返回既有分配，由 Task 2 的恢复测试覆盖。
 - 提交与停止/取消竞态：唯一胜者且不得出现矛盾成功，由 Task 1/3/4 的时序测试覆盖。
@@ -53,15 +55,15 @@
 - Test: `backend/src/test/java/com/example/configmgr/ai/gate/SpToolCallingManagerReviewAssignmentTest.java`
 
 **Interfaces:**
-- Produces: `String startReview(String reviewerId, ToolContext toolContext)`，`@ToolRisk(DANGER)`、`@ToolCategory(W)`、`@ToolScope("task:IMPORT")`。
-- Produces: `ReviewService.inspectAssignment(Long taskId, Long reviewerId)` 只读返回 `READY/IDEMPOTENT` 及权威 task/precheck；业务冲突使用既有异常，复用完整幂等判据。
-- Produces: `preflight.target.review={taskId,precheckJobId,reviewerId,options:[{value,label}]}`；`options` 来自服务端候选，`reviewerId` 可空。
-- Consumes: `/api/ai/confirm` 批准时 `reviewSubmission={reviewerId:string}`；确认后 pending arguments 与批准时 preflight 同步刷新，taskId 不进入该载荷。
+- Produces: `String startReview(ToolContext toolContext)`，`@ToolRisk(DANGER)`、`@ToolCategory(W)`、`@ToolScope("task:IMPORT")`；模型 schema 无任何业务参数。
+- Produces: `ReviewService.inspectAssignment(Long taskId, Long reviewerId)` 只读返回 `READY/IDEMPOTENT` 及权威 task/precheck；业务冲突使用既有异常，复用完整幂等判据（由宿主批准时预检/确认门调用，不由模型参数触发）。
+- Produces: `preflight.target.review={taskId,precheckJobId,options:[{value,label}]}`；`options` 来自服务端候选，不含 `reviewerId` 预填字段；卡片始终默认空。
+- Consumes: `/api/ai/confirm` 批准时 `reviewSubmission={reviewerId:string}`；宿主选择写入服务端 `pending.preflight.submission={reviewerId}`，模型工具参数保持空 `{}`（不写回 reviewerId），taskId 不进入该载荷。
 - Produces: 成功结果 JSON 含 `taskId/reviewerId/reviewerName/reviewStatus/currentStep/reviewPrecheckJobId`，只来自真实 `ReviewService` 返回。
 
 - [ ] **Step 1: 写工具契约与零分配 RED**
 
-将 schema 测试改为仅允许可选字符串 `reviewerId`、DANGER/W，拒绝额外业务参数。新增“缺参挂起时不调用 assignReviewer、任务不变、工具非 OK”和“用户批准后才执行并返回权威任务字段”测试。无效候选、自提名、旧 PRECHECK、任务锁定、取消和快照漂移分别断言零分配。为首次 READY、既有 IDEMPOTENT、不同 reviewer/提交人冲突分别写 ReviewService 只读查询测试。
+将 schema 测试改为无任何业务参数（仅 ToolContext）、DANGER/W，拒绝包括 `reviewerId` 在内的额外业务参数；模型/伪造 `start_review(reviewerId)` 预检失败关闭且不形成有效卡。新增“无模型参数挂起时不调用 assignReviewer、任务不变、工具非 OK”和“宿主表单批准后才执行并返回权威任务字段”测试，消息中出现审核人 ID/姓名不产生预填。无效候选、自提名、旧 PRECHECK、任务锁定、取消和快照漂移分别断言零分配。为首次 READY、既有 IDEMPOTENT、不同 reviewer/提交人冲突分别写 ReviewService 只读查询测试。
 
 - [ ] **Step 2: 运行后端定向测试验证 RED**
 
@@ -70,12 +72,12 @@ Expected: 旧无参 READ 工具和固定文本导致预期失败，不得只是�
 
 - [ ] **Step 3: 实现新工具、只读状态查询与预检分派**
 
-`startReview` 从 `ToolContext` 读取当前 taskId，调用 `reviewService.assignReviewer(taskId, Long.valueOf(reviewerId))` 并返回权威结果；在 AiTools 注入 ReviewService，测试夹具同步调整，缺失任务/身份 fail-closed。`ReviewService.inspectAssignment` 对首次可分配返回 READY，对同提交人+同 reviewer+同绑定 PRECHECK+当前轮次+快照未漂移返回 IDEMPOTENT；其他锁定/冲突继续抛真实异常。
-`ToolPreflightService.isSupported` 与 `inspectSpecial` 均增加 START_REVIEW 专用分派，不得加入作业型 `ConfirmTool`。`inspectStartReview` 同时接受 READY/IDEMPOTENT，在 `target.review` 生成 taskId、precheckJobId、reviewerId 和 options；reportHash 材料覆盖这些值及全部影响分配的检查结论，`alreadyAssigned` 展示标志不参与哈希。基础设施工异常不得伪装为 NOT_DUE。
+`startReview(ToolContext)` 不接受模型业务参数，从 `ToolContext` 读取当前 taskId 与服务端注入的宿主表单复核人（来自 pending 预检 `submission`），调用 `reviewService.assignReviewer(taskId, reviewerId)` 并返回权威结果；缺失宿主提交/任务/身份 fail-closed，模型参数无法提供或覆盖 `reviewerId`。在 AiTools 注入 ReviewService，测试夹具同步调整。`ReviewService.inspectAssignment` 对首次可分配返回 READY，对同提交人+同 reviewer+同绑定 PRECHECK+当前轮次+快照未漂移返回 IDEMPOTENT；其他锁定/冲突继续抛真实异常。
+`ToolPreflightService.isSupported` 与 `inspectSpecial` 均增加 START_REVIEW 专用分派，不得加入作业型 `ConfirmTool`。模型侧 `inspectStartReview` 只接受空参数 `{}`，仅接受 READY 并用服务端候选生成 `target.review={taskId,precheckJobId,options}`（无 reviewerId 预填）；携带任何业务参数（含 reviewerId）预检失败关闭且不触达分配查询。宿主批准时 `inspectStartReviewConfirmation(context, reviewerId)` 校验 READY/IDEMPOTENT 并重算确认报告，reportHash 材料覆盖 taskId、precheckJobId、宿主选择的 reviewerId、候选/options 及全部影响分配的检查结论，`alreadyAssigned` 展示标志不参与哈希。基础设施工异常不得伪装为 NOT_DUE。
 
 - [ ] **Step 4: 贯通 reviewSubmission 并写回执行参数**
 
-新增 `ReviewSubmission(reviewerId)` 白名单 DTO，贯通 `ConfirmRequest`、`AiController`、`ConfirmGate`；前端只发送同名载荷。`ConfirmGate` 在 `applyPendingDecision` 前校验额外字段、空值、类型、候选、自提名、任务/身份/轮次，写回 pending arguments 并重跑/写回 preflight；失败保持 PENDING 未消费。`AiController` 错误映射保留 REVIEWER_INVALID、REVIEWER_SELF_NOT_ALLOWED、REVIEW_STATE_INVALID、REVIEW_IMPORT_STALE 与基础设施未知分类，不得统一改写为 PRECHECK_STALE。`SpToolCallingManager` 沿用既有批准等待、reportHash 复核、claim 和执行台账，READY 与 IDEMPOTENT 均能到达真实分配/幂等返回，不在 `executeClaimedTool` 增加第二套业务链。
+新增 `ReviewSubmission(reviewerId)` 宿主表单白名单 DTO，贯通 `ConfirmRequest`、`AiController`、`ConfirmGate`；前端确认卡只发送同名载荷。`ConfirmGate` 在 `applyPendingDecision` 前拒绝伪造 pending 模型业务参数，校验 `reviewSubmission` 额外字段、空值、类型、候选、自提名、任务/身份/轮次，将宿主选择写入 `pending.preflight.submission` 并重跑/写回确认 preflight（模型工具参数保持 `{}`，不写回 reviewerId）；失败保持 PENDING 未消费。`AiController` 错误映射保留 REVIEWER_INVALID、REVIEWER_SELF_NOT_ALLOWED、REVIEW_STATE_INVALID、REVIEW_IMPORT_STALE 与基础设施未知分类，不得统一改写为 PRECHECK_STALE。`SpToolCallingManager` 在挂起前拒绝模型 `start_review` 业务参数，执行前复核使用宿主提交的确认预检与 reviewerId，执行时仅从服务端 pending 预检 `submission` 经 ToolContext 注入复核人；沿用既有批准等待、reportHash 复核、claim 和执行台账，READY 与 IDEMPOTENT 均能到达真实分配/幂等返回，不在 `executeClaimedTool` 增加第二套业务链。
 
 - [ ] **Step 5: 验证 GREEN 与编译**
 
@@ -150,12 +152,12 @@ Expected: 旧独立宿主表和双工具对仍存在而失败。
 - Test: `frontend/tests/pending-card-recovery-fix.spec.ts`
 
 **Interfaces:**
-- Consumes: `part.name==='start_review'`、`part.kind2==='CONFIRM'`、`part.preflight.target.review` 和 Task 1 权威结果 JSON。
-- Produces: `confirm(toolCallId, approved=true, {reviewerId})`，store 映射为 POST `reviewSubmission={reviewerId}`；成功后复用 `import.syncReview({taskId,toolCallId})` 一次。
+- Consumes: `part.name==='start_review'`、`part.kind2==='CONFIRM'`、`part.preflight.target.review/options`（无 reviewerId 预填）和 Task 1 权威结果 JSON。
+- Produces: `confirm(toolCallId, approved=true, {reviewerId})`，store 将宿主表单选择映射为 POST `reviewSubmission={reviewerId}`；成功后复用 `import.syncReview({taskId,toolCallId})` 一次。
 
 - [ ] **Step 1: 写前端 RED**
 
-覆盖缺省不预选、显式合法值预填、空候选禁提交可取消、候选闭集、提交前不分配、提交 reviewSubmission 与 pending arguments 一致、成功后才同步向导一次、重复/409 不覆盖先到值、取消/停止不分配、刷新恢复不重复 start_review。展示测试改为 start_review 自身专用卡，不再断言全状态隐藏或独立 ASSIGN_REVIEWER；类型测试覆盖 reviewSubmission 与 target.review/options 的实时和 history 投影。
+覆盖卡片始终默认空（不读取任何模型/载荷预填）、消息/旧载荷含审核人 ID 或姓名不生效、空候选禁提交可取消、候选闭集、提交前不分配、提交 reviewSubmission 与 pending arguments 分离（模型参数保持 `{}`）、成功后才同步向导一次、重复/409 不覆盖先到值、取消/停止不分配、刷新恢复不重复 start_review。展示测试改为 start_review 自身专用卡，不再断言全状态隐藏或独立 ASSIGN_REVIEWER；类型测试覆盖 reviewSubmission 与 target.review/options（无 reviewerId 字段）的实时和 history 投影。
 
 - [ ] **Step 2: 运行前端定向测试验证 RED**
 
@@ -164,11 +166,11 @@ Expected: 旧独立 generative_form 提交和隐藏规则导致预期失败。
 
 - [ ] **Step 3: 实现专用确认卡**
 
-StartReviewCard 复用现有审核人单选视觉与 i18n，只读 `preflight.target.review`，未选择禁止提交；提交调用既有 CONFIRM `decide/confirm` 链，不调用 `submitGenerativeForm`。AiPanel 对 start_review 渲染该卡及权威结果，其他 CONFIRM 与 SELECT_DEFINITIONS 不变。
+StartReviewCard 复用现有审核人单选视觉与 i18n，只读 `preflight.target.review/options`，始终默认空、不读取任何模型/载荷预填，未选择禁止提交；提交调用既有 CONFIRM `decide/confirm` 链，不调用 `submitGenerativeForm`。AiPanel 对 start_review 渲染该卡及权威结果，其他 CONFIRM 与 SELECT_DEFINITIONS 不变。
 
 - [ ] **Step 4: 收口 store、类型、恢复与旧 purpose**
 
-`types/ai.ts` 增加 `reviewSubmission` 白名单请求类型，`types/sse.ts` 增加 `target.review/options` 的权威 preflight 类型；store 仅对 start_review 将 `{reviewerId}` 映射为 `reviewSubmission`，防重和 409 沿用现有 guard。权威 submittedValues 只来自工具结果。成功/幂等受理后调用 `import.syncReview` 一次，失败/取消/停止不得触发。删除 FormRenderer、`types/form-schema.ts`、parts 和记忆恢复中的 ASSIGN_REVIEWER purpose 与消费分支，保留 SELECT_DEFINITIONS，不保留旧 purpose 文案。
+`types/ai.ts` 增加 `reviewSubmission` 白名单请求类型，`types/sse.ts` 增加 `target.review/options` 的权威 preflight 类型（移除 `reviewerId` 预填字段）；store 仅对 start_review 将宿主表单 `{reviewerId}` 映射为 `reviewSubmission`，防重和 409 沿用现有 guard。权威 submittedValues 只来自工具结果。成功/幂等受理后调用 `import.syncReview` 一次，失败/取消/停止不得触发。删除 FormRenderer、`types/form-schema.ts`、parts 和记忆恢复中的 ASSIGN_REVIEWER purpose 与消费分支，保留 SELECT_DEFINITIONS，不保留旧 purpose 文案。
 
 - [ ] **Step 5: 验证 GREEN 与静态门禁**
 
@@ -193,7 +195,7 @@ StartReviewCard 复用现有审核人单选视觉与 i18n，只读 `preflight.ta
 
 - [ ] **Step 3: 执行真实模型与浏览器验收**
 
-按 `docs/delivery/local-real-model.md` 固定 htax DB、8081/5202、ENV/deepseek-flash。执行历史已有与新增全部真实模型对话用例，至少覆盖：缺省 reviewerId、显式合法/非法 reviewerId、空候选、有效/失效预检、提交前零分配、真实分配后成功、navigate_to→start_review、重复提交、取消/拒绝/停止、参数卡刷新恢复、提交后刷新、跨任务/身份、续跑与 Transcript。保存页面、SSE、pending、任务、作业、history 和日志证据。
+按 `docs/delivery/local-real-model.md` 固定 htax DB、8081/5202、ENV/deepseek-flash。执行历史已有与新增全部真实模型对话用例，至少覆盖：模型无参数 `start_review` 与卡片默认空、消息含审核人 ID/姓名不产生预填或分配、模型/伪造 reviewerId 业务参数预检失败关闭、宿主表单选择与提交、空候选、有效/失效预检、提交前零分配、真实分配后成功、navigate_to→start_review、重复提交、取消/拒绝/停止、参数卡刷新恢复、提交后刷新、跨任务/身份、续跑与 Transcript。显式 102 模型参数路径与非法 ID 重试不再认可。保存页面、SSE、pending、任务、作业、history 和日志证据。
 
 - [ ] **Step 4: 多实例与故障边界**
 
