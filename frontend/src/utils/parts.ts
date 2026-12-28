@@ -1008,8 +1008,6 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         ...(frame.strategy !== undefined ? { strategy: frame.strategy } : {}),
         // 结局随段落库（当前帧恒带 outcome）
         ...(frame.outcome !== undefined ? { outcome: frame.outcome } : {}),
-        // S6 批 2：视图通道（additive 可选键）—— 仅在帧带视图时落段
-        ...(frame.resultView ? { resultView: frame.resultView } : {}),
         // H1 预检展示摘要（additive 可选键）：刷新恢复的全量帧重放对"已决"确认工具会跳过
         // suspended/confirm_request，结局帧是唯一还会被应用的帧 —— 卡头业务标题与必要后果说明
         // 靠它重建（后端只发白名单 target/impact/configSummary/conditionSummary/publishMode）。

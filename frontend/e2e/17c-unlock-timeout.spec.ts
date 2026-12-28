@@ -27,11 +27,11 @@ test.describe('@stub S 工具执行超时独立档', () => {
    * `outcome=timeout` + `code=TOOL_TIMEOUT` + `executed=false`，**轮继续**到 done（不判整轮失败）。
    */
   test('E2E-S09 工具执行超时：outcome=timeout/TOOL_TIMEOUT、executed=false、轮继续到 done', async () => {
-    const run = await chatStream(sid('s09'), `tool=get_config_def&args={"code":"CURRENCY"} ${uniq('S09')}`, {
+    const run = await chatStream(sid('s09'), `tool=list_config_defs&args={} ${uniq('S09')}`, {
       page: 'definitions'
     })
-    const res = toolResults(run.frames).find((frame) => frame.name === 'get_config_def')
-    expect(res, '应有一个 get_config_def 的 tool_result').toBeTruthy()
+    const res = toolResults(run.frames).find((frame) => frame.name === 'list_config_defs')
+    expect(res, '应有一个 list_config_defs 的 tool_result').toBeTruthy()
     expect(res?.outcome).toBe('timeout')
     expect(res?.code).toBe('TOOL_TIMEOUT')
     expect(res?.executed).toBe(false)

@@ -43,8 +43,8 @@ function interleavedFrames(): Array<ReturnType<typeof frame>> {
     frame({ type: 'tool_start', runId: 'run-s2', seq: '4', toolCallId: 'c1', name: 'list_config_defs', kind: 'BACKEND' }),
     frame({ type: 'tool_result', runId: 'run-s2', seq: '5', toolCallId: 'c1', name: 'list_config_defs', result: '12 条' }),
     frame({ type: 'delta', runId: 'run-s2', seq: '6', text: '再看任务。' }),
-    frame({ type: 'tool_start', runId: 'run-s2', seq: '7', toolCallId: 'c2', name: 'list_tasks', kind: 'BACKEND' }),
-    frame({ type: 'tool_result', runId: 'run-s2', seq: '8', toolCallId: 'c2', name: 'list_tasks', result: '3 条' }),
+    frame({ type: 'tool_start', runId: 'run-s2', seq: '7', toolCallId: 'c2', name: 'get_workspace_state', kind: 'BACKEND' }),
+    frame({ type: 'tool_result', runId: 'run-s2', seq: '8', toolCallId: 'c2', name: 'get_workspace_state', result: '3 条' }),
     frame({ type: 'message_end', runId: 'run-s2', seq: '9', chars: 12 }),
     frame({ type: 'done', runId: 'run-s2', seq: '10', cancelled: false })
   ]

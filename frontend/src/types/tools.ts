@@ -9,10 +9,7 @@
  * | 工具 | scope | 风险 | 通道 |
  * |---|---|---|---|
  * | list_config_defs | `*` | READ | BACKEND |
- * | get_config_def | `*` | READ | BACKEND |
- * | list_tasks | `*` | READ | BACKEND |
  * | get_workspace_state | `*` | READ | BACKEND |
- * | check_job_status | `page:tasks`, `task:*` | READ | BACKEND |
  * | read_tool_result | `*` | READ | BACKEND |
  * | create_task | `*` | DANGER | BACKEND |
  * | download_export_files | `task:EXPORT/EXPORT` | READ | FRONTEND |

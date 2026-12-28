@@ -171,7 +171,7 @@ describe('R-166 口径② + 2A 缺陷④：拒绝原因输入框已删除（H1 �
     expect(wrapper.find('[data-testid="hitl-gate"] textarea').exists()).toBe(false)
 
     // 重派生①：另起一个工具段（tool_start 帧 ⇒ DERIVE_FRAME_TYPES ⇒ 全量重算派生投影）
-    store.handleFrame({ type: 'tool_start', toolCallId: 'x9', name: 'list_tasks', kind: 'BACKEND', runId: 'run-1' })
+    store.handleFrame({ type: 'tool_start', toolCallId: 'x9', name: 'get_workspace_state', kind: 'BACKEND', runId: 'run-1' })
     await nextTick()
     expect(wrapper.find('[data-testid="reject-reason"]').exists()).toBe(false)
 

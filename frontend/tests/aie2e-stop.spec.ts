@@ -337,7 +337,7 @@ describe('P-11（P0）：停止后迟到帧不写 —— 屏上帧数不增、�
 
     store.handleFrame(frame({ type: 'delta', runId: 'run-11', seq: '99', text: '迟到正文' }))
     store.handleFrame(frame({
-      type: 'tool_start', runId: 'run-11', seq: '100', toolCallId: 'late', name: 'list_tasks', kind: 'BACKEND'
+      type: 'tool_start', runId: 'run-11', seq: '100', toolCallId: 'late', name: 'get_workspace_state', kind: 'BACKEND'
     }))
 
     expect(store.messages).toHaveLength(countBefore) // 屏上帧数不增（不得凭空多一条气泡）

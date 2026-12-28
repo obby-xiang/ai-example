@@ -121,7 +121,7 @@ function suspendedRoundMessages(): ChatMessage[] {
   const parts: MessagePart[] = [
     textPart('已执行 5 项，最后一步等你确认：'),
     ...Array.from({ length: 5 }, (_, index) =>
-      toolPart(`tc-exec-${index + 1}`, 'list_tasks', 'succeeded', false, index + 1)),
+      toolPart(`tc-exec-${index + 1}`, 'get_workspace_state', 'succeeded', false, index + 1)),
     toolPart('tc-confirm', 'start_export', 'pending', true, 6)
   ]
   return [userMessage('u-r4', '帮我导出 CURRENCY 配置'), assistantMessage('a-r4', parts, '已执行 5 项，最后一步等你确认：')]
@@ -308,7 +308,7 @@ describe('C-161 · history 缺 segments 时的唯一精确 seq 回填', () => {
     return {
       ...assistantMessage('a-c161', [
         seqText('甲', '3'),
-        seqTool('tool-c161', 'list_tasks', '4'),
+        seqTool('tool-c161', 'get_workspace_state', '4'),
         seqText('乙', '7'),
         seqTool('gf-c161', 'generative_form', '8')
       ], '甲乙'),
@@ -320,7 +320,7 @@ describe('C-161 · history 缺 segments 时的唯一精确 seq 回填', () => {
     return [
       {
         type: 'ASSISTANT', entryId: `${RUN_ID}:assistant:create`, runId: RUN_ID, text: '甲',
-        toolCalls: [{ id: 'tool-c161', name: 'list_tasks', arguments: '{}' }],
+        toolCalls: [{ id: 'tool-c161', name: 'get_workspace_state', arguments: '{}' }],
         toolCallStates: { 'tool-c161': { status: 'EXECUTED' } },
         segments: [
           { kind: 'text', text: '甲', seq: '3' },

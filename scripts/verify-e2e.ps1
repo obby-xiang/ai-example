@@ -1474,8 +1474,8 @@ try {
     if (-not (@($turn2.frames | Where-Object { $_.type -eq 'done' }).Count -ge 1)) { throw '第二个上下文未收到 done 帧' }
 
     # 主断言：只读端点 GET /api/ai/tools（与 ToolRegistry.forContext 同源，不依赖日志）
-    $activeToolNames = @('list_config_defs', 'get_config_def', 'list_tasks', 'get_workspace_state',
-        'check_job_status', 'read_tool_result', 'create_task', 'download_export_files',
+    $activeToolNames = @('list_config_defs', 'get_workspace_state',
+        'read_tool_result', 'create_task', 'download_export_files',
         'navigate_to', 'generative_form', 'kb_search', 'kb_read_doc', 'kb_lookup_term')
     $toolsTasks = GetJson '/api/ai/tools?page=tasks'
     if ($toolsTasks.context -ne 'page:tasks') { throw "端点上下文 $($toolsTasks.context)，期望 page:tasks" }
@@ -1484,7 +1484,7 @@ try {
     if ($toolsPub.context -ne 'task:IMPORT/PUBLISH') { throw "端点上下文 $($toolsPub.context)，期望 task:IMPORT/PUBLISH" }
     $tPub = @($toolsPub.toolNames)
 
-    # 披露面只能来自当前 13 个真实注册工具；page:tasks 不含 task:EXPORT/EXPORT 专属的下载工具
+    # 披露面只能来自当前 10 个真实注册工具；page:tasks 不含 task:EXPORT/EXPORT 专属的下载工具
     foreach ($need in @('list_config_defs', 'create_task', 'navigate_to', 'generative_form')) {
         if ($tTasks -notcontains $need) { throw "page:tasks 未披露 $need（$($tTasks -join ',')）" }
     }

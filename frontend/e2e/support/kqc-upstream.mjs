@@ -11,8 +11,8 @@
  *   - `tool=kb_search|kb_read_doc|kb_lookup_term&args={…}`  让上游发工具调用（结果由**真后端**
  *     真执行：真 Lucene 索引 / 真样例知识仓 / 真 KbText 定界与 8000 字符闸）；带 role=tool 的续轮
  *     只发文本收尾（收敛契约 ③：不制造请求风暴）；
- *   - `tool=get_config_def&args={…}`  压缩档（C 域）**唯一**额外放行的业务工具：压缩是上下文机制，
- *     与工具语义无关，而 KB 三工具可能因装配缺陷缺席（见 `C_DOMAIN_TOOLS` 注）；
+ *   - `tool=list_config_defs&args={}`  压缩档（C 域）**唯一**额外放行的业务工具：压缩是上下文机制，
+ *     与工具语义无关（见 `C_DOMAIN_TOOLS` 注）；
  *   - `usage-shape=<last|repeat|zero-last|none>`  四种 usage 形状（数值取 `stub-routes.json`
  *     `usageShapes` 的唯一取数点，与本文件不各写一套）；
  *   - 摘要请求（`RollingSummarizer` 指令头）回确定性六段摘要（L2/L3 的"摘要成功"面）；
@@ -301,9 +301,9 @@ const KB_TOOLS = new Set(['kb_search', 'kb_read_doc', 'kb_lookup_term'])
  * 之所以不复用 KB 三工具：L-87 合并后 `KbTools` 经 `ToolResultLimiter` 反向依赖 `ToolRegistry`，
  * 而 `ToolRegistry` 的 `@PostConstruct` 扫描又在 `getBean` 这三件工具 —— 启动期循环依赖被那段
  * `catch (Exception) { continue; }` 静默吞掉，三工具**整批消失**（37 → 34 个工具；见施工报告 B-KB-1）。
- * 压缩谱系用例不该把判据绑在另一条缺陷上，故 C 域压缩档走本仓恒常披露的只读工具 `get_config_def`。
+ * 压缩谱系用例不该把判据绑在另一条缺陷上，故 C 域压缩档走本仓恒常披露的只读工具 `list_config_defs`。
  */
-const C_DOMAIN_TOOLS = new Set(['get_config_def'])
+const C_DOMAIN_TOOLS = new Set(['list_config_defs'])
 
 /**
  * 摘要请求识别（`RollingSummarizer` 的两段固定指令头；与产品提示词同源，不猜调用方身份）。

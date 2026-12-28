@@ -24,7 +24,7 @@ function assistant(): ChatMessage {
         kind: 'tool',
         seg: 1,
         toolCallId: 'c-1',
-        name: 'list_tasks',
+        name: 'get_workspace_state',
         kind2: 'BACKEND',
         status: 'succeeded',
         requiresAction: false
@@ -216,7 +216,7 @@ describe('B3 分页后事件校正', () => {
       kind: 'tool',
       seg: 1,
       toolCallId: 'c1',
-      name: 'list_tasks',
+      name: 'get_workspace_state',
       kind2: 'BACKEND',
       status: 'succeeded',
       requiresAction: false
@@ -239,7 +239,7 @@ describe('B3 分页后事件校正', () => {
       kind: 'tool',
       seg: 2,
       toolCallId: 'c1',
-      name: 'list_tasks',
+      name: 'get_workspace_state',
       kind2: 'BACKEND',
       status: 'succeeded',
       requiresAction: false

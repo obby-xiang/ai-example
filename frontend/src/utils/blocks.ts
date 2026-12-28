@@ -1206,10 +1206,7 @@ export function formSpecOf(part: ToolPart): FormSpec | null {
 /**
  * 普通工具卡展开体行数 ≥ 1 判据（v7.10 ajv11 / 场景 19-e）：
  * 参数字段表（requiresAction 段不渲参数区 —— 门卡字段表 / GF 表单本身就是待填内容）
- * ＋ 输出 ＋ 原因 ＋ **视图通道**，四者任一非空即有行；requiresAction 待动作卡例外（恒 true，强制展开）。
- *
- * S6 批2 迁移步④：`resultView` 也是卡体内容 —— 只认原文会让"视图能渲但原文为空"的段
- * 连带丢掉展开入口，视图就永远进不去（静默丢失比降级更糟；降级至少有 fallback 文案）。
+ * ＋ 输出 ＋ 原因，三者任一非空即有行；requiresAction 待动作卡例外（恒 true，强制展开）。
  */
 export function hasToolBody(part: ToolPart): boolean {
     if (part.requiresAction) {
@@ -1221,9 +1218,6 @@ export function hasToolBody(part: ToolPart): boolean {
     if (!isBlankText(part.result)) {
         return true
     }
-    if (part.resultView != null) {
-        return true
-    }
     return !isBlankText(part.reason)
 }
 
@@ -1233,8 +1227,7 @@ export function hasToolBody(part: ToolPart): boolean {
  *   ② rows = 编号明细行 `N. defCode#rowKey：message` → 表格数据（配置 / 行键 / 原因）。
  * 非冲突失败（普通错误文案）⇒ rows 为空，reason 原样渲染。
  *
- * **兜底而非死码**：本函数 + {@link ConflictRow} + AiPanel 的反解表分支服务于没有 `resultView`
- * 的历史段（镜像/旧帧）；新工具结果若带 `resultView` 则优先走视图渲染。
+ * **兜底而非死码**：本函数 + {@link ConflictRow} + AiPanel 的反解表分支保留旧历史段的冲突表渲染。
  */
 export function parsePublishConflicts(reason: string | null | undefined): ConflictRow[] {
     if (isBlankText(reason)) {

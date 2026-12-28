@@ -3057,8 +3057,8 @@ async function withFrontendToolFence<T>(
  * 口径：
  * - **增量**：按消息对象 WeakMap 缓存已序列化 JSON（guard = 消息字段/段字段浅比较），
  *   未变化的历史消息不再重复 stringify；只有变化的那条重算；
- * - **浅比较前提**：`toolRuns` / `pendingCall` / `errorCard` / 段内 `resultView` /
- *   `preflight` / `submittedValues` 在当前全部写点都是**整体替换**（含 `Object.assign` 只写
+ * - **浅比较前提**：`toolRuns` / `pendingCall` / `errorCard` / 段内 `preflight` /
+ *   `submittedValues` 在当前全部写点都是**整体替换**（含 `Object.assign` 只写
  *   截断标量字段），故按引用比较即可；若将来出现原地改嵌套字段，必须先扩展这里的比较，
  *   否则会漏更新；
  * - **有界**：只保最近 {@link MIRROR_MAX_MESSAGES} 条，且消息 JSON 总量不超过
@@ -3968,7 +3968,6 @@ function mergeToolPartFields(target: ToolPart, source: ToolPart, mirrorWins: boo
     target.submittedValues = preferMergedValue(target.submittedValues, source.submittedValues, mirrorWins)
     target.exportFilterDraft = preferMergedValue(target.exportFilterDraft, source.exportFilterDraft, mirrorWins)
     target.outcome = preferMergedValue(target.outcome, source.outcome, mirrorWins)
-    target.resultView = preferMergedValue(target.resultView, source.resultView, mirrorWins)
     target.truncated = preferMergedValue(target.truncated, source.truncated, mirrorWins)
     target.noticeCode = preferMergedValue(target.noticeCode, source.noticeCode, mirrorWins)
     target.originalChars = preferMergedValue(target.originalChars, source.originalChars, mirrorWins)
@@ -6639,11 +6638,6 @@ export const useAiStore = defineStore('ai', {
                             if (matched.target || state?.target) {
                                 // 响应与条目按字段互补；条目中的持久化任务事实在同名冲突时保持权威。
                                 part.target = {...(matched.target ?? {}), ...(state?.target ?? {})}
-                            }
-                            // 历史面的视图（后端按工具名重新派生）随段落位 —— 刷新后卡面仍是表格形态，
-                            // 而不是回落到旧文本。缺键 = 该工具没有视图投影（与帧内 `resultView` 同一契约）。
-                            if (matched.resultView) {
-                                part.resultView = matched.resultView
                             }
                         }
                         // 只有"缺 status 且缺 outcome、无决策证据"才是 `unknown` 占位；带 decision/decidedAt/

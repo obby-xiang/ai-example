@@ -235,8 +235,8 @@ describe('logCaughtError 23 opt-in static sites', () => {
   const OPT_IN_SITES: ReadonlyArray<readonly [string, number]> = [
     ['api/http.ts', 67],
     ['api/sse.ts', 416],
-    ['components/AiPanel/AiPanel.vue', 4357],
-    ['components/AiPanel/AiPanel.vue', 4379],
+    ['components/AiPanel/AiPanel.vue', 4356],
+    ['components/AiPanel/AiPanel.vue', 4378],
     ['main.ts', 146],
     ['stores/ai.ts', 2179],
     ['stores/ai.ts', 3087],
@@ -253,13 +253,11 @@ describe('logCaughtError 23 opt-in static sites', () => {
     ['utils/markdown.ts', 1362],
     ['utils/markdown.ts', 1404],
     ['utils/markdown.ts', 1496],
-    ['utils/polling.ts', 116],
-    ['utils/resultview.ts', 150],
-    ['utils/resultview.ts', 187]
+    ['utils/polling.ts', 116]
   ]
 
-  it('opt-in 清单精确为 23 处', () => {
-    expect(OPT_IN_SITES).toHaveLength(23)
+  it('opt-in 清单精确为 21 处', () => {
+    expect(OPT_IN_SITES).toHaveLength(21)
   })
 
   for (const [relativePath, lineNumber] of OPT_IN_SITES) {

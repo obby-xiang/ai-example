@@ -19,7 +19,6 @@ import type {
 } from './sse'
 import type { FormSpec, FormValueIssue } from './form-schema'
 import type { TaskStatus } from './task'
-import type { ResultView } from './resultview'
 import type { ErrorCard } from '@/utils/error-card'
 import type { ExportFilterItemInput, ExportJobInput } from './export-filter'
 
@@ -329,11 +328,6 @@ export interface AiHistoryMessage extends MessageTruncationFields {
     userTextArgs?: Record<string, unknown> | null
     /** 历史信封中的结构化任务/作业目标；不从响应文本反解。 */
     target?: Record<string, unknown>
-    /**
-     * 历史面的**结果视图**（后端按工具名从注册表重新派生，只对成功结局出）。
-     * 缺省 = 该工具没有声明视图投影 / 旧载荷 ⇒ 卡面走旧形态（与帧内 `resultView` 同契约）。
-     */
-    resultView?: ResultView
   }>
   /**
    * 后端历史携带状态：按 toolCallId 映射的段级真态（挂在带 toolCalls 的 ASSISTANT 消息
@@ -747,13 +741,6 @@ export interface ToolPart extends MessagePartBase {
   /** head / tail / head_tail（结构化字段，不直接展示）。 */
   strategy?: string | null
   /**
-   * S6 批 2：工具结果的视图通道（`tool_result.resultView` 落段，或发布冲突检出时由前端
-   * 确定性构造后写段）。随段持久化 —— 镜像/历史恢复后卡面表格仍在（设计稿 §6.3-1/2）。
-   *
-   * 缺省 = 旧段（无视图）⇒ 卡面走旧渲染路径（发布冲突仍按 reason 反解，§7.1 的最后一步才删）。
-   */
-  resultView?: ResultView
-  /**
    * 帧侧结局八态（tool_result 帧带 outcome 时落段，随镜像持久化；旧帧无值）。
    * 卡面**不展示本字段**（阶段二期再做）；段状态仍以 `status` 为准，二者由 parts.ts 的
    * `outcomeStatus` 单表映射，当前写入点只在 tool_result。
@@ -842,8 +829,6 @@ export interface ToolPartPatch {
   originalChars?: number
   returnedChars?: number
   strategy?: string | null
-  /** 见 {@link ToolPart.resultView}（S6 批 2 视图通道，随段持久化） */
-  resultView?: ResultView
   /** 见 {@link ToolPart.outcome}（帧侧结局八态） */
   outcome?: ToolOutcome
   /** 见 {@link ToolPart.timeoutSeconds}（前端工具的等待口径，随段持久化；Long 字符串兼容旧 number） */

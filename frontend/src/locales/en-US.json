@@ -925,23 +925,9 @@
       "summary": "List definitions",
       "withLevel": "List definitions (level {level})"
     },
-    "get_config_def": {
-      "title": "Read definition",
-      "summary": "Read definition",
-      "withCode": "Read all fields of definition {code}"
-    },
-    "list_tasks": {
-      "title": "List tasks",
-      "summary": "List tasks"
-    },
     "get_workspace_state": {
       "title": "Read workspace state",
       "summary": "Read workspace state"
-    },
-    "check_job_status": {
-      "title": "Check job status",
-      "summary": "Check job status",
-      "withJob": "Check job status (job #{jobId})"
     },
     "create_task": {
       "title": "Create task",
@@ -1100,45 +1086,6 @@
       "ENUM": "\"{fieldLabel}\" value \"{value}\" is not in the allowed options ({allowedText}{allowedMoreText})",
       "BOOLEAN": "\"{fieldLabel}\" must be a boolean (true/false or yes/no), got \"{value}\"",
       "DUPLICATE_KEY": "Duplicate key: {keyText} (already on row {firstRow})"
-    }
-  },
-  "resultview": {
-    "fallback": {
-      "generic": "This result cannot be shown as a structured view",
-      "blocked": "This result contains content that cannot be displayed"
-    },
-    "empty": {
-      "generic": "No records to show"
-    },
-    "truncated": "{total} rows in total, showing the first {shown}",
-    "table": {
-      "caption": "Result details"
-    },
-    "boolean": {
-      "true": "Yes",
-      "false": "No"
-    },
-    "publishConflict": {
-      "title": "Publish conflicts",
-      "label": "Publish conflict details",
-      "fallback": "Publish conflict details cannot be shown as a table; please check the task center",
-      "col": {
-        "defCode": "Definition",
-        "rowKey": "Row key",
-        "message": "Reason"
-      }
-    },
-    "listTasks": {
-      "title": "Tasks",
-      "fallback": "The task list cannot be shown as a table; please check the task center",
-      "empty": "No tasks",
-      "col": {
-        "id": "ID",
-        "type": "Type",
-        "title": "Title",
-        "step": "Step",
-        "status": "Status"
-      }
     }
   },
   "job": {

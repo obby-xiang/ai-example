@@ -378,7 +378,7 @@ describe('批次2 · 继续（唯一恢复入口；普通 regenerate 本批不�
       kind: 'tool',
       seg: 0,
       toolCallId: 'tool-settled',
-      name: 'list_tasks',
+      name: 'get_workspace_state',
       kind2: 'BACKEND',
       status: 'succeeded',
       requiresAction: false,

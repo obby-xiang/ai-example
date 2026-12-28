@@ -728,7 +728,7 @@ test.describe('@real 16 KQC 真模型（CI 手工触发；本地不跑）', () =
    * 一条都不动。于是"每轮 1 次工具调用 + 6 轮"在结构上**永远清不出东西**：第 N 轮压缩判定发生时，
    * 历史里只有 N−1 ≤ 5 条结果，全在 pin 窗口内 ⇒ `reason=nothing_to_clear` ⇒ 档位恒 `none`。
    * 首跑实测正是这一形态（档位全 none、占用已到 74.9%→106.5%、工具调用 1/1/1/1/1/1）——
-   * 阈值根本不是问题，缺的是**可清的对象**。故提示词要求每轮分别查三个配置定义（每轮 3 条结果），
+   * 阈值根本不是问题，缺的是**可清的对象**。故提示词要求每轮连续调用 3 次 `list_config_defs`（每轮 3 条结果），
    * 第 3 轮起总数 > 5，pin 窗口外的旧结果才有得清。
    * 真模型是否照办属 @real 的固有不确定性 —— 红时先看 SSE 的 `tool_start`/`tool_result` 条数，
    * 以及快照 `compaction.reason`（`nothing_to_clear` = 前置不足；`under_threshold` = 占比没到）；
@@ -761,8 +761,8 @@ test.describe('@real 16 KQC 真模型（CI 手工触发；本地不跑）', () =
       for (let turn = 1; turn <= 6; turn += 1) {
         const round = await chatRound(
           sid,
-          `第 ${turn} 轮：分别用 get_config_def 查询 CURRENCY、DOC_TYPE、APPROVE_ROLE 三个配置定义的字段详情`
-            + '（三个编码各调用一次工具，不要合并成一次），再用一句话复述上一轮结论。'
+          `第 ${turn} 轮：连续调用 3 次 list_config_defs 读取全部配置定义目录`
+            + '（三次各调用一次工具，不要合并成一次），再用一句话复述上一轮结论。'
         )
         // 真模型轮可能不给 done（HTTP 409 会话门 / 上游 error 终帧 / 空流）—— 红时把
         // 状态码与帧序列带进断言消息，避免"第 N 轮未收敛"这种无法归因的失败（run 40714209280 第 6 轮即缺此证据）。

@@ -14,10 +14,7 @@ import type { ToolPart } from '@/types/ai'
 /** 迁移前 `AiPanel.vue#TOOL_LABELS` 的 zh 快照（逐字，S2 收口后必须仍相等）。 */
 const LEGACY_TITLES: Record<string, string> = {
   list_config_defs: '列出配置定义',
-  get_config_def: '读取配置定义',
-  list_tasks: '列出任务',
   get_workspace_state: '读取工作区状态',
-  check_job_status: '查询作业状态',
   start_export: '启动导出作业',
   download_export_files: '下载导出文件',
   navigate_to: '跳转页面',
@@ -29,10 +26,7 @@ const LEGACY_TITLES: Record<string, string> = {
 const LEGACY_SUMMARIES: Array<[string, string, string]> = [
   ['list_config_defs', '{}', '列出配置定义'],
   ['list_config_defs', '{"level":"GLOBAL"}', '列出配置定义（GLOBAL 层）'],
-  ['get_config_def', '{"code":"CURRENCY"}', '读取配置定义 CURRENCY 的完整字段'],
-  ['list_tasks', '{}', '列出任务'],
   ['get_workspace_state', '{}', '读取工作区状态'],
-  ['check_job_status', '{"jobId":3}', '查询作业状态（作业 #3）'],
   ['create_task', '{"type":"EXPORT","title":"月报"}', '创建导出任务「月报」'],
   ['create_task', '{"type":"IMPORT"}', '创建导入任务'],
   ['start_export', '{"taskId":7}', '启动导出作业（任务 #7）'],
@@ -78,6 +72,24 @@ describe('工具文案 i18n（M7-1/M7-2）', () => {
       const messages = i18n.global.getLocaleMessage(locale) as { tool?: Record<string, unknown> }
       expect(messages.tool, locale).not.toHaveProperty('unknown')
       expect(messages.tool, locale).not.toHaveProperty('fallback')
+    }
+  })
+
+  it('已删除三工具与 ResultView 文案无残留，摘要为空', () => {
+    const removed = ['get_config_def', 'list_tasks', 'check_job_status'] as const
+    for (const name of removed) {
+      expect(i18n.global.t(`tool.${name}.title`)).toBe(`tool.${name}.title`)
+      expect(toolSummary(part(name, '{}'))).toBe('')
+    }
+    for (const locale of ['zh-CN', 'en-US'] as const) {
+      const messages = i18n.global.getLocaleMessage(locale) as {
+        tool?: Record<string, unknown>
+        resultview?: unknown
+      }
+      for (const name of removed) {
+        expect(messages.tool, `${locale}.${name}`).not.toHaveProperty(name)
+      }
+      expect(messages, locale).not.toHaveProperty('resultview')
     }
   })
 

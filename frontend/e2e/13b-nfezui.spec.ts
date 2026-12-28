@@ -1,28 +1,23 @@
 /**
- * 真机 E2E 批② · 13b —— E 域（空态与错误卡族）+ Z 域（结果视图渲染）
+ * 真机 E2E 批② · 13b —— E 域（空态与错误卡族）
  *
- * 蓝本：docs/research/设计-真机E2E用例全集-2026-10-23.md §2.17 / §2.18
+ * 蓝本：docs/research/设计-真机E2E用例全集-2026-10-23.md §2.17
  * 批①已完成 E-01、E-03（context 变体，见 07-empty-error.spec.ts），本文件补齐 E 域其余 12 条中的
- * 可承载部分，以及 Z 域的 table / truncated / 刷新持久三条（Z-04 空视图在 13c 末尾，需先把任务库清空）。
+ * 可承载部分。原 Z 域（结果视图渲染）用例随 ResultView 空壳协议删除退场。
  *
  * 运行：
  *   cd frontend && npx playwright test --config e2e/playwright.nfezui.config.ts e2e/13b-nfezui.spec.ts
  *
- * 口径：错误卡variant 用**浏览器侧响应注入**（唯一原因：上游桩路由表是共享契约，本域不改它）；
- * 结果视图走**真后端 + 真 list_tasks**（本域桩只负责下发工具调用，视图由 ListTasksResultViewProvider 造）。
+ * 口径：错误卡variant 用**浏览器侧响应注入**（唯一原因：上游桩路由表是共享契约，本域不改它）。
  */
 import { expect, test } from '@playwright/test'
 import {
-  LIST_TASKS_MAX_ROWS,
   MARK,
   NFEZUI_APP,
   NFEZUI_DEGRADED_APP,
   assistantBubbles,
   createTask,
-  expandToolCard,
   fulfillTruncatedStream,
-  lastToolCallId,
-  listTasks,
   openPanel,
   send,
   sessionIdOf,
@@ -374,92 +369,5 @@ test.describe('@stub 13b · E 空态与错误卡族', () => {
     expect(distinct.size).toBe(Object.keys(texts).length)
     // 反馈页已随 R2 删除，空态矩阵保留会话空态；设置页空态可见时一并比较（不伪造新页面）。
     expect(Object.keys(texts).length).toBeGreaterThanOrEqual(1)
-  })
-})
-
-test.describe('@stub 13b · Z 结果视图渲染', () => {
-  test('E2E-Z01 table 视图渲染：表头 == 声明列、行数 == 视图行数、resultview-table 可见', async ({ page }) => {
-    // 夹具：至少 3 条任务（零任务时视图走 empty 分支，测不到 table 渲染）
-    if ((await listTasks(page.request)).length < 3) {
-      await createTask(page.request, `NFEZUI-Z01-a-${unique('t')}`)
-      await createTask(page.request, `NFEZUI-Z01-b-${unique('t')}`, 'IMPORT')
-      await createTask(page.request, `NFEZUI-Z01-c-${unique('t')}`)
-    }
-    await openPanel(page, '/tasks')
-    await send(page, `${MARK.listTasks} 用例-Z01-${unique('t')}`)
-    await expect(page.locator('[data-testid^="tool-card-"]').last()).toBeVisible({ timeout: 60_000 })
-    await waitSettled(page, 60_000)
-    const toolCallId = await lastToolCallId(page)
-    await expandToolCard(page, toolCallId)
-    const table = page.locator('[data-testid="resultview-table"]').last()
-    await expect(table).toBeVisible({ timeout: 30_000 })
-    const headers = (await table.locator('thead th').allInnerTexts()).map((text) => text.trim())
-    expect(headers).toEqual(['编号', '类型', '标题', '步骤', '状态'])
-    const rows = table.locator('[data-testid="resultview-row"]')
-    const rowCount = await rows.count()
-    expect(rowCount).toBeGreaterThan(0)
-    expect(rowCount).toBeLessThanOrEqual(LIST_TASKS_MAX_ROWS)
-    // 行数 == 真任务数（≤上限时不截断，视图与任务中心同源）
-    const total = (await listTasks(page.request)).length
-    expect(rowCount).toBe(Math.min(total, LIST_TASKS_MAX_ROWS))
-    // 首列是编号（整数列），单元格是可读文本而不是 JSON
-    const firstCell = (await rows.first().locator('td').first().innerText()).trim()
-    expect(firstCell).toMatch(/^\d+$/)
-    await waitSettled(page, 60_000)
-  })
-
-  test('E2E-Z05 截断视图：任务数超上限时出现 resultview-truncated 并说明「已显示 N/M 行」', async ({ page }) => {
-    // 夹具：造到上限 + 2 条任务（list_tasks 上限 50 ⇒ 视图 meta.truncated 生效）
-    const target = LIST_TASKS_MAX_ROWS + 2
-    const current = (await listTasks(page.request)).length
-    for (let index = current; index < target; index += 1) {
-      await createTask(page.request, `NFEZUI-Z05-${index}-${unique('t')}`)
-    }
-    expect((await listTasks(page.request)).length).toBeGreaterThanOrEqual(target)
-
-    await openPanel(page, '/tasks')
-    await send(page, `${MARK.listTasks} 用例-Z05-${unique('t')}`)
-    await expect(page.locator('[data-testid^="tool-card-"]').last()).toBeVisible({ timeout: 60_000 })
-    await waitSettled(page, 60_000)
-    await expandToolCard(page, await lastToolCallId(page))
-    const table = page.locator('[data-testid="resultview-table"]').last()
-    await expect(table).toBeVisible({ timeout: 30_000 })
-    expect(await table.locator('[data-testid="resultview-row"]').count()).toBe(LIST_TASKS_MAX_ROWS)
-
-    const note = page.locator('[data-testid="resultview-truncated"]').last()
-    await expect(note).toBeVisible()
-    const text = await note.innerText()
-    expect(text).toMatch(/共\s*\d+\s*行/)
-    expect(text).toContain(String(LIST_TASKS_MAX_ROWS))
-    await waitSettled(page, 60_000)
-  })
-
-  // Z-06（L-78 已修）：`resultView` 随 `/api/ai/history` 恢复 —— 历史载荷的
-  // `toolResponses[].resultView` 由后端**按工具名从注册表重新派生**（不新增持久面），前端历史路落段。
-  test('E2E-Z06 刷新后视图仍在：真 reload 后同一张 table 视图重新渲染，列与行逐值相等', async ({ page, request }) => {
-    // 前置：本域库由 Z-04（13c 末尾）清空，本用例必须先造出一张任务，否则 `list_tasks` 是
-    // `status=empty` 的空视图 —— 空视图渲的是空态文案（不是 table），断言口径会变成"空态也在"，
-    // 与「列与行逐值相等」不是同一件事（修前 fixme 状态下这条前置从未被执行到）。
-    await createTask(request, `Z06 视图任务 ${unique('t')}`, 'EXPORT')
-    await openPanel(page, '/tasks')
-    await send(page, `${MARK.listTasks} 用例-Z06-${unique('t')}`)
-    await expect(page.locator('[data-testid^="tool-card-"]').last()).toBeVisible({ timeout: 60_000 })
-    await waitSettled(page, 60_000)
-    const beforeId = await lastToolCallId(page)
-    await expandToolCard(page, beforeId)
-    const table = page.locator('[data-testid="resultview-table"]').last()
-    await expect(table).toBeVisible({ timeout: 30_000 })
-    const headersBefore = (await table.locator('thead th').allInnerTexts()).map((text) => text.trim())
-    const rowsBefore = (await table.locator('[data-testid="resultview-row"]').allInnerTexts()).map((text) => text.trim())
-
-    await page.reload({ waitUntil: 'domcontentloaded' })
-    await expect(page.locator('[data-testid^="tool-card-"]').last()).toBeVisible({ timeout: 40_000 })
-    await expandToolCard(page, await lastToolCallId(page))
-    const tableAfter = page.locator('[data-testid="resultview-table"]').last()
-    await expect(tableAfter).toBeVisible({ timeout: 30_000 })
-    const headersAfter = (await tableAfter.locator('thead th').allInnerTexts()).map((text) => text.trim())
-    expect(headersAfter).toEqual(headersBefore)
-    const rowsAfter = (await tableAfter.locator('[data-testid="resultview-row"]').allInnerTexts()).map((text) => text.trim())
-    expect(rowsAfter).toEqual(rowsBefore)
   })
 })

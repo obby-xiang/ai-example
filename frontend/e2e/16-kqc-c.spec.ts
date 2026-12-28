@@ -48,9 +48,8 @@
  * 够不到 70% ⇒ 本文件统一带 `usage-shape=big`（prompt=11000 / completion=200，见 {@link USAGE}）。
  *
  * <h2>工具面</h2>
- * 本文件用 `get_config_def`（恒常披露的只读业务工具）：压缩是上下文机制，与工具语义无关；
- * 而 KB 三工具在 L-87 合并后因启动期循环依赖从注册表消失（B-KB-1，见施工报告），
- * 压缩判据不该绑在那条缺陷上。
+ * 本文件用 `list_config_defs`（恒常披露的只读业务工具）：压缩是上下文机制，与工具语义无关，
+ * 压缩判据不该绑在特定业务工具上。
  *
  * 文件级闸门：只有 `E2E_KQC_COMPACT=1` 才跑，常规套跑自动跳过。
  *
@@ -99,8 +98,8 @@ const LINEAGE_WINDOW = 23000
  */
 const ENV_FALLBACK_LIMIT = 30000
 
-/** 工具面：恒常披露的只读业务工具（KB 三工具见文件头 B-KB-1 注）。 */
-const TOOL_CALL = 'tool=get_config_def&args={"code":"CURRENCY"}'
+/** 工具面：恒常披露的只读业务工具。 */
+const TOOL_CALL = 'tool=list_config_defs&args={}'
 /**
  * 压缩判据读上一轮 usage 真值 ⇒ 桩要给一份"够大但不越窗"的真值。
  *

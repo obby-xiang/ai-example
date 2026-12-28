@@ -37,7 +37,6 @@ export interface SseFrame {
   retryable?: boolean
   result?: string
   args?: unknown
-  resultView?: { kind?: string; columns?: Array<{ key?: string; label?: string }>; rows?: unknown[] } | null
   usage?: unknown
   [key: string]: unknown
 }

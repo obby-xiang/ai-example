@@ -47,7 +47,7 @@ describe('结构化通道投影：仅工具结果通道按标签边界与 JSON s
   it('严格 schema：形状不符的 JSON 与不完整 JSON 原样保留，不被删除或改写', () => {
     const wrongShape = '{"ok":true,"message":"x"}'
     const incomplete = '{"ok":true,"outcome":"ok","retryable":false,"message":"还没写完'
-    const incompletePage = '{"toolCallId":"c-1","name":"list_tasks"'
+    const incompletePage = '{"toolCallId":"c-1","name":"get_workspace_state"'
     expect(projectToolResultText(wrongShape)).toBe(wrongShape)
     expect(projectToolResultText(incomplete)).toBe(incomplete)
     expect(projectToolResultText(incompletePage)).toBe(incompletePage)
@@ -57,7 +57,7 @@ describe('结构化通道投影：仅工具结果通道按标签边界与 JSON s
   it('read_tool_result 合法分页 JSON 按 schema 投影为已读页模板，隐藏结构字段', () => {
     const page = JSON.stringify({
       toolCallId: 'c-1',
-      name: 'list_tasks',
+      name: 'get_workspace_state',
       offset: 0,
       maxChars: 100,
       originalChars: 5,

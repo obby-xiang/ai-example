@@ -692,7 +692,7 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
 
   it('裁剪历史缺 reasoning 段时补回聚合思考且完整段不重复', () => {
     const store = useAiStore()
-    const toolCall = { id: 'call-1', type: 'function', name: 'list_tasks', arguments: '{}' }
+    const toolCall = { id: 'call-1', type: 'function', name: 'get_workspace_state', arguments: '{}' }
     const truncated = store.buildHistoryMessages([{
       entryId: 'entry-truncated', type: 'ASSISTANT', text: '工具前正文', reasoningContent: '聚合思考',
       toolCalls: [toolCall],

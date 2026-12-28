@@ -610,7 +610,7 @@
                                   </div>
                                 </div>
                                 <div
-                                    v-if="!isBlankText(toolResultText(part)) && !hasViewOutput(part) && !isOutputSupersededByDiagnostics(part)">
+                                    v-if="!isBlankText(toolResultText(part)) && !isOutputSupersededByDiagnostics(part)">
                                   <div class="mb-[4px] block text-[11px] uppercase tracking-[.5px] text-[#8b949e]">{{
                                       t('ai.panel.output')
                                     }}
@@ -632,12 +632,7 @@
                                       t('ai.panel.reasonPrefix', {text: faceReasonText(part)})
                                     }}</span>
                                 </div>
-                                <ResultViewRenderer
-                                    v-if="part.resultView"
-                                    :view="part.resultView"
-                                    :document-text="part.result ?? null"
-                                />
-                                <div v-else-if="!isEmpty(conflictRows(part))"
+                                <div v-if="!isEmpty(conflictRows(part))"
                                      class="overflow-hidden rounded-[8px] border border-solid border-[#eef0f3]"
                                      data-testid="conflict-table">
                                   <div
@@ -1398,11 +1393,9 @@ import {
   type PartDiagnostic
 } from '@/utils/parts'
 import {escapeProtocolTagLiterals, projectToolResultText} from '@/utils/display-text'
-import {isRenderableView} from '@/utils/resultview'
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import ImportPrepareCard from '@/components/AiPanel/ImportPrepareCard.vue'
-import ResultViewRenderer from '@/components/AiPanel/resultview/ResultViewRenderer.vue'
 import UploadHandoffCard from '@/components/AiPanel/UploadHandoffCard.vue'
 import ContextPill from '@/components/AiPanel/ContextPill.vue'
 import ReasoningHeader from '@/components/AiPanel/ReasoningHeader.vue'
@@ -1428,7 +1421,6 @@ import type {ActiveUploadHandoff} from '@/types/ui-handoff'
 import {UI_HANDOFF_TOOLS} from '@/types/tools'
 import {resolveAiRef} from '@/utils/ai-regions'
 import {identityFingerprint} from '@/utils/ai-identity'
-import {parseToolArgs} from '@/utils/frontend-tools'
 import {
   readOnlyFormValues as readOnlyFormValuesOf,
   readonlyFilterCurrentValues as readonlyFilterCurrentValuesOf
@@ -2857,7 +2849,6 @@ interface LocaleCacheEntry<T> {
 const parameterRowsCache = new WeakMap<ToolPart, LocaleCacheEntry<FieldRow[]>>()
 const gateRowsCache = new WeakMap<ToolPart, LocaleCacheEntry<FieldRow[]>>()
 const conflictRowsCache = new WeakMap<ToolPart, LocaleCacheEntry<ConflictRow[]>>()
-const outputByViewCache = new WeakMap<ToolPart, LocaleCacheEntry<boolean>>()
 const cardTitleCache = new WeakMap<ToolPart, LocaleCacheEntry<string>>()
 const cardStatusCache = new WeakMap<ToolPart, LocaleCacheEntry<ReturnType<typeof cardStatusOf>>>()
 const diagnosticCache = new WeakMap<ToolPart, LocaleCacheEntry<PartDiagnostic | null>>()
@@ -2865,7 +2856,6 @@ const toolDeriveMisses: Record<string, number> = {
   paramRows: 0,
   gateRows: 0,
   conflictRows: 0,
-  hasViewOutput: 0,
   cardTitle: 0,
   cardStatus: 0,
   diagnosis: 0
@@ -3952,9 +3942,7 @@ function partMemo(part: MessagePart, block: Block): unknown[] {
       part.result,
       part.userTextCode,
       part.reason,
-      part.resultView,
       part.preflight,
-      hasFailedExportExecution(part),
       part.submittedValues,
       part.decision,
       part.decidedAt,
@@ -4223,56 +4211,16 @@ function formBodyTitle(part: ToolPart): string {
   return title === cardTitle(part) || title === t('ai.gf.title') ? '' : title
 }
 
-/**
- * 作业号结构化取值：优先持久化 target.jobId；缺失、空白或非法时才回退解析结构化工具 args 中的 jobId，
- * 不回退展示文本。check_job_status 仅当 outcome 为 ok 且 target.jobStatus 为 FAILED 时参与失败匹配；
- * hasFailedExportExecution 使用同一 jobId 口径核对导出工具段。
- */
-function jobIdOf(value: unknown): string | null {
-  return toTaskIdText(value)
-}
-
-function structuredJobIdOf(part: ToolPart): string | null {
-  return jobIdOf(part.target?.jobId) ?? jobIdOf(parseToolArgs(part.args).jobId)
-}
-
-const failedExportJobIds = computed(() => {
-  const ids = new Set<string>()
-  for (const message of ai.messages) {
-    for (const part of message.parts) {
-      if (part.kind !== 'tool' || part.name !== 'check_job_status'
-          || part.outcome !== 'ok' || part.target?.jobStatus !== 'FAILED') {
-        continue
-      }
-      const jobId = structuredJobIdOf(part)
-      if (jobId !== null) {
-        ids.add(jobId)
-      }
-    }
-  }
-  return ids
-})
-
-function hasFailedExportExecution(part: ToolPart): boolean {
-  if (exportFilterPending(part) === null) {
-    return false
-  }
-  const jobId = structuredJobIdOf(part)
-  return jobId !== null && failedExportJobIds.value.has(jobId)
-}
-
 function cardStatusView(part: ToolPart): ReturnType<typeof cardStatusOf> {
   const submitting = liveForm.value?.toolCallId === part.toolCallId && liveForm.value.status === 'submitting'
   const queued = formQueuePosition(part.toolCallId) > 0
   const syncing = isGateSyncing(part.toolCallId)
-  const postFailed = hasFailedExportExecution(part)
-  const presentedPart = postFailed ? {...part, status: 'failed' as const} : part
   return cachedForLocale(
       cardStatusCache,
       part,
       'cardStatus',
-      [part.name, part.kind2, part.args, part.status, part.decision, part.requiresAction, part.submittedValues, submitting, queued, syncing, postFailed],
-      () => cardStatusOf(presentedPart, {submitting, queued, syncing})
+      [part.name, part.kind2, part.args, part.status, part.decision, part.requiresAction, part.submittedValues, submitting, queued, syncing],
+      () => cardStatusOf(part, {submitting, queued, syncing})
   )
 }
 
@@ -4323,19 +4271,6 @@ function conflictRows(part: ToolPart): ConflictRow[] {
 
 function toolContentLimitClass(part: ToolPart): string {
   return !isEmpty(conflictRows(part)) ? 'max-h-[min(480px,60vh)]' : 'max-h-[min(280px,35vh)]'
-}
-
-/**
- * 「输出」区是否由视图通道接管（S6 批2 **迁移步④**，设计稿 §7.1-④）。
- *
- * 判据 = {@link isRenderableView}：同一份真值在卡面上只报一次 —— 视图可渲则原文盒让位
- * （原文仍是 `part.result`，模型侧与技术详情展示不受影响）；视图渲不出 / 段上没有视图 ⇒ 原文盒照旧。
- * `data.ref` 的求值域是 `part.result` 原文（与渲染器同源），所以两处传同一份文本。
- */
-function hasViewOutput(part: ToolPart): boolean {
-  return cachedForLocale(outputByViewCache, part, 'hasViewOutput', [part.resultView, part.result], () => (
-      !isNil(part.resultView) && isRenderableView(part.resultView, part.result ?? null)
-  ))
 }
 
 /** 截断文案的公共字段（ToolPart / TextPart / ReasoningPart 同形）。 */
@@ -4493,9 +4428,7 @@ function textTruncationTitle(block: Block): string {
 
 /**
  * 卡面 reason 红底行文案：
- * - **有 `resultView`** ⇒ 只留首行摘要，**不调用** `parsePublishConflicts`
- *   （明细由 `ResultViewRenderer` 渲，设计稿 §5.3-1/4、§7.2-6 的负断言就在这里成立）；
- * - 无视图但能解析出编号明细（旧镜像 / 旧归档）⇒ 仍只留首行，明细走旧反解表（回退路径保留）；
+ * - 能解析出编号冲突明细（旧镜像 / 旧归档）⇒ 只留首行摘要，明细走旧反解表；
  * - 其余失败 / 拒绝原因 ⇒ 原文（多行错误文案不截断，v-show 口径不变）。
  */
 function reasonText(part: ToolPart): string {
@@ -4503,9 +4436,6 @@ function reasonText(part: ToolPart): string {
     return ''
   }
   const reason = part.reason ?? ''
-  if (part.resultView) {
-    return reasonHeadline(reason)
-  }
   return !isEmpty(conflictRows(part)) ? reasonHeadline(reason) : reason
 }
 

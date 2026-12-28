@@ -618,7 +618,7 @@ describe('A5（R-10 · P1）：轮次结束后刷新不得出现任何"在途"�
           type: 'ASSISTANT',
           text: '导出完成，共 2 个作业。',
           toolCalls: [
-            { id: 'h1', type: 'function', name: 'list_tasks', arguments: '{}' },
+            { id: 'h1', type: 'function', name: 'get_workspace_state', arguments: '{}' },
             { id: 'h2', type: 'function', name: 'start_export', arguments: '{}' }
           ],
           toolCallStates: {
@@ -629,7 +629,7 @@ describe('A5（R-10 · P1）：轮次结束后刷新不得出现任何"在途"�
         {
           type: 'TOOL', text: '',
           toolResponses: [
-            { id: 'h1', name: 'list_tasks', responseData: '2 个作业' },
+            { id: 'h1', name: 'get_workspace_state', responseData: '2 个作业' },
             { id: 'h2', name: 'start_export', responseData: '已创建作业 42' }
           ]
         }
@@ -1218,7 +1218,7 @@ describe('R-11 三件套：稍后重开同一会话（最终一致）', () => {
           type: 'ASSISTANT',
           text: '导出完成。',
           toolCalls: [
-            { id: 'h1', type: 'function', name: 'list_tasks', arguments: '{}' },
+            { id: 'h1', type: 'function', name: 'get_workspace_state', arguments: '{}' },
             { id: 'h2', type: 'function', name: 'start_export', arguments: '{}' }
           ],
           toolCallStates: {
@@ -1229,7 +1229,7 @@ describe('R-11 三件套：稍后重开同一会话（最终一致）', () => {
         {
           type: 'TOOL', text: '',
           toolResponses: [
-            { id: 'h1', name: 'list_tasks', responseData: '2 个作业' },
+            { id: 'h1', name: 'get_workspace_state', responseData: '2 个作业' },
             { id: 'h2', name: 'start_export', responseData: '已创建作业 42' }
           ]
         }

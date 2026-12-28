@@ -925,23 +925,9 @@
       "summary": "列出配置定义",
       "withLevel": "列出配置定义（{level} 层）"
     },
-    "get_config_def": {
-      "title": "读取配置定义",
-      "summary": "读取配置定义",
-      "withCode": "读取配置定义 {code} 的完整字段"
-    },
-    "list_tasks": {
-      "title": "列出任务",
-      "summary": "列出任务"
-    },
     "get_workspace_state": {
       "title": "读取工作区状态",
       "summary": "读取工作区状态"
-    },
-    "check_job_status": {
-      "title": "查询作业状态",
-      "summary": "查询作业状态",
-      "withJob": "查询作业状态（作业 #{jobId}）"
     },
     "create_task": {
       "title": "创建任务",
@@ -1100,45 +1086,6 @@
       "ENUM": "「{fieldLabel}」取值「{value}」不在可选范围（{allowedText}{allowedMoreText}）",
       "BOOLEAN": "「{fieldLabel}」应为布尔值（true/false 或 是/否），实际为「{value}」",
       "DUPLICATE_KEY": "主键重复：{keyText}（第 {firstRow} 行已存在）"
-    }
-  },
-  "resultview": {
-    "fallback": {
-      "generic": "该结果暂不支持结构化展示",
-      "blocked": "该结果包含不可展示的内容"
-    },
-    "empty": {
-      "generic": "没有可展示的记录"
-    },
-    "truncated": "共 {total} 行，本次展示前 {shown} 行",
-    "table": {
-      "caption": "结果明细"
-    },
-    "boolean": {
-      "true": "是",
-      "false": "否"
-    },
-    "publishConflict": {
-      "title": "发布冲突明细",
-      "label": "发布冲突明细表",
-      "fallback": "发布冲突明细无法以表格展示，请在任务中心查看",
-      "col": {
-        "defCode": "配置",
-        "rowKey": "行键",
-        "message": "原因"
-      }
-    },
-    "listTasks": {
-      "title": "任务列表",
-      "fallback": "任务列表无法以表格展示，请在任务中心查看",
-      "empty": "暂无任务",
-      "col": {
-        "id": "编号",
-        "type": "类型",
-        "title": "标题",
-        "step": "步骤",
-        "status": "状态"
-      }
     }
   },
   "job": {

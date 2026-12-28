@@ -832,7 +832,7 @@ describe('R-154 ⑨⑩：截断标记落段 + message_start 时间戳（纯函�
     applyFrameToParts(message, {
       type: 'tool_result',
       toolCallId: 'localized',
-      name: 'list_tasks',
+      name: 'get_workspace_state',
       kind: 'BACKEND',
       executed: true,
       result: '中文结果',
@@ -842,7 +842,7 @@ describe('R-154 ⑨⑩：截断标记落段 + message_start 时间戳（纯函�
 
     const legacy = makeMessage()
     applyFrameToParts(legacy, {
-      type: 'tool_result', toolCallId: 'legacy', name: 'list_tasks', kind: 'BACKEND',
+      type: 'tool_result', toolCallId: 'legacy', name: 'get_workspace_state', kind: 'BACKEND',
       executed: true, result: '旧结果'
     })
     expect(toolPart(legacy, 'legacy').userTextCode).toBeUndefined()

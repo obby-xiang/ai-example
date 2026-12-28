@@ -3,10 +3,7 @@
   "note": "E2E 门禁桩上游的路由表（M2-T1.2，设计草案 §3.2/§4.4）。每条路由的 match.requiresTools 是硬闸：目标工具必须出现在本请求的 tools[] 披露清单里才允许发起调用（否则退化为文本轮），这是 §3.3「披露清单驱动」的落地。arguments 里 ${taskId} 是整串占位符，由桩替换为从用户消息中提取的数字。",
   "productTools": [
     "list_config_defs",
-    "get_config_def",
-    "list_tasks",
     "get_workspace_state",
-    "check_job_status",
     "read_tool_result",
     "create_task",
     "download_export_files",

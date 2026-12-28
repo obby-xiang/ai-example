@@ -1065,7 +1065,7 @@ function taskTypeUnknown(taskId: number | string): FrontendToolExecution {
     return makeExecution({
         outcome: 'failed',
         availability: 'degraded',
-        result: `无法确认任务 #${taskId} 的类型，本次未导航；请用 list_tasks 核对任务号，或由用户在任务中心打开。`
+        result: `无法确认任务 #${taskId} 的类型，本次未导航；请在任务中心核对任务号并打开目标任务。`
     })
 }
 

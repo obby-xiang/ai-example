@@ -1,12 +1,13 @@
 /**
- * 真机 E2E 批② · 13c —— I 域（i18n 双语）+ Z-04（空视图）
+ * 真机 E2E 批② · 13c —— I 域（i18n 双语）
  *
- * 蓝本：docs/research/设计-真机E2E用例全集-2026-10-23.md §2.20 / §2.18
+ * 蓝本：docs/research/设计-真机E2E用例全集-2026-10-23.md §2.20
  *
  * 运行：
  *   cd frontend && npx playwright test --config e2e/playwright.nfezui.config.ts e2e/13c-nfezui.spec.ts
  *
- * 说明：界面撤销族（U 域）随通用界面原语与撤销栈一并退役；本文件只保留 i18n 与空视图。
+ * 说明：界面撤销族（U 域）随通用界面原语与撤销栈一并退役；Z-04 空视图随 ResultView 协议删除退场；
+ * 本文件只保留 i18n。
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,16 +15,10 @@ import { expect, test, type Page } from '@playwright/test'
 import {
   assistantBubbles,
   cjkHits,
-  createTask,
-  deleteAllTasks,
-  expandToolCard,
-  lastToolCallId,
-  listTasks,
   openPanel,
   send,
   switchToChinese,
   switchToEnglish,
-  userBubbles,
   waitSettled
 } from './support/helpers-nfezui'
 
@@ -108,9 +103,9 @@ test.describe('@stub 13c · I i18n 双语', () => {
     const missingInZh = [...enKeys].filter((key) => !zhKeys.has(key))
     expect(missingInEn).toEqual([])
     expect(missingInZh).toEqual([])
-    // ai.* / tool.* / resultview.* 三大族两侧都齐（本域蓝本点名的词表族）
+    // ai.* / tool.* 两大族两侧都齐（本域蓝本点名的词表族）
     for (const key of [...zhKeys]) {
-      if (/^(ai|tool|resultview)\./.test(key)) {
+      if (/^(ai|tool)\./.test(key)) {
         expect(enKeys.has(key)).toBe(true)
       }
     }
@@ -223,32 +218,5 @@ test.describe('@stub 13c · I i18n 双语', () => {
       clientWidth: el.clientWidth
     }))
     expect(after.scrollWidth).toBeLessThanOrEqual(after.clientWidth + 1)
-  })
-})
-
-test.describe('@stub 13c · Z-04 空视图（须先清空任务库，故放在最后）', () => {
-  test('E2E-Z04 空视图：零任务时出现 resultview-empty（不是空白、也不是空表格骨架）', async ({ page, request }) => {
-    // 先把库造起来再清空：删除动作必须真的发生过（否则「空」可能只是本来就没数据）
-    await createTask(request, `NFEZUI-Z04-a-${unique('t')}`)
-    await createTask(request, `NFEZUI-Z04-b-${unique('t')}`, 'IMPORT')
-    const removed = await deleteAllTasks(request)
-    expect(removed).toBeGreaterThan(0)
-    expect(await listTasks(request)).toHaveLength(0)
-
-    await openPanel(page, '/tasks')
-    await send(page, `NFZ-LIST-TASKS 用例-Z04-${unique('t')}`)
-    await expect(page.locator('[data-testid^="tool-card-"]').last()).toBeVisible({ timeout: 60_000 })
-    await waitSettled(page, 60_000)
-    await expandToolCard(page, await lastToolCallId(page))
-    const empty = page.locator('[data-testid="resultview-empty"]').last()
-    await expect(empty).toBeVisible({ timeout: 60_000 })
-    await expect(empty).toContainText('暂无任务')
-    // 空 ≠ 失败：不出现「无法以表格展示」的降级文案，也不渲染空表骨架
-    await expect(page.locator('[data-testid="resultview-fallback"]')).toHaveCount(0)
-    await expect(page.locator('[data-testid="resultview-table"]')).toHaveCount(0)
-    await waitSettled(page, 60_000)
-    // 本轮仍是一问一答（空视图不是失败轮，气泡与工具卡都在）
-    expect(await userBubbles(page).count()).toBe(1)
-    await expect(page.locator('[data-testid^="tool-card-"]').last()).toBeVisible()
   })
 })

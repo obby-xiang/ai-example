@@ -18,7 +18,7 @@ function makeMessage(): ChatMessage {
         kind: 'tool',
         seg: 1,
         toolCallId: 'c-1',
-        name: 'list_tasks',
+        name: 'get_workspace_state',
         kind2: 'BACKEND',
         status: 'succeeded',
         requiresAction: false

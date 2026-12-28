@@ -590,6 +590,131 @@
           "reason": "逐 hunk 审查新增证据文档 54 行与暂存 index 一致，v4 covered 仅该文档，fingerprint sha256:81d1f9679d879a1364463a82d59a727a263d097a147c598064f04c1448192c82 与暂存内容匹配；K3 终审 identity-evidence-k3-final-review.md APPROVED；本次仅文档提交，编译、单元/集成测试、服务启动、真实模型、真实浏览器、真实 Redis/Cluster 均 NOT_RUN，未将历史真实证据改写为本次实测。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:6d0b54238bfb062215ae5e327624ec532e03c533ca49e03d21894b5b0b6d176b",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 审查最终暂存 61 路径：v4 covered 17 个 frontend/src 生产文件（含删除 ResultView renderer/types/utils 与 AiPanel/store/parts/blocks/types/locales 直接消费者），其余 44 个 frontend/tests、frontend/e2e、scripts/ci/stub-* 与 scripts/verify-e2e.ps1 测试支持按 v4 排除；指纹 sha256:6d0b54238bfb062215ae5e327624ec532e03c533ca49e03d21894b5b0b6d176b 与当前暂存 index 匹配。交付 worktree detached BASE 8a3d4444f0a1c95f0afdbd53d1fa16ae8c328bdd，完整 patch 含 untracked 新测试并 61 路径逐文件与 tool-pruning-frontend-worktree 字节一致。独立 DeepSeek 审查 prune-frontend-deepseek-review.md 与 K3.1 Pro 终审 prune-frontend-k3-final-review.md 均 APPROVED。yarn typecheck/lint/build EXIT=0；定向 Vitest 与 BASE 对照无新增失败（既有失败单列）；真实模型、浏览器/Playwright E2E、服务启动 NOT_RUN。本批未改规范文档，specChanges 为空。",
+      "reviewedAt": "2026-12-28T09:55:30+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检与交付执行 agent-385（DeepSeek/deepseek-flash）；独立 DeepSeek 审查 prune-frontend-deepseek-review.md APPROVED（agent-293）；K3.1 Pro 终审 prune-frontend-k3-final-review.md APPROVED（agent-2193）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 AiPanel.vue：移除 ResultViewRenderer 模板/导入、isRenderableView/hasViewOutput/outputByViewCache 与 part.resultView 分支，保留 conflictRows 旧发布冲突表回退；删除 check_job_status + target.jobStatus FAILED 驱动的 jobIdOf/structuredJobIdOf/failedExportJobIds/hasFailedExportExecution/postFailed 与 partMemo 依赖；移除未使用 parseToolArgs import；无新增生产接口、状态或异常分支。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/resultview/ResultViewRenderer.vue",
+          "status": "checked",
+          "reason": "删除 ResultViewRenderer.vue，调用方 AiPanel 已移除导入与模板引用，无残留消费者，不保留兼容空壳。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/resultview/ResultViewTable.vue",
+          "status": "checked",
+          "reason": "删除 ResultViewTable.vue 结果表格渲染组件，ResultView 整域删除后无生产消费者。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/resultview/registry.ts",
+          "status": "checked",
+          "reason": "删除 ResultView kind 注册表 registry.ts，随 ResultView 协议整域删除，不保留零 provider 或扩展空壳。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "只删除 resultview 整块与 tool.get_config_def、tool.list_tasks、tool.check_job_status 三条英文词条，其余键与结构不变，避免旧协议/旧工具文案残留。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "只删除 resultview 整块与 tool.get_config_def、tool.list_tasks、tool.check_job_status 三条中文词条，其余键与结构不变，与英文词表保持对称。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "移除 mergeToolPartFields 的 resultView 浅比较注释与合并分支、历史 matched.resultView 落段；历史载荷携带旧 resultView 时忽略，不改历史消息配对、会话锁/令牌或其余字段合并。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "移除 ResultView import 及 toolResponses、ToolPart、ToolPartPatch 的 resultView 字段，类型契约停止暴露旧协议，其余字段不变。"
+        },
+        {
+          "path": "frontend/src/types/resultview.ts",
+          "status": "checked",
+          "reason": "删除 types/resultview.ts 整个 ResultView 类型定义文件，无生产引用残留。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "移除 ResultView import 与 SseFrame.resultView 字段，前端 SSE 帧类型不再消费旧字段，其余帧字段与原类型语义不变。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "移除工具契约表旧三工具行并同步说明；保留 list_config_defs、get_workspace_state、read_tool_result、create_task、download_export_files、navigate_to、generative_form 的描述、风险与通道不变。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "hasToolBody 移除 part.resultView 判据并更新注释；保留 parsePublishConflicts 与旧冲突表反解，不改变普通参数/输出/原因卡体判定。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "仅改 taskTypeUnknown 用户文案为无法确认任务类型、本次未导航、请在任务中心核对任务号并打开目标任务；删除对 list_tasks 的指引，工具执行与导航校验逻辑不变。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "移除 frame.resultView 落段赋值，其余 tool/text/reasoning/truncated 帧处理不变；旧 resultView 帧不再进入段。"
+        },
+        {
+          "path": "frontend/src/utils/resultview.ts",
+          "status": "checked",
+          "reason": "删除 utils/resultview.ts 整个归一化/视图处理实现及其中旧日志位点，无生产消费者残留。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "删除 get_config_def、list_tasks、check_job_status 摘要 case 与旧注释，未登记工具摘要仍为空；保留 list_config_defs、get_workspace_state、create_task 等现有工具摘要规则不变。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "更新 3 处失败回执与注释，不再要求使用 list_tasks，改为任务中心核对任务号并打开目标任务后重试；导出状态机、作业提交与成功路径不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未改 pom.xml、package.json 或依赖版本；删除 ResultView import、parseToolArgs 及旧工具摘要/渲染引用，保留 Vue/Pinia/Tailwind/lodash 既有工具链，无新增第三方库、自写工具或解析器。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批 covered 17 文件全部位于 frontend/src，无 backend Java 文件、集合/Boolean/JSON/Lombok、Java API 或方法规模变更，故 java-api-style 域与当前前端 diff 无适用代码。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "删除 utils/resultview.ts 内旧日志位点并同步测试 opt-in；未新增 catch、日志、限流或异常出口，AiPanel 失败卡派生移除不新增异常吞噬，历史字段缺失按既有缺省路径处理。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "删除 ResultView 结果视图卡片渲染与三工具摘要/词表，旧发布冲突表回退保留；导航 taskTypeUnknown 与 ExportWizardView 3 处用户回执改为任务中心自查，双语 locale 同步；定向测试覆盖历史三工具不渲染/不出现空白操作、旧冲突表回退与 i18n 无残留。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "前端 types/ai、types/sse、stores/ai、utils/parts 停止读写 resultView，历史/帧旧字段被忽略；未改后端 API/SSE 发射、SSE 帧字段集合、Redis 键/TTL/脚本、锁、取消幂等或并发状态机，其他确认/挂起状态处理不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、SSE 分帧、代理对/字素簇截断或二次转码；本批仅删除 resultView 字段转发与前端展示，不触及流式解析算法。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对最终暂存 61 路径与批准 patch；worktree detached 8a3d4444，git apply --check/apply 后 61 路径与 tool-pruning-frontend-worktree 字节一致；yarn typecheck、yarn lint、yarn build EXIT=0；定向 7 文件 GREEN 102 failed/286 passed (388) 对 BASE 102 failed/300 passed (402)，失败标题集合 comm 无差异；其余 20 文件 62 failed/242 passed (304) 对 BASE 65 failed/241 passed (306)，only green 为空且 only base 仅被删除/修正的 3 条；脚本与 E2E 语法检查通过，stub --self-check 剩余 17 项非本批且未做 BASE 同命令对照，不计为通过；真实模型、浏览器/Playwright E2E、服务启动 NOT_RUN；独立 DeepSeek 与 K3.1 Pro 审查均 APPROVED。"
+        }
+      }
     }
   ]
 }

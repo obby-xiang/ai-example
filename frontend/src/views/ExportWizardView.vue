@@ -2628,7 +2628,7 @@ type ToolTaskGate =
  * 因此：不一致时先完成绑定与导出结果加载（复用绑定链路 {@link applyTaskBinding}），
  * 再做 `exportResults` 检查。四类失败互不相同：
  * 1. 未提供有效 taskId ⇒ 失败关闭，不沿用当前绑定（缺失/非法/失真 number 均不得回退当前任务）；
- * 2. 任务不存在/加载不了 ⇒ **不改绑、不改路由**，向导停在原任务，AI 应改用 list_tasks 核对；
+ * 2. 任务不存在/加载不了 ⇒ **不改绑、不改路由**，向导停在原任务，AI 应提示用户在任务中心核对任务号并打开目标任务；
  * 3. 已切换但文件列表读取失败 ⇒ 已改绑，但结论不可用，AI 应稍后重试或让用户在界面上确认；
  * 4. 预取/绑定代次过期（期间出现更新的绑定意图，或详情未能应用）⇒ **未改绑、未创建会话**，
  *    返回明确 STALE 回执，不得宣称"已切换到任务 #旧目标"，也不得用文件加载失败文案冒充；
@@ -2658,7 +2658,7 @@ async function ensureTaskBoundForTool(rawTaskId: unknown): Promise<ToolTaskGate>
           ok: false,
           state: 'TASK_LOAD_FAILED',
           message: `任务 #${target} 的绑定没有完成（任务不可加载）：未执行本动作`
-              + `。请用 list_tasks 核对任务号后重试，或提示用户在任务中心打开目标任务`
+              + `。请在任务中心核对任务号并打开目标任务后重试`
         }
       }
       if (!outcome.filesOk) {
@@ -2678,7 +2678,7 @@ async function ensureTaskBoundForTool(rawTaskId: unknown): Promise<ToolTaskGate>
       ok: false,
       state: 'TASK_LOAD_FAILED',
       message: `任务 #${target} 无法加载（${reason}）：未切换向导，当前仍${current}。`
-          + `请用 list_tasks 核对任务号后重试，或提示用户在任务中心打开目标任务`
+          + `请在任务中心核对任务号并打开目标任务后重试`
     }
   }
   const outcome = await applyTaskBinding(target, preloaded, sequence)
@@ -2705,7 +2705,7 @@ function staleBindingMessage(target: string): string {
 function bindingNotAppliedMessage(target: string): string {
   const current = taskId.value === null ? '未绑定任务' : `绑定任务 #${taskId.value}`
   return `任务 #${target} 的任务详情未能应用（未改绑、未执行本动作）；当前仍${current}`
-      + '。请用 list_tasks 核对任务号后重试，或提示用户在任务中心打开目标任务'
+      + '。请在任务中心核对任务号并打开目标任务后重试'
 }
 
 /** 文件列表读取失败（"已切换但结论不可用"）的统一文案。 */

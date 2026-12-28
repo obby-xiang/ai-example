@@ -3,7 +3,6 @@
  *
  * 为什么需要它：域内几条用例要求上游按**本域提示词**给出确定性形状，而官方
  * `scripts/ci/stub-upstream.mjs` 的路由表是共享契约（只读，不得为本域扩表）：
- *   - `NFZ-LIST-TASKS`  让上游发 `list_tasks` 工具调用（结果由**真后端**执行、真 resultView 渲染）
  *   - `NFZ-QUOTA-429`   上游回 429（错误卡 quota 变体的真实来源）
  *   - `NFZ-FILTER`      上游回 400 + `content_filter`（错误卡 filter 变体）
  *   - `NFZ-GENERIC`     上游回 500（错误卡 generic 变体）
@@ -75,13 +74,7 @@ function lastUserText(body) {
   return textOf(users[users.length - 1])
 }
 
-function disclosedTools(body) {
-  const tools = Array.isArray(body?.tools) ? body.tools : []
-  return tools.map((t) => t?.function?.name ?? t?.name ?? '').filter(Boolean)
-}
-
 const MARKERS = {
-  listTasks: 'NFZ-LIST-TASKS',
   quota: 'NFZ-QUOTA-429',
   filter: 'NFZ-FILTER',
   generic: 'NFZ-GENERIC',
@@ -136,7 +129,6 @@ function handleChat(req, res, raw) {
   }
   const userText = body ? lastUserText(body) : ''
   const model = body?.model ?? 'nfezui-stub'
-  const hasToolResult = body ? messagesOf(body).some((m) => m?.role === 'tool') : false
   const lower = String(userText)
 
   if (lower.includes(MARKERS.quota)) {
@@ -152,21 +144,6 @@ function handleChat(req, res, raw) {
   if (lower.includes(MARKERS.generic)) {
     LOG('命中 NFZ-GENERIC → 500')
     json(res, 500, { error: { message: 'nfezui-generic-upstream-failure', type: 'server_error' } })
-    return
-  }
-  if (lower.includes(MARKERS.listTasks)) {
-    if (hasToolResult) {
-      LOG('list_tasks 已有工具结果 → 文本收尾')
-      sse(res, textFrames('任务清单已读取完毕，本轮结束。', model))
-      return
-    }
-    if (!disclosedTools(body).includes('list_tasks')) {
-      LOG('list_tasks 未在披露清单 → 文本收尾')
-      sse(res, textFrames('当前页面没有开放任务清单工具，本轮按纯文本收尾。', model))
-      return
-    }
-    LOG('命中 NFZ-LIST-TASKS → list_tasks 调用')
-    sse(res, toolCallFrames('list_tasks', {}, `call-nfezui-list-${Date.now()}`, model))
     return
   }
   if (lower.includes(MARKERS.emptyText)) {

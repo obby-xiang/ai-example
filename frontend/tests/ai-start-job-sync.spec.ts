@@ -190,10 +190,10 @@ describe('D3 · store 侧：tool_result 取号并调页面能力', { timeout: 20
     feedJobFrames(store, 'start_export', '导出作业已启动（作业 #12），请稍后查看进度', false)
     feedJobFrames(store, 'start_export', '导出作业已启动，请稍后查看进度')
     store.handleFrame({
-      type: 'tool_start', toolCallId: 'c-9', name: 'list_tasks', kind: 'BACKEND', args: '{}', runId: 'run-1', seq: '3'
+      type: 'tool_start', toolCallId: 'c-9', name: 'get_workspace_state', kind: 'BACKEND', args: '{}', runId: 'run-1', seq: '3'
     })
     store.handleFrame({
-      type: 'tool_result', toolCallId: 'c-9', name: 'list_tasks', kind: 'BACKEND', executed: true, result: '作业 #12', runId: 'run-1', seq: '4'
+      type: 'tool_result', toolCallId: 'c-9', name: 'get_workspace_state', kind: 'BACKEND', executed: true, result: '作业 #12', runId: 'run-1', seq: '4'
     })
     await flushPromises()
 

@@ -4,8 +4,9 @@
  * 蓝本：`docs/research/设计-真机E2E用例全集-2026-10-23.md` §2（编号沿用）。
  *
  * **本文件实际承载**（逐条实跑通过）：
- *   L-02~L-05、L-08（请求级工具路由）· S-10 / S-12 · P-04 / P-10 · E-11（失败卡半段）· I-05 · R-05。
- * **本次退役**：L-06 / L-07 对应的导入/预检查 AI 工具已随本批退场；
+ *   L-02、L-04、L-05（请求级工具路由）· S-10 / S-12 · P-04 / P-10 · E-11（失败卡半段）· I-05 · R-05。
+ * **本次退役**：L-03（`list_tasks` + ResultView）与 L-08（`check_job_status`）随三工具/ResultView 删除退场；
+ *   L-06 / L-07 对应的导入/预检查 AI 工具已随本批退场；
  *   人工 PRECHECK / IMPORT / PUBLISH 作业链仍保留。
  *   A-07 / A-09 / A-10 / R-17（上传交接卡）随 `ui_request_upload` 退出模型工具注册而退役
  *   （生产上传交接作为通用扩展点保留，当前无模型触发面；不再以假工具路由驱动）。
@@ -28,13 +29,10 @@ import {
   TURN_TEXT,
   api,
   apiUrl,
-  createExportedTask,
   openPath,
   sessionId as pageSessionId,
   until,
-  waitJob,
-  waitRoundSettled,
-  type JobView
+  waitRoundSettled
 } from './support/helpers'
 import { aiRequestOptions } from './support/ai-identity'
 import {
@@ -46,7 +44,6 @@ import {
   listTasks,
   sendPrompt,
   sendPromptUnsettled,
-  taskJobs,
   toolResults,
   uniq
 } from './support/unlock'
@@ -65,50 +62,18 @@ function lastCardState(page: Page) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 test.describe('@stub L 请求级工具路由', () => {
-  /** L-02 `get_config_def`：有 ⇒ 字段详情；无 ⇒ 结构化失败（不 500、不空对象、轮继续）。 */
-  test('E2E-L02 get_config_def：命中返回字段集、不存在结构化失败且轮继续', async () => {
-    const hit = await chatStream(sid('l02a'), `tool=get_config_def&args={"code":"CURRENCY"} ${uniq('L02')}`, {
+  /** L-02 `list_config_defs`：请求级工具路由命中目录（含 CURRENCY/DOC_TYPE），轮继续到 done。 */
+  test('E2E-L02 list_config_defs：命中返回定义目录且轮继续', async () => {
+    const hit = await chatStream(sid('l02'), `tool=list_config_defs&args={} ${uniq('L02')}`, {
       page: 'definitions'
     })
     expect(hit.status).toBe(200)
-    const ok = toolResults(hit.frames).find((frame) => frame.name === 'get_config_def')
-    expect(ok, '应有一个 get_config_def 的 tool_result').toBeTruthy()
+    const ok = toolResults(hit.frames).find((frame) => frame.name === 'list_config_defs')
+    expect(ok, '应有一个 list_config_defs 的 tool_result').toBeTruthy()
     expect(ok?.outcome).toBe('ok')
     expect(String(ok?.result)).toContain('CURRENCY')
-    expect(String(ok?.result)).toMatch(/字段|必填|类型/)
+    expect(String(ok?.result)).toContain('DOC_TYPE')
     expect(doneFrame(hit.frames).type).toBe('done')
-
-    const missing = await chatStream(
-      sid('l02b'),
-      `tool=get_config_def&args={"code":"NO_SUCH_DEF_${Date.now()}"} ${uniq('L02X')}`,
-      { page: 'definitions' }
-    )
-    const miss = toolResults(missing.frames).find((frame) => frame.name === 'get_config_def')
-    expect(miss, '不存在的编码也应有结构化 tool_result').toBeTruthy()
-    expect(miss?.outcome).not.toBe('ok')
-    expect(String(miss?.code ?? '')).toMatch(/NOT_FOUND|RESOURCE/)
-    expect(String(miss?.result ?? '').length).toBeGreaterThan(0)
-    expect(framesOf(missing.frames, 'error')).toHaveLength(0)
-    expect(doneFrame(missing.frames).type).toBe('done')
-  })
-
-  /** L-03 `list_tasks` + `resultView.table`：卡面表格来自视图通道（列 == 声明列）。 */
-  test('E2E-L03 list_tasks：resultView.table 出现且列与行数自洽', async ({ page, request }) => {
-    await createImportTaskAtStep(request, 'PRECHECK')
-    await openPath(page, '/tasks')
-    await expect(page.locator('footer')).toContainText('page:tasks', { timeout: 30_000 })
-
-    await sendPrompt(page, `tool=list_tasks&args={} ${uniq('L03')}`, 90_000)
-    // 工具卡默认折叠：先展开卡体（视图通道在卡体内），再断言表格真的可见
-    await page.locator('[data-testid^="block-toggle-"], [data-testid^="ro-toggle-"]').last().click()
-    await expect(page.locator('[data-testid="resultview-table"]').last()).toBeVisible({ timeout: 20_000 })
-
-    const table = page.locator('[data-testid="resultview-table"]').last()
-    const rows = table.locator('[data-testid="resultview-row"]')
-    await expect(rows.first()).toBeVisible()
-    expect(await rows.count()).toBeGreaterThan(0)
-    // 列头不是空的（视图声明列被真的渲染出来）
-    await expect(table.locator('th').first()).toBeVisible()
   })
 
   /** L-04 `get_workspace_state`：返回的任务态跟着请求的 taskId 走（不是缓存旧页）。 */
@@ -162,32 +127,6 @@ test.describe('@stub L 请求级工具路由', () => {
     )
     const created = (await listTasks(request)).find((task) => (task.title ?? '') === title)
     expect(created?.type).toBe('EXPORT')
-  })
-
-  /** L-08 `check_job_status`：终态如实（不虚报运行中），且与 `GET /api/jobs/{id}` 同值。 */
-  test('E2E-L08 check_job_status：已终态不虚报运行中，与作业端点同值', async ({ request }) => {
-    const taskId = await createExportedTask(request)
-    // 该任务已跑完一次 EXPORT（再发会被 TASK_FINALIZED 409 拒）：直接拿那一条
-    const jobs = await taskJobs(request, taskId, 'EXPORT')
-    expect(jobs.length).toBeGreaterThan(0)
-    const job = jobs[0] as JobView
-    const final = await waitJob(request, job.id)
-    expect(final.status).toBe('COMPLETED')
-
-    const run = await chatStream(
-      sid('l08'),
-      `tool=check_job_status&args={"jobId":${job.id}} ${uniq('L08')}`,
-      { taskType: 'EXPORT', step: 'EXPORT', taskId }
-    )
-    const res = toolResults(run.frames).find((frame) => frame.name === 'check_job_status')
-    expect(res?.outcome).toBe('ok')
-    const text = String(res?.result ?? '')
-    expect(text).toContain('COMPLETED')
-    // 已终态：不得同时出现"运行中"这类进行时口径
-    expect(text).not.toMatch(/RUNNING|运行中/)
-
-    const live = await api.get<JobView>(request, `/api/jobs/${job.id}`)
-    expect(text).toContain(live.status)
   })
 })
 
@@ -312,7 +251,7 @@ test.describe('@stub E 错误卡族', () => {
    */
   test('E2E-E11 失败卡：卡头执行失败 + 卡体原因可读，轮继续到 done', async ({ page }) => {
     await openPath(page, '/definitions')
-    await sendPrompt(page, `tool=get_config_def&args={"code":"NO_SUCH_${Date.now()}"} ${uniq('E11')}`, 90_000)
+    await sendPrompt(page, `tool=read_tool_result&args={"toolCallId":"NO_SUCH_${Date.now()}"} ${uniq('E11')}`, 90_000)
 
     await expect(page.locator('[data-testid^="card-status-"]').last()).toHaveAttribute('data-state', 'failed')
     await page.locator('[data-testid^="block-toggle-"], [data-testid^="ro-toggle-"]').last().click()

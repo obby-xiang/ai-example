@@ -2621,11 +2621,11 @@ function selfCheck() {
   // ⑩ 批③b 桩增强：请求级工具路由 / 迟到帧。全部纯函数自证，不起服务。
   // ⑩-a `tool=<name>&args=<json>` 解析：嵌套对象、字符串里的 `}`、缺 args、非法 JSON、无标记
   const toolCases = [
-    ['嵌套对象', '前缀 tool=list_tasks&args={"status":"RUNNING","page":{"size":10}} 后缀',
-      { name: 'list_tasks', args: { status: 'RUNNING', page: { size: 10 } } }],
-    ['字符串含右括号', 'tool=get_config_def&args={"code":"A}B"}',
-      { name: 'get_config_def', args: { code: 'A}B' } }],
-    ['只给工具名', 'tool=list_tasks', { name: 'list_tasks', args: {} }],
+    ['嵌套对象', '前缀 tool=create_task&args={"title":"月报","conditions":{"page":{"size":10}}} 后缀',
+      { name: 'create_task', args: { title: '月报', conditions: { page: { size: 10 } } } }],
+    ['字符串含右括号', 'tool=list_config_defs&args={"level":"A}B"}',
+      { name: 'list_config_defs', args: { level: 'A}B' } }],
+    ['只给工具名', 'tool=list_config_defs', { name: 'list_config_defs', args: {} }],
     ['无标记', '普通一句', null]
   ]
   for (const [label, text, want] of toolCases) {
@@ -2638,20 +2638,20 @@ function selfCheck() {
   if (!badArgsReq?.badArgs) bad('请求级工具标记的非法 JSON 必须落到 badArgs（否则会拿半截入参去调工具）')
 
   // ⑩-b 披露闸与台账：已披露 ⇒ 真发 tool_call；未披露 / 不在产品清单 ⇒ 文本轮；同提示词只发一次
-  const rtPrompt = 'tool=list_tasks&args={"status":"RUNNING"} 用例RT1'
-  const rtBody = { messages: [{ role: 'user', content: rtPrompt }], tools: [{ function: { name: 'list_tasks' } }] }
+  const rtPrompt = 'tool=get_workspace_state&args={"taskId":7} 用例RT1'
+  const rtBody = { messages: [{ role: 'user', content: rtPrompt }], tools: [{ function: { name: 'get_workspace_state' } }] }
   const rtDecision = decide(rtBody, ROUTES, turns)
-  if (rtDecision.kind !== 'tool_call' || rtDecision.tool !== 'list_tasks' || rtDecision.route !== 'REQUEST-TOOL') {
-    bad(`请求级工具在已披露时应发 tool_call(list_tasks)，实际 ${rtDecision.kind}/${rtDecision.tool ?? '-'}`)
+  if (rtDecision.kind !== 'tool_call' || rtDecision.tool !== 'get_workspace_state' || rtDecision.route !== 'REQUEST-TOOL') {
+    bad(`请求级工具在已披露时应发 tool_call(get_workspace_state)，实际 ${rtDecision.kind}/${rtDecision.tool ?? '-'}`)
   }
-  if (rtDecision.args?.status !== 'RUNNING') bad('请求级工具的 args 未原样透传（JSON 解析丢值）')
-  const rtNotDisclosed = decide({ messages: [{ role: 'user', content: 'tool=list_tasks 用例RT2' }], tools: [] }, ROUTES, turns)
+  if (rtDecision.args?.taskId !== 7) bad('请求级工具的 args 未原样透传（JSON 解析丢值）')
+  const rtNotDisclosed = decide({ messages: [{ role: 'user', content: 'tool=get_workspace_state 用例RT2' }], tools: [] }, ROUTES, turns)
   if (rtNotDisclosed.kind !== 'text') bad('未披露的请求级工具必须退化为文本轮（披露闸不得被请求级标记绕过）')
   const rtUnknown = decide({ messages: [{ role: 'user', content: 'tool=drop_everything 用例RT3' }],
     tools: [{ function: { name: 'drop_everything' } }] }, ROUTES, turns)
   if (rtUnknown.kind !== 'text') bad('不在 productTools 的请求级工具必须退化为文本轮（不得调产品没有的工具）')
-  const rtAgain = decide({ messages: [{ role: 'user', content: 'tool=list_tasks&args={"status":"RUNNING"} 用例RT1' }],
-    tools: [{ function: { name: 'list_tasks' } }] }, ROUTES, turns)
+  const rtAgain = decide({ messages: [{ role: 'user', content: 'tool=get_workspace_state&args={"taskId":7} 用例RT1' }],
+    tools: [{ function: { name: 'get_workspace_state' } }] }, ROUTES, turns)
   if (rtAgain.kind !== 'text') bad('同一提示词的请求级工具只允许发一次（否则重试路径会变成请求风暴）')
   ok('请求级工具路由自证通过（嵌套 args 透传 / 披露闸优先 / 产品清单闸 / 同提示词幂等）')
 

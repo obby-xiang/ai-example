@@ -149,7 +149,7 @@ test.describe('@stub L 工具全量面（12b）', () => {
       expect(meta?.scopePatterns).toContain('*')
     }
 
-    // 真回合：桩下发 list_config_defs → 后端真执行 → 卡面可读（不依赖 resultView 也完整）
+    // 真回合：桩下发 list_config_defs → 后端真执行 → 卡面可读
     await vlOpenApp(page, '/definitions')
     await sendMessage(page, `配置定义 ${mark('L01')}`)
     const card = page.locator('[data-testid^="tool-card-"]').last()
@@ -272,17 +272,23 @@ test.describe('@stub L 工具全量面（12b）', () => {
     await expect(page.waitForEvent('download', { timeout: 2_000 })).rejects.toThrow()
   })
 
-  test('E2E-L16 越 scope 的工具不披露也不执行：READ 同样受 scope 约束', async ({ page, request }) => {
-    // ① 披露面：任务级 READ 工具（check_job_status）只在对应上下文披露；
-    //    已退场的 AI 表格工具在任何上下文都不再披露
+  test('E2E-L16 越 scope 与已删除工具不披露也不执行：READ 同样受 scope 约束', async ({ page, request }) => {
+    // ① 披露面：已删除的三工具在任何上下文都不再披露；已退场的 AI 表格工具也不再披露；
+    //    scope 绑定的 download_export_files 只在 EXPORT/EXPORT 上下文披露
+    for (const query of [
+      'page=tasks',
+      'page=export&taskType=EXPORT&step=QUERY_COND',
+      'page=export&taskType=EXPORT&step=EXPORT'
+    ]) {
+      const data = await toolsFor(request, query)
+      for (const removed of ['get_config_def', 'list_tasks', 'check_job_status']) {
+        expect(data.toolNames).not.toContain(removed)
+      }
+      expect(data.toolNames).not.toContain('inspect_columns')
+    }
     const pageTasks = await toolsFor(request, 'page=tasks')
-    expect(pageTasks.toolNames).not.toContain('check_job_status')
-    expect(pageTasks.toolNames).not.toContain('inspect_columns')
-    const taskCtx = await toolsFor(request, 'page=export&taskType=EXPORT&step=QUERY_COND')
-    expect(taskCtx.toolNames).toContain('check_job_status')
-    expect(taskCtx.toolNames).not.toContain('inspect_columns')
+    expect(pageTasks.toolNames).not.toContain('download_export_files')
     const exportCtx = await toolsFor(request, 'page=export&taskType=EXPORT&step=EXPORT')
-    expect(exportCtx.toolNames).not.toContain('inspect_columns')
     expect(exportCtx.toolNames).toContain('download_export_files')
 
     // ② 执行面：不在允许页面时前端工具直接拒执（不静默执行）
@@ -295,14 +301,14 @@ test.describe('@stub L 工具全量面（12b）', () => {
 
   test('E2E-L17 工具定义注解契约：titleKey/语言/风险/通道与注解一致', async ({ request }) => {
     const data = await toolsFor(request, 'page=tasks')
-    const listTasks = data.tools.find((tool) => tool.name === 'list_tasks')
-    expect(listTasks?.titleKey).toBe('tool.list_tasks.title')
-    expect(listTasks?.lang).toBe('zh')
+    const listDefs = data.tools.find((tool) => tool.name === 'list_config_defs')
+    expect(listDefs?.titleKey).toBe('tool.list_config_defs.title')
+    expect(listDefs?.lang).toBe('zh')
     const createTask = data.tools.find((tool) => tool.name === 'create_task')
     expect(createTask?.titleKey).toBe('tool.create_task.title')
     // 只校验注解元数据契约：展示名走前端 i18n，风险/通道来自注解；不校验披露顺序，也不做 YAML 前后对比
-    expect(listTasks?.riskLevel).toBe('READ')
-    expect(listTasks?.channel).toBe('BACKEND')
+    expect(listDefs?.riskLevel).toBe('READ')
+    expect(listDefs?.channel).toBe('BACKEND')
   })
 
   test('E2E-L18 未知工具名 ⇒ 结构化对账：明确不可用、不抛异常、无幽灵卡', async ({ page }) => {

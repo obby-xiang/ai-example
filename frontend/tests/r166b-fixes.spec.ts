@@ -307,7 +307,7 @@ describe('2A②：writeSubmittedValues 多宿主写回（不错写 / 不漏写�
     })
     store.upsertToolPart(second, {
       toolCallId: 'other',
-      name: 'list_tasks',
+      name: 'get_workspace_state',
       kind2: 'BACKEND',
       status: 'succeeded',
       args: '{}',

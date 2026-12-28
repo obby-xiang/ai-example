@@ -1,5 +1,5 @@
 /**
- * NFEZUI 域（N 会话 / F 消息操作 / E 空态与错误卡 / Z 结果视图 / U 撤销 / I i18n）专用助手。
+ * NFEZUI 域（N 会话 / F 消息操作 / E 空态与错误卡 / I i18n）专用助手。
  *
  * 只读复用 `support/helpers.ts` 的通用面（API 基址、发消息、等收敛），在它之上补本域需要的能力：
  * 独立端口基下的降级面、会话/镜像键读取、语言切换、通知与错误卡取值。
@@ -22,17 +22,10 @@ export const TURN_TEXT = '命名轮蓝本：这是一段确定性文本，用于
 
 /** 本域自建桩的提示词标记（事实源 = support/nfezui-upstream.mjs 的 MARKERS）。 */
 export const MARK = {
-  listTasks: 'NFZ-LIST-TASKS',
   quota: 'NFZ-QUOTA-429',
   filter: 'NFZ-FILTER',
   generic: 'NFZ-GENERIC'
 } as const
-
-/**
- * `list_tasks` 单轮回填上限（事实源 = 后端 `AiTools.LIST_TASKS_MAX_ROWS`，2026-10-31 由 20 调为 50）。
- * 截断用例造到上限 + 2 条才会看到 `resultview-truncated`。
- */
-export const LIST_TASKS_MAX_ROWS = 50
 
 export interface ApiEnvelope<T> {
   success?: boolean
@@ -151,7 +144,7 @@ export interface TaskRow {
   status?: string
 }
 
-/** 任务列表（视图与任务中心同源的真数据面；`GET /api/tasks` 回 Spring `Page` 而不是数组）。 */
+/** 任务列表（共享 REST 夹具；`GET /api/tasks` 回 Spring `Page` 而不是数组）。 */
 export async function listTasks(request: APIRequestContext, size = 200): Promise<TaskRow[]> {
   // 行形状是 TaskSummary（`{task:{id,…}, itemCount, fileCount}`），不是裸 Task
   const page = await apiGet<Array<{ task?: TaskRow } & TaskRow> | { content?: Array<{ task?: TaskRow } & TaskRow> }>(
@@ -162,7 +155,7 @@ export async function listTasks(request: APIRequestContext, size = 200): Promise
   return rows.map((row) => row.task ?? row)
 }
 
-/** 造一条任务（Z 域视图夹具）。 */
+/** 造一条任务（E10 等夹具）。 */
 export async function createTask(request: APIRequestContext, title: string, type = 'EXPORT'): Promise<TaskRow> {
   const res = await request.post(`${NFEZUI_API}/api/tasks`, { data: { type, title } })
   if (!res.ok()) throw new Error(`POST /api/tasks => HTTP ${res.status()} ${await res.text()}`)
@@ -170,16 +163,6 @@ export async function createTask(request: APIRequestContext, title: string, type
   const row = (json.data ?? json) as TaskRow
   if (!row || typeof row.id !== 'number') throw new Error('POST /api/tasks 未返回任务 id')
   return row
-}
-
-/** 删光任务（Z-04 空视图的唯一真实来源）。 */
-export async function deleteAllTasks(request: APIRequestContext): Promise<number> {
-  let removed = 0
-  for (const task of await listTasks(request)) {
-    const res = await request.delete(`${NFEZUI_API}/api/tasks/${task.id}`)
-    if (res.ok()) removed += 1
-  }
-  return removed
 }
 
 /** 面板内可见文本（用于 CJK 残留扫描）。 */
@@ -214,7 +197,7 @@ export async function lastToolCallId(page: Page): Promise<string> {
   return testId.replace('card-title-', '')
 }
 
-/** 展开工具卡卡体（结果视图 / 明细在 `block-body-*` 里，完成态的卡默认收起）。 */
+/** 展开工具卡卡体（明细在 `block-body-*` 里，完成态的卡默认收起）。 */
 export async function expandToolCard(page: Page, toolCallId: string): Promise<void> {
   const card = page.locator(`[data-testid="tool-card-${toolCallId}"]`)
   await expect(card).toBeVisible({ timeout: 60_000 })

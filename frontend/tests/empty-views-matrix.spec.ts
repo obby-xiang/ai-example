@@ -5,8 +5,7 @@
  * （Element Plus 表族 stub + store 的 API 桩），与 `empty-panel-matrix.spec.ts` 的
  * 面板桩混在一起会把两套 mock 工厂搅成一团。
  *
- * <p>既有覆盖对照：`resultview-renderer.spec.ts` 锁的是**视图块**（`resultView` 的 empty 文案），
- * 不是页面；`task-center-view.spec.ts` 锁的是**静止性与手动刷新**，从不渲染空列表形态。
+ * <p>既有覆盖对照：`task-center-view.spec.ts` 锁的是**静止性与手动刷新**，从不渲染空列表形态。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'

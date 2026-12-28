@@ -174,7 +174,7 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
         [
           { kind: 'text', seg: 0, text: '', streaming: false },
           { kind: 'tool', seg: 1, toolCallId: 'c1', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":1}', timeoutSeconds: 120, requiresAction: true },
-          { kind: 'tool', seg: 2, toolCallId: 'c2', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded', requiresAction: false }
+          { kind: 'tool', seg: 2, toolCallId: 'c2', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', requiresAction: false }
         ],
         { toolCallId: 'c1', name: 'start_export', kind: 'CONFIRM', args: { taskId: 1 }, rawArgs: '{"taskId":1}', status: 'pending' }
       )
@@ -246,7 +246,7 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
 
     // D-C10（原 :106-115 位置断言改写）：块分派下挂起卡（含确认子块）仍在 c2 工具卡之前
     const pendingCard = html.indexOf('pending-card-c1')
-    const otherTool = html.indexOf('列出任务')
+    const otherTool = html.indexOf('读取工作区状态')
     expect(pendingCard).toBeGreaterThanOrEqual(0)
     expect(otherTool).toBeGreaterThan(pendingCard)
     wrapper.unmount()
@@ -545,10 +545,10 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
       buildMessage(
         [
           { kind: 'tool', seg: 0, toolCallId: 'c1', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":1}', timeoutSeconds: 120, requiresAction: true },
-          { kind: 'tool', seg: 1, toolCallId: 'f1', name: 'list_tasks', kind2: 'FRONTEND', status: 'pending', args: '{}', timeoutSeconds: 120, requiresAction: true }
+          { kind: 'tool', seg: 1, toolCallId: 'f1', name: 'get_workspace_state', kind2: 'FRONTEND', status: 'pending', args: '{}', timeoutSeconds: 120, requiresAction: true }
         ],
         // 最近 requiresAction 段是 FRONTEND：旧 confirm() 取 pendingToolCall 会把 f1 发到 /api/ai/confirm
-        { toolCallId: 'f1', name: 'list_tasks', kind: 'FRONTEND', args: {}, rawArgs: '{}', status: 'pending' }
+        { toolCallId: 'f1', name: 'get_workspace_state', kind: 'FRONTEND', args: {}, rawArgs: '{}', status: 'pending' }
       )
     ])
     const store = useAiStore()
@@ -609,15 +609,15 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     const wrapper = await mountPanel([
       buildMessage(
         [
-          { kind: 'tool', seg: 0, toolCallId: 'f1', name: 'list_tasks', kind2: 'FRONTEND', status: 'pending', args: '{}', timeoutSeconds: 120, requiresAction: true }
+          { kind: 'tool', seg: 0, toolCallId: 'f1', name: 'get_workspace_state', kind2: 'FRONTEND', status: 'pending', args: '{}', timeoutSeconds: 120, requiresAction: true }
         ],
-        { toolCallId: 'f1', name: 'list_tasks', kind: 'FRONTEND', args: {}, rawArgs: '{}', status: 'pending' }
+        { toolCallId: 'f1', name: 'get_workspace_state', kind: 'FRONTEND', args: {}, rawArgs: '{}', status: 'pending' }
       )
     ])
     // R-163 T2 口径：映射摘要以工具名打头；问题1 偏差修正批项 3 起，
     // 显示层按前缀剥掉工具名 —— 剥后为空 ⇒ 摘要位不渲，
     // 工具名标签本体仍恰一次（按标签边界计数）。
-    expect(wrapper.html().split('>列出任务<').length - 1).toBe(1)
+    expect(wrapper.html().split('>读取工作区状态<').length - 1).toBe(1)
     expect(wrapper.find('[data-testid="tool-summary-f1"]').text()).toBe('')
     wrapper.unmount()
   })
@@ -626,9 +626,9 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     const wrapper = await mountPanel([
       buildMessage(
         [
-          { kind: 'tool', seg: 0, toolCallId: 'e1', name: 'list_tasks', kind2: 'FRONTEND', status: 'expired', args: '{}', requiresAction: true }
+          { kind: 'tool', seg: 0, toolCallId: 'e1', name: 'get_workspace_state', kind2: 'FRONTEND', status: 'expired', args: '{}', requiresAction: true }
         ],
-        { toolCallId: 'e1', name: 'list_tasks', kind: 'FRONTEND', args: {}, rawArgs: '{}', status: 'pending' }
+        { toolCallId: 'e1', name: 'get_workspace_state', kind: 'FRONTEND', args: {}, rawArgs: '{}', status: 'pending' }
       )
     ])
     expect(wrapper.text()).toContain('会话已失效')
@@ -639,7 +639,7 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     const wrapper = await mountPanel([
       buildMessage(
         [
-          { kind: 'tool', seg: 0, toolCallId: 'b1', name: 'list_tasks', kind2: 'CONFIRM', status: 'blocked', args: '{}', requiresAction: false }
+          { kind: 'tool', seg: 0, toolCallId: 'b1', name: 'get_workspace_state', kind2: 'CONFIRM', status: 'blocked', args: '{}', requiresAction: false }
         ],
         null
       )
@@ -723,9 +723,9 @@ describe('批4④：折叠块渲染与展开态三态承诺', () => {
     const wrapper = await mountPanel([
       buildMessage([
         { kind: 'text', seg: 0, text: '前言', streaming: false },
-        { kind: 'tool', seg: 1, toolCallId: 'a', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded', result: '任务清单', requiresAction: false },
+        { kind: 'tool', seg: 1, toolCallId: 'a', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', result: '任务清单', requiresAction: false },
         { kind: 'tool', seg: 2, toolCallId: 'b', name: 'list_config_defs', kind2: 'BACKEND', status: 'succeeded', result: '定义清单', requiresAction: false },
-        { kind: 'tool', seg: 3, toolCallId: 'c', name: 'check_job_status', kind2: 'BACKEND', status: 'succeeded', result: '作业详情', requiresAction: false },
+        { kind: 'tool', seg: 3, toolCallId: 'c', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', result: '作业详情', requiresAction: false },
         { kind: 'text', seg: 4, text: '后语', streaming: false }
       ])
     ])
@@ -735,13 +735,13 @@ describe('批4④：折叠块渲染与展开态三态承诺', () => {
     expect(cards).toHaveLength(3)
     expect(cards.map((c) => c.attributes('data-testid'))).toEqual(['tool-card-a', 'tool-card-b', 'tool-card-c'])
     // 卡头折叠单行 = 工具名 + 状态 tag（「已成功」在折叠行可见）
-    expect(cards[0].text()).toContain('列出任务')
+    expect(cards[0].text()).toContain('读取工作区状态')
     expect(cards[0].text()).toContain('已成功')
     // 正文永不进卡：卡内不含前言/后语文案；段序保持（a 卡在两段正文之间）
     expect(cards[0].text()).not.toContain('前言')
     expect(cards[0].text()).not.toContain('后语')
     const rendered = wrapper.text()
-    expect(rendered.indexOf('后语')).toBeGreaterThan(rendered.indexOf('列出任务'))
+    expect(rendered.indexOf('后语')).toBeGreaterThan(rendered.indexOf('读取工作区状态'))
     // 全部已终态 ⇒ 每卡默认折叠（v-show 隐藏）
     expect(wrapper.find('[data-testid="block-toggle-a-1:a"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="block-body-a-1:a"]').attributes('style')).toContain('display: none')
@@ -751,8 +751,8 @@ describe('批4④：折叠块渲染与展开态三态承诺', () => {
   it('D6②改判（R-154）：手动展开的卡，后续帧使其 defaultExpanded 转折叠（running→succeeded）也不得自动收起', async () => {
     const store = useAiStore()
     const message = buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 'run1', name: 'list_tasks', kind2: 'BACKEND', status: 'running', result: '进行中…', requiresAction: false },
-      { kind: 'tool', seg: 1, toolCallId: 'run2', name: 'check_job_status', kind2: 'BACKEND', status: 'running', result: '进行中…', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 'run1', name: 'get_workspace_state', kind2: 'BACKEND', status: 'running', result: '进行中…', requiresAction: false },
+      { kind: 'tool', seg: 1, toolCallId: 'run2', name: 'get_workspace_state', kind2: 'BACKEND', status: 'running', result: '进行中…', requiresAction: false }
     ])
     store.messages = [message]
     store.historyLoaded = true
@@ -777,8 +777,8 @@ describe('批4④：折叠块渲染与展开态三态承诺', () => {
   it('D6②反向：用户手动展开已终态组后，后续帧不得使其自动折叠', async () => {
     const store = useAiStore()
     const message = buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 'done1', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded', result: '任务清单', requiresAction: false },
-      { kind: 'tool', seg: 1, toolCallId: 'done2', name: 'check_job_status', kind2: 'BACKEND', status: 'succeeded', result: '作业详情', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 'done1', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', result: '任务清单', requiresAction: false },
+      { kind: 'tool', seg: 1, toolCallId: 'done2', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', result: '作业详情', requiresAction: false }
     ])
     store.messages = [message]
     store.historyLoaded = true
@@ -850,9 +850,9 @@ describe('批4④：折叠块渲染与展开态三态承诺', () => {
   it('R-154 改判（S6 修订）：段 reason 非空的卡也默认折叠；已决 GF 的 reason 落只读卡卡面（无需展开）', async () => {
     const wrapper = await mountPanel([
       buildMessage([
-        { kind: 'tool', seg: 0, toolCallId: 'x1', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded', result: '任务清单', requiresAction: false },
+        { kind: 'tool', seg: 0, toolCallId: 'x1', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', result: '任务清单', requiresAction: false },
         { kind: 'tool', seg: 1, toolCallId: 'g1', name: 'generative_form', kind2: 'FRONTEND', status: 'cancelled', requiresAction: false, reason: '取消回灌未送达（网络异常），后端将在超时后自动收尾' },
-        { kind: 'tool', seg: 2, toolCallId: 'x2', name: 'check_job_status', kind2: 'BACKEND', status: 'succeeded', result: '作业详情', requiresAction: false }
+        { kind: 'tool', seg: 2, toolCallId: 'x2', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', result: '作业详情', requiresAction: false }
       ])
     ])
     // R-154：reason 非空不再是默认展开判据 —— 有内容的卡各自独立、均默认折叠
@@ -889,7 +889,7 @@ describe('批3③b：一卡全生命周期 —— 重投 / 新宿主 / 历史整
     return buildMessage([
       { kind: 'text', seg: 0, text: '上一轮正文', streaming: false },
       {
-        kind: 'tool', seg: 1, toolCallId: 'r1', name: 'list_tasks', kind2: 'FRONTEND',
+        kind: 'tool', seg: 1, toolCallId: 'r1', name: 'get_workspace_state', kind2: 'FRONTEND',
         status: 'unknown', args: '{}', result: '本次调用结局未知', reason: null, requiresAction: false
       }
     ])
@@ -905,7 +905,7 @@ describe('批3③b：一卡全生命周期 —— 重投 / 新宿主 / 历史整
     await wrapper.vm.$nextTick()
 
     store.handleFrame({
-      type: 'frontend_tool_request', toolCallId: 'r1', name: 'list_tasks', args: '{}',
+      type: 'frontend_tool_request', toolCallId: 'r1', name: 'get_workspace_state', args: '{}',
       timeoutSeconds: 120, runId: 'run-1', seq: '2'
     }, old.id)
     await wrapper.vm.$nextTick()
@@ -914,7 +914,7 @@ describe('批3③b：一卡全生命周期 —— 重投 / 新宿主 / 历史整
     const segments = store.messages.flatMap((m) => m.parts.filter((p) => p.kind === 'tool' && p.toolCallId === 'r1'))
     expect(segments).toHaveLength(1)
     // G-C5：卡内容断言（防空转假绿）——旧卡仍在 DOM 且带工具名
-    expect(wrapper.text()).toContain('列出任务')
+    expect(wrapper.text()).toContain('读取工作区状态')
     wrapper.unmount()
   })
 
@@ -925,15 +925,15 @@ describe('批3③b：一卡全生命周期 —— 重投 / 新宿主 / 历史整
     api.reattachRun.mockImplementation((_runId: string, options: { onFrame: (frame: never) => void }) => {
       // 全量回放现场：request / suspended / 终态帧都到达新宿主
       options.onFrame({
-        type: 'frontend_tool_request', toolCallId: 'r1', name: 'list_tasks', args: '{}',
+        type: 'frontend_tool_request', toolCallId: 'r1', name: 'get_workspace_state', args: '{}',
         timeoutSeconds: 120, runId: 'run-x', seq: '11'
       } as never)
       options.onFrame({
         type: 'suspended', runId: 'run-x', seq: '12',
-        toolCalls: [{ toolCallId: 'r1', name: 'list_tasks', type: 'function', kind: 'FRONTEND', arguments: '{}', status: 'PENDING', executed: false }]
+        toolCalls: [{ toolCallId: 'r1', name: 'get_workspace_state', type: 'function', kind: 'FRONTEND', arguments: '{}', status: 'PENDING', executed: false }]
       } as never)
       options.onFrame({
-        type: 'frontend_tool_result', toolCallId: 'r1', name: 'list_tasks',
+        type: 'frontend_tool_result', toolCallId: 'r1', name: 'get_workspace_state',
         executed: true, status: 'FRONTEND_RESULT', result: 'ok', runId: 'run-x', seq: '13'
       } as never)
       return new Promise(() => {})
@@ -958,7 +958,7 @@ describe('批3③b：一卡全生命周期 —— 重投 / 新宿主 / 历史整
         {
           type: 'ASSISTANT',
           text: '历史正文',
-          toolCalls: [{ id: 'h1', name: 'list_tasks', arguments: '{}' }],
+          toolCalls: [{ id: 'h1', name: 'get_workspace_state', arguments: '{}' }],
           toolResponses: [],
           timestamp: '2026-01-01T00:00:00Z'
         }
@@ -1006,7 +1006,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
   it('#2：工具段 truncated ⇒ 「已截断」角标（hover 带原因）+ 输出区纯限高内滚（R-165 S5a 无展开钮）', async () => {
     const wrapper = await mountPanel([
       buildMessage([
-        { kind: 'tool', seg: 0, toolCallId: 'c1', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: '前 64KB 内容…', truncated: true, requiresAction: false }
+        { kind: 'tool', seg: 0, toolCallId: 'c1', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: '前 64KB 内容…', truncated: true, requiresAction: false }
       ])
     ])
     const badge = wrapper.find('[data-testid="truncated-badge"]')
@@ -1029,7 +1029,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
     // 标记派生 —— 不注高（scrollHeight 0）即不溢出
     const wrapper = await mountPanel([
       buildMessage([
-        { kind: 'tool', seg: 0, toolCallId: 'c2', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: '完整结果', requiresAction: false }
+        { kind: 'tool', seg: 0, toolCallId: 'c2', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: '完整结果', requiresAction: false }
       ])
     ])
     expect(wrapper.find('[data-testid="truncated-badge"]').exists()).toBe(false)
@@ -1041,7 +1041,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
     const wrapper = await mountPanelWith([
       buildMessage([
         {
-          kind: 'tool', seg: 0, toolCallId: 'nc1', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded',
+          kind: 'tool', seg: 0, toolCallId: 'nc1', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded',
           args: '{}', result: '前 64KB…', truncated: true,
           noticeCode: 'frame_truncated', originalChars: 9_000, returnedChars: 3_195, strategy: 'head',
           requiresAction: false
@@ -1057,7 +1057,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
     const modelView = await mountPanelWith([
       buildMessage([
         {
-          kind: 'tool', seg: 0, toolCallId: 'nc2', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded',
+          kind: 'tool', seg: 0, toolCallId: 'nc2', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded',
           args: '{}', result: '全文', truncated: true,
           noticeCode: 'model_view_truncated', originalChars: 25_000, returnedChars: 19_000, strategy: 'head',
           requiresAction: false
@@ -1076,7 +1076,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
     const limit = await mountPanelWith([
       buildMessage([
         {
-          kind: 'tool', seg: 0, toolCallId: 'nc4', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded',
+          kind: 'tool', seg: 0, toolCallId: 'nc4', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded',
           args: '{}', result: '超大结果', truncated: true,
           noticeCode: 'frame_limit_unreached', originalChars: 9_000, returnedChars: 0,
           requiresAction: false
@@ -1091,7 +1091,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
     const legacy = await mountPanelWith([
       buildMessage([
         {
-          kind: 'tool', seg: 0, toolCallId: 'nc3', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded',
+          kind: 'tool', seg: 0, toolCallId: 'nc3', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded',
           args: '{}', result: '旧结果', truncated: true, requiresAction: false
         }
       ])
@@ -1107,7 +1107,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
       const wrapper = await mountPanelWith([
         buildMessage([
           {
-            kind: 'tool', seg: 0, toolCallId: 'ne1', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded',
+            kind: 'tool', seg: 0, toolCallId: 'ne1', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded',
             args: '{}', result: '前 64KB…', truncated: true,
             noticeCode: 'frame_truncated', originalChars: 9_000, returnedChars: 3_195, strategy: 'head',
             requiresAction: false
@@ -1124,7 +1124,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
       const model = await mountPanelWith([
         buildMessage([
           {
-            kind: 'tool', seg: 0, toolCallId: 'ne-model', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded',
+            kind: 'tool', seg: 0, toolCallId: 'ne-model', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded',
             args: '{}', result: '全文', truncated: true,
             noticeCode: 'model_view_truncated', originalChars: 25_000, returnedChars: 19_000, strategy: 'head',
             requiresAction: false
@@ -1141,7 +1141,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
       const limit = await mountPanelWith([
         buildMessage([
           {
-            kind: 'tool', seg: 0, toolCallId: 'ne2', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded',
+            kind: 'tool', seg: 0, toolCallId: 'ne2', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded',
             args: '{}', result: '超大结果', truncated: true,
             noticeCode: 'frame_limit_unreached', originalChars: 9_000, returnedChars: 0,
             requiresAction: false
@@ -1190,7 +1190,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
 
   it('#2 旧帧：无 noticeCode 时按 locale 固定兜底（旧 truncatedReason 文案不再透出）', async () => {
     const legacyPart = {
-      kind: 'tool' as const, seg: 0, toolCallId: 'old1', name: 'list_tasks', kind2: 'BACKEND' as const,
+      kind: 'tool' as const, seg: 0, toolCallId: 'old1', name: 'get_workspace_state', kind2: 'BACKEND' as const,
       status: 'succeeded' as const, args: '{}', result: '旧结果', truncated: true, requiresAction: false
     }
     const zh = await mountPanelWith([buildMessage([legacyPart])])
@@ -1375,7 +1375,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
           returnedChars: 3_195,
           strategy: 'head',
           truncatedReason: '旧帧原因',
-          toolCalls: [{ id: 'h1', name: 'list_tasks', arguments: '{}' }]
+          toolCalls: [{ id: 'h1', name: 'get_workspace_state', arguments: '{}' }]
         },
         {
           type: 'TOOL',
@@ -1383,7 +1383,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
           toolResponses: [
             {
               id: 'h1',
-              name: 'list_tasks',
+              name: 'get_workspace_state',
               responseData: '前 64KB…',
               truncated: true,
               noticeCode: 'model_view_truncated',
@@ -1446,12 +1446,12 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
         {
           type: 'ASSISTANT',
           text: '旧历史正文',
-          toolCalls: [{ id: 'h2', name: 'list_tasks', arguments: '{}' }]
+          toolCalls: [{ id: 'h2', name: 'get_workspace_state', arguments: '{}' }]
         },
         {
           type: 'TOOL',
           text: '',
-          toolResponses: [{ id: 'h2', name: 'list_tasks', responseData: '完整结果' }]
+          toolResponses: [{ id: 'h2', name: 'get_workspace_state', responseData: '完整结果' }]
         }
       ]
     })
@@ -1711,7 +1711,7 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     ])
     gf.id = 'a-gf'
     const plain = buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 't1', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: '任务清单', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 't1', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: '任务清单', requiresAction: false }
     ])
     plain.id = 'a-plain'
 
@@ -1964,7 +1964,7 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     ])
     withArgs.id = 'a-args'
     const noArgs = buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 'c2', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: '任务清单', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 'c2', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: '任务清单', requiresAction: false }
     ])
     noArgs.id = 'a-noargs'
     const wrapper = await mountPanel([withArgs, noArgs])
@@ -1987,11 +1987,11 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
 
   it('S6/ajv11：三空普通工具卡（无参数 / 无输出 / 无原因）⇒ 无 chevron、卡头 disabled 不可点、无展开体', async () => {
     const empty = buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 'z1', name: 'check_job_status', kind2: 'BACKEND', status: 'succeeded', args: '{}', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 'z1', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', args: '{}', requiresAction: false }
     ])
     empty.id = 'a-empty'
     const blank = buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 'z2', name: 'check_job_status', kind2: 'BACKEND', status: 'succeeded', args: '   ', result: '  ', reason: ' ', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 'z2', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', args: '   ', result: '  ', reason: ' ', requiresAction: false }
     ])
     blank.id = 'a-blank'
     const wrapper = await mountPanel([empty, blank])
@@ -2255,7 +2255,7 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
 
   it('#12→S6：args 非 JSON（历史脏数据）⇒ 不渲参数区、不露 raw 文本（红线：任何路径不展示原始 JSON）', async () => {
     const dirty = buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 'j1', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded', args: 'not-json{', result: '结果', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 'j1', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', args: 'not-json{', result: '结果', requiresAction: false }
     ])
     const wrapper = await mountPanel([dirty])
     await wrapper.find('[data-testid="block-toggle-a-1:j1"]').trigger('click')
@@ -3307,15 +3307,15 @@ describe('R-163：Markdown 正文链路 / 白名单 / 工具摘要 / 编辑确�
 
   it('T2：9 态工具卡状态 tag 全出（待执行/调用中/已成功/执行失败/已拒绝/超出当前范围/会话已失效/已取消/结局未知）', async () => {
     const parts: ToolPart[] = [
-      { kind: 'tool', seg: 0, toolCallId: 't1', name: 'list_tasks', kind2: 'BACKEND', status: 'pending', args: '{}', requiresAction: true },
-      { kind: 'tool', seg: 1, toolCallId: 't2', name: 'list_tasks', kind2: 'BACKEND', status: 'running', args: '{}', requiresAction: false },
-      { kind: 'tool', seg: 2, toolCallId: 't3', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded', args: '{"a":1}', result: '成功了', requiresAction: false },
-      { kind: 'tool', seg: 3, toolCallId: 't4', name: 'list_tasks', kind2: 'BACKEND', status: 'failed', args: '{}', requiresAction: false },
-      { kind: 'tool', seg: 4, toolCallId: 't5', name: 'list_tasks', kind2: 'BACKEND', status: 'rejected', args: '{}', requiresAction: false },
-      { kind: 'tool', seg: 5, toolCallId: 't6', name: 'list_tasks', kind2: 'BACKEND', status: 'blocked', args: '{}', requiresAction: false },
-      { kind: 'tool', seg: 6, toolCallId: 't7', name: 'list_tasks', kind2: 'BACKEND', status: 'expired', args: '{}', requiresAction: false },
-      { kind: 'tool', seg: 7, toolCallId: 't8', name: 'list_tasks', kind2: 'BACKEND', status: 'cancelled', args: '{}', requiresAction: false },
-      { kind: 'tool', seg: 8, toolCallId: 't9', name: 'list_tasks', kind2: 'BACKEND', status: 'unknown', args: '{}', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 't1', name: 'get_workspace_state', kind2: 'BACKEND', status: 'pending', args: '{}', requiresAction: true },
+      { kind: 'tool', seg: 1, toolCallId: 't2', name: 'get_workspace_state', kind2: 'BACKEND', status: 'running', args: '{}', requiresAction: false },
+      { kind: 'tool', seg: 2, toolCallId: 't3', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', args: '{"a":1}', result: '成功了', requiresAction: false },
+      { kind: 'tool', seg: 3, toolCallId: 't4', name: 'get_workspace_state', kind2: 'BACKEND', status: 'failed', args: '{}', requiresAction: false },
+      { kind: 'tool', seg: 4, toolCallId: 't5', name: 'get_workspace_state', kind2: 'BACKEND', status: 'rejected', args: '{}', requiresAction: false },
+      { kind: 'tool', seg: 5, toolCallId: 't6', name: 'get_workspace_state', kind2: 'BACKEND', status: 'blocked', args: '{}', requiresAction: false },
+      { kind: 'tool', seg: 6, toolCallId: 't7', name: 'get_workspace_state', kind2: 'BACKEND', status: 'expired', args: '{}', requiresAction: false },
+      { kind: 'tool', seg: 7, toolCallId: 't8', name: 'get_workspace_state', kind2: 'BACKEND', status: 'cancelled', args: '{}', requiresAction: false },
+      { kind: 'tool', seg: 8, toolCallId: 't9', name: 'get_workspace_state', kind2: 'BACKEND', status: 'unknown', args: '{}', requiresAction: false }
     ]
     const wrapper = await mountPanel([buildMessage(parts)])
     // 普通工具 pending 文案 = 「待执行」（「等待确认」只属 HITL）；其余八态文案保持
@@ -4075,7 +4075,7 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
 
     store.messages = [buildMessage(
       [{ kind: 'text', seg: 0, text: '', streaming: false }],
-      { toolCallId: 'pc-1', name: 'list_tasks', kind: 'FRONTEND', args: {}, status: 'pending' }
+      { toolCallId: 'pc-1', name: 'get_workspace_state', kind: 'FRONTEND', args: {}, status: 'pending' }
     )]
     await wrapper.vm.$nextTick()
     expect(isDisabled()).toBe(false)
@@ -4244,7 +4244,7 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     store.suspended = false
     store.messages = [buildMessage(
       [{ kind: 'text', seg: 0, text: '', streaming: false }],
-      { toolCallId: 'pc-send', name: 'list_tasks', kind: 'FRONTEND', args: {}, status: 'pending' }
+      { toolCallId: 'pc-send', name: 'get_workspace_state', kind: 'FRONTEND', args: {}, status: 'pending' }
     )]
     await wrapper.vm.$nextTick()
     const sendAfter = wrapper.find('[data-testid="send-btn"]')
@@ -4755,7 +4755,7 @@ describe('R-165 S5a：复制两态反馈 / 滚动条 / 聚焦环 / 表格双区�
   it('项1/项4：卡片堆叠下外边距体系 + 工具卡输出纯限高内滚（无展开钮）', async () => {
     const wrapper = await mountPanel([
       buildMessage([
-        { kind: 'tool', seg: 0, toolCallId: 's1', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: '结果', requiresAction: false },
+        { kind: 'tool', seg: 0, toolCallId: 's1', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: '结果', requiresAction: false },
         { kind: 'reasoning', seg: 1, text: '思考', streaming: false },
         { kind: 'tool', seg: 2, toolCallId: 's2', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":9}', requiresAction: true }
       ])
@@ -5460,11 +5460,10 @@ describe('问题1 偏差修正批：7 项走样补齐', () => {
       buildMessage([
         // 无参数映射族：摘要 = 工具名本身 ⇒ 剥后为空、摘要位不渲（卡头只读作一次工具名）
         { kind: 'tool', seg: 0, toolCallId: 'c1', name: 'list_config_defs', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: 'ok', requiresAction: false },
-        { kind: 'tool', seg: 1, toolCallId: 'c2', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: 'ok', requiresAction: false },
-        { kind: 'tool', seg: 2, toolCallId: 'c3', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: 'ok', requiresAction: false },
+        { kind: 'tool', seg: 1, toolCallId: 'c2', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: 'ok', requiresAction: false },
+        { kind: 'tool', seg: 2, toolCallId: 'c3', name: 'list_config_defs', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: 'ok', requiresAction: false },
         // 参数族：剥掉同名前缀后只剩参数信息（信息不丢）
-        { kind: 'tool', seg: 3, toolCallId: 'c4', name: 'start_export', kind2: 'BACKEND', status: 'succeeded', args: '{"taskId":12}', result: 'ok', requiresAction: false },
-        { kind: 'tool', seg: 4, toolCallId: 'c5', name: 'get_config_def', kind2: 'BACKEND', status: 'succeeded', args: '{"code":"CURRENCY"}', result: 'ok', requiresAction: false }
+        { kind: 'tool', seg: 3, toolCallId: 'c4', name: 'start_export', kind2: 'BACKEND', status: 'succeeded', args: '{"taskId":12}', result: 'ok', requiresAction: false }
       ])
     ])
     const summary = (id: string) => wrapper.find(`[data-testid="tool-summary-${id}"]`).text()
@@ -5472,7 +5471,6 @@ describe('问题1 偏差修正批：7 项走样补齐', () => {
     expect(summary('c2')).toBe('')
     expect(summary('c3')).toBe('')
     expect(summary('c4')).toBe('（任务 #12）')
-    expect(summary('c5')).toBe('CURRENCY 的完整字段')
     // 卡头整行不再出现「工具名 + 同义摘要」两段：每张卡头里工具名恰一次
     const head = wrapper.find('[data-testid="block-toggle-a-1:c4"]')
     expect(head.text().split('启动导出作业').length - 1).toBe(1)
@@ -5900,66 +5898,16 @@ describe('问题4 composer v2 阶段二：store send outcome 映射', () => {
 })
 
 /**
- * S6 批 2 · 发布冲突卡改由 `ResultViewRenderer` 渲表格（设计稿 §5.3 / §7.1-③）。
- *
- * 判据：
- * - 段上有 `resultView` ⇒ 表格来自渲染器（`resultview-table`），**旧反解表（`conflict-table`）零出现**；
- * - 红字行只留首行摘要（`reasonHeadline`）—— 明细不同屏重复；
- * - 段上没有 `resultView`（旧镜像 / 旧归档）⇒ 旧反解路径照旧（回退路径不删）。
+ * 旧发布冲突表回退（`parsePublishConflicts` 保留）：没有 ResultView 的历史段仍按 reason 反解表格。
  */
-describe('S6 批2 · resultView 渲染（发布冲突首个迁移对象）', () => {
-  const CONFLICT_VIEW = {
-    version: '1.0',
-    id: 'rv-tc-1',
-    revision: 1,
-    kind: 'table' as const,
-    title: 'i18n:resultview.publishConflict.title',
-    status: 'ok' as const,
-    data: {
-      inline: {
-        rows: [
-          { defCode: 'CURRENCY', rowKey: 'GLOBAL', message: '币种精度与主数据不一致' },
-          { defCode: 'TAX_RULE', rowKey: 'PRJ-07', message: '税率区间重叠' }
-        ]
-      }
-    },
-    columns: [
-      { key: 'defCode', type: 'string' as const, label: 'i18n:resultview.publishConflict.col.defCode', width: 4 },
-      { key: 'rowKey', type: 'string' as const, label: 'i18n:resultview.publishConflict.col.rowKey', width: 3 },
-      { key: 'message', type: 'string' as const, label: 'i18n:resultview.publishConflict.col.message', width: 5 }
-    ],
-    a11y: { label: 'i18n:resultview.publishConflict.label', role: 'table' },
-    fallback: { text: 'i18n:resultview.publishConflict.fallback', format: 'plain' as const }
-  }
+describe('旧发布冲突表回退（parsePublishConflicts）', () => {
   const REASON = [
     '发布作业 #317 校验冲突明细（共 2 处）',
     '1. CURRENCY#GLOBAL：币种精度与主数据不一致',
     '2. TAX_RULE#PRJ-07：税率区间重叠'
   ].join('\n')
 
-  it('有 resultView ⇒ 渲染器表格 + 旧反解表零出现 + 红字行只留首行', async () => {
-    const msg = buildMessage([
-      {
-        kind: 'tool', seg: 0, toolCallId: 'rv1', name: 'start_export', kind2: 'BACKEND',
-        status: 'failed', args: '{"taskId":291}', result: '发布作业已启动（作业 #317）…',
-        reason: REASON, requiresAction: false, resultView: CONFLICT_VIEW
-      }
-    ])
-    msg.id = 'a-rv1'
-    const wrapper = await mountPanel([msg])
-    await wrapper.find('[data-testid="block-toggle-a-rv1:rv1"]').trigger('click')
-
-    expect(wrapper.find('[data-testid="resultview-table"]').exists()).toBe(true)
-    // §5.3-4 / §7.2-6：有视图时旧反解表不出现（不同屏双份报同一明细 = 违规）
-    expect(wrapper.find('[data-testid="conflict-table"]').exists()).toBe(false)
-    const err = wrapper.find('[data-testid="tool-error"]')
-    expect(err.text()).toContain('发布作业 #317 校验冲突明细（共 2 处）')
-    expect(err.text()).not.toContain('CURRENCY')
-    expect(wrapper.find('[data-testid="resultview-table"]').text()).toContain('币种精度与主数据不一致')
-    wrapper.unmount()
-  })
-
-  it('无 resultView ⇒ 旧反解路径照旧（回退路径保留）', async () => {
+  it('历史段无 resultView ⇒ 旧反解路径照旧（回退路径保留）', async () => {
     const msg = buildMessage([
       {
         kind: 'tool', seg: 0, toolCallId: 'rv2', name: 'start_export', kind2: 'BACKEND',
@@ -5971,201 +5919,42 @@ describe('S6 批2 · resultView 渲染（发布冲突首个迁移对象）', () 
     const wrapper = await mountPanel([msg])
     await wrapper.find('[data-testid="block-toggle-a-rv2:rv2"]').trigger('click')
 
-    expect(wrapper.find('[data-testid="resultview-table"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="conflict-table"]').exists()).toBe(true)
-    wrapper.unmount()
-  })
-})
-
-/**
- * S6 批2 迁移步④（设计稿 §7.1-④）：**普通工具卡的「输出」区**改由通用渲染器接管。
- *
- * 判据（每条都对应一个「旧形态是否还在」的显式断言，不靠"页面能打开"兜底）：
- * - 有**可渲**视图 ⇒ 表格来自渲染器，**旧原文盒（`tool-output-text`）零出现**（同一份真值不同屏报两次 = N8 违规）；
- * - 无视图 / 视图渲不出（未知 kind、`data.ref` 指不到 JSON、`status=error`）⇒ 旧原文盒照旧，
- *   视图位渲染 `fallback`（不白屏、不抛错）；回退路径**不删**（旧镜像 / 旧归档的段没有视图）。
- *
- * 首个走通的后端工具 = `list_tasks`（后端 `ListTasksResultViewProvider` 认领，行值来自服务层取数）。
- */
-describe('S6 批2 迁移步④ · 工具卡输出区由 resultView 接管（list_tasks 首个）', () => {
-  const LIST_TASKS_VIEW = {
-    version: '1.0',
-    id: 'rv-lt-1',
-    revision: 1,
-    kind: 'table' as const,
-    title: 'i18n:resultview.listTasks.title',
-    status: 'ok' as const,
-    data: {
-      inline: {
-        rows: [
-          { id: 7, type: 'EXPORT', title: '十月导出', step: '导出中', status: 'RUNNING' },
-          { id: 9, type: 'IMPORT', title: '汇率导入', step: '待执行', status: 'PENDING' }
-        ]
-      }
-    },
-    columns: [
-      { key: 'id', type: 'string' as const, label: 'i18n:resultview.listTasks.col.id', width: 1 },
-      { key: 'type', type: 'string' as const, label: 'i18n:resultview.listTasks.col.type', width: 2 },
-      { key: 'title', type: 'string' as const, label: 'i18n:resultview.listTasks.col.title', width: 5 },
-      { key: 'step', type: 'string' as const, label: 'i18n:resultview.listTasks.col.step', width: 2 },
-      { key: 'status', type: 'string' as const, label: 'i18n:resultview.listTasks.col.status', width: 2 }
-    ],
-    fallback: { text: 'i18n:resultview.listTasks.fallback', format: 'plain' as const },
-    meta: { catalogId: 'configmgr/resultview/v1', source: 'list_tasks' }
-  }
-  /** 后端 `AiTools#listTasks` 的文本投影（模型侧那份）：若卡面同时渲它 = 同一份真值报两次。 */
-  const LIST_TASKS_RESULT = [
-    '共 2 条任务（按创建时间倒序）',
-    '- #7 [EXPORT] 十月导出（导出中）',
-    '- #9 [IMPORT] 汇率导入（待执行）'
-  ].join('\n')
-
-  function listTasksPart(extra: Partial<ToolPart> = {}): ToolPart {
-    return {
-      kind: 'tool', seg: 0, toolCallId: 'lt1', name: 'list_tasks', kind2: 'BACKEND',
-      status: 'succeeded', args: '{}', result: LIST_TASKS_RESULT, requiresAction: false,
-      ...extra
-    }
-  }
-
-  it('有可渲视图 ⇒ 表格来自渲染器（只渲一次），旧原文盒零出现', async () => {
-    const msg = buildMessage([listTasksPart({ resultView: LIST_TASKS_VIEW as never })])
-    msg.id = 'a-lt1'
-    const wrapper = await mountPanel([msg])
-    await wrapper.find('[data-testid="block-toggle-a-lt1:lt1"]').trigger('click')
-
-    const tables = wrapper.findAll('[data-testid="resultview-table"]')
-    expect(tables).toHaveLength(1)
-    expect(tables[0].text()).toContain('十月导出')
-    expect(tables[0].text()).toContain('汇率导入')
-    // §5.3-4 / §7.2-6 的同源负断言在"输出区"这一层的落法：原文盒零出现
-    expect(wrapper.find('[data-testid="tool-output-text"]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('- #7 [EXPORT]')
-    wrapper.unmount()
-  })
-
-  it('无视图（旧镜像 / 未认领工具）⇒ 旧原文盒照旧，不出现空表', async () => {
-    const msg = buildMessage([listTasksPart()])
-    msg.id = 'a-lt2'
-    const wrapper = await mountPanel([msg])
-    await wrapper.find('[data-testid="block-toggle-a-lt2:lt1"]').trigger('click')
-
-    const out = wrapper.find('[data-testid="tool-output-text"]')
-    expect(out.exists()).toBe(true)
-    expect(out.text()).toContain('- #7 [EXPORT] 十月导出（导出中）')
-    expect(wrapper.find('[data-testid="resultview-table"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="resultview-fallback"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('视图渲不出（data.ref 指不到 JSON）⇒ 原文盒保留 + 视图位渲 fallback（不白屏）', async () => {
-    const msg = buildMessage([listTasksPart({
-      resultView: { ...LIST_TASKS_VIEW, id: 'rv-lt-3', data: { ref: '/rows' } } as never
-    })])
-    msg.id = 'a-lt3'
-    const wrapper = await mountPanel([msg])
-    await wrapper.find('[data-testid="block-toggle-a-lt3:lt1"]').trigger('click')
-
-    expect(wrapper.find('[data-testid="tool-output-text"]').text()).toContain('- #9 [IMPORT]')
-    expect(wrapper.find('[data-testid="resultview-table"]').exists()).toBe(false)
-    const fallback = wrapper.find('[data-testid="resultview-fallback"]')
-    expect(fallback.exists()).toBe(true)
-    expect(fallback.text()).toContain('任务列表无法以表格展示')
-    wrapper.unmount()
-  })
-
-  it('status=error（视图构造失败但工具成功）⇒ 原文盒保留（原文比一句错误更可信）', async () => {
-    const msg = buildMessage([listTasksPart({
-      resultView: {
-        ...LIST_TASKS_VIEW,
-        id: 'rv-lt-4',
-        status: 'error' as const,
-        error: { code: 'FRAME_PAYLOAD_INVALID', message: '视图数据无法解析' }
-      } as never
-    })])
-    msg.id = 'a-lt4'
-    const wrapper = await mountPanel([msg])
-    await wrapper.find('[data-testid="block-toggle-a-lt4:lt1"]').trigger('click')
-
-    expect(wrapper.find('[data-testid="tool-output-text"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="resultview-table"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('零任务（真实帧载荷 2026-10-22 实调）⇒ 空态文案不得读成"无法以表格展示"', async () => {    // 逐字取自运行中后端的一次真调 tool_result.resultView（未改一字，作为契约形状对账样本）
-    const REAL_EMPTY_VIEW = {
-      version: '1.0',
-      id: 'rv-call_00_wbyosyxrCozTmlXF3lvi6883',
-      revision: 1,
-      kind: 'table' as const,
-      title: 'i18n:resultview.listTasks.title',
-      status: 'empty' as const,
-      data: { inline: { rows: [] } },
-      columns: [
-        { key: 'id', type: 'string' as const, label: 'i18n:resultview.listTasks.col.id', width: 1 },
-        { key: 'type', type: 'string' as const, label: 'i18n:resultview.listTasks.col.type', width: 2 },
-        { key: 'title', type: 'string' as const, label: 'i18n:resultview.listTasks.col.title', width: 5 },
-        { key: 'step', type: 'string' as const, label: 'i18n:resultview.listTasks.col.step', width: 2 },
-        { key: 'status', type: 'string' as const, label: 'i18n:resultview.listTasks.col.status', width: 2 }
-      ],
-      empty: { text: 'i18n:resultview.listTasks.fallback' },
-      a11y: { label: 'i18n:resultview.listTasks.title', role: 'table' },
-      fallback: { text: 'i18n:resultview.listTasks.fallback', format: 'plain' as const },
-      meta: { catalogId: 'configmgr/resultview/v1', source: 'list_tasks' }
-    }
-    const msg = buildMessage([listTasksPart({
-      resultView: REAL_EMPTY_VIEW as never,
-      result: '当前没有任务，可以创建一个新任务'
-    })])
-    msg.id = 'a-lt5'
-    const wrapper = await mountPanel([msg])
-    await wrapper.find('[data-testid="block-toggle-a-lt5:lt1"]').trigger('click')
-
-    expect(wrapper.find('[data-testid="resultview-table"]').exists()).toBe(false)
-    const empty = wrapper.find('[data-testid="resultview-empty"]')
-    expect(empty.exists()).toBe(true)
-    // 空 ≠ 失败：该帧的 empty.text 复用了失败出口文案，归一化后必须是中性空态
-    expect(empty.text()).toBe('没有可展示的记录')
-    expect(wrapper.text()).not.toContain('无法以表格展示')
-    wrapper.unmount()
-  })
-
-  /**
-   * 语义变更（单列）：视图接管输出后，**原文盒在冲突卡上也不再出现** —— 判据只有一条
-   * （视图是否可渲），不按工具分叉。红字行仍只留首行摘要（§5.3-1），明细只由表格承载。
-   */
-  it('发布冲突卡：有视图时原文盒让位，红字行仍是首行摘要（单一判据、不按工具分叉）', async () => {
-    const msg = buildMessage([
-      {
-        kind: 'tool', seg: 0, toolCallId: 'rv3', name: 'start_export', kind2: 'BACKEND',
-        status: 'failed', args: '{"taskId":291}', result: '发布作业已启动（作业 #317）…',
-        reason: '发布作业 #317 校验冲突明细（共 1 处）\n1. CURRENCY#GLOBAL：币种精度与主数据不一致',
-        requiresAction: false,
-        resultView: {
-          version: '1.0', id: 'rv-rv3', revision: 1, kind: 'table' as const, status: 'ok' as const,
-          data: { inline: { rows: [{ defCode: 'CURRENCY', rowKey: 'GLOBAL', message: '币种精度与主数据不一致' }] } },
-          columns: [
-            { key: 'defCode', type: 'string' as const },
-            { key: 'rowKey', type: 'string' as const },
-            { key: 'message', type: 'string' as const }
-          ],
-          fallback: { text: 'i18n:resultview.publishConflict.fallback', format: 'plain' as const }
-        } as never
-      }
-    ])
-    msg.id = 'a-rv3'
-    const wrapper = await mountPanel([msg])
-    await wrapper.find('[data-testid="block-toggle-a-rv3:rv3"]').trigger('click')
-
-    expect(wrapper.find('[data-testid="resultview-table"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="conflict-table"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="tool-output-text"]').exists()).toBe(false)
     const err = wrapper.find('[data-testid="tool-error"]')
-    expect(err.text()).toContain('校验冲突明细（共 1 处）')
+    expect(err.text()).toContain('发布作业 #317 校验冲突明细（共 2 处）')
     expect(err.text()).not.toContain('CURRENCY')
     wrapper.unmount()
   })
+
+  it('历史已删除三工具不渲染工具卡或空白“其他操作”', async () => {
+    const wrapper = await mountPanel([
+      buildMessage([
+        {
+          kind: 'tool', seg: 0, toolCallId: 'old-get', name: 'get_config_def', kind2: 'BACKEND',
+          status: 'succeeded', args: '{"code":"CURRENCY"}', result: '配置定义: CURRENCY', requiresAction: false
+        },
+        {
+          kind: 'tool', seg: 1, toolCallId: 'old-list', name: 'list_tasks', kind2: 'BACKEND',
+          status: 'succeeded', args: '{}', result: '任务清单', requiresAction: false
+        },
+        {
+          kind: 'tool', seg: 2, toolCallId: 'old-job', name: 'check_job_status', kind2: 'BACKEND',
+          status: 'succeeded', args: '{"jobId":41}', result: '作业详情',
+          target: { jobId: '41', jobStatus: 'FAILED' }, requiresAction: false
+        }
+      ])
+    ])
+
+    expect(wrapper.findAll('[data-testid^="tool-card-"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('其他操作')
+    expect(wrapper.text()).not.toContain('读取配置定义')
+    expect(wrapper.text()).not.toContain('读取工作区状态')
+    expect(wrapper.text()).not.toContain('查询作业状态')
+    wrapper.unmount()
+  })
 })
+
+/** 旧发布冲突表回退的直接断言见上方「旧发布冲突表回退（parsePublishConflicts）」。 */
 
 /**
  * 确认卡：当前没有 P 类工具，普通确认卡（如 `start_export`）无复选框、批准立即可点。
@@ -6732,8 +6521,8 @@ describe('#14 思考正文复用 Markdown 管线', () => {
 describe('畸形 handler unknown：内部结局保留，UI 不显示未知状态标签', () => {
   it('status=unknown 的工具卡不渲染状态徽标；相邻 succeeded 仍显示已完成', async () => {
     const wrapper = await mountPanel([buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 'u-unknown', name: 'list_tasks', kind2: 'BACKEND', status: 'unknown', args: '{}', result: '执行结果未确认', requiresAction: false },
-      { kind: 'tool', seg: 1, toolCallId: 'u-ok', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: 'ok', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 'u-unknown', name: 'get_workspace_state', kind2: 'BACKEND', status: 'unknown', args: '{}', result: '执行结果未确认', requiresAction: false },
+      { kind: 'tool', seg: 1, toolCallId: 'u-ok', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: 'ok', requiresAction: false }
     ])])
 
     expect(wrapper.find('[data-testid="tool-card-u-unknown"]').exists()).toBe(true)
@@ -6745,8 +6534,8 @@ describe('畸形 handler unknown：内部结局保留，UI 不显示未知状态
 describe('TOOL_ALREADY_CLAIMED 仅按结构化 userTextCode 隐藏', () => {
   it('文本含 token 但无 userTextCode 的 blocked 段可见；带结构化码才隐藏', async () => {
     const wrapper = await mountPanel([buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 'claim-text', name: 'list_tasks', kind2: 'BACKEND', status: 'blocked', args: '{}', result: 'TOOL_ALREADY_CLAIMED', requiresAction: false },
-      { kind: 'tool', seg: 1, toolCallId: 'claim-code', name: 'list_tasks', kind2: 'BACKEND', status: 'blocked', args: '{}', result: '', userTextCode: 'TOOL_ALREADY_CLAIMED', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 'claim-text', name: 'get_workspace_state', kind2: 'BACKEND', status: 'blocked', args: '{}', result: 'TOOL_ALREADY_CLAIMED', requiresAction: false },
+      { kind: 'tool', seg: 1, toolCallId: 'claim-code', name: 'get_workspace_state', kind2: 'BACKEND', status: 'blocked', args: '{}', result: '', userTextCode: 'TOOL_ALREADY_CLAIMED', requiresAction: false }
     ])])
 
     expect(wrapper.find('[data-testid="tool-card-claim-text"]').exists()).toBe(true)
@@ -6915,7 +6704,7 @@ describe('2026-12-25 · start_review 全状态不展示普通工具卡；未登�
         args: '{"taskId":3}', result: '已受理提交复核，等待复核人处理', requiresAction: false
       },
       {
-        kind: 'tool', seg: 2, toolCallId: 'other-ok', name: 'list_tasks', kind2: 'BACKEND', status: 'succeeded',
+        kind: 'tool', seg: 2, toolCallId: 'other-ok', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded',
         args: '{}', result: '任务清单', requiresAction: false
       },
       {
@@ -6928,7 +6717,7 @@ describe('2026-12-25 · start_review 全状态不展示普通工具卡；未登�
     expect(wrapper.text()).not.toContain('其他操作')
     expect(wrapper.find('[data-testid="msg-bubble-a-1"]').text()).toContain('已提交复核。')
     expect(wrapper.find('[data-testid="tool-card-other-ok"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('列出任务')
+    expect(wrapper.text()).toContain('读取工作区状态')
     expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="card-title-gf-review"]').text()).toBe('提交复核')
     const store = useAiStore()

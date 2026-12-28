@@ -10,9 +10,8 @@
  * 的 WeakMap 缓存（同一段同一帧只解析一次）。
  *
  * 全集来源（逐个核名，非凭猜）：
- * - 后端 @Tool（AiTools.java）：list_config_defs / get_config_def / list_tasks /
- *   get_workspace_state / check_job_status / create_task / start_export /
- *   download_export_files / navigate_to / generative_form
+ * - 后端 @Tool（AiTools.java）：list_config_defs / get_workspace_state / create_task /
+ *   start_export / download_export_files / navigate_to / generative_form
  * - 前端工具（utils/frontend-tools.ts 执行器）：navigate_to（别名 open_page / restore_task）、
  *   download_export_files、generative_form、cancel_job、download、refresh_tasks
  */
@@ -79,18 +78,8 @@ function summaryFor(name: string, args: ToolArgs): string | null {
       const level = str(args, 'level')
       return level ? optional('tool.list_config_defs.withLevel', { level: configLevelText(level) }) : optional('tool.list_config_defs.summary')
     }
-    case 'get_config_def': {
-      const code = str(args, 'code')
-      return code ? optional('tool.get_config_def.withCode', { code }) : optional('tool.get_config_def.summary')
-    }
-    case 'list_tasks':
-      return optional('tool.list_tasks.summary')
     case 'get_workspace_state':
       return optional('tool.get_workspace_state.summary')
-    case 'check_job_status': {
-      const jobId = num(args, 'jobId')
-      return jobId ? optional('tool.check_job_status.withJob', { jobId }) : optional('tool.check_job_status.summary')
-    }
     case 'create_task': {
       const label = taskTypeLabel(args)
       const title = str(args, 'title')

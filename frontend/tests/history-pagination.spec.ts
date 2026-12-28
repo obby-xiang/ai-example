@@ -217,8 +217,8 @@ describe('分页 · 加载更早的跨页配对接线', () => {
   it('页边界切开 call 与 TOOL：loadEarlierHistory 用窗口原始条目回填结果', async () => {
     const entries: AiHistoryMessage[] = [
       { type: 'USER', text: 'q-0' },
-      { type: 'ASSISTANT', text: '', toolCalls: [{ id: 'c1', name: 'list_tasks', arguments: '{}' }] },
-      { type: 'TOOL', text: '', toolResponses: [{ id: 'c1', name: 'list_tasks', responseData: '{"ok":1}' }] },
+      { type: 'ASSISTANT', text: '', toolCalls: [{ id: 'c1', name: 'get_workspace_state', arguments: '{}' }] },
+      { type: 'TOOL', text: '', toolResponses: [{ id: 'c1', name: 'get_workspace_state', responseData: '{"ok":1}' }] },
       { type: 'ASSISTANT', text: 'a-3' }
     ]
     api.history.mockImplementation((_sid: string, page: { offset: number; limit: number }) => Promise.resolve({
@@ -257,11 +257,11 @@ describe('分页 · 加载更早的跨页配对接线', () => {
 })
 
 describe('分页 · 跨页 TOOL 配对', () => {
-  function callEntry(id: string, name = 'list_tasks'): AiHistoryMessage {
+  function callEntry(id: string, name = 'get_workspace_state'): AiHistoryMessage {
     return { type: 'ASSISTANT', text: '', toolCalls: [{ id, name, arguments: '{}' }] }
   }
 
-  function toolEntry(id: string, payload: string, name = 'list_tasks'): AiHistoryMessage {
+  function toolEntry(id: string, payload: string, name = 'get_workspace_state'): AiHistoryMessage {
     return { type: 'TOOL', text: '', toolResponses: [{ id, name, responseData: payload }] }
   }
 

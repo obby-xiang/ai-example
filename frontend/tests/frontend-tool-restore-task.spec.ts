@@ -130,7 +130,7 @@ describe('restore_task：类型以服务端为准（IMPORT 任务进导入向导
 
     expect(push).not.toHaveBeenCalled()
     expect(execution.outcome).toBe('failed')
-    expect(execution.result).toBe('无法确认任务 #8 的类型，本次未导航；请用 list_tasks 核对任务号，或由用户在任务中心打开。')
+    expect(execution.result).toBe('无法确认任务 #8 的类型，本次未导航；请在任务中心核对任务号并打开目标任务。')
   })
 
   it('restoreWizard：类型未知 ⇒ 返回 null，不生成 EXPORT 路由', async () => {
@@ -288,7 +288,7 @@ describe('冷缓存：类型缓存优先、未命中查一次、查不到不导�
 
     expect(push).not.toHaveBeenCalled()
     expect(execution.outcome).toBe('failed')
-    expect(execution.result).toBe('无法确认任务 #42 的类型，本次未导航；请用 list_tasks 核对任务号，或由用户在任务中心打开。')
+    expect(execution.result).toBe('无法确认任务 #42 的类型，本次未导航；请在任务中心核对任务号并打开目标任务。')
   })
 
   it('契约层 restore_task 未带 taskType ⇒ 当场用 ensureTaskType 定页（不按列表兜底）', async () => {
@@ -514,7 +514,7 @@ describe('ensureTaskType：有限退避（200ms / 400ms，共 3 次）', () => {
     expect(api.getTask).toHaveBeenCalledTimes(1)
     expect(push).not.toHaveBeenCalled()
     expect(execution.outcome).toBe('failed')
-    expect(execution.result).toBe('无法确认任务 #62 的类型，本次未导航；请用 list_tasks 核对任务号，或由用户在任务中心打开。')
+    expect(execution.result).toBe('无法确认任务 #62 的类型，本次未导航；请在任务中心核对任务号并打开目标任务。')
     expect(useTaskStore().knownTaskTypes[62]).toBeUndefined()
   })
 

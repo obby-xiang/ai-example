@@ -24,7 +24,7 @@ function makeTool(overrides: Partial<ToolPart> = {}): ToolPart {
     kind: 'tool',
     seg: seq,
     toolCallId: `tc-cache-${seq}`,
-    name: 'list_tasks',
+    name: 'get_workspace_state',
     kind2: 'BACKEND',
     status: 'succeeded',
     requiresAction: false,
@@ -57,7 +57,7 @@ describe('批次7B · ToolPart 派生缓存', () => {
     expect(argRows(part, true)).toHaveLength(2)
     expect(formSpecOf(part)?.fields.map((field) => field.key)).toEqual(['defCodes'])
     expect(hasToolBody(part)).toBe(true)
-    expect(toolSummary(part)).toBe('列出任务')
+    expect(toolSummary(part)).toBe('读取工作区状态')
 
     expect(parse.mock.calls.length - before).toBe(1)
 
