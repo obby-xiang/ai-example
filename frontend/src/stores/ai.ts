@@ -15,7 +15,7 @@
 import {defineStore, getActivePinia} from 'pinia'
 import {markRaw, nextTick, watch} from 'vue'
 import {findLast, get, head, isEmpty, isFinite, isNil, isObjectLike, last, nth, size, trim, uniq} from 'lodash'
-import {importPreflightSubmission, isBlankText, reviewTargetOf, startLaunchSubmissionOf} from '@/utils/blocks'
+import {importPreflightSubmission, isBlankText, reviewResultOf, reviewTargetOf, startLaunchSubmissionOf} from '@/utils/blocks'
 import {ApiError, FRONTEND_ERROR_CODES} from '@/api/http'
 import {aiApi, type AiHistoryPage} from '@/api/ai'
 import {
@@ -187,7 +187,7 @@ function parseReviewSubmission(input: unknown): ReviewSubmission | null {
     return {reviewerId: raw.reviewerId}
 }
 
-/** 提交时刻的复核同步现场：任务号优先权威预检，其次当前工作区；缺任务号不同步。 */
+/** 提交时刻的复核同步现场：任务号优先权威预检，其次权威结果，再次当前工作区；缺任务号不同步。 */
 function reviewTaskSyncOf(
     part: ToolPart | null,
     toolCallId: string,
@@ -198,6 +198,7 @@ function reviewTaskSyncOf(
         return null
     }
     const targetTaskId = reviewTargetOf(part)?.taskId ?? null
+    const resultTaskId = reviewResultOf(part)?.taskId ?? null
     const workspaceTaskId = (() => {
         try {
             const value = getActivePinia() ? useWorkspaceStore().taskId : null
@@ -207,11 +208,25 @@ function reviewTaskSyncOf(
             return null
         }
     })()
-    const taskId = targetTaskId ?? workspaceTaskId
+    const taskId = targetTaskId ?? resultTaskId ?? workspaceTaskId
     if (taskId === null || taskId === '') {
         return null
     }
     return {taskId, toolCallId, sessionId, identity}
+}
+
+/** 待权威结果到达的复核同步现场（confirm 200 受理时暂存，tool_result 成功/停止轮结果消费）。 */
+const pendingReviewSyncs = new Map<string, ReviewTaskSync>()
+/** 同一会话/身份/任务/工具调用的 import.syncReview 只调用一次（409 与 tool_result/历史结果共用）。 */
+const reviewSyncRequested = new Set<string>()
+
+function pendingReviewSyncKey(sessionId: string, toolCallId: string): string {
+    return `${sessionId}\0${toolCallId}`
+}
+
+function reviewTaskSyncRequestKey(sync: ReviewTaskSync): string {
+    const identity = sync.identity === null ? '' : `${sync.identity.tenantId}:${sync.identity.userId}`
+    return `${sync.sessionId}\0${identity}\0${sync.taskId}\0${sync.toolCallId}`
 }
 import {baseErrorCode, buildErrorCard} from '@/utils/error-card'
 import {
@@ -6260,6 +6275,7 @@ export const useAiStore = defineStore('ai', {
                 // 镜像里的投影一律按段重算（历史双写期的镜像可能仍留着旧口径的投影）
                 this.messages.forEach((message) => deriveProjections(message))
                 mirrorMessages = this.messages
+                this.syncReviewFromAuthoritativeHistory()
                 if (sanitized) {
                     // 只在"收口过"时回写：无变化时回写会让每次刷新都写盘
                     // （既有幂等断言 `savedAt` 不变即锁这一口径），派生本身是幂等纯函数
@@ -6430,6 +6446,7 @@ export const useAiStore = defineStore('ai', {
                 // history-only（无镜像）恢复同样复用同一回填入口（只处理 expired 只读卡）。
                 this.hydrateReadOnlyFormDrafts(this.messages)
                 this.applyHistoryCompactionEvents(history.events)
+                this.syncReviewFromAuthoritativeHistory()
             }
             await this.restoreSnapshotGuarded(preloaded, commitHistory, historyGuard, projectHistoryMessages)
             if (!historyGuard.isValid()) {
@@ -10758,6 +10775,11 @@ export const useAiStore = defineStore('ai', {
                     // R7：身份头显式随请求发出（拦截器在微任务里跑，点击后立刻切身份时它读到的是新身份）。
                     {headers: identityHeaders(identityAtDecision), workspaceOwnerEvidence: ownerEvidence}
                 )
+                if (reviewSync !== null) {
+                    // 200 accepted 只代表批准受理，start_review 仍可能在异步真实分配中：
+                    // 暂存提交现场，等真实结果 tool_result outcome=ok（或历史权威结果）再 syncReview。
+                    pendingReviewSyncs.set(pendingReviewSyncKey(reviewSync.sessionId, toolCallId), reviewSync)
+                }
                 if (!isStillLive()) {
                     return
                 }
@@ -10789,10 +10811,6 @@ export const useAiStore = defineStore('ai', {
                         })
                         deriveProjections(host)
                     }
-                }
-                // start_review 成功/幂等受理后只读同步导入向导一次（失败/取消/停止不触发）。
-                if (reviewSync !== null) {
-                    this.syncReviewTaskAfterAccepted(reviewSync)
                 }
                 // 决策送达 ⇒ 带 lastSeq 重连收流（挂起期连接已被服务端收掉）。
                 // 顺序先于 clearSuspendedIfNoOtherConfirms：后者在多卡批次里可能把 suspended 置 false，
@@ -13759,6 +13777,8 @@ export const useAiStore = defineStore('ai', {
             clearSelectionSyncFences()
             // 历史占位账属于旧会话的段：换会话即清，跨会话不得撞 toolCallId。
             historyPlaceholderStatusIds.clear()
+            pendingReviewSyncs.clear()
+            reviewSyncRequested.clear()
             // 旧会话的快照串行队列不得落进新会话
             this.restoredPendingQueue = []
             /**
@@ -14872,6 +14892,9 @@ export const useAiStore = defineStore('ai', {
                 applyFrameToPartsAndClearPlaceholder(message, frame)
                 this.clearGateSubmission(frame.toolCallId)
                 deriveProjections(message)
+                if (frame.type === 'tool_result') {
+                    this.syncReviewFromToolResult(frame)
+                }
                 if (seq !== null) {
                     if (seqRunId) {
                         this.runSeq = recordRunSeq(this.runSeq, seqRunId, seq)
@@ -15027,6 +15050,8 @@ export const useAiStore = defineStore('ai', {
                     this.armStartJobSync(message, frame)
                     // create_task 成功 → 登记创建来源，随后 navigate_to 绑定新任务时保留当前会话
                     this.recordCreatedTaskFromToolResult(frame)
+                    // start_review 真实结果成功（或停止轮已受理结果）后同步导入向导一次
+                    this.syncReviewFromToolResult(frame)
                     break
                 }
                 case 'confirm_request': {
@@ -15654,10 +15679,64 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * 复核人表单已被后端受理（正常 / 409 已在他处提交 / 停止轮已受理）后，请导入向导
-         * 只读刷新当前任务快照（`import.syncReview`），让页面进入复核确认步骤。
+         * `start_review` 真实工具结果到达（`tool_result outcome=ok`，含停止轮已受理结果与
+         * 历史权威结果）后，请导入向导只读刷新当前任务快照（`import.syncReview`）一次。
          *
-         * 只尝试一次，不自动补试；handler 未注册时静默。同步未完成只在**原现场**
+         * <p>普通 200 accepted 只代表批准受理，不代表异步分配已落库，不得提前刷新；失败/取消不触发。
+         * 409 幂等受理仍在 confirm 兜底分支基于后端既有分配事实调用本方法一次。同一会话/身份/
+         * 任务/工具调用只调用一次；同步未完成只在原现场（同会话、同身份、工作区仍绑定任务号）
+         * 发一条中性提示。
+         */
+        syncReviewFromToolResult(frame: Extract<SseFrame, {type: 'tool_result'}>): void {
+            if (frame.name !== 'start_review') {
+                return
+            }
+            const pendingKey = pendingReviewSyncKey(this.sessionId, frame.toolCallId)
+            const pending = pendingReviewSyncs.get(pendingKey) ?? null
+            pendingReviewSyncs.delete(pendingKey)
+            if (frame.outcome !== 'ok') {
+                return
+            }
+            const part = this.messages
+                .map((message) => findToolPart(message, frame.toolCallId))
+                .find((value): value is ToolPart => value !== null) ?? null
+            if (!part || part.name !== 'start_review' || part.status !== 'succeeded') {
+                return
+            }
+            const sync = pending
+                ?? reviewTaskSyncOf(part, frame.toolCallId, this.sessionId, this.sessionIdentity)
+            if (sync !== null) {
+                this.syncReviewTaskAfterAccepted(sync)
+            }
+        },
+
+        /** 历史/镜像恢复出的 `start_review` 权威成功结果同样触发一次只读同步（失败/待决不触发）。 */
+        syncReviewFromAuthoritativeHistory(): void {
+            const seen = new Set<string>()
+            for (const message of this.messages) {
+                for (const part of message.parts) {
+                    if (part.kind !== 'tool' || part.name !== 'start_review' || seen.has(part.toolCallId)) {
+                        continue
+                    }
+                    seen.add(part.toolCallId)
+                    if (part.status !== 'succeeded' || reviewResultOf(part) === null) {
+                        continue
+                    }
+                    if (part.outcome !== undefined && part.outcome !== 'ok') {
+                        continue
+                    }
+                    const sync = reviewTaskSyncOf(part, part.toolCallId, this.sessionId, this.sessionIdentity)
+                    if (sync !== null) {
+                        this.syncReviewTaskAfterAccepted(sync)
+                    }
+                }
+            }
+        },
+
+        /**
+         * 复核真实结果/历史权威结果/409 已成立后，请导入向导只读刷新当前任务快照一次。
+         *
+         * <p>只尝试一次，不自动补试；handler 未注册时静默。同步未完成只在**原现场**
          * （同会话、同身份、工作区仍绑定提交时任务号）发一条中性提示，内部 reason 与异常原文不上屏。
          */
         syncReviewTaskAfterAccepted(sync: ReviewTaskSync): void {
@@ -15665,6 +15744,11 @@ export const useAiStore = defineStore('ai', {
             if (!handler) {
                 return
             }
+            const requestKey = reviewTaskSyncRequestKey(sync)
+            if (reviewSyncRequested.has(requestKey)) {
+                return
+            }
+            reviewSyncRequested.add(requestKey)
             const isStillCurrent = (): boolean => {
                 if (this.sessionId !== sync.sessionId || !isSameIdentity(sync.identity, this.sessionIdentity)) {
                     return false

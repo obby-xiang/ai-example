@@ -491,7 +491,7 @@ describe('store start_review 提交、权威结果与同步', () => {
     expect(syncHandler).not.toHaveBeenCalled()
   })
 
-  it('批准只映射 reviewSubmission={reviewerId}：不带 input/importSubmission；成功后同步一次且不本端写 submittedValues', async () => {
+  it('普通 200 accepted 不立即 syncReview；真实 tool_result outcome=ok 后才同步一次且不本端写 submittedValues', async () => {
     const store = useAiStore()
     armReviewGate(store)
 
@@ -509,15 +509,26 @@ describe('store start_review 提交、权威结果与同步', () => {
     expect('input' in payload).toBe(false)
     expect('importSubmission' in payload).toBe(false)
     expect(api.frontendToolResult).not.toHaveBeenCalled()
+    expect(syncHandler).not.toHaveBeenCalled()
+    expect(findPart()).toMatchObject({ status: 'running', decision: 'approved', requiresAction: false })
+    expect(findPart()?.submittedValues).toBeUndefined()
+    expect(store.notice).toBeNull()
+
+    store.handleFrame({
+      type: 'tool_result', runId: RUN, seq: '3', toolCallId: TOOL_ID, name: 'start_review',
+      kind: 'CONFIRM', status: 'EXECUTED', outcome: 'ok', executed: true, result: REVIEW_RESULT_JSON
+    } as never)
+    await flushPromises()
+
     expect(syncHandler).toHaveBeenCalledTimes(1)
     expect(syncHandler).toHaveBeenCalledWith({ taskId: '3', toolCallId: TOOL_ID })
-    const part = findPart()
-    expect(part).toMatchObject({ status: 'running', decision: 'approved', requiresAction: false })
-    expect(part?.submittedValues).toBeUndefined()
+    expect(findPart()).toMatchObject({
+      status: 'succeeded', decision: 'approved', requiresAction: false, submittedValues: REVIEW_RESULT
+    })
     expect(store.notice).toBeNull()
   })
 
-  it('防重：同一 toolCallId 重复提交只发一次 confirm、同步一次', async () => {
+  it('防重：同一 toolCallId 重复提交只发一次 confirm；重复 tool_result 只同步一次', async () => {
     const store = useAiStore()
     armReviewGate(store)
     let resolveConfirm!: (value: unknown) => void
@@ -528,6 +539,18 @@ describe('store start_review 提交、权威结果与同步', () => {
     expect(api.confirm).toHaveBeenCalledTimes(1)
     resolveConfirm({ accepted: true, duplicate: false, runId: RUN, toolCallId: TOOL_ID, status: 'APPROVED', approved: true })
     await Promise.all([first, second])
+    await flushPromises()
+
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+    expect(syncHandler).not.toHaveBeenCalled()
+    store.handleFrame({
+      type: 'tool_result', runId: RUN, seq: '3', toolCallId: TOOL_ID, name: 'start_review',
+      kind: 'CONFIRM', status: 'EXECUTED', outcome: 'ok', executed: true, result: REVIEW_RESULT_JSON
+    } as never)
+    store.handleFrame({
+      type: 'tool_result', runId: RUN, seq: '4', toolCallId: TOOL_ID, name: 'start_review',
+      kind: 'CONFIRM', status: 'EXECUTED', outcome: 'ok', executed: true, result: REVIEW_RESULT_JSON
+    } as never)
     await flushPromises()
 
     expect(api.confirm).toHaveBeenCalledTimes(1)
@@ -584,7 +607,7 @@ describe('store start_review 提交、权威结果与同步', () => {
     armReviewGate(store)
     await store.confirm(true, undefined, TOOL_ID, { reviewerId: '102' }, { propagateError: true })
     await flushPromises()
-    expect(syncHandler).toHaveBeenCalledTimes(1)
+    expect(syncHandler).not.toHaveBeenCalled()
     expect(findPart()?.submittedValues).toBeUndefined()
 
     store.handleFrame({
@@ -603,7 +626,7 @@ describe('store start_review 提交、权威结果与同步', () => {
     expect(store.activeForm).toBeNull()
   })
 
-  it('失败结果帧/非 JSON 结果不伪造 submittedValues', () => {
+  it('失败结果帧/非 JSON 结果不伪造 submittedValues；outcome=failed 不触发 syncReview', async () => {
     const store = useAiStore()
     armReviewGate(store)
     store.handleFrame({
@@ -612,17 +635,25 @@ describe('store start_review 提交、权威结果与同步', () => {
     } as never)
     expect(findPart()?.status).toBe('succeeded')
     expect(findPart()?.submittedValues).toBeUndefined()
+    await flushPromises()
+    expect(syncHandler).toHaveBeenCalledTimes(1)
 
-    store.handleFrame({
-      type: 'tool_result', runId: RUN, seq: '4', toolCallId: TOOL_ID, name: 'start_review',
+    const failedStore = useAiStore()
+    failedStore.adoptFreshSession()
+    syncHandler.mockClear()
+    armReviewGate(failedStore, { toolCallId: 'sr-failed' })
+    failedStore.handleFrame({
+      type: 'tool_result', runId: RUN, seq: '3', toolCallId: 'sr-failed', name: 'start_review',
       kind: 'CONFIRM', status: 'EXECUTED', outcome: 'failed', executed: false, result: '{"foo":"bar"}',
       reason: '复核失败'
     } as never)
-    expect(findPart()?.status).toBe('failed')
-    expect(findPart()?.submittedValues).toBeUndefined()
+    await flushPromises()
+    expect(findPart('sr-failed')).toMatchObject({ status: 'failed', requiresAction: false })
+    expect(findPart('sr-failed')?.submittedValues).toBeUndefined()
+    expect(syncHandler).not.toHaveBeenCalled()
   })
 
-  it('409 幂等受理：不覆盖先到权威 submittedValues、同步一次、不本地写入 reviewer', async () => {
+  it('409 幂等受理：不覆盖先到权威 submittedValues、同步一次、不本地写入 reviewer；后续 tool_result 不重复同步', async () => {
     const store = useAiStore()
     armReviewGate(store)
     const authoritative = {
@@ -641,6 +672,15 @@ describe('store start_review 提交、权威结果与同步', () => {
     expect(syncHandler).toHaveBeenCalledWith({ taskId: '3', toolCallId: TOOL_ID })
     expect(findPart()?.submittedValues).toEqual(authoritative)
     expect(api.frontendToolResult).not.toHaveBeenCalled()
+
+    store.handleFrame({
+      type: 'tool_result', runId: RUN, seq: '3', toolCallId: TOOL_ID, name: 'start_review',
+      kind: 'CONFIRM', status: 'EXECUTED', outcome: 'ok', executed: true,
+      result: JSON.stringify(authoritative)
+    } as never)
+    await flushPromises()
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    expect(findPart()?.submittedValues).toEqual(authoritative)
   })
 
   it('业务拒绝失败保持待决可重试并显示原因；不写 submittedValues、不同步', async () => {
@@ -717,6 +757,83 @@ describe('store start_review 提交、权威结果与同步', () => {
     expect(syncHandler).not.toHaveBeenCalled()
     expect(findPart(TOOL_ID)?.submittedValues).toBeUndefined()
   })
+
+  it('停止轮已受理的真实 tool_result outcome=ok 仍同步一次并写入权威结果', async () => {
+    const store = useAiStore()
+    armReviewGate(store)
+    await store.confirm(true, undefined, TOOL_ID, { reviewerId: '102' }, { propagateError: true })
+    await flushPromises()
+    expect(syncHandler).not.toHaveBeenCalled()
+    await store.stop()
+    await flushPromises()
+    expect(syncHandler).not.toHaveBeenCalled()
+
+    store.handleFrame({
+      type: 'tool_result', runId: RUN, seq: '3', toolCallId: TOOL_ID, name: 'start_review',
+      kind: 'CONFIRM', status: 'EXECUTED', outcome: 'ok', executed: true, result: REVIEW_RESULT_JSON
+    } as never)
+    await flushPromises()
+
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    expect(syncHandler).toHaveBeenCalledWith({ taskId: '3', toolCallId: TOOL_ID })
+    expect(findPart()).toMatchObject({
+      status: 'succeeded', submittedValues: REVIEW_RESULT, requiresAction: false
+    })
+    expect(store.notice).toBeNull()
+  })
+
+  it('切任务后 tool_result 到达：按提交时任务号调用一次同步，失败不在新现场提示', async () => {
+    const store = useAiStore()
+    armReviewGate(store)
+    await store.confirm(true, undefined, TOOL_ID, { reviewerId: '102' }, { propagateError: true })
+    await flushPromises()
+    useWorkspaceStore().setTaskId('4', 'IMPORT')
+    syncHandler.mockResolvedValueOnce({ok: false, reason: '任务已切换'})
+
+    store.handleFrame({
+      type: 'tool_result', runId: RUN, seq: '3', toolCallId: TOOL_ID, name: 'start_review',
+      kind: 'CONFIRM', status: 'EXECUTED', outcome: 'ok', executed: true, result: REVIEW_RESULT_JSON
+    } as never)
+    await flushPromises()
+
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    expect(syncHandler).toHaveBeenCalledWith({ taskId: '3', toolCallId: TOOL_ID })
+    expect(store.notice).toBeNull()
+    expect(store.noticeSeverity).not.toBe('warning')
+  })
+
+  it('身份变化后迟到 tool_result 不同步到新现场提示', async () => {
+    const store = useAiStore()
+    armReviewGate(store)
+    await store.confirm(true, undefined, TOOL_ID, { reviewerId: '102' }, { propagateError: true })
+    await flushPromises()
+    store.sessionIdentity = {tenantId: '8', userId: '81'} as never
+    syncHandler.mockResolvedValueOnce({ok: false, reason: '身份已切换'})
+
+    store.handleFrame({
+      type: 'tool_result', runId: RUN, seq: '3', toolCallId: TOOL_ID, name: 'start_review',
+      kind: 'CONFIRM', status: 'EXECUTED', outcome: 'ok', executed: true, result: REVIEW_RESULT_JSON
+    } as never)
+    await flushPromises()
+
+    expect(store.notice).toBeNull()
+    expect(store.noticeSeverity).not.toBe('warning')
+  })
+
+  it('缺宿主/空消息的停止轮 tool_result 不触发同步也不提示', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    store.messages = []
+    store.stopped = true
+    store.handleFrame({
+      type: 'tool_result', runId: RUN, seq: '1', toolCallId: TOOL_ID, name: 'start_review',
+      kind: 'CONFIRM', status: 'EXECUTED', outcome: 'ok', executed: true, result: REVIEW_RESULT_JSON
+    } as never)
+    await flushPromises()
+
+    expect(syncHandler).not.toHaveBeenCalled()
+    expect(store.notice).toBeNull()
+  })
 })
 
 describe('AiPanel 接入：start_review 专用卡与只读权威结果', () => {
@@ -742,6 +859,11 @@ describe('AiPanel 接入：start_review 专用卡与只读权威结果', () => {
       toolCallId: 'sr-1', approved: true, reviewSubmission: { reviewerId: '102' }
     })
     expect(api.frontendToolResult).not.toHaveBeenCalled()
+    expect(syncHandler).not.toHaveBeenCalled()
+    store.handleFrame({
+      type: 'tool_result', runId: RUN, seq: '3', toolCallId: 'sr-1', name: 'start_review',
+      kind: 'CONFIRM', status: 'EXECUTED', outcome: 'ok', executed: true, result: REVIEW_RESULT_JSON
+    } as never)
     await vi.waitFor(() => expect(syncHandler).toHaveBeenCalledTimes(1))
     wrapper.unmount()
   })
@@ -841,7 +963,8 @@ describe('刷新恢复：同一张 start_review 卡，不重调模型、不重�
     expect(api.chat).not.toHaveBeenCalled()
     expect(api.confirm).not.toHaveBeenCalled()
     expect(api.frontendToolResult).not.toHaveBeenCalled()
-    expect(syncHandler).not.toHaveBeenCalled()
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    expect(syncHandler).toHaveBeenCalledWith({ taskId: '3', toolCallId: 'sr-history' })
 
     const wrapper = await mountPanel()
     expect(wrapper.find('[data-testid="start-review-readonly"]').exists()).toBe(true)
@@ -850,7 +973,7 @@ describe('刷新恢复：同一张 start_review 卡，不重调模型、不重�
     wrapper.unmount()
   }, 20000)
 
-  it('刷新看到历史成功结果（已决）不重建可操作卡、不触发 sync', async () => {
+  it('刷新看到历史成功结果（已决）不重建可操作卡、历史权威结果触发 sync 一次且重复加载不重复', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
     api.history.mockResolvedValue(historySucceeded())
@@ -866,8 +989,13 @@ describe('刷新恢复：同一张 start_review 卡，不重调模型、不重�
     expect(part).toMatchObject({ status: 'succeeded', decision: 'approved', requiresAction: false })
     expect(part?.requiresAction).toBe(false)
     expect(store.messages.some((message) => message.pendingCall !== null)).toBe(false)
-    expect(syncHandler).not.toHaveBeenCalled()
+    expect(syncHandler).toHaveBeenCalledTimes(1)
+    expect(syncHandler).toHaveBeenCalledWith({ taskId: '3', toolCallId: 'sr-history' })
     expect(api.chat).not.toHaveBeenCalled()
+
+    await store.loadHistory()
+    await flushPromises()
+    expect(syncHandler).toHaveBeenCalledTimes(1)
   }, 20000)
 })
 

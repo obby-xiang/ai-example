@@ -957,6 +957,57 @@
           "reason": "已批准 r2 diff 3715 行/17 路径应用后 17 路径字节与 Git blob 均与 start-review-frontend-worktree 一致；交付 worktree 定向 Vitest 199 passed/93 failed（93 项与 BASE base-parts-fail.txt 名单一致）、聚焦 58/58（含 6 项空白 reviewerName 回归）、typecheck/lint/build 退出 0；真实模型/浏览器/E2E/服务 NOT_RUN，未绕过 pre-commit。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:3508d399ad334728c59d7d65228afa97837d43a41d958708e6c5effa0a4b4402",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 自检 start_review syncReview 时机修复批准 diff：仅 frontend/src/stores/ai.ts 与 frontend/tests/start-review-card.spec.ts 两路径（1 个非测试纳管文件 + 1 个测试文件），应用后字节与 Git blob 均与 start-review-sync-fix-worktree 一致；普通 confirm 200 accepted 只暂存提交现场不再立即同步，真实 tool_result outcome=ok、停止轮真实结果、历史权威结果与 409 既有分配分别按同会话/身份/任务/工具调用去重同步一次，submittedValues 权威来源未改；定向与回归测试无新增失败，typecheck/lint/build 退出 0，真实模型/浏览器/E2E NOT_RUN。",
+      "reviewedAt": "2026-12-28T13:39:45+08:00",
+      "reviewer": "提交门禁逐文件逐 hunk 自检与交付执行 agent-2118（DeepSeek/deepseek-flash）；独立 DeepSeek 复核 start-review-sync-fix-deepseek-review.md APPROVED；K3.1 Pro 终审 start-review-sync-fix-k3-review.md APPROVED",
+      "specChanges": [
+        {
+          "change": "start_review 的 import.syncReview 触发时机由 /api/ai/confirm 普通 200 accepted 立即触发，改为真实 tool_result outcome=ok、停止轮已受理真实结果、历史/镜像恢复权威结果或 409 既有分配成立时触发，并按 sessionId+identity+taskId+toolCallId 去重只同步一次",
+          "reason": "真实验收发现 accepted 仅代表批准受理，start_review 异步真实分配尚未落库，立即刷新导致向导停留在 PRECHECK 并显示复核已提交页面状态暂未更新警告",
+          "impact": "仅影响 frontend/src/stores/ai.ts 的同步触发/暂存/去重与对应 start-review-card 测试；submittedValues 权威结果来源、确认卡交互、409 先到值保护、后端与其他工具不变"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "confirm 200 accepted 后仅将 reviewTaskSync 存入 pendingReviewSyncs 而不再立即调用 syncReviewTaskAfterAccepted；新增 reviewTaskSyncOf 结果 taskId 回退与 pending/request 去重键；handleFrame 正常 tool_result 与停止轮已受理 tool_result 落段后调用 syncReviewFromToolResult（仅 start_review outcome=ok 且段成功），镜像与 commitHistory 调用 syncReviewFromAuthoritativeHistory 扫描历史权威成功结果；syncReviewTaskAfterAccepted 调用 handler 前去重并保留原现场提示判据；adoptFreshSession 清理暂存与去重集合；未引入 sleep/定时器，未改 submittedValues 写入与后端契约。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖或定时器；复用既有 reviewTaskSyncOf、reviewResultOf、getPageHandler('import.syncReview')、syncReviewTaskAfterAccepted 与原现场 isStillCurrent 判据，沿用现有模块级一次性去重集合写法。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本批无后端 Java 或 Java API 改动；前端最小修改 single store 与测试文件，沿用现有 TypeScript 类型与命名，vue-tsc --noEmit 与 eslint src 均退出 0。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增吞异常或日志埋点；handler 异常仍由既有 logCaughtError 记录且仅在同会话同身份同任务原现场发 reviewSyncPending 警告，缺宿主/切任务/身份变化不提示新现场。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "修复 confirm accepted 过早触发复核同步导致向导未进入 REVIEW 并显示未更新警告的问题；真实分配结果/历史权威结果/409 既有分配到达后只读同步一次，用户卡片与文案未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "不新增 Redis/接口/状态机，无 sleep 或轮询猜测分配完成；同步仅由真实 tool_result outcome=ok、历史权威结果与 409 既有分配事实驱动，按 sessionId+identity+taskId+toolCallId 去重，409 先到权威 submittedValues 保持不覆盖。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、SSE 分帧、代理对/字素簇、JSON 结果解析或截断逻辑；本批只调整同步触发时机、暂存与去重状态。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已批准 diff 463 行/2 路径应用后字节与 Git blob 均一致；交付 worktree 定向 5 文件 203 passed/93 failed（93 项与 BASE base-parts-fail.txt 名单 diff 0）、聚焦 4 文件 62/62、显式时机用例通过、相关回归 392 passed/61 failed（失败名单为 BASE 64 项子集，无新增）、typecheck/lint/build 退出 0；真实模型/浏览器/E2E/服务 NOT_RUN，未绕过 pre-commit。"
+        }
+      }
     }
   ]
 }
