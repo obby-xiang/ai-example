@@ -110,7 +110,8 @@ public final class HostLaunchFinalFactFactory {
     }
 
     private static void requireExportTask(Job job, ExportJobInput frozenInput) {
-        if (frozenInput == null || frozenInput.taskId() <= 0L || job.getTaskId() != frozenInput.taskId()) {
+        if (frozenInput == null || frozenInput.taskId() <= 0L
+                || ObjectUtils.notEqual(job.getTaskId(), frozenInput.taskId())) {
             throw new IllegalArgumentException("Export frozen input task does not match the created job");
         }
     }

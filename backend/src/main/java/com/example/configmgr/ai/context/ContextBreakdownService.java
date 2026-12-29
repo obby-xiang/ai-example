@@ -8,6 +8,7 @@ import org.springframework.ai.chat.messages.Message;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 端点载荷装配（设计稿 §3.4(b)）。
@@ -55,7 +56,7 @@ public final class ContextBreakdownService {
         Map<String, Integer> categories = ContextBreakdown.estimateCategories(memory, state.systemTokens(),
                 state.toolsTokens());
         // 记忆被清空/尚未回填时，本轮输入仍有真实体量 —— 用轮初锚点补齐，不让 input 恒为 0
-        if (MapUtils.getInteger(categories, ContextBreakdown.INPUT, 0) == 0 && state.inputTokens() > 0) {
+        if (Objects.equals(MapUtils.getInteger(categories, ContextBreakdown.INPUT, 0), 0) && state.inputTokens() > 0) {
             categories.put(ContextBreakdown.INPUT, state.inputTokens());
         }
         Map<String, Object> body = new LinkedHashMap<>();

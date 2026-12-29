@@ -2261,7 +2261,8 @@ public class ConfirmGate {
         RunSnapshot snapshot = this.store.get(runId);
         TenantUser current = RequestContextUtils.currentOrNull();
         if (snapshot == null || current == null || snapshot.getTenantId() == null || snapshot.getUserId() == null
-                || current.tenantId() != snapshot.getTenantId() || current.userId() != snapshot.getUserId()) {
+                || ObjectUtils.notEqual(current.tenantId(), snapshot.getTenantId())
+                || ObjectUtils.notEqual(current.userId(), snapshot.getUserId())) {
             return reviewRejection(ErrorCodes.REVIEW_STATE_INVALID,
                     "Review submission identity or run is not authoritative");
         }
@@ -2481,8 +2482,8 @@ public class ConfirmGate {
 
     private static void assertExportSubmission(Long taskId, ExportFilterDraftStore.Draft current,
                                                ExportJobInput input, ExportJobInput pendingInput) {
-        if (taskId == null || current == null || input == null || pendingInput.taskId() != taskId
-                || input.taskId() != taskId || input.revision() != current.revision()
+        if (taskId == null || current == null || input == null || ObjectUtils.notEqual(pendingInput.taskId(), taskId)
+                || ObjectUtils.notEqual(input.taskId(), taskId) || input.revision() != current.revision()
                 || pendingInput.revision() != current.revision()
                 || !hasSameDefinitions(current.items(), input.items())
                 || !hasSameDefinitions(current.items(), pendingInput.items())

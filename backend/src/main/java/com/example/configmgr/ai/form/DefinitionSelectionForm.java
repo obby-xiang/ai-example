@@ -241,7 +241,7 @@ public class DefinitionSelectionForm extends HostForm {
         PendingToolCall created = settledCreateTask(settledBatch);
         if (created != null) {
             Long createdInBatch = created.getCreatedTaskId();
-            if (createdInBatch == null || createdTaskId != createdInBatch) {
+            if (createdInBatch == null || ObjectUtils.notEqual(createdTaskId, createdInBatch)) {
                 return null;
             }
             // 目标页按任务类型：导出任务进入导出向导，导入任务进入导入向导；配置选择卡是必需流程，
@@ -416,12 +416,12 @@ public class DefinitionSelectionForm extends HostForm {
                 continue;
             }
             Long idTask = firstHostNavigationTaskId(runId, settled.getToolCallId());
-            if (idTask == null || idTask != taskId) {
+            if (idTask == null || ObjectUtils.notEqual(idTask, taskId)) {
                 continue;
             }
             JsonNode arguments = parseJson(settled.getArguments());
             Long argTask = JsonValues.longValueExact(arguments == null ? null : arguments.get("taskId"));
-            if (argTask == null || argTask != taskId) {
+            if (argTask == null || ObjectUtils.notEqual(argTask, taskId)) {
                 continue;
             }
             return settled;

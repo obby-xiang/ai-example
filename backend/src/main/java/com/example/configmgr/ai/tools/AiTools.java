@@ -467,8 +467,8 @@ public class AiTools {
         Map<String, Object> context = toolContext == null ? null : toolContext.getContext();
         ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromToolContext(context);
         TenantUser current = RequestContextUtils.currentOrNull();
-        if (envelope == null || current == null || current.tenantId() != envelope.tenantId()
-                || current.userId() != envelope.userId()) {
+        if (envelope == null || current == null || ObjectUtils.notEqual(current.tenantId(), envelope.tenantId())
+                || ObjectUtils.notEqual(current.userId(), envelope.userId())) {
             throw new ConflictException(ErrorCodes.REVIEW_STATE_INVALID,
                     "Review assignment requires the authoritative current task and identity");
         }

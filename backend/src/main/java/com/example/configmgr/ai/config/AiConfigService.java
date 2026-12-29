@@ -291,7 +291,7 @@ public class AiConfigService {
             return true;
         }
         Long dbVersion = readDbVersion();
-        return dbVersion != null && dbVersion != snap.version();
+        return dbVersion != null && ObjectUtils.notEqual(dbVersion, snap.version());
     }
 
     private Long readDbVersion() {
@@ -317,7 +317,7 @@ public class AiConfigService {
                 }
                 ConfigSnapshot loaded = loadOnce();
                 Long after = readDbVersion();
-                if (after != null && before.equals(after) && loaded.version() == after) {
+                if (after != null && before.equals(after) && Objects.equals(loaded.version(), after)) {
                     return new LoadOutcome(loaded, true);
                 }
                 if (log.isDebugEnabled()) {

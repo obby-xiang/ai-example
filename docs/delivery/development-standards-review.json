@@ -950,6 +950,146 @@
           "reason": "最终暂存 4 文件（+133/-3）：v4 covered=3 生产 Java、排除 1 新测试；align 唯一 stash e76ff3a9 后 ff-only 21cd13de 并 pop 无冲突，对齐前后完整 diff SHA-256 均为 09c58880… 与批准 wrapper-npe-fix.diff 一致；RED 3 跑 3 Errors 为 Long.longValue NPE（wrapper-npe-fix-red.log）；R2 GREEN 3/3（wrapper-npe-fix-r2-green.log）、相关 132/132（wrapper-npe-fix-r2-related.log）；测试值使用缓存区间外 Long 符合 §2.1；扩展 149 测试 4 failures/6 errors 与主仓 clean HEAD 21cd13de 同四类同名同因；clean compile 413 文件 BUILD SUCCESS 与最终 compile BUILD SUCCESS；IDEA Reformat ok 三文件哈希不变；git diff --check HEAD RC=0；DeepSeek R2 与 K3 R2 均 APPROVED；check-d6-sync --standards 实算指纹 sha256:d83f9d9085681caabafa81abeaa5868549ac62fc0b2b0053d0c28605d5683191 匹配，提交前执行完整 pre-commit 未绕过；全量测试/真实服务/浏览器/模型 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:240eefd9424caf66217607a881ee2715e9ec154b2301de0d83b86e4a11d2d61c",
+      "status": "reviewed",
+      "reason": "本批为 AI 包装对象比较统一最终暂存逐文件逐 hunk 审查：worktree wrapper-style-fix-worktree，先暂存本批源码与测试并将 worktree fast-forward 对齐 origin/main 3bad8e7d2d7508010736801df05104583d6c81ef 后重新应用（stash pop 无冲突），原批准 diff 内容 hunk 仅 index 行因新 BASE 变化。当前暂存 21 文件（20 个纳管后端生产 Java、1 个 v4 排除新测试 WrapperValueComparisonStyleTest），20 个生产文件 37 insertions/30 deletions + 测试 274 行。最终口径为 31 个普通包装比较 + 1 个 RunStore Double = 32 个替换，另有 RedisChatMemoryRepository 两处 CAS/哨兵 applied != null && applied == CAS_SUPERSEDED 保留 ==（文件无 diff）；替换均使用 Objects.equals/ObjectUtils.notEqual，原 null 短路和数值/分支语义不变，Double 使用 compareTo；测试使用缓存区间外 400/401/503、200/201、1000/2000/2001 与 null 边界、精确逐操作计数和 CAS 正向/代次失效用例。IDEA Reformat 通过临时 junction 对 20 个生产 Java 执行 optimizeImports=false 返回 ok，前后 SHA-256 全一致，junction 已删除且主仓干净；clean compile 在当前 worktree 实际编译 413 生产源文件 BUILD SUCCESS（exit 0），GREEN 6/6，RED 于干净 BASE 临时 worktree 6 run/1 fail（exit 1），related 292 与 baseline 81 的 8 failures+2 errors 一致。DeepSeek R3 与 K3 R3 均 APPROVED。真实服务/浏览器/全量测试/前端 NOT_RUN，未把未执行项写成通过。",
+      "reviewedAt": "2026-12-29T16:02:00+08:00",
+      "reviewer": "提交执行者 agent-2119（DeepSeek/deepseek-flash）对最终暂存 21 文件逐文件逐 hunk 自检；DeepSeek R3 wrapper-style-fix-deepseek-review-r3.md 与 K3 R3 wrapper-style-fix-k3-review-r3.md 均 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 2 处：dbVersion Long 对 snap.version primitive 改 ObjectUtils.notEqual，loaded.version primitive 对 after Long 改 Objects.equals；保留 dbVersion != null 与 after != null 前置，配置重载版本比较语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextBreakdownService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对补 java.util.Objects import 与 1 处 MapUtils.getInteger(categories, INPUT, 0) == 0 改 Objects.equals(..., 0)；默认 0 与 inputTokens 兜底分支不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 处 Long 对 primitive long 的 != 改 ObjectUtils.notEqual（createdTaskId/createdInBatch、idTask/taskId、argTask/taskId）；原 == null 短路与创建/导航匹配分支不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 4 处：current tenantId/userId 与 snapshot Long 比较改 ObjectUtils.notEqual，pendingInput/input taskId 与 taskId 比较改 ObjectUtils.notEqual；snapshot/current 与 taskId null 前置保留，revision primitive long 比较未动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/HostLaunchFinalFactFactory.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 job.getTaskId Long 对 frozenInput.taskId primitive 的 != 改 ObjectUtils.notEqual；frozenInput null 与正数校验顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 continuationTaskId != null && continuationTaskId == taskId 改 Objects.equals(continuationTaskId, taskId)；null 短路与续接判断不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 frozenInput.taskId primitive 对 job.getTaskId Long 的 == 改 Objects.equals；expectedType != EXPORT 与 frozenInput != null 短路优先级保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对补 ObjectUtils import 与 1 处 context.getTaskId() != null && context.getTaskId() != taskId 改 ObjectUtils.notEqual；context/taskId null 前置与 Verdict 分支不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/SettlementObservationStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 claimed == null || claimed != 0L 改 claimed == null || ObjectUtils.notEqual(claimed, 0L)；null 表示观察与 Lua 返回语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/AiTaskCreationStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 4 处 result != null && result == 1L 改 result != null && Objects.equals(result, 1L)（bind/renew/abort/release）；null 前置与脚本结果成功判定不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 applied != null && applied == 1L 改 applied != null && Objects.equals(applied, 1L)；CAS_DRAFT 重试和成功状态判断不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 :4583 一处 unresolved.get(end) == unresolved.get(end - 1) + 1 改 Objects.equals(..., unresolved.get(end - 1).intValue() + 1)；显式 intValue 保留相邻整数分组，范围外 NPE 专项 :4764 保持基线已修内容未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 score != tieScore 改 Double.valueOf(score).compareTo(tieScore) != 0；tieScore == null 前置保留，ZSet 毫秒整数分数域数值语义与分组不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对补 java.util.Objects import 与 1 处 total == 0L 改 Objects.equals(total, 0L)；total == null 失败关闭前置与分页计算不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 value != rawSeq 改 ObjectUtils.notEqual(value, rawSeq)；value == null || value <= 0L 短路顺序与 transcript seq 校验不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对补 java.util.Objects import 与 2 处 identity.tenantId()/userId() 对 Long tenantId/userId 改 Objects.equals；identity != null、RunContextScope.isUsable 前置与身份匹配不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UpstreamErrorClassifier.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对补 java.util.Objects import 与 1 处 status == 400 改 Objects.equals(status, 400)；status != null 前置与越窗 400 优先分类不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 2 处 renewed != 1L 改 ObjectUtils.notEqual(renewed, 1L)、result == 1L 改 Objects.equals(result, 1L)；renewed == null 与 result == null 前置及锁三态返回不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 pending.executionEpoch() != execution.epoch() 改 ObjectUtils.notEqual；pending.executionEpoch() == null 前置与 ownedPending 拒绝旧执行分支不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 2 处 current.tenantId()/userId() != envelope.tenantId()/userId() 改 ObjectUtils.notEqual；envelope/current null 前置与评审身份校验分支不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 JDK Objects.equals、Apache Commons Lang ObjectUtils.notEqual 与 Double.compareTo，未新增依赖、未改 package/pom/锁文件，未手写比较工具类。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "31 个普通包装比较与 1 个 Double 比较均按类型选择 equals/notEqual/compareTo，原 null 前置与短路保持；两处 Redis CAS/哨兵保留 ==，原始类型/枚举/Class/身份比较未改；IDEA Reformat optimizeImports=false 对 20 个生产 Java 返回 ok 且 SHA-256 前后一致，clean compile 实际编译 413 生产源文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改 catch、日志、异常类型、错误码或脱敏逻辑；比较替换保留原判空与异常出口，不新增静默吞错或日志内容。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅修改后端 AI 包数值/身份比较方式，不修改前端文案、卡片、i18n 或用户交互行为。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "RedisChatMemoryRepository 两处 CAS_SUPERSEDED 哨兵保持 == 且 Lua/代次/重试逻辑未改（文件无 diff）；其余包装比较替换不改变 API/SSE、锁、Redis 命令、并发或幂等语义。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析；仅 Java 比较 API 替换与对应测试。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 21 文件（20 covered 生产 Java + 1 排除测试），standards 实算指纹 sha256:240eefd9424caf66217607a881ee2715e9ec154b2301de0d83b86e4a11d2d61c；worktree 对齐 3bad8e7d 前后 diff 内容一致、git diff --check HEAD RC=0；RED 干净 BASE 6 run/1 fail、GREEN 6/6、clean compile 413 生产源 BUILD SUCCESS、related 292 与 baseline 81 同 10 失败对照均含完整命令与 exit_code；IDEA Reformat ok 20 文件哈希不变；DeepSeek R3/K3 R3 APPROVED；真实服务/浏览器/全量测试/前端 NOT_RUN，未把未执行项写成通过。"
+        }
+      }
     }
   ]
 }

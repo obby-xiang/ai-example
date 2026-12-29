@@ -4580,7 +4580,7 @@ public class ResilientChatService {
             StringBuilder reasoning = new StringBuilder();
             int matchedEnd = -1;
             for (int end = start; end < unresolved.size()
-                    && (end == start || unresolved.get(end) == unresolved.get(end - 1) + 1); end++) {
+                    && (end == start || Objects.equals(unresolved.get(end), unresolved.get(end - 1).intValue() + 1)); end++) {
                 TranscriptEntry entry = entries.get(unresolved.get(end));
                 text.append(StringUtils.defaultString(entry.text()));
                 reasoning.append(StringUtils.defaultString(entry.reasoning()));

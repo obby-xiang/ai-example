@@ -4684,7 +4684,7 @@ public class SseChatEmitter {
             return null;
         }
         Long value = JsonValues.longValueExact(node);
-        if (value == null || value <= 0L || value != rawSeq) {
+        if (value == null || value <= 0L || ObjectUtils.notEqual(value, rawSeq)) {
             return null;
         }
         return value;

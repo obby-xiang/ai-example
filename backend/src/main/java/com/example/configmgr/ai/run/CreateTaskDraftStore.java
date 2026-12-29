@@ -129,7 +129,7 @@ public class CreateTaskDraftStore {
             try {
                 Long applied = redis.execute(CAS_DRAFT_SCRIPT, List.of(key), field, merged.expectedRaw(),
                         write(merged.draft()), Long.toString(this.ttl.toMillis()));
-                if (applied != null && applied == 1L) {
+                if (applied != null && Objects.equals(applied, 1L)) {
                     return;
                 }
             } catch (RuntimeException ex) {

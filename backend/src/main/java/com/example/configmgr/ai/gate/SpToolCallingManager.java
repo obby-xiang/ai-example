@@ -3862,7 +3862,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return false;
         }
         return expectedType != Job.JobType.EXPORT
-                || frozenInput != null && frozenInput.taskId() == job.getTaskId();
+                || frozenInput != null && Objects.equals(frozenInput.taskId(), job.getTaskId());
     }
 
     private static String jobStatusName(Job job) {

@@ -10,6 +10,7 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
@@ -120,7 +121,7 @@ public class ToolTargetResolver {
             return Verdict.invalid("taskId 非法（" + idNode.asText() + "）");
         }
         long taskId = parsed;
-        if (context != null && context.getTaskId() != null && context.getTaskId() != taskId) {
+        if (context != null && context.getTaskId() != null && ObjectUtils.notEqual(context.getTaskId(), taskId)) {
             return Verdict.invalid("任务 #" + taskId + " 与当前工作区任务 #" + context.getTaskId() + " 不一致");
         }
         Optional<Task> found;

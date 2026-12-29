@@ -456,7 +456,7 @@ public class AiTaskCreationStore implements DisposableBean {
         }
         Long result = executeLong(BIND_SCRIPT, List.of(slotKey), "Task creation slot bind failed",
                 owner, Long.toString(epoch), Long.toString(taskId), key, String.valueOf(this.slotTtl.toMillis()));
-        return result != null && result == 1L;
+        return result != null && Objects.equals(result, 1L);
     }
 
     /**
@@ -469,7 +469,7 @@ public class AiTaskCreationStore implements DisposableBean {
         try {
             Long result = executeLong(RENEW_SCRIPT, List.of(slotKey), "Task creation owner lease renew failed",
                     owner, Long.toString(epoch), String.valueOf(this.leaseTtl.toMillis()));
-            return result != null && result == 1L;
+            return result != null && Objects.equals(result, 1L);
         } catch (AiStateUnavailableException ex) {
             log.warn("Task creation owner lease renew failed slotKey={} epoch={}", slotKey, epoch, ex);
             return false;
@@ -489,7 +489,7 @@ public class AiTaskCreationStore implements DisposableBean {
         Long result = executeLong(ABORT_SCRIPT, List.of(slotKey), "Task creation slot abort failed",
                 owner, Long.toString(epoch), taskId, StringUtils.defaultString(expectedKey),
                 StringUtils.defaultString(expectedTarget));
-        return result != null && result == 1L;
+        return result != null && Objects.equals(result, 1L);
     }
 
     /**
@@ -508,7 +508,7 @@ public class AiTaskCreationStore implements DisposableBean {
         }
         Long result = executeLong(RELEASE_PENDING_SCRIPT, List.of(slotKey), "Task creation pending cleanup failed",
                 owner, Long.toString(epoch), String.valueOf(this.slotTtl.toMillis()));
-        return result != null && result == 1L;
+        return result != null && Objects.equals(result, 1L);
     }
 
     /**

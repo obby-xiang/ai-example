@@ -8,6 +8,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.TimeoutException;
 
 import com.example.configmgr.ai.context.ContextOverflow;
@@ -133,7 +134,7 @@ public final class UpstreamErrorClassifier {
         Integer status = httpStatus(error);
         if (status != null) {
             // 越窗是 400 的一个产品语义子类：必须排在"其它 4xx 一律不重试"之前
-            if (status == 400 && ContextOverflow.isMatched(responseBody(error))) {
+            if (Objects.equals(status, 400) && ContextOverflow.isMatched(responseBody(error))) {
                 return new Outcome(ErrorCodes.CONTEXT_OVERFLOW, false, null, status);
             }
             return byStatus(status, retryAfterMillis(error, status));

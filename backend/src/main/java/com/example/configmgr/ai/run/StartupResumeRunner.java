@@ -36,6 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
@@ -568,7 +569,7 @@ public class StartupResumeRunner {
      */
     private static boolean isSameIdentity(TenantUser identity, Long tenantId, Long userId) {
         return identity != null && RunContextScope.isUsable(tenantId, userId)
-                && identity.tenantId() == tenantId && identity.userId() == userId;
+                && Objects.equals(identity.tenantId(), tenantId) && Objects.equals(identity.userId(), userId);
     }
 
     /**

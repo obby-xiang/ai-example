@@ -473,7 +473,7 @@ public class SessionPurgePendingStore {
         Pending pending = current(execution.sessionId());
         if (pending == null || !execution.purgeId().equals(pending.purgeId())
                 || !execution.owner().equals(pending.executionOwner())
-                || pending.executionEpoch() == null || pending.executionEpoch() != execution.epoch()) {
+                || pending.executionEpoch() == null || ObjectUtils.notEqual(pending.executionEpoch(), execution.epoch())) {
             return null;
         }
         return pending;

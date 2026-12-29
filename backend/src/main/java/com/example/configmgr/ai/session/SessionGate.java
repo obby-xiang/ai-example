@@ -680,7 +680,7 @@ public class SessionGate {
      */
     private boolean isLockRenewedAt(String gateKey, String sessionId, String expectedValue, Holder holder) {
         Long renewed = this.redis.execute(RENEW_SCRIPT, List.of(gateKey), expectedValue, ttlMs());
-        if (renewed == null || renewed != 1L) {
+        if (renewed == null || ObjectUtils.notEqual(renewed, 1L)) {
             return false;
         }
         this.renewals.incrementAndGet();
@@ -784,7 +784,7 @@ public class SessionGate {
                 }
                 return null;
             }
-            return result == 1L;
+            return Objects.equals(result, 1L);
         } catch (Exception ex) {
             log.warn("Session lock {} failed key={} (Redis error, no fallback write)", action, gateKey, ex);
             return null;

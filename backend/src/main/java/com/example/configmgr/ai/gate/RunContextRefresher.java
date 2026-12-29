@@ -325,7 +325,7 @@ public class RunContextRefresher {
         JsonNode args = parse(settled.getArguments());
         Long continuationTaskId = args == null ? null
                 : JsonValues.longValueExact(args.get("continuationOfTaskId"));
-        return continuationTaskId != null && continuationTaskId == taskId;
+        return continuationTaskId != null && Objects.equals(continuationTaskId, taskId);
     }
 
     /**

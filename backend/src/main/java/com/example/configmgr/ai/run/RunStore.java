@@ -4246,7 +4246,7 @@ public class RunStore {
                 continue;
             }
             double score = ObjectUtils.getIfNull(entry.getScore(), 0d);
-            if (tieScore == null || score != tieScore) {
+            if (tieScore == null || Double.valueOf(score).compareTo(tieScore) != 0) {
                 RunSnapshot picked = pickActive(sessionId, tied, excludeRunId);
                 if (picked != null) {
                     return picked;

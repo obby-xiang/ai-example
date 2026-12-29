@@ -152,7 +152,7 @@ public class SettlementObservationStore {
             Long claimed = this.redis.execute(OBSERVE_SCRIPT, List.of(key), toolCallId, token,
                     String.valueOf(ttlSeconds()));
             ensureTtl(key);
-            return new ClaimHandle(claimed == null || claimed != 0L, runId, toolCallId, token);
+            return new ClaimHandle(claimed == null || ObjectUtils.notEqual(claimed, 0L), runId, toolCallId, token);
         } catch (RuntimeException ex) {
             RedisDegradation.record(RedisDegradation.O1_OBSERVATION_CLAIM, ex);
             log.warn("settlement observation slot unavailable (treated as unobserved, this line still emitted) runId={} toolCallId={}",

@@ -42,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -798,7 +799,7 @@ public class SessionActivityRenewal {
         if (total == null) {
             throw new IllegalStateException("Session activity active-run index size is unavailable");
         }
-        if (total == 0L) {
+        if (Objects.equals(total, 0L)) {
             plan.updates.put(ACTIVE_PAGE_FIELD, "");
             return;
         }
