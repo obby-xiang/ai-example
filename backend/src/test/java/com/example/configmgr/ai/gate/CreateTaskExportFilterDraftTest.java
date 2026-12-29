@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -70,9 +71,9 @@ class CreateTaskExportFilterDraftTest {
                 new ExportFilterConditionValidator(this.schemaService, this.optionService));
         when(this.optionService.options(anyString())).thenReturn(List.of(
                 Map.of("value", "INVOICE"), Map.of("value", "VAT"), Map.of("value", "APAC")));
-        when(this.schemaService.levelFor("FILTERS")).thenReturn("GLOBAL");
-        when(this.schemaService.levelFor("HTAX_A")).thenReturn("TAX_UNIT");
-        when(this.schemaService.levelFor("HTAX_B")).thenReturn("TAX_UNIT");
+        when(this.schemaService.levelFor(any(), eq("FILTERS"))).thenReturn("GLOBAL");
+        when(this.schemaService.levelFor(any(), eq("HTAX_A"))).thenReturn("TAX_UNIT");
+        when(this.schemaService.levelFor(any(), eq("HTAX_B"))).thenReturn("TAX_UNIT");
         this.context.registerBean(RunContextRefresher.class);
         this.context.refresh();
         this.refresher = this.context.getBean(RunContextRefresher.class);
@@ -121,7 +122,7 @@ class CreateTaskExportFilterDraftTest {
 
     @Test
     void createTaskMapsEveryFixedControlIntoTheCurrentRunDraft() {
-        when(this.schemaService.schemaFor("FILTERS")).thenReturn(List.of(
+        when(this.schemaService.schemaFor(any(), eq("FILTERS"))).thenReturn(List.of(
                 definition("code", ExportFilterControl.EXACT_TEXT),
                 definition("name", ExportFilterControl.FUZZY_TEXT),
                 definition("category", ExportFilterControl.SINGLE_SELECT),
@@ -147,9 +148,9 @@ class CreateTaskExportFilterDraftTest {
 
     @Test
     void createTaskSplitsMultiConfigurationConditionsIntoExistingDraftItems() {
-        when(this.schemaService.schemaFor("HTAX_A")).thenReturn(List.of(
+        when(this.schemaService.schemaFor(any(), eq("HTAX_A"))).thenReturn(List.of(
                 definition("codeA", ExportFilterControl.EXACT_TEXT)));
-        when(this.schemaService.schemaFor("HTAX_B")).thenReturn(List.of(
+        when(this.schemaService.schemaFor(any(), eq("HTAX_B"))).thenReturn(List.of(
                 definition("codeB", ExportFilterControl.EXACT_TEXT)));
 
         this.refresher.next(RUN_ID, AiContext.empty(), settledCreateTask("""
@@ -166,7 +167,7 @@ class CreateTaskExportFilterDraftTest {
 
     @Test
     void createTaskDropsUndeclaredFieldsAndKeepsFixedSchemaPrefill() {
-        when(this.schemaService.schemaFor("FILTERS")).thenReturn(List.of(
+        when(this.schemaService.schemaFor(any(), eq("FILTERS"))).thenReturn(List.of(
                 definition("code", ExportFilterControl.EXACT_TEXT)));
         String arguments = """
                 {"type":"EXPORT","defCodes":["FILTERS"],"conditions":{
@@ -310,7 +311,7 @@ class CreateTaskExportFilterDraftTest {
 
     @Test
     void createTaskSkipsBlankFieldsButKeepsOtherValues() {
-        when(this.schemaService.schemaFor("FILTERS")).thenReturn(List.of(
+        when(this.schemaService.schemaFor(any(), eq("FILTERS"))).thenReturn(List.of(
                 definition("code", ExportFilterControl.EXACT_TEXT),
                 definition("name", ExportFilterControl.FUZZY_TEXT),
                 definition("taxTypes", ExportFilterControl.MULTI_SELECT),
@@ -335,7 +336,7 @@ class CreateTaskExportFilterDraftTest {
 
     @Test
     void createTaskSkipsAllBlankFieldsWithoutCallingOptions() {
-        when(this.schemaService.schemaFor("FILTERS")).thenReturn(List.of(
+        when(this.schemaService.schemaFor(any(), eq("FILTERS"))).thenReturn(List.of(
                 definition("taxTypes", ExportFilterControl.MULTI_SELECT)));
         String arguments = """
                 {"type":"EXPORT","defCodes":["FILTERS"],"conditions":{"fields":[
@@ -352,7 +353,7 @@ class CreateTaskExportFilterDraftTest {
 
     @Test
     void createTaskDraftWriteFailureIsMarkedForLaunchBlocking() throws Exception {
-        when(this.schemaService.schemaFor("FILTERS")).thenReturn(List.of(
+        when(this.schemaService.schemaFor(any(), eq("FILTERS"))).thenReturn(List.of(
                 definition("code", ExportFilterControl.EXACT_TEXT)));
         IllegalStateException writeFailure = new IllegalStateException("draft write failed");
         when(this.draftStore.write(eq(SESSION_ID), eq(RUN_ID), anyList())).thenThrow(writeFailure);

@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 槽位解析器（小型、可测试，不引入新框架）。
@@ -57,6 +58,63 @@ public class TaskSlotResolver {
     public static final String CREATE_TASK_SELECTION_UPDATE_KEY = "createTaskSelectionUpdate";
 
     /**
+     * 同操作任务读取结果，四态语义：
+     * <ul>
+     * <li>{@link State#NOT_REQUIRED}：无 taskId 或无任务来源，未触发查询；</li>
+     * <li>{@link State#FOUND}：读取成功，携带 taskId 与只读 Task 快照；</li>
+     * <li>{@link State#NOT_FOUND}：任务不存在（沿用原缺失语义）；</li>
+     * <li>{@link State#UNAVAILABLE}：读取异常已在本操作读取边界记录为不可用，仅用于同操作内阻止重读并
+     * 传递失败关闭语义，不持久化、不进 extra、不跨请求。</li>
+     * </ul>
+     * 读取异常仍由读取边界直接抛出，不由本记录伪装成任务不存在或空 Task。
+     */
+    public record TaskLookup(State state, Long taskId, Task task) {
+
+        public enum State {
+            NOT_REQUIRED,
+            FOUND,
+            NOT_FOUND,
+            UNAVAILABLE
+        }
+
+        public static TaskLookup notRequired() {
+            return new TaskLookup(State.NOT_REQUIRED, null, null);
+        }
+
+        public static TaskLookup found(Long taskId, Task task) {
+            return new TaskLookup(State.FOUND, taskId, task);
+        }
+
+        public static TaskLookup notFound(Long taskId) {
+            return new TaskLookup(State.NOT_FOUND, taskId, null);
+        }
+
+        public static TaskLookup unavailable(Long taskId) {
+            return new TaskLookup(State.UNAVAILABLE, taskId, null);
+        }
+
+        public boolean isFound() {
+            return state == State.FOUND;
+        }
+
+        public boolean isNotRequired() {
+            return state == State.NOT_REQUIRED;
+        }
+
+        public boolean isNotFound() {
+            return state == State.NOT_FOUND;
+        }
+
+        public boolean isUnavailable() {
+            return state == State.UNAVAILABLE;
+        }
+
+        public boolean isForTask(Long id) {
+            return Objects.equals(taskId, id);
+        }
+    }
+
+    /**
      * 权威任务条目来源（可为 null：纯解析用例不读库）。
      */
     private final TaskService taskService;
@@ -71,23 +129,44 @@ public class TaskSlotResolver {
     }
 
     /**
-     * 解析本轮槽位。
+     * 读取同操作任务快照：无 taskId 或无任务来源时不触发查询；任务不存在返回
+     * {@link TaskLookup#notFound(Long)}；其余读取异常直接抛出。
+     */
+    public TaskLookup readTask(AiContext context) {
+        AiContext ctx = ObjectUtils.getIfNull(context, AiContext::empty);
+        Long taskId = ctx.getTaskId();
+        if (taskId == null || this.taskService == null) {
+            return TaskLookup.notRequired();
+        }
+        Task task;
+        try {
+            task = this.taskService.findById(taskId);
+        } catch (ResourceNotFoundException ex) {
+            log.warn("task #{} not found; treating task slots as uninitialized", taskId, ex);
+            return TaskLookup.notFound(taskId);
+        }
+        return task == null ? TaskLookup.notFound(taskId) : TaskLookup.found(taskId, task);
+    }
+
+    /**
+     * 解析本轮槽位（旧单参入口：自行读取一次任务）。
      *
      * @param context 请求上下文（taskType/extra 是权威值来源）
      */
     public TaskSlots resolve(AiContext context) {
+        return resolveWithTask(context, readTask(context));
+    }
+
+    /**
+     * 解析本轮槽位：任务读取结果由调用方显式传入，本方法不再查询。
+     *
+     * @param context 请求上下文（taskType/extra 是权威值来源）
+     * @param lookup  同操作任务读取结果（null 按无任务处理）
+     */
+    public TaskSlots resolveWithTask(AiContext context, TaskLookup lookup) {
         AiContext ctx = ObjectUtils.getIfNull(context, AiContext::empty);
         String taskType = StringUtils.defaultIfBlank(ctx.getTaskType(), null);
-        Task task;
-        try {
-            task = task(ctx);
-        } catch (ResourceNotFoundException ex) {
-            log.warn("task #{} not found; treating task slots as uninitialized", ctx.getTaskId(), ex);
-            task = null;
-        } catch (RuntimeException ex) {
-            log.warn("could not read task #{}; task slots unavailable", ctx.getTaskId(), ex);
-            return TaskSlots.unavailable(taskType);
-        }
+        Task task = lookup != null && lookup.isFound() ? lookup.task() : null;
         // 自然语言不经这里：可信事实只有任务已持久化选择与 create_task 结构化候选。
         // 页面选择只承载编辑与展示，不得覆盖已保存草稿。
         SelectionMarker marker = selectionMarker(task);
@@ -109,8 +188,15 @@ public class TaskSlotResolver {
      * （自然语言只由模型工具调用输出结构化意图）。
      */
     public AiContext enrich(AiContext context) {
+        return enrichWithTask(context, readTask(context));
+    }
+
+    /**
+     * 槽位补齐：显式传入同操作任务读取结果，不再查询任务。
+     */
+    public AiContext enrichWithTask(AiContext context, TaskLookup lookup) {
         AiContext source = ObjectUtils.getIfNull(context, AiContext::empty);
-        TaskSlots slots = resolve(source);
+        TaskSlots slots = resolveWithTask(source, lookup);
         Map<String, Object> extra = new LinkedHashMap<>(MapUtils.emptyIfNull(source.getExtra()));
         if (slots.isEmpty()) {
             extra.remove(TaskSlots.EXTRA_KEY);
@@ -230,10 +316,4 @@ public class TaskSlotResolver {
         return codes.isEmpty() ? List.of() : codes;
     }
 
-    private Task task(AiContext context) {
-        if (this.taskService == null || context.getTaskId() == null) {
-            return null;
-        }
-        return this.taskService.findById(context.getTaskId());
-    }
 }

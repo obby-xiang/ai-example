@@ -20,6 +20,8 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -118,8 +120,8 @@ class ToolPreflightServiceConditionSummaryStructureTest {
                 mock(TaskFileRepository.class), definitions);
         ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
         service.setExportFilterSchemaService(schemas);
-        when(schemas.displayNameFor(DEF)).thenReturn("税则配置");
-        when(schemas.schemaFor(DEF)).thenReturn(List.of(new ExportFilterDefinition(
+        when(schemas.displayNameFor(any(), eq(DEF))).thenReturn("税则配置");
+        when(schemas.schemaFor(any(), eq(DEF))).thenReturn(List.of(new ExportFilterDefinition(
                 "taxCalcCommunityCode", "计税单元A", ExportFilterControl.MULTI_SELECT, null, false)));
         when(schemas.commonFilters()).thenReturn(List.of(new ExportFilterDefinition(
                 TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));

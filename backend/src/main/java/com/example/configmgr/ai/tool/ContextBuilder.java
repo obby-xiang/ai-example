@@ -1,7 +1,9 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.slot.TaskSlotResolver.TaskLookup;
 import com.example.configmgr.ai.slot.TaskSlots;
+import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import lombok.RequiredArgsConstructor;
@@ -203,6 +205,28 @@ public class ContextBuilder {
 
 
     /**
+     * 读取同操作任务快照：无 taskId 或无任务来源时不触发查询；任务不存在返回
+     * {@link TaskLookup#notFound(Long)}；其余读取异常直接抛出。
+     */
+    public TaskLookup readTask(AiContext ctx) {
+        if (ctx == null || ctx.getTaskId() == null) {
+            return TaskLookup.notRequired();
+        }
+        Long taskId = ctx.getTaskId();
+        if (this.taskService == null) {
+            return TaskLookup.notFound(taskId);
+        }
+        Task task;
+        try {
+            task = this.taskService.findById(taskId);
+        } catch (ResourceNotFoundException ex) {
+            log.warn("could not load task for workspace context taskId={}", taskId, ex);
+            return TaskLookup.notFound(taskId);
+        }
+        return task == null ? TaskLookup.notFound(taskId) : TaskLookup.found(taskId, task);
+    }
+
+    /**
      * Builds a compact snapshot of the current workspace state to inject into the system message.
      *
      * <p>
@@ -217,6 +241,13 @@ public class ContextBuilder {
      * 用户上传内容）在主提示的数据安全规则里，见 {@code ResilientChatService.SYSTEM_PROMPT}。
      */
     public String buildContextMessage(AiContext ctx) {
+        return buildContextMessage(ctx, readTask(ctx));
+    }
+
+    /**
+     * 构建工作区上下文：任务读取结果由调用方显式传入，本方法不再查询任务。
+     */
+    public String buildContextMessage(AiContext ctx, TaskLookup taskLookup) {
         StringBuilder sb = new StringBuilder();
         sb.append(WORKSPACE_SECTION_HEADING);
         sb.append(UNTRUSTED_NOTICE).append("\n");
@@ -224,8 +255,8 @@ public class ContextBuilder {
         sb.append("页面：").append(pageLabel(ctx.getPage())).append("\n");
 
         if (ctx.getTaskId() != null) {
-            try {
-                Task task = taskService.findById(ctx.getTaskId());
+            if (taskLookup != null && taskLookup.isFound()) {
+                Task task = taskLookup.task();
                 sb.append("任务: #").append(task.getId()).append(" [").append(task.getType().name())
                         .append("] 标题「").append(safeDelimitedField(task.getTitle(), TITLE_MAX_CHARS)).append("」\n");
                 sb.append("状态: ").append(task.getStatus().name()).append("\n");
@@ -247,8 +278,7 @@ public class ContextBuilder {
                     // 页面从未同步（不在拥有选中集的向导页上 / 客户端未上报）：退回任务已存条目。
                     sb.append("已选配置项: ").append(renderDefCodes(taskDefs)).append("（来源：任务条目）\n");
                 }
-            } catch (Exception e) {
-                log.warn("could not load task for workspace context taskId={}", ctx.getTaskId(), e);
+            } else {
                 sb.append("任务: #").append(ctx.getTaskId()).append("（加载失败；任务状态、步骤与选择未知）\n");
             }
         }
@@ -532,7 +562,9 @@ public class ContextBuilder {
         return new RenderedEntries(array.toString(), omitted);
     }
 
-    /** 完整保留原文的定界中和（只剥不可见字符、不截断）。 */
+    /**
+     * 完整保留原文的定界中和（只剥不可见字符、不截断）。
+     */
     static String completeDelimitedField(String raw) {
         return neutralizeClosingDelimiters(safeField(raw, Integer.MAX_VALUE));
     }

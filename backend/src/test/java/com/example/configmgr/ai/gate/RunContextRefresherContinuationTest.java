@@ -29,8 +29,10 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
@@ -64,14 +66,14 @@ class RunContextRefresherContinuationTest {
                 .thenReturn(new RunStore.SnapshotOwner(RunStore.SnapshotOwner.State.ATTRIBUTED, "session-1"));
         when(this.optionService.taxUnits()).thenReturn(new TaxUnitCatalog().enabledUnits());
         this.refresher.setExportFilterDependencies(this.runStore, this.draftStore, this.validator);
-        when(this.schemas.schemaFor("ORDER")).thenReturn(List.of(
+        when(this.schemas.schemaFor(any(), eq("ORDER"))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
                 new ExportFilterDefinition("region", "区域", ExportFilterControl.EXACT_TEXT, null, false)));
-        when(this.schemas.schemaFor("ROLE")).thenReturn(List.of(
+        when(this.schemas.schemaFor(any(), eq("ROLE"))).thenReturn(List.of(
                 new ExportFilterDefinition("roleCode", "角色", ExportFilterControl.EXACT_TEXT, null, false),
                 new ExportFilterDefinition("status", "状态", ExportFilterControl.EXACT_TEXT, null, false)));
-        when(this.schemas.levelFor("ORDER")).thenReturn("GLOBAL");
-        when(this.schemas.levelFor("ROLE")).thenReturn("GLOBAL");
+        when(this.schemas.levelFor(any(), eq("ORDER"))).thenReturn("GLOBAL");
+        when(this.schemas.levelFor(any(), eq("ROLE"))).thenReturn("GLOBAL");
     }
 
     @Test
@@ -95,10 +97,10 @@ class RunContextRefresherContinuationTest {
         stubDraft(item("ROLE", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0021"))));
         ExportFilterDefinition common = new ExportFilterDefinition(TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元",
                 ExportFilterControl.MULTI_SELECT, null, false);
-        when(this.schemas.schemaFor("ORDER")).thenReturn(List.of(common));
-        when(this.schemas.schemaFor("ROLE")).thenReturn(List.of(common));
-        when(this.schemas.levelFor("ORDER")).thenReturn("TAX_UNIT");
-        when(this.schemas.levelFor("ROLE")).thenThrow(new IllegalStateException("catalog down"));
+        when(this.schemas.schemaFor(any(), eq("ORDER"))).thenReturn(List.of(common));
+        when(this.schemas.schemaFor(any(), eq("ROLE"))).thenReturn(List.of(common));
+        when(this.schemas.levelFor(any(), eq("ORDER"))).thenReturn("TAX_UNIT");
+        when(this.schemas.levelFor(any(), eq("ROLE"))).thenThrow(new IllegalStateException("catalog down"));
 
         List<ExportJobInput.Item> written;
         try (TestLogCapture capture = TestLogCapture.attachTo(ExportFilterConditionValidator.class)) {
@@ -121,10 +123,10 @@ class RunContextRefresherContinuationTest {
         stubDraft(item("ROLE", Map.of(TaxUnitCatalog.COMMON_FIELD_CODE, List.of("0021"))));
         ExportFilterDefinition common = new ExportFilterDefinition(TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元",
                 ExportFilterControl.MULTI_SELECT, null, false);
-        when(this.schemas.schemaFor("ORDER")).thenReturn(List.of(common));
-        when(this.schemas.schemaFor("ROLE")).thenReturn(List.of(common));
-        when(this.schemas.levelFor("ORDER")).thenReturn("TAX_UNIT");
-        when(this.schemas.levelFor("ROLE")).thenReturn(null);
+        when(this.schemas.schemaFor(any(), eq("ORDER"))).thenReturn(List.of(common));
+        when(this.schemas.schemaFor(any(), eq("ROLE"))).thenReturn(List.of(common));
+        when(this.schemas.levelFor(any(), eq("ORDER"))).thenReturn("TAX_UNIT");
+        when(this.schemas.levelFor(any(), eq("ROLE"))).thenReturn(null);
 
         List<ExportJobInput.Item> written;
         try (TestLogCapture capture = TestLogCapture.attachTo(ExportFilterConditionValidator.class)) {

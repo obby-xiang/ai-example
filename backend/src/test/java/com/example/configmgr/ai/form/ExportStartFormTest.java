@@ -90,7 +90,7 @@ class ExportStartFormTest {
                 "resultText", "已创建导出任务 #42（当前步骤：SELECT_DEFS）",
                 PendingToolCall.CREATED_TASK_ID, TASK_ID)));
         when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of());
-        when(this.filterSchemaService.levelFor("CURRENCY")).thenReturn("GLOBAL");
+        when(this.filterSchemaService.levelFor(any(), eq("CURRENCY"))).thenReturn("GLOBAL");
         DefinitionCatalog catalog = () -> List.of(
                 new SlotDefinition("CURRENCY", "货币字典", List.of()),
                 new SlotDefinition("DOC_TYPE", "单据类型", List.of()));
@@ -147,7 +147,7 @@ class ExportStartFormTest {
         preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
         ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
         preflight.setExportFilterDraftStore(draftStore);
-        when(this.filterSchemaService.schemaFor("CURRENCY")).thenReturn(List.of(
+        when(this.filterSchemaService.schemaFor(any(), eq("CURRENCY"))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
         when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList()))
                 .thenThrow(new IllegalStateException("draft write failed"));
@@ -183,6 +183,83 @@ class ExportStartFormTest {
         JsonNode arguments = read(parkedPending().getArguments());
         assertThat(arguments.path("currentValues")).singleElement().satisfies(item ->
                 assertThat(item.path("conditions").isEmpty()).isTrue());
+    }
+
+    @Test
+    void hostParkingReadsTaskOnceAndPreflightUsesPassedReadyTaskWithoutFindTask() {
+        Task task = exportTask();
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = hostPreflight(jobService, task, null);
+        TaskService taskService = mock(TaskService.class);
+        when(taskService.findById(TASK_ID)).thenReturn(task);
+        ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
+                new MessageJsonCodec(), this.properties, taskService, jobService, preflight);
+        stubHostContinuation();
+
+        ExportStartForm.ParkResult result = form.parkIfDueAtExportResult(RUN_ID,
+                AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE", Map.of()),
+                List.of(new UserMessage("start")));
+
+        assertThat(result).isEqualTo(ExportStartForm.ParkResult.PARKED);
+        verify(taskService, times(1)).findById(TASK_ID);
+        verify(jobService, never()).findTask(any());
+    }
+
+    @Test
+    void submittedSelectionPassesSelectedReadyTaskWithoutSecondTaskLookup() {
+        Task before = exportTaskAtSelectDefs();
+        before.setItems(List.of());
+        Task selected = exportTaskAtSelectDefs();
+        Task stale = exportTaskAtSelectDefs();
+        stale.setItems(List.of());
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = hostPreflight(jobService, stale, null);
+        TaskService taskService = mock(TaskService.class);
+        when(taskService.findById(TASK_ID)).thenReturn(before);
+        when(taskService.selectDefs(TASK_ID, List.of("CURRENCY"))).thenReturn(selected);
+        ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
+                new MessageJsonCodec(), this.properties, taskService, jobService, preflight);
+        stubHostParking();
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        ExportStartForm.ParkResult result = form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next")));
+
+        assertThat(result).isEqualTo(ExportStartForm.ParkResult.PARKED);
+        verify(taskService, times(1)).findById(TASK_ID);
+        verify(taskService, times(1)).selectDefs(TASK_ID, List.of("CURRENCY"));
+        verify(jobService, never()).findTask(any());
+        JsonNode arguments = read(parkedPending().getArguments());
+        assertThat(arguments.path("currentValues").get(0).path("defCode").asText()).isEqualTo("CURRENCY");
+    }
+
+    @Test
+    void submittedSelectionPassesSameReadyTaskInstanceToPrepareExportAndInspect() {
+        Task before = exportTaskAtSelectDefs();
+        before.setItems(List.of());
+        Task selected = exportTaskAtSelectDefs();
+        JobService jobService = mock(JobService.class);
+        ToolPreflightService preflight = org.mockito.Mockito.spy(hostPreflight(jobService, before, null));
+        TaskService taskService = mock(TaskService.class);
+        when(taskService.findById(TASK_ID)).thenReturn(before);
+        when(taskService.selectDefs(TASK_ID, List.of("CURRENCY"))).thenReturn(selected);
+        ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
+                new MessageJsonCodec(), this.properties, taskService, jobService, preflight);
+        stubHostParking();
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
+
+        ExportStartForm.ParkResult result = form.parkAfterSubmittedSelection(RUN_ID, context,
+                List.of("CURRENCY"), List.of(new UserMessage("next")));
+
+        assertThat(result).isEqualTo(ExportStartForm.ParkResult.PARKED);
+        verify(preflight).prepareExport(anyString(), eq(RUN_ID), anyString(), any(AiContext.class),
+                any(ToolPreflightService.SchemaSnapshotContext.class),
+                org.mockito.ArgumentMatchers.same(selected));
+        verify(preflight).inspect(eq(AiToolNames.START_EXPORT), anyString(), any(AiContext.class),
+                any(ToolPreflightService.ExportStepPolicy.class),
+                any(ToolPreflightService.SchemaSnapshotContext.class),
+                org.mockito.ArgumentMatchers.same(selected));
+        verify(jobService, never()).findTask(any());
     }
 
     @Test
@@ -257,10 +334,10 @@ class ExportStartFormTest {
                 schemaService, mock(ExportFilterOptionService.class)));
         preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
         preflight.setExportFilterDraftStore(draftStore);
-        when(schemaService.schemaFor("CURRENCY")).thenReturn(List.of(
+        when(schemaService.schemaFor(any(), eq("CURRENCY"))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false),
                 new ExportFilterDefinition("name", "货币名称", ExportFilterControl.FUZZY_TEXT, null, false)));
-        when(schemaService.levelFor("CURRENCY")).thenReturn("GLOBAL");
+        when(schemaService.levelFor(any(), eq("CURRENCY"))).thenReturn("GLOBAL");
         when(draftStore.read("session-export", RUN_ID)).thenReturn(new ExportFilterDraftStore.Draft(List.of(
                 new ExportJobInput.Item("CURRENCY", Map.of("code", "CNY"))), 6L));
         when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
@@ -312,7 +389,7 @@ class ExportStartFormTest {
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
-        when(schemaService.schemaFor("CURRENCY")).thenReturn(List.of(
+        when(schemaService.schemaFor(any(), eq("CURRENCY"))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
         ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
         when(draftStore.read("session-export", RUN_ID)).thenReturn(new ExportFilterDraftStore.Draft(List.of(
@@ -336,7 +413,7 @@ class ExportStartFormTest {
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
-        when(schemaService.schemaFor("CURRENCY")).thenReturn(List.of(new ExportFilterDefinition(
+        when(schemaService.schemaFor(any(), eq("CURRENCY"))).thenReturn(List.of(new ExportFilterDefinition(
                 "code", "货币代码", ExportFilterControl.SINGLE_SELECT, "static:CURRENCY.code", false)));
         ExportFilterOptionService optionService = mock(ExportFilterOptionService.class);
         when(optionService.options("static:CURRENCY.code"))
@@ -374,7 +451,7 @@ class ExportStartFormTest {
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
-        when(schemaService.schemaFor("CURRENCY")).thenReturn(List.of(
+        when(schemaService.schemaFor(any(), eq("CURRENCY"))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
         ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
         when(draftStore.read("session-export", RUN_ID)).thenReturn(new ExportFilterDraftStore.Draft(List.of(
@@ -404,7 +481,7 @@ class ExportStartFormTest {
                 this.filterSchemaService, mock(ExportFilterOptionService.class)));
         ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
         preflight.setExportFilterDraftStore(draftStore);
-        when(this.filterSchemaService.schemaFor("CURRENCY")).thenReturn(List.of());
+        when(this.filterSchemaService.schemaFor(any(), eq("CURRENCY"))).thenReturn(List.of());
         when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
                 new ExportFilterDraftStore.Draft(invocation.getArgument(2, java.util.List.class), 1L));
 
@@ -429,7 +506,7 @@ class ExportStartFormTest {
         preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
         ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
         preflight.setExportFilterDraftStore(draftStore);
-        when(this.filterSchemaService.schemaFor("CURRENCY")).thenReturn(List.of());
+        when(this.filterSchemaService.schemaFor(any(), eq("CURRENCY"))).thenReturn(List.of());
         when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
                 new ExportFilterDraftStore.Draft(invocation.getArgument(2, java.util.List.class), 1L));
 
@@ -700,10 +777,11 @@ class ExportStartFormTest {
             return task;
         });
         ToolPreflightService preflight = mock(ToolPreflightService.class);
-        when(preflight.prepareExport(anyString(), eq(RUN_ID), anyString(), any(AiContext.class)))
+        when(preflight.prepareExport(anyString(), eq(RUN_ID), anyString(), any(AiContext.class), any(Task.class)))
                 .thenThrow(new IllegalStateException("park read failed"))
                 .thenReturn("{\"taskId\":\"" + TASK_ID + "\"}");
-        when(preflight.inspect(eq(AiToolNames.START_EXPORT), anyString(), any(AiContext.class), any()))
+        when(preflight.inspect(eq(AiToolNames.START_EXPORT), anyString(), any(AiContext.class),
+                any(ToolPreflightService.ExportStepPolicy.class), any(Task.class)))
                 .thenReturn(new ToolPreflightService.PreflightReport(true, Map.of(), List.of(),
                         "ok", null, "", null, "report"));
         ExportStartForm form = new ExportStartForm(this.store, this.registry, mock(ConfirmGate.class),
@@ -998,7 +1076,7 @@ class ExportStartFormTest {
         preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(schemaService, optionService));
         preflight.setExportFilterOptionService(optionService);
         preflight.setExportFilterDraftStore(draftStore);
-        when(schemaService.levelFor("CURRENCY")).thenReturn("GLOBAL");
+        when(schemaService.levelFor(any(), eq("CURRENCY"))).thenReturn("GLOBAL");
         return preflight;
     }
 
@@ -1022,10 +1100,10 @@ class ExportStartFormTest {
                 schemaService, mock(ExportFilterOptionService.class)));
         preflight.setExportFilterOptionService(mock(ExportFilterOptionService.class));
         preflight.setExportFilterDraftStore(draftStore);
-        when(schemaService.schemaFor("CURRENCY")).thenReturn(List.of(
+        when(schemaService.schemaFor(any(), eq("CURRENCY"))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
-        when(schemaService.levelFor("CURRENCY")).thenReturn("GLOBAL");
-        when(schemaService.levelFor("FX_RATE")).thenReturn("GLOBAL");
+        when(schemaService.levelFor(any(), eq("CURRENCY"))).thenReturn("GLOBAL");
+        when(schemaService.levelFor(any(), eq("FX_RATE"))).thenReturn("GLOBAL");
         when(draftStore.read("session-export", RUN_ID)).thenReturn(current);
         when(draftStore.write(eq("session-export"), eq(RUN_ID), anyList())).thenAnswer(invocation ->
                 new ExportFilterDraftStore.Draft(invocation.getArgument(2, java.util.List.class), 7L));

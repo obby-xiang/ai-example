@@ -106,6 +106,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -271,9 +272,9 @@ class CreateEntryHitlProtectionTest {
         this.preflight.setExportFilterSchemaService(this.exportSchemaService);
         this.preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
                 this.exportSchemaService, this.exportOptionService));
-        when(this.exportSchemaService.schemaFor("CURRENCY")).thenReturn(List.of(
+        when(this.exportSchemaService.schemaFor(any(), eq("CURRENCY"))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "货币代码", ExportFilterControl.EXACT_TEXT, null, false)));
-        when(this.exportSchemaService.schemaFor(DEF_040)).thenReturn(List.of(
+        when(this.exportSchemaService.schemaFor(any(), eq(DEF_040))).thenReturn(List.of(
                 new ExportFilterDefinition("taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT,
                         null, false),
                 new ExportFilterDefinition("taxSystemType", "税务体系类型", ExportFilterControl.EXACT_TEXT,
@@ -282,7 +283,7 @@ class CreateEntryHitlProtectionTest {
                         null, false),
                 new ExportFilterDefinition("taxType", "税种类型", ExportFilterControl.MULTI_SELECT,
                         "static:MERP_HTAX_SS_040.taxType", false)));
-        when(this.exportSchemaService.schemaFor(DEF_050)).thenReturn(List.of(
+        when(this.exportSchemaService.schemaFor(any(), eq(DEF_050))).thenReturn(List.of(
                 new ExportFilterDefinition("enableFlag", "有效标识", ExportFilterControl.EXACT_TEXT,
                         null, false),
                 new ExportFilterDefinition("taxCategoryType", "税种类型", ExportFilterControl.EXACT_TEXT,
@@ -290,7 +291,7 @@ class CreateEntryHitlProtectionTest {
         when(this.exportOptionService.options("static:MERP_HTAX_SS_040.taxType")).thenReturn(List.of(
                 Map.of("value", "VAT", "label", "增值税"),
                 Map.of("value", "PURCHASE", "label", "采购")));
-        when(this.exportSchemaService.schemaFor(DEF_140)).thenReturn(List.of(
+        when(this.exportSchemaService.schemaFor(any(), eq(DEF_140))).thenReturn(List.of(
                 new ExportFilterDefinition("taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT,
                         null, false),
                 new ExportFilterDefinition("taxRuleCode", "税则编码", ExportFilterControl.EXACT_TEXT, null, false)));

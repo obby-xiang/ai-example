@@ -134,6 +134,24 @@ class ExportFilterSchemaServiceTest {
     }
 
     @Test
+    void singleArgumentLookupsRemainAvailableForJobControllerConsumers() {
+        AtomicInteger reads = new AtomicInteger();
+        DefinitionCatalog catalog = () -> {
+            reads.incrementAndGet();
+            return List.of(new SlotDefinition("A", "配置A", "GLOBAL", List.of(
+                    new SlotField("taxUnitCode", "计税单元", true, List.of()))));
+        };
+        ExportFilterSchemaService service = new ExportFilterSchemaService(catalog);
+
+        assertThat(service.schemaFor("A")).singleElement()
+                .extracting(ExportFilterDefinition::key)
+                .isEqualTo(TaxUnitCatalog.COMMON_FIELD_CODE);
+        assertThat(service.displayNameFor("A")).isEqualTo("配置A");
+        assertThat(service.levelFor("A")).isEqualTo("GLOBAL");
+        assertThat(reads).hasValue(3);
+    }
+
+    @Test
     void filterTableValidationRejectsMissingDuplicateAndOrphanReferences() {
         Map<String, ExportFilterDefinition> definitions = new LinkedHashMap<>();
         definitions.put("a", new ExportFilterDefinition("a", "A", ExportFilterControl.EXACT_TEXT, null, false));

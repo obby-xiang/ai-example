@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -62,8 +63,8 @@ class RunContextRefresherTest {
                 .thenReturn(new RunStore.SnapshotOwner(RunStore.SnapshotOwner.State.ATTRIBUTED, "session-1"));
         when(this.optionService.taxUnits()).thenReturn(new TaxUnitCatalog().enabledUnits());
         this.refresher.setExportFilterDependencies(this.runStore, this.draftStore, this.validator);
-        when(this.schemas.schemaFor(DEF)).thenReturn(List.of(common()));
-        when(this.schemas.levelFor(DEF)).thenReturn("TAX_UNIT");
+        when(this.schemas.schemaFor(any(), eq(DEF))).thenReturn(List.of(common()));
+        when(this.schemas.levelFor(any(), eq(DEF))).thenReturn("TAX_UNIT");
     }
 
     @Test

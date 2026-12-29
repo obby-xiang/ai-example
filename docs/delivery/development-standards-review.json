@@ -1382,6 +1382,112 @@
           "reason": "当前暂存 76 文件（29 covered + 47 测试排除 + ledger 自身），指纹 sha256:a65679e3b85950097cdefe0a19acdebb9865cacf1295e04fbcb32182bd2a5efd；worktree 初始与批准 final.diff 逐字节一致，计划/用例两处盘符路径改为 <WORKTREE>/<EVIDENCE> 占位符，IDEA Reformat 19/19 OK 仅 AiController 两处机械续行缩进；Maven clean compile 416 生产源 BUILD SUCCESS；k31-fix-green.log 260/0/0/0/EXIT_CODE=0，k31-fix-related-base.log RunStoreContextEventsTest 3/1F 与 BASE 同名同因；前端 3 spec 26/26、typecheck/eslint EXIT_CODE=0；DeepSeek final/deepseek-final.md、deepseek-k31-fix-review.md 与 K3.1 Pro final/k31-rereview.md 均 APPROVED；git diff --cached --check rc=0；真实 Redis/Cluster/多实例/滚动混跑/服务/模型/浏览器/全量/IDEA Inspect NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:8d418a4bedd8842624c64c38e534848083448ccfe736bb50c328656f3bdc613c",
+      "status": "reviewed",
+      "reason": "AI 查询优化批次（Task1-3）提交门禁逐文件逐 hunk 复核：暂存 32 文件 = 10 个 v4 纳管项（8 个后端生产 Java + 2 个设计/计划文档）+ 21 个后端测试文件按 v4 排除 + development-standards-review.json 自身。生产改动覆盖 Z4 chat/续跑同操作 TaskLookup 复用与读取异常边界、Z6 ExportStartForm 挂起操作复用选择写回后 readyTask 且 fresh inspect 独立新读、D-1 两快照消费类失败关闭及摘要/标签二次吞异常删除；8 个生产文件逐 hunk 核对无范围外修改，ExportFilterSchemaService.java 与 JobController 无 diff，最新 main 会话主版本门禁与 Task1 复用双方保留；ResumeService.refreshRunContextAfterBatch 经 K3.1 Pro BLOCKER-1 返修抽取 refreshBatchEntry helper（主方法 37 行、helper 30 行，均 ≤50 非注释非空行），catch 顺序/WARN/继续条目/UNAVAILABLE 回退/草案 lookup 语义不变。提交前工作区累计 diff 与批准 final.diff cmp 0；IDEA Reformat Code 8/8 OK（optimizeImports=false，未执行 import 优化），仅 ResumeService 参数续行缩进 +1 空格与 ContextBuilder 单行 Javadoc 展开为多行块两处机械格式差异，忽略空白前后无行为差异；计划文档本机绝对路径按 DC-08 改为 <WORKTREE> 占位符以通过敏感扫描。Maven clean compile 实际编译 416 生产源 BUILD SUCCESS（EXIT_CODE=0）。DeepSeek 独立审查 final/deepseek-review.md、final/deepseek-k31-fix-review.md 与 K3.1 Pro 最终复审 final/k31-rereview.md 均 APPROVED、阻断 0；git diff --cached --check rc=0；Task1 53/53、Task2 126/126、Task3 165/165 直接 green 与历史 related/BASE 失败边界见总报告（同步后 broader related、全量、前端、真实服务/模型/浏览器/对象存储均 NOT_RUN，未冒称通过）。",
+      "reviewedAt": "2026-12-29T22:49:00+08:00",
+      "reviewer": "agent-301 (DeepSeek/deepseek-flash) 提交官逐文件逐 hunk 自检；独立 DeepSeek 审查 agent-297（final/deepseek-review.md、final/deepseek-k31-fix-review.md）与独立 K3.1 Pro 终审 agent-2223（final/k31-rereview.md）均 APPROVED（阻断 0）",
+      "specChanges": [
+        {
+          "change": "Z4：chat 与 ResumeService/RunContextRefresher 续跑在同一操作内仅读取一次 Task，并通过显式 TaskLookup/Task 参数贯穿槽位富化、ContextBuilder 完整 SYSTEM/工作区重建、fallback 与续跑批刷新；无任务不读取，读取异常在读取边界以 TaskReadException/AiStateUnavailableException 保留抛出，不再转成任务不存在或空任务。",
+          "reason": "按已批准设计方案消除同操作重复任务查询，并按审查返修固定无需读取/成功/不存在/异常四态与多条目批一致性。",
+          "impact": "每操作 Task 读取次数收敛为一次，任务不存在沿用原回退语义，读取异常直抛上层边界；提示词分段、语言、槽位与 extra 键面不变，跨操作/独立操作仍各自实时读取，不引入缓存/ThreadLocal/持久化 extra。"
+        },
+        {
+          "change": "Z6：ExportStartForm 挂起操作复用选择写回后的同一 readyTask，通过 ToolPreflightService.prepareExport/inspect 新重载传递，挂起路径仅读一次 Task；原签名仍自行 findTask，ConfirmGate/SpToolCallingManager 不改，批准执行前 fresh inspect 始终独立新读。",
+          "reason": "按批准范围只合并 ExportStartForm 挂起操作内重复读取，并保持其他操作与执行前复核的实时性。",
+          "impact": "挂起准备与预检使用同一 readyTask 实例，原通用入口与 verifyApprovedReport fresh inspect 读取语义和 reportHash 口径不变；其他操作不扩并、无跨请求缓存。"
+        },
+        {
+          "change": "D-1：ToolPreflightService 与 ExportFilterConditionValidator 删除 snapshot 读取异常的 catch→null→单参逐码查询回退及 declaredFieldsOrEmpty 吞异常；快照异常在读取处保留抛出，由预检/执行/超时对账/续跑落草案各自统一边界承接；configSummaryPart 与 conditionFieldLabel 删除二次吞异常；装配缺失 guard 与配置项不存在正常缺失语义保留，ExportFilterSchemaService 三个单参方法因 JobController 仍消费而原样保留。",
+          "reason": "按批准 D-1 失败关闭设计根治目录读取失败后的逐码全量查询放大，并修复摘要/标签二次吞异常。",
+          "impact": "目录快照读取失败时由降级硬撑改为直接阻断：预检失败关闭不进入确认门，prepareExport 包装草案写失败阻断，执行启动与续跑草案失败关闭，超时对账保持未知；正常快照路径结果/摘要/报告 hash 不变，失败后零单参逐码查询。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：挂起准备将选择写回后的同一 readyTask 传入 ToolPreflightService.prepareExport/inspect 新重载（schemaContext 双分支同步），不改变原 findById 与宿主调用路径；无其他行为改动，Task2 42/42 直接测试覆盖一次读取与传递同一实例。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 TaskLookup 读写与 apply 结果供 chat/续跑复用，同任务 UNAVAILABLE 直接抛 TaskReadException 不重查，草案写失败异常携带已读 lookup；读异常边界区分任务不存在与基础设施异常；D-1 快照失败在 buildDraftItemsForBatch 包装到草案写失败边界；无提示词或槽位语义变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：Task2 新增接收 readyTask 的 prepareExport/inspect 重载且原签名回落 findTask；Task3 删除 snapshotOrNull catch 与私有 schemaFor/displayNameFor/levelFor null→单参回退、SchemaSnapshotContext 仅成功后 loaded、configSummaryPart/conditionFieldLabel 删除二次 catch、exportDraftConditionCheck 先读快照再进入表单校验 catch；装配缺失 guard 与配置缺失语义保留，inspect 39 行/addInFlightCheck 17 行未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：Task1 chat 首轮只做一次 TaskLookup 读取并同时供 enrichWithTask 与完整 SYSTEM/工作区文本使用，无 taskId 不读、异常原边界抛出；保留最新 main 的 chat 入口 requireCurrentConversationVersion 行，未覆盖合并对方逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：Task1 在同操作复用 TaskLookup 贯穿续跑读任务、SYSTEM 重建/动态段/fallback/批刷新/handoff，区分读取失败与任务不存在；K3.1 Pro BLOCKER-1 返修仅抽取 refreshBatchEntry 私有 helper 与 BatchEntryRefresh record（主方法 37 行、helper 30 行），逐字保留三类 catch 顺序、WARN 文案与 Throwable、同任务 UNAVAILABLE 回退、其他任务不覆盖、草案 lookup 携带与最终返回 before 语义；最新 main 的 conversationVersionPreflight/isConversationVersionCurrent 保留；IDEA Reformat 仅参数续行缩进 +1 空格机械差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：TaskLookup 四态（notRequired/found/notFound/unavailable）与 readTask 读取异常边界；enrichWithTask 只消费显式 lookup 不重读，旧单参 enrich 仍自行读取一次；槽位结果与缺省行为不变，无缓存或跨请求状态。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增显式 TaskLookup 的 buildContextMessage 重载供同操作复用，旧单参入口仍自行读取一次，提示词分段/语言/槽位渲染口径不变；IDEA Reformat 将 completeDelimitedField 单行 Javadoc 展开为多行块（机械格式，无代码 token 或文本语义变化）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：snapshotOrNull catch→null 改为 snapshot() 直接读取抛异常，六个公共入口改走快照；私有 schemaFor/levelFor 删除 null→单参回退；declaredFieldsOrEmpty 删除 catch 空 Map 降级；requiredLevelFor/levelsForBatch 既有层级失败语义保留；无单参调用、无 ExportFilterSchemaService 改动。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-29-ai-query-efficiency.md",
+          "status": "checked",
+          "reason": "纳管已批准实施计划：Goal/Architecture/Task1-4 与 D-1/Z4/Z6 范围一致；仅将 BASE 说明中的本机工作区盘符绝对路径改为 <WORKTREE> 占位符以通过 pre-commit 敏感路径扫描（DC-08），任务范围与步骤未改。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-29-ai-query-efficiency-design.md",
+          "status": "checked",
+          "reason": "纳管已批准设计：Z4 显式 Task 复用与读取异常不混淆、Z6 仅 ExportStartForm 复用与 fresh inspect 独立新读、D-1 两类失败关闭及单参保留/不做清单与审查 APPROVED 内容一致，无批准外扩展。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未新增或修改 pom/package/lock 依赖；后端复用既有 Spring/Commons/Lombok/AiJsonUtils/既有服务与 TaskLookup record，未新建通用工具、mapper、缓存或平行实现；IDEA 格式化未执行 optimizeImports。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对新增方法与 helper 均 ≤50 非注释非空行（refreshRunContextAfterBatch 37、refreshBatchEntry 30、inspect 39、addInFlightCheck 17），圈复杂度均 ≤20；集合不返回 null，Optional 仅承载单值，Objects.equals 值比较，布尔方法前缀与显式大括号保留；生产 Java 无 Tab/CRLF；8 个后端生产 Java 经 IDEA Reformat Code 8/8 OK（optimizeImports=false），仅 ResumeService 参数续行缩进与 ContextBuilder 单行 Javadoc 展开两处机械差异，Maven clean compile 416 生产源 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对每条 catch 均保留原异常链并以英文 WARN+Throwable 或上层统一边界重抛：新增 refreshBatchEntry 保留 TaskReadException/ExportFilterDraftWriteException/RuntimeException 三类 catch 顺序与原 WARN 文案；D-1 仅删除吞异常降级，快照读取失败由预检/执行/超时/续跑边界承接；配置前后摘要标签不再二次吞异常；日志不输出原始模型响应或完整 Prompt，保留既有脱敏口径。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅改后端查询复用、挂起预检任务传递与目录快照失败关闭，不改前端组件、ToC 卡片渲染、动态字段、i18n 文案或流式恢复交互；暂存文件无 frontend/ 源文件。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未新增跨请求缓存、持久化 extra、ThreadLocal 或 Redis 状态，只做单操作内显式 TaskLookup/Task 传递；fresh inspect 保持独立新读，其他操作不扩并；预检/执行/超时/续跑边界在快照读取失败时失败关闭，不重试、不降级、不伪造成功；不涉及 Redis 命令/键/并发拓扑变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析；上下文提示词文本保持原字符内容，IDEA 格式化仅 Javadoc 布局与参数续行，无文本截断或二次转码逻辑变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存 32 文件（10 covered、21 测试排除、ledger 自身），指纹 sha256:8d418a4bedd8842624c64c38e534848083448ccfe736bb50c328656f3bdc613c；提交前 worktree 累计 diff 与已批准 final.diff 逐字节一致（cmp 0）；IDEA Reformat 8/8 OK 仅两处机械格式差，计划文档盘符路径改为 <WORKTREE> 占位符；Maven clean compile 416 生产源 BUILD SUCCESS（EXIT_CODE=0）；final/logs/task1-green.log 53/0/0、task2-green.log 126/0/0、task3-green.log 165/0/0 均 exit 0，历史 related 与 BASE 失败边界见 implementation-report.md，同步后 broader related/全量/前端/真实服务与基础设施均 NOT_RUN；DeepSeek final/deepseek-review.md 与 deepseek-k31-fix-review.md、K3.1 Pro final/k31-rereview.md 均 APPROVED；git diff --cached --check rc=0。"
+        }
+      }
     }
   ]
 }

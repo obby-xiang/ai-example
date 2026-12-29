@@ -279,12 +279,30 @@ public class ToolPreflightService {
 
     public String prepareExport(String sessionId, String runId, String argumentsJson, AiContext context,
                                 SchemaSnapshotContext schemaContext) {
+        return prepareExport(sessionId, runId, argumentsJson, context, schemaContext, null);
+    }
+
+    /**
+     * 同操作任务复用入口：使用调用方已读取的 readyTask，不再查询 {@link JobService#findTask(Long)}；
+     * {@code readyTask == null} 时回落原签名读取语义（仍调用 {@link JobService#findTask(Long)}）。
+     */
+    public String prepareExport(String sessionId, String runId, String argumentsJson, AiContext context,
+                                Task readyTask) {
+        return prepareExport(sessionId, runId, argumentsJson, context, newSchemaSnapshotContext(), readyTask);
+    }
+
+    /**
+     * 同操作任务复用入口：使用调用方已读取的 readyTask，不再查询 {@link JobService#findTask(Long)}；
+     * {@code readyTask == null} 时回落原签名读取语义（仍调用 {@link JobService#findTask(Long)}）。
+     */
+    public String prepareExport(String sessionId, String runId, String argumentsJson, AiContext context,
+                                SchemaSnapshotContext schemaContext, Task readyTask) {
         try {
             if (this.exportFilterSchemaService == null || this.exportFilterDraftStore == null) {
                 throw new IllegalStateException("Export filter form is not configured");
             }
             Long taskId = taskIdOf(argumentsJson);
-            Task task = this.jobService.findTask(taskId)
+            Task task = readyTask != null ? readyTask : this.jobService.findTask(taskId)
                     .orElseThrow(() -> new IllegalArgumentException("Export task does not exist"));
             ExportFilterDraftStore.Draft current = this.exportFilterDraftStore.read(sessionId, runId);
             if (this.exportFilterConditionValidator == null) {
@@ -499,12 +517,7 @@ public class ToolPreflightService {
         if (this.exportFilterSchemaService == null) {
             return null;
         }
-        try {
-            return this.exportFilterSchemaService.snapshot();
-        } catch (RuntimeException ex) {
-            log.warn("Could not read export filter catalog snapshot; falling back to direct lookups", ex);
-            return null;
-        }
+        return this.exportFilterSchemaService.snapshot();
     }
 
     private DefinitionSlotCatalog.Snapshot snapshotOrNull(SchemaSnapshotContext schemaContext) {
@@ -512,25 +525,22 @@ public class ToolPreflightService {
             return schemaSnapshotOrNull();
         }
         if (!schemaContext.loaded) {
-            schemaContext.loaded = true;
             schemaContext.snapshot = schemaSnapshotOrNull();
+            schemaContext.loaded = true;
         }
         return schemaContext.snapshot;
     }
 
     private List<ExportFilterDefinition> schemaFor(DefinitionSlotCatalog.Snapshot snapshot, String defCode) {
-        return snapshot == null ? this.exportFilterSchemaService.schemaFor(defCode)
-                : this.exportFilterSchemaService.schemaFor(snapshot, defCode);
+        return this.exportFilterSchemaService.schemaFor(snapshot, defCode);
     }
 
     private String displayNameFor(DefinitionSlotCatalog.Snapshot snapshot, String defCode) {
-        return snapshot == null ? this.exportFilterSchemaService.displayNameFor(defCode)
-                : this.exportFilterSchemaService.displayNameFor(snapshot, defCode);
+        return this.exportFilterSchemaService.displayNameFor(snapshot, defCode);
     }
 
     private String levelFor(DefinitionSlotCatalog.Snapshot snapshot, String defCode) {
-        return snapshot == null ? this.exportFilterSchemaService.levelFor(defCode)
-                : this.exportFilterSchemaService.levelFor(snapshot, defCode);
+        return this.exportFilterSchemaService.levelFor(snapshot, defCode);
     }
 
     /**
@@ -602,6 +612,33 @@ public class ToolPreflightService {
     public PreflightReport inspect(String toolName, String argumentsJson, AiContext context,
                                    ExportStepPolicy exportStepPolicy, SchemaSnapshotContext schemaContext,
                                    boolean hasDroppedConditions) {
+        return inspect(toolName, argumentsJson, context, exportStepPolicy, schemaContext, hasDroppedConditions,
+                null);
+    }
+
+    /**
+     * 同操作任务复用入口：使用调用方已读取的 readyTask，不再查询 {@link JobService#findTask(Long)}；
+     * {@code readyTask == null} 时回落原签名读取语义（仍调用 {@link JobService#findTask(Long)}）。
+     */
+    public PreflightReport inspect(String toolName, String argumentsJson, AiContext context,
+                                   ExportStepPolicy exportStepPolicy, Task readyTask) {
+        return inspect(toolName, argumentsJson, context, exportStepPolicy, newSchemaSnapshotContext(), false,
+                readyTask);
+    }
+
+    /**
+     * 同操作任务复用入口：使用调用方已读取的 readyTask，不再查询 {@link JobService#findTask(Long)}；
+     * {@code readyTask == null} 时回落原签名读取语义（仍调用 {@link JobService#findTask(Long)}）。
+     */
+    public PreflightReport inspect(String toolName, String argumentsJson, AiContext context,
+                                   ExportStepPolicy exportStepPolicy, SchemaSnapshotContext schemaContext,
+                                   Task readyTask) {
+        return inspect(toolName, argumentsJson, context, exportStepPolicy, schemaContext, false, readyTask);
+    }
+
+    private PreflightReport inspect(String toolName, String argumentsJson, AiContext context,
+                                    ExportStepPolicy exportStepPolicy, SchemaSnapshotContext schemaContext,
+                                    boolean hasDroppedConditions, Task readyTask) {
         PreflightReport special = inspectSpecial(toolName, argumentsJson, context, hasDroppedConditions);
         if (special != null) {
             return special;
@@ -612,7 +649,7 @@ public class ToolPreflightService {
                         "Tool " + toolName + " is outside the preflight scope (see isSupported)"));
         Job.JobType jobType = confirmTool.jobType();
         Long taskId = taskIdOf(argumentsJson);
-        Optional<Task> task = jobService.findTask(taskId);
+        Optional<Task> task = readyTask != null ? Optional.of(readyTask) : jobService.findTask(taskId);
 
         Map<String, Object> target = targetOf(taskId, task);
         List<PreflightReport.Check> checks = new ArrayList<>(9);
@@ -624,22 +661,7 @@ public class ToolPreflightService {
                         : "未找到任务 #" + taskId + "（或当前无权访问）"));
 
         checks.add(typeMatchCheck(taskId, task, confirmTool, exists, english));
-
-        // ③ 无在途作业
-        if (!exists) {
-            Map<String, Object> args = new LinkedHashMap<>();
-            args.put("taskId", taskId == null ? null : String.valueOf(taskId));
-            args.put("jobType", jobType.name());
-            checks.add(PreflightReport.check(CheckCode.NO_JOB_IN_FLIGHT, false, args,
-                    english ? "Task not found; running jobs cannot be checked" : "任务不存在，无法检查正在执行的作业"));
-        } else {
-            ConflictException inFlight = jobService.inFlightConflict(taskId, jobType);
-            Map<String, Object> args = new LinkedHashMap<>();
-            args.put("taskId", taskId == null ? null : String.valueOf(taskId));
-            args.put("jobType", jobType.name());
-            checks.add(PreflightReport.check(CheckCode.NO_JOB_IN_FLIGHT, inFlight == null, args,
-                    inFlight == null ? "" : english ? "Another job is running for this task" : "该任务已有正在执行的作业"));
-        }
+        addInFlightCheck(checks, taskId, jobType, exists, english);
 
         checks.add(freshPrecheckCheck(taskId, jobType, exists, english));
 
@@ -664,6 +686,27 @@ public class ToolPreflightService {
         String reportHash = reportHash(toolName, target, checks, impact.fact(), conditions.fact(), publishMode);
         return new PreflightReport(pass, target, checks, impact.text(), null, conditions.text(), publishMode,
                 reportHash);
+    }
+
+    /**
+     * 追加「无在途作业」检查项：任务不存在与非存在分支的 args/文案保持原口径。
+     */
+    private void addInFlightCheck(List<PreflightReport.Check> checks, Long taskId, Job.JobType jobType,
+                                  boolean exists, boolean english) {
+        if (!exists) {
+            Map<String, Object> args = new LinkedHashMap<>();
+            args.put("taskId", taskId == null ? null : String.valueOf(taskId));
+            args.put("jobType", jobType.name());
+            checks.add(PreflightReport.check(CheckCode.NO_JOB_IN_FLIGHT, false, args,
+                    english ? "Task not found; running jobs cannot be checked" : "任务不存在，无法检查正在执行的作业"));
+            return;
+        }
+        ConflictException inFlight = jobService.inFlightConflict(taskId, jobType);
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("taskId", taskId == null ? null : String.valueOf(taskId));
+        args.put("jobType", jobType.name());
+        checks.add(PreflightReport.check(CheckCode.NO_JOB_IN_FLIGHT, inFlight == null, args,
+                inFlight == null ? "" : english ? "Another job is running for this task" : "该任务已有正在执行的作业"));
     }
 
     private PreflightReport inspectSpecial(String toolName, String argumentsJson, AiContext context,
@@ -919,7 +962,8 @@ public class ToolPreflightService {
      * 等于让<b>模型参数直接成为宿主事实</b>（不存在的编码会一路成为"已知"，直到保存才 400）。
      * 因此创建预检对非空 {@code defCodes} 优先使用本次操作目录快照批量校验
      * （{@link DefinitionSlotCatalog.Snapshot#contains(String)}），
-     * 快照不可用时回退一次 {@link DefinitionService#findAll()} 建立已知编码集合；任一缺失仍 fail-closed：
+     * 快照读取异常直接抛出交由预检边界处理，仅在该功能未装配快照读取服务时回退一次
+     * {@link DefinitionService#findAll()} 建立已知编码集合；任一缺失仍 fail-closed：
      * <ul>
      * <li>全部存在 ⇒ 通过，且编码写进 {@code target.defCodes}、{@code CREATE_DEF_CODES.args}、
      *     影响面文案与报告指纹（确认卡上看到的就是被校验过的那一组）；</li>
@@ -1752,15 +1796,8 @@ public class ToolPreflightService {
     }
 
     private String configSummaryPart(String code, boolean english, SchemaSnapshotContext schema) {
-        String name = null;
-        if (this.exportFilterSchemaService != null) {
-            try {
-                name = displayNameFor(snapshotOrNull(schema), code);
-            } catch (RuntimeException ex) {
-                log.warn("Failed to resolve export filter display name code={}", code, ex);
-                name = null;
-            }
-        }
+        String name = this.exportFilterSchemaService == null ? null
+                : displayNameFor(snapshotOrNull(schema), code);
         if (StringUtils.isBlank(name)) {
             return code;
         }
@@ -1892,34 +1929,24 @@ public class ToolPreflightService {
             candidates.addAll(defCodes);
         }
         for (String defCode : candidates) {
-            try {
-                for (ExportFilterDefinition definition : schemaFor(snapshotOrNull(schema), defCode)) {
-                    if (fieldCode.equals(definition.key())) {
-                        return definition.label();
-                    }
+            for (ExportFilterDefinition definition : schemaFor(snapshotOrNull(schema), defCode)) {
+                if (fieldCode.equals(definition.key())) {
+                    return definition.label();
                 }
-            } catch (RuntimeException ex) {
-                // 该配置取不到 schema：继续尝试其他候选，不用字段编码冒充标签
-                log.warn("Failed to resolve export filter schema code={} field={}", defCode, fieldCode, ex);
             }
         }
         if (StringUtils.isNotBlank(entryDefCode)) {
             // 指明了配置项却查不到：保持 fail-closed，不回退公共筛选。
             return null;
         }
-        try {
-            List<ExportFilterDefinition> commonFilters = this.exportFilterSchemaService.commonFilters();
-            if (CollectionUtils.isEmpty(commonFilters)) {
-                return null;
+        List<ExportFilterDefinition> commonFilters = this.exportFilterSchemaService.commonFilters();
+        if (CollectionUtils.isEmpty(commonFilters)) {
+            return null;
+        }
+        for (ExportFilterDefinition definition : commonFilters) {
+            if (definition != null && fieldCode.equals(definition.key())) {
+                return definition.label();
             }
-            for (ExportFilterDefinition definition : commonFilters) {
-                if (definition != null && fieldCode.equals(definition.key())) {
-                    return definition.label();
-                }
-            }
-        } catch (RuntimeException ex) {
-            // 公共筛选取不到：保持“暂未确定”
-            log.warn("Failed to load common export filters field={}", fieldCode, ex);
         }
         return null;
     }
@@ -2284,22 +2311,34 @@ public class ToolPreflightService {
 
     private PreflightReport.Check exportDraftConditionCheck(Long taskId, String argumentsJson,
                                                             boolean english, SchemaSnapshotContext schemaContext) {
-        try {
-            if (this.exportFilterConditionValidator == null) {
-                throw new IllegalStateException("Export filter validation is unavailable");
-            }
-            ExportJobInput input = readExportInput(argumentsJson);
-            if (!input.items().isEmpty()) {
-                this.exportFilterConditionValidator.normalizeLaunchItems(snapshotOrNull(schemaContext),
-                        input.items());
-            }
-            return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, true, argsOf("taskId", taskId), "");
-        } catch (Exception ex) {
-            log.warn("Failed to validate export filter conditions taskId={}", taskId, ex);
-            return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, false, argsOf("taskId", taskId),
-                    english ? "The editable export filter form is invalid"
-                            : "可编辑的导出筛选表单无效，请重新打开确认卡");
+        if (this.exportFilterConditionValidator == null) {
+            return invalidExportConditionsCheck(taskId, english,
+                    new IllegalStateException("Export filter validation is unavailable"));
         }
+        ExportJobInput input;
+        try {
+            input = readExportInput(argumentsJson);
+        } catch (RuntimeException ex) {
+            return invalidExportConditionsCheck(taskId, english, ex);
+        }
+        if (input.items().isEmpty()) {
+            return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, true, argsOf("taskId", taskId), "");
+        }
+        DefinitionSlotCatalog.Snapshot snapshot = snapshotOrNull(schemaContext);
+        try {
+            this.exportFilterConditionValidator.normalizeLaunchItems(snapshot, input.items());
+            return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, true, argsOf("taskId", taskId), "");
+        } catch (RuntimeException ex) {
+            return invalidExportConditionsCheck(taskId, english, ex);
+        }
+    }
+
+    private static PreflightReport.Check invalidExportConditionsCheck(Long taskId, boolean english,
+                                                                      RuntimeException failure) {
+        log.warn("Failed to validate export filter conditions taskId={}", taskId, failure);
+        return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, false, argsOf("taskId", taskId),
+                english ? "The editable export filter form is invalid"
+                        : "可编辑的导出筛选表单无效，请重新打开确认卡");
     }
 
     // ── 筛选摘要 / 发布模式 ─────────────────────────────────────────────────

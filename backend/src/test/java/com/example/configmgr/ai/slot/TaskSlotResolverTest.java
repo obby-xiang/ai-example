@@ -1,7 +1,5 @@
 package com.example.configmgr.ai.slot;
 
-import com.example.configmgr.ai.form.GenerativeFormGuard;
-import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.task.entity.Task;
@@ -14,8 +12,11 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class TaskSlotResolverTest {
@@ -104,30 +105,71 @@ class TaskSlotResolverTest {
     }
 
     @Test
-    void taskReadFailureCannotBeTreatedAsMissingDefinitions() {
+    void taskReadFailureIsThrownAtReadBoundaryInsteadOfBecomingUnavailableSlots() {
         when(this.taskService.findById(any())).thenThrow(new IllegalStateException("read failed"));
         AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of());
 
-        AiContext enriched = this.withTasks.enrich(context);
-        boolean accepted = new GenerativeFormGuard(() -> List.of())
-                .inspectArguments(GenerativeFormRules.TOOL_NAME,
-                        "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":["
-                                + "{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\","
-                                + "\"required\":true,\"options\":[{\"value\":\"CURRENCY\"}]}]}}", enriched)
-                .accepted();
-
-        assertThat(accepted).isFalse();
+        assertThatThrownBy(() -> this.withTasks.enrich(context))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("read failed");
+        assertThatThrownBy(() -> this.withTasks.resolve(context))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("read failed");
     }
 
     @Test
-    void taskReadFailureDoesNotFallBackToCreateTaskCandidates() {
+    void taskReadFailureIsNotConvertedToMissingTaskOrCreateTaskCandidates() {
         when(this.taskService.findById(any())).thenThrow(new IllegalStateException("read failed"));
 
-        AiContext enriched = this.withTasks.enrich(createTaskContext(TASK_ID, "CURRENCY"));
-        TaskSlots slots = TaskSlots.fromExtra(enriched.getExtra());
+        assertThatThrownBy(() -> this.withTasks.enrich(createTaskContext(TASK_ID, "CURRENCY")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("read failed");
+        assertThatThrownBy(() -> this.withTasks.resolve(createTaskContext(TASK_ID, "CURRENCY")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("read failed");
+    }
 
-        assertThat(slots.toMap()).containsEntry("unavailable", true);
-        assertThat(slots.defCodes()).isEmpty();
+    @Test
+    void explicitTaskLookupIsUsedWithoutQueryingTaskService() {
+        Task task = taskWithItems("CURRENCY");
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of());
+
+        TaskSlots slots = this.withTasks.resolveWithTask(context, TaskSlotResolver.TaskLookup.found(TASK_ID, task));
+        AiContext enriched = this.withTasks.enrichWithTask(context, TaskSlotResolver.TaskLookup.found(TASK_ID, task));
+
+        assertThat(slots.defCodes()).containsExactly("CURRENCY");
+        assertThat(TaskSlots.fromExtra(enriched.getExtra()).defCodes()).containsExactly("CURRENCY");
+        verify(this.taskService, never()).findById(any());
+    }
+
+    @Test
+    void notFoundLookupUsesCreateTaskCandidatesWithoutQueryingAgain() {
+        TaskSlots slots = this.withTasks.resolveWithTask(createTaskContext(TASK_ID, "CURRENCY"),
+                TaskSlotResolver.TaskLookup.notFound(TASK_ID));
+
+        assertThat(slots.defCodes()).containsExactly("CURRENCY");
+        assertThat(slots.toMap()).doesNotContainKey("unavailable");
+        verify(this.taskService, never()).findById(any());
+    }
+
+    @Test
+    void readTaskDistinguishesNotRequiredFoundAndNotFound() {
+        AiContext noTask = AiContext.of("tasks", null, null, null, Map.of());
+        assertThat(this.withTasks.readTask(noTask).isNotRequired()).isTrue();
+        verify(this.taskService, never()).findById(any());
+
+        Task task = taskWithItems("CURRENCY");
+        when(this.taskService.findById(TASK_ID)).thenReturn(task);
+        TaskSlotResolver.TaskLookup found = this.withTasks.readTask(
+                AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of()));
+        assertThat(found.isFound()).isTrue();
+        assertThat(found.task()).isSameAs(task);
+
+        when(this.taskService.findById(TASK_ID)).thenThrow(ResourceNotFoundException.of("Task", TASK_ID));
+        TaskSlotResolver.TaskLookup missing = this.withTasks.readTask(
+                AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of()));
+        assertThat(missing.isNotFound()).isTrue();
+        assertThat(missing.task()).isNull();
     }
 
     @Test

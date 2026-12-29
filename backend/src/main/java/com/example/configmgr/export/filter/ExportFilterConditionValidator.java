@@ -43,7 +43,7 @@ public class ExportFilterConditionValidator {
      * 创建阶段一次性读取各配置的固定导出筛选字段：只用于"匹配/丢弃"，不产生校验结论。
      */
     public Map<String, Set<String>> fixedSchemaFields(List<String> defCodes) {
-        DefinitionSlotCatalog.Snapshot snapshot = snapshotOrNull();
+        DefinitionSlotCatalog.Snapshot snapshot = snapshot();
         Map<String, Set<String>> schemas = new LinkedHashMap<>();
         for (String defCode : distinctCodes(defCodes)) {
             schemas.put(defCode, Set.copyOf(declaredFieldsOrEmpty(snapshot, defCode).keySet()));
@@ -61,7 +61,7 @@ public class ExportFilterConditionValidator {
         if (CollectionUtils.isEmpty(selected)) {
             return List.of();
         }
-        return buildDraftItems(snapshotOrNull(), selected, conditions);
+        return buildDraftItems(snapshot(), selected, conditions);
     }
 
     public List<ExportJobInput.Item> buildDraftItems(DefinitionSlotCatalog.Snapshot snapshot,
@@ -82,7 +82,7 @@ public class ExportFilterConditionValidator {
         if (CollectionUtils.isEmpty(selected)) {
             return List.of();
         }
-        return buildDraftItemsForBatch(snapshotOrNull(), selected, conditions);
+        return buildDraftItemsForBatch(snapshot(), selected, conditions);
     }
 
     public List<ExportJobInput.Item> buildDraftItemsForBatch(DefinitionSlotCatalog.Snapshot snapshot,
@@ -129,7 +129,7 @@ public class ExportFilterConditionValidator {
         if (CollectionUtils.isEmpty(items)) {
             return List.of();
         }
-        return sanitizeDraftItems(snapshotOrNull(), items);
+        return sanitizeDraftItems(snapshot(), items);
     }
 
     public List<ExportJobInput.Item> sanitizeDraftItems(DefinitionSlotCatalog.Snapshot snapshot,
@@ -278,8 +278,7 @@ public class ExportFilterConditionValidator {
     }
 
     private String levelFor(DefinitionSlotCatalog.Snapshot snapshot, String defCode) {
-        return snapshot == null ? this.schemaService.levelFor(defCode)
-                : this.schemaService.levelFor(snapshot, defCode);
+        return this.schemaService.levelFor(snapshot, defCode);
     }
 
     private static boolean isTaxUnitLevel(Map<String, String> levels, String defCode) {
@@ -297,26 +296,15 @@ public class ExportFilterConditionValidator {
 
     private Map<String, ExportFilterDefinition> declaredFieldsOrEmpty(DefinitionSlotCatalog.Snapshot snapshot,
                                                                       String defCode) {
-        try {
-            return declaredFields(schemaFor(snapshot, defCode));
-        } catch (RuntimeException ex) {
-            log.warn("could not read export filter schema; dropping create-stage prefill defCode={}", defCode, ex);
-            return Map.of();
-        }
+        return declaredFields(schemaFor(snapshot, defCode));
     }
 
     private List<ExportFilterDefinition> schemaFor(DefinitionSlotCatalog.Snapshot snapshot, String defCode) {
-        return snapshot == null ? this.schemaService.schemaFor(defCode)
-                : this.schemaService.schemaFor(snapshot, defCode);
+        return this.schemaService.schemaFor(snapshot, defCode);
     }
 
-    private DefinitionSlotCatalog.Snapshot snapshotOrNull() {
-        try {
-            return this.schemaService.snapshot();
-        } catch (RuntimeException ex) {
-            log.warn("could not read export filter catalog snapshot; falling back to direct lookups", ex);
-            return null;
-        }
+    private DefinitionSlotCatalog.Snapshot snapshot() {
+        return this.schemaService.snapshot();
     }
 
     private Object draftValue(ExportFilterDefinition definition, JsonNode node) {
@@ -438,7 +426,7 @@ public class ExportFilterConditionValidator {
     }
 
     public ExportJobInput.Item normalizeLaunchItem(@NonNull ExportJobInput.Item item) {
-        return normalizeLaunchItem(snapshotOrNull(), item);
+        return normalizeLaunchItem(snapshot(), item);
     }
 
     private ExportJobInput.Item normalizeLaunchItem(DefinitionSlotCatalog.Snapshot snapshot,
@@ -450,7 +438,7 @@ public class ExportFilterConditionValidator {
         if (CollectionUtils.isEmpty(items)) {
             return new LaunchNormalization(List.of(), false);
         }
-        return normalizeLaunchItems(snapshotOrNull(), items);
+        return normalizeLaunchItems(snapshot(), items);
     }
 
     public LaunchNormalization normalizeLaunchItems(DefinitionSlotCatalog.Snapshot snapshot,

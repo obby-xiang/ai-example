@@ -13,6 +13,8 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -73,11 +75,11 @@ class ToolPreflightServiceAppliedSummaryTest {
         when(schemaService.commonFilters()).thenReturn(List.of(
                 new ExportFilterDefinition(TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元",
                         ExportFilterControl.MULTI_SELECT, null, false)));
-        when(schemaService.schemaFor(DEF)).thenReturn(List.of(
+        when(schemaService.schemaFor(any(), eq(DEF))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "编码A", ExportFilterControl.EXACT_TEXT, null, false),
                 new ExportFilterDefinition(TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元",
                         ExportFilterControl.MULTI_SELECT, null, false)));
-        when(schemaService.schemaFor(DEF_B)).thenReturn(List.of(
+        when(schemaService.schemaFor(any(), eq(DEF_B))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "编码B", ExportFilterControl.EXACT_TEXT, null, false),
                 new ExportFilterDefinition(TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元",
                         ExportFilterControl.MULTI_SELECT, null, false)));
@@ -122,7 +124,7 @@ class ToolPreflightServiceAppliedSummaryTest {
         ExportFilterDefinition common = new ExportFilterDefinition("taxCalcCommunityCode", "计税单元",
                 ExportFilterControl.MULTI_SELECT, null, false);
         for (String defCode : List.of(DEF, DEF_B, "MERP_HTAX_SS_020", "MERP_HTAX_SS_021")) {
-            when(schemaService.schemaFor(defCode)).thenReturn(List.of(common));
+            when(schemaService.schemaFor(any(), eq(defCode))).thenReturn(List.of(common));
         }
         when(schemaService.commonFilters()).thenReturn(List.of(common));
         return service(schemaService);

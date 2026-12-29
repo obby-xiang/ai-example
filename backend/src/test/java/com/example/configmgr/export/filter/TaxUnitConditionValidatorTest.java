@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -26,9 +28,9 @@ class TaxUnitConditionValidatorTest {
     @Test
     void validatesEnabledCodesAsBatchAndNormalizesToUniqueInCondition() {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
-        when(schemaService.schemaFor("MERP_HTAX_SS_040")).thenReturn(List.of(new ExportFilterDefinition(
+        when(schemaService.schemaFor(any(), eq("MERP_HTAX_SS_040"))).thenReturn(List.of(new ExportFilterDefinition(
                 TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
-        when(schemaService.levelFor("MERP_HTAX_SS_040")).thenReturn("TAX_UNIT");
+        when(schemaService.levelFor(any(), eq("MERP_HTAX_SS_040"))).thenReturn("TAX_UNIT");
         ExportFilterOptionService optionService = new ExportFilterOptionService(mock(DefinitionCatalog.class),
                 mock(FormOptionSourceRegistry.class), new TaxUnitCatalog());
         ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, optionService);
@@ -52,7 +54,7 @@ class TaxUnitConditionValidatorTest {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
         stubLevels(schemaService);
         for (String defCode : List.of("GLOBAL_A", "COUNTRY_B", "TAX_A", "TAX_B")) {
-            when(schemaService.schemaFor(defCode)).thenReturn(List.of(commonDefinition()));
+            when(schemaService.schemaFor(any(), eq(defCode))).thenReturn(List.of(commonDefinition()));
         }
         ExportFilterOptionService optionService = realOptionService();
         ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, optionService);
@@ -74,8 +76,8 @@ class TaxUnitConditionValidatorTest {
     void commonDraftFieldWritesNothingWhenOnlyGlobalOrCountrySelected() throws Exception {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
         stubLevels(schemaService);
-        when(schemaService.schemaFor("GLOBAL_A")).thenReturn(List.of(commonDefinition()));
-        when(schemaService.schemaFor("COUNTRY_B")).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor(any(), eq("GLOBAL_A"))).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor(any(), eq("COUNTRY_B"))).thenReturn(List.of(commonDefinition()));
         ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
         JsonNode conditions = AiJsonUtils.OBJECT_MAPPER.readTree("""
                 {"fields":[{"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021"]}]}
@@ -92,11 +94,11 @@ class TaxUnitConditionValidatorTest {
     void sanitizeRemovesCommonFieldFromGlobalAndCountryButKeepsTaxUnitAndOtherConditions() {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
         stubLevels(schemaService);
-        when(schemaService.schemaFor("GLOBAL_A")).thenReturn(List.of(
+        when(schemaService.schemaFor(any(), eq("GLOBAL_A"))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
                 commonDefinition()));
-        when(schemaService.schemaFor("TAX_A")).thenReturn(List.of(commonDefinition()));
-        when(schemaService.schemaFor("COUNTRY_B")).thenReturn(List.of(
+        when(schemaService.schemaFor(any(), eq("TAX_A"))).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor(any(), eq("COUNTRY_B"))).thenReturn(List.of(
                 new ExportFilterDefinition("countryCode", "国家编码", ExportFilterControl.EXACT_TEXT, null, false),
                 commonDefinition()));
         ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
@@ -118,12 +120,12 @@ class TaxUnitConditionValidatorTest {
     @Test
     void commonDraftFieldFailsClosedWhenCatalogLevelLookupFails() throws Exception {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
-        when(schemaService.schemaFor("GLOBAL_A")).thenReturn(List.of(commonDefinition()));
-        when(schemaService.schemaFor("TAX_A")).thenReturn(List.of(commonDefinition()));
-        when(schemaService.schemaFor("UNKNOWN_A")).thenReturn(List.of(commonDefinition()));
-        when(schemaService.levelFor("GLOBAL_A")).thenReturn("GLOBAL");
-        when(schemaService.levelFor("TAX_A")).thenReturn("TAX_UNIT");
-        when(schemaService.levelFor("UNKNOWN_A")).thenThrow(new IllegalStateException("catalog down"));
+        when(schemaService.schemaFor(any(), eq("GLOBAL_A"))).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor(any(), eq("TAX_A"))).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor(any(), eq("UNKNOWN_A"))).thenReturn(List.of(commonDefinition()));
+        when(schemaService.levelFor(any(), eq("GLOBAL_A"))).thenReturn("GLOBAL");
+        when(schemaService.levelFor(any(), eq("TAX_A"))).thenReturn("TAX_UNIT");
+        when(schemaService.levelFor(any(), eq("UNKNOWN_A"))).thenThrow(new IllegalStateException("catalog down"));
         ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
         JsonNode conditions = AiJsonUtils.OBJECT_MAPPER.readTree("""
                 {"fields":[
@@ -137,24 +139,24 @@ class TaxUnitConditionValidatorTest {
                 List.of("GLOBAL_A", "TAX_A", "UNKNOWN_A"), conditions))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("UNKNOWN_A");
-        verify(schemaService, times(1)).levelFor("GLOBAL_A");
-        verify(schemaService, times(1)).levelFor("TAX_A");
-        verify(schemaService, times(1)).levelFor("UNKNOWN_A");
+        verify(schemaService, times(1)).levelFor(any(), eq("GLOBAL_A"));
+        verify(schemaService, times(1)).levelFor(any(), eq("TAX_A"));
+        verify(schemaService, times(1)).levelFor(any(), eq("UNKNOWN_A"));
     }
 
     @Test
     void sanitizeFailsClosedWhenCatalogLevelLookupFails() {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
-        when(schemaService.schemaFor("GLOBAL_A")).thenReturn(List.of(
+        when(schemaService.schemaFor(any(), eq("GLOBAL_A"))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
                 commonDefinition()));
-        when(schemaService.schemaFor("TAX_A")).thenReturn(List.of(commonDefinition()));
-        when(schemaService.schemaFor("UNKNOWN_A")).thenReturn(List.of(
+        when(schemaService.schemaFor(any(), eq("TAX_A"))).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor(any(), eq("UNKNOWN_A"))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
                 commonDefinition()));
-        when(schemaService.levelFor("GLOBAL_A")).thenReturn("GLOBAL");
-        when(schemaService.levelFor("TAX_A")).thenReturn("TAX_UNIT");
-        when(schemaService.levelFor("UNKNOWN_A")).thenThrow(new IllegalStateException("catalog down"));
+        when(schemaService.levelFor(any(), eq("GLOBAL_A"))).thenReturn("GLOBAL");
+        when(schemaService.levelFor(any(), eq("TAX_A"))).thenReturn("TAX_UNIT");
+        when(schemaService.levelFor(any(), eq("UNKNOWN_A"))).thenThrow(new IllegalStateException("catalog down"));
         ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
         List<ExportJobInput.Item> items = List.of(
                 new ExportJobInput.Item("GLOBAL_A", Map.of("code", "G1", "taxCalcCommunityCode", List.of("0021"))),
@@ -165,20 +167,20 @@ class TaxUnitConditionValidatorTest {
         assertThatThrownBy(() -> validator.sanitizeDraftItems(items))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("UNKNOWN_A");
-        verify(schemaService, times(1)).levelFor("GLOBAL_A");
-        verify(schemaService, times(1)).levelFor("TAX_A");
-        verify(schemaService, times(1)).levelFor("UNKNOWN_A");
+        verify(schemaService, times(1)).levelFor(any(), eq("GLOBAL_A"));
+        verify(schemaService, times(1)).levelFor(any(), eq("TAX_A"));
+        verify(schemaService, times(1)).levelFor(any(), eq("UNKNOWN_A"));
     }
 
     @Test
     void commonDraftFieldFailsClosedWhenCatalogLevelIsNull() throws Exception {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
-        when(schemaService.schemaFor("GLOBAL_A")).thenReturn(List.of(commonDefinition()));
-        when(schemaService.schemaFor("TAX_A")).thenReturn(List.of(commonDefinition()));
-        when(schemaService.schemaFor("UNKNOWN_A")).thenReturn(List.of(commonDefinition()));
-        when(schemaService.levelFor("GLOBAL_A")).thenReturn("GLOBAL");
-        when(schemaService.levelFor("TAX_A")).thenReturn("TAX_UNIT");
-        when(schemaService.levelFor("UNKNOWN_A")).thenReturn(null);
+        when(schemaService.schemaFor(any(), eq("GLOBAL_A"))).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor(any(), eq("TAX_A"))).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor(any(), eq("UNKNOWN_A"))).thenReturn(List.of(commonDefinition()));
+        when(schemaService.levelFor(any(), eq("GLOBAL_A"))).thenReturn("GLOBAL");
+        when(schemaService.levelFor(any(), eq("TAX_A"))).thenReturn("TAX_UNIT");
+        when(schemaService.levelFor(any(), eq("UNKNOWN_A"))).thenReturn(null);
         ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
         JsonNode conditions = AiJsonUtils.OBJECT_MAPPER.readTree("""
                 {"fields":[{"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0021"]}]}
@@ -192,24 +194,24 @@ class TaxUnitConditionValidatorTest {
             assertThat(capture.messages(Level.WARN))
                     .anyMatch(message -> message.contains("UNKNOWN_A"));
         }
-        verify(schemaService, times(1)).levelFor("GLOBAL_A");
-        verify(schemaService, times(1)).levelFor("TAX_A");
-        verify(schemaService, times(1)).levelFor("UNKNOWN_A");
+        verify(schemaService, times(1)).levelFor(any(), eq("GLOBAL_A"));
+        verify(schemaService, times(1)).levelFor(any(), eq("TAX_A"));
+        verify(schemaService, times(1)).levelFor(any(), eq("UNKNOWN_A"));
     }
 
     @Test
     void sanitizeFailsClosedWhenCatalogLevelIsNull() {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
-        when(schemaService.schemaFor("GLOBAL_A")).thenReturn(List.of(
+        when(schemaService.schemaFor(any(), eq("GLOBAL_A"))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
                 commonDefinition()));
-        when(schemaService.schemaFor("TAX_A")).thenReturn(List.of(commonDefinition()));
-        when(schemaService.schemaFor("UNKNOWN_A")).thenReturn(List.of(
+        when(schemaService.schemaFor(any(), eq("TAX_A"))).thenReturn(List.of(commonDefinition()));
+        when(schemaService.schemaFor(any(), eq("UNKNOWN_A"))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
                 commonDefinition()));
-        when(schemaService.levelFor("GLOBAL_A")).thenReturn("GLOBAL");
-        when(schemaService.levelFor("TAX_A")).thenReturn("TAX_UNIT");
-        when(schemaService.levelFor("UNKNOWN_A")).thenReturn(null);
+        when(schemaService.levelFor(any(), eq("GLOBAL_A"))).thenReturn("GLOBAL");
+        when(schemaService.levelFor(any(), eq("TAX_A"))).thenReturn("TAX_UNIT");
+        when(schemaService.levelFor(any(), eq("UNKNOWN_A"))).thenReturn(null);
         ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemaService, realOptionService());
         List<ExportJobInput.Item> items = List.of(
                 new ExportJobInput.Item("GLOBAL_A", Map.of("code", "G1", "taxCalcCommunityCode", List.of("0021"))),
@@ -223,9 +225,9 @@ class TaxUnitConditionValidatorTest {
             assertThat(capture.messages(Level.WARN))
                     .anyMatch(message -> message.contains("UNKNOWN_A"));
         }
-        verify(schemaService, times(1)).levelFor("GLOBAL_A");
-        verify(schemaService, times(1)).levelFor("TAX_A");
-        verify(schemaService, times(1)).levelFor("UNKNOWN_A");
+        verify(schemaService, times(1)).levelFor(any(), eq("GLOBAL_A"));
+        verify(schemaService, times(1)).levelFor(any(), eq("TAX_A"));
+        verify(schemaService, times(1)).levelFor(any(), eq("UNKNOWN_A"));
     }
 
     @Test
@@ -317,10 +319,10 @@ class TaxUnitConditionValidatorTest {
     }
 
     private static void stubLevels(ExportFilterSchemaService schemaService) {
-        when(schemaService.levelFor("GLOBAL_A")).thenReturn("GLOBAL");
-        when(schemaService.levelFor("TAX_A")).thenReturn("TAX_UNIT");
-        when(schemaService.levelFor("COUNTRY_B")).thenReturn("COUNTRY");
-        when(schemaService.levelFor("TAX_B")).thenReturn("TAX_UNIT");
+        when(schemaService.levelFor(any(), eq("GLOBAL_A"))).thenReturn("GLOBAL");
+        when(schemaService.levelFor(any(), eq("TAX_A"))).thenReturn("TAX_UNIT");
+        when(schemaService.levelFor(any(), eq("COUNTRY_B"))).thenReturn("COUNTRY");
+        when(schemaService.levelFor(any(), eq("TAX_B"))).thenReturn("TAX_UNIT");
     }
 
     private static ExportFilterDefinition commonDefinition() {

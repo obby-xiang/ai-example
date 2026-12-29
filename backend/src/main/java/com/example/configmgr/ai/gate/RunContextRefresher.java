@@ -5,6 +5,7 @@ import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.slot.TaskSlotResolver;
+import com.example.configmgr.ai.slot.TaskSlotResolver.TaskLookup;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
@@ -171,21 +172,73 @@ public class RunContextRefresher {
      * @throws IllegalStateException 权威任务读不到/读取失败（调用方必须保留旧上下文）
      */
     public Optional<AiContext> next(String runId, AiContext current, PendingToolCall settled) {
+        return apply(runId, current, settled, null).context();
+    }
+
+    /**
+     * 同操作刷新：返回新上下文与本次实际使用的任务读取结果，便于后续装配步骤复用同一 Task。
+     */
+    public ApplyResult apply(String runId, AiContext current, PendingToolCall settled, TaskLookup prior) {
         if (settled == null || !isSupported(settled.getName())) {
-            return Optional.empty();
+            return new ApplyResult(Optional.empty(), null);
         }
         // 已结算 + 成功，二者缺一不可：只有"前端真的做了/后端真的建了"才是页面事实
         if (!settled.isResolved() || settled.effectiveOutcome() != ToolOutcome.OK) {
-            return Optional.empty();
+            return new ApplyResult(Optional.empty(), null);
         }
         AiContext before = ObjectUtils.getIfNull(current, AiContext::empty);
         AiContext base = copyOf(before);
-        if (TOOL_NAVIGATE.equals(settled.getName())) {
-            applyNavigate(runId, base, settled);
-        } else {
-            applyCreateTask(runId, base, settled);
+        TaskLookup used = TOOL_NAVIGATE.equals(settled.getName())
+                ? applyNavigate(runId, base, settled, prior)
+                : applyCreateTask(runId, base, settled, prior);
+        return new ApplyResult(base.equals(before) ? Optional.empty() : Optional.of(base), used);
+    }
+
+    /**
+     * 刷新结果：{@code context} 为上下文变化（空 = 未变），{@code taskLookup} 为本次使用的任务读取结果。
+     */
+    public record ApplyResult(Optional<AiContext> context, TaskLookup taskLookup) {
+    }
+
+    /**
+     * 读取同操作任务：无 taskId 不查询；任务不存在返回 {@code notFound}；读取异常以
+     * {@link IllegalStateException} 在读取边界抛出，不降级为不存在或空任务。
+     */
+    public TaskLookup readTask(AiContext current) {
+        if (current == null || current.getTaskId() == null || current.getTaskId() <= 0L) {
+            return TaskLookup.notRequired();
         }
-        return base.equals(before) ? Optional.empty() : Optional.of(base);
+        return readTask(current.getTaskId());
+    }
+
+    private TaskLookup readTask(long taskId) {
+        Optional<Task> found;
+        try {
+            found = this.taskService.findByIdRaw(taskId);
+        } catch (RuntimeException ex) {
+            throw new TaskReadException(taskId, "Failed to read task #" + taskId + "; run context unchanged", ex);
+        }
+        if (found == null || found.isEmpty()) {
+            return TaskLookup.notFound(taskId);
+        }
+        return TaskLookup.found(taskId, found.get());
+    }
+
+    /**
+     * 任务读取失败（保留原异常边界与 cause，供调用方按 taskId 记录本操作不可用状态而不再重读）。
+     */
+    public static final class TaskReadException extends IllegalStateException {
+
+        private final long taskId;
+
+        private TaskReadException(long taskId, String message, RuntimeException cause) {
+            super(message, cause);
+            this.taskId = taskId;
+        }
+
+        public long taskId() {
+            return taskId;
+        }
     }
 
     /**
@@ -202,21 +255,29 @@ public class RunContextRefresher {
      * @throws IllegalStateException 任务读不到/读取失败（调用方必须 WARN 并保留旧值）
      */
     public Optional<AiContext> syncTask(AiContext current) {
+        return syncTask(current, null);
+    }
+
+    /**
+     * 同操作任务同步：可复用调用方已读取的同任务结果，避免重复查询。
+     */
+    public Optional<AiContext> syncTask(AiContext current, TaskLookup prior) {
         if (current == null || current.getTaskId() == null || current.getTaskId() <= 0L) {
             return Optional.empty();
         }
         AiContext base = copyOf(current);
-        applyTask(null, base, requireTask(current.getTaskId()));
+        applyTask(null, base, resolveTask(current.getTaskId(), prior).task());
         return base.equals(current) ? Optional.empty() : Optional.of(base);
     }
 
     /**
      * 导航：page/taskId 来自入参；有 taskId 时 type/step/status 来自任务权威值。
      */
-    private void applyNavigate(String runId, AiContext base, PendingToolCall settled) {
+    private TaskLookup applyNavigate(String runId, AiContext base, PendingToolCall settled, TaskLookup prior) {
         JsonNode args = parse(settled.getArguments());
         String page = text(args == null ? null : args.get("page"));
         Long taskId = JsonValues.longValueExact(args == null ? null : args.get("taskId"));
+        TaskLookup used = TaskLookup.notRequired();
         if (taskId == null) {
             // 无任务导航：旧任务的类型/步骤/状态必须清掉，否则新页面仍在旧任务的披露面里；
             // 任务作用域的服务端 extra（槽位/创建候选）同样作废。
@@ -226,28 +287,31 @@ public class RunContextRefresher {
             base.setTaskStatus(null);
             clearTaskScopedState(runId, base);
         } else {
-            Task task = requireTask(taskId);
-            applyTask(runId, base, task);
+            TaskResolution resolved = resolveTask(taskId, prior);
+            applyTask(runId, base, resolved.task());
+            used = resolved.lookup();
             if (page == null) {
-                page = pageOf(task.getType());
+                page = pageOf(resolved.task().getType());
             }
         }
         applyPage(base, page);
+        return used;
     }
 
     /**
      * 创建：任务号只读结构化 createdTaskId；字段仍以任务权威值为准，文本仅展示。
      * openWizard=false 时只绑定任务事实，不推断向导页；以后用户明确导航仍由 applyNavigate 打开。
      */
-    private void applyCreateTask(String runId, AiContext base, PendingToolCall settled) {
+    private TaskLookup applyCreateTask(String runId, AiContext base, PendingToolCall settled, TaskLookup prior) {
         Long taskId = settled.getCreatedTaskId();
         if (taskId == null) {
             // 回执里没有任务号：不编造 ID，也不动上下文
             log.warn("create_task receipt has no task id; run context unchanged toolCallId={}",
                     settled.getToolCallId());
-            return;
+            return null;
         }
-        Task task = requireTask(taskId);
+        TaskResolution resolved = resolveTask(taskId, prior);
+        Task task = resolved.task();
         applyTask(runId, base, task);
         // applyTask 已在切换任务时清空旧任务槽位与页面事实；同一任务的幂等重放/跨 run 继续
         // 必须保留这些事实，只记录本次 create_task 的候选，不重复触发收集。
@@ -259,13 +323,14 @@ public class RunContextRefresher {
             try {
                 persistExportFilterDraft(runId, settled, task);
             } catch (RuntimeException ex) {
-                throw markExportFilterDraftWriteFailure(runId, base, ex);
+                throw markExportFilterDraftWriteFailure(runId, base, ex, resolved.lookup());
             }
         }
         persistCreateTaskDraft(runId, task, settled);
         if (isOpenWizard(settled.getArguments()) && (StringUtils.isBlank(base.getPage()))) {
             applyPage(base, pageOf(task.getType()));
         }
+        return resolved.lookup();
     }
 
     /**
@@ -492,31 +557,45 @@ public class RunContextRefresher {
     }
 
     private static ExportFilterDraftWriteException markExportFilterDraftWriteFailure(String runId, AiContext base,
-                                                                                     RuntimeException failure) {
+                                                                                     RuntimeException failure,
+                                                                                     TaskLookup taskLookup) {
         log.warn("export filter draft write failed; export launch remains blocked runId={}", runId, failure);
-        return exportFilterDraftWriteFailure(base, failure);
+        return exportFilterDraftWriteFailure(base, failure, taskLookup);
     }
 
     public static ExportFilterDraftWriteException exportFilterDraftWriteFailure(AiContext context,
                                                                                 RuntimeException failure) {
+        return exportFilterDraftWriteFailure(context, failure, null);
+    }
+
+    private static ExportFilterDraftWriteException exportFilterDraftWriteFailure(AiContext context,
+                                                                                 RuntimeException failure,
+                                                                                 TaskLookup taskLookup) {
         AiContext marked = copyOf(context == null ? AiContext.empty() : context);
         Map<String, Object> extra = ObjectUtils.getIfNull(marked.getExtra(), LinkedHashMap::new);
         extra.put(EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED, Boolean.TRUE);
         marked.setExtra(extra);
-        return new ExportFilterDraftWriteException(marked, failure);
+        return new ExportFilterDraftWriteException(marked, failure, taskLookup);
     }
 
     public static final class ExportFilterDraftWriteException extends IllegalStateException {
 
         private final AiContext context;
 
-        private ExportFilterDraftWriteException(AiContext context, RuntimeException cause) {
+        private final TaskLookup taskLookup;
+
+        private ExportFilterDraftWriteException(AiContext context, RuntimeException cause, TaskLookup taskLookup) {
             super("Export filter draft write failed", cause);
             this.context = context;
+            this.taskLookup = taskLookup;
         }
 
         public AiContext context() {
             return this.context;
+        }
+
+        public TaskLookup taskLookup() {
+            return this.taskLookup;
         }
     }
 
@@ -630,17 +709,20 @@ public class RunContextRefresher {
      * <p>用 {@link TaskService#findByIdRaw} 而不是 {@code findById}：披露只需要这三个标量，
      * 不该为一次刷新把整份任务条目集合（含文件/暂存行）都水合出来。
      */
-    private Task requireTask(long taskId) {
-        Optional<Task> found;
-        try {
-            found = this.taskService.findByIdRaw(taskId);
-        } catch (RuntimeException ex) {
-            throw new IllegalStateException("Failed to read task #" + taskId + "; run context unchanged", ex);
+    private TaskResolution resolveTask(long taskId, TaskLookup prior) {
+        if (prior != null && prior.isForTask(taskId) && prior.isUnavailable()) {
+            throw new TaskReadException(taskId,
+                    "Task #" + taskId + " read unavailable; run context unchanged", null);
         }
-        if (found == null || found.isEmpty()) {
+        TaskLookup lookup = prior != null && prior.isForTask(taskId) && (prior.isFound() || prior.isNotFound())
+                ? prior : readTask(taskId);
+        if (!lookup.isFound()) {
             throw new IllegalStateException("Task #" + taskId + " does not exist (or was deleted); run context unchanged");
         }
-        return found.get();
+        return new TaskResolution(lookup.task(), lookup);
+    }
+
+    private record TaskResolution(Task task, TaskLookup lookup) {
     }
 
     /**

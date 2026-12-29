@@ -31,6 +31,8 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -1244,7 +1246,7 @@ class CreateTaskReferenceResolverTest {
 
     private CreateTaskReferenceResolver fixedSchemaResolver(SlotDefinition definition, List<String> fixedKeys) {
         ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
-        when(schemas.schemaFor(definition.code())).thenReturn(fixedKeys.stream()
+        when(schemas.schemaFor(any(), eq(definition.code()))).thenReturn(fixedKeys.stream()
                 .map(key -> new ExportFilterDefinition(key, key, ExportFilterControl.EXACT_TEXT, null, false))
                 .toList());
         ExportFilterConditionValidator validator = new ExportFilterConditionValidator(schemas,

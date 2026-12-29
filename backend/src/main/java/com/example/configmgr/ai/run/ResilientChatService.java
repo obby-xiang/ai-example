@@ -36,6 +36,7 @@ import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.slot.TaskSlotResolver;
+import com.example.configmgr.ai.slot.TaskSlotResolver.TaskLookup;
 import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tool.AiContext;
@@ -535,7 +536,7 @@ public class ResilientChatService {
     private FirstTurnSetup prepareFirstTurn(String runId, AiChatRequest request) {
         FirstTurnMemory memory = prepareFirstTurnMemory(runId, request);
         FirstTurnRuntime selected = resolveFirstTurnRuntime(runId, request);
-        String systemText = systemPromptText(memory.context());
+        String systemText = systemPromptText(memory.context(), memory.taskLookup());
         List<Message> instructions = List.of(new SystemMessage(systemText), new UserMessage(request.message()));
         List<ToolCallback> tools = this.toolRegistry.forContext(memory.context());
         return new FirstTurnSetup(request, memory.context(), memory.isExistingSession(), memory.turnStartedAtMs(),
@@ -566,10 +567,30 @@ public class ResilientChatService {
         long startedAt = System.currentTimeMillis();
         MemoryWindowSnapshot snapshot = memoryWindowSnapshot(sessionId);
         List<Message> memory = snapshot != null ? snapshot.messages() : this.chatMemory.get(sessionId);
+        TaskLookup taskLookup = lookupTask(context);
         if (this.taskSlotResolver != null) {
-            context = this.taskSlotResolver.enrich(context);
+            context = this.taskSlotResolver.enrichWithTask(context, taskLookup);
         }
-        return new FirstTurnMemory(context, existed, startedAt, snapshot, memory);
+        return new FirstTurnMemory(context, existed, startedAt, snapshot, memory, taskLookup);
+    }
+
+    private TaskLookup lookupTask(AiContext context) {
+        if (context == null || context.getTaskId() == null) {
+            return TaskLookup.notRequired();
+        }
+        if (this.taskSlotResolver != null) {
+            TaskLookup lookup = this.taskSlotResolver.readTask(context);
+            if (lookup != null && !lookup.isNotRequired()) {
+                return lookup;
+            }
+        }
+        if (this.contextBuilder != null) {
+            TaskLookup lookup = this.contextBuilder.readTask(context);
+            if (lookup != null) {
+                return lookup;
+            }
+        }
+        return TaskLookup.notRequired();
     }
 
     private FirstTurnRuntime resolveFirstTurnRuntime(String runId, AiChatRequest request) {
@@ -725,7 +746,8 @@ public class ResilientChatService {
     }
 
     private record FirstTurnMemory(AiContext context, boolean isExistingSession, long turnStartedAtMs,
-                                   MemoryWindowSnapshot windowSnapshot, List<Message> memory) {
+                                   MemoryWindowSnapshot windowSnapshot, List<Message> memory,
+                                   TaskLookup taskLookup) {
     }
 
     private record FirstTurnRuntime(ProviderRuntime runtime, boolean isParamsLocked) {
@@ -6970,6 +6992,17 @@ public class ResilientChatService {
      * 语言下执行（与 {@code driveResumed} 同一口径）。
      */
     public String systemPromptText(AiContext context) {
+        return composeSystemPrompt(context, workspaceStateText(context));
+    }
+
+    /**
+     * 同操作显式传入任务读取结果构造完整 SYSTEM：任务只读一次，提示词内容与单参入口一致。
+     */
+    public String systemPromptText(AiContext context, TaskLookup taskLookup) {
+        return composeSystemPrompt(context, workspaceStateText(context, taskLookup));
+    }
+
+    private String composeSystemPrompt(AiContext context, String workspaceText) {
         String kbSection = this.kbPromptSection != null ? this.kbPromptSection.render() : "";
         // 本轮回答语言：主提示与 KB 段只引用这一段，五级优先级集中在 ReplyLanguage。
         // 语言段放在**工作区数据段之前** —— 指令必须先于不可信数据，
@@ -6983,7 +7016,7 @@ public class ResilientChatService {
                 + (capabilityRules.isEmpty() ? "\n" : "\n" + capabilityRules + "\n\n")
                 + (kbSection.isEmpty() ? "" : kbSection + "\n")
                 + languageSection + "\n"
-                + this.contextBuilder.buildContextMessage(effective);
+                + workspaceText;
     }
 
     /**
@@ -7003,6 +7036,18 @@ public class ResilientChatService {
      */
     public String workspaceStateText(AiContext context) {
         return this.contextBuilder.buildContextMessage(ObjectUtils.getIfNull(context, AiContext::empty));
+    }
+
+    /**
+     * 同操作显式传入任务读取结果渲染工作区段：不再二次查询任务（未注入/替身未实现新重载时回落旧入口）。
+     */
+    public String workspaceStateText(AiContext context, TaskLookup taskLookup) {
+        AiContext effective = ObjectUtils.getIfNull(context, AiContext::empty);
+        if (taskLookup == null || taskLookup.isNotRequired()) {
+            return this.contextBuilder.buildContextMessage(effective);
+        }
+        String text = this.contextBuilder.buildContextMessage(effective, taskLookup);
+        return text != null ? text : this.contextBuilder.buildContextMessage(effective);
     }
 
     /**

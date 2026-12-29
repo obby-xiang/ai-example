@@ -185,15 +185,16 @@ public class ExportStartForm extends HostForm {
         ToolPreflightService.SchemaSnapshotContext schemaContext = this.preflight.newSchemaSnapshotContext();
         String arguments = schemaContext == null
                 ? this.preflight.prepareExport(snapshot.getSessionId(), runId,
-                exportArguments(taskId), context)
+                exportArguments(taskId), context, readyTask)
                 : this.preflight.prepareExport(snapshot.getSessionId(), runId,
-                exportArguments(taskId), context, schemaContext);
+                exportArguments(taskId), context, schemaContext, readyTask);
         ToolPreflightService.ExportStepPolicy policy = definitionSelectionCompleted
                 ? ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION
                 : ToolPreflightService.ExportStepPolicy.EXPORT_ONLY;
         ToolPreflightService.PreflightReport report = schemaContext == null
-                ? this.preflight.inspect(AiToolNames.START_EXPORT, arguments, context, policy)
-                : this.preflight.inspect(AiToolNames.START_EXPORT, arguments, context, policy, schemaContext);
+                ? this.preflight.inspect(AiToolNames.START_EXPORT, arguments, context, policy, readyTask)
+                : this.preflight.inspect(AiToolNames.START_EXPORT, arguments, context, policy, schemaContext,
+                readyTask);
         if (!report.pass()) {
             log.info("host start_export preflight failed; no confirmation parked runId={} taskId={} codes={}", runId, taskId,
                     report.failures().stream().map(ToolPreflightService.PreflightReport.Check::code).toList());

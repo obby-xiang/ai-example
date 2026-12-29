@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.form.FormOptionSourceRegistry;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
+import com.example.configmgr.ai.slot.DefinitionSlotCatalog;
 import com.example.configmgr.common.TestLogCapture;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,8 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -208,11 +211,12 @@ class ExportFilterConditionValidatorDraftTest {
 
     private static ExportFilterConditionValidator validatorWithOptions() {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
-        when(schemaService.schemaFor(DEF_CODE)).thenReturn(List.of(
+        when(schemaService.snapshot()).thenReturn(DefinitionSlotCatalog.Snapshot.of(List.of()));
+        when(schemaService.schemaFor(any(), eq(DEF_CODE))).thenReturn(List.of(
                 new ExportFilterDefinition("code", "编码", ExportFilterControl.EXACT_TEXT, null, false),
                 new ExportFilterDefinition(MULTI_FIELD, "税种类型", ExportFilterControl.MULTI_SELECT,
                         PROVIDER, false)));
-        when(schemaService.levelFor(DEF_CODE)).thenReturn("GLOBAL");
+        when(schemaService.levelFor(any(), eq(DEF_CODE))).thenReturn("GLOBAL");
         ExportFilterOptionService optionService = mock(ExportFilterOptionService.class);
         when(optionService.options(PROVIDER)).thenReturn(List.of(
                 Map.of("value", "VAT", "label", "增值税"),
@@ -223,9 +227,10 @@ class ExportFilterConditionValidatorDraftTest {
 
     private static ExportFilterConditionValidator validatorWithTaxUnitSchema() {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
-        when(schemaService.schemaFor("TAX_A")).thenReturn(List.of(new ExportFilterDefinition(
+        when(schemaService.snapshot()).thenReturn(DefinitionSlotCatalog.Snapshot.of(List.of()));
+        when(schemaService.schemaFor(any(), eq("TAX_A"))).thenReturn(List.of(new ExportFilterDefinition(
                 TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
-        when(schemaService.levelFor("TAX_A")).thenReturn("TAX_UNIT");
+        when(schemaService.levelFor(any(), eq("TAX_A"))).thenReturn("TAX_UNIT");
         ExportFilterOptionService optionService = new ExportFilterOptionService(mock(DefinitionCatalog.class),
                 mock(FormOptionSourceRegistry.class), new TaxUnitCatalog());
         return new ExportFilterConditionValidator(schemaService, optionService);

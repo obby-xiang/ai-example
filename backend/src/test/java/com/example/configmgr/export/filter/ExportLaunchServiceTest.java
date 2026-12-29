@@ -34,6 +34,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -185,7 +186,7 @@ class ExportLaunchServiceTest {
         LaunchFixture fixture = new LaunchFixture();
         fixture.select("GLOBAL_A");
         fixture.schema("GLOBAL_A", commonDefinition());
-        when(fixture.schemaService.levelFor("GLOBAL_A")).thenReturn("GLOBAL");
+        when(fixture.schemaService.levelFor(any(), eq("GLOBAL_A"))).thenReturn("GLOBAL");
         ExportJobInput submitted = new ExportJobInput(42L, List.of(
                 new ExportJobInput.Item("GLOBAL_A", Map.of(COMMON, List.of("0001")))), 1L, "old");
 
@@ -452,12 +453,12 @@ class ExportLaunchServiceTest {
         }
 
         private void schema(String defCode, ExportFilterDefinition... definitions) {
-            when(this.schemaService.schemaFor(defCode)).thenReturn(List.of(definitions));
+            when(this.schemaService.schemaFor(any(), eq(defCode))).thenReturn(List.of(definitions));
         }
 
         private void taxUnitSchema(String defCode, String commonFieldCode) {
             schema(defCode, commonDefinition());
-            when(this.schemaService.levelFor(defCode)).thenReturn("TAX_UNIT");
+            when(this.schemaService.levelFor(any(), eq(defCode))).thenReturn("TAX_UNIT");
         }
     }
 }

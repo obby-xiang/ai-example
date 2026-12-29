@@ -31,6 +31,7 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
+import com.example.configmgr.ai.slot.TaskSlotResolver.TaskLookup;
 import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -1932,7 +1933,20 @@ public class ResumeService {
         AiContext context = AiContext.fromMap(state.snapshot.getContext());
         List<Message> loaded = new ArrayList<>(this.codec.deserializeAll(state.snapshot.getMessageJson()));
         boolean hadSystem = SystemMessages.leadingCount(loaded) > 0;
-        state.history = restoreSystem(state.runId, state.sessionId, loaded, context);
+        TaskLookup lookup = null;
+        if (loaded.stream().noneMatch(SystemMessages::isSystem)) {
+            try {
+                lookup = resolveTaskLookup(state, context);
+            } catch (RuntimeException ex) {
+                if (ex instanceof RunContextRefresher.TaskReadException taskRead) {
+                    state.taskLookup = TaskLookup.unavailable(taskRead.taskId());
+                }
+                throw new AiStateUnavailableException(
+                        "Authoritative SYSTEM is missing and reconstruction failed runId=" + state.runId
+                                + " sessionId=" + state.sessionId, ex);
+            }
+        }
+        state.history = restoreSystem(state.runId, state.sessionId, loaded, context, lookup);
         state.body.put("systemRestored", !hadSystem && SystemMessages.leadingCount(state.history) > 0);
         if (state.history != loaded) {
             state.snapshot.setMessageJson(this.codec.serializeAll(state.history));
@@ -2054,9 +2068,15 @@ public class ResumeService {
 
     private ResumeResult completeToolRebuild(ResumeState state, List<ToolResponseMessage.ToolResponse> responses) {
         boolean protectedSuspendedSource = isProtectedSuspendedSource(state.snapshot);
-        state.nextHopContext = refreshRunContextAfterBatch(state.runId, state.snapshot, state.settledInBatch);
-        state.nextHopContext = syncAuthorityForHandoff(state.runId, state.nextHopContext);
-        state.history = rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId);
+        state.nextHopContext = refreshRunContextAfterBatch(state, state.settledInBatch);
+        HandoffAuthority authority = syncAuthorityForHandoff(state, state.nextHopContext);
+        state.nextHopContext = authority.context();
+        if (!authority.taskReadFailed()) {
+            state.history = authority.taskLookup() == null
+                    ? rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId)
+                    : rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId,
+                    authority.taskLookup());
+        }
         state.history.add(ToolResponseMessage.builder().responses(responses).build());
         state.rebuiltToolTokens = responses.stream()
                 .mapToInt(response -> ContextEstimator.estimate(response.responseData()))
@@ -2086,9 +2106,15 @@ public class ResumeService {
 
     private ResumeResult rebuildWithoutTools(ResumeState state) {
         boolean protectedSuspendedSource = isProtectedSuspendedSource(state.snapshot);
-        state.nextHopContext = syncAuthorityForHandoff(state.runId, state.nextHopContext);
+        HandoffAuthority authority = syncAuthorityForHandoff(state, state.nextHopContext);
+        state.nextHopContext = authority.context();
         List<Message> beforeRewrite = state.history;
-        state.history = rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId);
+        if (!authority.taskReadFailed()) {
+            state.history = authority.taskLookup() == null
+                    ? rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId)
+                    : rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId,
+                    authority.taskLookup());
+        }
         state.snapshot.setContext(state.nextHopContext.toMap());
         if (state.history != beforeRewrite) {
             state.snapshot.setMessageJson(this.codec.serializeAll(state.history));
@@ -2732,6 +2758,10 @@ public class ResumeService {
         private boolean handedOff;
         private List<Message> history;
         private AiContext nextHopContext;
+        /**
+         * 同操作任务读取快照（仅在本次续跑内复用；不持久化、不进 extra、不跨请求）。
+         */
+        private TaskLookup taskLookup;
         private List<PendingToolCall> settledInBatch;
         private String fixedSuccessText;
         private final List<String> rebuilt = new ArrayList<>();
@@ -2817,7 +2847,9 @@ public class ResumeService {
         return reread;
     }
 
-    private AiContext refreshRunContextAfterBatch(String runId, RunSnapshot snapshot, List<PendingToolCall> settled) {
+    private AiContext refreshRunContextAfterBatch(ResumeState state, List<PendingToolCall> settled) {
+        String runId = state.runId;
+        RunSnapshot snapshot = state.snapshot;
         AiContext before = AiContext.fromMap(snapshot.getContext());
         if (CollectionUtils.isEmpty(settled)) {
             return before;
@@ -2830,30 +2862,63 @@ public class ResumeService {
             }
             return before;
         }
+        TaskLookup previousLookup = state.taskLookup;
+        TaskLookup workingLookup = previousLookup;
         AiContext current = before;
         for (PendingToolCall entry : settled) {
             if (!RunContextRefresher.isSupported(entry.getName())) {
                 continue;
             }
-            try {
-                Optional<AiContext> next = refresher.next(runId, current, entry);
-                if (next != null && next.isPresent()) {
-                    current = next.get();
-                }
-            } catch (RunContextRefresher.ExportFilterDraftWriteException ex) {
-                current = ex.context();
-                log.warn("post-batch export filter draft write failed; keeping blocked context runId={} tool={}", runId,
-                        entry.getName(), ex);
-            } catch (RuntimeException ex) {
-                // 保留旧上下文继续折下一条：一条读库失败不代表整批结果不可用
-                log.warn("post-batch context refresh failed, keeping old context (resume unaffected) runId={} tool={}", runId,
-                        entry.getName(), ex);
-            }
+            BatchEntryRefresh updated = refreshBatchEntry(refresher, runId, entry, current, workingLookup);
+            current = updated.context();
+            workingLookup = updated.taskLookup();
         }
-        if (current.equals(before)) {
+        if (workingLookup != null && workingLookup.isUnavailable()) {
+            state.taskLookup = workingLookup;
             return before;
         }
-        return persistRefreshedContext(runId, snapshot, before, current);
+        if (current.equals(before)) {
+            state.taskLookup = workingLookup;
+            return before;
+        }
+        AiContext persisted = persistRefreshedContext(runId, snapshot, before, current);
+        state.taskLookup = persisted == before ? previousLookup : workingLookup;
+        return persisted;
+    }
+
+    private BatchEntryRefresh refreshBatchEntry(RunContextRefresher refresher, String runId,
+                                                PendingToolCall entry, AiContext current,
+                                                TaskLookup workingLookup) {
+        try {
+            RunContextRefresher.ApplyResult applied = refresher.apply(runId, current, entry, workingLookup);
+            if (applied.context() != null && applied.context().isPresent()) {
+                current = applied.context().get();
+            }
+            if (applied.taskLookup() != null) {
+                workingLookup = applied.taskLookup();
+            }
+        } catch (RunContextRefresher.TaskReadException ex) {
+            if (current != null && Objects.equals(current.getTaskId(), ex.taskId())) {
+                workingLookup = TaskLookup.unavailable(ex.taskId());
+            }
+            log.warn("post-batch context refresh task read failed, keeping old context (resume unaffected) runId={} tool={} taskId={}",
+                    runId, entry.getName(), ex.taskId(), ex);
+        } catch (RunContextRefresher.ExportFilterDraftWriteException ex) {
+            current = ex.context();
+            if (ex.taskLookup() != null) {
+                workingLookup = ex.taskLookup();
+            }
+            log.warn("post-batch export filter draft write failed; keeping blocked context runId={} tool={}", runId,
+                    entry.getName(), ex);
+        } catch (RuntimeException ex) {
+            // 保留旧上下文继续折下一条：一条读库失败不代表整批结果不可用
+            log.warn("post-batch context refresh failed, keeping old context (resume unaffected) runId={} tool={}", runId,
+                    entry.getName(), ex);
+        }
+        return new BatchEntryRefresh(current, workingLookup);
+    }
+
+    private record BatchEntryRefresh(AiContext context, TaskLookup taskLookup) {
     }
 
     /**
@@ -2861,26 +2926,75 @@ public class ResumeService {
      * <ol>
      * <li>按 {@code taskId} 读 {@code TaskService} 的权威 {@code type / currentStep / status} ——
      * 挂起期内用户可以在向导里手动改步骤，而这类改动不产生任何"刷新类工具结算"；</li>
-     * <li>用<b>最新</b>上下文经 {@link TaskSlotResolver#enrich(AiContext)} 重算 {@code extra[taskSlots]}
-     * —— 只读任务/工作区权威值，不解析自然语言。</li>
+     * <li>用<b>最新</b>上下文经 {@link TaskSlotResolver#enrichWithTask(AiContext, TaskLookup)}
+     * 重算 {@code extra[taskSlots]} —— 只读任务/工作区权威值，不解析自然语言。</li>
      * </ol>
      *
      * <p>任一步失败只 WARN 并保留旧值：这是"让下一跳更准"的增强，不是这一轮的判定面
      * （与 {@link #refreshRunContextAfterBatch} 同一 fail-safe 口径）。
      */
-    private AiContext syncAuthorityForHandoff(String runId, AiContext context) {
-        return recomputeSlotsBeforeHandoff(runId, syncTaskBeforeHandoff(runId, context));
+    private HandoffAuthority syncAuthorityForHandoff(ResumeState state, AiContext context) {
+        String runId = state.runId;
+        TaskLookup lookup;
+        try {
+            lookup = resolveTaskLookup(state, context);
+        } catch (RuntimeException ex) {
+            Long failedTaskId = ex instanceof RunContextRefresher.TaskReadException taskRead
+                    ? taskRead.taskId() : context == null ? null : context.getTaskId();
+            state.taskLookup = TaskLookup.unavailable(failedTaskId);
+            log.warn("pre-handoff task read failed, keeping old context (resume unaffected) runId={}", runId, ex);
+            return new HandoffAuthority(context, null, true);
+        }
+        if (lookup != null && lookup.isUnavailable()) {
+            log.warn("pre-handoff task read unavailable from earlier failure, keeping old context (resume unaffected) runId={} taskId={}",
+                    runId, lookup.taskId());
+            return new HandoffAuthority(context, null, true);
+        }
+        AiContext synced = syncTaskBeforeHandoff(runId, context, lookup);
+        AiContext withSlots = recomputeSlotsBeforeHandoff(state, synced);
+        return new HandoffAuthority(withSlots, lookup, false);
+    }
+
+    /**
+     * 同操作任务读取：已在本操作读过的同一任务直接复用，不重复查询。
+     */
+    private TaskLookup resolveTaskLookup(ResumeState state, AiContext context) {
+        if (context == null || context.getTaskId() == null || context.getTaskId() <= 0L) {
+            state.taskLookup = TaskLookup.notRequired();
+            return state.taskLookup;
+        }
+        TaskLookup existing = state.taskLookup;
+        if (existing != null && existing.isUnavailable() && existing.isForTask(context.getTaskId())) {
+            return existing;
+        }
+        if (existing != null && existing.isForTask(context.getTaskId()) && !existing.isNotRequired()
+                && !existing.isUnavailable()) {
+            return existing;
+        }
+        TaskLookup lookup = null;
+        if (this.contextRefresher != null) {
+            lookup = this.contextRefresher.readTask(context);
+        } else if (this.taskSlotResolver != null) {
+            lookup = this.taskSlotResolver.readTask(context);
+        }
+        if (lookup != null) {
+            state.taskLookup = lookup;
+        }
+        return lookup;
     }
 
     /**
      * 任务权威值的交棒前同步（读失败 = 保留旧值 + WARN，不阻断续跑）。
      */
-    private AiContext syncTaskBeforeHandoff(String runId, AiContext context) {
+    private AiContext syncTaskBeforeHandoff(String runId, AiContext context, TaskLookup lookup) {
         if (this.contextRefresher == null) {
             return context;
         }
         try {
-            return this.contextRefresher.syncTask(context).orElse(context);
+            Optional<AiContext> next = lookup == null
+                    ? this.contextRefresher.syncTask(context)
+                    : this.contextRefresher.syncTask(context, lookup);
+            return next.orElse(context);
         } catch (RuntimeException ex) {
             log.warn("pre-handoff task authority sync failed, keeping old context (resume unaffected) runId={}", runId, ex);
             return context;
@@ -2892,17 +3006,27 @@ public class ResumeService {
      *
      * <p>自然语言不参与：{@link TaskSlotResolver} 只读任务条目/工作区结构化选择。
      */
-    private AiContext recomputeSlotsBeforeHandoff(String runId, AiContext context) {
+    private AiContext recomputeSlotsBeforeHandoff(ResumeState state, AiContext context) {
+        String runId = state.runId;
         if (this.taskSlotResolver == null) {
             return context;
         }
         try {
-            AiContext enriched = this.taskSlotResolver.enrich(context);
+            TaskLookup lookup = state.taskLookup;
+            boolean explicit = lookup != null && !lookup.isUnavailable()
+                    && (lookup.isForTask(context.getTaskId())
+                    || lookup.isNotRequired() && context.getTaskId() == null);
+            AiContext enriched = explicit
+                    ? this.taskSlotResolver.enrichWithTask(context, lookup)
+                    : this.taskSlotResolver.enrich(context);
             return ObjectUtils.getIfNull(enriched, context);
         } catch (RuntimeException ex) {
             log.warn("pre-handoff task slot recompute failed, keeping old slots (resume unaffected) runId={}", runId, ex);
             return context;
         }
+    }
+
+    private record HandoffAuthority(AiContext context, TaskLookup taskLookup, boolean taskReadFailed) {
     }
 
     /**
@@ -2913,14 +3037,19 @@ public class ResumeService {
      * 重建异常或空文本直接失败，不得把无权威 SYSTEM 的历史交给模型。
      */
     private List<Message> rewriteAuthoritativeSystem(List<Message> history, AiContext context, String runId) {
+        return rewriteAuthoritativeSystem(history, context, runId, null);
+    }
+
+    private List<Message> rewriteAuthoritativeSystem(List<Message> history, AiContext context, String runId,
+                                                     TaskLookup lookup) {
         if (SystemMessages.leadingCount(history) == 0) {
             throw new AiStateUnavailableException("Authoritative SYSTEM is still missing after resume recovery runId=" + runId);
         }
         String capabilityRules = this.chatService.capabilityRulesText(context);
-        String workspace = this.chatService.workspaceStateText(context);
+        String workspace = workspaceStateText(context, lookup);
         String rewritten = replaceDynamicSections(history.getFirst().getText(), capabilityRules, workspace);
         if (rewritten == null) {
-            rewritten = this.chatService.systemPromptText(context);
+            rewritten = systemPromptText(context, lookup);
         }
         if (StringUtils.isBlank(rewritten)) {
             throw new AiStateUnavailableException("Rebuilt authoritative SYSTEM is empty runId=" + runId);
@@ -3164,10 +3293,11 @@ public class ResumeService {
      *
      * @return 恢复后的历史；无需改动时返回入参本身（保持"未改动即同引用"）
      */
-    private SystemMessage rebuildSystemMessage(String runId, String sessionId, AiContext context) {
+    private SystemMessage rebuildSystemMessage(String runId, String sessionId, AiContext context,
+                                               TaskLookup lookup) {
         String rebuiltText;
         try {
-            rebuiltText = this.chatService == null ? null : this.chatService.systemPromptText(context);
+            rebuiltText = systemPromptText(context, lookup);
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException(
                     "Authoritative SYSTEM is missing and reconstruction failed runId=" + runId + " sessionId=" + sessionId, ex);
@@ -3180,7 +3310,30 @@ public class ResumeService {
         return new SystemMessage(rebuiltText);
     }
 
-    private List<Message> restoreSystem(String runId, String sessionId, List<Message> loaded, AiContext context) {
+    private String systemPromptText(AiContext context, TaskLookup lookup) {
+        if (this.chatService == null) {
+            return null;
+        }
+        if (lookup == null || lookup.isNotRequired()) {
+            return this.chatService.systemPromptText(context);
+        }
+        String text = this.chatService.systemPromptText(context, lookup);
+        return text != null ? text : this.chatService.systemPromptText(context);
+    }
+
+    private String workspaceStateText(AiContext context, TaskLookup lookup) {
+        if (this.chatService == null) {
+            return null;
+        }
+        if (lookup == null || lookup.isNotRequired()) {
+            return this.chatService.workspaceStateText(context);
+        }
+        String text = this.chatService.workspaceStateText(context, lookup);
+        return text != null ? text : this.chatService.workspaceStateText(context);
+    }
+
+    private List<Message> restoreSystem(String runId, String sessionId, List<Message> loaded, AiContext context,
+                                        TaskLookup lookup) {
         List<Message> systems = new ArrayList<>();
         List<Message> rest = new ArrayList<>(loaded.size());
         for (Message message : loaded) {
@@ -3193,7 +3346,7 @@ public class ResumeService {
         boolean wasLeading = systems.size() == SystemMessages.leadingCount(loaded);
         boolean rebuilt = false;
         if (systems.isEmpty()) {
-            systems.add(rebuildSystemMessage(runId, sessionId, context));
+            systems.add(rebuildSystemMessage(runId, sessionId, context, lookup));
             rebuilt = true;
         }
         if (wasLeading && !rebuilt && systems.size() == 1) {

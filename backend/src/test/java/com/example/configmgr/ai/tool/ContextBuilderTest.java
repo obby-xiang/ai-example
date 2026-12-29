@@ -1,13 +1,24 @@
 package com.example.configmgr.ai.tool;
 
+import com.example.configmgr.ai.slot.TaskSlotResolver.TaskLookup;
+import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class ContextBuilderTest {
 
@@ -126,6 +137,56 @@ class ContextBuilderTest {
         assertThat(overMessage).as(">300 含补充平面字符边界不得截半")
                 .contains("workbookId=（超出单值上限，已省略）")
                 .doesNotContain("😀").doesNotContain("AAAA").doesNotContain("\uFFFD");
+    }
+
+    @Test
+    void explicitTaskLookupRendersWithoutQueryingTaskServiceAndKeepsFallbackText() {
+        TaskService taskService = mock(TaskService.class);
+        ContextBuilder explicitBuilder = new ContextBuilder(taskService);
+        Task task = new Task();
+        task.setId(7L);
+        task.setType(Task.TaskType.EXPORT);
+        task.setTitle("导出配置");
+        task.setCurrentStep("SELECT_DEFS");
+        task.setStatus(Task.TaskStatus.ACTIVE);
+        List<TaskItem> items = new ArrayList<>();
+        TaskItem item = new TaskItem();
+        item.setTaskId(7L);
+        item.setDefCode("CURRENCY");
+        items.add(item);
+        task.setItems(items);
+        AiContext ctx = AiContext.of("tasks", null, null, 7L, Map.of());
+
+        String message = explicitBuilder.buildContextMessage(ctx, TaskLookup.found(7L, task));
+        String missing = explicitBuilder.buildContextMessage(ctx, TaskLookup.notFound(7L));
+
+        assertThat(message).contains("任务: #7 [EXPORT]").contains("当前步骤: SELECT_DEFS")
+                .contains("已选配置项: CURRENCY（来源：任务条目）");
+        assertThat(missing).contains("任务: #7（加载失败；任务状态、步骤与选择未知）");
+        verify(taskService, never()).findById(any());
+    }
+
+    @Test
+    void readTaskDistinguishesStatesAndPropagatesReadException() {
+        TaskService taskService = mock(TaskService.class);
+        ContextBuilder explicitBuilder = new ContextBuilder(taskService);
+        Task task = new Task();
+        task.setId(7L);
+        task.setType(Task.TaskType.EXPORT);
+        task.setStatus(Task.TaskStatus.ACTIVE);
+        when(taskService.findById(7L)).thenReturn(task);
+
+        assertThat(explicitBuilder.readTask(AiContext.of("tasks", null, null, null, Map.of()))
+                .isNotRequired()).isTrue();
+        assertThat(explicitBuilder.readTask(AiContext.of("tasks", null, null, 7L, Map.of()))
+                .isFound()).isTrue();
+        doThrow(ResourceNotFoundException.of("Task", 7L)).when(taskService).findById(7L);
+        assertThat(explicitBuilder.readTask(AiContext.of("tasks", null, null, 7L, Map.of()))
+                .isNotFound()).isTrue();
+        doThrow(new IllegalStateException("db down")).when(taskService).findById(7L);
+        assertThatThrownBy(() -> explicitBuilder.readTask(AiContext.of("tasks", null, null, 7L, Map.of())))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("db down");
     }
 
     @Test
