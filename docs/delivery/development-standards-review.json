@@ -357,6 +357,51 @@
           "reason": "按当前暂存逐 hunk 核对 2 个纳管生产文件与 K3 终审批准一致，diff SHA-256 de4da28e… 与 start-review-refresh-fix.diff 一致；RED 5 failed/102 passed、GREEN 3 文件 123/123、start_review 定向 8/8、ai-panel 全文件 93 BASE failed/141 passed（失败名单无 start_review）、typecheck/lint/build 退出 0、真实复跑全部通过且原始日志 30 WARN/0 ERROR；git diff --check 退出 0；本轮提交未重复启动真实服务/浏览器，沿用已有真实复跑证据，未把 NOT_RUN 写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0e618d4ecac7dfbe3df8733e03b14dbbd5dd5866e726c6a9701386800696a649",
+      "status": "reviewed",
+      "reason": "本批为导入准备卡阻塞操作与上传中断修复（worktree import-prepare-blocked-fix-worktree，BASE/HEAD ded25512）最终暂存逐文件逐 hunk 审查：纳管非测试代码仅 1 个前端生产文件 ImportPrepareCard.vue；测试文件 import-prepare-card.spec.ts 按 v4 规则排除，不纳入 files 与指纹。核心变化：cardOperationLocked 统一纳入 businessWriteBlocked、busy、validation.uploading、downloadingFileKey 与 filesState loading，使取消按钮及 cancel/submit/模板/选文件/模式/移除/下载在恢复/业务阻塞、提交中、上传中、对账中与初始核对时整卡禁用；禁用态点击零请求零事件，cancel 守卫先于 invalidateOperations 与 emit，避免本地状态清理；解除阻塞后取消恢复并真实 emit cancel（父级既有 decide(false) 未改）；上传抽出 applyUploadSuccess/applyUploadFailure，只读/停止通过 settleInterruptedUploads 将 UPLOADING 收口为 UNKNOWN，迟到成功/失败仅在 operationToken===null 时按实际上传结果/任务状态收口且不覆盖新操作，不永久停留上传中。证据：RED 8 failed/68 passed（76），GREEN 76/76；ai-import-flow 9/9，ai-panel-parts-render 93 与 export-filter-ai-panel 3 为 BASE 同名单既有失败（BASE 对照 96 failed 名单一致）；typecheck/lint/build 退出 0，git diff --check 退出 0；独立 DeepSeek 审查与 K3.1 Pro 终审均 APPROVED；真实浏览器统一验收为 NOT_RUN。当前 reviewedAt 与既有 2026-12-29 记录同日期，无需新增日期归档。指纹由当前暂存区实算；提交前执行 check-d6-sync --standards 与完整 pre-commit，未使用 AI_SECRETS_ALLOW。",
+      "reviewedAt": "2026-12-29T09:51:00+08:00",
+      "reviewer": "agent-2118（DeepSeek/deepseek-flash）提交执行者，对最终暂存区 1 个纳管前端生产文件逐文件逐 hunk 复核（DeepSeek 独立审查与 K3.1 Pro 终审 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 9 处：模板取消按钮 :disabled 由 busy==='submit'||!isTaskActive 改为 cancelDisabled；新增 UploadResult 类型别名复用 tasksApi.uploadFile 返回类型；新增 cardOperationLocked 统一覆盖 businessWriteBlocked、busy、validation.uploading、downloadingFileKey 与 filesState==='loading'；chooseDisabled/modeLocked/canSubmit/templateDisabled/canRemove/downloadDisabled 改引用 cardOperationLocked 并新增 cancelDisabled；onFilesPicked/setMode/downloadTemplate/downloadUploadedFile/cancel 改为按对应 disabled 计算或守卫提前返回，防止禁用路径发请求、emit 或调用 invalidateOperations；uploadPendingTargets 抽出 applyUploadSuccess/applyUploadFailure 并保留 onFileId/迟到响应守卫，仅 operationToken===null 时按上传结果或失败状态收口；新增 settleInterruptedUploads 将 UPLOADING 本地文件置 UNKNOWN/uploadUnknown 并清 errorDetail/unmatchedFiles；watch readonly 为 true 时在 invalidateOperations、busy/downloading 清理后调用 settleInterruptedUploads 再 applySubmission。未改其他组件/卡片/后端。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未修改 package.json、锁文件或 import；UploadResult 复用既有 tasksApi.uploadFile 推导返回类型，applyUploadSuccess/applyUploadFailure 复用既有 failureStateOf、backendErrorDetailOf、ApiError 与 uniq/trim 工具，cardOperationLocked 复用既有 busy、validation、downloadingFileKey、filesState 状态，无新增依赖或平行实现。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅修改前端 Vue/TypeScript 单文件 ImportPrepareCard.vue，未改 Java/TS 公共接口或后端；按前端既有工具链验证，vue-tsc --noEmit 与 eslint src 退出 0，build 日志 ✓ built in 31.67s；IDEA Reformat 按规范禁用于前端。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "uploadPendingTargets 的 catch 在正常与迟到失败路径均复用 logCaughtError(error, 'ImportPrepareCard:upload') 记录异常后再收口状态；迟到失败仅在 mounted 且 item 仍在 localFiles 且 operationToken===null 时应用 applyUploadFailure，不覆盖新操作也不吞异常；无新增静默 catch、无敏感信息输出。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "恢复/业务阻塞、提交中、上传中、对账中与初始核对时整卡操作与取消统一禁用，禁用路径点击零请求、零事件、零本地清理且不显示可点后静默 return；阻塞解除后取消恢复并真实 emit cancel，父级既有 @cancel=decide(false) 接线未改；只读/停止时 settleInterruptedUploads 立即结束上传中显示，迟到成功/失败按上传结果或权威状态收口；新增与更新的 import-prepare-card 76/76 覆盖零请求、零清理、解除后取消与迟到中断。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未修改后端协议、Redis、上传接口或 SSE；前端保留 OperationOwner/operationToken/isCurrent 代次守卫语义，迟到响应仅在 operationToken===null 时收口而不覆盖新操作；上传失败仍按既有 failureStateOf/409 语义分流，对账与提交仍以服务端权威结果为准，无新增并发请求。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧、JSON 或流式解析实现；仅修改 Vue 组件卡片状态计算、上传回包收口与对应前端测试，中文注释与错误码沿用既有 UTF-8 文案。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按最终暂存逐 hunk 核对 ImportPrepareCard.vue 与批准 diff（SHA-256 0d237fe5… 与 import-prepare-blocked-fix.diff 一致）；import-prepare-card 新测试 RED 8 failed/68 passed（76），GREEN 76/76；引用 ImportPrepareCard 的另外 3 个测试文件 ai-import-flow 9/9 通过，ai-panel-parts-render 93 与 export-filter-ai-panel 3 失败已由 BASE 临时 worktree 复跑确认同名单既有失败；vue-tsc --noEmit、eslint src、build 退出 0，git diff --check 退出 0；独立 DeepSeek 审查与 K3.1 Pro 终审均 APPROVED；真实浏览器/服务统一验收为 NOT_RUN，未把未执行项写成通过。"
+        }
+      }
     }
   ]
 }

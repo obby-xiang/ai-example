@@ -211,7 +211,7 @@
           <button
               type="button"
               :class="GF_CANCEL"
-              :disabled="busy === 'submit' || !isTaskActive"
+              :disabled="cancelDisabled"
               data-testid="import-prepare-cancel"
               @click="cancel"
           >{{ t('ai.importPrepare.cancel') }}
@@ -262,6 +262,7 @@ type GlobalErrorKey = 'loadFailed' | 'errorTooManyFiles' | 'errorModeMismatch' |
   | 'errorMissingDefCodes'
 type FileErrorKey = 'fileErrorUnsupportedType' | 'fileErrorSizeExceeded' | 'fileErrorEmptyFile'
   | 'fileErrorModeMismatch' | 'fileErrorRequirements' | 'fileErrorUploadFailed'
+type UploadResult = Awaited<ReturnType<typeof tasksApi.uploadFile>>
 
 interface LocalFile {
   localId: string
@@ -716,6 +717,9 @@ const hasMismatch = computed(() => validation.value.mismatched.length > 0)
 const hasLocalInvalid = computed(() => validation.value.localInvalid.length > 0)
 const hasInFlight = computed(() => validation.value.uploading || busy.value !== null || downloadingFileKey.value !== null)
 const submitting = computed(() => busy.value === 'upload' || busy.value === 'submit')
+/** 恢复/业务阻塞、提交中、上传中、对账中（含初始核对）整卡操作统一禁用。 */
+const cardOperationLocked = computed(() => props.businessWriteBlocked || busy.value !== null
+  || validation.value.uploading || downloadingFileKey.value !== null || filesState.value === 'loading')
 
 const uploadedDefCodes = computed<string[]>(() => uniq(files.value
   .filter((file) => file.fileType === 'UPLOAD' && trim(String(file.defCode ?? '')) !== '')
@@ -757,22 +761,23 @@ const canChooseMore = computed(() => !props.readonly && !submitted.value && isTa
   && !hasMismatch.value && !hasLocalInvalid.value)
 
 const chooseDisabled = computed(() => props.readonly || submitted.value || !isTaskActive.value
-  || props.businessWriteBlocked || !canChooseMore.value)
+  || cardOperationLocked.value || !canChooseMore.value)
 
 const modeLocked = computed(() => props.readonly || submitted.value || !isTaskActive.value
-  || props.businessWriteBlocked || hasInFlight.value)
+  || cardOperationLocked.value)
 
 const canSubmit = computed(() => !props.readonly && !submitted.value && isTaskActive.value
-  && !props.businessWriteBlocked && busy.value === null && downloadingFileKey.value === null
-  && filesState.value === 'known' && !isEmpty(defCodes.value)
+  && !cardOperationLocked.value && filesState.value === 'known' && !isEmpty(defCodes.value)
   && displayFiles.value.length > 0
   && !validation.value.overLimit && !hasMismatch.value && !hasLocalInvalid.value
-  && !validation.value.uploading
   && (missingDefCodes.value.length === 0 || validation.value.retryable))
 
 const templateDisabled = computed(() => !isTaskActive.value || isEmpty(defCodes.value)
-  || busy.value !== null || downloadingFileKey.value !== null
+  || cardOperationLocked.value
   || (props.readonly && readonlyWithoutSnapshot.value && localFiles.value.length === 0))
+
+const cancelDisabled = computed(() => props.readonly || submitted.value || !isTaskActive.value
+  || cardOperationLocked.value)
 
 const activeErrorKey = computed<GlobalErrorKey | null>(() => {
   if (props.readonly || submitted.value || !isTaskActive.value) {
@@ -916,12 +921,11 @@ function statusTone(status: DisplayStatus): string {
 
 function canRemove(file: DisplayFile): boolean {
   return file.isLocal && !props.readonly && !submitted.value && isTaskActive.value
-    && !props.businessWriteBlocked && !hasInFlight.value
+    && !cardOperationLocked.value
 }
 
 function downloadDisabled(file: DisplayFile): boolean {
-  return !isTaskActive.value || busy.value !== null || downloadingFileKey.value !== null
-    || file.downloadDefCode === null
+  return !isTaskActive.value || cardOperationLocked.value || file.downloadDefCode === null
 }
 
 function markLocalItemUploaded(item: LocalFile, matched: TaskFile[], usedDefCodes: Set<string>): void {
@@ -1093,8 +1097,7 @@ async function onFilesPicked(event: Event): Promise<void> {
   if (input) {
     input.value = ''
   }
-  if (props.readonly || submitted.value || props.businessWriteBlocked || busy.value !== null
-      || downloadingFileKey.value !== null || !isTaskActive.value) {
+  if (chooseDisabled.value) {
     return
   }
   if (isEmpty(picked)) {
@@ -1143,8 +1146,7 @@ function removeFile(file: DisplayFile): void {
 }
 
 function setMode(next: UploadMode): void {
-  if (props.readonly || submitted.value || busy.value !== null || downloadingFileKey.value !== null
-      || mode.value === next || !isTaskActive.value || props.businessWriteBlocked) {
+  if (modeLocked.value || mode.value === next) {
     return
   }
   mode.value = next
@@ -1154,9 +1156,7 @@ function setMode(next: UploadMode): void {
 }
 
 async function downloadTemplate(): Promise<void> {
-  if (isEmpty(defCodes.value) || !isTaskActive.value || busy.value !== null
-      || downloadingFileKey.value !== null
-      || (props.readonly && readonlyWithoutSnapshot.value && localFiles.value.length === 0)) {
+  if (templateDisabled.value) {
     return
   }
   const codes = [...defCodes.value]
@@ -1187,8 +1187,7 @@ async function downloadTemplate(): Promise<void> {
 
 async function downloadUploadedFile(file: DisplayFile): Promise<void> {
   const defCode = file.downloadDefCode
-  if (defCode === null || !isTaskActive.value || busy.value !== null
-      || downloadingFileKey.value !== null) {
+  if (defCode === null || downloadDisabled(file)) {
     return
   }
   const owner = beginOperation()
@@ -1236,50 +1235,85 @@ async function uploadPendingTargets(owner: OperationOwner, codes: string[]): Pro
     try {
       const result = await tasksApi.uploadFile(owner.taskId, file, codes, {}, {
         onFileId: (fileId) => {
-          if (isCurrent(owner)) {
+          if (isCurrent(owner)
+              || (mounted && localFiles.value.includes(item) && operationToken === null)) {
             item.uploadFileId = fileId
           }
         }
       })
-      if (!isCurrent(owner)) {
+      if (!mounted || !localFiles.value.includes(item)) {
         return hadUploadFailure
       }
-      const resultFileId = trim(String(result?.fileId ?? ''))
-      if (resultFileId !== '') {
-        item.uploadFileId = resultFileId
-      }
-      const matchedDefCodes = uniq((result?.matchedFiles ?? [])
-        .map((matched) => trim(String(matched?.defCode ?? '')))
-        .filter((code) => code !== ''))
-      const unmatched = uniq((result?.unmatchedFiles ?? [])
-        .map((name) => trim(String(name ?? '')))
-        .filter((name) => name !== ''))
-      item.status = 'UPLOADED'
-      item.errorDetail = null
-      item.coveredDefCodes = matchedDefCodes
-      if (matchedDefCodes.length === 0 || !isEmpty(unmatched)) {
-        item.errorKey = 'invalidRequirements'
-        item.unmatchedFiles = unmatched
-      } else {
-        item.errorKey = null
-        item.unmatchedFiles = []
-      }
-    } catch (error) {
       if (!isCurrent(owner)) {
+        if (operationToken === null) {
+          applyUploadSuccess(item, result)
+        }
+        return hadUploadFailure
+      }
+      applyUploadSuccess(item, result)
+    } catch (error) {
+      if (!mounted || !localFiles.value.includes(item)) {
+        return hadUploadFailure
+      }
+      if (!isCurrent(owner)) {
+        if (operationToken === null) {
+          logCaughtError(error, 'ImportPrepareCard:upload')
+          applyUploadFailure(item, error)
+        }
         return hadUploadFailure
       }
       logCaughtError(error, 'ImportPrepareCard:upload')
       hadUploadFailure = true
-      const state = failureStateOf(error)
-      item.status = state === 'failed' ? 'FAILED' : 'UNKNOWN'
-      item.errorKey = error instanceof ApiError && error.status === 409
-        ? 'invalidRequirements'
-        : (state === 'failed' ? 'uploadFailed' : 'uploadUnknown')
-      item.errorDetail = backendErrorDetailOf(error)
-      item.unmatchedFiles = []
+      applyUploadFailure(item, error)
     }
   }
   return hadUploadFailure
+}
+
+function applyUploadSuccess(item: LocalFile, result: UploadResult): void {
+  const resultFileId = trim(String(result?.fileId ?? ''))
+  if (resultFileId !== '') {
+    item.uploadFileId = resultFileId
+  }
+  const matchedDefCodes = uniq((result?.matchedFiles ?? [])
+    .map((matched) => trim(String(matched?.defCode ?? '')))
+    .filter((code) => code !== ''))
+  const unmatched = uniq((result?.unmatchedFiles ?? [])
+    .map((name) => trim(String(name ?? '')))
+    .filter((name) => name !== ''))
+  item.status = 'UPLOADED'
+  item.errorDetail = null
+  item.coveredDefCodes = matchedDefCodes
+  if (matchedDefCodes.length === 0 || !isEmpty(unmatched)) {
+    item.errorKey = 'invalidRequirements'
+    item.unmatchedFiles = unmatched
+  } else {
+    item.errorKey = null
+    item.unmatchedFiles = []
+  }
+}
+
+function applyUploadFailure(item: LocalFile, error: unknown): void {
+  const state = failureStateOf(error)
+  item.status = state === 'failed' ? 'FAILED' : 'UNKNOWN'
+  item.errorKey = error instanceof ApiError && error.status === 409
+    ? 'invalidRequirements'
+    : (state === 'failed' ? 'uploadFailed' : 'uploadUnknown')
+  item.errorDetail = backendErrorDetailOf(error)
+  item.unmatchedFiles = []
+}
+
+/** 上传被只读/停止作废时立即收口为未知结局，迟到响应再按实际结果落位，避免永久停在“上传中…”。 */
+function settleInterruptedUploads(): void {
+  for (const item of localFiles.value) {
+    if (item.status !== 'UPLOADING') {
+      continue
+    }
+    item.status = 'UNKNOWN'
+    item.errorKey = 'uploadUnknown'
+    item.errorDetail = null
+    item.unmatchedFiles = []
+  }
 }
 
 function submissionFileTypeOf(name: string): string {
@@ -1453,7 +1487,7 @@ async function submit(): Promise<void> {
 }
 
 function cancel(): void {
-  if (props.readonly || submitted.value || !isTaskActive.value || busy.value === 'submit') {
+  if (cancelDisabled.value) {
     return
   }
   invalidateOperations()
@@ -1469,6 +1503,7 @@ watch(() => props.readonly, (value) => {
   invalidateOperations()
   busy.value = null
   downloadingFileKey.value = null
+  settleInterruptedUploads()
   applySubmission(props.submission ?? null)
 })
 
