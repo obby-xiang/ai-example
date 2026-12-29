@@ -21,7 +21,8 @@ import java.util.Optional;
  * 远端模型清单（{@code POST /api/ai/providers/{id}/models/fetch}；设计稿 §3.5）。
  *
  * <h2>不落库</h2>
- * 拉回来的 id 只进 Redis 缓存（键 {@code ai:cfg:models:<providerId>}，TTL 缺省 10min），
+ * 拉回来的 id 只进 Redis 缓存（键 {@code ai:cfg:models:<releaseVersion>:<providerId>}，
+ * 其中 {@code releaseVersion} 取 {@code AiReleaseCacheVersion.CURRENT} 的当前值；TTL 缺省 10min），
  * <b>不</b>自动写 {@code ai_model}：allowlist 是人的决定（"哪些模型允许被选"），拉取只是给他一个勾选清单。
  *
  * <h2>缓存语义</h2>
@@ -37,7 +38,7 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class AiModelCatalog {
 
-    public static final String CACHE_KEY_PREFIX = "ai:cfg:models:";
+    public static final String CACHE_KEY_PREFIX = "ai:cfg:models:" + AiReleaseCacheVersion.CURRENT + ":";
 
     private final AiConnectionProbe probe;
 

@@ -18,11 +18,14 @@ class KbCacheTest {
 
     @Test
     void keyFamilyIsStable() {
-        assertThat(KbCache.DOC_PREFIX).isEqualTo("kb:cache:doc:");
-        assertThat(KbCache.docKey("region-tariff")).isEqualTo("kb:cache:doc:region-tariff");
-        assertThat(KbCache.MANIFEST_KEY).isEqualTo("kb:cache:manifest");
-        assertThat(KbCache.GENERATION_KEY).isEqualTo("kb:cache:manifest:generation");
-        assertThat(KbCache.LOCK_KEY).isEqualTo("kb:cache:{kb:cache:manifest}:refresh:lock");
+        assertThat(KbCache.DOC_PREFIX).isEqualTo("kb:cache:v1:doc:");
+        assertThat(KbCache.docKey("region-tariff")).isEqualTo("kb:cache:v1:doc:region-tariff");
+        assertThat(KbCache.DOC_IDS_KEY).isEqualTo("kb:cache:v1:docs");
+        assertThat(KbCache.MANIFEST_KEY).isEqualTo("kb:cache:v1:manifest");
+        assertThat(KbCache.GENERATION_KEY).isEqualTo("kb:cache:v1:manifest:generation");
+        assertThat(KbCache.LOCK_KEY).isEqualTo("kb:cache:v1:{kb:cache:v1:manifest}:refresh:lock");
+        String hashTag = KbCache.LOCK_KEY.substring(KbCache.LOCK_KEY.indexOf('{') + 1, KbCache.LOCK_KEY.indexOf('}'));
+        assertThat(hashTag).isEqualTo(KbCache.MANIFEST_KEY);
     }
 
     @Test

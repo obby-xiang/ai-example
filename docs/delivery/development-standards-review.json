@@ -1090,6 +1090,82 @@
           "reason": "最终暂存 21 文件（20 covered 生产 Java + 1 排除测试），standards 实算指纹 sha256:240eefd9424caf66217607a881ee2715e9ec154b2301de0d83b86e4a11d2d61c；worktree 对齐 3bad8e7d 前后 diff 内容一致、git diff --check HEAD RC=0；RED 干净 BASE 6 run/1 fail、GREEN 6/6、clean compile 413 生产源 BUILD SUCCESS、related 292 与 baseline 81 同 10 失败对照均含完整命令与 exit_code；IDEA Reformat ok 20 文件哈希不变；DeepSeek R3/K3 R3 APPROVED；真实服务/浏览器/全量测试/前端 NOT_RUN，未把未执行项写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ce17c0c9b58130842cb7c7df71bf13edd2cd5be70f8e01567a4614b41ddeaea8",
+      "status": "reviewed",
+      "reason": "发布缓存版本隔离提交门禁逐文件逐 hunk 自检：当前暂存包含 5 个 covered 项（4 个生产 Java：新建 AiReleaseCacheVersion.java、修改 AiModelCatalog.java、AiProperties.java 仅 Javadoc、KbCache.java；1 个计划文档 docs/superpowers/plans/2026-12-29-ai-release-cache-version.md）与本 ledger；AiModelCatalogTest.java、KbCacheTest.java 按 v4 规则为测试代码不计入指纹与 files，实际暂存共 7 文件。暂存最终 diff 与独立审查批准的 final.diff（6 文件 48+/22- 加计划文档新增）一致，计划文档单独纳管未混入功能 diff。4 个生产 Java 已执行 IDEA Reformat Code 2026.3.1（format.bat -allowDefaults，IDEA_PROPERTIES 指向仓外隔离临时配置，optimizeImports=false 不优化 imports），4/4 返回 OK 且格式化前后 SHA-256 完全一致无格式差异；Maven 离线 compile 实际编译 414 生产源文件 BUILD SUCCESS。测试证据：RED 16 tests 2F/1E、direct-green 16/16（AiModelCatalogTest 11 + KbCacheTest 5）、related 30 tests 1F 为 CachedKbSourceTest.noOpManifestSyncFencesOffOlderManifestWrite 在 BASE 同样失败的既有问题非本批回归，均如实保留日志。独立 DeepSeek 最终 APPROVED、独立 K3.1 Pro 终审 APPROVED 0 阻断；真实 Redis Cluster/服务/模型/浏览器/全量测试 NOT_RUN，未冒充通过。",
+      "reviewedAt": "2026-12-29T17:26:00+08:00",
+      "reviewer": "agent-301 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek deepseek-review-final.md 与独立 K3.1 Pro k31-final-review.md 均 APPROVED（阻断项 0）",
+      "specChanges": [
+        {
+          "change": "远端模型清单 Redis 缓存 Key 命名空间由 ai:cfg:models:<providerId> 切换为 ai:cfg:models:v1:<providerId>，版本段取自唯一常量 AiReleaseCacheVersion.CURRENT=\"v1\"；AiModelCatalog 读写仍共用 CACHE_KEY_PREFIX + providerId，AiProperties 仅同步 Javadoc 占位说明。",
+          "reason": "发包时通过代码内发布版本号切换模型清单缓存命名空间，新实例从权威上游重建，旧 Key 沿用既有 TTL 自然过期；不读取 Redis 全局版本、不清库、不扫描删除。",
+          "impact": "仅影响模型清单缓存 Redis Key 命名空间与对应注释；缓存值格式、10min TTL、缓存命中/强制刷新/上游失败不写缓存、key 不可解短路、坏缓存降级及 API 契约均不变；旧 Key 及新 Key 冷启动行为由 AiModelCatalogTest 11 项与真实 Maven 编译覆盖。"
+        },
+        {
+          "change": "知识库缓存五类 Key 统一加版本段：kb:cache:v1:doc:<id>、kb:cache:v1:docs、kb:cache:v1:manifest、kb:cache:v1:manifest:generation、kb:cache:v1:{kb:cache:v1:manifest}:refresh:lock，共用 AiReleaseCacheVersion.CURRENT 生成；lock hash tag 仍等于版本化 MANIFEST_KEY。",
+          "reason": "同一发布版本常量同时驱动知识库缓存刷新命名空间；保留 manifest 与刷新锁的 Redis Cluster 同槽约束，旧 Key 由既有 TTL 自然回收。",
+          "impact": "仅影响 KB 缓存 Key 前缀与注释；正文/索引/manifest/generation 30 分钟 TTL、lock 30s TTL、Lua 双键发布/代次 fencing/续租/解锁、刷新重建与降级逻辑均不变；未触碰 AI 对话/会话/运行数据、未新增依赖或 Redis 命令。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java",
+          "status": "checked",
+          "reason": "hunk 1 Javadoc 键示例由 ai:cfg:models:<providerId> 改为通用占位 ai:cfg:models:<releaseVersion>:<providerId> 并说明 releaseVersion 取 AiReleaseCacheVersion.CURRENT；hunk 2 CACHE_KEY_PREFIX 由 \"ai:cfg:models:\" 改为 \"ai:cfg:models:\" + AiReleaseCacheVersion.CURRENT + \":\"；读写方法 readCache/writeCache 未改且仍共用同一前缀；IDEA Reformat 哈希不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "仅 modelsCacheTtl 的 Javadoc 缓存键示例改为 ai:cfg:models:<releaseVersion>:<providerId> 并说明取自 AiReleaseCacheVersion.CURRENT；未改字段、默认值 10min、校验或任何逻辑；IDEA Reformat 哈希不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiReleaseCacheVersion.java",
+          "status": "checked",
+          "reason": "新增 final 常量类，仅含 public static final String CURRENT = \"v1\" 与私有构造器；多行 Javadoc 明确发版刷新模型清单和知识库缓存时递增、不要加入对话数据、旧 Key 按既有 TTL 过期；无依赖、无逻辑；IDEA Reformat 哈希不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbCache.java",
+          "status": "checked",
+          "reason": "新增 AiReleaseCacheVersion import 与私有 KEY_PREFIX=\"kb:cache:\"+CURRENT+\":\"；DOC_PREFIX、DOC_IDS_KEY、MANIFEST_KEY、GENERATION_KEY、LOCK_KEY 统一经 KEY_PREFIX 生成，LOCK_KEY 花括号内仍为 MANIFEST_KEY 保持 Cluster 同槽；类 Javadoc 键族与下线回收说明改为通用 <releaseVersion> 占位；方法、Lua 引用、TTL 与逻辑未改；IDEA Reformat 哈希不变。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-29-ai-release-cache-version.md",
+          "status": "checked",
+          "reason": "纳管已批准实施计划：Goal/Architecture/Global Constraints 与 Task 1 步骤同已批准范围一致（唯一常量 v1、模型前缀与五个 KB Key、同槽约束、禁止清库/扫描/全局版本读取、TDD 与审查提交顺序），未包含本批代码实现或未批准扩展。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级任何依赖；Redis 缓存 Key 仅通过 JDK 字符串拼接复用唯一常量 AiReleaseCacheVersion.CURRENT 生成，无新工具类、无平行实现、未改 pom/锁文件。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新常量类为 final 且私有构造器，Javadoc 为多行块注释；三个 Key 注释使用 <releaseVersion> 占位避免写死版本；无新增集合/判空/布尔/JSON/Lombok/异常控制流，无方法签名或 API 变更，方法规模与复杂度未变；IDEA Reformat Code 4 文件返回 OK 且 SHA-256 前后一致，Maven compile 414 生产源 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "本批未新增或修改任何日志、catch、异常类型、错误码或脱敏路径；模型清单与 KB 既有缓存失败 WARN 与降级路径保持原样，仅 Key 字符串变化。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅变更后端 Redis 缓存 Key 命名空间及 Javadoc，不涉及前端、用户文案、i18n、卡片、导航或交互流程。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "模型清单读写 Key 同源版本化；KB 正文/索引/manifest/generation/lock 五类 Key 全部版本化，LOCK_KEY 的 hash tag 经 KbCacheTest 断言等于版本化 MANIFEST_KEY，保持 Cluster 双键 Lua 同槽；未改 TTL、Lua、fencing、租约、刷新重建、API/SSE 契约，未引入 FLUSHDB/FLUSHALL/KEYS/SCAN、主动批量删除或全局 Redis 版本读取。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅改 Redis Key 常量字符串与 Javadoc，不涉及 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交前实算指纹 sha256:ce17c0c9b58130842cb7c7df71bf13edd2cd5be70f8e01567a4614b41ddeaea8 覆盖 5 项；暂存 diff 与批准的 final.diff 一致、git diff --check rc=0；RED 16（2F/1E/0S）、direct-green 16（0F/0E/0S，BUILD SUCCESS）、related 30（1F/0E/0S，失败 CachedKbSourceTest.noOpManifestSyncFencesOffOlderManifestWrite 在 BASE 同样失败为既有问题）；IDEA Reformat 4/4 OK 无差异，Maven compile 414 源 BUILD SUCCESS；DeepSeek 与 K3.1 Pro 均 APPROVED；未重跑真实服务/Redis Cluster/模型/浏览器/全量测试，NOT_RUN 边界如实保留。"
+        }
+      }
     }
   ]
 }

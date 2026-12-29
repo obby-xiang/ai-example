@@ -194,7 +194,8 @@ public class AiProperties {
          * 远端模型清单的缓存 TTL（缺省 10min；设计稿 §3.1「不建表的东西」）。
          *
          * <p>
-         * 缓存键 {@code ai:cfg:models:<providerId>}，只缓存"上游实际返回的 id 列表"，<b>不</b>缓存
+         * 缓存键 {@code ai:cfg:models:<releaseVersion>:<providerId>}，
+         * 其中 {@code releaseVersion} 取 {@code AiReleaseCacheVersion.CURRENT} 的当前值；只缓存"上游实际返回的 id 列表"，<b>不</b>缓存
          * allowlist（allowlist 在 {@code ai_model} 表里）。Redis 不可用 ⇒ 每次真拉（不降级到"假装成功"）。
          */
         private Duration modelsCacheTtl = Duration.ofMinutes(10);

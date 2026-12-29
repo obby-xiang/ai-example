@@ -91,13 +91,15 @@ class AiModelCatalogTest {
 		assertThat(result.ok()).isTrue();
 		assertThat(result.cached()).isFalse();
 		assertThat(result.models()).containsExactly("m-1", "m-2");
-		assertThat(this.redisStore).containsKey(AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID);
-		assertThat(this.redisStore.get(AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID)).contains("m-1", "m-2");
+		assertThat(AiModelCatalog.CACHE_KEY_PREFIX).isEqualTo("ai:cfg:models:v1:");
+		assertThat(this.redisStore).containsKey("ai:cfg:models:v1:7");
+		assertThat(this.redisStore.get("ai:cfg:models:v1:7")).contains("m-1", "m-2");
+		assertThat(this.redisStore).doesNotContainKey("ai:cfg:models:7");
 	}
 
 	@Test
 	void cacheHitAvoidsTheUpstreamCall() {
-		this.redisStore.put(AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID, "[\"cached-1\",\"cached-2\"]");
+		this.redisStore.put("ai:cfg:models:v1:7", "[\"cached-1\",\"cached-2\"]");
 
 		AiModelCatalog.CatalogResult result = this.catalog.fetch(PROVIDER_ID, false);
 
