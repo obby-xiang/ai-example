@@ -215,6 +215,94 @@ function historyPending(preflight: ToolPreflightSummary = reviewPreflightSummary
   }
 }
 
+function historyCancelled(): Record<string, unknown> {
+  const preflight = reviewPreflightSummary()
+  return {
+    sessionId: SESSION,
+    count: 3,
+    total: '3',
+    hasMore: false,
+    revision: '0',
+    events: [],
+    messages: [
+      { type: 'USER', text: '提交复核' },
+      {
+        type: 'ASSISTANT',
+        text: '',
+        runId: RUN,
+        entryId: 'entry-sr-cancelled',
+        segments: [{ kind: 'tool', toolCallId: 'sr-history', seq: '11' }],
+        toolCalls: [{ id: 'sr-history', type: 'function', name: 'start_review', arguments: '{}' }],
+        toolCallStates: {
+          'sr-history': {
+            status: 'REJECTED',
+            decision: 'rejected',
+            kind: 'CONFIRM',
+            preflight
+          }
+        }
+      },
+      {
+        type: 'TOOL',
+        toolResponses: [{ id: 'sr-history', name: 'start_review', responseData: '已拒绝，本次未执行。' }]
+      }
+    ]
+  }
+}
+
+function failedPreflight(): ToolPreflight {
+  const base = reviewPreflight()
+  return {
+    ...base,
+    checks: [{
+      code: 'REVIEW_ASSIGNMENT',
+      name: '复核提交条件',
+      pass: false,
+      detail: '当前任务状态不允许提交复核',
+      args: { taskId: '3', precheckJobId: '41', errorCode: 'REVIEW_STATE_INVALID' }
+    }]
+  } as unknown as ToolPreflight
+}
+
+const PRECHECK_FAILED_SUMMARY = '本次操作未执行，请先完成以下准备：\n- 当前操作的前置条件尚未满足'
+
+function historyPrecheckFailed(): Record<string, unknown> {
+  return {
+    sessionId: SESSION,
+    count: 3,
+    total: '3',
+    hasMore: false,
+    revision: '0',
+    events: [],
+    messages: [
+      { type: 'USER', text: '提交复核' },
+      {
+        type: 'ASSISTANT',
+        text: '',
+        runId: RUN,
+        entryId: 'entry-sr-failed',
+        segments: [{ kind: 'tool', toolCallId: 'sr-fail', seq: '11' }],
+        toolCalls: [{ id: 'sr-fail', type: 'function', name: 'start_review', arguments: '{}' }],
+        toolCallStates: {
+          'sr-fail': {
+            status: 'PRECHECK_FAILED',
+            outcome: 'failed',
+            code: 'PRECHECK_FAILED',
+            kind: 'CONFIRM',
+            userTextCode: 'PRECHECK_FAILED',
+            userTextArgs: { reasons: ['PREPARATION_REQUIRED'] },
+            preflight: failedPreflight()
+          }
+        }
+      },
+      {
+        type: 'TOOL',
+        toolResponses: [{ id: 'sr-fail', name: 'start_review', responseData: PRECHECK_FAILED_SUMMARY }]
+      }
+    ]
+  }
+}
+
 function historySucceeded(resultJson = REVIEW_RESULT_JSON): Record<string, unknown> {
   const preflight = reviewPreflightSummary()
   return {
@@ -1194,6 +1282,75 @@ describe('刷新恢复：同一张 start_review 卡，不重调模型、不重�
     wrapper.unmount()
   }, 20000)
 
+  it('历史成功刷新：只读表单默认展开可见（非折叠摘要行），保留权威选择且不可操作', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    api.history.mockResolvedValue(historySucceeded())
+    api.runsCurrent.mockResolvedValue({
+      found: false, runId: null, snapshotStatus: null, pendingEntries: [],
+      unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
+    })
+
+    await store.loadHistory()
+    await flushPromises()
+
+    const wrapper = await mountPanel()
+    const roBody = wrapper.find('[data-testid="ro-body-sr-history"]')
+    expect(roBody.exists()).toBe(true)
+    expect(roBody.attributes('style') ?? '').not.toContain('display: none')
+    expect(wrapper.find('[data-testid="start-review-card"]').exists()).toBe(true)
+    expect(wrapper.find('form').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-assignment-facts"]').exists()).toBe(false)
+    const select = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+    expect(select.value).toBe('102')
+    expect(select.disabled).toBe(true)
+    const submit = wrapper.get('[data-testid="start-review-submit"]')
+    expect(submit.text()).toBe('提交')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-cancel"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect(wrapper.get('[data-testid="card-title-sr-history"]').text()).toBe('提交复核')
+    wrapper.unmount()
+  }, 20000)
+
+  it('历史取消刷新：同一只读表单默认展开非空白、空选择不可操作，不恢复为待决定卡', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    api.history.mockResolvedValue(historyCancelled())
+    api.runsCurrent.mockResolvedValue({
+      found: false, runId: null, snapshotStatus: null, pendingEntries: [],
+      unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
+    })
+
+    await store.loadHistory()
+    await flushPromises()
+
+    const part = findPart('sr-history')
+    expect(part).toMatchObject({
+      name: 'start_review', status: 'rejected', decision: 'rejected',
+      requiresAction: false, result: '已拒绝，本次未执行。'
+    })
+
+    const wrapper = await mountPanel()
+    const roBody = wrapper.find('[data-testid="ro-body-sr-history"]')
+    expect(roBody.exists()).toBe(true)
+    expect(roBody.attributes('style') ?? '').not.toContain('display: none')
+    expect(wrapper.find('[data-testid="start-review-card"]').exists()).toBe(true)
+    expect(wrapper.find('form').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-assignment-facts"]').exists()).toBe(false)
+    const select = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+    expect(select.value).toBe('')
+    expect(select.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-option-102"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-option-103"]').exists()).toBe(true)
+    const submit = wrapper.get('[data-testid="start-review-submit"]')
+    expect(submit.text()).toBe('提交')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.get('[data-testid="start-review-cancel"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="pending-card-sr-history"]').exists()).toBe(false)
+    wrapper.unmount()
+  }, 20000)
+
   it('刷新看到历史成功结果（已决）不重建可操作卡、历史权威结果触发 sync 一次且重复加载不重复', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
@@ -1217,6 +1374,83 @@ describe('刷新恢复：同一张 start_review 卡，不重调模型、不重�
     await store.loadHistory()
     await flushPromises()
     expect(syncHandler).toHaveBeenCalledTimes(1)
+  }, 20000)
+})
+
+describe('PRECHECK_FAILED 预检失败关闭：不形成有效确认卡，显示真实失败原因', () => {
+  it('历史 PRECHECK_FAILED（failed 无 decision）：不渲染 start_review 表单/控件，显示预检失败摘要', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    api.history.mockResolvedValue(historyPrecheckFailed())
+    api.runsCurrent.mockResolvedValue({
+      found: false, runId: null, snapshotStatus: null, pendingEntries: [],
+      unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
+    })
+
+    await store.loadHistory()
+    await flushPromises()
+
+    const part = findPart('sr-fail')
+    expect(part).toMatchObject({
+      name: 'start_review', status: 'failed', requiresAction: false
+    })
+    expect(part?.decision).toBeUndefined()
+    expect(part?.submittedValues).toBeUndefined()
+
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-card"]').exists()).toBe(false)
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-options"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-submit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-cancel"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tool-card-sr-fail"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="card-status-sr-fail"]').text()).toBe('失败')
+    expect(wrapper.text()).toContain('本次操作未执行，请先完成以下准备：')
+    expect(wrapper.text()).toContain('当前操作的前置条件尚未满足')
+    expect(wrapper.text()).not.toContain('"reasons"')
+    wrapper.unmount()
+  }, 20000)
+
+  it('实时 tool_result PRECHECK_FAILED：关闭为普通失败卡，不出现禁用同构表单，显示失败原因', async () => {
+    const store = useAiStore()
+    const preflight = failedPreflight()
+    armReviewGate(store, { toolCallId: 'sr-live-fail', preflight })
+    const wrapperBefore = await mountPanel()
+    expect(wrapperBefore.find('[data-testid="start-review-card"]').exists()).toBe(true)
+    wrapperBefore.unmount()
+
+    store.handleFrame({
+      type: 'tool_result', runId: RUN, seq: '3', toolCallId: 'sr-live-fail', name: 'start_review',
+      kind: 'CONFIRM', status: 'PRECHECK_FAILED', outcome: 'failed', code: 'PRECHECK_FAILED',
+      executed: false, result: PRECHECK_FAILED_SUMMARY,
+      userTextCode: 'PRECHECK_FAILED', userTextArgs: { reasons: ['PREPARATION_REQUIRED'] },
+      preflight
+    } as never)
+    await flushPromises()
+
+    const part = findPart('sr-live-fail')
+    expect(part).toMatchObject({
+      name: 'start_review', status: 'failed', outcome: 'failed', requiresAction: false
+    })
+    expect(part?.decision).toBeUndefined()
+
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-card"]').exists()).toBe(false)
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-options"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-submit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-cancel"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="pending-card-sr-live-fail"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tool-card-sr-live-fail"]').exists()).toBe(true)
+    const card = wrapper.find('[data-testid="tool-card-sr-live-fail"]')
+    const body = card.find('[data-testid^="block-body-"]')
+    expect(body.exists()).toBe(true)
+    expect(body.attributes('style') ?? '').not.toContain('display: none')
+    expect(body.text()).toContain('本次操作未执行，请先完成以下准备：')
+    expect(body.text()).toContain('当前操作的前置条件尚未满足')
+    wrapper.unmount()
   }, 20000)
 })
 

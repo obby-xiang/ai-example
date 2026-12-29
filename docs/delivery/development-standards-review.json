@@ -307,6 +307,56 @@
           "reason": "最终暂存 diff 逐 hunk 复核并核对批准证据：post038 clean compile 实际编译 413 源文件成功；后端主目标 116/116（ConfirmGate 12、ToolPreflight 81、ReviewService 23）与相邻类通过（AiToolsInvocationTest 2 既有无关失败与 start_review 单方法 1/1 通过）；前端 card 40/40、pending 16/16、panel 定向 8/8、typecheck/lint/build EXIT_CODE=0；IDEA Reformat 三 Java 返回 ok 且前后哈希不变；git diff --check 退出 0；归档记录与父 ledger 逐项一致；真实浏览器/模型为 NOT_RUN，未把未执行项写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:110ef2d88baa7a773751cb513123b75ef3bbef6d315b7f6d25ff79d79bde2014",
+      "status": "reviewed",
+      "reason": "本批为复核卡刷新恢复与 PRECHECK_FAILED 展示根修（worktree start-review-refresh-regression-worktree，BASE/HEAD 730e8f7d）最终暂存逐文件逐 hunk 审查：纳管非测试代码仅 2 个前端生产文件。AiPanel.vue isBlockExpanded 仅在 manual 展开状态与 unknown 特例之后增加 part.name==='start_review' && isReadOnlyCard(part) 默认展开，使提交成功、取消/拒绝、停止 cancelled 与历史/刷新恢复保持原同构只读表单可见且全部控件禁用，手动收起仍优先，其他卡仍走 isBusinessCardDefaultExpanded；blocks.ts isReadOnlyCard 在 start_review 分支增加 part.status==='failed' && part.decision===undefined 返回 false，使 PRECHECK_FAILED（历史映射 failed 无 decision、实时 tool_result failed 无 confirm_decision）改走普通失败卡显示真实预检摘要，不渲染 StartReviewCard 表单，已批准后失败/拒绝/取消/成功仍只读。测试文件 blocks.spec.ts、start-review-card.spec.ts 按 v4 规则排除，不纳入 files 与指纹。证据：RED 5 failed/102 passed，GREEN 三文件 123/123 与 start_review 定向 8/8，ai-panel 全文件 93 failed/141 passed 失败名单无 start_review 且与既有 BASE 名单一致；typecheck/lint/build 退出 0；真实浏览器复跑 bounds all 4/4(85/85)、empty 1/1(11/11)、failed 9/9、cancelled 15/15、negative-inflight 7/7、park-failed 9/9、review-stale、review-task-refresh main 17/17/refresh 18/18、newturn-import、new26 三例 20/20/20/25 全通过；原始后端日志 30 WARN/0 ERROR（真实复跑报告写 20 为文书计数差异，已按原始日志纠正并逐类分析）。IDEA Reformat 仅适用后端且本批未改后端；前端沿用既有工具链。当前 reviewedAt 与既有 2026-12-29 记录同日期，无需新增日期归档。指纹 sha256:110ef2d88baa7a773751cb513123b75ef3bbef6d315b7f6d25ff79d79bde2014 由当前暂存区实算；提交前执行 check-d6-sync --standards 与完整 pre-commit，未使用 AI_SECRETS_ALLOW。",
+      "reviewedAt": "2026-12-29T08:04:29+08:00",
+      "reviewer": "agent-2119（DeepSeek/deepseek-flash）提交执行者，对最终暂存区 2 个纳管前端生产文件逐文件逐 hunk 复核（K3.1 Pro 终审 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "单 hunk（3739-3743）：isBlockExpanded 在 manual 优先与 unknown 特例之后、isBusinessCardDefaultExpanded 之前新增 part.name==='start_review' && isReadOnlyCard(part) 默认展开；覆盖提交成功、取消/拒绝、停止 cancelled 与历史刷新恢复，保留原同构只读表单可见且控件禁用，用户手动收起仍优先，其他卡默认折叠矩阵不变；中文注释同步当前行为。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "单 hunk（981-984）：isReadOnlyCard 的 start_review 分支新增 part.status==='failed' && part.decision===undefined 返回 false，使 PRECHECK_FAILED 无用户决策不再判只读确认卡而走普通失败卡显示真实预检摘要；成功权威结果、批准后失败、拒绝、取消与通用 CONFIRM/GF 判据不变；注释同步当前行为。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批未修改 package.json、锁文件、pom 或 import 依赖；复用既有 isReadOnlyCard、isBusinessCardDefaultExpanded、StartReviewCard、toolResultText/preflightResultText 与 locale，未引入新依赖或平行工具实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅前端 Vue/TS 两处条件分支各 4 行（含中文注释，3740-3743 与 981-984），沿用既有函数、布尔判据命名与空格缩进；vue-tsc --noEmit 与 eslint src 退出 0，build ✓ built in 27.04s；未改后端 Java，IDEA Reformat 不适用。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch、日志、异常处理、降级或异步路径；PRECHECK_FAILED 失败摘要仍由既有 toolResultText/preflightResultText 展示且不输出敏感信息；真实复跑原始后端日志 30 WARN/0 ERROR（纠正报告 20 条文书差异），均已归类为预期业务拒绝、SSE 断连、重启回收或容器初始化提示。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核对卡片渲染：start_review 成功、取消/拒绝、停止与历史刷新默认展开原同构只读表单（成功回填权威选择、取消空选择非空白、控件禁用、无旧摘要）；PRECHECK_FAILED 无 decision 改走普通 tool-card 失败状态并显示真实失败摘要，不出现禁用完整表单；手动展开优先与其他卡折叠规则不变，未恢复旧摘要模板或 IDEMPOTENT。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 SSE 帧协议、store 状态机、confirm/取消幂等、Redis 或并发逻辑；仅修正前端只读判据与默认展开呈现，既有 409 幂等、防重、待决恢复与提交中测试继续通过。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未改 UTF-8、代理对/字素簇截断、SSE 分帧、JSON 解析或二次转码实现；失败摘要使用既有中文 locale 文案，未新增解析逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按当前暂存逐 hunk 核对 2 个纳管生产文件与 K3 终审批准一致，diff SHA-256 de4da28e… 与 start-review-refresh-fix.diff 一致；RED 5 failed/102 passed、GREEN 3 文件 123/123、start_review 定向 8/8、ai-panel 全文件 93 BASE failed/141 passed（失败名单无 start_review）、typecheck/lint/build 退出 0、真实复跑全部通过且原始日志 30 WARN/0 ERROR；git diff --check 退出 0；本轮提交未重复启动真实服务/浏览器，沿用已有真实复跑证据，未把 NOT_RUN 写成通过。"
+        }
+      }
     }
   ]
 }

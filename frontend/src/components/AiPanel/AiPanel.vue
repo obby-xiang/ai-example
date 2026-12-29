@@ -3737,6 +3737,10 @@ function isBlockExpanded(block: Block): boolean {
   if (part.status === 'unknown') {
     return needsReview
   }
+  // start_review 已决/取消后的同构只读表单默认展开：刷新/历史恢复后保持原表单可见（用户手动收起仍优先）。
+  if (part.name === 'start_review' && isReadOnlyCard(part)) {
+    return true
+  }
   return isBusinessCardDefaultExpanded(cardPresentationStatusKey(part), cardTypeOf(part), needsReview)
 }
 

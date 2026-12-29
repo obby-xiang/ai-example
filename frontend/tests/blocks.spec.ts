@@ -429,6 +429,15 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
     }
   })
 
+  it('start_review 预检失败（failed 无 decision）不判为只读确认卡；已决/取消仍为只读', () => {
+    const failed = makeTool({ name: 'start_review', kind2: 'CONFIRM', status: 'failed', requiresAction: false })
+    expect(isReadOnlyCard(failed)).toBe(false)
+    expect(cardStatusOf(failed)).toMatchObject({ key: 'failed', label: '失败' })
+    expect(isReadOnlyCard(makeTool({ name: 'start_review', kind2: 'CONFIRM', status: 'succeeded', decision: 'approved' }))).toBe(true)
+    expect(isReadOnlyCard(makeTool({ name: 'start_review', kind2: 'CONFIRM', status: 'rejected', decision: 'rejected' }))).toBe(true)
+    expect(isReadOnlyCard(makeTool({ name: 'start_review', kind2: 'CONFIRM', status: 'cancelled', decision: 'cancel' }))).toBe(true)
+  })
+
   it('r15 负控制：pending / blocked / unknown 与 requiresAction 待决门卡不走只读折叠策略', () => {
     for (const status of ['pending', 'blocked', 'unknown'] as const) {
       const part = makeTool({ kind2: 'CONFIRM', status, requiresAction: false })

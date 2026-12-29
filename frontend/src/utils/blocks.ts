@@ -978,6 +978,10 @@ export function isReadOnlyCard(part: ToolPart): boolean {
         if (isStartReviewSubmitting(part)) {
             return false
         }
+        // 预检/参数失败关闭（failed 且无用户决策）从未进入确认门：不形成有效确认卡，走普通失败卡显示真实原因。
+        if (part.status === 'failed' && part.decision === undefined) {
+            return false
+        }
     }
     if (part.requiresAction) {
         return false
