@@ -165,6 +165,11 @@ export interface ToolPreflightSummary {
    * 成 MERGE，也不得从模型回复猜模式。
    */
   publishMode?: string | null
+  /**
+   * `start_review` 已受理时后端白名单投影的宿主表单提交值（仅 `{reviewerId}`）。
+   * 待决未批准、取消/失败或其他工具不带此键；仅用于刷新后的只读选择回退，不来自模型参数。
+   */
+  submission?: unknown
 }
 
 /** 预检摘要载荷（suspended 帧 toolCalls[] / confirm_request 帧可选字段）。 */

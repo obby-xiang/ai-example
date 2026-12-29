@@ -1,6 +1,6 @@
 /**
  * start_review 实际提交复核动作工具（Task 3）前端回归锁：
- * - 专用确认卡只读 part.preflight.target.review/options：默认空、不读取任何模型/载荷预填、候选闭集、空候选禁提交可取消；
+ * - 专用确认卡只读 part.preflight.target.review/options：待决默认空、不读取模型参数预填、候选闭集、空候选禁提交可取消；提交后仅从权威 result/会话快照/pending.preflight.submission 恢复，取消不保存业务数据但保持只读布局；
  * - 提交走既有 CONFIRM 链并映射 reviewSubmission={reviewerId}，不调用 submitGenerativeForm / frontend-tool-result；
  * - submittedValues 只来自后端权威结果（tool_result / history TOOL response），提交前/失败/取消/停止零分配；
  * - 成功与 409 幂等受理后 import.syncReview 恰一次；失败/取消/停止不触发；409 不覆盖先到权威值；

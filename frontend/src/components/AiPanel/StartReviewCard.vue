@@ -13,7 +13,7 @@
             data-testid="start-review-reviewer-label"
         >{{ t('ai.startReview.reviewerLabel') }}<span class="sr-only">{{ t('ai.startReview.reviewerRequired') }}</span></label>
         <div
-            v-if="options.length === 0"
+            v-if="options.length === 0 && !props.readonly"
             class="rounded-[8px] border border-solid border-[#eef0f3] bg-[#fbfcfd] px-[9px] py-[8px] text-[12.2px] leading-[1.55] text-[#57606a]"
             data-testid="start-review-empty"
         >{{ t('ai.startReview.noCandidates') }}
@@ -81,9 +81,10 @@
 <script setup lang="ts">
 /**
  * start_review 专用确认卡：只读 `part.preflight.target.review/options`，
- * 审核人只能由用户在宿主表单选择并提交：卡片始终默认空、不读取任何模型/载荷预填、候选为服务端闭集、
+ * 审核人只能由用户在宿主表单选择并提交：待决态默认空、不读取模型参数或载荷预填、候选为服务端闭集、
  * 空候选禁提交但可取消；提交经宿主 CONFIRM decide/confirm 链映射 reviewSubmission；
- * 提交/取消后复用同一表单仅只读，成功时以权威 reviewerId 回填原下拉。
+ * 提交后仅从权威 result.reviewerId、当前会话选择快照或服务端 pending.preflight.submission.reviewerId
+ * 恢复最终选择；取消不保存业务数据，表单保持只读布局（跨刷新候选可为空），模型 arguments 始终不参与。
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -139,6 +140,25 @@ function isOption(value: string): boolean {
   return value !== '' && options.value.some((option) => option.value === value)
 }
 
+/** 仅已受理/只读/提交中的卡片可采用服务端待决预检里已持久化的宿主提交选择；待决可填卡不预填。 */
+const submissionApplicable = computed(() => props.readonly || props.submitting
+  || props.part.decision === 'approved' || props.part.status === 'running')
+const submissionReviewerId = computed(() => {
+  if (!submissionApplicable.value) {
+    return ''
+  }
+  const preflight = props.part.preflight
+  if (!preflight || !('submission' in preflight)) {
+    return ''
+  }
+  const submission = preflight.submission
+  if (submission === null || typeof submission !== 'object' || Array.isArray(submission)) {
+    return ''
+  }
+  const raw = (submission as Record<string, unknown>).reviewerId
+  return typeof raw === 'string' && /^[1-9][0-9]*$/.test(raw) ? raw : ''
+})
+
 function selectionForSync(): string {
   if (props.readonly) {
     const authoritative = result.value?.reviewerId ?? ''
@@ -149,6 +169,9 @@ function selectionForSync(): string {
   if (isOption(props.selectedReviewerId)) {
     return props.selectedReviewerId
   }
+  if (isOption(submissionReviewerId.value)) {
+    return submissionReviewerId.value
+  }
   return isOption(selected.value) ? selected.value : ''
 }
 
@@ -157,7 +180,8 @@ watch(
       options.value.map((option) => `${option.value}\u0000${option.label}`).join('\u0001'),
       props.readonly ? '1' : '0',
       props.selectedReviewerId,
-      result.value?.reviewerId ?? ''
+      result.value?.reviewerId ?? '',
+      submissionReviewerId.value
     ].join('\u0002'),
     () => {
       selected.value = selectionForSync()

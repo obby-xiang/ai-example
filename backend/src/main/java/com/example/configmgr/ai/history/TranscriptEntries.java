@@ -2,6 +2,7 @@ package com.example.configmgr.ai.history;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.context.ToolResultClearing;
+import com.example.configmgr.ai.form.ReviewAssignmentForm;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
@@ -408,7 +409,7 @@ public final class TranscriptEntries {
         if (MapUtils.isNotEmpty(userTextArgs)) {
             state.put("userTextArgs", userTextArgs);
         }
-        Map<String, Object> preflight = displayPreflight(pending.getPreflight());
+        Map<String, Object> preflight = displayPreflight(pending.getName(), pending.getPreflight());
         if (MapUtils.isNotEmpty(preflight)) {
             state.put("preflight", preflight);
         }
@@ -630,7 +631,9 @@ public final class TranscriptEntries {
     }
 
     /**
-     * 预检报告 → 展示摘要（白名单 {@link #PREFLIGHT_DISPLAY_KEYS}）。
+     * 预检报告 → 展示摘要（白名单 {@link #PREFLIGHT_DISPLAY_KEYS}）；仅显式 {@code start_review} 工具额外带
+     * 白名单复核人提交值 {@code submission={reviewerId}}（只保留合法十进制 reviewerId），供刷新后恢复
+     * 已受理但尚无 result 的选择；其他工具不投影 submission。
      *
      * <p>没有 target（渲染不出业务标题）或白名单全空 ⇒ 空 Map：调用方只在非空时写入预检键，
      * 不写空键，旧载荷语义不变（前端"没有就不显示预检区"，卡头回落工具名）。
@@ -640,7 +643,7 @@ public final class TranscriptEntries {
      * {@code confirm_request} 帧，结局帧若不带摘要，重建出的卡就丢了业务标题/条件/影响面）。
      * 两处必须同源，避免"刷新看到的卡"与"历史看到的卡"各说一套。
      */
-    public static Map<String, Object> displayPreflight(Map<String, Object> preflight) {
+    public static Map<String, Object> displayPreflight(String toolName, Map<String, Object> preflight) {
         if (MapUtils.isEmpty(preflight) || !hasDisplayValue(preflight.get("target"))) {
             return Map.of();
         }
@@ -651,82 +654,32 @@ public final class TranscriptEntries {
                 out.put(key, value);
             }
         }
+        if (AiToolNames.START_REVIEW.equals(toolName)) {
+            Map<String, Object> reviewSubmission = reviewSubmissionDisplay(preflight.get("submission"));
+            if (MapUtils.isNotEmpty(reviewSubmission)) {
+                out.put("submission", reviewSubmission);
+            }
+        }
         return out;
     }
 
     /**
-     * 同 entryId 两版条目的展示事实合并：新条目为准，补回旧条目已有的 preflight 摘要；
-     * 新条目没有帧段序时也保留旧段序。规范存储在写时执行同一规则，不在分页读取时重放。
-     *
-     * <p>为什么必须合并：挂起写点（pending）与终态写点共用同一 entryId；
-     * 后写的一份若没带预检（条目读不全/旧条目），卡头会从「<类型> 任务 #N『标题』」退回工具名。
-     * 预检事实对同一 toolCallId 只增不减，不能被一次后写覆盖成空。
-     *
-     * <p>新条目整份状态缺失（条目读不全）⇒ 保持缺失：不插入只有 preflight、没有 status/kind
-     * 的半形态状态 —— 卡面无法据它判终态，宁可按旧载荷语义回落占位。
+     * 复核宿主提交值展示白名单：只保留十进制正整数 {@code reviewerId}，并回写字符串规范值。
+     * 其他工具的工具提交值（如导入文件清单）不含 {@code reviewerId}，不会进入展示摘要。
      */
-    public static TranscriptEntry carryPreflight(TranscriptEntry previous, TranscriptEntry newer) {
-        if (previous == null || newer == null) {
-            return newer;
+    private static Map<String, Object> reviewSubmissionDisplay(Object rawSubmission) {
+        if (!(rawSubmission instanceof Map<?, ?> submission)) {
+            return Map.of();
         }
-        TranscriptEntry current = !newer.segmentPresence().isPresent() ? newer.withSegments(previous.segments()) : newer;
-        Map<String, Object> previousStates = previous.toolCallStates();
-        Map<String, Object> newerStates = current.toolCallStates();
-        if (MapUtils.isEmpty(previousStates) || MapUtils.isEmpty(newerStates)) {
-            return current;
+        Object rawReviewerId = submission.get(ReviewAssignmentForm.FIELD_KEY);
+        if (!(rawReviewerId instanceof String text)) {
+            return Map.of();
         }
-        Map<String, Object> states = new LinkedHashMap<>(newerStates);
-        boolean changed = false;
-        for (Map.Entry<String, Object> previousState : previousStates.entrySet()) {
-            Map<String, Object> older = asMap(previousState.getValue());
-            if (older == MISSING_MAP || asMap(older.get("preflight")) == MISSING_MAP) {
-                continue;
-            }
-            Map<String, Object> currentState = asMap(states.get(previousState.getKey()));
-            if (currentState == MISSING_MAP) {
-                continue;
-            }
-            Map<String, Object> merged = new LinkedHashMap<>(currentState);
-            carryPreflightState(merged, older);
-            if (ObjectUtils.notEqual(merged, currentState)) {
-                states.put(previousState.getKey(), merged);
-                changed = true;
-            }
+        Long reviewerId = ReviewAssignmentForm.parseReviewerId(text);
+        if (reviewerId == null) {
+            return Map.of();
         }
-        return changed ? current.withToolCallStates(states) : current;
-    }
-
-    /**
-     * 把旧状态里已有的 preflight 展示摘要补进新状态（同 toolCallId）：新状态缺该键、或只带了
-     * 部分展示键时沿用旧值。状态/结局/决策一律以新状态为准，本方法只补 {@code preflight}。
-     */
-    static Map<String, Object> carryPreflightState(Map<String, Object> newerState, Object previousState) {
-        Map<String, Object> previous = asMap(previousState);
-        Map<String, Object> older = previous == MISSING_MAP ? MISSING_MAP : asMap(previous.get("preflight"));
-        if (newerState == null || MapUtils.isEmpty(older)) {
-            return newerState;
-        }
-        Map<String, Object> current = asMap(newerState.get("preflight"));
-        if (current == MISSING_MAP) {
-            Map<String, Object> carried = displayPreflight(older);
-            if (MapUtils.isNotEmpty(carried)) {
-                newerState.put("preflight", carried);
-            }
-            return newerState;
-        }
-        Map<String, Object> merged = new LinkedHashMap<>(current);
-        boolean changed = false;
-        for (String key : PREFLIGHT_DISPLAY_KEYS) {
-            if (hasDisplayValue(merged.get(key)) || !hasDisplayValue(older.get(key))) {
-                continue;
-            }
-            merged.put(key, older.get(key));
-            changed = true;
-        }
-        if (changed) {
-            newerState.put("preflight", merged);
-        }
-        return newerState;
+        return ReviewAssignmentForm.submissionMap(reviewerId);
     }
 
     private static boolean hasDisplayValue(Object value) {

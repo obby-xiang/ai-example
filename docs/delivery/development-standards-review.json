@@ -529,6 +529,97 @@
           "reason": "当前暂存 10 文件（+789/-138，5 个纳管前端生产文件 + 5 个测试文件按 v4 排除）；对齐前保存 diff/stat 与批准 session-expiry-fix-r2.diff 逐字节一致，唯一 stash 39b902e9 后 ff-only 351bec28 并精确 pop 无冲突，post-rebase 暂存 diff 仍与批准 diff 逐字节一致；RED 2 文件 6 failed | 6 passed (12)，GREEN 直接相关 11 文件 180 passed (180)，广域 16 文件 12 项 BASE 既有失败 + 228 通过（b6b-session-handoff 1、form-lifecycle-refresh 11 与 BASE 一致）；start-review-card 44/44 直接批与单独重跑通过，长批偶发时序失败已如实记录；vue-tsc --noEmit、eslint src、build 退出 0，git diff --check HEAD 退出 0；DeepSeek R2 与 K3 R2 均 APPROVED；check-d6-sync --standards 实算指纹 sha256:25fdee7ed17fe2d4112f3b2bf294b6aca7b0a33135bff72a0212f9fc0eb9917f 匹配，提交前执行完整 pre-commit 未绕过；真实浏览器/服务/全量测试/后端编译 NOT_RUN，未把未执行项写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:4c0a373f9ca14dc8bf477249fab267a80bbf506b5a2d737f0b92b0159c831acf",
+      "status": "reviewed",
+      "reason": "本批为 start_review 连续刷新恢复与历史投影最终暂存逐文件逐 hunk 审查：worktree refresh-recovery-matrix-worktree，BASE/HEAD 844d0ba7676c3e83e25c173e82bfab5c69e9d918（ff-only 自 351bec28 对齐后唯一 stash 0814dfeb 精确 pop 无冲突）。暂存 13 文件（+943/-91）：v4 covered=7（backend 3 个生产 Java、frontend/src 3 个生产文件、docs/test-cases 当前用例文档），6 个测试文件按 v4 排除。核心变化：后端 TranscriptEntries.displayPreflight 改为显式 (toolName, preflight)，仅 AiToolNames.START_REVIEW 时通过 ReviewAssignmentForm 解析合法十进制 reviewerId 并白名单投影 submission={reviewerId}，其他工具/空值同形不投影，删除无生产消费者的 carryPreflight/carryPreflightState 与单参入口；ConversationTranscriptStore 的 Lua APPEND_SCRIPT carryPreflight 白名单加入 'submission'，APPROVED/running/终态写入缺 preflight 时保留既有 submission；SseChatEmitter.toolResult 改传 pending.getName() 与历史同源；前端 StartReviewCard 待决态保持默认空且不读模型参数或载荷预填，提交受理后按权威 result.reviewerId → 当前会话选择快照 → pending.preflight.submission.reviewerId 回退，submissionApplicable 限定 readonly/submitting/decision=approved/status=running，只读空候选仍渲染禁用原表单布局，取消不保存业务数据；types/sse.ts 补 submission 说明；AiPanel.vue 仅注释状态化；当前用例文档同步待决不预填、受理后恢复链、取消只读空候选口径并新增 start-review-refresh-recovery-matrix 行。证据：DeepSeek R3 与 K3 R2 均 APPROVED；RED 日志 Tests run 61、Failures 3（真实 Redis 合并、死分支反射、null toolName），GREEN 61/61、相关类 102/102，前端 4 文件 129/129（另一既有 start-review-card 并行时序抖动单独 44/44 通过并如实记录），typecheck/lint/build 均退出 0，后端 compile BUILD SUCCESS，真实 Playwright 4 passed (35.8s)（history=4、写请求 0、0 ERROR/2 既有 WARN、无监听端口）；IDEA Reformat(optimizeImports=false) 3 个生产 Java 文件 ok 且 SHA-256 不变；对齐后 r3.diff 7a1fc724… 与 prealign/批准 3bb90200… 仅 base 行号与 index 哈希差异、0 内容 hunk 差异，stat 一致 ef08e12b…；git diff --check HEAD 退出 0；check-d6-sync --standards 实算指纹 sha256:4c0a373f9ca14dc8bf477249fab267a80bbf506b5a2d737f0b92b0159c831acf 匹配，提交前执行完整 pre-commit 未绕过；真实模型、全量测试、IDEA Inspect NOT_RUN。",
+      "reviewedAt": "2026-12-29T11:14:21+08:00",
+      "reviewer": "agent-2118（DeepSeek/deepseek-flash）提交执行者，对 final 暂存区 7 个纳管文件逐文件逐 hunk 复核（DeepSeek R3 与 K3 R2 均 APPROVED）",
+      "specChanges": [
+        {
+          "change": "start_review 刷新恢复：已受理（running/批准后）但尚无 tool_result 时，服务端展示摘要仅对 start_review 白名单投影 submission={reviewerId}，前端只读形态据此恢复 102；待决卡仍默认空且不读取模型参数或载荷预填；取消不保存业务数据，但保持只读表单布局（跨刷新候选可为空）。",
+          "reason": "用户规格与 DeepSeek R3 / K3 R2 批准要求连续刷新后已受理复核卡仍显示已选复核人，同时禁止待决不预填与模型参数参与；取消后不复活待决、不保存业务数据。",
+          "impact": "后端 TranscriptEntries 展示投影、Redis 合并脚本、SSE toolResult 帧与前端 StartReviewCard 回退链；其他工具不投影 submission，正常待决/成功/失败/取消与历史只读路径保持。"
+        },
+        {
+          "change": "展示摘要与 Redis 合并同源：Lua APPEND_SCRIPT 的 carryPreflight 白名单加入 'submission'，使 APPROVED→APPROVED 或 APPROVED→EXECUTED 后写缺 preflight 时保留既有 submission；删除无生产消费者的 carryPreflight/carryPreflightState 与单参 displayPreflight(Map)。",
+          "reason": "避免刷新重放时后写条目丢失已受理宿主选择，并遵循硬约束删除无生产消费者死代码与旧入口。",
+          "impact": "ConversationTranscriptStore Lua 合并、TranscriptEntries 静态投影入口、SseChatEmitter 调用点；不新增 Redis 命令、扫描或跨槽行为，不改变其他展示键。"
+        },
+        {
+          "change": "当前 AI 对话测试用例文档 docs/test-cases/ai-conversation-create-task.md 状态化 start_review 口径，并新增 start-review-refresh-recovery-matrix 用例行（连续 3 次刷新恢复矩阵）。",
+          "reason": "文档须与当前实现契约同步：待决不预填、受理后仅从权威 result/会话快照/pending.preflight.submission 恢复、取消只读且候选可为空。",
+          "impact": "仅当前测试文档 §11、§38 相关表述与用例表；不修改其他旧测试文档，不改变既有用例结论。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 1 行：Lua APPEND_SCRIPT 的 carryPreflight 白名单 ipairs 加入 'submission'，在 APPROVED/running/终态后写缺少 preflight 时继承 previous.preflight.submission；未改键结构、分支条件或其他白名单键，不新增 Redis 命令/扫描；真实 Redis 6379 合并测试验证 APPROVED→APPROVED 与 APPROVED→EXECUTED 后仍读回 reviewerId 102。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：import ReviewAssignmentForm；唯一投影入口 displayPreflight(String toolName, Map preflight) 保留原 target/impact/configSummary/conditionSummary/publishMode 白名单与空 target 返回空 Map 语义，仅当 AiToolNames.START_REVIEW.equals(toolName) 时调用 reviewSubmissionDisplay 投影 submission；reviewSubmissionDisplay 仅接受 Map 内 ReviewAssignmentForm.FIELD_KEY 为 String 且 ReviewAssignmentForm.parseReviewerId 合法十进制，输出规范 submissionMap/reviewerId，非法或额外字段丢弃；其他工具与 null toolName 不投影 submission；删除无生产消费者的 carryPreflight/carryPreflightState 与单参 displayPreflight(Map) 死链；Javadoc 合并为当前投影状态说明，所有调用点已同步（SseChatEmitter 与 state 组装）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅注释与调用各 1 行：注释补充 start_review 另带白名单 submission 的当前口径；toolResult 处 displayPreflight 调用改传 pending.getName() 与 pending.getPreflight()，与 TranscriptEntries 历史投影同源；未改帧形状、key 条件或发送逻辑，无预检工具仍不产 preflight 键。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对 7 处编辑：§11 导语与 2026-12-28 修订段改为待决默认空/不读模型参数或载荷预填，受理后仅从权威 result.reviewerId、当前会话选择快照或服务端 pending.preflight.submission.reviewerId 恢复，取消不保存业务数据但保持只读表单布局且跨刷新候选可为空；§11.1/§38 表格口径同步；新增 start-review-refresh-recovery-matrix 行描述连续 3 次刷新/整页恢复矩阵与零写请求断言；未改旧用例编号与其他文档。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 1 处注释改写（4 行），说明服务端候选闭集、待决不预填、受理后从权威 result/会话快照/pending.preflight.submission 恢复、取消只读布局及 reviewSubmission decide/confirm 接线；模板属性、脚本与运行逻辑零改动。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/StartReviewCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：模板 start-review-empty 仅在 options.length===0 && !props.readonly 时渲染，只读空候选恢复被禁用的原表单布局；头部注释状态化为待决默认空/不预填与受理后回退链；新增 submissionApplicable（readonly||submitting||decision==='approved'||status==='running'）与 submissionReviewerId（仅对象且 reviewerId 为正整数十进制字符串，否则空），待决可填卡不预填；selectionForSync 在权威 result.reviewerId 与 selectedReviewerId 之后按 isOption 才采纳 submissionReviewerId；watch 观察键加入 submissionReviewerId 以重同步；模型 arguments 始终不参与，未改提交/取消请求映射。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅新增 ToolPreflightSummary.submission?: unknown 字段及 Javadoc：说明仅 start_review 已受理时由后端白名单投影为 {reviewerId}，待决未批准、取消/失败或其他工具不带此键，仅用于刷新后只读选择回退且不来自模型参数；不改变既有字段类型或协议结构。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未修改 package.json/锁文件/pom 或新增依赖；后端复用既有 ReviewAssignmentForm.FIELD_KEY/parseReviewerId/submissionMap、MapUtils、AiToolNames、Existing 展示白名单，前端复用既有 isOption/result/selectedReviewerId 回退与既有 Vue computed/watch，未新增平行解析器或重复提交实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "3 个生产 Java 文件按规范执行 IDEA Reformat(optimizeImports=false) 返回 ok，字节 SHA-256 均不变（ConversationTranscriptStore 5603b49f…、TranscriptEntries 31e9eade…、SseChatEmitter 89a6dc3b…）；displayPreflight 收紧为显式 toolName 参数并删除死方法，Javadoc 多行块注释与当前行为同步、无 Tab、无新增公共 API；后端编译 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改 catch、日志、异常类型或用户可见错误码；displayPreflight/reviewSubmissionDisplay 对缺失或非法 submission 返回空 Map 做失败关闭投影而非抛异常，真实 Redis 测试与既有错误收口路径保持，不输出模型参数或完整载荷。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "刷新恢复后只读复核卡从权威 result、当前会话选择快照或服务端 pending.preflight.submission 恢复选择，不复活待决操作行；待决卡保持默认空且模型参数不参与；只读空候选不再显示空态摘要而保留禁用原表单布局；取消不保存业务数据、跨刷新候选可为空但仍只读；零重复 chat/confirm/frontend-tool-result 请求由矩阵用例与 Playwright 断言覆盖。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Redis 仅扩展既有 Lua APPEND_SCRIPT carryPreflight 白名单保留 submission，不改键、TTL、原子脚本结构、扫描或锁；真实 Redis 6379 合并测试覆盖 APPROVED→APPROVED 缺 submission 与 APPROVED→EXECUTED 缺 submission 后读回 102；SSE toolResult 与历史投影同源使用显式工具名白名单，不新增并发写或重试，不做拓扑判断或本地状态事实源。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧、JSON reader/writer 或流式解析；仅新增 reviewerId 十进制字符串白名单校验与展示投影，注释和文档为合法 UTF-8 文本。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存 13 文件（+943/-91，v4 covered=7、测试排除 6）；对齐前保存 diff/stat（prealign 3bb90200…）与批准 r3 一致，唯一 stash 0814dfeb 后 ff-only 844d0ba7 并 pop 无冲突，postalign diff 7a1fc724… 与 prealign 仅 base 行号/index 哈希差异、0 内容 hunk 差异，stat 一致 ef08e12b…；RED 后端日志 refresh-recovery-matrix-r2-red-backend.log Tests run 61、Failures 3（Redis 合并、死分支反射、null toolName），GREEN r2-green-backend.log 61/61、r2-backend-related.log 相关 102/102，前端 r2-frontend-tests.log 4 文件 129/129（另一次既有 start-review-card 并行时序抖动单独 44/44 通过 r2-start-review-card-only.log），typecheck/lint 退出 0、build ✓ built in 26.31s、后端 compile BUILD SUCCESS；真实 Playwright 4 passed (35.8s)（refresh-recovery-matrix-browser-logs/，report.md 记录 history=4、写请求 0、0 ERROR/2 既有 WARN、无监听端口）；IDEA Reformat(optimizeImports=false) 3 文件 ok 前后 SHA 一致；git diff --check HEAD 退出 0；DeepSeek R3 与 K3 R2 均 APPROVED；check-d6-sync --standards 实算指纹 sha256:4c0a373f9ca14dc8bf477249fab267a80bbf506b5a2d737f0b92b0159c831acf 匹配，提交前执行完整 pre-commit 未绕过；真实模型、全量测试、IDEA Inspect NOT_RUN，未把未执行项写成通过。"
+        }
+      }
     }
   ]
 }

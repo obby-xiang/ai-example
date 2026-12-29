@@ -398,7 +398,7 @@ class TranscriptEntriesTest {
 				"checks", List.of(Map.of("code", "CREATE_TYPE")),
 				"reportHash", "hash");
 
-		Map<String, Object> display = TranscriptEntries.displayPreflight(preflight);
+		Map<String, Object> display = TranscriptEntries.displayPreflight(AiToolNames.CREATE_TASK, preflight);
 
 		assertThat(display).containsEntry("configSummary", "MERP_HTAX_SS_140（税则配置）")
 				.containsEntry("conditionSummary", "计税单元：0021")
@@ -407,10 +407,109 @@ class TranscriptEntriesTest {
 
 	@Test
 	void displayPreflightReturnsEmptyMapWithoutDisplayableTarget() {
-		assertThat(TranscriptEntries.displayPreflight(null)).isEmpty();
-		assertThat(TranscriptEntries.displayPreflight(Map.of())).isEmpty();
-		assertThat(TranscriptEntries.displayPreflight(Map.of("impact", "将创建 EXPORT 任务"))).isEmpty();
-		assertThat(TranscriptEntries.displayPreflight(Map.of("target", " "))).isEmpty();
+		assertThat(TranscriptEntries.displayPreflight(AiToolNames.CREATE_TASK, null)).isEmpty();
+		assertThat(TranscriptEntries.displayPreflight(AiToolNames.CREATE_TASK, Map.of())).isEmpty();
+		assertThat(TranscriptEntries.displayPreflight(AiToolNames.CREATE_TASK,
+				Map.of("impact", "将创建 EXPORT 任务"))).isEmpty();
+		assertThat(TranscriptEntries.displayPreflight(AiToolNames.CREATE_TASK, Map.of("target", " "))).isEmpty();
+	}
+
+	@Test
+	void startReviewApprovedHistoryProjectsWhitelistedSubmissionForRefreshRecovery() {
+		Map<String, Object> preflight = startReviewPreflight();
+		Map<String, Object> submission = new LinkedHashMap<>();
+		submission.put("reviewerId", "102");
+		submission.put("extra", "must-not-leak");
+		preflight.put("submission", submission);
+		preflight.put("checks", List.of(Map.of("code", "REVIEW_ASSIGNMENT", "pass", true)));
+		preflight.put("reportHash", "review-hash");
+		PendingToolCall pending = startReviewConfirmation(preflight);
+		pending.setStatus(PendingToolCall.APPROVED);
+
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.APPROVED);
+		Map<String, Object> display = castMap(state.get("preflight"));
+
+		assertThat(state).containsEntry("decision", "approved");
+		assertThat(display).containsEntry("submission", Map.of("reviewerId", "102"));
+		assertThat(castMap(display.get("submission"))).containsOnlyKeys("reviewerId");
+		assertThat(display).doesNotContainKeys("checks", "reportHash");
+		assertThat(TranscriptEntries.displayPreflight(AiToolNames.START_REVIEW, preflight))
+				.containsEntry("submission", Map.of("reviewerId", "102"));
+	}
+
+	@Test
+	void startReviewPendingWithoutSubmissionDoesNotPrefillReviewer() {
+		Map<String, Object> preflight = startReviewPreflight();
+		PendingToolCall pending = startReviewConfirmation(preflight);
+
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.PENDING);
+		Map<String, Object> display = castMap(state.get("preflight"));
+
+		assertThat(display).containsKeys("target");
+		assertThat(display).doesNotContainKey("submission");
+	}
+
+	@Test
+	void nonReviewSubmittedPreflightNeverProjectsSubmissionIntoDisplayPreflight() {
+		Map<String, Object> preflight = new LinkedHashMap<>();
+		preflight.put("target", Map.of("type", "IMPORT", "taskId", "7"));
+		preflight.put("impact", "将启动作业");
+		preflight.put("submission", importSubmission());
+		PendingToolCall pending = importConfirmation(importSubmission());
+		pending.setStatus(PendingToolCall.APPROVED);
+
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.APPROVED);
+		Map<String, Object> display = castMap(state.get("preflight"));
+
+		assertThat(display).doesNotContainKey("submission");
+		assertThat(TranscriptEntries.displayPreflight(AiToolNames.START_PRECHECK, preflight)).doesNotContainKey("submission");
+	}
+
+	@Test
+	void reviewerSubmissionIsProjectedOnlyForExplicitStartReviewToolName() {
+		Map<String, Object> preflight = startReviewPreflight();
+		preflight.put("submission", Map.of("reviewerId", "102"));
+		assertThat(TranscriptEntries.displayPreflight(null, preflight)).doesNotContainKey("submission");
+		assertThat(TranscriptEntries.displayPreflight(AiToolNames.START_EXPORT, preflight)).doesNotContainKey("submission");
+		assertThat(TranscriptEntries.displayPreflight(AiToolNames.CREATE_TASK, preflight)).doesNotContainKey("submission");
+		assertThat(TranscriptEntries.displayPreflight(AiToolNames.START_REVIEW, preflight))
+				.containsEntry("submission", Map.of("reviewerId", "102"));
+
+		PendingToolCall nonReview = startReviewConfirmation(preflight);
+		nonReview.setName(AiToolNames.START_EXPORT);
+		nonReview.setStatus(PendingToolCall.APPROVED);
+		Map<String, Object> display = castMap(TranscriptEntries.toolCallState(nonReview, PendingToolCall.APPROVED)
+				.get("preflight"));
+		assertThat(display).doesNotContainKey("submission");
+	}
+
+	@Test
+	void deadJavaPreflightMergeBranchIsRemoved() {
+		assertThat(java.util.Arrays.stream(TranscriptEntries.class.getDeclaredMethods())
+				.map(java.lang.reflect.Method::getName))
+				.doesNotContain("carryPreflight", "carryPreflightState");
+	}
+
+	private static Map<String, Object> startReviewPreflight() {
+		Map<String, Object> review = new LinkedHashMap<>();
+		review.put("taskId", "3");
+		review.put("precheckJobId", "41");
+		review.put("options", List.of(Map.of("value", "102", "label", "复核人02"),
+				Map.of("value", "103", "label", "复核人03")));
+		Map<String, Object> preflight = new LinkedHashMap<>();
+		preflight.put("target", Map.of("review", review));
+		preflight.put("impact", "批准后把当前任务提交给所选复核人。");
+		return preflight;
+	}
+
+	private static PendingToolCall startReviewConfirmation(Map<String, Object> preflight) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("sr-history");
+		pending.setName(AiToolNames.START_REVIEW);
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setArguments("{}");
+		pending.setPreflight(preflight);
+		return pending;
 	}
 
 	@Test

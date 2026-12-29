@@ -750,8 +750,10 @@
                                       @update:model-value="part.exportFilterDraft = $event"
                                       @cancel="decide(false, part.toolCallId)"
                                   />
-                                  <!-- 宿主待决 start_review：专用复核卡替代通用确认卡面（只读服务端候选，
-                                       默认空且不读取任何模型预填；提交映射 reviewSubmission 走同一 decide / ai.confirm）。 -->
+                                  <!-- 宿主待决 start_review：专用复核卡替代通用确认卡面（服务端候选闭集；
+                                       待决默认空、不读取模型参数或载荷预填；提交受理后仅从权威 result/会话快照/
+                                       pending.preflight.submission 恢复；取消不保存业务数据但保持只读布局；
+                                       提交映射 reviewSubmission 走同一 decide / ai.confirm）。 -->
                                   <StartReviewCard
                                       v-else-if="part.name === 'start_review'"
                                       :part="part"

@@ -240,6 +240,28 @@ class RunStoreDecisionGuardTest {
 			.path("uploadFileId").asText()).as("首个提交值不得被后到请求覆盖").isEqualTo("upload-1");
 	}
 
+	@Test
+	void startReviewApprovedDecisionPersistsHostSubmissionInPending() {
+		PendingToolCall approved = new PendingToolCall();
+		approved.setToolCallId(CALL_ID);
+		approved.setName("start_review");
+		approved.setKind(PendingToolCall.KIND_CONFIRM);
+		approved.setStatus(PendingToolCall.APPROVED);
+		approved.setReason("用户批准");
+		approved.setPreflight(Map.of(
+				"target", Map.of("review", Map.of("taskId", "3", "precheckJobId", "41")),
+				"reportHash", "review-hash",
+				"submission", Map.of("reviewerId", "102")));
+
+		RunStore.DecisionClaim claim = this.store.tryApplyDecision(RUN_ID, approved);
+
+		assertThat(claim.won()).isTrue();
+		PendingToolCall persisted = this.store.pending(RUN_ID, CALL_ID);
+		assertThat(persisted.getStatus()).isEqualTo(PendingToolCall.APPROVED);
+		assertThat(persisted.getPreflight())
+				.containsEntry("submission", Map.of("reviewerId", "102"));
+	}
+
 	private static Map<String, Object> importSubmission(String uploadFileId, String fileName) {
 		Map<String, Object> file = new java.util.LinkedHashMap<>();
 		file.put("uploadFileId", uploadFileId);
