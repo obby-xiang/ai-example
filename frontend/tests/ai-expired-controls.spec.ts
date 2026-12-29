@@ -96,7 +96,7 @@ beforeEach(() => {
 })
 
 describe('N03 · 过期会话恢复卡只读', () => {
-  it('EXPIRED（镜像恢复 HITL）：拒绝/批准禁用，点击零请求，草稿不变', async () => {
+  it('EXPIRED（镜像恢复 HITL）：不显示取消/提交按钮、零请求，草稿不变', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     const wrapper = await mountPanel()
@@ -105,13 +105,9 @@ describe('N03 · 过期会话恢复卡只读', () => {
     store.composerDraft = '过期HITL草稿-保留'
     await flushPromises()
 
-    const buttons = wrapper.findAll('[data-testid="gate-actions"] button')
-    expect(buttons).toHaveLength(2)
-    for (const button of buttons) {
-      expect(button.attributes('disabled')).toBeDefined()
-    }
-
-    await buttons[1]!.trigger('click')
+    expect(wrapper.findAll('[data-testid="gate-actions"] button')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="stop-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="park-waiting"]').exists()).toBe(false)
     expect(api.confirm).not.toHaveBeenCalled()
     expect(store.composerDraft).toBe('过期HITL草稿-保留')
     wrapper.unmount()
@@ -141,7 +137,7 @@ describe('N03 · 过期会话恢复卡只读', () => {
     wrapper.unmount()
   })
 
-  it('PURGED：HITL 与排队 GF 取消均禁用，点击零请求', async () => {
+  it('PURGED：HITL 与排队 GF 均不显示操作按钮，零请求', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     const wrapper = await mountPanel()
@@ -154,12 +150,9 @@ describe('N03 · 过期会话恢复卡只读', () => {
     store.sessionExpiryState = 'purged'
     await flushPromises()
 
-    for (const button of wrapper.findAll('[data-testid="gate-actions"] button')) {
-      expect(button.attributes('disabled')).toBeDefined()
-    }
-    const queueCancel = wrapper.get('[data-testid="gf-queue-cancel"]')
-    expect(queueCancel.attributes('disabled')).toBeDefined()
-    await queueCancel.trigger('click')
+    expect(wrapper.findAll('[data-testid="gate-actions"] button')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="gf-queue-card"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="gf-queue-cancel"]').exists()).toBe(false)
     expect(api.frontendToolResult).not.toHaveBeenCalled()
     wrapper.unmount()
   })

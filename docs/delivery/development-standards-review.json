@@ -458,6 +458,77 @@
           "reason": "当前暂存 5 文件（+13/-8）：v4 covered=2（AiTools.java、docs/test-cases/ai-conversation-create-task.md），3 个测试文件按 v4 排除；git diff --binary HEAD SHA-256 7d7d53a2… 与批准 diff 逐字节一致，status 5 行与 pre728 一致；RED 16 跑 4 失败（2 个新描述契约失败 + 2 个既有 BASE 失败已对照基线日志）、定向 GREEN 5/5、相关类 19 跑 17 过 2 个既有 BASE 失败（未掩盖）、clean compile 413 源文件 BUILD SUCCESS；IDEA Reformat(optimizeImports=false) ok 无改动；对齐 728d33f4 无损 stash/pop 日志留存；check-d6-sync --standards 实算指纹 sha256:3292c34d297f43b40644a920e67c1c84022a4a21b8ff8707a49d6cc7bdb464b7 匹配，完整 pre-commit 提交前实际执行无绕过；真实浏览器/服务、全量测试与前端验证 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:25fdee7ed17fe2d4112f3b2bf294b6aca7b0a33135bff72a0212f9fc0eb9917f",
+      "status": "reviewed",
+      "reason": "本批为会话过期只读收口与 /chat 410 SESSION_PURGED 边界修复最终暂存逐文件逐 hunk 审查：worktree session-expiry-runtime-fix-worktree，BASE/HEAD 351bec28；暂存 10 文件（5 个前端生产文件纳入 v4 covered，5 个测试文件按 v4 排除）。核心变化：新增 store.applySessionExpiry('expired'|'purged') 统一收敛运行态、待决卡、表单单例与流式消息，保留历史正文、镜像、输入草稿并将待决卡置 expired/requiresAction=false；canSend 与 send/confirm/submitGenerativeForm/submitFrontendToolResult/cancelGenerativeForm/cancelQueuedForm/stop 在 expired/purged 零请求返回，handleFrame 丢弃迟到帧，/chat SESSION_EXPIRED、/chat SESSION_PURGED、confirm 410、SSE SESSION_EXPIRED、checkSessionStatus/checkSessionExpiryOnReconnect 统一收口；/chat SESSION_PURGED 不再调用 clearTaskSessionMappingsForSession/adoptFreshSession/ensureSession/canStartAutoRecovery，不自动创建会话或换 sessionId，仅用户显式 resetSession/newChat 才走正常 createSession 与旧会话销毁；面板隐藏过期态 stop-btn/park-waiting/loading-breath 与通用门卡、GF 队列取消、StartReviewCard 操作行，导出筛选内联卡传 readonly/business-write-blocked 且 launchExportFilter 过期拒绝不产生假 confirmed；sessionPurged 中英文文案同步为不自动更新、由用户新建。证据：DeepSeek R2 与 K3 R2 均 APPROVED；对齐前 saved diff/stat 与批准 session-expiry-fix-r2.diff 逐字节一致，after stash/ff-only/pop 无冲突且 post-rebase diff 仍逐字节一致；RED 2 文件 6 failed | 6 passed (12)，GREEN 直接相关 11 文件 180 passed (180)，广域 16 文件 12 项 BASE 既有失败 + 228 通过（start-review-card 44/44 在直接批与单独重跑通过，长批偶发时序失败已如实记录）；vue-tsc --noEmit、eslint src、node scripts/build.mjs 均退出 0，git diff --check HEAD 退出 0；未提交推送前执行 check-d6-sync --standards 与完整 pre-commit，未绕过；真实浏览器/服务/全量测试/后端编译 NOT_RUN。",
+      "reviewedAt": "2026-12-29T10:25:53+08:00",
+      "reviewer": "agent-2119（DeepSeek/deepseek-flash）提交执行者，对最终暂存区 5 个纳管前端生产文件逐文件逐 hunk 复核（DeepSeek 独立审查与 K3.1 Pro 终审 APPROVED）",
+      "specChanges": [
+        {
+          "change": "/chat 410 SESSION_PURGED 与过期态统一为只读零请求：不再自动换 sessionId 或创建新会话，保留旧历史/镜像/草稿；仅用户显式 resetSession/newChat 才创建新会话并销毁旧会话。",
+          "reason": "用户明确规格与 K3 R2 批准：清除后历史只读、不自动建会话、不自动续发；旧自动 adoptFreshSession 行为与规格相反。",
+          "impact": "前端会话过期状态机与面板操作入口；提示文案改为不自动更新；正常 ALIVE/UNKNOWN 会话、主动新建流程及其他卡片正常路径保持不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：历史只读 start_review 在 session 过期且段为 expired/pending/running 时传 hide-actions；通用 gate-actions 与 GF 队列取消容器在 isSessionExpiredReadOnly 时不渲染，GF 取消按钮仅保留 business-write-blocked；内联导出筛选卡传 readonly、read-only-reason、business-write-blocked 并改用 launchExportFilter，过期时抛出本地只读错误而不把空返回当 confirmed；StartReviewCard 过期传 hide-actions；stop-btn 过期隐藏；移除 composerRestoreSessionKey 回稿例外及不再使用的 identityFingerprint import；isWaitingForAction/isBreathing/canShowContinue 过期返回 false；shouldConfirmSessionAliveBeforeSend 与 checkPassiveSessionExpiry 对 EXPIRED/PURGED 幂等调用 applySessionExpiry；decide/launchExportFilter/onFormSubmit/onFormCancel/onQueuedFormCancel 过期前置返回或拒绝，不发送确认/取消/回灌请求；未改正常 ALIVE/UNKNOWN 渲染与操作路径。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/StartReviewCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增可选 hideActions prop（默认 false），仅以 v-if=!props.hideActions 控制 start-review-actions 操作行渲染；原有只读/提交中/业务阻塞按钮禁用逻辑与正常只读同构表单展示不变，无其他模板或脚本改动。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对：仅 ai.notice.sessionPurged 英文文案由自动更新改为会话不可用、旧内容仅本机可见、发送暂停、可新建对话并保留草稿，与不自动建会话行为一致；JSON 结构、key 与其他文案未改。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对：仅 ai.notice.sessionPurged 中文文案由自动更新改为本次对话已失效、旧内容仅本机可见、发送已暂停、可新建对话并保留输入草稿，与不自动建会话行为一致；JSON 结构、key 与其他文案未改。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 applySessionExpiry('expired'|'purged')，置过期态、递增 roundEpoch、清 pendingAttachRunId/中止并清 currentAbort、清运行与挂起/自动恢复/前端工具链/恢复操作/压缩与准备态、封口流式消息、expireResidueToolParts 将待决段转 expired 并清决策/提交值/原因/结果、重算派生投影、clearGateSubmissions、cleanupTerminalInteractionState(true) 保留表单草稿（无身份环境走等价内存清理），不发起任何请求；canSend 过期/清除为 false；send/confirm/submitGenerativeForm/submitFrontendToolResult/cancelGenerativeForm/cancelQueuedForm/stop 入口在 expired/purged 幂等收口并零请求返回；/chat SESSION_EXPIRED 与 SESSION_PURGED 分支均先 handleChatError 再 applySessionExpiry，PURGED 分支删除 clearTaskSessionMappingsForSession/adoptFreshSession/ensureSession/canStartAutoRecovery，保留旧 sessionId/历史/镜像/草稿，局部 purgedFailure 保持 outcome=error 供面板回稿；删除 AiSendResult.composerRestoreSessionKey 及返回值字段；confirm 410、submitFrontendToolResult 410、SSE SESSION_EXPIRED、checkSessionStatus、checkSessionExpiryOnReconnect 统一调用 applySessionExpiry；handleFrame 过期/清除后丢弃迟到帧；同步 adoptFreshSession 过期注释。未改后端协议、Redis 或正常会话轮次逻辑。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改前端现有 store、面板组件、locale 与测试；未改 package.json/锁文件/import 依赖（仅删除不再使用的 identityFingerprint import），复用既有 lodash、Vue/Pinia、expireResidueToolParts/cleanupTerminalInteractionState 等既有能力，未新增依赖或平行实现。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅前端生产文件与前端测试，无 Java/后端 API 修改；前端按既有工具链验证 vue-tsc --noEmit、eslint src、node scripts/build.mjs 均退出 0；IDEA Reformat 按规范不用于前端。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "applySessionExpiry 中止当前连接时的 catch 复用 logCaughtError(error, 'stores/ai.ts:13549') 并保留异常对象；launchExportFilter 过期时有意抛出本地化只读错误供既有调用链失败关闭，不伪造 confirmed；未新增静默 catch、未输出敏感信息或完整后端响应，既有错误收口与日志上下文保持。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "过期/清除后统一收口为只读：隐藏 stop-btn/park-waiting/loading-breath 与待决卡取消/提交操作行，历史与输入草稿保留，后续发送/确认/表单/前端工具回灌/取消/停止全部零请求且不出现假成功；多卡 410 全部待决段转 expired/requiresAction=false；PURGED 不自动创建会话，仅显式新建对话 resetSession 才走正常创建与旧会话销毁；ALIVE/UNKNOWN 正常交互不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未修改后端协议、Redis、锁、SSE 契约或数据库；前端统一收口通过 roundEpoch/currentAbort/迟到帧守卫及写入口拦截，确保过期后零 chat/confirm/frontend-tool-result/cancel 请求，不新增并发请求或自动重试；PURGED 禁止自动 ensureSession/createSession，避免并发发号与新会话副作用。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧、JSON 或流式解析实现；仅新增过期/清除状态守卫与既有消息封口调用，中英文 locale 文案为合法 UTF-8 文本，sessionPurged key 与结构不变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存 10 文件（+789/-138，5 个纳管前端生产文件 + 5 个测试文件按 v4 排除）；对齐前保存 diff/stat 与批准 session-expiry-fix-r2.diff 逐字节一致，唯一 stash 39b902e9 后 ff-only 351bec28 并精确 pop 无冲突，post-rebase 暂存 diff 仍与批准 diff 逐字节一致；RED 2 文件 6 failed | 6 passed (12)，GREEN 直接相关 11 文件 180 passed (180)，广域 16 文件 12 项 BASE 既有失败 + 228 通过（b6b-session-handoff 1、form-lifecycle-refresh 11 与 BASE 一致）；start-review-card 44/44 直接批与单独重跑通过，长批偶发时序失败已如实记录；vue-tsc --noEmit、eslint src、build 退出 0，git diff --check HEAD 退出 0；DeepSeek R2 与 K3 R2 均 APPROVED；check-d6-sync --standards 实算指纹 sha256:25fdee7ed17fe2d4112f3b2bf294b6aca7b0a33135bff72a0212f9fc0eb9917f 匹配，提交前执行完整 pre-commit 未绕过；真实浏览器/服务/全量测试/后端编译 NOT_RUN，未把未执行项写成通过。"
+        }
+      }
     }
   ]
 }

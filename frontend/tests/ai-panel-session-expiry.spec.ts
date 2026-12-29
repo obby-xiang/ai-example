@@ -177,7 +177,7 @@ describe('2026-12-08 · 被动 UNKNOWN 与多页签隔离', () => {
 })
 
 describe('2026-12-08 · /chat SESSION_EXPIRED 兜底', () => {
-  it('首轮 expectExistingSession=false、有历史续聊=true；响应过期不清草稿不换会话不自动重发', async () => {
+  it('首轮 expectExistingSession=false；响应过期不清草稿不换会话，后续不再发送', async () => {
     api.sessionStatus.mockResolvedValue('ALIVE')
     const wrapper = await mountPanel()
     const { useAiStore } = await import('@/stores/ai')
@@ -193,21 +193,36 @@ describe('2026-12-08 · /chat SESSION_EXPIRED 兜底', () => {
     expect(api.chat).toHaveBeenCalledTimes(1)
     expect((api.chat.mock.calls[0][0] as Record<string, unknown>).expectExistingSession).toBe(false)
 
-    // 续聊：本地有历史 ⇒ true。
+    // 过期后本地历史只读保留，但不得继续发送（即使本地已有历史）。
     store.messages = [{
       id: 'u-h1', role: 'user', content: '历史问题',
       parts: [{ kind: 'text', seg: 0, text: '历史问题', streaming: false }],
       reasoning: '', toolRuns: [], pendingCall: null, streaming: false, done: true
     }]
     await typeAndSend(wrapper, '续聊消息')
-    expect(api.chat).toHaveBeenCalledTimes(2)
-    expect((api.chat.mock.calls[1][0] as Record<string, unknown>).expectExistingSession).toBe(true)
-
+    expect(api.chat).toHaveBeenCalledTimes(1)
     expect(store.sessionId).toBe(before)
     expect(store.sessionExpiryState).toBe('expired')
     expect(wrapper.find('[data-testid="notice-bar"]').text()).toContain('本次对话已过期')
     expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value)
       .toBe('续聊消息')
+    wrapper.unmount()
+  })
+
+  it('正常会话有历史续聊：expectExistingSession=true', async () => {
+    api.sessionStatus.mockResolvedValue('ALIVE')
+    const wrapper = await mountPanel()
+    const { useAiStore } = await import('@/stores/ai')
+    const store = useAiStore()
+    await vi.waitFor(() => expect(store.historyLoaded).toBe(true))
+    store.messages = [{
+      id: 'u-h1', role: 'user', content: '历史问题',
+      parts: [{ kind: 'text', seg: 0, text: '历史问题', streaming: false }],
+      reasoning: '', toolRuns: [], pendingCall: null, streaming: false, done: true
+    }]
+    await typeAndSend(wrapper, '续聊消息')
+    await vi.waitFor(() => expect(api.chat).toHaveBeenCalledTimes(1))
+    expect((api.chat.mock.calls[0][0] as Record<string, unknown>).expectExistingSession).toBe(true)
     wrapper.unmount()
   })
 })

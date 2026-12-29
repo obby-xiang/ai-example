@@ -49,7 +49,7 @@
           data-testid="start-review-error"
       >{{ messageText }}
       </div>
-      <div class="flex flex-wrap items-center gap-[8px] pt-[10px]" data-testid="start-review-actions">
+      <div v-if="!props.hideActions" class="flex flex-wrap items-center gap-[8px] pt-[10px]" data-testid="start-review-actions">
         <span class="ml-auto flex flex-none items-center gap-[8px] whitespace-nowrap">
           <button
               type="button"
@@ -99,6 +99,7 @@ const props = withDefaults(defineProps<{
   submitting?: boolean
   businessWriteBlocked?: boolean
   readonly?: boolean
+  hideActions?: boolean
   readOnlyReason?: string | null
   readOnlyReasonTone?: 'error' | 'neutral'
   serverError?: string | null
@@ -107,6 +108,7 @@ const props = withDefaults(defineProps<{
   submitting: false,
   businessWriteBlocked: false,
   readonly: false,
+  hideActions: false,
   readOnlyReason: null,
   readOnlyReasonTone: 'error',
   serverError: null,

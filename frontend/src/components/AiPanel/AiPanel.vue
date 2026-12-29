@@ -514,6 +514,7 @@
                                   :part="part"
                                   readonly
                                   :submitting="false"
+                                  :hide-actions="isSessionExpiredReadOnly && (part.status === 'expired' || part.status === 'pending' || part.status === 'running')"
                                   :business-write-blocked="true"
                                   :selected-reviewer-id="reviewSelectionOf(part.toolCallId)"
                                   :server-error="part.reason"
@@ -701,6 +702,7 @@
                                     >{{ gateConsequenceText(part) }}
                                     </div>
                                     <div
+                                        v-if="!isSessionExpiredReadOnly"
                                         class="flex flex-wrap items-center gap-[8px] pt-[10px]"
                                         data-testid="gate-actions"
                                         :aria-busy="isGateSubmitting(part.toolCallId)"
@@ -741,8 +743,10 @@
                                       :revision="exportFilterPending(part)!.revision"
                                       :fingerprint="exportFilterPending(part)!.fingerprint"
                                       :server-error="part.reason"
-                                      :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part)"
-                                      :launch-handler="(input) => decide(true, part.toolCallId, input)"
+                                      :readonly="isSessionExpiredReadOnly"
+                                      :read-only-reason="isSessionExpiredReadOnly ? readOnlyReasonText(part) || null : null"
+                                      :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part) || isSessionExpiredReadOnly"
+                                      :launch-handler="(input) => launchExportFilter(part.toolCallId, input)"
                                       @update:model-value="part.exportFilterDraft = $event"
                                       @cancel="decide(false, part.toolCallId)"
                                   />
@@ -754,6 +758,7 @@
                                       :submitting="isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part)"
                                       :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part) || isSessionExpiredReadOnly"
                                       :readonly="isSessionExpiredReadOnly"
+                                      :hide-actions="isSessionExpiredReadOnly"
                                       :selected-reviewer-id="reviewSelectionOf(part.toolCallId)"
                                       :read-only-reason="isSessionExpiredReadOnly ? readOnlyReasonText(part) || null : null"
                                       :server-error="part.reason"
@@ -828,12 +833,12 @@
                                       <span class="min-w-0 flex-1 break-words text-[#57606a]"
                                             data-testid="gf-queue-hint">{{ t('ai.panel.gfQueue.hint') }}</span>
                                     </div>
-                                    <div class="mt-[8px] flex justify-end">
+                                    <div v-if="!isSessionExpiredReadOnly" class="mt-[8px] flex justify-end">
                                       <button
                                           type="button"
                                           class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-colors duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
                                           data-testid="gf-queue-cancel"
-                                          :disabled="ai.isBusinessWriteBlocked || isSessionExpiredReadOnly"
+                                          :disabled="ai.isBusinessWriteBlocked"
                                           @click="onQueuedFormCancel(part.toolCallId)"
                                       >{{ t('ai.panel.gfQueue.cancel') }}
                                       </button>
@@ -1137,7 +1142,7 @@
           <!-- 上下文占用圆环常驻；摘要只在收到 done.context 或端点重建后更新（流式中不跳动） -->
           <ContextPill/>
           <button
-              v-if="ai.loading || ai.suspended"
+              v-if="(ai.loading || ai.suspended) && !isSessionExpiredReadOnly"
               type="button"
               data-testid="stop-btn"
               class="group/tip relative ml-auto flex h-[28px] w-[28px] flex-none items-center justify-center rounded-full border-0 bg-[#1f2328] transition-all duration-[150ms] hover:brightness-[1.15] focus-visible:ring-2 focus-visible:ring-[#2563eb]/40 focus-visible:ring-offset-0 disabled:cursor-default disabled:opacity-60 disabled:hover:brightness-100"
@@ -1448,7 +1453,6 @@ import {parseImportPrepareSubmission} from '@/utils/import-prepare-submission'
 import type {ActiveUploadHandoff} from '@/types/ui-handoff'
 import {UI_HANDOFF_TOOLS} from '@/types/tools'
 import {resolveAiRef} from '@/utils/ai-regions'
-import {identityFingerprint} from '@/utils/ai-identity'
 import {
   readOnlyFormValues as readOnlyFormValuesOf,
   readonlyFilterCurrentValues as readonlyFilterCurrentValuesOf
@@ -2437,7 +2441,8 @@ function isRecoveryLoading(message: ChatMessage): boolean {
  * （卡头是「已提交」、卡体是只读表单），该窗口归**既有的工作中语义**（呼吸点），不新增状态。
  */
 function isWaitingForAction(message: ChatMessage): boolean {
-  if (message.role !== 'assistant' || isTerminalMessage(message) || ai.restoringRecovery || ai.runPhase !== 'parked') {
+  if (message.role !== 'assistant' || isTerminalMessage(message) || ai.restoringRecovery
+      || ai.runPhase !== 'parked' || isSessionExpiredReadOnly.value) {
     return false
   }
   return message.parts.some((part) => part.kind === 'tool'
@@ -2461,6 +2466,9 @@ function isCompacting(message: ChatMessage): boolean {
 }
 
 function isBreathing(message: ChatMessage): boolean {
+  if (isSessionExpiredReadOnly.value) {
+    return false
+  }
   const active = (typeof message.streaming === 'boolean' && message.streaming) || (isLastAssistantMessage(message) && ai.loading && (typeof message.done !== 'boolean' || !message.done))
   return message.role === 'assistant'
       && active
@@ -4924,7 +4932,8 @@ function isFailedLastAssistant(message: ChatMessage): boolean {
  * 普通 regenerate：不做；恢复期间继续入口保留但禁用，不发起新轮。
  */
 function canShowContinue(message: ChatMessage): boolean {
-  return !isRecoveryErrorVisible.value && isFailedLastAssistant(message) && !isErrorCardContinueVisible(message)
+  return !isSessionExpiredReadOnly.value
+      && !isRecoveryErrorVisible.value && isFailedLastAssistant(message) && !isErrorCardContinueVisible(message)
 }
 
 /** 操作行图标按钮配方 —— demo v7 `.icon-btn` 工具类逐条照搬（含 preflight 关闭下的
@@ -4995,6 +5004,7 @@ async function shouldConfirmSessionAliveBeforeSend(): Promise<boolean> {
   if (state !== 'EXPIRED' && state !== 'PURGED') {
     return true
   }
+  ai.applySessionExpiry(state === 'PURGED' ? 'purged' : 'expired')
   try {
     await ElMessageBox.confirm(
       t('ai.panel.sessionExpired.message'),
@@ -5041,11 +5051,8 @@ async function send(): Promise<void> {
   inputText.value = ''
   composerRef.value?.focus({preventScroll: true})
   const result = await ai.send(text)
-  // 已被更晚的发送或外部换会话取代：这一轮不再拥有输入框。410 本地换号只放行
-  // 结果明确绑定、且仍是当前身份/会话的回稿；其后再次换会话同样不得回稿。
-  const canRestoreRecoveredDraft = result.composerRestoreSessionKey !== undefined
-      && result.composerRestoreSessionKey === `${ai.sessionId}\0${ai.identity === null ? '' : identityFingerprint(ai.identity)}`
-  if (generation !== sendGeneration && !canRestoreRecoveredDraft) {
+  // 已被更晚的发送或外部换会话取代：这一轮不再拥有输入框。
+  if (generation !== sendGeneration) {
     return
   }
   // 成功 / 主动停止：草稿保持已清空（既有口径：停止不是失败，不把刚发出去的文本塞回输入框）。
@@ -5257,9 +5264,22 @@ async function decide(approved: boolean, toolCallId: string,
   if (ai.isBusinessWriteBlocked) {
     return
   }
+  if (isSessionExpiredReadOnly.value) {
+    ai.noteSessionExpiredOnce()
+    return
+  }
   keepCurrentCardExpanded(toolCallId)
   const reason = approved ? undefined : '用户拒绝执行'
   await ai.confirm(approved, reason, toolCallId, input, options)
+}
+
+/** 内联筛选卡启动：过期后零请求且不得把 launchHandler 的空返回当作 confirmed 成功。 */
+async function launchExportFilter(toolCallId: string, input: ExportJobInput): Promise<void> {
+  if (isSessionExpiredReadOnly.value) {
+    ai.noteSessionExpiredOnce()
+    throw new Error(t('ai.panel.sessionExpired.readOnly'))
+  }
+  await decide(true, toolCallId, input)
 }
 
 /** 只读导入准备卡取值：有效 submittedValues 优先，其次完整 preflight 的严格 submission。 */
@@ -5269,7 +5289,7 @@ function importPrepareSubmissionOf(part: ToolPart): ImportPrepareSubmission | nu
 
 /** GF-B：表单提交（值已由 FormRenderer 按 schema 做过客户端复核）。 */
 function onFormSubmit(values: Record<string, unknown>): void {
-  if (ai.isBusinessWriteBlocked) {
+  if (ai.isBusinessWriteBlocked || isSessionExpiredReadOnly.value) {
     return
   }
   const toolCallId = liveForm.value?.toolCallId
@@ -5281,7 +5301,7 @@ function onFormSubmit(values: Record<string, unknown>): void {
 
 /** GF-B：表单显式取消 → store 带 cancelled:true 回灌收敛。 */
 function onFormCancel(): void {
-  if (ai.isBusinessWriteBlocked) {
+  if (ai.isBusinessWriteBlocked || isSessionExpiredReadOnly.value) {
     return
   }
   const toolCallId = liveForm.value?.toolCallId
@@ -5314,7 +5334,7 @@ function formQueueTotal(): number {
  * 乐观终态并记决策时刻；未知结局保持排队/PENDING、只落原因，未收敛前不会重复回灌。
  */
 function onQueuedFormCancel(toolCallId: string): void {
-  if (ai.isBusinessWriteBlocked) {
+  if (ai.isBusinessWriteBlocked || isSessionExpiredReadOnly.value) {
     return
   }
   keepCurrentCardExpanded(toolCallId)
@@ -5636,6 +5656,7 @@ function retryIdentity(): void {
 async function checkPassiveSessionExpiry(): Promise<void> {
   const state = await ai.checkSessionStatus()
   if (state === 'EXPIRED' || state === 'PURGED') {
+    ai.applySessionExpiry(state === 'PURGED' ? 'purged' : 'expired')
     ai.noteSessionExpiredOnce()
   }
 }

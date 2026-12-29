@@ -97,7 +97,7 @@ beforeEach(() => {
 })
 
 describe('N03 返修 · 仅切换过期状态时同一行即时失效', () => {
-  it('HITL：ALIVE 渲染后切 expired，拒绝/批准同一行立即 disabled，零请求草稿不变', async () => {
+  it('HITL：ALIVE 渲染后切 expired，取消/提交按钮消失，零请求草稿不变', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     const wrapper = await mountPanel()
@@ -115,11 +115,9 @@ describe('N03 返修 · 仅切换过期状态时同一行即时失效', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="session-expired-readonly"]').exists()).toBe(true)
-    for (const button of wrapper.findAll('[data-testid="gate-actions"] button')) {
-      expect(button.attributes('disabled')).toBeDefined()
-    }
-
-    await wrapper.findAll('[data-testid="gate-actions"] button')[1]!.trigger('click')
+    expect(wrapper.findAll('[data-testid="gate-actions"] button')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="stop-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="park-waiting"]').exists()).toBe(false)
     expect(api.confirm).not.toHaveBeenCalled()
     expect(store.composerDraft).toBe('N03时序草稿-保留')
     wrapper.unmount()
@@ -151,7 +149,7 @@ describe('N03 返修 · 仅切换过期状态时同一行即时失效', () => {
     wrapper.unmount()
   })
 
-  it('PURGED：ALIVE 渲染后切 purged，HITL 与排队 GF 取消同一行立即 disabled', async () => {
+  it('PURGED：ALIVE 渲染后切 purged，HITL 与排队 GF 按钮立即消失', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     const wrapper = await mountPanel()
@@ -171,11 +169,8 @@ describe('N03 返修 · 仅切换过期状态时同一行即时失效', () => {
     store.sessionExpiryState = 'purged'
     await flushPromises()
 
-    for (const button of wrapper.findAll('[data-testid="gate-actions"] button')) {
-      expect(button.attributes('disabled')).toBeDefined()
-    }
-    expect(wrapper.get('[data-testid="gf-queue-cancel"]').attributes('disabled')).toBeDefined()
-    await wrapper.get('[data-testid="gf-queue-cancel"]').trigger('click')
+    expect(wrapper.findAll('[data-testid="gate-actions"] button')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="gf-queue-cancel"]').exists()).toBe(false)
     expect(api.frontendToolResult).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -187,10 +182,11 @@ describe('N03 返修 · 仅切换过期状态时同一行即时失效', () => {
     store.messages = [hitlMessage()]
     store.sessionExpiryState = 'expired'
     await flushPromises()
-    expect(wrapper.findAll('[data-testid="gate-actions"] button')[1]!.attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('[data-testid="gate-actions"] button')).toHaveLength(0)
 
     store.sessionExpiryState = 'unknown'
     await flushPromises()
+    expect(wrapper.findAll('[data-testid="gate-actions"] button')).toHaveLength(2)
     expect(wrapper.findAll('[data-testid="gate-actions"] button')[1]!.attributes('disabled')).toBeUndefined()
     expect(wrapper.find('[data-testid="session-expired-readonly"]').exists()).toBe(false)
 
