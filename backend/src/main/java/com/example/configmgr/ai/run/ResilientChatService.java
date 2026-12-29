@@ -4761,7 +4761,8 @@ public class ResilientChatService {
 
     private boolean hasTerminalRecoveryIdentity(RunSnapshot snapshot) {
         TenantUser identity = RequestContextUtils.currentOrNull();
-        return identity != null && identity.tenantId() == snapshot.getTenantId() && identity.userId() == snapshot.getUserId();
+        return identity != null && Objects.equals(identity.tenantId(), snapshot.getTenantId())
+                && Objects.equals(identity.userId(), snapshot.getUserId());
     }
 
     private SseChatEmitter terminalRecoveryEmitter(RunSnapshot snapshot) {

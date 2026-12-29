@@ -43,6 +43,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -762,7 +763,8 @@ public class AiSessionPurgeService {
             return false;
         }
         TenantUser identity = RequestContextUtils.require();
-        return snapshot.getTenantId() == identity.tenantId() && snapshot.getUserId() == identity.userId();
+        return Objects.equals(snapshot.getTenantId(), identity.tenantId())
+                && Objects.equals(snapshot.getUserId(), identity.userId());
     }
 
     private List<String> stagingKeys(String sessionId) {

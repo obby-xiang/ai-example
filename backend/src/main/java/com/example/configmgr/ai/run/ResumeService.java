@@ -1607,7 +1607,8 @@ public class ResumeService {
     private boolean isCrossIdentityTerminalRecovery(RunSnapshot snapshot) {
         TenantUser identity = RequestContextUtils.currentOrNull();
         return RunSnapshot.DONE.equals(snapshot.getStatus()) && identity != null
-                && (identity.tenantId() != snapshot.getTenantId() || identity.userId() != snapshot.getUserId());
+                && (ObjectUtils.notEqual(identity.tenantId(), snapshot.getTenantId())
+                || ObjectUtils.notEqual(identity.userId(), snapshot.getUserId()));
     }
 
     private ResumeResult terminalResumeResult(ResumeState state) {

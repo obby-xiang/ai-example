@@ -884,6 +884,72 @@
           "reason": "最终暂存 2 文件均为 v4 covered 文档（AGENTS.md、docs/delivery/development-standards.md），standards 实算指纹 sha256:250d340c62e05030f809328a41e61a7d4465f024ee367fd1168ddc2c28ba89b0；工作树 BASE/主仓/远端 main 均 d9ec9b0f，批准 diff SHA-256 1997567c… 与实际一致；全文件复核无旧非空拆箱例外残留、无前后矛盾；staged git diff --cached --check RC=0；DeepSeek 与 K3 审查均 APPROVED；提交前执行完整 pre-commit 未绕过；仅文档不执行测试/构建/IDEA/真实服务，NOT_RUN 已如实记录。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:d83f9d9085681caabafa81abeaa5868549ac62fc0b2b0053d0c28605d5683191",
+      "status": "reviewed",
+      "reason": "本批为三处 RunSnapshot 可空包装身份字段拆箱 NPE 修复的最终暂存逐文件逐 hunk 审查：worktree wrapper-npe-fix-worktree 已从 BASE d9ec9b0f 唯一 stash e76ff3a9 后 ff-only 对齐主仓 21cd13de 并精确 pop 无冲突，对齐前后含新测试 diff SHA-256 均为 09c58880…。暂存 4 文件（+133/-3）：v4 covered=3 个后端生产 Java，新增测试 WrapperIdentityComparisonNullSafetyTest.java 按 v4 排除。核心变更仅三处身份比较：AiSessionPurgeService.isBelongsToCurrentIdentity 由 Long==long 拆箱改为 Objects.equals（新增 java.util.Objects import）；ResilientChatService.hasTerminalRecoveryIdentity 由原始与 Long== 拆箱改为 Objects.equals；ResumeService.isCrossIdentityTerminalRecovery 由 != 拆箱改为正向 ObjectUtils.notEqual（保留 DONE 与 identity != null 前置）。null 身份字段语义为 purge 不归属 false、terminal recovery 不匹配 false、resume 跨身份 true，消除 Long.longValue NPE，非 null 同身份/不同身份结果与既有一致，未改其他业务分支/日志/协议/配置/依赖。测试使用缓存区间外 Long（TENANT=1001L、USER=1002L、不同身份 2001L/2002L）符合现行 §2.1 测试口径，三处 null NPE、同/不同身份、无上下文、非 DONE 断言不变。证据：DeepSeek R2 与 K3 R2 均 APPROVED；IDEA Reformat(optimizeImports=false) 返回 ok 且三生产文件 SHA-256 不变（44aef180…/0ac3e095…/0ae94192…）；RED 3 跑 3 Errors 均为 Long.longValue NPE（wrapper-npe-fix-red.log）；R2 GREEN 3/3（wrapper-npe-fix-r2-green.log）、相关 132/132（wrapper-npe-fix-r2-related.log）；clean compile 413 文件 BUILD SUCCESS 与最终 compile BUILD SUCCESS；扩展 149 测试 4 失败 6 错误均在四个既有测试类并于主仓 clean 当前 HEAD 复现同名同因；git diff --check HEAD RC=0；standards 实算指纹 sha256:d83f9d90… 匹配，提交前执行完整 pre-commit 未绕过；全量测试/真实服务/浏览器/模型 NOT_RUN。",
+      "reviewedAt": "2026-12-29T15:19:20+08:00",
+      "reviewer": "agent-2118（DeepSeek/deepseek-flash）提交执行者，对最终暂存 3 个纳管生产 Java 文件逐文件逐 hunk 复核（DeepSeek R2 与 K3 R2 均 APPROVED）",
+      "specChanges": [
+        {
+          "change": "RunSnapshot 的可空 Long 身份字段（getTenantId/getUserId）与 TenantUser 原始 long 的三处身份值比较改用 Objects.equals/ObjectUtils.notEqual：AiSessionPurgeService.isBelongsToCurrentIdentity、ResilientChatService.hasTerminalRecoveryIdentity、ResumeService.isCrossIdentityTerminalRecovery；消除隐式拆箱 NPE，非法/缺失身份按不等处理且不伪造成功或归属。",
+          "reason": "主源码审计确认这三处 RunSnapshot 身份字段可空却直接拆箱比较，规范要求包装对象值比较统一 equals 系列；避免缺失身份时 NPE 并保持既有身份匹配/不匹配语义。",
+          "impact": "仅三处身份判据：purge 对 null/不匹配身份不归属不删（false），terminal recovery 对 null/不匹配身份不允许恢复（false），resume 对 null/不匹配身份在 DONE 时判定跨身份（true）；非 null 相等/不匹配、snapshot==null、identity==null、DONE 前置与其他调用链分支保持。"
+        },
+        {
+          "change": "新增聚焦测试 WrapperIdentityComparisonNullSafetyTest 使用缓存区间外 Long 身份值（1001/1002/2001/2002），覆盖三处 tenantId/userId=null 的 NPE 复现与同/不同身份、无上下文、非 DONE 值语义。",
+          "reason": "按开发规范比较规则测试口径，包装类型需使用缓存区间外实例且不得以字面量/缓存内实例相等结果作为合规证据。",
+          "impact": "仅测试代码与证据，不改变生产行为、协议或配置。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 hasTerminalRecoveryIdentity 一处：identity != null && Objects.equals(identity.tenantId(), snapshot.getTenantId()) && Objects.equals(identity.userId(), snapshot.getUserId())，替代原原始 long 与可空 Long 的 == 拆箱；identity==null 仍短路 false，snapshot 身份任一 null 时 Objects.equals 返回 false（不恢复），同身份 true、不同身份 false；未改其他分支、日志、恢复或流处理逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 isCrossIdentityTerminalRecovery 一处：在 RunSnapshot.DONE.equals(snapshot.getStatus()) && identity != null 前置内，将 identity.tenantId() != snapshot.getTenantId() || identity.userId() != snapshot.getUserId() 改为正向 ObjectUtils.notEqual(...) || ObjectUtils.notEqual(...)（未用 !Objects.equals）；snapshot 身份任一 null 时按不等返回跨身份 true，同身份 false、不同身份 true，非 DONE/无身份 false；不删应用 DONE/identity 前置及其他 resume 分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对两处：新增 java.util.Objects import（按既有字母序置于 Map 后）；isBelongsToCurrentIdentity 保留 snapshot==null 返回 false 与 RequestContextUtils.require() 后，将 snapshot.getTenantId() == identity.tenantId() && snapshot.getUserId() == identity.userId() 改为 Objects.equals(...) && Objects.equals(...)；snapshot 身份任一 null 返回 false（不归属不删），非 null 相等 true、不匹配 false；未改调用方 warning/跳过/删除分支或其他逻辑。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未改 pom/依赖清单；复用既有 JDK Objects.equals、Apache Commons Lang ObjectUtils.notEqual（ResumeService/AiSessionPurgeService 已依赖），无新依赖或平行工具类；未手写判空比较模板。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "3 个纳管 Java 文件执行 IDEA Reformat(optimizeImports=false) 返回 ok，字节 SHA-256 均不变（44aef180…/0ac3e095…/0ae94192…）；遵循现行包装比较规范（Objects.equals 相等、ObjectUtils.notEqual 不等正向方法、未用 !Objects.equals）；clean compile 413 源文件与最终 compile 均 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改 catch、日志文案、异常类型或错误码；三处由隐式拆箱 NPE 改为确定性布尔结果（null 身份按不等处理）符合既有 fail-closed 语义，不吞异常、不输出身份明文或敏感数据，既有 WARN（如 purge 跳过）保持。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "仅后端身份比较逻辑，未修改前端组件、i18n、卡片、ToC 或用户交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE、Redis 键/脚本/锁/租约、并发状态机或模型调用；仅将三处身份值比较改为 equals 系列并避免拆箱，同/不同身份分支与调用链保持。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、字素/代理对截断、SSE 分帧或流式解析；仅三处 Long 身份比较 API 替换。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 4 文件（+133/-3）：v4 covered=3 生产 Java、排除 1 新测试；align 唯一 stash e76ff3a9 后 ff-only 21cd13de 并 pop 无冲突，对齐前后完整 diff SHA-256 均为 09c58880… 与批准 wrapper-npe-fix.diff 一致；RED 3 跑 3 Errors 为 Long.longValue NPE（wrapper-npe-fix-red.log）；R2 GREEN 3/3（wrapper-npe-fix-r2-green.log）、相关 132/132（wrapper-npe-fix-r2-related.log）；测试值使用缓存区间外 Long 符合 §2.1；扩展 149 测试 4 failures/6 errors 与主仓 clean HEAD 21cd13de 同四类同名同因；clean compile 413 文件 BUILD SUCCESS 与最终 compile BUILD SUCCESS；IDEA Reformat ok 三文件哈希不变；git diff --check HEAD RC=0；DeepSeek R2 与 K3 R2 均 APPROVED；check-d6-sync --standards 实算指纹 sha256:d83f9d9085681caabafa81abeaa5868549ac62fc0b2b0053d0c28605d5683191 匹配，提交前执行完整 pre-commit 未绕过；全量测试/真实服务/浏览器/模型 NOT_RUN。"
+        }
+      }
     }
   ]
 }
