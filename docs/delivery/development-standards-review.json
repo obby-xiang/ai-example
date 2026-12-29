@@ -696,6 +696,67 @@
           "reason": "最终暂存 6 文件（5 个 covered 前端生产文件 + 1 个 v4 排除测试），与批准 history-secondary-display.diff/stat 一致；git diff --check HEAD 退出 0；RED log 7 failed/1 passed (8)，GREEN log 10 passed (10)，ai-import-flow 9/9，定向 precheck 4/4，定向 panel 3/3，related 3 failed/41 passed 与主仓 BASE 同一 3 failed 对照；typecheck/lint 空输出 exit 0，build log:89 ✓ built in 28.15s；DeepSeek/K3 均 APPROVED；真实浏览器、真实模型、服务、全量测试、后端编译均为 NOT_RUN，未将未执行项写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:8380f2edab4f39c7996d26895cbf4bff29094886b77da18ad07af833c2015d53",
+      "status": "reviewed",
+      "reason": "本批为历史空正文工具卡恢复最终暂存逐文件逐 hunk 审查：worktree history-empty-text-tool-card-worktree 先保存 pre-align diff/stat/status，唯一 stash 8bb3eeb5 后 ff-only 对齐 41813883 并 pop 无冲突，上游 41813883 的 frontend/src/stores/ai.ts 保留 call.name??空串改动未被覆盖；当前暂存 4 文件，v4 covered 2（frontend/src/stores/ai.ts、docs/test-cases/ai-conversation-create-task.md），排除测试 2（frontend/tests/history-empty-text-tool-card.spec.ts、frontend/tests/parts-residue-cleanup.spec.ts）。生产仅改历史投影：缺 text/null/非字符串段按空串并保留 seq/kind/toolCallId 校验；缺/空/非法 segments 回退 legacyParts 保留单一正文模板与全部工具段并重排 seg；blank-drop 以 message.parts 为准；实时 SSE、后端业务与协议未改。DeepSeek R2 与 K3 均 APPROVED；RED 49 failed|17 passed(66)，GREEN 66 passed(66)，R2 R-150 专项 6 failed|4 passed|47 skipped(57) 且目标用例 passed，9 文件回归 19 failed|215 passed(234) 的 19 条失败集合与 BASE 完全一致（新增红 0、BASE 转绿 9）；vue-tsc/lint/build RC=0，暂存 git diff --check RC=0；standards 实算指纹 sha256:8380f2edab4f39c7996d26895cbf4bff29094886b77da18ad07af833c2015d53 匹配；真实浏览器/真实模型/全量测试/后端编译/IDEA 均为 NOT_RUN（IDEA 按规范仅前端不适用），未把未执行项写成通过。",
+      "reviewedAt": "2026-12-29T12:11:00+08:00",
+      "reviewer": "提交执行者 agent-2117（DeepSeek/deepseek-flash）对最终暂存 4 文件逐文件逐 hunk 自检；DeepSeek history-empty-text-tool-card-deepseek-review-r2.md 与 K3 history-empty-text-tool-card-k3-review.md 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "buildHistoryMessages 历史投影对合法空正文/缺 text 段与工具卡恢复：text/reasoning 段缺 text、null 或非字符串时按空串处理并保留 seq/kind/toolCallId 身份校验；缺 segments、空 segments 或非法 seq/重复 toolCallId/未知 kind 时 orderedHistoryParts 返回 null 并回退 legacyParts，保留正文模板与全部合法工具段；后置 blank-drop 以构建后的 message.parts 为准。",
+          "reason": "服务端 history 完整但模型无可见正文导致 text 段无 text 字段时，前端原 orderedHistoryParts 返回 null 且仅文本/思考兜底无法保留工具段，整条 assistant 被 suppressedHistoryIndexes 抑制；刷新后 start_review 等工具卡消失，需在历史展示投影安全恢复且保持非法段序失败关闭。",
+          "impact": "仅前端历史展示投影（frontend/src/stores/ai.ts）；实时 SSE 帧处理、confirm/chat/frontend_tool_result 写请求、后端、协议和业务状态不变；新增测试覆盖 start_review 待决/成功/取消/PRECHECK_FAILED、其他工具、缺/空 segments、混排、blank-drop、非法段序降级。"
+        },
+        {
+          "change": "R-150 ⑦ 既有测试期望按既定“仅同非空 runId 的连续 ASSISTANT 合并”语义修正为无 runId 不合并（3 条消息、全部合法 parts 保留、镜像回读深度相等），不修改生产合并规则。",
+          "reason": "旧用例在 BASE 因空正文工具段被旧缺陷吞掉而偶然满足 toHaveLength(2)，属于假绿；修复工具卡保留后真实产出 3 条消息暴露旧期望，需要按当前契约更新断言而非恢复吞段。",
+          "impact": "仅 frontend/tests/parts-residue-cleanup.spec.ts 一处测试期望；生产合并规则、其他 R-150 既有失败与产品行为不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅追加 §40 共 6 条用例口径（历史空正文/缺 text 段与工具卡恢复：start_review 四状态、其他工具、缺/空 segments/仅工具、连续混排、blank-drop 按 parts、非法历史安全降级），每条实际证据标注 Vitest 与真实浏览器/真实模型 NOT_RUN；未改写既有 §1-§39 内容。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对 5 处历史投影改动：orderedHistoryParts 注释与空 segments 返回 null（:4602-4606）、缺/null/非字符串 text 归空串并保留 seq/kind/toolCallId 校验（:4641-4651）、buildHistoryMessages 段序回退注释（:6553-6555）、legacyParts 保留单一正文模板与全部工具段并重排 seg（:6711-6725）、blank-drop 改以 message.parts 判定（:6803-6813）；中间 41813883 的 call.name??空串改动保持，未改实时 SSE、confirm/chat 写路径、后端或状态机。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批前端生产改动复用既有 isBlankText/legacyParts/MessagePart 投影结构，未修改 package.json、锁文件或新增依赖，未另写解析器或第二套状态机；R-150 测试仅使用既有 store.loadHistory 与镜像存储 helper。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅修改前端 TypeScript 历史投影与测试/用例文档，无 Java 或后端文件；前端按既有工具链记录 vue-tsc --noEmit、eslint src、node scripts/build.mjs 均 RC=0，IDEA Format 按规范不用于前端。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改 catch、日志、异常类型与用户可见错误码；orderedHistoryParts 非法输入仍返回 null 由既有安全路径降级而不抛异常，不改变日志脱敏与异常收口。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "历史刷新后空正文/缺 text 的 assistant 不再被抑制，保留既有 StartReviewCard 只读/待决展示与选择 102 提交、成功只读 102、取消只读空候选、PRECHECK_FAILED 普通失败卡及其他工具既有卡片；未改 AiPanel 模板、文案、卡片状态机或前端交互结构。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改后端、API/SSE 帧、前端实时帧处理、Redis、锁、并发或 confirm/chat/frontend_tool_result 写请求；仅修复 loadHistory 的本地历史投影，R-150 测试验证无 runId 不合并而合并规则未改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析；缺 text 规范为空串只作用于历史展示段对象，不改变文本截断与协议流。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 4 文件（v4 covered 2 + 排除测试 2），standards 实算指纹 sha256:8380f2edab4f39c7996d26895cbf4bff29094886b77da18ad07af833c2015d53；对齐 pre-align diff/stat/status 已保存、唯一 stash 8bb3eeb5 后 ff-only 41813883 并 pop 无冲突；RED 49 failed|17 passed(66)、GREEN 66 passed(66)、R-150 专项 6 failed|4 passed|47 skipped(57) 含 ⑦ passed、9 文件回归 19 failed|215 passed(234) 且 19 失败集合与 BASE 完全一致（新增红 0、BASE 转绿 9）；typecheck/lint/build RC=0，git diff --check 暂存 RC=0；DeepSeek R2 与 K3 均 APPROVED；提交前执行完整 pre-commit 未绕过；真实浏览器/真实模型/全量测试/后端编译/IDEA 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

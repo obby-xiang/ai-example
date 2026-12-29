@@ -1301,7 +1301,7 @@ describe('R-150：loadHistory 连续 ASSISTANT 合并（同一用户轮内，遇
     expect((store.messages[1] as ChatMessage).content).toBe('有内容')
   })
 
-  it('⑦ 式镜像深度相等：合并形态经镜像写盘后再走 loadHistory，parts 深度相等', async () => {
+  it('⑦ 式镜像深度相等：无 runId 不合并（USER + 工具 ASSISTANT + 文本 ASSISTANT），全部合法 parts 保留且镜像回读深度相等', async () => {
     const store = useAiStore()
     const sid = store.sessionId
     api.history.mockResolvedValue({
@@ -1322,7 +1322,17 @@ describe('R-150：loadHistory 连续 ASSISTANT 合并（同一用户轮内，遇
 
     await store.loadHistory()
     const viaBackend = JSON.parse(JSON.stringify(store.messages.map((message) => message.parts)))
-    expect(store.messages).toHaveLength(2) // 合并已发生
+    // 既定语义：仅同非空 runId 的连续 ASSISTANT 合并；两条均无 runId，严格不合并。
+    expect(store.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'assistant'])
+    expect(store.messages).toHaveLength(3)
+    expect(store.messages.map((message) => message.id)).toEqual(['history-0', 'history-1', 'history-3'])
+    const toolMessage = store.messages[1] as ChatMessage
+    expect(toolMessage.parts.map((part) => part.kind)).toEqual(['tool']) // 空白 text 不产出空前导段
+    expect(toolPartsOf(toolMessage)).toHaveLength(1)
+    expect(toolPartsOf(toolMessage)[0]).toMatchObject({ toolCallId: 'h1', result: 'ok' })
+    const textMessage = store.messages[2] as ChatMessage
+    expect(textMessage.parts.map((part) => part.kind)).toEqual(['text'])
+    expect((textMessage.parts[0] as { text: string }).text).toBe('补充')
 
     sessionStorage.setItem(mirrorStorageKey(sid), JSON.stringify({
       v: 2,
@@ -1332,6 +1342,7 @@ describe('R-150：loadHistory 连续 ASSISTANT 合并（同一用户轮内，遇
     }))
     await store.loadHistory()
 
+    expect(store.messages).toHaveLength(3)
     expect(JSON.parse(JSON.stringify(store.messages.map((message) => message.parts)))).toEqual(viaBackend)
   })
 

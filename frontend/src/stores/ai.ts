@@ -4602,12 +4602,14 @@ type HistoryToolCall = NonNullable<AiHistoryMessage['toolCalls']>[number]
 type IdentifiedHistoryToolCall = HistoryToolCall & { id: string }
 
 /**
- * 只按 `segments` 的真实帧序建段；缺失/结构非法返回 null，由调用方走不含工具序的文本兜底。
+ * 只按 `segments` 的真实帧序建段；缺失/空数组/结构非法返回 null，由调用方回退 legacyParts
+ * 保留正文与工具段（不按聚合字段重建工具顺序）。合法的 text/reasoning 段缺 text 或为 null/非字符串
+ * 时按空串处理，不因此废弃整条段序；seq/kind/tool 身份校验仍失败关闭。
  * `text` / `toolCalls` 只提供旧聚合字段的展示模板。归档裁剪后 segments 缺 reasoning 时，
  * 用该条目真实 `reasoningContent` 补回一个无精确时间/顺序证据的思考段；已有 reasoning 段不重复补。
  */
 function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): MessagePart[] | null {
-    if (!Array.isArray(item.segments)) {
+    if (!Array.isArray(item.segments) || item.segments.length === 0) {
         return null
     }
     const tools = new Map<string, ToolPart>()
@@ -4639,14 +4641,14 @@ function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): M
             parts.push({...tool, ...persistentIdentity})
             continue
         }
-        if ((segment.kind !== 'text' && segment.kind !== 'reasoning') || typeof segment.text !== 'string') {
+        if (segment.kind !== 'text' && segment.kind !== 'reasoning') {
             return null
         }
         const template = fallback.find((part) => part.kind === segment.kind)
         parts.push({
             ...(template ?? {kind: segment.kind, text: '', streaming: false}),
             kind: segment.kind,
-            text: segment.text,
+            text: typeof segment.text === 'string' ? segment.text : '',
             streaming: false,
             ...(segment.kind === 'reasoning' ? {
                 startedAt: toSafeEpochMs(segment.startedAt) ?? undefined,
@@ -6551,7 +6553,8 @@ export const useAiStore = defineStore('ai', {
                     return []
                 }
                 const role: ChatMessage['role'] = roleOf(item.type)
-                // 段序只认 segments；无 segments / 校验失败时只保留文本类段，不按聚合字段重建工具顺序。
+                // 段序只认 segments；无 segments / 空 segments / 校验失败时回退 legacyParts，保留正文与工具段，
+                // 不按聚合字段重建工具顺序。
                 // result 由 TOOL 条目的 toolResponses 按稳定 id 回填；历史条目没有待决语义，
                 // 故 requiresAction=false；投影由 deriveProjections 一次产出，不手工拼 content / toolRuns。
                 // status/kind2 双口径——载荷 `toolCallStates[call.id]` 有 outcome/status ⇒
@@ -6708,14 +6711,18 @@ export const useAiStore = defineStore('ai', {
                     legacyParts
                 )
                 const ordered = orderedParts !== null && orderedParts.length > 0 ? orderedParts : null
-                // 无 segments 时只取单一文本类段：非空正文 → 非空思考 → 空正文 → 空思考。
-                // 先判非空是 C188 停止态的关键：history 会为无调用的空正文保留空 text 段，
-                // 若直接按 kind 取 text，会把同一轮唯一的非空 reasoning 丢掉（刷新后只剩“已停止”）。
+                // 无可用段序时回退 legacyParts：正文仍按非空正文 → 非空思考 → 空正文 → 空思考取单一模板
+                // （C188 停止态的关键：无调用空正文要保留同一轮唯一的非空 reasoning），同时保留全部工具段，
+                // 不再只取单一文本而把工具卡一起吞掉。
                 const fallbackPart = legacyParts.find((part) => part.kind === 'text' && !isBlankText(part.text))
                     ?? legacyParts.find((part) => part.kind === 'reasoning' && !isBlankText(part.text))
                     ?? legacyParts.find((part) => part.kind === 'text')
                     ?? legacyParts.find((part) => part.kind === 'reasoning')
-                const parts = ordered ?? (fallbackPart ? [{...fallbackPart, seg: 0}] : [])
+                const fallbackParts = [
+                    ...(fallbackPart ? [fallbackPart] : []),
+                    ...legacyParts.filter((part) => part.kind === 'tool')
+                ].map((part, seg) => ({...part, seg}))
+                const parts = ordered ?? fallbackParts
                 if (parts.length === 0) {
                     // 本条的段全被隐藏（例如整条只带一张槽位放行的幻影表单卡）⇒ 不产空消息；
                     // 下标登记给合并 pass，保证"按位游标"与 `entries` 不错位。
@@ -6796,11 +6803,11 @@ export const useAiStore = defineStore('ai', {
                     mergedMessages.push(message)
                     continue
                 }
-                const calls = item.toolCalls ?? []
-                // 只带思考正文或失败事实的 assistant 都不是可丢弃的"空白条目"。
-                const blankReasoning = typeof item.reasoningContent !== 'string'
-                    || isBlankText(item.reasoningContent)
-                if (calls.length === 0 && isBlankText(item.text) && blankReasoning
+                // blank-drop 以构建后的 message.parts 为准：仅含空白 text/reasoning 且无错误事实的 assistant
+                // 才是可丢弃的空白条目；含工具段或非空正文/思考的条目不得因 message 级聚合字段为空被丢弃。
+                const blankParts = message.parts.every((part) =>
+                    (part.kind === 'text' || part.kind === 'reasoning') && isBlankText(part.text))
+                if (blankParts
                     && isNil(message.errorCard) && isNil(message.code) && (typeof message.transcriptDegraded !== 'boolean' || !message.transcriptDegraded)) {
                     continue // 空白条目仅丢弃，不额外断开同 run 合并窗
                 }
