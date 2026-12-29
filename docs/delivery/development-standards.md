@@ -42,7 +42,7 @@
 | 首尾 | 有序集合 `getFirst()`/`getLast()`；数组用 `ArrayUtils.get` 或显式边界校验 | `get(0)`、`get(size()-1)`、`a[0]`、`a[a.length-1]` |
 | 相等/不等 | 相等用 `Objects.equals` 或 `Strings.CS.equals`（对 String 语义相同），不等用 `ObjectUtils.notEqual`，Boolean 三态用 `BooleanUtils`，忽略大小写用 `Strings.CI.equals` | 未判空直接 `equals`、包装类型用 `==`、把 `Objects.equals` 与 `Strings.CS.equals` 互相返工、把 `ObjectUtils.notEqual` 改成 `!Objects.equals` |
 
-- 上表是默认映射。仅当业务明确只区分 `null` 与非 `null`，且公共工具没有对应语义时，才可直接判 `null`，并在审查中说明；不得用直接 `isEmpty()`/`size()`/`length` 代替项目自有容器/DTO 的空值或长度判断。基本类型、枚举、明确的引用同一性比较及框架重写契约可例外，但必须说明依据。公共工具与语言级 API 都能正确表达时，以语义清晰、空值安全和减少改动为原则；既有正确写法不属于问题，禁止为统一风格或“精简”反复改写。
+- 上表是默认映射。仅当业务明确只区分 `null` 与非 `null`，且公共工具没有对应语义时，才可直接判 `null`，并在审查中说明；不得用直接 `isEmpty()`/`size()`/`length` 代替项目自有容器/DTO 的空值或长度判断。基本类型、枚举常量、Class 对象、明确的引用同一性比较可直接使用 `==`/`!=`，无需逐处说明依据；框架重写契约按官方语义执行并在审查中说明来源。公共工具与语言级 API 都能正确表达时，以语义清晰、空值安全和减少改动为原则；既有正确写法不属于问题，禁止为统一风格或“精简”反复改写。
 - **正向方法优先**：前后端生产代码中，对 String、Collection、Map、数组及项目自有容器/DTO 等判断，凡通用库或项目公共工具已经提供覆盖目标语义的正向方法，必须在按官方契约核对重载、`null`、空值和类型语义一致后直接调用正向方法，不得再用 `!` 包裹反向方法表达同一语义，也不得为套规则新增同义正向方法。例如 `!CollectionUtils.isEmpty(x)` 写 `CollectionUtils.isNotEmpty(x)`；`!StringUtils.isBlank(x)` 写 `StringUtils.isNotBlank(x)`；`!StringUtils.isEmpty(x)` 写 `StringUtils.isNotEmpty(x)`；反向的双重否定同样必须改为正向方法：`!CollectionUtils.isNotEmpty(x)` 写 `CollectionUtils.isEmpty(x)`；`!StringUtils.isNotBlank(x)` 写 `StringUtils.isBlank(x)`；`!StringUtils.isNotEmpty(x)` 写 `StringUtils.isEmpty(x)`；Map/Array 同理。`ObjectUtils.notEqual` 就是“不等”语义的正向方法，`!Objects.equals` 同样禁止。只有库没有等价正向方法，或 `!` 作用于整个复合表达式（如 `!(A && B)`）且改写会改变短路或副作用语义时，才可保留 `!`；复合表达式中的单一操作数仍须使用正向方法。本条不改变下述框架/库标准 API 与重写契约豁免，已有正确正向写法不得返工；既有生产代码中的此类否定写法纳入全量规范排查与整改，但不属于“既有正确写法不得返工”的保护范围，整改前后实现逻辑必须一致。
 - 框架/库标准 API 与重写契约（如 `Optional.isEmpty()/isPresent()`、`Page.isEmpty()`、`MultipartFile.isEmpty()`、`StringBuilder.length()`）按其官方语义直接使用，不属于本禁令；项目自有容器/DTO 不因名称相似而豁免。若这些 API 返回集合/Map/数组，仍须遵守 §3.1。
 - 公共库确无对应能力时，必须先查对应库的官方源码/文档确认缺口，再使用语言或框架的最小标准能力，并在审查中说明；不得另写同名工具类、复制库源码或引入第二套平行工具库。
@@ -50,6 +50,9 @@
 - `Optional` 只承载**单个非容器值**（可含 DTO、字符串、数值等）的缺失语义；不得用于集合、Map、数组返回值，也不得用 `Optional` 包装空容器规避空返回规则；其具体使用边界另行规范。
 - 空值归一、默认值和包装同样必须复用语义匹配的公共方法，不得手写 `x == null ? empty : x` 等同义分支。例如按实际类型使用 `CollectionUtils.emptyIfNull`、`ListUtils.emptyIfNull`、`ListUtils.defaultIfNull`、`MapUtils.emptyIfNull`、`ArrayUtils.nullToEmpty`、`ObjectUtils.defaultIfNull`；使用前必须核对空实现的可变性、默认值类型和返回契约，不得为套工具方法改变原有语义。
 - 对象值与字符串相等比较使用 `Objects.equals(xxx, yyy)`；对 String 也可用 `Strings.CS.equals`，二者语义相同，不得互相返工。不等比较使用 `ObjectUtils.notEqual(xxx, yyy)`，不得重复手写一方判空后再调用 `equals` 的模板逻辑，也不得把 `ObjectUtils.notEqual` 展开成 `!Objects.equals`。基本类型、枚举和明确的引用同一性比较不受此限，不得把值相等与引用相等混用。
+- **等号/不等号（`==`/`!=`）边界**：String 值比较禁止使用 `==`/`!=`：相等使用 `Objects.equals` 或 `Strings.CS.equals`，不等使用 `ObjectUtils.notEqual`，忽略大小写比较统一使用 `Strings.CI.equals`；需要忽略大小写的不等语义时对该 API 结果取反，不得使用大小写敏感的 `ObjectUtils.notEqual` 替代（该取反属于上述正向方法优先条款中库无等效正向方法时的允许例外）；不得把 String `!=` 机械改写为 `==` 加 `Objects.equals`（也不得改写为 `!Objects.equals`）；字面量、常量池或 `intern()` 产生的偶发相等不能作为值比较依据。两个包装对象的值比较禁止使用 `==`/`!=`，必须使用 `Objects.equals`/`ObjectUtils.notEqual`；Boolean 三态仍按 §3.5 使用 `BooleanUtils`，不因本条改为 `Boolean.TRUE.equals`。两个原始类型之间允许 `==`/`!=`；一侧为原始类型、另一侧为包装类型时，在确认包装侧非 `null` 后允许按值比较，未判空拆箱触发 NPE 禁止；不同包装类型（如 `Integer` 与 `Long`）不得把 `Objects.equals` 当作数值相等判断（类型不同返回 `false`），需要跨类型数值比较时按非空后的原始类型或对应 `compare` 处理。
+- **身份、枚举与 Class 比较**：枚举常量、`Class` 对象（含 `==`/`!=`、`getClass() == X.class`、`instanceof`）、`== null`、哨兵、锁/租约、CAS/`AtomicReference` 期望引用、`Cycle`/bucket/代次身份令牌以及明确的引用同一性判断必须使用 `==`/`!=`，不得机械改写成 `Objects.equals`/`ObjectUtils.notEqual`；这些比较不按值相等规则返工。基本类型和框架重写契约按其官方语义保留。
+- **比较规则测试口径**：验证 `==`/`!=` 边界的用例必须显式声明两侧操作数类型，字符串使用非 `intern()` 实例、包装类型使用缓存区间外实例（如两个 `Integer.valueOf(128)`），并覆盖 `null` 边界；枚举、`Class` 与明确引用身份保留正向 `==`/`!=` 用例，不得以字面量或缓存内实例的相等结果作为合规证据。
 - 对象复制、资源与线程池关闭等常见能力同样先查公共库。例如当前 Guava 提供 `MoreExecutors.shutdownAndAwaitTermination` 时，不得另写一套相同关闭流程；库能力不能满足本项目的异常保序或多资源释放要求时，只补缺口，不重复实现已有部分。
 - 不得复制库源码、另写同名工具类或引入第二套并行工具库来绕过该顺序。
 - 字符串截断、拼接、前后缀、填充、大小写、替换、切分与去空白的专用映射见 §2.3。
@@ -237,6 +240,7 @@
 - 涉及 JSON 序列化或反序列化的实体，其 JSON 字段名称必须通过 `@JsonProperty` 显式声明并保持稳定；字段、record 组件、构造器参数及属性访问器均不得依赖 Java 字段名或方法名隐式推导。重命名字段、方法或类时不得改变既有 `@JsonProperty` 值，并同步检查重复属性和派生 getter。
 - 能够使用项目已有 Lombok 等价实现时，不得手写重复的 getter、setter、构造器、`toString` 或 builder。替换前必须核对访问级别、惰性初始化、继承、Jackson/JPA 和 `toString` 语义。
 - 禁止使用 Lombok 自动生成 `equals` / `hashCode`：不得使用 `@EqualsAndHashCode`，也不得使用 `@Data`、`@Value` 等会隐式生成这两个方法的组合注解。业务确实涉及相等性判断时，必须手动覆写 `equals` 和 `hashCode` 并保持二者契约一致；不涉及相等性判断时不得覆写，也不得通过 Lombok 或 IDE 模板额外生成。
+- 本条自动生成禁令仅约束 Lombok 及 IDE 模板；Java `record` 的语言级 `equals`/`hashCode` 按组件值比较（同一 record 类型，不是引用身份），record 值比较使用 `equals`/`Objects.equals`，不得用 `==` 代替；数组组件按数组引用比较。需要按数组内容比较时必须显式覆写 `equals` 与 `hashCode` 并保持契约一致；作为身份令牌使用的对象不得改为 record 的值相等语义。
 - JSON 序列化和 `toString`（包括 Lombok、record 或其他框架自动生成）不得泄露明文密钥、密码、令牌、私钥、证书、连接串、会话凭据、个人信息或其他敏感信息。敏感字段必须从 JSON 输出中排除，可使用 `@JsonIgnore`；`toString` 默认按白名单输出安全字段，Lombok 使用 `@ToString(onlyExplicitlyIncluded = true)` 配合 `@ToString.Include`，或使用 `@ToString.Exclude` 排除敏感字段。record 自动 `toString` 会包含全部组件，存在敏感组件时必须手动提供安全的 `toString`。
 - 不得仅依赖字段命名、全局 Jackson 配置或“不会记录日志”的假设防止泄露；新增或修改实体时必须检查序列化、继承、派生属性和 `toString` 的实际输出面。确需持久化敏感配置时必须经过既有加密边界，不得把明文序列化结果用于 API、日志、异常或排障输出。
 - 项目业务数据、用户展示数据及非模型状态的 JSON 序列化统一使用 `com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER` 静态常量。REST 自动响应、SSE、页面 Transcript、会话口子及普通业务状态必须共用该实例；`AiJsonUtils` 是普通工具类，不是 Spring Bean。
@@ -257,7 +261,7 @@
 - 外部输入、数据库记录、模型返回和 Redis 数据中的业务必填字段（包括 name/id）必须先校验存在、非空白及必需格式；缺失、空白或非法时按当前输入边界失败关闭，不得流入后续请求、业务事实或持久化。对可空字段及其集合/Map，必须先完成空值判断再调用 contains/get/put 等成员方法；不得直接解引用可空容器，也不得以默认值掩盖必填字段缺失。
 - Null 性注解只能使用 Spring 的 `@NonNull` / `@Nullable`，禁止使用 Lombok、JetBrains、JSpecify、SpotBugs 等其他组件的 Null 性注解，也不得新增另一套注解依赖。已确认非空的参数、返回值、字段和 record 组件应使用 Spring `@NonNull` 显式标记；注解不能替代外部输入、持久化数据和反序列化边界的实际校验。
 - 对已经具有明确 Spring `@NonNull` 契约的内部参数，调用方不得传 `null`，被调方法内部不再重复添加仅校验该契约的冗余分支、异常或默认值包装；不得为保留重复校验而省略必要注解。外部输入、HTTP/RPC、持久化、反序列化、框架反射及不受项目约束的第三方调用边界仍须按实际风险校验，契约不稳定或调用链尚未核实前不得删除现有防护。精简目标是消除重复而非削弱校验，每处删除都必须核对完整调用链和失败语义。
-- 基本类型与包装类型之间发生拆箱、比较、算术、条件判断或方法引用时，必须先处理包装类型为 `null` 的场景；包装对象比较不得误用引用相等代替值相等。
+- 基本类型与包装类型之间发生拆箱、比较、算术、条件判断或方法引用时，必须先处理包装类型为 `null` 的场景；包装对象比较不得误用引用相等代替值相等；String、包装对象、原始类型、枚举、Class 与引用身份的 `==`/`!=` 完整边界见 §2.1。
 - `Boolean` 三态不得直接用于 `if`、三元表达式或其他布尔条件，必须按 `null` 语义使用 Apache Commons Lang `BooleanUtils`：`isTrue`/`isFalse` 只匹配对应布尔值；`isNotTrue`/`isNotFalse` **包含 `null`**（即 `isNotTrue(null)=true`、`isNotFalse(null)=true`）；需要默认值时用 `toBooleanDefaultIfNull`；外部 String/int 转 `Boolean` 且需保留未知 `null` 时用 `toBooleanObject`，已有 `Boolean` 直接传递；`negate`、`and`/`or`/`xor` 按语义使用，基本 `boolean` 比较可用 `BooleanUtils.compare`，三态比较用 `Boolean.compare` 或显式 `Comparator` 空值规则。
 - 为统一三态写法，禁止 `Boolean.TRUE.equals(...)`/`Boolean.FALSE.equals(...)`（并非这些写法本身有语义缺陷）；禁止未经判空的 `booleanValue()`、包装 `Boolean` 用 `==`、裸 `Boolean.parseBoolean`，以及把未知 `null` 静默伪造成确定 false/true；基本 `boolean` 本身不存在 `null`，不需要包装工具或空值分支。
 - 基本类型本身不可能为 `null`，不得增加无意义的判空；将包装类型转换为基本类型前必须完成空值归一或显式拒绝，且不得把未知状态静默伪造成确定事实。

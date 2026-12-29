@@ -757,6 +757,72 @@
           "reason": "最终暂存 4 文件（v4 covered 2 + 排除测试 2），standards 实算指纹 sha256:8380f2edab4f39c7996d26895cbf4bff29094886b77da18ad07af833c2015d53；对齐 pre-align diff/stat/status 已保存、唯一 stash 8bb3eeb5 后 ff-only 41813883 并 pop 无冲突；RED 49 failed|17 passed(66)、GREEN 66 passed(66)、R-150 专项 6 failed|4 passed|47 skipped(57) 含 ⑦ passed、9 文件回归 19 failed|215 passed(234) 且 19 失败集合与 BASE 完全一致（新增红 0、BASE 转绿 9）；typecheck/lint/build RC=0，git diff --check 暂存 RC=0；DeepSeek R2 与 K3 均 APPROVED；提交前执行完整 pre-commit 未绕过；真实浏览器/真实模型/全量测试/后端编译/IDEA 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:12743cd3a00fd4defc24498f97afb47379f1c1b35aa97f5bf9b78d65c337ddd4",
+      "status": "reviewed",
+      "reason": "本批为等号比较开发规范最终暂存逐文件逐 hunk 审查：worktree equality-standards-worktree 先保存 pre-align diff/stat/status，唯一 stash b7f9f3ae 后 ff-only 对齐 4d3f7e35 并 pop 无冲突，diff SHA-256 520b3e51… 与批准 equality-standards.diff 一致；当前暂存 2 文件均为 covered 文档（AGENTS.md、docs/delivery/development-standards.md），无测试/生产/依赖变更。规范补齐 String 相等/不等/忽略大小写、两侧包装对象比较、原始类型与单侧拆箱 NPE、不同包装类型、身份/枚举/Class 例外、record 组件值语义及数组组件、测试类型/非 interned/缓存外/null 口径；明确 B1 文案纠正：String 相等 Objects.equals/Strings.CS.equals、不等 ObjectUtils.notEqual、禁止 != 改写为 == 加 Objects.equals/!Objects.equals；B2 文案纠正：忽略大小写统一 Strings.CI.equals，需要不等时对该 API 结果取反，不得使用大小写敏感的 ObjectUtils.notEqual 替代，并注明符合正向方法无等效正向方法例外；AGENTS 摘要同步 String/包装比较与 record/Lombok 禁令边界。DeepSeek R3 与 K3 R2 均 APPROVED；全文件复核无剩余 String 比较口径冲突；git diff --cached --check RC=0；standards 实算指纹 sha256:12743cd3a00fd4defc24498f97afb47379f1c1b35aa97f5bf9b78d65c337ddd4 匹配；仅文档，不执行 IDEA/测试/构建，真实服务/浏览器/模型亦 NOT_RUN，未把未执行项写成通过。",
+      "reviewedAt": "2026-12-29T12:20:30+08:00",
+      "reviewer": "提交执行者 agent-2117（DeepSeek/deepseek-flash）对最终暂存 2 文件逐文件逐 hunk 自检；DeepSeek equality-standards-deepseek-review-r3.md 与 K3 equality-standards-k3-review-r2.md 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "开发规范 §2.1 增加 `==`/`!=` 比较边界与身份/测试口径：String 相等使用 Objects.equals 或 Strings.CS.equals、不等使用 ObjectUtils.notEqual、忽略大小写统一 Strings.CI.equals（需要不等语义时对该 API 结果取反，不得使用大小写敏感的 ObjectUtils.notEqual 替代，符合无等效正向方法例外）；两侧包装对象禁止 `==`/`!=` 并使用 Objects.equals/ObjectUtils.notEqual（Boolean 三态仍 BooleanUtils）；两侧原始类型允许按值比较，一侧原始一侧包装在包装侧确认非 null 后按值比较、未判空拆箱 NPE 禁止；不同包装类型不以 Objects.equals 当数值相等；枚举/Class/哨兵/锁租约/CAS/Cycle/bucket/代次与明确引用身份必须 `==`/`!=`；测试显式声明两侧类型并使用非 interned/缓存区间外实例与 null 边界。",
+          "reason": "原规范已有 Objects.equals/Strings.CS.equals/BooleanUtils 主框架，但缺 String `==` 明确禁令、包装/原始/单侧拆箱比较矩阵、身份例外与测试断言口径；按批准方案最小补充并保持既有正向方法条款。",
+          "impact": "仅开发规范与 AGENTS 摘要文档；无生产、测试、配置或依赖变化；既有 BooleanUtils、废弃 StringUtils 迁移、Lombok 与其他规范不变。"
+        },
+        {
+          "change": "§3.4 补充 Java record 语言级 equals/hashCode 按组件值比较（非引用身份）、数组组件按数组引用、需要按内容比较必须显式覆写 equals/hashCode 保持契约一致、身份令牌不得改为 record 值相等语义；明确 Lombok/IDE 自动生成禁令不约束 record 语言生成，并同步 AGENTS 摘要。",
+          "reason": "避免“禁止隐式 equals/hashCode”被误解为禁用 Java record 正确语言语义，同时明确组件值/数组引用与身份令牌边界。",
+          "impact": "仅文档口径；record 优先规则、敏感 toString 与生产代码不变。"
+        },
+        {
+          "change": "纠正 B1/B2 两处规范文案：String 区分大小写相等/不等分别对应 Objects.equals/Strings.CS.equals 与 ObjectUtils.notEqual，禁止把 `!=` 机械改写为 `==` 加 Objects.equals 或 `!Objects.equals`；忽略大小写统一 Strings.CI.equals，需要不等时对结果取反且不得使用大小写敏感的 ObjectUtils.notEqual 替代。",
+          "reason": "K3 终审 B1 与 DeepSeek R2 B2 分别指出普通 String 不等与忽略大小写不等原表述冲突/语义错误；按批准返修最小修正并全文件复核。",
+          "impact": "仅两份文档文案，保持既有正向方法等条款与其他规范不变，无生产行为变化。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅改两处摘要：:44 补充 String 值比较与两侧包装对象禁止 `==`/`!=`、String 相等 Objects.equals/Strings.CS.equals、不等 ObjectUtils.notEqual、两侧包装用 Objects.equals/ObjectUtils.notEqual、原始及单侧非空拆箱按值、枚举/Class/身份保留 `==`/`!=` 与 BooleanUtils 三态；:49 明确 Lombok/IDE 隐式 equals/hashCode 禁令不适用于 Java record 语言生成按组件值比较语义、数组组件按引用、需内容比较显式覆写；未改其他条目。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对 5 处：:45 明确基本类型/枚举常量/Class/身份可直接 `==`/`!=` 无需逐处说明依据并保留框架重写契约官方语义；:53 新增 `==`/`!=` 完整边界（String 相等/不等/忽略大小写、包装矩阵、原始与单侧拆箱 NPE、不同包装类型）；:54 新增身份/枚举/Class/哨兵/锁租约/CAS/Cycle/bucket/代次必须 `==`/`!=`；:55 新增测试类型/非 interned/缓存外/null 口径；:243 新增 record 组件值与数组引用语义及 Lombok/IDE 界限；:264 §3.5 加 §2.1 交叉引用；全文件复核 43/46/49/52/53/54/243/264 无 String 比较口径冲突，B1/B2 已关闭。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未修改依赖清单、pom 或锁文件；文档规范新增比较边界复用既有 JDK Objects 与 Apache Commons Lang Strings.ObjectUtils/BooleanUtils 等既有能力，未引入新依赖、平行工具库或手写替代，与既有工具映射 :43/:49 一致。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本批直接修订 java-api-style 相等/包装/record 规则，逐条核对与既有 BooleanUtils 三态、Optional 非容器单值、Lombok 禁令、50 行/复杂度等条款无冲突；仅文档，无 Java 源文件变更，IDEA Format 与编译均不适用并 NOT_RUN。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改 catch、日志、异常类型、错误码或脱敏实现；仅开发规范比较规则与 AGENTS 摘要文档，不涉及日志异常运行路径。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批未修改前端组件、用户文案、i18n、卡片或交互行为；仅开发规范与 AGENTS 摘要文档。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批未修改 API/SSE、Redis、并发、锁、状态机或模型调用逻辑；文档比较规则不改变协议或运行期状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析；仅比较规范文档，不改变文本编码或截断语义。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 2 文件均为 v4 covered 文档（AGENTS.md、docs/delivery/development-standards.md），standards 实算指纹 sha256:12743cd3a00fd4defc24498f97afb47379f1c1b35aa97f5bf9b78d65c337ddd4；对齐 pre-align diff/stat/status 已保存、唯一 stash b7f9f3ae 后 ff-only 4d3f7e35 并 pop 无冲突，diff SHA-256 520b3e51… 与批准一致；全文件复核无剩余 String 比较口径冲突；git diff --cached --check RC=0；DeepSeek R3 与 K3 R2 均 APPROVED；提交前执行完整 pre-commit 未绕过；仅文档不执行测试/构建，真实服务/浏览器/模型 NOT_RUN。"
+        }
+      }
     }
   ]
 }

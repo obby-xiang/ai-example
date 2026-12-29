@@ -41,12 +41,12 @@ D6 迁移指南及 `d6-review.json` 仅作历史参考，保留正文和已有�
 - 字符串截断、拼接、前后缀、填充、大小写、替换、切分和去空白按规范 §2.3 复用公共方法，不得为套工具改变空值、文本、标记或协议语义。
 - 用户可见截断、分页和 Excel 工作表名必须保证 Unicode/grapheme 安全；模型协议只在解析后的字符串字段截断，HTML/XSS 使用专用组件。
 - 集合、Map、数组不得返回 `null`；`Optional` 只承载单个非容器值，外部来源对象先明确空值、可变性和所有权。
-- `Boolean` 三态按 `null` 语义使用 `BooleanUtils`；禁止包装类型 `==`、未判空拆箱及把未知静默伪造成确定布尔值。
+- `Boolean` 三态按 `null` 语义使用 `BooleanUtils`；String 值比较与两侧包装对象值比较禁止 `==`/`!=`（String 相等用 `Objects.equals`/`Strings.CS.equals`、不等用 `ObjectUtils.notEqual`；两侧包装对象用 `Objects.equals`/`ObjectUtils.notEqual`），原始类型之间及一侧原始一侧包装在包装侧确认非 `null` 后按值比较，枚举/Class/明确引用身份保留 `==`/`!=`，禁止未判空拆箱及把未知静默伪造成确定布尔值（规范 §2.1/§3.5）。
 - 非重写布尔方法/函数使用规定前缀；框架或重写契约例外须在审查中说明。
 - 所有 `catch` 必须记录 WARN 及以上并保留 `Throwable` 与上下文，仅符合上层统一记录条件的立即重抛可免重复；正常业务分支不得以异常作控制流。
 - 高频日志限流只使用规范 §3.4/§4.1 允许的布尔放行或有界去重，DEBUG/TRACE 逐条直出，不得掩盖持续失败或未知结局。
 - 日志参数化、脱敏且不打印原始上游响应体或完整 Prompt；`ExcerptGuard` 已删除且不提供替代脱敏器，启动与运行告警逐条分析。
-- 不可变载体优先 Java `record`，框架不适配时优先 Lombok；禁止隐式 `equals/hashCode` 和敏感字段进入自动 `toString`。
+- 不可变载体优先 Java `record`，框架不适配时优先 Lombok；禁止 Lombok/IDE 隐式生成 `equals/hashCode`（Java `record` 语言生成按组件值比较的语义除外，数组组件按引用，需内容比较须显式覆写）和敏感字段进入自动 `toString`。
 - Null 性注解只使用 Spring `@NonNull`/`@Nullable`；内部非空契约不重复校验，外部输入、持久化、反序列化和框架边界仍须实际校验。
 - JDK 21 顺序集合首尾使用 `getFirst()`/`getLast()`；判断和循环块显式 `{}`；Java 方法最多 50 行、圈复杂度最多 20。
 - Javadoc 使用多行块注释；注释须简洁并同步当前行为；代码文件使用 UTF-8 和空格缩进，禁止 Tab。
