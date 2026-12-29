@@ -823,6 +823,67 @@
           "reason": "最终暂存 2 文件均为 v4 covered 文档（AGENTS.md、docs/delivery/development-standards.md），standards 实算指纹 sha256:12743cd3a00fd4defc24498f97afb47379f1c1b35aa97f5bf9b78d65c337ddd4；对齐 pre-align diff/stat/status 已保存、唯一 stash b7f9f3ae 后 ff-only 4d3f7e35 并 pop 无冲突，diff SHA-256 520b3e51… 与批准一致；全文件复核无剩余 String 比较口径冲突；git diff --cached --check RC=0；DeepSeek R3 与 K3 R2 均 APPROVED；提交前执行完整 pre-commit 未绕过；仅文档不执行测试/构建，真实服务/浏览器/模型 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:250d340c62e05030f809328a41e61a7d4465f024ee367fd1168ddc2c28ba89b0",
+      "status": "reviewed",
+      "reason": "本批为包装严格比较规范最终暂存逐文件逐 hunk 审查：worktree equality-wrapper-strict-worktree BASE/HEAD d9ec9b0f79f6f92dd5852b7d067cbb4df95eae86，主仓与远端 main 同为 d9ec9b0f 且主仓 status 0 行；批准 equality-wrapper-strict.diff SHA-256 1997567ce8f67ed957e7e43978791affc1c05388dcb5f4a96904658a7e7459e7 与实际 diff 一致；当前暂存 2 文件均为 v4 covered 文档（AGENTS.md、docs/delivery/development-standards.md），无测试/生产/依赖变更。规范按用户新裁决收紧：凡包装对象参与值比较，无论另一侧为包装对象还是原始类型，禁止 ==/!= 或隐式拆箱，统一使用 Objects.equals/ObjectUtils.notEqual 避免隐式拆箱与 NPE，移除了单侧原始-包装确认非空后允许 ==/!= 的旧例外；保留原始类型之间 ==/!=、Boolean 三态 BooleanUtils、BigDecimal 按 compareTo、枚举/Class/CAS/哨兵/锁租约/Cycle/bucket/代次身份 ==/!=、String 相等 Objects.equals/Strings.CS.equals、不等 ObjectUtils.notEqual、忽略大小写 Strings.CI.equals（不等结果取反符合无等效正向方法例外）、record 语言级组件值语义和 Lombok 自动生成禁令边界；测试口径新增包装对象与包装对象、包装对象与原始类型及 null 边界。DeepSeek 与 K3 审查均 APPROVED；全文件复核无旧非空拆箱例外残留；staged git diff --cached --check RC=0；standards 实算指纹 sha256:250d340c62e05030f809328a41e61a7d4465f024ee367fd1168ddc2c28ba89b0 匹配；仅文档，不执行 IDEA/测试/构建/真实服务，NOT_RUN 已如实记录。",
+      "reviewedAt": "2026-12-29T14:54:10+08:00",
+      "reviewer": "提交执行者 agent-2117（DeepSeek/deepseek-flash）对最终暂存 2 文件逐文件逐 hunk 自检；DeepSeek equality-wrapper-strict-deepseek-review.md 与 K3 equality-wrapper-strict-k3-review.md 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "开发规范 §2.1（:53）与 §3.5（:264）收紧包装类型值比较：凡包装对象参与值比较，无论另一侧是包装对象还是原始类型，禁止使用 `==`/`!=` 或隐式拆箱，统一使用 Objects.equals/ObjectUtils.notEqual，避免隐式拆箱与 NPE；移除原“一侧原始一侧包装在包装侧确认非 null 后允许按值比较”的例外；补充 BigDecimal 数值比较按 compareTo；保留原始类型之间 `==`/`!=`、Boolean 三态 BooleanUtils、枚举/Class/哨兵/锁租约/CAS/Cycle/bucket/代次身份 `==`/`!=`、不同包装类型不以 Objects.equals 作数值相等及 String 相等/不等/忽略大小写口径。",
+          "reason": "用户新裁决要求凡涉及包装对象的值比较统一使用 equals 系列方法，不再允许非空后拆箱 `==`/`!=` 例外，以统一规范并降低隐式拆箱 NPE 风险。",
+          "impact": "仅开发规范与 AGENTS 摘要文档；无生产代码、测试、配置或依赖改动；既有 String、枚举/Class/身份、record、BooleanUtils 与其他规范条款保持。"
+        },
+        {
+          "change": "开发规范 §2.1 比较规则测试口径（:55）补充覆盖包装对象与包装对象、包装对象与原始类型及 null 边界；AGENTS.md:44 摘要同步包装对象参与值比较统一 Objects.equals/ObjectUtils.notEqual、避免隐式拆箱与 NPE、BigDecimal 按 compareTo 与原始/身份例外，移除单侧非空拆箱按值比较表述。",
+          "reason": "使测试证据与 AGENTS 摘要同新规范口径一致，避免摘要继续残留旧例外或测试漏覆盖单侧包装-原始组合。",
+          "impact": "仅文档测试口径与 AGENTS 摘要；不改变其他规范章节或生产行为。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅改 :44 一处摘要：Boolean 三态使用 BooleanUtils；String 值比较与凡包装对象参与的值比较禁止 `==`/`!=`（String 相等 Objects.equals/Strings.CS.equals、不等 ObjectUtils.notEqual；包装对象参与值比较统一 Objects.equals/ObjectUtils.notEqual，避免隐式拆箱与 NPE；BigDecimal 按 compareTo）；原始类型之间保留 `==`/`!=`，枚举/Class/明确引用身份保留 `==`/`!=`，禁止未判空拆箱与未知静默伪造成确定布尔值；未改其他摘要。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 处：:53 将包装比较改为凡包装对象参与值比较（无论另一侧包装或原始类型）禁止 `==`/`!=` 或隐式拆箱、统一 Objects.equals/ObjectUtils.notEqual 并补充 BigDecimal compareTo，保留 String 相等/不等/忽略大小写、BooleanUtils、原始类型允许 `==`/`!=`、不同包装类型比较及身份例外；:55 测试口径新增包装-包装、包装-原始及 null 边界；:264 §3.5 同步包装值比较 equals 系列与 NPE 避免并保留拆箱 null 前置；:54 身份/枚举/Class、:243 record 语义、:242 Lombok 禁令及其他条款未改；全文件复核无已删除的非空拆箱例外残留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未修改依赖清单、pom 或锁文件；规范新增口径复用既有 JDK Objects、Apache Commons Lang Strings/ObjectUtils/BooleanUtils 及 BigDecimal.compareTo，不引入新依赖或平行工具库，与既有工具映射 :43/:49 一致。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本批直接修订 java-api-style 包装比较与测试口径，逐条核对与 BooleanUtils 三态、String 相等/不等/忽略大小写、身份/枚举/Class/record/Lombok 规则无冲突；仅文档，无 Java 源文件改动，IDEA Format 与编译均不适用并 NOT_RUN。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改 catch、日志、异常类型、错误码或脱敏实现；仅开发规范比较规则与 AGENTS 摘要文档，不涉及日志异常路径。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批未修改前端组件、用户文案、i18n、卡片或交互行为；仅开发规范与 AGENTS 摘要文档。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批未修改 API/SSE、Redis、并发、锁、状态机或模型调用逻辑；文档比较规则不改变协议或运行期状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析；仅比较规范文档，不改变文本编码或截断语义。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 2 文件均为 v4 covered 文档（AGENTS.md、docs/delivery/development-standards.md），standards 实算指纹 sha256:250d340c62e05030f809328a41e61a7d4465f024ee367fd1168ddc2c28ba89b0；工作树 BASE/主仓/远端 main 均 d9ec9b0f，批准 diff SHA-256 1997567c… 与实际一致；全文件复核无旧非空拆箱例外残留、无前后矛盾；staged git diff --cached --check RC=0；DeepSeek 与 K3 审查均 APPROVED；提交前执行完整 pre-commit 未绕过；仅文档不执行测试/构建/IDEA/真实服务，NOT_RUN 已如实记录。"
+        }
+      }
     }
   ]
 }
