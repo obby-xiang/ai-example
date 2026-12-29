@@ -13,7 +13,12 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.ai.session.AiConversationVersionException;
+import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.SessionExpiredException;
+import com.example.configmgr.common.SessionPurgedException;
 import com.example.configmgr.common.jackson.JsonValues;
 import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
@@ -573,6 +578,54 @@ public class StartupResumeRunner {
     }
 
     /**
+     * 后台候选/到期收敛/取消/续跑前的会话主版本判定：仅 CURRENT 允许；缺失/非法/不可知一律 false。
+     */
+    private boolean isConversationVersionCurrent(RunSnapshot snapshot) {
+        if (snapshot == null || !RunContextScope.isUsable(snapshot.getTenantId(), snapshot.getUserId())) {
+            return false;
+        }
+        try {
+            this.store.requireCurrentConversationVersion(snapshot.getSessionId(), snapshot.getTenantId(),
+                    snapshot.getUserId());
+            return true;
+        } catch (AiConversationVersionException | AiStateUnavailableException | SessionPurgedException
+                 | SessionExpiredException | CodedIllegalArgumentException ex) {
+            log.warn("startup resume candidate skipped: conversation version not current runId={} sessionId={}",
+                    snapshot.getRunId(), snapshot.getSessionId(), ex);
+            return false;
+        } catch (RuntimeException ex) {
+            log.warn("startup resume candidate skipped: conversation version evaluation failed runId={}",
+                    snapshot.getRunId(), ex);
+            return false;
+        }
+    }
+
+    private boolean isConversationVersionCurrent(String runId, long tenantId, long userId) {
+        if (StringUtils.isBlank(runId)) {
+            return false;
+        }
+        RunSnapshot snapshot;
+        try {
+            snapshot = this.store.get(runId, tenantId, userId);
+        } catch (RuntimeException ex) {
+            log.warn("startup resume candidate snapshot read failed runId={} (skip all writes)", runId, ex);
+            return false;
+        }
+        return isConversationVersionCurrent(snapshot);
+    }
+
+    private static Map<String, Object> conversationVersionSkipItem(String runId, String status, long tenantId,
+                                                                   long userId) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("runId", runId);
+        item.put("tenantId", tenantId);
+        item.put("userId", userId);
+        item.put("status", status);
+        item.put("reason", "VERSION_NOT_CURRENT");
+        return item;
+    }
+
+    /**
      * <b>运行期低频死轮扫描</b>（批次8B / Task 12 Step 3）：把"没有驾驶方、但仍有活要干"的轮次交给
      * 与启动扫描<b>同一条</b>续跑路径。
      *
@@ -759,6 +812,9 @@ public class StartupResumeRunner {
     private int convergeStartupExpiry(RunKeyScope.IndexRef ref) {
         try {
             RunSnapshot snapshot = requireSnapshotContext(ref.runId(), ref.tenantId(), ref.userId());
+            if (!isConversationVersionCurrent(snapshot)) {
+                return 0;
+            }
             try (RunContextScope.Scope ignored = RunContextScope.open(
                     new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
                 return this.confirmGate.convergeExpiredParkedFrontend(ref.runId());
@@ -858,6 +914,10 @@ public class StartupResumeRunner {
             result.skipped().add(discoveryErrorSkipItem(runId, status, tenantId, userId, run));
             return;
         }
+        if (!isConversationVersionCurrent(runId, tenantId, userId)) {
+            result.skipped().add(conversationVersionSkipItem(runId, status, tenantId, userId));
+            return;
+        }
         if (mode == Mode.STARTUP && expired.contains(RunKeyScope.indexMember(tenantId, userId, runId))) {
             return;
         }
@@ -881,7 +941,7 @@ public class StartupResumeRunner {
 
     private void handleSkippedDiscovery(Map<String, Object> run, String runId, String status, long tenantId,
                                         long userId, Mode mode, Discovery discovery, PipelineResult result) {
-        if (discovery == Discovery.TERMINAL) {
+        if (discovery == Discovery.TERMINAL && isConversationVersionCurrent(runId, tenantId, userId)) {
             try {
                 this.resumeService.reconcileTerminalFrame(runId, tenantId, userId, "startup-runtime-scan");
             } catch (RuntimeException ex) {
@@ -1124,7 +1184,8 @@ public class StartupResumeRunner {
     }
 
     private void scheduleLeaseHeldFollowUp(String runId, long tenantId, long userId, boolean forceTakeover) {
-        if (StringUtils.isBlank(runId) || this.followUpClosed) {
+        if (StringUtils.isBlank(runId) || this.followUpClosed
+                || !isConversationVersionCurrent(runId, tenantId, userId)) {
             return;
         }
         if (this.recoveryWorkQueue == null) {
@@ -1145,6 +1206,10 @@ public class StartupResumeRunner {
                                                  long dueAtMs, int attempt, boolean onlyIfAbsent) {
         if (this.recoveryWorkQueue == null) {
             return null;
+        }
+        if (!isConversationVersionCurrent(runId, tenantId, userId)) {
+            return RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_CHAINS,
+                    "conversation version not current");
         }
         RecoveryChain chain = RecoveryChain.startupFollowUp(dueAtMs, attempt, forceTakeover);
         TenantUser identity = new TenantUser(tenantId, userId);
@@ -1168,6 +1233,9 @@ public class StartupResumeRunner {
         long tenantId = context.identity().tenantId();
         long userId = context.identity().userId();
         String runId = context.runId();
+        if (!isConversationVersionCurrent(runId, tenantId, userId)) {
+            return;
+        }
         AiTrace.bind(runId, null);
         ResumeService.ResumeResult result;
         try {
@@ -1682,6 +1750,10 @@ public class StartupResumeRunner {
     private ResumeService.ResumeResult resumeWithRunIdentity(String runId, boolean takeover, long tenantId,
                                                              long userId) {
         RunSnapshot snapshot = requireSnapshotContext(runId, tenantId, userId);
+        if (!isConversationVersionCurrent(snapshot)) {
+            return new ResumeService.ResumeResult(ResumeService.Outcome.STATE_UNKNOWN,
+                    Map.of("runId", runId, "resumed", false, "reason", "VERSION_NOT_CURRENT"));
+        }
         try (RunContextScope.Scope ignored = RunContextScope.open(
                 new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
             return this.resumeService.resume(runId, takeover);
@@ -1695,6 +1767,9 @@ public class StartupResumeRunner {
      */
     private ResumeService.CancelFinalize cancelWithRunIdentity(String runId, long tenantId, long userId) {
         RunSnapshot snapshot = requireSnapshotContext(runId, tenantId, userId);
+        if (!isConversationVersionCurrent(snapshot)) {
+            return null;
+        }
         try (RunContextScope.Scope ignored = RunContextScope.open(
                 new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
             return this.resumeService.cancelConfirmed(runId);
@@ -1711,6 +1786,9 @@ public class StartupResumeRunner {
     private int expireParkedWithRunIdentity(String runId, long tenantId, long userId) {
         try {
             RunSnapshot snapshot = requireSnapshotContext(runId, tenantId, userId);
+            if (!isConversationVersionCurrent(snapshot)) {
+                return 0;
+            }
             try (RunContextScope.Scope ignored = RunContextScope.open(
                     new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
                 return this.confirmGate == null ? 0 : this.confirmGate.convergeExpiredParkedFrontend(runId);

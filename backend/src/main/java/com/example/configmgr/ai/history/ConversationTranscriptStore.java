@@ -3,6 +3,7 @@ package com.example.configmgr.ai.history;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
 import com.example.configmgr.ai.run.SessionActivityRenewal;
+import com.example.configmgr.ai.session.AiConversationVersionGuard;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
@@ -300,6 +301,7 @@ public class ConversationTranscriptStore {
 
     private final StringRedisTemplate redis;
 
+    private final AiConversationVersionGuard conversationVersionGuard;
 
     @Autowired(required = false)
     private SessionPurgeGuard purgeGuard;
@@ -324,6 +326,7 @@ public class ConversationTranscriptStore {
     ConversationTranscriptStore(StringRedisTemplate redis, Duration ttl, int maxEntries,
                                 long maxBytes) {
         this.redis = redis;
+        this.conversationVersionGuard = new AiConversationVersionGuard(redis);
         this.ttl = AiProperties.effectiveSessionContentTtl(ttl);
         this.maxEntries = Math.max(1, maxEntries);
         this.maxBytes = Math.max(1L, maxBytes);
@@ -417,6 +420,8 @@ public class ConversationTranscriptStore {
     }
 
     public ReadPage readPage(String sessionId, long tenantId, long userId, Long before, Integer limit) {
+        AiConversationVersionGuard.VersionDecision versionDecision =
+                this.conversationVersionGuard.requireDirectReadAllowed(sessionId, tenantId, userId);
         if (this.ttl == null || this.ttl.isZero() || this.ttl.isNegative()) {
             return ReadPage.EMPTY;
         }
@@ -439,7 +444,8 @@ public class ConversationTranscriptStore {
                 }
             }
         }
-        if (this.activityRenewal != null) {
+        if (this.activityRenewal != null
+                && versionDecision == AiConversationVersionGuard.VersionDecision.CURRENT) {
             this.activityRenewal.isActivityRenewed(tenantId, userId, sessionId, null, dataKey(sessionId, tenantId, userId));
         }
         return new ReadPage(List.copyOf(entries), longValue(raw.get(1)), longValue(raw.getFirst()),

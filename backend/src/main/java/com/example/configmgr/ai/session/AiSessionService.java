@@ -53,18 +53,17 @@ import java.util.regex.Pattern;
  * 跨租户/跨用户即使 sessionId 相同也落在不同键上，互不可见。
  * 身份缺失时拼键直接失败：不存在不含身份段的会话记录键。
  *
- * <h2>为什么"校验"其实是"创建或续期"</h2>
- * 会话号由后端发号（{@code POST /api/ai/session}，毫秒时间戳），但对话入口仍接受调用方带来的
- * {@code sessionId}（必须是正十进制 {@code long} 字符串，见 {@link #requireValidSessionId(String)}）：
- * 校验语义是"存在则续期、不存在则登记"（首聊即登记，重复请求幂等）。
+ * <h2>受控新建与只读存在性检查</h2>
+ * 会话号由后端发号（{@code POST /api/ai/session}，毫秒时间戳），对话入口仍接受调用方带来的
+ * {@code sessionId}（必须是正十进制 {@code long} 字符串，见 {@link #requireValidSessionId(String)}）。
+ * 只有发号入口的 {@link #register}（Redis {@code SET NX EX}）可以写入带当前主版本的新锚点；
+ * {@link #hasExistingSession} / {@link #hasSession} 等存在性读取不再隐式登记或续期。
  * 登记结局有两种口径：{@link #register} 回三态（{@link Registration}，发号入口用），
- * {@link #hasExistingSession} 回布尔（{@code true = 已存在}，对话路径用；登记失败按"首次登记"处理，
- * 只影响日志取证）。
+ * {@link #hasExistingSession} 回布尔（{@code true = 已存在}，读取失败按不存在处理，只影响日志取证）。
  *
- * <h2>撞号保护（写一次 + 只续期）</h2>
- * 登记走 Redis 原子 {@code SET NX EX}：键不存在才写，已存在<b>只刷新 TTL、不重写记录</b>。
- * 因此发号若撞上已有号，旧会话的归属与内容原样保留，{@link #register} 报
- * {@link Registration#EXISTED} 让发号入口<b>换号重取</b>（有界），绝不会把两条会话静默合并成一条。
+ * <h2>撞号保护（写一次，不覆盖不续期）</h2>
+ * 登记走 Redis 原子 {@code SET NX EX}：键不存在才写；已存在直接报 {@link Registration#EXISTED}，
+ * 不覆盖版本、不续期，让发号入口<b>换号重取</b>（有界），绝不会把两条会话静默合并成一条或为旧锚点回填版本。
  * 登记失败（Redis 不可用）与"新建成功"必须分开报告（{@link Registration#UNAVAILABLE}）：
  * 把没登记报成已创建，会让发号入口 200 返回一个本实例之外并不存在的会话号。
  */
@@ -115,6 +114,8 @@ public class AiSessionService {
 
     private final AiProperties properties;
 
+    private final AiConversationVersionGuard conversationVersionGuard;
+
     @Autowired(required = false)
     private SessionActivityRenewal activityRenewal;
 
@@ -122,6 +123,7 @@ public class AiSessionService {
     public AiSessionService(StringRedisTemplate redis, AiProperties properties) {
         this.redis = redis;
         this.properties = properties;
+        this.conversationVersionGuard = new AiConversationVersionGuard(redis);
     }
 
     /**
@@ -148,11 +150,11 @@ public class AiSessionService {
     }
 
     /**
-     * 校验并续期会话（滑动 TTL），身份取当前 {@link RequestContextUtils} 上下文。
+     * 只读检查会话锚点是否已存在，身份取当前 {@link RequestContextUtils} 上下文。
      *
-     * <p>没有上下文 = 失败：不生成无身份会话记录。
+     * <p>不登记、不续期、不写任何键；没有上下文 = 失败：不生成无身份会话记录。
      *
-     * @return true = 该 sessionId 此前已存在（续期）；false = 首次登记
+     * @return true = 该 sessionId 已存在；false = 不存在（或读取失败，只影响日志取证）
      */
     public boolean hasExistingSession(String sessionId) {
         return isRegisteredSessionExisting(sessionId, RequestContextUtils.require());
@@ -187,9 +189,10 @@ public class AiSessionService {
      * 登记会话并报告<b>结局</b>（发号入口 {@code POST /api/ai/session} 的唯一登记口）。
      *
      * <p>归属只认服务端传入的 {@code tenantId/userId}，不读客户端请求体 ——
-     * 否则前端可以自报另一个租户。写路径与 {@link #hasExistingSession} 完全相同（{@code SET NX EX} +
-     * 已存在只续期），区别只在异常：这里如实回 {@link Registration#UNAVAILABLE}，
-     * 而不是压成与"首次登记"同义的 {@code false}。
+     * 否则前端可以自报另一个租户。只以 {@code SET NX EX} 写入带当前主版本的新锚点：
+     * 已存在（撞号）直接回 {@link Registration#EXISTED}，不覆盖版本、不续期，
+     * 由发号入口换号重取；登记失败回 {@link Registration#UNAVAILABLE}，
+     * 不压成与"首次登记"同义的 {@code false}。
      */
     public Registration register(String sessionId, long tenantId, long userId) {
         return registerInternal(sessionId, new TenantUser(tenantId, userId));
@@ -207,7 +210,7 @@ public class AiSessionService {
             if (BooleanUtils.isTrue(this.redis.opsForValue().setIfAbsent(key, valueOf(sessionId, identity), ttl))) {
                 return Registration.CREATED;
             }
-            refreshUserActivity(sessionId, identity);
+            // 已有锚点直接 EXISTED：不覆盖版本、不续期，发号入口换号重取。
             return Registration.EXISTED;
         } catch (Exception ex) {
             // 会话登记失败不应阻断本轮对话：记忆与挂起态各自有键，AI 能力不因此降级。
@@ -218,8 +221,16 @@ public class AiSessionService {
     }
 
     private boolean isRegisteredSessionExisting(String sessionId, TenantUser identity) {
-        // 布尔口径保持原语义：只有"已存在"才是 true；登记失败仍按"首次登记"处理（只影响日志取证）。
-        return registerInternal(sessionId, identity) == Registration.EXISTED;
+        requireValidSessionId(sessionId);
+        try {
+            if (isPurgeGuarded(sessionId, identity)) {
+                return true;
+            }
+            return BooleanUtils.isTrue(this.redis.hasKey(keyFor(sessionId, identity)));
+        } catch (RuntimeException ex) {
+            log.warn("Failed to read session anchor sessionId={}", sessionId, ex);
+            return false;
+        }
     }
 
     static Duration sessionDataTtl(AiProperties properties) {
@@ -241,6 +252,8 @@ public class AiSessionService {
         // 归属随会话记录落 Redis：取证面；隔离本身由键形（身份段）保证。
         value.put("tenantId", identity.tenantId());
         value.put("userId", identity.userId());
+        // 不可变主版本：Integer 序列化为 JSON 整数（Long 会被统一 mapper 写成字符串）。
+        value.put("conversationVersion", Math.toIntExact(AiConversationVersionGuard.CURRENT));
         return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value);
     }
 
@@ -248,7 +261,6 @@ public class AiSessionService {
         requireValidSessionId(sessionId);
         try {
             TenantUser identity = RequestContextUtils.require();
-            refreshUserActivity(sessionId, identity);
             return BooleanUtils.isTrue(this.redis.hasKey(keyFor(sessionId, identity)));
         } catch (Exception ex) {
             log.warn("Failed to read session anchor sessionId={}", sessionId, ex);
@@ -261,22 +273,24 @@ public class AiSessionService {
      *
      * <p>
      * 语义边界：<b>不</b>调用 hasExistingSession/register/refreshUserActivity/touchActiveRun，不写任何键、不续 TTL；
-     * 只读 purge guard（guard/pending）与当前身份下的会话口子。
+     * 只读 purge guard（guard/pending）与当前身份下的会话锚点版本。
      *
-     * @throws AiStateUnavailableException Redis 读失败（状态未知，调用方不得按 EXPIRED 处理）
+     * @throws AiConversationVersionException 合法非当前整数版本（409）或版本缺失/不可解析（503）
+     * @throws AiStateUnavailableException    Redis 读失败（状态未知，调用方不得按 EXPIRED 处理）
      */
     public SessionState status(String sessionId) {
         requireValidSessionId(sessionId);
         TenantUser identity = RequestContextUtils.require();
-        try {
-            if (isPurgeGuarded(sessionId, identity)) {
-                return SessionState.PURGED;
-            }
-            return BooleanUtils.isTrue(this.redis.hasKey(keyFor(sessionId, identity)))
-                    ? SessionState.ALIVE : SessionState.EXPIRED;
-        } catch (RuntimeException ex) {
-            throw new AiStateUnavailableException("Failed to read session status", ex);
-        }
+        AiConversationVersionGuard.VersionDecision decision = this.conversationVersionGuard
+                .evaluate(sessionId, identity.tenantId(), identity.userId());
+        return switch (decision) {
+            case PURGING -> SessionState.PURGED;
+            case CURRENT -> SessionState.ALIVE;
+            case NOT_FOUND -> SessionState.EXPIRED;
+            case UNSUPPORTED -> throw AiConversationVersionException.unsupported(sessionId);
+            case INVALID -> throw AiConversationVersionException.invalid(sessionId);
+            case UNAVAILABLE -> throw new AiStateUnavailableException("Failed to read session status");
+        };
     }
 
     /**
@@ -342,10 +356,10 @@ public class AiSessionService {
     }
 
     private void refreshUserActivity(String sessionId, TenantUser identity) {
-        if (!isValidSessionId(sessionId)) {
+        if (isRetainedPurge(sessionId, identity)) {
             return;
         }
-        if (isRetainedPurge(sessionId, identity)) {
+        if (!isConversationRenewalAllowed(sessionId, identity)) {
             return;
         }
         if (this.activityRenewal != null) {
@@ -354,6 +368,11 @@ public class AiSessionService {
             return;
         }
         this.redis.expire(keyFor(sessionId, identity), sessionDataTtl(this.properties));
+    }
+
+    private boolean isConversationRenewalAllowed(String sessionId, TenantUser identity) {
+        return this.conversationVersionGuard.evaluate(sessionId, identity.tenantId(), identity.userId())
+                == AiConversationVersionGuard.VersionDecision.CURRENT;
     }
 
     @EventListener

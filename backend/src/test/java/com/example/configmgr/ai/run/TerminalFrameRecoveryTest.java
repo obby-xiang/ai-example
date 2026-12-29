@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.common.sse.SseWriteBudget;
@@ -44,7 +45,10 @@ class TerminalFrameRecoveryTest {
 
 	private static final String RUN_ID = "run-terminal-recovery";
 
-	private static final String SESSION_ID = "s-terminal-recovery";
+	private static final String SESSION_ID = "1001";
+
+	private static final String CURRENT_ANCHOR =
+			"{\"sessionId\":\"" + SESSION_ID + "\",\"conversationVersion\":1}";
 
 	private static final long TENANT = 1L;
 
@@ -1239,6 +1243,7 @@ class TerminalFrameRecoveryTest {
 		try {
 			redis.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, TENANT, USER, RUN_ID),
 					this.mapper.writeValueAsString(snapshot));
+			redis.strings.put(AiSessionService.keyFor(SESSION_ID, TENANT, USER), CURRENT_ANCHOR);
 		} catch (Exception ex) {
 			throw new IllegalStateException(ex);
 		}

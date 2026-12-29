@@ -1345,6 +1345,7 @@ let runStreamDriveSeq = 0
 const NON_TRANSIENT_PRE_STREAM_CODES: ReadonlySet<string> = new Set([
     ErrorCode.SESSION_BUSY,
     ErrorCode.SESSION_PURGED,
+    ErrorCode.AI_CONVERSATION_VERSION_UNSUPPORTED,
     ErrorCode.AI_UNAVAILABLE,
     ErrorCode.AI_KEY_MISSING,
     ErrorCode.AI_KEY_UNREADABLE,
@@ -1386,6 +1387,13 @@ function duplicateClientRequestRunId(error: unknown, clientRequestId: string): s
         return null
     }
     return typeof body.runId === 'string' && body.runId !== '' ? body.runId : null
+}
+
+/** 仅精确的 409 + AI_CONVERSATION_VERSION_UNSUPPORTED 才算对话主版本停止。 */
+function isConversationVersionUnsupportedError(error: unknown): boolean {
+    return error instanceof ApiError
+        && error.status === 409
+        && error.code === ErrorCode.AI_CONVERSATION_VERSION_UNSUPPORTED
 }
 
 /** 任意异常 → 视图错误现场（机器码，不含文案）。 */
@@ -4878,6 +4886,7 @@ const NOTICE_SEVERITY: Readonly<Record<string, NoticeSeverity>> = {
     'ai.notice.historyEarlierFailed': 'error',
     'ai.notice.healthProbeFailed': 'warning',
     'ai.notice.sessionPurged': 'warning',
+    'ai.notice.conversationVersionStopped': 'warning',
     'ai.notice.decisionPending': 'warning',
     'ai.notice.runExpired': 'warning',
     'ai.notice.decisionSubmitting': 'warning',
@@ -5298,6 +5307,8 @@ export const useAiStore = defineStore('ai', {
 
         /** 会话过期的本地展示状态（仅本页签；不持久化、不跨页签共享）。 */
         sessionExpiryState: 'unknown' as 'unknown' | 'alive' | 'expired' | 'purged',
+        /** 对话主版本停止的独立只读状态（仅内存，不持久化；仅显式新建会话时复位）。 */
+        versionStopped: false,
         /** 被动检查发现过期后的单条提示（本页签按会话去重；不持久化、不跨页签共享）。 */
         sessionExpiryPrompted: [] as string[],
         /**
@@ -5529,16 +5540,21 @@ export const useAiStore = defineStore('ai', {
             }
             return state.notice
         },
-        /** 恢复在途或持久恢复失败时禁写；已确认终态的 transcript 降级自动补写与对账，不锁新轮。 */
+        /** 集中只读判断：版本停止 / 过期 / 销毁均停止写入，保留历史镜像与显式新建入口。 */
+        isSessionReadOnly(state): boolean {
+            return state.versionStopped
+                || state.sessionExpiryState === 'expired'
+                || state.sessionExpiryState === 'purged'
+        },
+        /** 恢复在途、持久恢复失败或版本停止时禁写；已确认终态的 transcript 降级自动补写与对账，不锁新轮。 */
         isBusinessWriteBlocked(state): boolean {
-            return state.restoringRecovery || state.manualRecovery !== null
+            return state.versionStopped || state.restoringRecovery || state.manualRecovery !== null
                 && state.manualRecovery.reason !== 'transcript-degraded'
                 && state.manualRecovery.reason !== 'archive-window'
         },
-        /** 输入区是否可用（执行中/恢复在途禁发；transcript 降级不锁新轮）。 */
+        /** 输入区是否可用（执行中/恢复在途/只读时禁发；transcript 降级不锁新轮）。 */
         canSend(state): boolean {
-            return !state.loading && !this.isBusinessWriteBlocked
-                && state.sessionExpiryState !== 'expired' && state.sessionExpiryState !== 'purged'
+            return !state.loading && !this.isBusinessWriteBlocked && !this.isSessionReadOnly
         },
         /**
          * 本轮的**视图阶段**（四态，单一判据）。
@@ -5630,7 +5646,7 @@ export const useAiStore = defineStore('ai', {
         /** 准备中只走有界自动探活，耗尽后由统一恢复错误条提供重试。 */
         notePreparingState(runId: string, elapsedMs: number | null): void {
             // 问题3/8：已停止的轮不进入"准备中"（否则 loading 重新锁输入、自动恢复再把它接回来）。
-            if (this.stopped || this.stoppedRunId === runId
+            if (this.versionStopped || this.stopped || this.stoppedRunId === runId
                 || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
                 return
             }
@@ -5645,6 +5661,9 @@ export const useAiStore = defineStore('ai', {
                 'preparing',
                 async () => {
                     if (this.preparingRun === null) {
+                        return true
+                    }
+                    if (!(await this.admitSessionAccess())) {
                         return true
                     }
                     // 自动恢复的 attempt 与手动包装层同款 —— 恢复在途期间
@@ -6115,6 +6134,15 @@ export const useAiStore = defineStore('ai', {
             // Task 4 引导门：history 必须先有后端发号的会话（空 id 不发请求）。
             if (this.sessionId === '' && (await this.ensureSession()) === '') {
                 this.historyLoaded = true
+                return
+            }
+            const sessionIdBeforeGate = this.sessionId
+            const admission = this.admitSessionAccess()
+            if (admission !== true && !(await admission)) {
+                this.historyLoaded = true
+                return
+            }
+            if (this.sessionId !== sessionIdBeforeGate) {
                 return
             }
             const sid = this.sessionId
@@ -6874,6 +6902,9 @@ export const useAiStore = defineStore('ai', {
          * `truncated`（容量裁掉）与本入口的 `hasMore`（还能向前取）是两件事，互不替代。
          */
         async loadEarlierHistory(): Promise<void> {
+            if (this.versionStopped) {
+                return
+            }
             const cursor = this.historyNextCursor
             if (this.historyPageLoading || !this.historyHasMore || cursor === null) {
                 return
@@ -6958,6 +6989,9 @@ export const useAiStore = defineStore('ai', {
             const targetRunId = activeHostRunId ?? ''
             const targetMessageId = activeRoundHostId ?? ''
             const isOwner = (): boolean => this.isSnapshotRecoveryOwned(sessionId, targetRunId, targetMessageId)
+            if (this.versionStopped) {
+                return
+            }
             const operation = beginRecoveryOperation(this)
             try {
                 await this.restoreSuspendedSnapshot(isOwner, preloaded, commitHistory, historyGuard,
@@ -7188,6 +7222,9 @@ export const useAiStore = defineStore('ai', {
                 return valid
             }
             try {
+                if (this.versionStopped) {
+                    return
+                }
                 if (!canCommitHistory()) {
                     return
                 }
@@ -7555,7 +7592,7 @@ export const useAiStore = defineStore('ai', {
             entries: readonly AiRunCurrentEntry[],
             fallbackHostId?: string
         ): number {
-            if (this.stopped || this.stoppedRunId === runId
+            if (this.versionStopped || this.stopped || this.stoppedRunId === runId
                 || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
                 return 0
             }
@@ -7741,7 +7778,7 @@ export const useAiStore = defineStore('ai', {
          */
         async restoreInFlightRound(current: AiRunCurrent): Promise<void> {
             const runId = current.runId
-            if (!runId) {
+            if (!runId || this.versionStopped) {
                 return
             }
             if (this.stopped || this.stoppedRunId === runId
@@ -8086,6 +8123,9 @@ export const useAiStore = defineStore('ai', {
 
         /** 手动重试与自动链共用 DONE 请求代次对账；旧响应不得清除新到的终局标记。 */
         async retryLoadHistory(): Promise<void> {
+            if (!(await this.admitSessionAccess())) {
+                return
+            }
             const previous = this.manualRecovery
             const sessionId = this.sessionId
             const unconfirmed = previous?.reason === 'unconfirmed'
@@ -8582,6 +8622,9 @@ export const useAiStore = defineStore('ai', {
 
         /** 手动重试保留断流原因；只有实际接回或确定终局才清除。 */
         async retryRestoreSnapshot(): Promise<void> {
+            if (!(await this.admitSessionAccess())) {
+                return
+            }
             const previous = this.manualRecovery
             const sessionId = this.sessionId
             const targetHost = activeRoundHostId === null ? null : this.messages.find((item) => item.id === activeRoundHostId)
@@ -8804,6 +8847,9 @@ export const useAiStore = defineStore('ai', {
             // 问题1/8：本端已停掉的那一轮不提供"回到进行中"入口（停止是终态决定）。
             if (this.stoppedRunId === busy.runId) {
                 this.busyRun = null
+                return
+            }
+            if (!(await this.admitSessionAccess())) {
                 return
             }
             this.busyRun = null
@@ -9181,6 +9227,19 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
             }
+            const admission = this.admitSessionAccess()
+            if (admission !== true && !(await admission)) {
+                if (pendingAttachRunId === runId) {
+                    pendingAttachRunId = null
+                }
+                return
+            }
+            if (entrySessionEpoch !== sessionEpoch || entryRoundEpoch !== roundEpoch) {
+                if (pendingAttachRunId === runId) {
+                    pendingAttachRunId = null
+                }
+                return
+            }
             // 问题3/8：已停止的轮（内存停止态 / run 级墓碑）不得被续收复活 ——
             // 不并入、不清 stopped、不重新锁输入。
             if (this.stopped || this.stoppedRunId === runId
@@ -9379,18 +9438,25 @@ export const useAiStore = defineStore('ai', {
          * @param parkedAtDecision 提交那一刻是否处于挂起（`suspended`）—— 由调用方在 await **之前**捕获
          * @param terminalSeqAtDecision 提交那一刻的 {@link roundTerminalSeq} 快照
          */
-        reconnectSuspendedRun(
+        async reconnectSuspendedRun(
             runId: string,
             toolCallId: string,
             parkedAtDecision: boolean,
             terminalSeqAtDecision: number,
             preserveSnapshotRestores = false
-        ): void {
-            if (this.stopped || this.stoppedRunId === runId
+        ): Promise<void> {
+            if (this.versionStopped || this.stopped || this.stoppedRunId === runId
                 || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
                 return
             }
-            void this.checkSessionExpiryOnReconnect()
+            const admission = this.admitSessionAccess()
+            if (admission !== true && !(await admission)) {
+                return
+            }
+            if (this.versionStopped || this.stopped || this.stoppedRunId === runId
+                || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
+                return
+            }
             const host = this.messages.find((item) => item.parts.some(
                 (part): boolean => part.kind === 'tool' && part.toolCallId === toolCallId
             )) ?? (recoveryEntriesByRun.get(runId)?.byToolCallId.has(toolCallId)
@@ -9425,6 +9491,9 @@ export const useAiStore = defineStore('ai', {
             const content = text.trim()
             if (isEmpty(content)) {
                 // 空内容依旧静默（面板层已用 trim 拦过，此处只是防御）
+                return {outcome: 'not-sent', userMessageId: null}
+            }
+            if (this.versionStopped) {
                 return {outcome: 'not-sent', userMessageId: null}
             }
             if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
@@ -9518,6 +9587,8 @@ export const useAiStore = defineStore('ai', {
             let sealedTerminalOutcome: AiSendOutcome | null = null
             /** 410 SESSION_PURGED 收口为只读终态；本次发送确实失败，面板据此回稿。 */
             let purgedFailure = false
+            /** 409 主版本停止收口为只读终态；本次发送确实失败，面板据此回稿。 */
+            let versionStoppedFailure = false
             /** 本轮是否已收到**任何**帧 —— 有产出后一律不重试（非零副作用）。 */
             let sawAnyFrame = false
             /** 本轮收尾是否为"挂起导致的服务端收流"（正常收尾）—— finally 据此保留 suspended。 */
@@ -9534,6 +9605,10 @@ export const useAiStore = defineStore('ai', {
                 'first-frame',
                 async () => {
                     if (this.stopped || !isCurrentRound()) {
+                        return true
+                    }
+                    if (!(await this.admitSessionAccess()) || this.stopped || !isCurrentRound()) {
+                        firstFrameRecovery = false
                         return true
                     }
                     // 同 `notePreparingState` —— 恢复在途期间置位恢复期标志，
@@ -9609,8 +9684,8 @@ export const useAiStore = defineStore('ai', {
                     // 这条传输收尾仍没等到 start ⇒ 挂在它上面的停止意向再无落地机会（先于
                     // 身份判定清 —— 旧传输的收尾同样要清，否则残留意向会活到 TTL）。
                     this.dropStopIntentFor(controller)
-                    if (!isCurrentRound()) {
-                        return // 旧轮断流提示不得覆盖新轮状态
+                    if (this.versionStopped || !isCurrentRound()) {
+                        return // 版本停止/旧轮断流提示不得覆盖新轮状态
                     }
                     // 用户主动停止的轮次不报断流 —— abort → terminal=false 是停止的**正常**收尾，
                     // 不是断流。`stopped` 只在 stop() 置位，在每次新连接建立处（send/reattachActive/
@@ -9758,6 +9833,7 @@ export const useAiStore = defineStore('ai', {
                 outcome = settleOutcome(sawErrorTerminal ? 'error' : 'ok')
             } catch (error) {
                 logCaughtError(error, 'stores/ai.ts:7307')
+                const versionUnsupported = isConversationVersionUnsupportedError(error)
                 const busyConflict = error instanceof ApiError && error.code === ErrorCode.SESSION_BUSY
                 const sessionPurged = error instanceof ApiError && error.code === ErrorCode.SESSION_PURGED
                 const sessionExpired = error instanceof ApiError && error.code === ErrorCode.SESSION_EXPIRED
@@ -9773,7 +9849,13 @@ export const useAiStore = defineStore('ai', {
                     // 因此这里照旧：能证明是本端已停的轮（stoppedRunId）或已终态的轮才不算"仍在进行中"。
                     this.busyRun = this.isAuthoritativeBusyRun(busy) ? busy : null
                 }
-                if (sessionExpired) {
+                if (versionUnsupported) {
+                    if (isCurrentRound()) {
+                        this.handleChatError(error, assistant.id)
+                        this.applyConversationVersionStopped()
+                        versionStoppedFailure = true
+                    }
+                } else if (sessionExpired) {
                     // 410 SESSION_EXPIRED = 本地有历史但服务端口子已自然过期：不清本地旧内容、
                     // 不 adoptFreshSession（不自动重建旧 id）、不自动重发；提示后由用户显式新建。
                     if (isCurrentRound()) {
@@ -9811,7 +9893,7 @@ export const useAiStore = defineStore('ai', {
                 }
                 // 410 SESSION_PURGED 收口后本轮已终止 ⇒ 这次发送**确实失败**（不是"被别的轮打断"）：
                 // outcome 必须是 'error'，面板据此回稿。其余情形仍按"是否还是本轮"判定。
-                outcome = purgedFailure ? 'error' : settleOutcome('error')
+                outcome = (purgedFailure || versionStoppedFailure) ? 'error' : settleOutcome('error')
             } finally {
                 // 重复回执已交给既有 reattach：本轮现场（loading / 宿主流式态 / 连接句柄）
                 // 归 reattach 所有，这里不得复位或封口（否则刚接上的帧会写进一条已 done 的气泡）。
@@ -9994,12 +10076,24 @@ export const useAiStore = defineStore('ai', {
         ): Promise<void> {
             const entrySessionEpoch = sessionEpoch
             const entryRoundEpoch = roundEpoch
-            void this.checkSessionExpiryOnReconnect()
             const explicit = typeof runId === 'string' && !isBlankText(runId) ? runId : null
             const targetRunId = explicit ?? this.activeRunId
             // 问题2：在首个 await 之前同步登记"正在接管的 run"—— 同一 tick 的 stop 才停得到它。
             if (targetRunId) {
                 pendingAttachRunId = targetRunId
+            }
+            if (entrySessionEpoch !== sessionEpoch || entryRoundEpoch !== roundEpoch) {
+                if (pendingAttachRunId === targetRunId) {
+                    pendingAttachRunId = null
+                }
+                return
+            }
+            const admission = this.admitSessionAccess()
+            if (admission !== true && !(await admission)) {
+                if (pendingAttachRunId === targetRunId) {
+                    pendingAttachRunId = null
+                }
+                return
             }
             if (entrySessionEpoch !== sessionEpoch || entryRoundEpoch !== roundEpoch) {
                 if (pendingAttachRunId === targetRunId) {
@@ -10808,7 +10902,7 @@ export const useAiStore = defineStore('ai', {
                 // 顺序先于 clearSuspendedIfNoOtherConfirms：后者在多卡批次里可能把 suspended 置 false，
                 // 而重连的触发判据正是"这轮仍在挂起语义里"。帧先到时 `suspended` 已被清掉，
                 // 由 `parkedAtDecision` + 轮次身份补回这条连接（终态/已停/已有连接一律不连）。
-                this.reconnectSuspendedRun(runId, toolCallId, parkedAtDecision, terminalSeqAtDecision)
+                await this.reconnectSuspendedRun(runId, toolCallId, parkedAtDecision, terminalSeqAtDecision)
                 // 快照恢复的多卡批次串行呈现 —— 先补下一张，再按"是否还有待决卡"决定挂起收口
                 this.advanceRestoredDecision(runId, toolCallId)
                 // 多卡并存：本轮还有别的确认门待决时保持挂起态（只清自己这张）
@@ -10817,6 +10911,11 @@ export const useAiStore = defineStore('ai', {
                 logCaughtError(error, 'stores/ai.ts:8294')
                 // 换身份/换轮之后的旧卡回包 —— 整段作废（不写通知、不改新身份的挂起/门状态）。
                 if (!isStillLive()) {
+                    return
+                }
+                if (isConversationVersionUnsupportedError(error)) {
+                    this.applyConversationVersionStopped()
+                    this.clearGateSubmission(toolCallId)
                     return
                 }
                 const expiry = error instanceof ApiError
@@ -10969,9 +11068,14 @@ export const useAiStore = defineStore('ai', {
             uncertain?: boolean
             /** 410 会话已过期/销毁：回灌未被受理，调用方不得回退成可重复提交。 */
             expired?: boolean
+            /** 对话主版本停止：回灌未受理，调用方不得回退成可重复提交。 */
+            versionStopped?: boolean
             /** 成功受理的回包体（选择卡据此只读同步后端已写入的权威任务）。 */
             ack?: FrontendToolResultAck
         }> {
+            if (this.versionStopped) {
+                return {ok: false, versionStopped: true}
+            }
             if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
                 this.applySessionExpiry(this.sessionExpiryState)
                 this.noteSessionExpiredOnce()
@@ -11042,7 +11146,7 @@ export const useAiStore = defineStore('ai', {
                 // 帧先到时 `suspended` 已被清掉，由 `parkedAtDecision` + 轮次身份补回这条连接；
                 // inline 执行（流还开着）与终态/已停一律不连。自动前端工具的 executor 回灌保留
                 // 同快照恢复去重，避免重复恢复再次自动驱动/回灌同一待决条目。
-                this.reconnectSuspendedRun(targetRunId, toolCallId, parkedAtDecision, terminalSeqAtDecision,
+                await this.reconnectSuspendedRun(targetRunId, toolCallId, parkedAtDecision, terminalSeqAtDecision,
                     source === 'frontend-executor')
                 // GF / 上传 / 表格预览（放弃）等同族决策 — 快照批次里下一张接着出现
                 this.advanceRestoredDecision(targetRunId, toolCallId)
@@ -11052,6 +11156,10 @@ export const useAiStore = defineStore('ai', {
                 // 换身份/换轮之后的旧回灌包 —— 整段作废（不写通知、不改新身份的卡/挂起态）。
                 if (!isStillLive()) {
                     return {ok: false}
+                }
+                if (isConversationVersionUnsupportedError(error)) {
+                    this.applyConversationVersionStopped()
+                    return {ok: false, versionStopped: true}
                 }
                 const expiry = error instanceof ApiError
                     ? (error.code === ErrorCode.SESSION_EXPIRED ? 'expired'
@@ -11484,6 +11592,9 @@ export const useAiStore = defineStore('ai', {
             message: ChatMessage,
             frame: Extract<SseFrame, { type: 'frontend_tool_request' }>
         ): Promise<void> {
+            if (this.versionStopped) {
+                return
+            }
             const toolCallId = frame.toolCallId
             const runId = frame.runId ?? this.activeRunId ?? null
             const fail = async (result: string): Promise<void> => {
@@ -12017,6 +12128,13 @@ export const useAiStore = defineStore('ai', {
              * 真失败保持静默（结局仍由停止轮的已提交语义承载，结果帧放行见
              * {@link isSubmittedStopOutcomeFrame}）。
              */
+            if (outcome.versionStopped) {
+                if (this.activeForm?.toolCallId === form.toolCallId) {
+                    form.status = 'filling'
+                    form.cancelling = false
+                }
+                return
+            }
             const stoppedRound = this.stopped
                 || (this.stoppedRunId !== null && this.stoppedRunId === form.runId)
             if (stoppedRound) {
@@ -12237,6 +12355,13 @@ export const useAiStore = defineStore('ai', {
             // 取消 / 超时收尾记决策时刻（数据层记录，卡面不渲染）
             this.markFormDecided(form.toolCallId)
             const outcome = await this.submitFrontendToolResult(form.toolCallId, '', 'http-post', true, form.runId)
+            if (outcome.versionStopped) {
+                if (this.activeForm?.toolCallId === form.toolCallId) {
+                    form.status = 'filling'
+                    form.cancelling = false
+                }
+                return
+            }
             if (outcome.expired) {
                 // 回灌时才判定过期：不清草稿、不写取消失败 —— 无条件按原卡落只读过期态
                 // （helper 自行处理 active/queue；请求期间 activeForm 可能已被队列推进/清空）。
@@ -12307,6 +12432,9 @@ export const useAiStore = defineStore('ai', {
             try {
                 // 队列卡没有可见操作面，先等回灌结果：未知结局时保持排队/PENDING，不伪记确定取消。
                 const outcome = await this.submitFrontendToolResult(toolCallId, '', 'http-post', true, entry.runId)
+                if (outcome.versionStopped) {
+                    return
+                }
                 if (outcome.expired) {
                     // 回灌时才判定过期：队列项与草稿都保留，只落只读过期卡（不写 formCancelFailed）。
                     this.expireGenerativeFormCard(toolCallId)
@@ -12969,6 +13097,9 @@ export const useAiStore = defineStore('ai', {
          * 时只记 {@link stopIntent}，等这一轮 start 到达后精确补 cancel。
          */
         async stop(): Promise<void> {
+            if (this.versionStopped) {
+                return
+            }
             if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
                 this.applySessionExpiry(this.sessionExpiryState)
                 return
@@ -13526,6 +13657,9 @@ export const useAiStore = defineStore('ai', {
                         }
                     }
                     await this.loadHistory()
+                    if (this.versionStopped) {
+                        return
+                    }
                     await this.claimSessionOwnership(pointer)
                     return
                 }
@@ -13618,6 +13752,75 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
+         * 对话主版本停止：统一收敛运行态与待决交互为只读终态，保留历史镜像/草稿与显式新建入口。
+         *
+         * <p>不写 sessionStorage、不 purge、不自动新建或重发；仅用户显式新建会话时由
+         * `adoptFreshSession()` 复位。
+         */
+        applyConversationVersionStopped(): void {
+            if (this.versionStopped) {
+                return
+            }
+            this.versionStopped = true
+            this.sessionExpiryState = 'unknown'
+            roundEpoch += 1
+            pendingAttachRunId = null
+            const transport = currentAbort
+            currentAbort = null
+            activeRoundHostId = null
+            this.activeStreamRunId = null
+            this.activeStreamParked = false
+            this.activeRunId = null
+            this.stopping = false
+            this.loading = false
+            this.suspended = false
+            this.runExpiry = null
+            this.busyRun = null
+            this.stopIntent = null
+            cancelAutoRecovery()
+            clearFrontendToolChains()
+            clearRecoveryEntries()
+            clearRecoveryOperations(this)
+            clearPendingToolPartSeqs()
+            this.clearCompactingMessages()
+            this.clearPreparingRun()
+            abandonInFlightFrontendTools()
+            abortUiOperations()
+            try {
+                transport?.abort()
+            } catch (error) {
+                logCaughtError(error, 'stores/ai.ts:conversation-version-abort')
+            }
+            setNotice(this, 'ai.notice.conversationVersionStopped')
+        },
+
+        /**
+         * 全部恢复路径共用的单一 store 准入函数（status-first）。
+         *
+         * <p>已有 sessionId 时先等待版本检查；仅精确的 409 版本码会进入版本停止并阻断后续
+         * loadContext/loadHistoryInner/reattach/reconnect/resume。其他 409、503 与网络错误
+         * 不得冒充版本停止。
+         */
+        admitSessionAccess(): boolean | Promise<boolean> {
+            if (this.versionStopped) {
+                return false
+            }
+            if (this.sessionId === '') {
+                return true
+            }
+            const probe = (aiApi as { sessionStatus?: unknown }).sessionStatus
+            if (typeof probe !== 'function') {
+                return true
+            }
+            return this.checkSessionStatus().then((state) => {
+                if (state === 'EXPIRED' || state === 'PURGED') {
+                    this.noteSessionExpiredOnce()
+                }
+                return state !== 'UNSUPPORTED' && !this.versionStopped
+            })
+        },
+
+        /**
          * 会话发号引导门（Task 4）：**所有** AI 请求在取 `sessionId` 前必须经过这里。
          *
          * <ul>
@@ -13628,7 +13831,10 @@ export const useAiStore = defineStore('ai', {
          * <li>发号失败 ⇒ 返回 '' 并给出可见提示；绝不本地生成、绝不用空 id 兜底。</li>
          * </ul>
          */
-        async checkSessionStatus(): Promise<'ALIVE' | 'EXPIRED' | 'PURGED' | 'UNKNOWN'> {
+        async checkSessionStatus(): Promise<'ALIVE' | 'EXPIRED' | 'PURGED' | 'UNSUPPORTED' | 'UNKNOWN'> {
+            if (this.versionStopped) {
+                return 'UNSUPPORTED'
+            }
             const sessionId = this.sessionId
             if (sessionId === '') {
                 return 'ALIVE'
@@ -13660,6 +13866,10 @@ export const useAiStore = defineStore('ai', {
                 this.sessionExpiryState = 'unknown'
                 return 'UNKNOWN'
             } catch (error) {
+                if (isConversationVersionUnsupportedError(error)) {
+                    this.applyConversationVersionStopped()
+                    return 'UNSUPPORTED'
+                }
                 logCaughtError(error, 'ai:session-status')
                 this.sessionExpiryState = 'unknown'
                 return 'UNKNOWN'
@@ -13672,15 +13882,6 @@ export const useAiStore = defineStore('ai', {
             this.sessionExpiryPrompted = []
             if (this.noticeCode === 'ai.notice.sessionExpired') {
                 clearNotice(this)
-            }
-        },
-
-        /** SSE 重连/重挂时补一次只读检查（过期只提示，不自动重置、不自动重发）。 */
-        async checkSessionExpiryOnReconnect(): Promise<void> {
-            const state = await this.checkSessionStatus()
-            if (state === 'EXPIRED' || state === 'PURGED') {
-                this.applySessionExpiry(state === 'PURGED' ? 'purged' : 'expired')
-                this.noteSessionExpiredOnce()
             }
         },
 
@@ -13933,6 +14134,7 @@ export const useAiStore = defineStore('ai', {
             this.messages = []
             this.unsubmittedFormValues = {}
             this.clearSessionExpiryState()
+            this.versionStopped = false
             this.composerDraftOwnerKey = null
             ensureComposerDraftOwner(this)
             this.activeRunId = null
@@ -14542,7 +14744,7 @@ export const useAiStore = defineStore('ai', {
          * claim 贴上错误指纹（真正的主人再也接不回来）。
          */
         async claimSessionOwnership(sessionId: string): Promise<void> {
-            if (sessionId === '') {
+            if (sessionId === '' || this.versionStopped) {
                 return
             }
             const identity = this.sessionIdentity
@@ -14769,6 +14971,9 @@ export const useAiStore = defineStore('ai', {
             this.lastUiEventResult = null
             this.lastRoundOutcome = 'ok'
             await this.loadHistory()
+            if (this.versionStopped) {
+                return
+            }
             // 历史载入后再清孤儿草稿 —— 此时"在场"（仍待动作的表单卡）才是最终集合。
             this.pruneOrphanFormDrafts()
         },
@@ -14878,7 +15083,8 @@ export const useAiStore = defineStore('ai', {
 
         /** SSE 帧 → store；`recovery` 只描述传输来源，不参与帧号推断。 */
         handleFrame(frame: SseFrame, assistantId?: string, recovery = false): void {
-            if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
+            if (this.versionStopped || this.sessionExpiryState === 'expired'
+                || this.sessionExpiryState === 'purged') {
                 return
             }
             /**
@@ -15960,6 +16166,9 @@ export const useAiStore = defineStore('ai', {
             // 决策后的同轮重连还会换新 controller，但那一轮**尚未结束** —— 慢前端工具的结局必须照常
             // 写段终态并回灌（否则段恒 `running`，后端只能等满 120s 前端工具上限出 `FRONTEND_TIMEOUT`）。
             const round = guard ?? captureRound(this.sessionId, frame.runId ?? this.activeRunId ?? null)
+            if (this.versionStopped) {
+                return
+            }
             // B2：排队期间已停止 / 换会话 / 换轮 ⇒ 本动作**零副作用**：不推进 UI 轮次 token
             //（那会把 `abortUiOperations()` 落下的停止位重新放开）、不写段、不动浏览器、不回灌。
             if (!isStillSameRound(round, this.sessionId, this.activeRunId ?? null)) {

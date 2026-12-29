@@ -1,6 +1,7 @@
 package com.example.configmgr.common;
 
 import com.example.configmgr.ai.form.FormOptionSourceUnavailableException;
+import com.example.configmgr.ai.session.AiConversationVersionException;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -100,6 +101,14 @@ public class GlobalExceptionHandler {
     public ResponseEntity<?> handleFormOptionSourceUnavailable(FormOptionSourceUnavailableException e,
                                                                HttpServletRequest request) {
         return respond(HttpStatus.SERVICE_UNAVAILABLE, e.getCode(), "选项暂不可用，请稍后重试。", null, request);
+    }
+
+    /**
+     * 会话主版本错误：409（合法非当前版本）/ 503（锚点版本缺失、非整数或不可解析）。
+     */
+    @ExceptionHandler(AiConversationVersionException.class)
+    public ResponseEntity<?> handleAiConversationVersion(AiConversationVersionException e, HttpServletRequest request) {
+        return respond(e.httpStatus(), e.getCode(), e.getMessage(), null, request);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

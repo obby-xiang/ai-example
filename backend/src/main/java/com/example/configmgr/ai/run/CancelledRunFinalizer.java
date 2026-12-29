@@ -331,6 +331,12 @@ public class CancelledRunFinalizer {
             finish(runId, key);
             return;
         }
+        if (!service.isConversationVersionCurrent(runId, identity.tenantId(), identity.userId())) {
+            log.warn("cancel finalize handoff refused: conversation version not current runId={} cause={} (no cancelConfirmed, no retry)",
+                    runId, cause);
+            finish(runId, key);
+            return;
+        }
         ResumeService.CancelFinalize outcome;
         try {
             // 身份 = 交棒时刻从显式作用域抓到的 tenant/user（随任务携带），不在执行线程上读快照猜归属。

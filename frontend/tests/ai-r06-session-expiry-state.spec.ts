@@ -61,39 +61,50 @@ describe('R06 · sessionExpiryPrompted 的 state 归属', () => {
   it('重连 EXPIRED 只提示一次', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
-    vi.spyOn(store, 'checkSessionStatus').mockResolvedValue('EXPIRED')
+    api.sessionStatus.mockResolvedValue('EXPIRED')
 
-    await store.checkSessionExpiryOnReconnect()
-    await store.checkSessionExpiryOnReconnect()
+    await store.reattachActive()
+    await store.reattachActive()
 
+    expect(api.sessionStatus).toHaveBeenCalledTimes(2)
+    expect(store.sessionExpiryState).toBe('expired')
     expect(store.noticeCode).toBe('ai.notice.sessionExpired')
+    expect(store.notice).not.toBeNull()
     expect(store.sessionExpiryPrompted).toHaveLength(1)
   })
 
   it('重连 PURGED 只提示一次', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
-    vi.spyOn(store, 'checkSessionStatus').mockResolvedValue('PURGED')
+    api.sessionStatus.mockResolvedValue('PURGED')
 
-    await store.checkSessionExpiryOnReconnect()
-    await store.checkSessionExpiryOnReconnect()
+    await store.reattachActive()
+    await store.reattachActive()
 
+    expect(api.sessionStatus).toHaveBeenCalledTimes(2)
+    expect(store.sessionExpiryState).toBe('purged')
     expect(store.noticeCode).toBe('ai.notice.sessionExpired')
+    expect(store.notice).not.toBeNull()
     expect(store.sessionExpiryPrompted).toHaveLength(1)
   })
 
   it('clearSessionExpiryState 清空去重键后可再次提示', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
-    vi.spyOn(store, 'checkSessionStatus').mockResolvedValue('EXPIRED')
-    await store.checkSessionExpiryOnReconnect()
+    api.sessionStatus.mockResolvedValue('EXPIRED')
+    await store.reattachActive()
     expect(store.sessionExpiryPrompted).toHaveLength(1)
 
     store.clearSessionExpiryState()
     expect(store.sessionExpiryPrompted).toHaveLength(0)
+    expect(store.sessionExpiryState).toBe('unknown')
+    expect(store.noticeCode).toBeNull()
 
-    await store.checkSessionExpiryOnReconnect()
+    await store.reattachActive()
+    expect(api.sessionStatus).toHaveBeenCalledTimes(2)
     expect(store.sessionExpiryPrompted).toHaveLength(1)
+    expect(store.sessionExpiryState).toBe('expired')
     expect(store.noticeCode).toBe('ai.notice.sessionExpired')
+    expect(store.notice).not.toBeNull()
   })
 })

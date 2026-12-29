@@ -54,7 +54,7 @@ class ContextAndSafetyKeyIdentityTest {
 
 	private static final TenantUser IDENTITY_B = new TenantUser(2L, 202L);
 
-	private static final String SESSION_ID = "sess-shared-context";
+	private static final String SESSION_ID = "1001";
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -172,6 +172,7 @@ class ContextAndSafetyKeyIdentityTest {
 		private final ListOperations<String, String> listOps = mock(ListOperations.class);
 
 		private IdentityKeyedRedis() {
+			when(this.template.hasKey(anyString())).thenReturn(false);
 			when(this.template.opsForValue()).thenReturn(this.valueOps);
 			when(this.template.opsForHash()).thenReturn(this.hashOps);
 			when(this.template.opsForList()).thenReturn(this.listOps);

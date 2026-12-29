@@ -1,14 +1,21 @@
 package com.example.configmgr.ai.web;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.session.AiConversationVersionException;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.session.AiSessionService.Registration;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ApiResponse;
+import com.example.configmgr.common.ErrorBodyFactory;
+import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.GlobalExceptionHandler;
 import com.example.configmgr.common.id.IdGenerator;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.context.MessageSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 import java.util.Map;
 
@@ -123,6 +130,48 @@ class AiSessionControllerTest {
 		verify(generator, times(AiSessionController.SESSION_ID_ATTEMPTS)).nextId();
 		verify(sessions, times(AiSessionController.SESSION_ID_ATTEMPTS)).register("1700000000123", 1L, 101L);
 		verifyNoMoreInteractions(generator, sessions);
+	}
+
+	@Test
+	void statusMapsConversationVersionFailuresToStableStatusAndCode() {
+		AiSessionService sessions = mock(AiSessionService.class);
+		when(sessions.status("1001")).thenThrow(AiConversationVersionException.unsupported("1001"));
+		when(sessions.status("1002")).thenThrow(AiConversationVersionException.invalid("1002"));
+		AiSessionController controller = new AiSessionController(mock(IdGenerator.class), sessions);
+
+		ResponseEntity<ApiResponse<Map<String, Object>>> unsupported = controller.status("1001");
+		assertThat(unsupported.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(unsupported.getBody()).isNotNull();
+		assertThat(unsupported.getBody().isSuccess()).isFalse();
+		assertThat(unsupported.getBody().getCode()).isEqualTo(ErrorCodes.AI_CONVERSATION_VERSION_UNSUPPORTED);
+
+		ResponseEntity<ApiResponse<Map<String, Object>>> invalid = controller.status("1002");
+		assertThat(invalid.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+		assertThat(invalid.getBody()).isNotNull();
+		assertThat(invalid.getBody().isSuccess()).isFalse();
+		assertThat(invalid.getBody().getCode()).isEqualTo(ErrorCodes.AI_CONVERSATION_VERSION_INVALID);
+	}
+
+	@Test
+	void globalExceptionHandlerMapsConversationVersionExceptions() {
+		DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
+		GlobalExceptionHandler handler = new GlobalExceptionHandler(
+				new ErrorBodyFactory(factory.getBeanProvider(MessageSource.class)));
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/ai/session/1001/status");
+
+		ResponseEntity<?> unsupported = handler.handleAiConversationVersion(
+				AiConversationVersionException.unsupported("1001"), request);
+		assertThat(unsupported.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+		ApiResponse<?> unsupportedBody = (ApiResponse<?>) unsupported.getBody();
+		assertThat(unsupportedBody).isNotNull();
+		assertThat(unsupportedBody.getCode()).isEqualTo(ErrorCodes.AI_CONVERSATION_VERSION_UNSUPPORTED);
+
+		ResponseEntity<?> invalid = handler.handleAiConversationVersion(
+				AiConversationVersionException.invalid("1002"), request);
+		assertThat(invalid.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+		ApiResponse<?> invalidBody = (ApiResponse<?>) invalid.getBody();
+		assertThat(invalidBody).isNotNull();
+		assertThat(invalidBody.getCode()).isEqualTo(ErrorCodes.AI_CONVERSATION_VERSION_INVALID);
 	}
 
 	private static String serializedData(ApiResponse<Map<String, Object>> body) throws Exception {

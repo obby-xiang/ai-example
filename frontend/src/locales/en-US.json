@@ -195,6 +195,7 @@
       "mirrorQuotaExceeded": "This browser cannot save this turn's draft. You may not see the recent conversation after refreshing.",
       "sessionPurged": "This conversation is no longer available; old content is visible only on this device and sending is paused. Start a new conversation — your draft is kept.",
       "sessionExpired": "This conversation has expired; old content is visible only on this device and sending is paused. Start a new conversation — your draft is kept.",
+      "conversationVersionStopped": "This conversation's version is no longer supported. Start a new conversation.",
       "formSubmittedElsewhere": "This form was submitted in another window; local editing has stopped",
       "upstreamRetry": "Connection interrupted; restoring",
       "turnError": "This turn did not complete. Generated content and your entries are preserved; please retry.",
@@ -529,6 +530,7 @@
         "newChat": "New conversation (keep draft)",
         "readOnly": "This conversation has expired. The content below is visible only on this device (read-only); sending and continuing actions are paused."
       },
+      "conversationVersionStopped": "This conversation's version is no longer supported. Start a new conversation.",
       "sendNotSentInline": "(this message was not sent: {message})",
       "degradeUnknown": "AI availability has not been detected yet. Try again later or contact your administrator.",
       "composer": {

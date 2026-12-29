@@ -41,14 +41,20 @@ class AiSessionTenantIsolationTest {
 	@Test
 	void sameSessionIdUnderTwoTenantsDoesNotShareTheSessionRecord() {
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			assertThat(this.sessions.hasExistingSession(SESSION)).as("A 首次登记").isFalse();
+			assertThat(this.sessions.register(SESSION, TENANT_A, USER_A))
+				.as("A 显式登记创建会话").isEqualTo(AiSessionService.Registration.CREATED);
 		}
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_B, USER_B)) {
 			assertThat(this.sessions.hasSession(SESSION)).as("B 不得看到 A 的会话记录（同 sessionId）").isFalse();
-			assertThat(this.sessions.hasExistingSession(SESSION)).as("B 是首次登记").isFalse();
+			assertThat(this.sessions.hasExistingSession(SESSION)).as("B 的读取不隐式创建").isFalse();
+			assertThat(this.fake.strings).as("B 不创建自己的会话锚点")
+				.doesNotContainKey(AiSessionService.keyFor(SESSION, TENANT_B, USER_B));
 		}
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			assertThat(this.sessions.hasSession(SESSION)).as("A 的记录不得被 B 的登记覆盖").isTrue();
+			assertThat(this.sessions.hasSession(SESSION)).as("A 的记录不得被 B 的读取覆盖或删除").isTrue();
+			assertThat(this.sessions.hasExistingSession(SESSION)).as("A 的记录仍在").isTrue();
+			assertThat(this.fake.strings).as("A 的会话锚点原样保留")
+				.containsKey(AiSessionService.keyFor(SESSION, TENANT_A, USER_A));
 		}
 	}
 

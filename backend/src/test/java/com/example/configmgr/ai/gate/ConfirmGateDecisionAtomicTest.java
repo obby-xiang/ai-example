@@ -238,6 +238,9 @@ class ConfirmGateDecisionAtomicTest {
 
 	private void seedSuspendedCard(String kind) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setLanguage("ZH");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		this.store.save(snapshot);
 		PendingToolCall pending = new PendingToolCall();

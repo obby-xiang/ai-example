@@ -7,6 +7,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.TestLogCapture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,6 +69,17 @@ class StartupResumeLegacyNoIdentityTest {
 					agedSuspendedRun(NEGATIVE_RUN, -5L, -7L), agedSuspendedRun(OWNED_RUN, TENANT_ID, USER_ID)));
 		when(this.resumeService.resume(any(), anyBoolean()))
 			.thenReturn(new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED, Map.of()));
+		when(this.store.get(any(), anyLong(), anyLong())).thenAnswer(invocation -> {
+			RunSnapshot snapshot = new RunSnapshot();
+			snapshot.setRunId(invocation.getArgument(0));
+			snapshot.setTenantId(invocation.getArgument(1));
+			snapshot.setUserId(invocation.getArgument(2));
+			snapshot.setSessionId("1001");
+			snapshot.setLanguage(com.example.configmgr.ai.tenant.RequestContext.ZH);
+			snapshot.setStatus(RunSnapshot.SUSPENDED);
+			snapshot.setContext(AiContext.empty().toMap());
+			return snapshot;
+		});
 		this.runner = new StartupResumeRunner(this.resumeService, this.store, this.properties, this.availability);
 	}
 

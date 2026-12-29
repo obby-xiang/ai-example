@@ -71,20 +71,28 @@ class AiControllerResumeOutcomeMappingTest {
 
 	private final RunStore runStore = mock(RunStore.class);
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	private AiController controller;
 
 	@BeforeEach
 	void setUp() {
 		AiTrace.clear();
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		when(this.availability.isAvailable()).thenReturn(true);
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
 		when(this.redisAvailability.describe()).thenReturn(Map.of("ping", "ok"));
+		when(this.runStore.get(RUN_ID)).thenReturn(snapshot(RequestContext.ZH));
 		this.controller = controller();
 	}
 
 	@AfterEach
 	void tearDown() {
 		AiTrace.clear();
+		if (this.identity != null) {
+			this.identity.close();
+			this.identity = null;
+		}
 	}
 
 	@Test
@@ -142,7 +150,7 @@ class AiControllerResumeOutcomeMappingTest {
 	private static RunSnapshot snapshot(String language) {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(RUN_ID);
-		snapshot.setSessionId("s-resume-mapping");
+		snapshot.setSessionId("1001");
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setLanguage(language);

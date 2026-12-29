@@ -6,7 +6,12 @@ import com.example.configmgr.ai.run.LeaseKeys;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.session.AiConversationVersionException;
 import com.example.configmgr.ai.session.RedisClusterScanSupport;
+import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.SessionExpiredException;
+import com.example.configmgr.common.SessionPurgedException;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -166,11 +171,55 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         return doOffer(identity, runId, chain, false, true);
     }
 
+    /**
+     * 后台恢复队列再入点的会话主版本判定：仅 CURRENT 允许；缺失快照/非法会话号/不可知一律 false。
+     */
+    private boolean isConversationVersionCurrent(TenantUser identity, String runId) {
+        if (identity == null || StringUtils.isBlank(runId)) {
+            return false;
+        }
+        RunSnapshot snapshot;
+        try {
+            snapshot = this.runStore.get(runId, identity.tenantId(), identity.userId());
+        } catch (RuntimeException ex) {
+            log.warn("recovery work conversation version snapshot read failed runId={} (skip all writes)", runId, ex);
+            return false;
+        }
+        return isConversationVersionCurrent(identity, snapshot);
+    }
+
+    private boolean isConversationVersionCurrent(TenantUser identity, RunSnapshot snapshot) {
+        if (snapshot == null || !RunStore.isSnapshotContextValid(snapshot)
+                || ObjectUtils.notEqual(identity, new TenantUser(snapshot.getTenantId(), snapshot.getUserId()))) {
+            return false;
+        }
+        try {
+            this.runStore.requireCurrentConversationVersion(snapshot.getSessionId(), identity.tenantId(),
+                    identity.userId());
+            return true;
+        } catch (AiConversationVersionException | AiStateUnavailableException | SessionPurgedException
+                 | SessionExpiredException | CodedIllegalArgumentException ex) {
+            log.info("recovery work skipped: conversation version not current runId={} sessionId={} reason={}",
+                    snapshot.getRunId(), snapshot.getSessionId(), ex.getClass().getSimpleName());
+            return false;
+        } catch (RuntimeException ex) {
+            log.warn("recovery work conversation version evaluation failed runId={} (skip all writes)",
+                    snapshot.getRunId(), ex);
+            return false;
+        }
+    }
+
     private RecoveryOfferResult doOffer(TenantUser identity, String runId, RecoveryChain chain, boolean onlyIfAbsent,
                                         boolean guardActiveClaim) {
         RecoveryOfferResult validation = validateOffer(identity, runId, chain);
         if (validation != null) {
             return validation;
+        }
+        if (!isConversationVersionCurrent(identity, runId)) {
+            log.info("recovery work offer skipped: conversation version not current runId={} tenantId={} userId={} chainKey={}",
+                    runId, identity.tenantId(), identity.userId(), chain.chainKey());
+            return RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_CHAINS,
+                    "conversation version not current");
         }
         long nowMs = nowMs();
         RecoveryWorkStore.ReadyReserveResult reserve = this.store.reserveReady(identity, runId, chain.dueAtMs());
@@ -378,6 +427,9 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         if (token == null) {
             return TransitionOutcome.rejected("NO_TOKEN");
         }
+        if (!isConversationVersionCurrent(token.identity(), token.runId())) {
+            return TransitionOutcome.rejected("VERSION_NOT_CURRENT");
+        }
         RecoveryWorkStore.TransitionStoreResult result = this.store.removeChain(token.identity(), token.runId(),
                 token.owner(), token.epoch(), chainKey, businessGeneration, payloadRevision);
         if (!result.isApplied()) {
@@ -410,6 +462,9 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
     public TransitionOutcome retry(ClaimToken token, RecoveryChain updatedChain) {
         if (token == null || updatedChain == null || !updatedChain.isValid()) {
             return TransitionOutcome.rejected("INVALID");
+        }
+        if (!isConversationVersionCurrent(token.identity(), token.runId())) {
+            return TransitionOutcome.rejected("VERSION_NOT_CURRENT");
         }
         RecoveryWorkStore.TransitionStoreResult result = this.store.retryChain(token.identity(), token.runId(),
                 token.owner(), token.epoch(), updatedChain);
@@ -477,6 +532,9 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         if (token == null) {
             return false;
         }
+        if (!isConversationVersionCurrent(token.identity(), token.runId())) {
+            return false;
+        }
         RecoveryWorkStore.ReleaseStoreResult result = this.store.releaseClaim(token.identity(), token.runId(),
                 token.owner(), token.epoch());
         if (!result.released()) {
@@ -495,6 +553,11 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
     public RunClaimResult claimRun(TenantUser identity, String runId, String owner) {
         if (identity == null || StringUtils.isBlank(runId) || StringUtils.isBlank(owner)) {
             return RunClaimResult.error();
+        }
+        if (!isConversationVersionCurrent(identity, runId)) {
+            log.info("recovery work claim skipped: conversation version not current runId={} tenantId={} userId={}",
+                    runId, identity.tenantId(), identity.userId());
+            return new RunClaimResult(RunClaimResult.Status.NO_WORK, null, List.of(), 0L);
         }
         RecoveryWorkStore.ClaimStoreResult result = this.store.claim(identity, runId, owner, nowMs());
         return switch (result.status()) {
@@ -806,25 +869,37 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         boolean asyncPending = false;
         boolean preserveClaim = false;
         try {
-            if (claim.chains().isEmpty()) {
-                log.warn("recovery claim returned no decodable chains; claim released runId={}",
-                        claim.token().runId());
-            }
-            for (RecoveryChain chain : claim.chains()) {
-                HandlerOutcome outcome = runClaimedChain(claim.token(), chain);
-                if (!outcome.ok()) {
-                    if (outcome.interrupted()) {
+            if (!isConversationVersionCurrent(claim.token().identity(), claim.token().runId())) {
+                log.warn("recovery claimed work discarded locally: conversation version not current runId={} chains={} (no complete/handoff/retry/release)",
+                        claim.token().runId(), chainTypes(claim.chains()));
+                preserveClaim = true;
+            } else {
+                if (claim.chains().isEmpty()) {
+                    log.warn("recovery claim returned no decodable chains; claim released runId={}",
+                            claim.token().runId());
+                }
+                for (RecoveryChain chain : claim.chains()) {
+                    HandlerOutcome outcome = runClaimedChain(claim.token(), chain);
+                    if (outcome.discarded()) {
+                        log.warn("recovery claimed chain discarded locally runId={} chainKey={} type={} (no complete/handoff/retry/release)",
+                                claim.token().runId(), chain.chainKey(), chain.type());
                         preserveClaim = true;
                         break;
                     }
-                    FailureDecision decision = handleHandlerFailure(claim.token(), chain, outcome.failure());
-                    preserveClaim = decision.preserveClaim();
-                    break;
+                    if (!outcome.ok()) {
+                        if (outcome.interrupted()) {
+                            preserveClaim = true;
+                            break;
+                        }
+                        FailureDecision decision = handleHandlerFailure(claim.token(), chain, outcome.failure());
+                        preserveClaim = decision.preserveClaim();
+                        break;
+                    }
+                    asyncPending = asyncPending || outcome.asyncPending();
                 }
-                asyncPending = asyncPending || outcome.asyncPending();
-            }
-            if (!preserveClaim && !asyncPending) {
-                isClaimReleased(claim.token());
+                if (!preserveClaim && !asyncPending) {
+                    isClaimReleased(claim.token());
+                }
             }
         } finally {
             this.inFlight.decrementAndGet();
@@ -851,16 +926,20 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
             snapshot = identity == null ? null
                     : this.runStore.get(token.runId(), identity.tenantId(), identity.userId());
         } catch (RuntimeException ex) {
-            log.warn("recovery work handler snapshot read failed (fail closed) runId={} chainKey={} type={}",
+            log.warn("recovery work handler snapshot read failed (local bounded discard, no writes) runId={} chainKey={} type={}",
                     token.runId(), chain.chainKey(), chain.type(), ex);
-            return HandlerOutcome.failed(ex);
+            return HandlerOutcome.discardLocal();
         }
         if (snapshot == null || !RunStore.isSnapshotContextValid(snapshot)
                 || ObjectUtils.notEqual(identity, new TenantUser(snapshot.getTenantId(), snapshot.getUserId()))) {
-            log.warn("recovery work handler refused: snapshot context missing or invalid (fail closed, no default language) runId={} chainKey={} type={}",
+            log.warn("recovery work handler refused: snapshot context missing or invalid (local bounded discard, no writes) runId={} chainKey={} type={}",
                     token.runId(), chain.chainKey(), chain.type());
-            return HandlerOutcome.failed(new IllegalStateException(
-                    "Recovery work snapshot context unavailable runId=" + token.runId()));
+            return HandlerOutcome.discardLocal();
+        }
+        if (!isConversationVersionCurrent(identity, snapshot)) {
+            log.warn("recovery work handler discarded locally: conversation version not current runId={} chainKey={} type={} (no complete/handoff/retry/release)",
+                    token.runId(), chain.chainKey(), chain.type());
+            return HandlerOutcome.discardLocal();
         }
         RecoveryWorkContext context = new RecoveryWorkContext(this, token, chain);
         try (RunContextScope.Scope ignored = RunContextScope.open(
@@ -996,18 +1075,23 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         return DispatchRetryBackoff.delay(attempt, base, cap);
     }
 
-    private record HandlerOutcome(boolean ok, boolean asyncPending, boolean interrupted, Exception failure) {
+    private record HandlerOutcome(boolean ok, boolean asyncPending, boolean interrupted, Exception failure,
+                                  boolean discarded) {
 
         private static HandlerOutcome success(boolean asyncPending) {
-            return new HandlerOutcome(true, asyncPending, false, null);
+            return new HandlerOutcome(true, asyncPending, false, null, false);
         }
 
         private static HandlerOutcome failed(Exception failure) {
-            return new HandlerOutcome(false, false, false, failure);
+            return new HandlerOutcome(false, false, false, failure, false);
         }
 
         private static HandlerOutcome interruptedOutcome() {
-            return new HandlerOutcome(false, false, true, null);
+            return new HandlerOutcome(false, false, true, null, false);
+        }
+
+        private static HandlerOutcome discardLocal() {
+            return new HandlerOutcome(false, false, false, null, true);
         }
 
     }
@@ -1086,6 +1170,9 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
             return false;
         }
         TenantUser identity = ref.identity();
+        if (!isConversationVersionCurrent(identity, ref.runId())) {
+            return false;
+        }
         RecoveryWorkStore.WorkReadResult work = this.store.readWork(identity, ref.runId());
         if (work.isFailed()) {
             log.warn("recovery payload reconcile skipped uncertain work read runId={}", ref.runId());
@@ -1110,6 +1197,9 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         }
         int removed = 0;
         for (RecoveryWorkStore.ReadyEntry entry : page.entries()) {
+            if (!isConversationVersionCurrent(entry.identity(), entry.runId())) {
+                continue;
+            }
             RecoveryWorkStore.WorkReadResult work = this.store.readWork(entry.identity(), entry.runId());
             if (work.isFailed()) {
                 log.warn("recovery ghost cleanup skipped uncertain work read runId={} member={}", entry.runId(),
@@ -1172,6 +1262,9 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
     }
 
     private boolean isIndexEntryReconciled(RecoveryWorkStore.ReadyEntry entry) {
+        if (!isConversationVersionCurrent(entry.identity(), entry.runId())) {
+            return false;
+        }
         RecoveryWorkStore.WorkReadResult work = this.store.readWork(entry.identity(), entry.runId());
         if (work.isFailed()) {
             log.warn("recovery index reconcile skipped uncertain work read runId={}", entry.runId());

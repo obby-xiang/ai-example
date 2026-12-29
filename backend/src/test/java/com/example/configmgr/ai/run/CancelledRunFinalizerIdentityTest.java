@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -47,7 +48,10 @@ class CancelledRunFinalizerIdentityTest {
 
 	private static final String RUN_ID = "run-cancel-finalizer-identity";
 
-	private static final String SESSION_ID = "s-cancel-finalizer-identity";
+	private static final String SESSION_ID = "1001";
+
+	private static final String CURRENT_ANCHOR =
+			"{\"sessionId\":\"" + SESSION_ID + "\",\"conversationVersion\":1}";
 
 	private static final TenantUser RECORD_IDENTITY = new TenantUser(9001L, 7L);
 
@@ -65,6 +69,8 @@ class CancelledRunFinalizerIdentityTest {
 	void handOffAndItsRetryRunCancelFinalizeUnderTheRecordIdentity() throws Exception {
 		seedSuspendedRun(RequestContext.ZH);
 		ResumeService resumeService = mock(ResumeService.class);
+		when(resumeService.isConversationVersionCurrent(eq(RUN_ID), eq(RECORD_IDENTITY.tenantId()),
+				eq(RECORD_IDENTITY.userId()))).thenReturn(true);
 		List<TenantUser> observed = new CopyOnWriteArrayList<>();
 		// 第一次让收尾"这拍没落定"（触发有界重试），第二次成功 —— 两条路径都必须看到记录身份。
 		when(resumeService.cancelConfirmed(eq(RUN_ID))).thenAnswer(invocation -> {
@@ -180,6 +186,8 @@ class CancelledRunFinalizerIdentityTest {
 
 	private void seedSuspendedRun(String language) {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(RECORD_IDENTITY, language)) {
+			this.fake.strings.put(AiSessionService.keyFor(SESSION_ID, RECORD_IDENTITY.tenantId(),
+					RECORD_IDENTITY.userId()), CURRENT_ANCHOR);
 			this.store.create(RUN_ID, SESSION_ID, AiContext.empty(), List.of(), this.codec, 1L, "test-model",
 					new RunSnapshot.FrozenParams(null, null, 4096, false), "client-finalize", "请求文本", 1_000L);
 			RunSnapshot snapshot = this.store.get(RUN_ID);

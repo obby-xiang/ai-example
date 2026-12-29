@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.web;
 
+import com.example.configmgr.ai.session.AiConversationVersionException;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.AiStateUnavailableException;
@@ -96,7 +97,8 @@ public class AiSessionController {
     }
 
     /**
-     * 只读会话状态：{@code ALIVE | EXPIRED | PURGED}；Redis/服务异常 503，不得冒充过期。
+     * 只读会话状态：{@code ALIVE | EXPIRED | PURGED}；版本不支持 409、版本不可判定 503、Redis/服务异常 503，
+     * 不得冒充过期。
      *
      * <p>
      * 只读投影：不 ensure/register/refreshUserActivity/touchActiveRun，不续 TTL。
@@ -112,6 +114,9 @@ public class AiSessionController {
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("state", state.name());
             return ResponseEntity.ok(ApiResponse.ok(data));
+        } catch (AiConversationVersionException ex) {
+            return ResponseEntity.status(ex.httpStatus())
+                    .body(ApiResponse.error(ex.getCode(), ex.getMessage()));
         } catch (AiStateUnavailableException ex) {
             log.warn("session status unavailable sessionId={}", sessionId, ex);
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)

@@ -9,6 +9,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
@@ -867,12 +868,19 @@ class SessionActivityRenewalTest {
             });
             when(this.template.opsForHash()).thenReturn(hashes);
             when(this.template.opsForZSet()).thenReturn(zsets);
+            when(this.template.hasKey(anyString())).thenReturn(false);
             when(values.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenAnswer(invocation -> {
                 this.throttleWrites++;
                 this.throttleTokens.put(invocation.getArgument(0), invocation.getArgument(1));
                 return !this.skipWindow;
             });
-            when(values.get(anyString())).thenAnswer(invocation -> this.currentRunId);
+            when(values.get(anyString())).thenAnswer(invocation -> {
+                String key = invocation.getArgument(0);
+                if (AiSessionService.keyFor(SESSION, TENANT, USER).equals(key)) {
+                    return "{\"sessionId\":\"" + SESSION + "\",\"conversationVersion\":1}";
+                }
+                return this.currentRunId;
+            });
             when(hashes.entries(anyString())).thenAnswer(invocation -> {
                 this.entriesCalled = true;
                 return new LinkedHashMap<Object, Object>(this.cursorState);

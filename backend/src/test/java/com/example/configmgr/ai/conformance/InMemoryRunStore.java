@@ -156,6 +156,21 @@ public class InMemoryRunStore extends RunStore {
 	public void advanceSuspendedRecoveryDueBestEffort(String runId, long tenantId, long userId) {
 	}
 
+	@Override
+	public boolean isRecoveryCandidateDeferred(String runId, long tenantId, long userId, long expectedDueAtMs,
+			long nextDueAtMs) {
+		return false;
+	}
+
+	@Override
+	public boolean isRecoveryCandidateRemoved(String runId, long tenantId, long userId, long expectedDueAtMs) {
+		return false;
+	}
+
+	@Override
+	public void removeTerminalRecoveryCandidateBestEffort(String runId, long tenantId, long userId) {
+	}
+
 	private static final ObjectMapper JSON = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** 每 run 的临界区锁：多键写（pending + ledger/idem + decided）必须在同一把锁内完成。 */
@@ -163,6 +178,18 @@ public class InMemoryRunStore extends RunStore {
 
 	public InMemoryRunStore() {
 		super(null, new AiProperties());
+	}
+
+	/**
+	 * 进程内测试替身（无 Redis）：生产 {@link RunStore} 的版本门由强制持有的 Guard 承担；
+	 * 本替身沿用既有测试缝默认 no-op，版本行为由真实 RunStore/Guard 与显式 stub 的用例证明。
+	 */
+	@Override
+	public void requireCurrentConversationVersion(String sessionId) {
+	}
+
+	@Override
+	public void requireCurrentConversationVersion(String sessionId, long tenantId, long userId) {
 	}
 
 	/**

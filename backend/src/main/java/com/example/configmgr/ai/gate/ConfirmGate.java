@@ -35,6 +35,7 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.session.AiConversationVersionException;
 import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
@@ -45,6 +46,8 @@ import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.SessionExpiredException;
+import com.example.configmgr.common.SessionPurgedException;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -535,6 +538,67 @@ public class ConfirmGate {
      */
     private LeaseService leases() {
         return this.leaseService != null ? this.leaseService : this.store.leaseService();
+    }
+
+    /**
+     * 确认门后台/用户决策再入点的会话主版本判定：仅 CURRENT 允许；缺失快照/非法/不可知一律 false。
+     */
+    private boolean isConversationVersionCurrent(RunSnapshot snapshot) {
+        if (snapshot == null || snapshot.getTenantId() == null || snapshot.getUserId() == null) {
+            return false;
+        }
+        try {
+            this.store.requireCurrentConversationVersion(snapshot.getSessionId(), snapshot.getTenantId(),
+                    snapshot.getUserId());
+            return true;
+        } catch (AiConversationVersionException | AiStateUnavailableException | SessionPurgedException
+                 | SessionExpiredException | CodedIllegalArgumentException ex) {
+            log.warn("confirm gate skipped: conversation version not current runId={} sessionId={}",
+                    snapshot.getRunId(), snapshot.getSessionId(), ex);
+            return false;
+        } catch (RuntimeException ex) {
+            log.warn("confirm gate skipped: conversation version evaluation failed runId={}",
+                    snapshot.getRunId(), ex);
+            return false;
+        }
+    }
+
+    private boolean isConversationVersionCurrent(String runId) {
+        if (StringUtils.isBlank(runId)) {
+            return false;
+        }
+        RunSnapshot snapshot;
+        try {
+            snapshot = this.store.get(runId);
+        } catch (RuntimeException ex) {
+            log.warn("confirm gate skipped: snapshot read failed runId={} (no writes)", runId, ex);
+            return false;
+        }
+        return isConversationVersionCurrent(snapshot);
+    }
+
+    /**
+     * 外部触发版本门：保留缺失快照/读失败的既有只读拒绝口径（不创建共享链、不派发），
+     * 其余非 CURRENT 一律跳过写入。
+     */
+    private ResumeTrigger conversationVersionTriggerRejection(String runId) {
+        if (StringUtils.isBlank(runId)) {
+            return ResumeTrigger.skipped("VERSION_NOT_CURRENT", null);
+        }
+        RunSnapshot snapshot;
+        try {
+            snapshot = this.store.get(runId);
+        } catch (RuntimeException ex) {
+            log.warn("confirm external trigger snapshot check failed (fail closed) runId={}", runId, ex);
+            return ResumeTrigger.skipped("STATE_UNKNOWN", "快照不可确认");
+        }
+        if (snapshot == null) {
+            return ResumeTrigger.skipped("SNAPSHOT_NOT_SUSPENDED", "快照不存在");
+        }
+        if (!isConversationVersionCurrent(snapshot)) {
+            return ResumeTrigger.skipped("VERSION_NOT_CURRENT", null);
+        }
+        return null;
     }
 
 
@@ -1584,6 +1648,9 @@ public class ConfirmGate {
      * park 仍成立：不驻留线程，恢复依据全在 Redis。
      */
     private void scheduleParkedFrontendExpiry(String runId, PendingToolCall pending, int timeoutSeconds) {
+        if (!isConversationVersionCurrent(runId)) {
+            return;
+        }
         long atMs = pending.getAtMs() == null || pending.getAtMs() <= 0 ? System.currentTimeMillis() : pending.getAtMs();
         Long expiresAt = pending.getExpiresAt();
         long deadlineMs = expiresAt == null || expiresAt <= 0 ? atMs + timeoutSeconds * 1000L : expiresAt;
@@ -1828,8 +1895,8 @@ public class ConfirmGate {
                     runId, ex);
             return 0;
         }
-        if (snapshot == null) {
-            return convergeExpiredFrontend(runId);
+        if (snapshot == null || !isConversationVersionCurrent(snapshot)) {
+            return 0;
         }
         try (RunContextScope.Scope ignored = RunContextScope.open(
                 new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
@@ -2032,6 +2099,9 @@ public class ConfirmGate {
     public Submission submitDecision(String runId, String toolCallId, boolean approved, String reason,
                                      ExportJobInput input, ImportPrepareSubmission importSubmission,
                                      ReviewSubmission reviewSubmission) {
+        if (!isConversationVersionCurrent(runId)) {
+            return new Submission(Outcome.REJECTED, null, false, null);
+        }
         Submission submission = doSubmitDecision(runId, toolCallId, approved, reason, input, importSubmission,
                 reviewSubmission);
         traceDecision(runId, toolCallId, approved ? "approve" : "reject", submission.pending(),
@@ -2697,6 +2767,9 @@ public class ConfirmGate {
      */
     public Submission submitFrontendResult(String runId, String toolCallId, String result, String source,
                                            boolean cancelled, String outcome, String code) {
+        if (!isConversationVersionCurrent(runId)) {
+            return new Submission(Outcome.REJECTED, null, false, null);
+        }
         Submission submission = doSubmitFrontendResult(runId, toolCallId, result, source, cancelled, outcome, code);
         traceDecision(runId, toolCallId, cancelled ? "frontend_cancel" : "frontend_result", submission.pending(),
                 String.valueOf(submission.outcome()), "user");
@@ -3007,7 +3080,7 @@ public class ConfirmGate {
      * ALREADY_RUNNING / LEASE_HELD_ELSEWHERE / PENDING_UNRESOLVED / POOL_SATURATED / 异常都留痕）。
      */
     private ResumeTrigger maybeTriggerResume(String runId, boolean woke) {
-        return triggerResume(runId, woke, true);
+        return triggerResume(runId, woke, true, null);
     }
 
     /**
@@ -3026,6 +3099,10 @@ public class ConfirmGate {
      *                   不续命，只按捕获的 Cycle 身份与所有者复核。
      */
     public ResumeTrigger triggerResume(String runId, boolean woke, boolean allowRetry) {
+        ResumeTrigger versionRejection = conversationVersionTriggerRejection(runId);
+        if (versionRejection != null) {
+            return versionRejection;
+        }
         return triggerResume(runId, woke, allowRetry, null);
     }
 
@@ -4483,7 +4560,11 @@ public class ConfirmGate {
      * 不改任何状态。
      */
     public ResumeTrigger triggerResumeForParked(String runId) {
-        return triggerResume(runId, false, true);
+        ResumeTrigger versionRejection = conversationVersionTriggerRejection(runId);
+        if (versionRejection != null) {
+            return versionRejection;
+        }
+        return triggerResume(runId, false, true, null);
     }
 
     /**

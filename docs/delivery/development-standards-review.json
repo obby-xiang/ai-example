@@ -1166,6 +1166,222 @@
           "reason": "提交前实算指纹 sha256:ce17c0c9b58130842cb7c7df71bf13edd2cd5be70f8e01567a4614b41ddeaea8 覆盖 5 项；暂存 diff 与批准的 final.diff 一致、git diff --check rc=0；RED 16（2F/1E/0S）、direct-green 16（0F/0E/0S，BUILD SUCCESS）、related 30（1F/0E/0S，失败 CachedKbSourceTest.noOpManifestSyncFencesOffOlderManifestWrite 在 BASE 同样失败为既有问题）；IDEA Reformat 4/4 OK 无差异，Maven compile 414 源 BUILD SUCCESS；DeepSeek 与 K3.1 Pro 均 APPROVED；未重跑真实服务/Redis Cluster/模型/浏览器/全量测试，NOT_RUN 边界如实保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:a65679e3b85950097cdefe0a19acdebb9865cacf1295e04fbcb32182bd2a5efd",
+      "status": "reviewed",
+      "reason": "AI 对话主版本停止写入（V4）整批交付提交门禁逐文件逐 hunk 审查：当前暂存 76 文件 = 29 个 v4 纳管非测试文件（19 个后端生产 Java、2 个 messages properties、3 个设计/计划/用例文档、5 个前端源文件）+ 47 个测试文件按 v4 排除 + 本 ledger 自身。核心行为：AiConversationVersionGuard 以锚点 conversationVersion 与 CURRENT=1L 唯一事实提供六态；用户写入口与后台候选在首个副作用前拒绝非 CURRENT；直接读取 history/context/runs-current 对 INVALID=503 AI_CONVERSATION_VERSION_INVALID、UNAVAILABLE=503 AI_REDIS_UNAVAILABLE，UNSUPPORTED 200 只读、NOT_FOUND/PURGING 沿用读语义且混合 runs 列表不扩展整表 503；后端后台零写入与旧已 claim work 本地丢弃，purge 例外保持；前端独立 versionStopped/集中只读/status-first 共用准入与显式新建；删除无生产消费者的 checkSessionExpiryOnReconnect 并等价恢复两个重连测试。worktree 初始与批准 final.diff 逐字节一致；19 个后端生产 Java 执行 IDEA Reformat Code 2026.3.1（format.bat -allowDefaults，IDEA_PROPERTIES 指向仓外隔离配置，optimizeImports=false）19/19 OK，仅 AiController.java 两处 catch 续行缩进机械差异且忽略空白后无行为差异；计划文档与 §41 用例中两处仓库盘符绝对路径按 DC-08 改为 <WORKTREE>/<EVIDENCE> 尖括号占位符以通过敏感扫描；Maven clean compile 实际编译 416 生产源文件 BUILD SUCCESS（EXIT_CODE=0）。验证：final/logs/k31-fix-green.log 260 tests/0F/0E/0S/BUILD SUCCESS/EXIT_CODE=0；k31-fix-related-base.log RunStoreContextEventsTest 3 tests/1F 为 BASE 既有 contextEventAppendIsOneAtomicScriptWithBoundTtlAndEventIdDedupe 同名同因；前端受影响 3 spec 26/26、typecheck/eslint EXIT_CODE=0。独立 DeepSeek 最终审查与 K3.1 返修复核 APPROVED，独立 K3.1 Pro 最终复审 k31-rereview.md APPROVED 阻断 0；无主仓改动、无范围外文件；git diff --cached --check rc=0；真实 Redis/Cluster/多实例/滚动混跑/服务启动/真实模型/浏览器/全量测试/IDEA Inspect NOT_RUN，滚动混跑窗口不承诺零写入，均未冒称通过。",
+      "reviewedAt": "2026-12-29T20:41:10+08:00",
+      "reviewer": "agent-297 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek 审查 agent-301（final/deepseek-final.md、final/deepseek-k31-fix-review.md）与独立 K3.1 Pro 终审 agent-2215（final/k31-rereview.md）均 APPROVED（阻断项 0）",
+      "specChanges": [
+        {
+          "change": "新增会话锚点唯一整数主版本事实 conversationVersion 与 CURRENT=1L 六态 Guard（CURRENT/UNSUPPORTED/INVALID/NOT_FOUND/UNAVAILABLE/PURGING）：受控新建 SET NX 写入整数版本，撞号 EXISTED 不覆盖不续期，存在性读取不隐式登记；status 与用户写入口对合法旧版返回 409 AI_CONVERSATION_VERSION_UNSUPPORTED、对版本缺失/非整数/不可解析返回 503 AI_CONVERSATION_VERSION_INVALID、对 Redis 不可知返回 503；用户入口与后台候选在首个副作用前门控且零业务写入，旧版已 claim work 本地有界丢弃不写 complete/handoff/retry/release；版本不复制到 RunSnapshot/pending/transcript/frame/memory/索引或前端协议。",
+          "reason": "按已批准 V4 设计将主版本准入放在用户请求、服务入口、后台候选与只读副作用边界，用明确六态替代布尔折叠，既不新增 Redis 全局版本/发布状态机/滚动协调，也不在共享 purge 低层重复加门。",
+          "impact": "新锚点均带 CURRENT；旧版会话保留只读历史与手动新建但拒绝继续对话和后台业务写入；并发/幂等/租约/取消/恢复队列既有 CURRENT 路径保持不变；真实 Redis Cluster/Lua 与滚动混跑窗口不在本批验证范围。"
+        },
+        {
+          "change": "直接会话读取 history、context、runs/current 区分六态：INVALID 返回 503 AI_CONVERSATION_VERSION_INVALID，UNAVAILABLE 返回 503 AI_REDIS_UNAVAILABLE，不再返回成功投影；合法 UNSUPPORTED 保留 200 只读且零续期/零清理，NOT_FOUND 与 PURGING 沿用既定读语义；混合 runs 列表仍只跳过不可判定项清理、不扩展整表 503。",
+          "reason": "修复终审阻断，使直接会话读取符合设计 §4 与统一用例 §41 的 503 契约，同时保留合法旧版只读投影与混合列表设计许可语义。",
+          "impact": "history/context/runs-current 在版本不可判定时提前失败关闭且不产生 Redis/TTL/索引写；CURRENT 读取与续期、旧版只读、NOT_FOUND/PURGING 读语义及混合列表行为由 Guard/Controller/存储版本测试覆盖；Redis 不可用不冒充旧版或过期。"
+        },
+        {
+          "change": "滚动部署与新旧实例混跑接受边界：支持滚动部署但不处理混跑期间一致性问题，不承诺混跑窗口内旧二进制不写旧会话；不增加 Redis 全局版本、发布状态机、滚动协调、动态 CAS 或停实例要求；新版本实例自身仍须拒绝所有旧版本用户/后台写入，全部实例更新后旧会话自然只读停写。",
+          "reason": "按用户已确认的发布口径记录可接受边界，避免以停实例或额外存储校验扩大方案，同时不退让新版本实例的入口与后台门禁。",
+          "impact": "交付与验收针对新版本实例；混跑窗口的写入风险如实列为接受边界而非通过承诺，真实多实例/Cluster/滚动环境为 NOT_RUN。"
+        },
+        {
+          "change": "purge 为唯一清理例外：DELETE /session/{id} 与自动 purge/retry 允许完整执行 pending/guard、取消旗标、终态收敛、memory/transcript/run/context/session 删除、索引清理、锁释放与验证；SessionPurgeGuard.arm/disarm 合并锚点保留 conversationVersion，PURGING 优先于版本判定；普通 cancel/finalizer 拒绝旧版，purge 直接调用 ResumeService.cancelConfirmed 不经过 finalizer 版本门且不新增通用 bypass 参数。",
+          "reason": "保留旧版会话可被用户删除或 TTL 后自动清理的既有语义，同时避免共享低层被加门或出现通用旁路。",
+          "impact": "普通取消与最终化对旧版零写入且不重排；显式删除与自动 purge 完整执行；arm 合并不丢版本字段，purge 直通由专用测试与 AiSessionPurgeServiceTest 覆盖。"
+        },
+        {
+          "change": "前端新增独立不持久化 versionStopped 与集中 isSessionReadOnly/isBusinessWriteBlocked/canSend；loadHistory/enterIdentity 持久指针/重试/认领/reattach/reconnect/resume 共用 admitSessionAccess 执行 status-first；仅精确 409+AI_CONVERSATION_VERSION_UNSUPPORTED 进入版本停止，chat/confirm/frontend-tool-result 直接 409 同样收敛；所有写动作、自动恢复与迟到帧短路；历史镜像/草稿/新建按钮保留，独立文案「此对话版本已停止，请新建对话。」，仅显式 resetSession/newChat 新建且不自动清 sessionStorage/purge/重发。",
+          "reason": "确保前端所有恢复路径先等待版本检查且不 fire-and-forget，不把 503/网络错误误判为版本停止，不自动新建或重发旧输入。",
+          "impact": "版本停止只影响写操作与恢复入口，保留历史展示和用户显式新建；过期/销毁既有语义不变；两个原重连测试场景已改为经 reattachActive→admitSessionAccess→checkSessionStatus 的等价覆盖，受影响 3 spec 26/26 通过。"
+        },
+        {
+          "change": "删除无生产消费者的 checkSessionExpiryOnReconnect 死代码，并保留 EXPIRED/PURGED 重连提示去重与 clearSessionExpiryState 后再提示的等价测试；Guard JSON 解析异常补充英文 WARN（含 sessionId 与原始 Throwable、不记录锚点原文），缺字段/类型不符仍直接 INVALID。",
+          "reason": "遵循项目禁止无生产消费者死代码与异常日志规范，同时按主控 Ruling 保留原回归覆盖强度并避免记录敏感锚点内容。",
+          "impact": "无业务行为回退；仅移除未调用方法、将测试改走新准入链并新增 WARN 可观测性；Guard 日志测试断言 WARN/上下文/无原文，现有正常解析路径不新增异常日志。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：移除 @RequiredArgsConstructor 改显式构造并创建 final AiConversationVersionGuard；readStrict/readEvents 在读取数据前调用 requireDirectReadAllowed，INVALID/UNAVAILABLE 抛 503 异常且零写入，仅 CURRENT 执行 touchQuietly/activityRenewal；readEvents 对 CodedIllegalArgumentException 原样重抛、其余读异常兜底不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 isConversationVersionCurrent 与 conversationVersionTriggerRejection；scheduleParkedFrontendExpiry/convergeExpiredParkedFrontend/submitDecision/submitFrontendResult/公开 triggerResume/triggerResumeForParked 首个副作用前判 CURRENT，非 CURRENT 返回 rejected 或 skipped 且不写 pending/offer/lease；内部 maybeTriggerResume 走私有重载不重复判，缺失快照保留原只读拒绝。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：构造器建立 final AiConversationVersionGuard；readPage 在 TTL 早退与 READ_PAGE_SCRIPT 前调用 requireDirectReadAllowed(sessionId,tenantId,userId)，INVALID/UNAVAILABLE 零 Redis/续期写并抛 503 异常，仅 CURRENT 调用 activityRenewal；删除旧 isConversationRenewalAllowed。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RedisRecoveryWorkQueue.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：isConversationVersionCurrent 校验身份快照并委托 RunStore；doOffer/claimRun/complete/handoff/retry/isClaimReleased/runHandler/reconcile 各写前判定，非 CURRENT 拒绝或返回 false；executeClaimed 对旧版已 claim work 本地丢弃 preserveClaim 且不写 complete/handoff/retry/release，HandlerOutcome 新增 discarded；CURRENT 既有路径保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：runAttempt 在解析 ResumeService 后、cancelConfirmed 前调用 isConversationVersionCurrent，非 CURRENT 记录 WARN 并 finish，不写取消结果且不排重试；purge 直通路径不经过该门。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：chat 首行新增 store.requireCurrentConversationVersion(request.sessionId())，位于 beginDrive/会话 ensure/memory clear/run 创建前；文件其余逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyListener.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 isConversationVersionCurrent(key) 且 service 缺失 fail-closed；reconcileTerminalFrameSafely/dispatchTrigger/offerVerification/通知 handler 在 verifyLease/trigger/offer/重试前判定，非 CURRENT 直接跳过不写队列与租约。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 isConversationVersionCurrent 与 conversationVersionSkipCode 委托 RunStore；appendDiscovered 在 recoveryRun 前逐候选判定，非 CURRENT/缺快照 skipped 不补帧不清理；resumeWithReason/resumeInternal preflight 位于 lease/续租/loadResume 前；purge 直通 cancelConfirmed 不加门；全限定异常名整理为 import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 private final AiConversationVersionGuard 并在唯一构造创建；requireCurrentConversationVersion 双重载与 requireReadableConversationVersion 仅委托 Guard；副作用谓词仅 evaluate==CURRENT；isActiveRunTouched/run-list 清理/recovery prune-defer-advance-ensure 等写前跳过非 CURRENT；删除无调用 removeDeadRunListMember；共享 save/cancelConfirmed 未加门。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：构造创建 final Guard；renewActivity 在 purge guard 后、throttle SET NX 前判定非 CURRENT 返回 SKIPPED；非法 sessionId 既有前置校验与其他续期流程保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 isConversationVersionCurrent 与 conversationVersionSkipItem；convergeStartupExpiry/processPipelineCandidate/handleSkippedDiscovery/scheduleLeaseHeldFollowUp/offerStartupWork/handleStartupWork/resume/cancel/expire 入口首个业务写前判定，非 CURRENT skipped 或返回且不 settle；全局 scan 租约逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiConversationVersionException.java",
+          "status": "checked",
+          "reason": "新增异常类逐 hunk 核对：不可变 code/httpStatus/cause；unsupported 构造 409 AI_CONVERSATION_VERSION_UNSUPPORTED、invalid 构造 503 AI_CONVERSATION_VERSION_INVALID；仅复用 ErrorCodes 与 HttpStatus，无 Redis 写、无依赖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiConversationVersionGuard.java",
+          "status": "checked",
+          "reason": "新增 Guard 逐 hunk 核对：唯一 CURRENT=1L 与六态枚举；evaluate 只读锚点、purge guard/pending 优先、缺字段/非整数/坏 JSON INVALID、异常 UNAVAILABLE、hasKey null fail-closed；requireCurrent 映射 409/503/410；requireDirectReadAllowed 仅拒 INVALID/UNAVAILABLE；versionOf(sessionId,raw) 解析异常英文 WARN 带 sessionId/Throwable 不记原文。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：构造创建 Guard；valueOf 写入不可变整数 conversationVersion；registerInternal 已有锚点直接 EXISTED 不覆盖不续期；hasExistingSession/hasSession 只读不隐式登记不续期；status 调 Guard 映射 ALIVE/EXPIRED/PURGED 与 409/503；refreshUserActivity 仅 CURRENT 续期且移除号形早退；Javadoc 同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅更新 arm 合并锚点 Javadoc：保留既有 conversationVersion 字段且 purge guard/pending 优先于版本判定；disarm Lua 与 CAS 行为未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 conversationVersionRejection/ForRun/Failure/UnknownRun 与 directReadVersionRejection；chat/confirm/frontend-tool-result/resume/cancel/cancel-client-request/非probe events 首个业务副作用前委托 RunStore；resume 捕获服务内版本异常；history/context/runs-current 对 INVALID/UNAVAILABLE 返回正确 503 且 history 特定 catch 保留错误码；混合 runs 列表未改；两处 IDEA Reformat catch 续行缩进为机械空白差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiSessionController.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：status 捕获 AiConversationVersionException 返回 ex.httpStatus 与 ApiResponse.error(code,message)，保留非法会话 400、AiStateUnavailable 503 及只读不续期路径。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ErrorCodes.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 AI_CONVERSATION_VERSION_UNSUPPORTED 与 AI_CONVERSATION_VERSION_INVALID 两常量及 Javadoc，与异常类及前端 api.ts 镜像一致；未改其他错误码。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/GlobalExceptionHandler.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 @ExceptionHandler(AiConversationVersionException) 经 respond(httpStatus, code, message) 输出 409/503；无新写操作或状态机。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_en.properties",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 error.AI_CONVERSATION_VERSION_UNSUPPORTED 与 error.AI_CONVERSATION_VERSION_INVALID 英文文案，键名与 ErrorCodes 一致，无其他资源键变化。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_zh.properties",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 error.AI_CONVERSATION_VERSION_UNSUPPORTED 与 error.AI_CONVERSATION_VERSION_INVALID 中文文案，键名与 ErrorCodes 一致，无其他资源键变化。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-29-ai-conversation-version.md",
+          "status": "checked",
+          "reason": "纳管已批准实施计划：Goal/Architecture/Global Constraints/Task1-6 与批准方案一致，Task6 Files 明确包含 checkSessionExpiryOnReconnect 删除及两个前端测试等价恢复；未包含未批准扩展。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-29-ai-conversation-version-design.md",
+          "status": "checked",
+          "reason": "纳管已批准 V4 设计：唯一 CURRENT、六态、用户/后台准入门、读取 503 与零副作用、purge 例外、前端只读/新建、滚动混跑不承诺零写入、验收 1-8 与不做边界齐全。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "新增 §41 主版本停写用例 12 项，覆盖 CURRENT/合法旧版/首版无版本 INVALID 503/存储未知 UNAVAILABLE 503/用户后台零写/直接读取零副作用与混合列表不整表 503/purge/前端只读刷新/共用 status-first/手动新建/滚动混跑不承诺/NOT_RUN，证据引用 k31-fix-green 与 Task1-5。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：只读判断复用 ai.isSessionReadOnly，版本停止展示独立 testid 与文案并保留过期原 testid；重试/继续/停止/返回进行中/导出筛选/发送前 UNSUPPORTED 短路；新建按钮保留，未修改子表单内部实现。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 ai.notice 与 ai.panel conversationVersionStopped 英文独立文案，不复用 sessionExpired/sessionPurged 文案。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 ai.notice 与 ai.panel conversationVersionStopped 中文「此对话版本已停止，请新建对话。」，不复用过期/销毁文案。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增独立 versionStopped/isSessionReadOnly/isBusinessWriteBlocked/canSend 与精确 409 版本判断；admitSessionAccess status-first 覆盖 loadHistory/enterIdentity/重试/reattach/resume/reconnect/自动恢复；直接 chat/confirm/frontend-tool-result 409 收敛、写动作与迟到帧短路、保留镜像/草稿/显式新建；删除 checkSessionExpiryOnReconnect 死代码；前端等价重连测试覆盖不降低。"
+        },
+        {
+          "path": "frontend/src/types/api.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对 ErrorCode 增加 AI_CONVERSATION_VERSION_UNSUPPORTED(409) 与 AI_CONVERSATION_VERSION_INVALID(503)，顺序/名称与后端 ErrorCodes 一致，无其他类型变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未修改 pom/package/lock 文件、未引入新依赖；后端复用既有 ErrorCodes/AiJsonUtils/StringRedisTemplate/Commons/Guava，前端复用 Vue/Pinia/lodash 现有模式，无新工具类、无新 mapper 或平行实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "19 个后端生产 Java 执行 IDEA Reformat Code 2026.3.1（optimizeImports=false）19/19 OK，仅 AiController.java 两处 catch 续行缩进机械差异且忽略空白后无行为差异；Maven clean compile 实际编译 416 生产源 BUILD SUCCESS；新增 Guard/Exception 方法短小、布尔前缀、Javadoc 多行块、无 Tab/通配静态 import、无新增 Optional 容器返回或包装拆箱。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 Guard JSON 解析 catch 使用英文 WARN 并保留 sessionId 与原 Throwable、不记录锚点原文；新增其他 catch 均保留/重抛原异常或 WARN+Throwable，既有读/写异常边界不静默吞错；版本 409/503 与 Redis 503 映射清晰，无敏感日志或原文回显。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核对前端只读横幅使用独立版本停止文案与 testid，发送/HITL/表单/继续/停止/取消/重试/返回进行中/自动恢复全部短路；历史镜像、草稿、新建按钮保留，显式新建沿用 resetSession/newChat 且不自动清 sessionStorage/purge/重发。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对唯一版本事实 CURRENT=1L 与六态，未新增 Redis 全局版本/发布状态机/滚动协调/动态 CAS/停实例要求；版本不复制到 RunSnapshot/pending/transcript/frame/memory/索引；用户/后台入口首个副作用前门控，旧已 claim work 本地丢弃不写 complete/handoff/retry/release；读副作用仅 CURRENT；purge 保留 conversationVersion 且优先；滚动混跑窗口按用户接受不承诺零写入。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未修改 UTF-8 编解码、代理对/字素簇截断或 SSE 分帧/流式解析；新增中英文独立文案与 Guard 错误码日志保持 UTF-8，异常日志不输出锚点原文，未新增流解析路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存 76 文件（29 covered + 47 测试排除 + ledger 自身），指纹 sha256:a65679e3b85950097cdefe0a19acdebb9865cacf1295e04fbcb32182bd2a5efd；worktree 初始与批准 final.diff 逐字节一致，计划/用例两处盘符路径改为 <WORKTREE>/<EVIDENCE> 占位符，IDEA Reformat 19/19 OK 仅 AiController 两处机械续行缩进；Maven clean compile 416 生产源 BUILD SUCCESS；k31-fix-green.log 260/0/0/0/EXIT_CODE=0，k31-fix-related-base.log RunStoreContextEventsTest 3/1F 与 BASE 同名同因；前端 3 spec 26/26、typecheck/eslint EXIT_CODE=0；DeepSeek final/deepseek-final.md、deepseek-k31-fix-review.md 与 K3.1 Pro final/k31-rereview.md 均 APPROVED；git diff --cached --check rc=0；真实 Redis/Cluster/多实例/滚动混跑/服务/模型/浏览器/全量/IDEA Inspect NOT_RUN。"
+        }
+      }
     }
   ]
 }

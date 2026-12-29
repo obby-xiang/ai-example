@@ -1,8 +1,11 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.session.AiSessionService;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -23,20 +26,34 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreTouchTest {
 
-	static {
-		// 类初始化即计算 run 键：先建立身份作用域，避免静态初始化阶段被 fail-closed 拒绝。
-		com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
-	}
-
 	private static final String RUN_ID = "run-touch";
 
-	private static final String SESSION_ID = "s-touch";
+	private static final String SESSION_ID = "1001";
 
-	private static final String RUN_KEY = RunStore.runScopedKey(RunStore.RUN_PREFIX, RUN_ID);
+	private static final String CONTROL_SESSION_ID = "1002";
+
+	private static final String CURRENT_ANCHOR =
+			"{\"sessionId\":\"" + SESSION_ID + "\",\"conversationVersion\":1}";
+
+	private static final String RUN_KEY = RunStore.runScopedKey(RunStore.RUN_PREFIX, 1L, 101L, RUN_ID);
 
 	private static final String SESSION_KEY = RunStore.SESSION_CURRENT_PREFIX + SESSION_ID;
 
 	private static final Duration SESSION_TTL = Duration.ofHours(26);
+
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void openIdentity() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void closeIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
+	}
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
@@ -60,6 +77,7 @@ class RunStoreTouchTest {
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		snapshot.setLanguage("ZH");
 		this.store.save(snapshot);
+		this.fake.strings.put(AiSessionService.keyFor(SESSION_ID, 1L, 101L), CURRENT_ANCHOR);
 	}
 
 	/** T1'：挂起态 touch ⇒ 快照键族 + 会话索引 + 契约位键族全部续满一个 session-ttl。 */
@@ -213,7 +231,7 @@ class RunStoreTouchTest {
 		control.setUserId(101L);
 		control.setModelId("test-model");
 		control.setRunId(controlRunId);
-		control.setSessionId("s-touch-control");
+		control.setSessionId(CONTROL_SESSION_ID);
 		control.setStatus(RunSnapshot.SUSPENDED);
 		control.setLanguage("ZH");
 		this.store.save(control);

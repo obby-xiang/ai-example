@@ -16,6 +16,7 @@ import com.example.configmgr.ai.recovery.RecoveryShutdownClock;
 import com.example.configmgr.ai.recovery.RecoveryWorkQueue;
 import com.example.configmgr.ai.recovery.RecoveryWorkStore;
 import com.example.configmgr.ai.recovery.RedisRecoveryWorkQueue;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextTaskDecorator;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -79,7 +80,7 @@ class StartupResumeLanguageDefaultTest {
 
     private static final String RUN_ID = "run-startup-language-zh";
 
-    private static final String SESSION_ID = "s-startup-language-zh";
+    private static final String SESSION_ID = "1001";
 
     private static final long TENANT_ID = 1L;
 
@@ -250,6 +251,7 @@ class StartupResumeLanguageDefaultTest {
         RunStore store = mock(RunStore.class);
         when(store.instanceId()).thenReturn("inst-a");
         when(store.leaseService()).thenReturn(null);
+        stubVersionSnapshot(store);
         when(service.listRunsForRecoveryAfter(anyInt(), anyLong(), any()))
                 .thenReturn(List.of(candidate(RUN_ID, RunSnapshot.SUSPENDED, System.currentTimeMillis())));
         RecoveryWorkQueue queue = mock(RecoveryWorkQueue.class);
@@ -301,6 +303,7 @@ class StartupResumeLanguageDefaultTest {
         RunStore store = mock(RunStore.class);
         when(store.instanceId()).thenReturn("inst-a");
         when(store.leaseService()).thenReturn(null);
+        stubVersionSnapshot(store);
         when(service.listRunsForRecoveryAfter(anyInt(), anyLong(), any()))
                 .thenReturn(List.of(candidate(RUN_ID, RunSnapshot.SUSPENDED, AGED_AT_MS)));
         RecoveryWorkQueue queue = mock(RecoveryWorkQueue.class);
@@ -758,6 +761,20 @@ class StartupResumeLanguageDefaultTest {
         return (Map<String, Object>) value;
     }
 
+    private static void stubVersionSnapshot(RunStore store) {
+        when(store.get(any(), anyLong(), anyLong())).thenAnswer(invocation -> {
+            RunSnapshot snapshot = new RunSnapshot();
+            snapshot.setRunId(invocation.getArgument(0));
+            snapshot.setTenantId(invocation.getArgument(1));
+            snapshot.setUserId(invocation.getArgument(2));
+            snapshot.setSessionId(SESSION_ID);
+            snapshot.setLanguage(RequestContext.EN);
+            snapshot.setStatus(RunSnapshot.SUSPENDED);
+            snapshot.setContext(AiContext.empty().toMap());
+            return snapshot;
+        });
+    }
+
     private long seedSuspendedRun(FakeLeaseRedis fake, RunStore store, String runId, String sessionId)
             throws Exception {
         return seedSuspendedRun(fake, store, runId, sessionId, RequestContext.ZH);
@@ -767,6 +784,8 @@ class StartupResumeLanguageDefaultTest {
                                   String language) throws Exception {
         try (RequestContextUtils.SafeCloseable ignored =
                      RequestContextUtils.useContext(RECORD_IDENTITY, language)) {
+            fake.strings.put(AiSessionService.keyFor(sessionId, TENANT_ID, USER_ID),
+                    "{\"sessionId\":\"" + sessionId + "\",\"conversationVersion\":1}");
             store.create(runId, sessionId, AiContext.empty(),
                     List.of(), this.codec, null, "test-model",
                     new RunSnapshot.FrozenParams(null, null, 4096, false), null, "恢复扫描",

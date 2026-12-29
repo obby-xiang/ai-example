@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.RedisDegradation;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,7 +39,10 @@ class RunStoreRunIndexPruneTest {
 
 	private static final String STALE = "run-stale";
 
-	private static final String SESSION_ID = "s-prune";
+	private static final String SESSION_ID = "1001";
+
+	private static final String CURRENT_ANCHOR =
+			"{\"sessionId\":\"" + SESSION_ID + "\",\"conversationVersion\":1}";
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -51,7 +55,7 @@ class RunStoreRunIndexPruneTest {
 	// ── 死成员收敛 / 活成员保留 ──────────────────────────────────────────────
 
 	@Test
-	void deadCandidateLeavesBothIndexesWhileLiveOnesStay() throws Exception {
+	void missingSnapshotCandidateIsNotRemovedFromEitherIndex() throws Exception {
 		seedDue(TENANT_A, USER_A, LIVE, 500L);
 		seedDue(TENANT_A, USER_A, STALE, 500L);
 		seedRunList(TENANT_A, USER_A, LIVE);
@@ -60,10 +64,11 @@ class RunStoreRunIndexPruneTest {
 
 		int removed = this.store.pruneRunIndex();
 
-		assertThat(removed).as("只有快照不存在的死成员被剔除").isEqualTo(1);
-		assertThat(dueMembers()).as("到期索引只剩活轮").containsExactly(member(TENANT_A, USER_A, LIVE));
-		assertThat(runList(TENANT_A, USER_A)).as("死成员同时从本人身份的 run 索引摘除").containsExactly(LIVE);
-		assertThat(this.fake.strings).as("活轮快照不得被清理顺手删掉")
+		assertThat(removed).as("快照缺失时无会话版本可判：不 ZREM、不伪报清理").isZero();
+		assertThat(dueMembers()).as("到期索引不删除合法/不可判定成员")
+			.containsExactlyInAnyOrder(member(TENANT_A, USER_A, LIVE), member(TENANT_A, USER_A, STALE));
+		assertThat(runList(TENANT_A, USER_A)).as("列表索引不摘除不可判定成员").containsExactlyInAnyOrder(LIVE, STALE);
+		assertThat(this.fake.strings).as("快照不得被清理顺手删掉")
 			.containsKey(RunStore.runScopedKey(RunStore.RUN_PREFIX, TENANT_A, USER_A, LIVE));
 	}
 
@@ -81,8 +86,9 @@ class RunStoreRunIndexPruneTest {
 
 	/** score 已变化 = 有更新写者：旧读者不得删除该成员（CAS 语义）。 */
 	@Test
-	void staleReaderCannotRemoveACandidateWhoseScoreMoved() {
+	void staleReaderCannotRemoveACandidateWhoseScoreMoved() throws Exception {
 		seedDue(TENANT_A, USER_A, LIVE, 500L);
+		seedSnapshot(TENANT_A, USER_A, LIVE, RunSnapshot.RUNNING);
 
 		assertThat(this.store.isRecoveryCandidateRemoved(LIVE, TENANT_A, USER_A, 999L))
 			.as("score 不符 ⇒ 不摘").isFalse();
@@ -93,12 +99,12 @@ class RunStoreRunIndexPruneTest {
 	}
 
 	@Test
-	void emptyDueIndexDisappearsWithItsLastMember() {
+	void missingSnapshotDueMemberIsNotRemoved() {
 		seedDue(TENANT_A, USER_A, STALE, 500L);
 
-		assertThat(this.store.pruneRunIndex()).isEqualTo(1);
-		assertThat(this.fake.zsetsByKey).doesNotContainKey(RunStore.RECOVERY_DUE_INDEX);
-		assertThat(this.store.pruneRunIndex()).as("空索引 ⇒ 无事可做").isZero();
+		assertThat(this.store.pruneRunIndex()).isZero();
+		assertThat(dueMembers()).containsExactly(member(TENANT_A, USER_A, STALE));
+		assertThat(this.store.pruneRunIndex()).isZero();
 	}
 
 	// ── 批内坏记录隔离：一条损坏不拖垮同批其他成员 ─────────────────────────────
@@ -118,9 +124,10 @@ class RunStoreRunIndexPruneTest {
 
 		int removed = this.store.pruneRunIndex();
 
-		assertThat(removed).as("批内损坏快照只跳过自身，死成员仍被清理，终态候选保留").isEqualTo(1);
-		assertThat(dueMembers()).as("损坏成员与终态成员均保留待后续统一对账")
-			.containsExactlyInAnyOrder(member(TENANT_A, USER_A, corrupt), member(TENANT_A, USER_A, "run-done"));
+		assertThat(removed).as("损坏/缺失快照与终态成员均保留，不伪报清理").isZero();
+		assertThat(dueMembers()).as("损坏成员、缺失快照成员与终态成员均保留待后续统一对账")
+			.containsExactlyInAnyOrder(member(TENANT_A, USER_A, corrupt), member(TENANT_A, USER_A, STALE),
+					member(TENANT_A, USER_A, "run-done"));
 		assertThat(output.getAll()).as("损坏成员必须留下可观测 WARN").contains("run-corrupt");
 	}
 
@@ -139,31 +146,32 @@ class RunStoreRunIndexPruneTest {
 
 		int removed = this.store.pruneRunIndex();
 
-		assertThat(removed).as("只剔除 B 的死成员；A 的同名活轮保留").isEqualTo(1);
-		assertThat(dueMembers()).containsExactly(member(TENANT_A, USER_A, LIVE));
+		assertThat(removed).as("B 缺失快照不可判定版本 ⇒ 不剔除；A 活轮保留").isZero();
+		assertThat(dueMembers()).containsExactlyInAnyOrder(member(TENANT_A, USER_A, LIVE),
+				member(TENANT_B, USER_B, LIVE));
 	}
 
-	/** 无身份段的 legacy 成员：无法判归属 ⇒ 按 score CAS 摘除，不猜身份。 */
+	/** 无身份段的 legacy 成员：无法判归属/版本 ⇒ 不 ZREM、不猜身份。 */
 	@Test
-	void legacyBareMemberIsRemovedWithoutGuessingAnIdentity() {
+	void legacyBareMemberIsNotRemovedWithoutGuessingAnIdentity() {
 		seedDueMember("run-legacy", 500L);
 
-		assertThat(this.store.pruneRunIndex()).isEqualTo(1);
-		assertThat(dueMembers()).isEmpty();
+		assertThat(this.store.pruneRunIndex()).isZero();
+		assertThat(dueMembers()).containsExactly("run-legacy");
 	}
 
 	// ── 有界 + 轮转 ─────────────────────────────────────────────────────────
 
 	@Test
-	void reconciliationIsBoundedTo64PerTickAndRotatesThroughTheRest() {
+	void reconciliationDoesNotRemoveUnjudgeableMembers() {
 		for (int i = 0; i < 70; i++) {
 			seedDue(TENANT_A, USER_A, "run-dead-" + i, 500L);
 		}
 
-		assertThat(this.store.pruneRunIndex()).as("单拍最多 64 项").isEqualTo(64);
-		assertThat(dueMembers()).hasSize(6);
-		assertThat(this.store.pruneRunIndex()).as("下一拍处理剩余 6 项（偏移轮转）").isEqualTo(6);
-		assertThat(dueMembers()).isEmpty();
+		assertThat(this.store.pruneRunIndex()).as("无快照/版本不可判定的成员不删除").isZero();
+		assertThat(dueMembers()).hasSize(70);
+		assertThat(this.store.pruneRunIndex()).isZero();
+		assertThat(dueMembers()).hasSize(70);
 	}
 
 	// ── run 列表索引的读口：有界分页、只读本身份 ───────────────────────────────
@@ -197,11 +205,11 @@ class RunStoreRunIndexPruneTest {
 		RunStore.RunListPage page = this.store.runListPage(TENANT_A, USER_A, 0L, 64);
 
 		assertThat(page.runIds()).as("死成员不进列表页").containsExactly(LIVE);
-		assertThat(page.nextOffset()).as("摘除后后续成员前移，推进量扣掉摘除数").isEqualTo(1L);
+		assertThat(page.nextOffset()).as("未实际摘除不得扣减推进量").isEqualTo(2L);
 		assertThat(page.complete()).isTrue();
 		assertThat(runList(TENANT_A, USER_A))
-			.as("快照仍存在的终态成员是历史发现面，不得删除；快照已不存在的死成员摘除")
-			.containsExactly(LIVE);
+			.as("快照仍存在的终态成员是历史发现面；快照缺失成员不可判定版本，不删除也不伪报清理")
+			.containsExactlyInAnyOrder(LIVE, STALE);
 	}
 
 	// ── 失败可观测（不抛、不猜） ──────────────────────────────────────────────
@@ -226,12 +234,14 @@ class RunStoreRunIndexPruneTest {
 		seedDue(TENANT_A, USER_A, STALE, 500L);
 
 		this.store.reconcileRecoveryIndexThrottled();
-		assertThat(dueMembers()).as("首次调用执行核对").isEmpty();
+		assertThat(dueMembers()).as("缺失快照成员不可判定版本 ⇒ 清理不再摘除")
+			.containsExactly(member(TENANT_A, USER_A, STALE));
 
 		seedDue(TENANT_A, USER_A, "run-stale-2", 500L);
 		this.store.reconcileRecoveryIndexThrottled();
-		assertThat(dueMembers()).as("间隔内不再清理（留到下一拍）")
-			.containsExactly(member(TENANT_A, USER_A, "run-stale-2"));
+		assertThat(dueMembers()).as("间隔内与间隔后均不伪报清理")
+			.containsExactlyInAnyOrder(member(TENANT_A, USER_A, STALE),
+					member(TENANT_A, USER_A, "run-stale-2"));
 	}
 
 	@Test
@@ -242,8 +252,8 @@ class RunStoreRunIndexPruneTest {
 		this.store.reconcileRecoveryIndexThrottled();
 		assertThat(dueMembers()).as("0 = 关闭机会式核对").containsExactly(member(TENANT_A, USER_A, STALE));
 
-		assertThat(this.store.pruneRunIndex()).isEqualTo(1);
-		assertThat(dueMembers()).isEmpty();
+		assertThat(this.store.pruneRunIndex()).isZero();
+		assertThat(dueMembers()).containsExactly(member(TENANT_A, USER_A, STALE));
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────
@@ -279,6 +289,7 @@ class RunStoreRunIndexPruneTest {
 		snapshot.setLanguage("ZH");
 		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, tenantId, userId, runId),
 				this.mapper.writeValueAsString(snapshot));
+		this.fake.strings.put(AiSessionService.keyFor(SESSION_ID, tenantId, userId), CURRENT_ANCHOR);
 	}
 
 	private java.util.Set<String> dueMembers() {

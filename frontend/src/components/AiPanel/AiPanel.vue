@@ -114,22 +114,24 @@
           type="button"
           data-testid="retry-history"
           class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-all duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
-          :disabled="ai.restoringRecovery"
+          :disabled="ai.restoringRecovery || ai.isSessionReadOnly"
           @click="retryRecoveryLoad()"
       >
         {{ t(ai.manualRecovery?.reason === 'unconfirmed' ? 'ai.panel.reviewRecovery' : 'ai.panel.retryRecovery') }}
       </button>
     </div>
 
-    <!-- 过期后旧内容只读标识：内容保留可见，发送与继续会话操作被拦截。 -->
+    <!-- 过期/版本停止后旧内容只读标识：内容保留可见，发送与继续会话操作被拦截。 -->
     <div
         v-if="isSessionExpiredReadOnly"
         class="m-2 flex items-center gap-[8px] rounded-[9px] border border-solid border-[#f0d5d0] bg-[#fdf1ef] px-[11px] py-[8px] text-[12.2px] leading-[1.6] text-[#1f2328]"
-        data-testid="session-expired-readonly"
+        :data-testid="ai.versionStopped ? 'conversation-version-stopped' : 'session-expired-readonly'"
     >
       <span class="flex-[0_0_14px] w-[14px] h-[14px] rounded-[50%] border-solid border-[1.3px] border-[#c0392b] text-[#c0392b] text-[9px] font-bold flex items-center justify-center"
             aria-hidden="true">!</span>
-      <span class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{{ t('ai.panel.sessionExpired.readOnly') }}</span>
+      <span class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{{
+          t(ai.versionStopped ? 'ai.panel.conversationVersionStopped' : 'ai.panel.sessionExpired.readOnly')
+        }}</span>
     </div>
 
     <!-- 单行通知槽——普通通知 = demo v7 `.notice`（虚线灰底 + — 描边圆），取消 / 重试 / 幂等等通知的承载位；
@@ -1717,7 +1719,7 @@ function recoveryErrorText(): string | null {
 }
 
 function retryRecoveryLoad(): void {
-  if (ai.restoringRecovery) {
+  if (ai.restoringRecovery || ai.isSessionReadOnly) {
     return
   }
   if (recoveryLoadError()?.scope === 'current') {
@@ -1736,11 +1738,11 @@ function busyRunId(): string | null {
 }
 
 function canReturnToActiveRun(): boolean {
-  return busyRunId() !== null
+  return !ai.isSessionReadOnly && busyRunId() !== null
 }
 
 function returnToActiveRun(): void {
-  if (ai.restoringRecovery) {
+  if (ai.restoringRecovery || ai.isSessionReadOnly) {
     return
   }
   void ai.reattachBusyRun()
@@ -1748,7 +1750,7 @@ function returnToActiveRun(): void {
 
 /** 继续：以用户身份正常发送「继续」，与手动输入一样立即显示并进入对话历史。 */
 function continueTurn(_message: ChatMessage): void {
-  if (ai.isBusinessWriteBlocked) {
+  if (ai.isBusinessWriteBlocked || ai.isSessionReadOnly) {
     return
   }
   clearStreamMdCache()
@@ -4629,8 +4631,7 @@ const isNoticeCoveredByAlert = computed(() => (ai.poolSaturated !== null
     || (shouldBlockSendByHealth.value && ai.noticeCode === 'ai.notice.aiDisabled'))
 
 /** 自动恢复通知静默；最终恢复失败由 isRecoveryErrorVisible 单独呈现。 */
-const isSessionExpiredReadOnly = computed(() => ai.sessionExpiryState === 'expired'
-    || ai.sessionExpiryState === 'purged')
+const isSessionExpiredReadOnly = computed(() => ai.isSessionReadOnly)
 const isNoticeBarVisible = computed(() => ai.notice !== null
     && ai.noticeCode !== 'ai.notice.upstreamRetry'
     && !isNoticeCoveredByAlert.value)
@@ -5061,6 +5062,9 @@ watch(
  */
 async function shouldConfirmSessionAliveBeforeSend(): Promise<boolean> {
   const state = await ai.checkSessionStatus()
+  if (state === 'UNSUPPORTED') {
+    return false
+  }
   if (state !== 'EXPIRED' && state !== 'PURGED') {
     return true
   }
@@ -5145,6 +5149,9 @@ async function send(): Promise<void> {
 }
 
 function stop(): void {
+  if (ai.isSessionReadOnly) {
+    return
+  }
   clearStreamMdCache()
   void ai.stop()
 }
@@ -5336,8 +5343,12 @@ async function decide(approved: boolean, toolCallId: string,
 /** 内联筛选卡启动：过期后零请求且不得把 launchHandler 的空返回当作 confirmed 成功。 */
 async function launchExportFilter(toolCallId: string, input: ExportJobInput): Promise<void> {
   if (isSessionExpiredReadOnly.value) {
-    ai.noteSessionExpiredOnce()
-    throw new Error(t('ai.panel.sessionExpired.readOnly'))
+    if (!ai.versionStopped) {
+      ai.noteSessionExpiredOnce()
+    }
+    throw new Error(t(ai.versionStopped
+        ? 'ai.notice.conversationVersionStopped'
+        : 'ai.panel.sessionExpired.readOnly'))
   }
   await decide(true, toolCallId, input)
 }

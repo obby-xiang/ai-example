@@ -15,7 +15,8 @@ vi.mock('@/api/ai', () => ({
     chat: vi.fn(),
     frontendToolResult: vi.fn(),
     confirm: vi.fn(),
-    cancel: vi.fn()
+    cancel: vi.fn(),
+    sessionStatus: vi.fn()
   }
 }))
 
@@ -166,12 +167,18 @@ describe('2026-12-08 · 过期后确认拦截', () => {
 describe('2026-12-08 · SSE 重连检查', () => {
   it('重连时检查会话：EXPIRED 给单条过期提示', async () => {
     const { useAiStore } = await import('@/stores/ai')
+    const { aiApi } = await import('@/api/ai')
     const store = useAiStore()
     store.sessionId = '7001'
-    vi.spyOn(store, 'checkSessionStatus').mockResolvedValue('EXPIRED')
+    vi.mocked(aiApi.sessionStatus).mockResolvedValue('EXPIRED')
 
-    await store.checkSessionExpiryOnReconnect()
+    await store.reattachActive()
 
+    expect(aiApi.sessionStatus).toHaveBeenCalledTimes(1)
+    expect(aiApi.sessionStatus).toHaveBeenCalledWith('7001')
+    expect(store.sessionExpiryState).toBe('expired')
     expect(store.noticeCode).toBe('ai.notice.sessionExpired')
+    expect(store.notice).not.toBeNull()
+    expect(store.sessionExpiryPrompted).toHaveLength(1)
   })
 })

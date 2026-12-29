@@ -6,6 +6,7 @@ import com.example.configmgr.ai.gate.ToolTargetResolver;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
+import com.example.configmgr.ai.session.AiConversationVersionGuard;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.RunContextScope;
@@ -281,11 +282,14 @@ public class SessionActivityRenewal {
 
     private final AiProperties properties;
 
+    private final AiConversationVersionGuard conversationVersionGuard;
+
     private SessionPurgeGuard purgeGuard;
 
     public SessionActivityRenewal(StringRedisTemplate redis, AiProperties properties) {
         this.redis = redis;
         this.properties = properties;
+        this.conversationVersionGuard = new AiConversationVersionGuard(redis);
     }
 
     @Autowired(required = false)
@@ -309,6 +313,11 @@ public class SessionActivityRenewal {
             log.warn(
                     "session activity purge guard read failed sessionId={}", sessionId, ex);
             return Result.FAILED;
+        }
+        AiConversationVersionGuard.VersionDecision versionDecision =
+                this.conversationVersionGuard.evaluate(sessionId, tenantId, userId);
+        if (versionDecision != AiConversationVersionGuard.VersionDecision.CURRENT) {
+            return Result.SKIPPED;
         }
         String throttleKey = TenantKeyScope.scoped("ai:session:user-activity:", tenantId, userId, sessionId);
         String ownerToken = UUID.randomUUID().toString();

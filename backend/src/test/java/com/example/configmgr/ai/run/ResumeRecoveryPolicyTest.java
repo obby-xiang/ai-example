@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tool.AiContext;
@@ -20,12 +21,18 @@ class ResumeRecoveryPolicyTest {
 
     private static final long TENANT = 1L;
     private static final long USER = 101L;
-    private static final String SESSION = "s-recovery-policy";
+    private static final String SESSION = "1001";
 
     private final AiProperties properties = new AiProperties();
     private final FakeLeaseRedis fake = new FakeLeaseRedis();
     private final RunStore store = new RunStore(this.fake.redis, this.properties);
     private final MessageJsonCodec codec = new MessageJsonCodec();
+
+    @org.junit.jupiter.api.BeforeEach
+    void seedCurrentAnchor() {
+        this.fake.strings.put(AiSessionService.keyFor(SESSION, TENANT, USER),
+                "{\"sessionId\":\"" + SESSION + "\",\"conversationVersion\":1}");
+    }
 
     @Test
     void globalDueRegistrationUsesCompleteMemberAndOnlyAdvancesEarlierScore() {

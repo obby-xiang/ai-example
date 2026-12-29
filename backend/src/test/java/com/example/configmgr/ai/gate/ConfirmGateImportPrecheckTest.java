@@ -58,6 +58,9 @@ class ConfirmGateImportPrecheckTest {
                 mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), List.of(), null, null);
         this.gate.setPreflight(this.preflight);
         RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+        snapshot.setTenantId(1L);
+        snapshot.setUserId(101L);
+        snapshot.setLanguage("ZH");
         snapshot.setContext(AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, "ACTIVE", Map.of()).toMap());
         snapshot.setStatus(RunSnapshot.SUSPENDED);
         this.store.save(snapshot);

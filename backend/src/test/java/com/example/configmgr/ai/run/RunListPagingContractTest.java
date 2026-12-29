@@ -101,20 +101,20 @@ class RunListPagingContractTest {
 	}
 
 	/**
-	 * 对账成功：死成员从索引摘除，推进量扣掉摘除数；items 只含真实轮次。
+	 * 快照缺失无法判定会话版本：死成员不从索引摘除、不扣减推进量；items 只含真实轮次。
 	 */
 	@Test
-	void successfulReconcileRemovesTheDeadMemberFromTheAdvance() throws Exception {
+	void deadMemberWithMissingSnapshotIsNotRemovedFromTheAdvance() throws Exception {
 		seedLiveRun("run-1", 1_000L);
 		seedListMember("run-dead", 2_000L);
 
 		ResumeService.RunPage page = this.service.listRuns(0L, 64);
 
 		assertThat(page.items()).extracting(item -> item.get("runId")).containsExactly("run-1");
-		assertThat(page.nextOffset()).isEqualTo(1L);
+		assertThat(page.nextOffset()).as("未实际摘除不得扣减推进量").isEqualTo(2L);
 		assertThat(page.complete()).isTrue();
 		assertThat(this.fake.zsetsByKey.get(RunStore.RUN_LIST_INDEX_PREFIX + TENANT + ":" + USER))
-			.as("死成员已从索引摘除").doesNotContainKey("run-dead");
+			.as("快照缺失/版本不可判定成员不做 ZREM").containsKey("run-dead");
 	}
 
 	@Test

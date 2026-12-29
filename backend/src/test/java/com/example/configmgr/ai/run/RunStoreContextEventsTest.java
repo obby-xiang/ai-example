@@ -73,11 +73,16 @@ class RunStoreContextEventsTest {
 	@Test
 	void eventsReadBackParsesStoredJsonWithTheBoundedWindow() throws Exception {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			when(this.redis.hasKey(anyString())).thenReturn(false);
+			@SuppressWarnings("unchecked")
+			org.springframework.data.redis.core.ValueOperations<String, String> anchorValues =
+					mock(org.springframework.data.redis.core.ValueOperations.class);
+			when(this.redis.opsForValue()).thenReturn(anchorValues);
 			when(this.redis.opsForList()).thenReturn(this.listOps);
 			when(this.listOps.range(anyString(), anyLong(), anyLong())).thenReturn(List.of(
 					this.mapper.writeValueAsString(Map.of("eventId", "r:c1", "runId", "r", "atMs", 1))));
 
-			List<Map<String, Object>> events = this.store.events("s-1");
+			List<Map<String, Object>> events = this.store.events("1001");
 
 			assertThat(events).as("读口解析 LIST 里的 JSON 原文").hasSize(1);
 			assertThat(events.get(0)).containsEntry("eventId", "r:c1");

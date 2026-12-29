@@ -37,7 +37,8 @@ import java.util.concurrent.TimeUnit;
  * <h2>Redis 有限 TTL 与锚点 purging 标记</h2>
  * Redis guard/pending 使用 {@code app.ai.session-ttl}（默认 24h），承担写回拦截窗口和重试调度。
  * arm 先把会话锚点合并为 {@code purging=true}、{@code purgingOwner=<purgeId>|} 并按原剩余 TTL 写回，
- * 再写 guard；无锚点时创建只含身份、sessionId 和这两个标记的有限 TTL 锚点。isArmed 只读取
+ * 再写 guard；无锚点时创建只含身份、sessionId 和这两个标记的有限 TTL 锚点。合并只增删 purge 标记，
+ * 既有 {@code conversationVersion} 等字段原样保留（purge guard/pending 优先于版本判定）。isArmed 只读取
  * purging 布尔值，正常会话的数据键不再被误判为半删除残留。锚点不存在或没有 purging 一律放行；
  * 非法 JSON、非布尔标记和读取异常均 fail-closed。回滚通过单键 Lua CAS，仅在 purgingOwner 与本次
  * purgeId 加竖线的前缀完全一致时移除两个标记，保留锚点其他字段和剩余 TTL，旧 owner 不得清除新 owner。

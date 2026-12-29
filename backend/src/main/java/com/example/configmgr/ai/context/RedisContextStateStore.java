@@ -2,14 +2,15 @@ package com.example.configmgr.ai.context;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.run.SessionActivityRenewal;
+import com.example.configmgr.ai.session.AiConversationVersionGuard;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
+import com.example.configmgr.common.CodedIllegalArgumentException;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -32,7 +33,6 @@ import java.util.Objects;
 @Slf4j
 @Primary
 @Component
-@RequiredArgsConstructor
 public class RedisContextStateStore implements ContextStateStore {
 
     private static final String CONTEXT_PREFIX = "ai:ctx:";
@@ -141,8 +141,15 @@ public class RedisContextStateStore implements ContextStateStore {
 
     private final StringRedisTemplate redis;
     private final AiProperties properties;
+    private final AiConversationVersionGuard conversationVersionGuard;
 
     private SessionActivityRenewal activityRenewal;
+
+    public RedisContextStateStore(StringRedisTemplate redis, AiProperties properties) {
+        this.redis = redis;
+        this.properties = properties;
+        this.conversationVersionGuard = new AiConversationVersionGuard(redis);
+    }
 
     @Autowired(required = false)
     void setActivityRenewal(SessionActivityRenewal activityRenewal) {
@@ -156,12 +163,15 @@ public class RedisContextStateStore implements ContextStateStore {
 
     @Override
     public ContextState readStrict(String sessionId) {
+        AiConversationVersionGuard.VersionDecision versionDecision =
+                this.conversationVersionGuard.requireDirectReadAllowed(sessionId);
         String key = contextKey(sessionId);
         Map<Object, Object> raw = this.redis.opsForHash().entries(key);
         if (MapUtils.isEmpty(raw)) {
             return ContextState.EMPTY;
         }
-        if (this.activityRenewal == null) {
+        if (this.activityRenewal == null
+                && versionDecision == AiConversationVersionGuard.VersionDecision.CURRENT) {
             touchQuietly(key);
         }
         Map<String, String> fields = new LinkedHashMap<>();
@@ -330,6 +340,8 @@ public class RedisContextStateStore implements ContextStateStore {
     }
 
     private List<Map<String, Object>> readEvents(String sessionId, String key, int limit, boolean touch) {
+        AiConversationVersionGuard.VersionDecision versionDecision =
+                this.conversationVersionGuard.requireDirectReadAllowed(sessionId);
         List<Map<String, Object>> out = new ArrayList<>();
         try {
             List<String> raw = this.redis.opsForList().range(key, 0, limit - 1L);
@@ -339,14 +351,17 @@ public class RedisContextStateStore implements ContextStateStore {
                     }));
                 }
             }
+            boolean renewalAllowed = versionDecision == AiConversationVersionGuard.VersionDecision.CURRENT;
             if (touch && CollectionUtils.isNotEmpty(out) && this.activityRenewal != null) {
                 TenantUser identity = RequestContextUtils.currentOrNull();
-                if (identity != null) {
+                if (identity != null && renewalAllowed) {
                     this.activityRenewal.isActivityRenewed(identity.tenantId(), identity.userId(), sessionId, null, key);
                 }
-            } else if (touch && this.activityRenewal == null) {
+            } else if (touch && this.activityRenewal == null && renewalAllowed) {
                 touchQuietly(key);
             }
+        } catch (CodedIllegalArgumentException ex) {
+            throw ex;
         } catch (Exception ex) {
             log.warn("context history read failed sessionId={} (returning empty events)", sessionId, ex);
         }

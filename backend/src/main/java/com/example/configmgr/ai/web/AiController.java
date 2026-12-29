@@ -19,6 +19,7 @@ import com.example.configmgr.ai.context.ContextCompactor;
 import com.example.configmgr.ai.context.ContextBreakdownService;
 import com.example.configmgr.ai.run.ReplyLanguage;
 import com.example.configmgr.ai.run.LeaseService;
+import com.example.configmgr.ai.session.AiConversationVersionException;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.gate.ConfirmGate;
@@ -54,6 +55,7 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.SessionExpiredException;
 import com.example.configmgr.common.SessionPurgedException;
 import com.example.configmgr.common.ErrorBodyFactory;
@@ -372,7 +374,8 @@ public class AiController {
     }
 
     /**
-     * 必填校验 → clientRequestId 形状 → Redis 探活 → 重复请求预读，顺序与原入口一致。
+     * 必填校验 → clientRequestId 形状 → Redis 探活 → 版本准入 → 重复请求预读：
+     * 版本判定先于 duplicate/clientRequest 短路，保证旧会话返回版本错误而不是普通 BUSY。
      */
     private ChatPreRead preReadChat(AiChatRequest request) {
         if (StringUtils.isBlank(request.message())) {
@@ -393,6 +396,10 @@ public class AiController {
             deny(HttpStatus.SERVICE_UNAVAILABLE, RedisAvailability.code(), request.sessionId(), null,
                     "reason", "redis_unavailable");
             return new ChatPreRead(json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable()), null);
+        }
+        ResponseEntity<?> versionRejection = conversationVersionRejection(request.sessionId());
+        if (versionRejection != null) {
+            return new ChatPreRead(versionRejection, clientRequestId);
         }
         ResponseEntity<?> duplicate = duplicateClientRequest(request.sessionId(), clientRequestId);
         return new ChatPreRead(duplicate, clientRequestId);
@@ -583,6 +590,109 @@ public class AiController {
             return json(HttpStatus.GONE, sessionPurged(sessionId));
         }
         return null;
+    }
+
+    /**
+     * 会话主版本准入（统一委托 RunStore 持有的生产 Guard）：首副作用前 requireCurrent，
+     * 既有版本异常映射 409/503/410。Mockito mock RunStore 默认 no-op 仅是既有测试缝，不是生产放行。
+     */
+    private ResponseEntity<?> conversationVersionRejection(String sessionId) {
+        try {
+            this.runStore.requireCurrentConversationVersion(sessionId);
+            return null;
+        } catch (AiConversationVersionException | AiStateUnavailableException | SessionPurgedException
+                 | SessionExpiredException ex) {
+            return conversationVersionFailure(ex, sessionId, null, RequestContextUtils.currentLocale());
+        }
+    }
+
+    private ResponseEntity<?> conversationVersionRejectionForRun(String runId) {
+        RunSnapshot snapshot;
+        try {
+            snapshot = this.runStore.get(runId);
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("conversation version snapshot read failed runId={} (deferred to existing failure handling)",
+                    runId, ex);
+            return null;
+        }
+        return conversationVersionRejectionForRun(runId, snapshot);
+    }
+
+    private ResponseEntity<?> conversationVersionRejectionForRun(String runId, RunSnapshot snapshot) {
+        String sessionId = snapshot == null ? null : snapshot.getSessionId();
+        String language = languageOrRequest(snapshot);
+        try {
+            if (snapshot == null) {
+                this.runStore.requireCurrentConversationVersion((String) null);
+            } else if (snapshot.getTenantId() == null || snapshot.getUserId() == null) {
+                this.runStore.requireCurrentConversationVersion(sessionId);
+            } else {
+                this.runStore.requireCurrentConversationVersion(sessionId, snapshot.getTenantId(),
+                        snapshot.getUserId());
+            }
+            return null;
+        } catch (CodedIllegalArgumentException ex) {
+            return conversationVersionUnknownRun(runId, snapshot);
+        } catch (AiConversationVersionException | AiStateUnavailableException | SessionPurgedException
+                 | SessionExpiredException ex) {
+            return conversationVersionFailure(ex, sessionId, runId, language);
+        }
+    }
+
+    private ResponseEntity<?> conversationVersionUnknownRun(String runId, RunSnapshot snapshot) {
+        String sessionId = snapshot == null ? null : snapshot.getSessionId();
+        deny(HttpStatus.NOT_FOUND, ErrorCodes.UNKNOWN_RUN, sessionId, runId, "reason",
+                "conversation_version_unresolved");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", ErrorCodes.UNKNOWN_RUN);
+        body.put("message", localize(ErrorCodes.UNKNOWN_RUN, "未知的轮次", languageOrRequest(snapshot)));
+        body.put("runId", runId);
+        return json(HttpStatus.NOT_FOUND, body);
+    }
+
+    private ResponseEntity<?> conversationVersionFailure(RuntimeException ex, String sessionId, String runId,
+                                                         String language) {
+        String effectiveLanguage = language == null ? RequestContextUtils.currentLocale() : language;
+        if (ex instanceof AiConversationVersionException version) {
+            deny(version.httpStatus(), version.getCode(), sessionId, runId, "reason",
+                    "conversation_version_rejected");
+            return json(version.httpStatus(), errorBodyForLanguage(version.getCode(), version.getMessage(),
+                    effectiveLanguage));
+        }
+        if (ex instanceof AiStateUnavailableException) {
+            deny(HttpStatus.SERVICE_UNAVAILABLE, RedisAvailability.code(), sessionId, runId, "reason",
+                    "conversation_version_unavailable");
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable(effectiveLanguage));
+        }
+        if (ex instanceof SessionPurgedException) {
+            deny(HttpStatus.GONE, ErrorCodes.SESSION_PURGED, sessionId, runId, "action", "NEW_SESSION");
+            return json(HttpStatus.GONE, sessionPurged(sessionId, effectiveLanguage));
+        }
+        deny(HttpStatus.GONE, ErrorCodes.SESSION_EXPIRED, sessionId, runId, "action", "NEW_SESSION");
+        return json(HttpStatus.GONE, sessionExpired(sessionId, effectiveLanguage));
+    }
+
+    /**
+     * 直接会话读取（history/context/runs-current）的版本边界：INVALID 与 UNAVAILABLE 返回 503，
+     * 合法旧版、NOT_FOUND 与 PURGING 保持既有只读投影语义。
+     */
+    private ResponseEntity<Map<String, Object>> directReadVersionRejection(String sessionId) {
+        try {
+            this.runStore.requireReadableConversationVersion(sessionId);
+            return null;
+        } catch (AiConversationVersionException ex) {
+            return json(HttpStatus.SERVICE_UNAVAILABLE,
+                    errorBodyForLanguage(ex.getCode(), ex.getMessage(), RequestContextUtils.currentLocale()));
+        } catch (AiStateUnavailableException ex) {
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+    }
+
+    private Map<String, Object> errorBodyForLanguage(String code, String fallbackMessage, String language) {
+        return Map.of("code", code, "message", localize(code, fallbackMessage,
+                language == null ? RequestContextUtils.currentLocale() : language));
     }
 
     /**
@@ -1172,6 +1282,10 @@ public class AiController {
         if (confirmationReason.rejection() != null) {
             return confirmationReason.rejection();
         }
+        ResponseEntity<?> versionRejection = conversationVersionRejectionForRun(request.runId());
+        if (versionRejection != null) {
+            return versionRejection;
+        }
         ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(request.runId());
         if (sessionRejection != null) {
             return sessionRejection;
@@ -1306,6 +1420,10 @@ public class AiController {
                 || StringUtils.isBlank(request.toolCallId())) {
             return json(HttpStatus.BAD_REQUEST, errorBodyForRun(request == null ? null : request.runId(),
                     ErrorCodes.BAD_REQUEST, "runId 与 toolCallId 均为必填"));
+        }
+        ResponseEntity<?> versionRejection = conversationVersionRejectionForRun(request.runId());
+        if (versionRejection != null) {
+            return versionRejection;
         }
         ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(request.runId());
         if (sessionRejection != null) {
@@ -1486,6 +1604,10 @@ public class AiController {
     public ResponseEntity<?> events(@PathVariable String runId,
                                     @RequestParam(required = false) Long lastSeq, HttpServletResponse response) {
         RunSnapshot snapshot = ownedRun(runId);
+        ResponseEntity<?> versionRejection = conversationVersionRejectionForRun(runId, snapshot);
+        if (versionRejection != null) {
+            return versionRejection;
+        }
         ResponseEntity<?> early = prepareReattach(runId, snapshot);
         if (early != null) {
             return early;
@@ -1951,6 +2073,10 @@ public class AiController {
     @PostMapping("/cancel/{runId}")
     public ResponseEntity<?> cancel(@PathVariable String runId) {
         RunSnapshot snapshot = ownedRun(runId);
+        ResponseEntity<?> versionRejection = conversationVersionRejectionForRun(runId, snapshot);
+        if (versionRejection != null) {
+            return versionRejection;
+        }
         if (snapshot == null && !hasOwnArchive(runId)) {
             // 归属不明 ⇒ 不写任何取消事实（取消会中断那一轮的执行：跨身份写全局旗标 = DoS / 误杀他人轮次）。
             // 快照未建但归档里有本命名空间的帧（"已 start、快照未建"的准备窗口）仍允许取消：
@@ -2031,6 +2157,10 @@ public class AiController {
         if (!ClientRequestRegistry.isValid(request.clientRequestId())) {
             return json(HttpStatus.BAD_REQUEST,
                     errorBody(ErrorCodes.BAD_REQUEST, "clientRequestId 形状非法（1..128 位，字母数字 . _ : -）"));
+        }
+        ResponseEntity<?> versionRejection = conversationVersionRejection(request.sessionId());
+        if (versionRejection != null) {
+            return versionRejection;
         }
         if (this.clientRequests == null) {
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
@@ -2417,6 +2547,10 @@ public class AiController {
             return json(HttpStatus.BAD_REQUEST,
                     errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
         }
+        ResponseEntity<Map<String, Object>> versionRejection = directReadVersionRejection(sessionId);
+        if (versionRejection != null) {
+            return versionRejection;
+        }
         String runId = this.runStore.sessionCurrentRunId(sessionId);
         RunSnapshot snapshot = runId == null ? null : this.runStore.get(runId);
         if (runId == null || snapshot == null) {
@@ -2558,11 +2692,27 @@ public class AiController {
         if (!this.redisAvailability.isAvailable()) {
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable(language));
         }
+        ResponseEntity<?> versionRejection = conversationVersionRejectionForRun(runId);
+        if (versionRejection != null) {
+            return versionRejection;
+        }
         ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(runId);
         if (sessionRejection != null) {
             return sessionRejection;
         }
-        ResumeService.ResumeResult result = service.resume(runId);
+        ResumeService.ResumeResult result;
+        try {
+            result = service.resume(runId);
+        } catch (AiConversationVersionException ex) {
+            return json(ex.httpStatus(), errorBodyForLanguage(ex.getCode(), ex.getMessage(), language));
+        } catch (AiStateUnavailableException ex) {
+            log.warn("resume version evaluation unavailable runId={}", runId, ex);
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable(language));
+        } catch (SessionPurgedException ex) {
+            return json(HttpStatus.GONE, sessionPurged(ex.sessionId(), language));
+        } catch (SessionExpiredException ex) {
+            return json(HttpStatus.GONE, sessionExpired(ex.sessionId(), language));
+        }
         return switch (result.outcome()) {
             case ACCEPTED -> {
                 renewSessionActivityForRun(runId);
@@ -2745,6 +2895,10 @@ public class AiController {
             return json(HttpStatus.BAD_REQUEST,
                     errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
         }
+        ResponseEntity<Map<String, Object>> versionRejection = directReadVersionRejection(sessionId);
+        if (versionRejection != null) {
+            return versionRejection;
+        }
         if (this.transcript == null) {
             log.warn("history transcript store not wired sessionId={}", sessionId);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
@@ -2752,6 +2906,13 @@ public class AiController {
         ConversationTranscriptStore.ReadPage transcriptPage;
         try {
             transcriptPage = this.transcript.readPage(sessionId, before, latest);
+        } catch (AiConversationVersionException ex) {
+            log.warn("history conversation version rejected sessionId={}", sessionId, ex);
+            return json(HttpStatus.SERVICE_UNAVAILABLE,
+                    errorBodyForLanguage(ex.getCode(), ex.getMessage(), RequestContextUtils.currentLocale()));
+        } catch (AiStateUnavailableException ex) {
+            log.warn("history transcript version unavailable sessionId={}", sessionId, ex);
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         } catch (RuntimeException ex) {
             log.warn("history transcript read failed sessionId={}", sessionId,
                     ex);
@@ -2783,6 +2944,8 @@ public class AiController {
         List<Map<String, Object>> raw;
         try {
             raw = this.contextStateStore.events(sessionId);
+        } catch (AiConversationVersionException | AiStateUnavailableException ex) {
+            throw ex;
         } catch (RuntimeException ex) {
             log.warn(
                     "history compaction facts read failed sessionId={} (returning empty events)", sessionId, ex);
@@ -3024,6 +3187,10 @@ public class AiController {
             return json(HttpStatus.BAD_REQUEST,
                     errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
         }
+        ResponseEntity<Map<String, Object>> versionRejection = directReadVersionRejection(sessionId);
+        if (versionRejection != null) {
+            return versionRejection;
+        }
         if (!this.redisAvailability.isAvailable()) {
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
@@ -3037,12 +3204,28 @@ public class AiController {
         List<Message> memory;
         try {
             memory = this.chatMemory.get(sessionId);
+        } catch (AiConversationVersionException ex) {
+            log.warn("context conversation version rejected sessionId={}", sessionId, ex);
+            return json(HttpStatus.SERVICE_UNAVAILABLE,
+                    errorBodyForLanguage(ex.getCode(), ex.getMessage(), RequestContextUtils.currentLocale()));
+        } catch (AiStateUnavailableException ex) {
+            log.warn("context memory version unavailable sessionId={}", sessionId, ex);
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         } catch (RuntimeException ex) {
             // 读记忆失败 = Redis 抖动：与 /history 同口径如实 503，不假装"用了 0"
             log.warn("context memory read failed sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
-        return ResponseEntity.ok(this.contextBreakdownService.snapshot(sessionId, memory, BooleanUtils.isTrue(ledger)));
+        try {
+            return ResponseEntity.ok(this.contextBreakdownService.snapshot(sessionId, memory, BooleanUtils.isTrue(ledger)));
+        } catch (AiConversationVersionException ex) {
+            log.warn("context conversation version rejected sessionId={}", sessionId, ex);
+            return json(HttpStatus.SERVICE_UNAVAILABLE,
+                    errorBodyForLanguage(ex.getCode(), ex.getMessage(), RequestContextUtils.currentLocale()));
+        } catch (AiStateUnavailableException ex) {
+            log.warn("context snapshot version unavailable sessionId={}", sessionId, ex);
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
     }
 
     /**

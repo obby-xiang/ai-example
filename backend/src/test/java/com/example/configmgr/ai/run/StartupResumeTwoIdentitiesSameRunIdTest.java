@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
@@ -67,9 +68,9 @@ class StartupResumeTwoIdentitiesSameRunIdTest {
 
 	private static final String RUN_ID = "run-shared-by-two-identities";
 
-	private static final String SESSION_A = "sess-a-of-shared-run";
+	private static final String SESSION_A = "1001";
 
-	private static final String SESSION_B = "sess-b-of-shared-run";
+	private static final String SESSION_B = "1002";
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -205,6 +206,8 @@ class StartupResumeTwoIdentitiesSameRunIdTest {
 	/** 两条同名 runId 的记录：走真实 {@code ai:runs} 复合成员，系统扫描据此发现。 */
 	private void seedSuspendedRun(TenantUser identity, String sessionId) {
 		try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+			this.fake.strings.put(AiSessionService.keyFor(sessionId, identity.tenantId(), identity.userId()),
+					"{\"sessionId\":\"" + sessionId + "\",\"conversationVersion\":1}");
 			RunSnapshot snapshot = this.store.create(RUN_ID, sessionId, AiContext.empty(),
 					List.of(new UserMessage("继续这一轮")), this.codec, null, "test-model",
 					new RunSnapshot.FrozenParams(null, null, 4096, false), null, "继续这一轮",

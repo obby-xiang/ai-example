@@ -1,7 +1,9 @@
 package com.example.configmgr.ai.session;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -15,20 +17,16 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * <b>登记不确认 = 不可用，不是"创建成功"</b>（发号入口不得 200 返回一个未登记的会话）。
- *
- * <h2>缺陷形态</h2>
- * 会话登记原先只回一个 boolean（{@code true = 已存在}），Redis 异常被 catch 成
- * {@code false} —— 与"首次登记成功"<b>逐字同义</b>。发号入口因此把"Redis 不可用、记录根本没写"
- * 读成"新会话已创建"，回 200 与一个只有前端记得的号码：该会话在本实例之外不存在，
- * 后续所有按 sessionId 的读写（记忆窗口、会话归属、并发门）都落在空处。
- *
- * <p>本用例只钉一条：登记无法确认时必须给出独立的结局（{@link AiSessionService.Registration#UNAVAILABLE}），
- * 让发号入口有办法拒绝——而不是把它当成创建成功。
+ * 登记不确认 = 不可用；受控新建写入不可变整数 conversationVersion；已有锚点撞号直接 EXISTED，
+ * 不覆盖版本、不续期；存在性读取不再隐式登记或续期。
  */
 class AiSessionServiceRegistrationUnavailableTest {
 
 	private static final String SESSION = "1700000000123";
+
+	private static final long TENANT = 1L;
+
+	private static final long USER = 101L;
 
 	@Test
 	void anUnavailableRedisYieldsUnavailableInsteadOfACreatedSession() {
@@ -44,6 +42,111 @@ class AiSessionServiceRegistrationUnavailableTest {
 
 		assertThat(result).as("记录没有写成 ⇒ 不得报 CREATED（发号入口据此返回不可用）")
 			.isEqualTo(AiSessionService.Registration.UNAVAILABLE);
+	}
+
+	@Test
+	void newRegistrationWritesCurrentConversationVersionAsImmutableInteger() throws Exception {
+		PurgeFakeRedis fake = new PurgeFakeRedis();
+		AiSessionService sessions = new AiSessionService(fake.redis, new AiProperties());
+
+		AiSessionService.Registration result = sessions.register(SESSION, TENANT, USER);
+
+		assertThat(result).isEqualTo(AiSessionService.Registration.CREATED);
+		String raw = fake.strings.get(AiSessionService.keyFor(SESSION, TENANT, USER));
+		assertThat(raw).isNotNull();
+		JsonNode anchor = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
+		assertThat(anchor.get("conversationVersion").isIntegralNumber())
+			.as("conversationVersion 必须写成 JSON 整数")
+			.isTrue();
+		assertThat(anchor.get("conversationVersion").asLong())
+			.isEqualTo(AiConversationVersionGuard.CURRENT);
+		assertThat(raw).contains("\"conversationVersion\":1");
+	}
+
+	@Test
+	void existingAnchorIsExistedWithoutOverwritingVersionOrRenewingTtl() {
+		PurgeFakeRedis fake = new PurgeFakeRedis();
+		AiSessionService sessions = new AiSessionService(fake.redis, new AiProperties());
+		String key = AiSessionService.keyFor(SESSION, TENANT, USER);
+		String existing = "{\"sessionId\":\"" + SESSION + "\",\"conversationVersion\":1,"
+				+ "\"tenantId\":\"1\",\"userId\":\"101\"}";
+		Duration originalTtl = Duration.ofMinutes(5);
+		fake.strings.put(key, existing);
+		fake.ttls.put(key, originalTtl);
+
+		AiSessionService.Registration result = sessions.register(SESSION, TENANT, USER);
+
+		assertThat(result).isEqualTo(AiSessionService.Registration.EXISTED);
+		assertThat(fake.strings.get(key)).isEqualTo(existing);
+		assertThat(fake.ttls.get(key)).as("撞号旧锚点不得续期").isEqualTo(originalTtl);
+	}
+
+	@Test
+	void existingLegacyAnchorIsNotBackfilledOrRenewed() {
+		PurgeFakeRedis fake = new PurgeFakeRedis();
+		AiSessionService sessions = new AiSessionService(fake.redis, new AiProperties());
+		String key = AiSessionService.keyFor(SESSION, TENANT, USER);
+		String legacy = "{\"sessionId\":\"" + SESSION + "\",\"lastActivity\":\"2026-12-29T00:00:00Z\","
+				+ "\"tenantId\":\"1\",\"userId\":\"101\"}";
+		Duration originalTtl = Duration.ofMinutes(5);
+		fake.strings.put(key, legacy);
+		fake.ttls.put(key, originalTtl);
+
+		assertThat(sessions.register(SESSION, TENANT, USER)).isEqualTo(AiSessionService.Registration.EXISTED);
+		assertThat(fake.strings.get(key)).as("撞号不得为无版本旧锚点回填版本").isEqualTo(legacy);
+		assertThat(fake.ttls.get(key)).isEqualTo(originalTtl);
+	}
+
+	@Test
+	void hasExistingSessionDoesNotImplicitlyCreateAnchor() {
+		PurgeFakeRedis fake = new PurgeFakeRedis();
+		AiSessionService sessions = new AiSessionService(fake.redis, new AiProperties());
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT, USER)) {
+			assertThat(sessions.hasExistingSession(SESSION)).isFalse();
+		}
+
+		assertThat(fake.strings).doesNotContainKey(AiSessionService.keyFor(SESSION, TENANT, USER));
+		assertThat(fake.ttls).isEmpty();
+		assertThat(fake.deleted).isEmpty();
+	}
+
+	@Test
+	void hasExistingSessionDoesNotRenewExistingAnchor() {
+		PurgeFakeRedis fake = new PurgeFakeRedis();
+		AiSessionService sessions = new AiSessionService(fake.redis, new AiProperties());
+		String key = AiSessionService.keyFor(SESSION, TENANT, USER);
+		String existing = "{\"sessionId\":\"" + SESSION + "\",\"conversationVersion\":1}";
+		Duration originalTtl = Duration.ofMinutes(5);
+		fake.strings.put(key, existing);
+		fake.ttls.put(key, originalTtl);
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT, USER)) {
+			assertThat(sessions.hasExistingSession(SESSION)).isTrue();
+		}
+
+		assertThat(fake.strings.get(key)).isEqualTo(existing);
+		assertThat(fake.ttls.get(key)).isEqualTo(originalTtl);
+	}
+
+	@Test
+	void hasSessionNeitherCreatesNorRenewsAnchor() {
+		PurgeFakeRedis fake = new PurgeFakeRedis();
+		AiSessionService sessions = new AiSessionService(fake.redis, new AiProperties());
+		String key = AiSessionService.keyFor(SESSION, TENANT, USER);
+		Duration originalTtl = Duration.ofMinutes(5);
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT, USER)) {
+			assertThat(sessions.hasSession(SESSION)).isFalse();
+			assertThat(fake.strings).doesNotContainKey(key);
+
+			String existing = "{\"sessionId\":\"" + SESSION + "\",\"conversationVersion\":1}";
+			fake.strings.put(key, existing);
+			fake.ttls.put(key, originalTtl);
+			assertThat(sessions.hasSession(SESSION)).isTrue();
+			assertThat(fake.strings.get(key)).isEqualTo(existing);
+			assertThat(fake.ttls.get(key)).isEqualTo(originalTtl);
+		}
 	}
 
 }

@@ -237,14 +237,14 @@ class ConversationTranscriptStoreTest {
 	@Test
 	@SuppressWarnings("unchecked")
 	void pageSizeDefaultsWhenLimitIsNullAndClampsToTheHardMaximum() {
-		this.store.isAppended("s-page", TENANT, USER, List.of(TranscriptEntries.tool("run-a", 100L, 1_000L, "c-1",
+		this.store.isAppended("1002", TENANT, USER, List.of(TranscriptEntries.tool("run-a", 100L, 1_000L, "c-1",
 				"list_tasks", PendingToolCall.KIND_BACKEND, PendingToolCall.EXECUTED, "结果")), 1L);
 
-		this.store.readPage("s-page", TENANT, USER, null, null);
-		this.store.readPage("s-page", TENANT, USER, null, 0);
-		this.store.readPage("s-page", TENANT, USER, null, -5);
-		this.store.readPage("s-page", TENANT, USER, null, 500);
-		this.store.readPage("s-page", TENANT, USER, null, 501);
+		this.store.readPage("1002", TENANT, USER, null, null);
+		this.store.readPage("1002", TENANT, USER, null, 0);
+		this.store.readPage("1002", TENANT, USER, null, -5);
+		this.store.readPage("1002", TENANT, USER, null, 500);
+		this.store.readPage("1002", TENANT, USER, null, 501);
 
 		ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
 		verify(this.redis, times(6)).execute(any(RedisScript.class), anyList(), args.capture());
@@ -265,10 +265,10 @@ class ConversationTranscriptStoreTest {
 		TranscriptEntry executed = TranscriptEntries.tool("run-a", 100L, 2_000L, "c-1", "list_tasks",
 				PendingToolCall.KIND_BACKEND, PendingToolCall.EXECUTED, "任务列表");
 
-		this.store.isAppended("s-1",  TENANT,  USER,  List.of(pending), 1L);
-		this.store.isAppended("s-1",  TENANT,  USER,  List.of(executed), 1L);
+		this.store.isAppended("1001",  TENANT,  USER,  List.of(pending), 1L);
+		this.store.isAppended("1001",  TENANT,  USER,  List.of(executed), 1L);
 
-		ConversationTranscriptStore.ReadPage read = this.store.readPage("s-1",  TENANT,  USER, null, null);
+		ConversationTranscriptStore.ReadPage read = this.store.readPage("1001",  TENANT,  USER, null, null);
 		assertThat(read.entries()).hasSize(1);
 		assertThat(read.entries().get(0).status()).isEqualTo(PendingToolCall.EXECUTED);
 		assertThat(read.entries().get(0).result()).isEqualTo("任务列表");
@@ -276,12 +276,12 @@ class ConversationTranscriptStoreTest {
 
 	@Test
 	void lastWinsOnToolStatusUpdate() {
-		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.tool("run-a", 100L, 1L, "c-1", "x",
+		this.store.isAppended("1001",  TENANT,  USER,  List.of(TranscriptEntries.tool("run-a", 100L, 1L, "c-1", "x",
 				PendingToolCall.KIND_BACKEND, PendingToolCall.PENDING, null)), 1L);
-		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.tool("run-a", 100L, 2L, "c-1", "x",
+		this.store.isAppended("1001",  TENANT,  USER,  List.of(TranscriptEntries.tool("run-a", 100L, 2L, "c-1", "x",
 				PendingToolCall.KIND_BACKEND, PendingToolCall.CANCELLED, "已取消")), 1L);
 
-		assertThat(this.store.readPage("s-1",  TENANT,  USER, null, null).entries())
+		assertThat(this.store.readPage("1001",  TENANT,  USER, null, null).entries())
 			.singleElement()
 			.extracting(TranscriptEntry::status, TranscriptEntry::result)
 			.containsExactly(PendingToolCall.CANCELLED, "已取消");
@@ -290,37 +290,37 @@ class ConversationTranscriptStoreTest {
 	/** 挂起轮晚收尾：写序 B→A，但按 turnStartedAtMs 读成 A→B。 */
 	@Test
 	void ordersParkedAndNewRunByTurnStart() {
-		this.store.isAppended("s-1",  TENANT,  USER,
+		this.store.isAppended("1001",  TENANT,  USER,
 				List.of(TranscriptEntries.user("run-new", 200L, 20L, "新轮")), 1L);
-		this.store.isAppended("s-1",  TENANT,  USER,
+		this.store.isAppended("1001",  TENANT,  USER,
 				List.of(TranscriptEntries.user("run-old", 100L, 30L, "旧轮")), 1L);
 
-		assertThat(this.store.readPage("s-1",  TENANT,  USER, null, null).entries())
+		assertThat(this.store.readPage("1001",  TENANT,  USER, null, null).entries())
 			.extracting(TranscriptEntry::text)
 			.containsExactly("旧轮", "新轮");
 	}
 
 	@Test
 	void tenantScopedKeysDiffer() {
-		this.store.isAppended("s-1",  1L,  101L,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "租户一")), 1L);
-		this.store.isAppended("s-1",  2L,  202L,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "租户二")), 1L);
+		this.store.isAppended("1001",  1L,  101L,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "租户一")), 1L);
+		this.store.isAppended("1001",  2L,  202L,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "租户二")), 1L);
 
-		assertThat(ConversationTranscriptStore.dataKey("s-1", 1L, 101L))
-			.isNotEqualTo(ConversationTranscriptStore.dataKey("s-1", 2L, 202L));
-		assertThat(this.store.readPage("s-1",  1L,  101L, null, null).entries()).extracting(TranscriptEntry::text)
+		assertThat(ConversationTranscriptStore.dataKey("1001", 1L, 101L))
+			.isNotEqualTo(ConversationTranscriptStore.dataKey("1001", 2L, 202L));
+		assertThat(this.store.readPage("1001",  1L,  101L, null, null).entries()).extracting(TranscriptEntry::text)
 			.containsExactly("租户一");
-		assertThat(this.store.readPage("s-1",  2L,  202L, null, null).entries()).extracting(TranscriptEntry::text)
+		assertThat(this.store.readPage("1001",  2L,  202L, null, null).entries()).extracting(TranscriptEntry::text)
 			.containsExactly("租户二");
 	}
 
 	@Test
 	void ttlRefreshedOnReadAndWrite() {
-		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "问题")), 1L);
-		String key = ConversationTranscriptStore.dataKey("s-1", TENANT, USER);
+		this.store.isAppended("1001",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "问题")), 1L);
+		String key = ConversationTranscriptStore.dataKey("1001", TENANT, USER);
 
 		assertThat(this.expiries).containsEntry(key, TTL);
 		this.expiries.remove(key);
-		this.store.readPage("s-1",  TENANT,  USER, null, null);
+		this.store.readPage("1001",  TENANT,  USER, null, null);
 
 		assertThat(this.expiries).containsEntry(key, TTL);
 	}
@@ -333,14 +333,14 @@ class ConversationTranscriptStoreTest {
 			entries.add(TranscriptEntries.user("run-" + i, i, i, "m" + i));
 		}
 
-		this.store.isAppended("s-1",  TENANT,  USER,  entries, 1L);
+		this.store.isAppended("1001",  TENANT,  USER,  entries, 1L);
 
-		ConversationTranscriptStore.ReadPage read = this.store.readPage("s-1",  TENANT,  USER, null, null);
+		ConversationTranscriptStore.ReadPage read = this.store.readPage("1001",  TENANT,  USER, null, null);
 		assertThat(read.total()).as("四键存储的总条数按容量上限裁剪").isEqualTo(ConversationTranscriptStore.MAX_ENTRIES);
 		assertThat(read.entries()).as("默认页大小 = 200").hasSize(200);
 		assertThat(read.truncated()).isTrue();
-		String data = ConversationTranscriptStore.dataKey("s-1", TENANT, USER);
-		String order = ConversationTranscriptStore.orderKey("s-1", TENANT, USER);
+		String data = ConversationTranscriptStore.dataKey("1001", TENANT, USER);
+		String order = ConversationTranscriptStore.orderKey("1001", TENANT, USER);
 		assertThat(this.zsets.get(order)).hasSize(ConversationTranscriptStore.MAX_ENTRIES);
 		assertThat(this.hashes.get(data)).as("最旧一条被裁").doesNotContainKey("run-0:user");
 		assertThat(this.hashes.get(data)).containsKey("run-" + ConversationTranscriptStore.MAX_ENTRIES + ":user");
@@ -349,7 +349,7 @@ class ConversationTranscriptStoreTest {
 	/** 追加与 TTL 同一个脚本原子完成：不存在"已 push、无 TTL"的窗口。 */
 	@Test
 	void appendSetsTtlInTheSameScriptAsPush() {
-		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "问题")), 1L);
+		this.store.isAppended("1001",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "问题")), 1L);
 
 		@SuppressWarnings("rawtypes")
 		org.mockito.ArgumentCaptor<RedisScript> script = org.mockito.ArgumentCaptor.forClass(RedisScript.class);
@@ -363,7 +363,7 @@ class ConversationTranscriptStoreTest {
 			.contains("PEXPIRE")
 			.doesNotContain("RPUSH");
 		assertThat(args.getValue()[0]).isEqualTo(String.valueOf(TTL.toMillis()));
-		assertThat(this.expiries).containsEntry(ConversationTranscriptStore.dataKey("s-1", TENANT, USER), TTL);
+		assertThat(this.expiries).containsEntry(ConversationTranscriptStore.dataKey("1001", TENANT, USER), TTL);
 	}
 
 	/** 字节上限按 payload 的 UTF-8 字节裁剪（不依赖 MEMORY USAGE），保留最新、丢掉最旧。 */
@@ -376,8 +376,8 @@ class ConversationTranscriptStoreTest {
 			entries.add(TranscriptEntries.user("run-" + i, i, i, "m" + i + ":" + "x".repeat(50)));
 		}
 
-		small.isAppended("s-1",  TENANT,  USER,  entries, 1L);
-		List<TranscriptEntry> read = small.readPage("s-1",  TENANT,  USER, null, null).entries();
+		small.isAppended("1001",  TENANT,  USER,  entries, 1L);
+		List<TranscriptEntry> read = small.readPage("1001",  TENANT,  USER, null, null).entries();
 
 		assertThat(read).isNotEmpty().hasSizeLessThan(10);
 		// 正文可区分：保留的必须是"最新的一段连续尾部"，首条正好是 10 - size 号。
@@ -398,7 +398,7 @@ class ConversationTranscriptStoreTest {
 		// 构造器会拒绝非正 TTL；这里在合法实例上把运行期 TTL 置零，验证 append 的 fail-closed。
 		org.springframework.test.util.ReflectionTestUtils.setField(noTtl, "ttl", Duration.ZERO);
 
-		boolean written = noTtl.isAppended("s-1",  TENANT,  USER,
+		boolean written = noTtl.isAppended("1001",  TENANT,  USER,
 				List.of(TranscriptEntries.user("run-a", 1L, 1L, "问题")), 1L);
 
 		assertThat(written).isFalse();
@@ -409,13 +409,13 @@ class ConversationTranscriptStoreTest {
 	/** 计数键缺失但 HASH/ZSET 已在：一次全量核算，且不重复加本次 added。 */
 	@Test
 	void missingCounterIsRecomputedFromTheExistingList() {
-		String data = ConversationTranscriptStore.dataKey("s-1", TENANT, USER);
-		String order = ConversationTranscriptStore.orderKey("s-1", TENANT, USER);
-		String meta = ConversationTranscriptStore.metaKey("s-1", TENANT, USER);
+		String data = ConversationTranscriptStore.dataKey("1001", TENANT, USER);
+		String order = ConversationTranscriptStore.orderKey("1001", TENANT, USER);
+		String meta = ConversationTranscriptStore.metaKey("1001", TENANT, USER);
 		this.hashes.put(data, new LinkedHashMap<>(Map.of("id-a", "a".repeat(30), "id-b", "b".repeat(20))));
 		this.zsets.put(order, new LinkedHashMap<>(Map.of("id-a", 1L, "id-b", 2L)));
 
-		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "m0")), 1L);
+		this.store.isAppended("1001",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "m0")), 1L);
 
 		assertThat(this.hashes.get(data)).hasSize(3);
 		assertThat(this.zsets.get(order)).hasSize(3);
@@ -425,15 +425,15 @@ class ConversationTranscriptStoreTest {
 	/** 计数为负值 ⇒ 视为不可信并全量核算，避免永久少算。 */
 	@Test
 	void nonPositiveCounterIsRecomputed() {
-		String data = ConversationTranscriptStore.dataKey("s-1", TENANT, USER);
-		String order = ConversationTranscriptStore.orderKey("s-1", TENANT, USER);
-		String meta = ConversationTranscriptStore.metaKey("s-1", TENANT, USER);
+		String data = ConversationTranscriptStore.dataKey("1001", TENANT, USER);
+		String order = ConversationTranscriptStore.orderKey("1001", TENANT, USER);
+		String meta = ConversationTranscriptStore.metaKey("1001", TENANT, USER);
 		this.hashes.put(data, new LinkedHashMap<>(Map.of("id-a", "a".repeat(30))));
 		this.zsets.put(order, new LinkedHashMap<>(Map.of("id-a", 1L)));
 		this.hashes.put(meta, new LinkedHashMap<>(Map.of("bytes", "-1")));
 
-		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "m0")), 1L);
-		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-b", 2L, 2L, "m1")), 1L);
+		this.store.isAppended("1001",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "m0")), 1L);
+		this.store.isAppended("1001",  TENANT,  USER,  List.of(TranscriptEntries.user("run-b", 2L, 2L, "m1")), 1L);
 		assertThat(this.hashes.get(data)).hasSize(3);
 		assertThat(this.zsets.get(order)).hasSize(3);
 		assertThat(this.hashes.get(meta).get("bytes")).isNotEqualTo("-1");
@@ -451,23 +451,23 @@ class ConversationTranscriptStoreTest {
 	/** 0/0 是有效身份：写入本身份命名空间，不写 legacy 键形，也不同其他身份互相读到。 */
 	@Test
 	void zeroIdentityWritesItsOwnNamespaceAndNotLegacyOrOtherIdentity() {
-		boolean written = this.store.isAppended("s-1",  0L,  0L,
+		boolean written = this.store.isAppended("1001",  0L,  0L,
 				List.of(TranscriptEntries.user("run-a", 1L, 1L, "问题")), 1L);
 
 		assertThat(written).isTrue();
-		assertThat(this.hashes).containsKey(ConversationTranscriptStore.dataKey("s-1", 0L, 0L));
+		assertThat(this.hashes).containsKey(ConversationTranscriptStore.dataKey("1001", 0L, 0L));
 		assertThat(this.values).isEmpty();
-		assertThat(this.store.readPage("s-1", 0L, 0L, null, null).entries()).hasSize(1);
-		assertThat(this.store.readPage("s-1", TENANT, USER, null, null).entries()).isEmpty();
+		assertThat(this.store.readPage("1001", 0L, 0L, null, null).entries()).hasSize(1);
+		assertThat(this.store.readPage("1001", TENANT, USER, null, null).entries()).isEmpty();
 	}
 
 	/** 追加模型是显式的：一次 append 只写本次条目，不会隐式复制/补写 memory 基线。 */
 	@Test
 	void appendWritesOnlyTheProvidedEntriesWithoutImplicitBaseline() {
-		this.store.isAppended("s-1",  TENANT,  USER,
+		this.store.isAppended("1001",  TENANT,  USER,
 				List.of(TranscriptEntries.user("run-a", 100L, 100L, "只写这一条")), 1L);
 
-		assertThat(this.store.readPage("s-1",  TENANT,  USER, null, null).entries())
+		assertThat(this.store.readPage("1001",  TENANT,  USER, null, null).entries())
 			.extracting(TranscriptEntry::entryId)
 			.containsExactly("run-a:user");
 	}
@@ -477,9 +477,9 @@ class ConversationTranscriptStoreTest {
 		List<TranscriptEntry> entries = List.of(
 				TranscriptEntries.user("run-a", 100L, 100L, "旧问"),
 				TranscriptEntries.assistant("run-a", 100L, 101L, "旧答", null, null));
-		this.store.isAppended("s-1",  TENANT,  USER,  entries, 1L);
+		this.store.isAppended("1001",  TENANT,  USER,  entries, 1L);
 
-		assertThat(this.store.readPage("s-1",  TENANT,  USER, null, null).entries())
+		assertThat(this.store.readPage("1001",  TENANT,  USER, null, null).entries())
 			.extracting(TranscriptEntry::entryId)
 			.containsExactlyInAnyOrder("run-a:user", "run-a:assistant");
 	}
@@ -488,18 +488,21 @@ class ConversationTranscriptStoreTest {
 	@SuppressWarnings("unchecked")
 	void readPageKeepsJdkParseFailureTypeAndMessageForMalformedMetadata() {
 		StringRedisTemplate mockRedis = mock(StringRedisTemplate.class);
+		ValueOperations<String, String> anchorValues = mock(ValueOperations.class);
+		when(mockRedis.hasKey(anyString())).thenReturn(false);
+		when(mockRedis.opsForValue()).thenReturn(anchorValues);
 		when(mockRedis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
 			.thenReturn(List.of("not-a-number", 0L, 0L, "", 0L));
 		ConversationTranscriptStore malformed = new ConversationTranscriptStore(mockRedis, TTL);
 
-		assertThatThrownBy(() -> malformed.readPage("s-meta", TENANT, USER, null, 10))
+		assertThatThrownBy(() -> malformed.readPage("1003", TENANT, USER, null, 10))
 			.isInstanceOf(NumberFormatException.class)
 			.hasMessage("For input string: \"not-a-number\"")
 			.hasNoCause();
 
 		when(mockRedis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
 			.thenReturn(java.util.Arrays.asList(null, 0L, 0L, "", 0L));
-		assertThatThrownBy(() -> malformed.readPage("s-meta", TENANT, USER, null, 10))
+		assertThatThrownBy(() -> malformed.readPage("1003", TENANT, USER, null, 10))
 			.isInstanceOf(NumberFormatException.class)
 			.hasMessage("For input string: \"null\"")
 			.hasNoCause();

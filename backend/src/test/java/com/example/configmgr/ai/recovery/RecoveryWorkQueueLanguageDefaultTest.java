@@ -125,7 +125,7 @@ class RecoveryWorkQueueLanguageDefaultTest {
             assertThat(observation.language()).as("后台 %s 使用记录语言 EN", type).isEqualTo(RequestContext.EN);
             assertThat(observation.identity()).as("后台 %s 使用记录身份", type).isEqualTo(RECORD_IDENTITY);
         });
-        verify(queueRunStore, times(RecoveryChainType.values().length)).get(RUN_ID, TENANT_ID, USER_ID);
+        verify(queueRunStore, times(RecoveryChainType.values().length * 2)).get(RUN_ID, TENANT_ID, USER_ID);
     }
 
     @Test
@@ -246,6 +246,9 @@ class RecoveryWorkQueueLanguageDefaultTest {
                 });
         ResumeNotifyTrigger trigger = (runId, woke, fromNotify) -> triggerObservations.add(observe());
         ResumeNotifyListener listener = new ResumeNotifyListener(bus, truth, trigger);
+        ResumeService versionService = mock(ResumeService.class);
+        when(versionService.isConversationVersionCurrent(anyString(), anyLong(), anyLong())).thenReturn(true);
+        ReflectionTestUtils.setField(listener, "resumeServiceForTest", versionService);
         listener.setRecoveryWorkQueue(queue);
         RecoveryChain chain = RecoveryChain.notifyVerify(TENANT_ID, USER_ID, RUN_ID, NOTIFY_OWNER, NOTIFY_EPOCH,
                 now + 1_000L, 0, 0, true);
@@ -301,7 +304,8 @@ class RecoveryWorkQueueLanguageDefaultTest {
         assertThat(handlerCalls.get()).as("无快照恢复工作不得在默认 ZH 下调用 handler").isZero();
         verify(backgroundStore, never()).removeChain(any(), anyString(), anyString(), anyLong(), anyString(),
                 anyLong(), anyLong());
-        verify(backgroundStore).retryChain(eq(RECORD_IDENTITY), eq(RUN_ID), eq("owner-missing-fail"), eq(6L), any());
+        verify(backgroundStore, never()).retryChain(any(), anyString(), anyString(), anyLong(), any());
+        verify(backgroundStore, never()).releaseClaim(any(), anyString(), anyString(), anyLong());
         verify(missingRunStore, never()).save(any(RunSnapshot.class));
     }
 
@@ -331,8 +335,8 @@ class RecoveryWorkQueueLanguageDefaultTest {
         assertThat(handlerCalls.get()).as("缺 language 的快照不得默认为 ZH 并调用 handler").isZero();
         verify(backgroundStore, never()).removeChain(any(), anyString(), anyString(), anyLong(), anyString(),
                 anyLong(), anyLong());
-        verify(backgroundStore).retryChain(eq(RECORD_IDENTITY), eq(RUN_ID), eq("owner-invalid-context"), eq(7L),
-                any());
+        verify(backgroundStore, never()).retryChain(any(), anyString(), anyString(), anyLong(), any());
+        verify(backgroundStore, never()).releaseClaim(any(), anyString(), anyString(), anyLong());
         verify(invalidRunStore, never()).save(any(RunSnapshot.class));
     }
 

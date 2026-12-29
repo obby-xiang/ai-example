@@ -140,10 +140,11 @@ class ResumeServiceLeaseTest {
 		java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
 		java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
 		java.util.concurrent.atomic.AtomicBoolean block = new java.util.concurrent.atomic.AtomicBoolean();
+		java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
 		InMemoryRunStore blockingStore = new InMemoryRunStore() {
 			@Override
 			public RunSnapshot get(String runId) {
-				if (RUN_ID.equals(runId) && block.compareAndSet(true, false)) {
+				if (RUN_ID.equals(runId) && reads.incrementAndGet() >= 3 && block.compareAndSet(true, false)) {
 					entered.countDown();
 					awaitQuietly(release, 5_000L);
 				}
@@ -291,10 +292,11 @@ class ResumeServiceLeaseTest {
 				return super.isReleased(lease);
 			}
 		};
+		java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
 		InMemoryRunStore interleaved = new InMemoryRunStore() {
 			@Override
 			public RunSnapshot get(String runId) {
-				if (RUN_ID.equals(runId) && armed.compareAndSet(true, false)) {
+				if (RUN_ID.equals(runId) && reads.incrementAndGet() >= 3 && armed.compareAndSet(true, false)) {
 					String key = runLeaseKey(RUN_ID);
 					LeaseService.Lease current = recording.heldLease(key).orElseThrow();
 					createdEpoch.set(current.epoch());

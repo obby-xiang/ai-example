@@ -45,7 +45,7 @@ class ConversationTranscriptStoreRedisMergeTest {
 		this.redis = new StringRedisTemplate(this.factory);
 		this.redis.afterPropertiesSet();
 		this.store = new ConversationTranscriptStore(this.redis, Duration.ofHours(1));
-		this.sessionId = "transcript-merge-" + UUID.randomUUID();
+		this.sessionId = String.valueOf(Math.abs(UUID.randomUUID().getLeastSignificantBits() % 1_000_000_000L) + 1_000_000L);
 	}
 
 	@AfterEach

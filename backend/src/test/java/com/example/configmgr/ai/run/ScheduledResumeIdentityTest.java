@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
@@ -40,7 +41,7 @@ class ScheduledResumeIdentityTest {
 
 	private static final String RUN_ID = "run-scheduled-identity";
 
-	private static final String SESSION_ID = "s-scheduled-identity";
+	private static final String SESSION_ID = "1001";
 
 	private static final long TENANT_ID = 9001L;
 
@@ -84,6 +85,8 @@ class ScheduledResumeIdentityTest {
 		MessageJsonCodec codec = new MessageJsonCodec();
 		long agedAt = System.currentTimeMillis() - 600_000L;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_ID, USER_ID)) {
+			this.fake.strings.put(AiSessionService.keyFor(SESSION_ID, TENANT_ID, USER_ID),
+					"{\"sessionId\":\"" + SESSION_ID + "\",\"conversationVersion\":1}");
 			this.store.create(RUN_ID, SESSION_ID, AiContext.empty(), List.of(), codec, null, "test-model",
 					new RunSnapshot.FrozenParams(null, null, 4096, false), null, "定时恢复",
 					System.currentTimeMillis());

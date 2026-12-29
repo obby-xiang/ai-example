@@ -19,6 +19,8 @@ import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -68,6 +70,23 @@ class AiControllerFrontendResultTest {
 	private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller()).build();
+
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+		when(this.runStore.get("r-1")).thenReturn(snapshot("r-1", RequestContext.ZH));
+		when(this.runStore.get("r-2")).thenReturn(snapshot("r-2", RequestContext.ZH));
+	}
+
+	@AfterEach
+	void tearDown() {
+		if (this.identity != null) {
+			this.identity.close();
+			this.identity = null;
+		}
+	}
 
 	@Test
 	void rejectedResubmissionIs400WithCodeAndReasons() throws Exception {
@@ -313,7 +332,7 @@ class AiControllerFrontendResultTest {
 	private static RunSnapshot snapshot(String runId, String language) {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(runId);
-		snapshot.setSessionId("s-" + runId);
+		snapshot.setSessionId("1001");
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setLanguage(language);
@@ -343,8 +362,8 @@ class AiControllerFrontendResultTest {
 
 	/** 只装配被测端点用得到的依赖（其余为桩：本用例不发模型请求、不读 Redis）。 */
 	private AiController controller() {
-		return new AiController(mock(AiAvailability.class), provider(), provider(), provider(), mock(ChatMemory.class),
-				mock(SessionGate.class), this.gate, this.runStore,
+		return new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
+				mock(ChatMemory.class), mock(SessionGate.class), this.gate, this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), mock(RedisAvailability.class),
 				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

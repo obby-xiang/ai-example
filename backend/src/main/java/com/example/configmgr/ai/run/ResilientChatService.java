@@ -498,6 +498,7 @@ public class ResilientChatService {
     // ── 首轮：ChatClient + 记忆 Advisor 路径 ────────────────────────────────
 
     public void chat(String runId, AiChatRequest request, SseChatEmitter out) {
+        this.store.requireCurrentConversationVersion(request.sessionId());
         long driveToken = out.beginDrive();
         AiTrace.bind(runId, request.sessionId());
         TurnKeepalive keepalive = null;

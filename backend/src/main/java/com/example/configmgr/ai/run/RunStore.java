@@ -9,6 +9,7 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
+import com.example.configmgr.ai.session.AiConversationVersionGuard;
 import com.example.configmgr.ai.session.RedisClusterScanSupport;
 import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -474,6 +475,12 @@ public class RunStore {
     private final String instanceId;
 
     private final StringRedisTemplate redis;
+
+    /**
+     * 会话主版本准入门（生产恒存在，由本类权威 Redis 模板直接创建；准入只委托
+     * {@link AiConversationVersionGuard#requireCurrent}，不在 save/cancel 等共享低层重复加门）。
+     */
+    private final AiConversationVersionGuard conversationVersionGuard;
 
     private final AiProperties properties;
 
@@ -2129,9 +2136,55 @@ public class RunStore {
     @Autowired
     public RunStore(StringRedisTemplate redis, AiProperties properties, LeaseService leaseService) {
         this.redis = redis;
+        this.conversationVersionGuard = new AiConversationVersionGuard(redis);
         this.properties = properties;
         this.leaseService = leaseService;
         this.instanceId = leaseService == null ? InstanceId.get() : leaseService.instanceId();
+    }
+
+    /**
+     * 会话主版本准入委托（当前请求身份）：仅委托 Guard#requireCurrent，非 CURRENT 抛既有版本异常。
+     */
+    public void requireCurrentConversationVersion(String sessionId) {
+        this.conversationVersionGuard.requireCurrent(sessionId);
+    }
+
+    /**
+     * 会话主版本准入委托（显式身份，供已解析快照的入口使用）：仅委托 Guard#requireCurrent。
+     */
+    public void requireCurrentConversationVersion(String sessionId, long tenantId, long userId) {
+        this.conversationVersionGuard.requireCurrent(sessionId, tenantId, userId);
+    }
+
+    /**
+     * 直接会话读取准入委托（当前请求身份）：仅拒绝 INVALID/UNAVAILABLE，保留合法旧版与
+     * NOT_FOUND/PURGING 的既有读投影语义。
+     */
+    public void requireReadableConversationVersion(String sessionId) {
+        this.conversationVersionGuard.requireDirectReadAllowed(sessionId);
+    }
+
+    /**
+     * 普通读取副作用的会话主版本判定：仅 CURRENT 允许，其余（含合法旧版、非法、不可知、
+     * purge 中与锚点不存在）一律跳过，不写入任何 TTL/索引/游标。
+     */
+    private boolean isConversationSideEffectAllowed(String sessionId, long tenantId, long userId) {
+        return this.conversationVersionGuard.evaluate(sessionId, tenantId, userId)
+                == AiConversationVersionGuard.VersionDecision.CURRENT;
+    }
+
+    private boolean isRecoverySideEffectAllowed(String runId, long tenantId, long userId) {
+        RunSnapshot snapshot;
+        try {
+            snapshot = get(runId, tenantId, userId);
+        } catch (RuntimeException ex) {
+            log.warn("recovery side effect skipped: snapshot read failed runId={}", runId, ex);
+            return false;
+        }
+        if (snapshot == null) {
+            return false;
+        }
+        return isConversationSideEffectAllowed(snapshot.getSessionId(), tenantId, userId);
     }
 
     /**
@@ -3311,7 +3364,7 @@ public class RunStore {
      * defer 先发生 ⇒ 这里再提前覆盖。
      */
     public void advanceSuspendedRecoveryDueBestEffort(String runId, long tenantId, long userId) {
-        if (StringUtils.isBlank(runId)) {
+        if (StringUtils.isBlank(runId) || !isRecoverySideEffectAllowed(runId, tenantId, userId)) {
             return;
         }
         try {
@@ -3330,7 +3383,7 @@ public class RunStore {
      * 全局索引发现后补建缺失的身份 due member（只补缺失，不改写既有 score；失败仅 WARN）。
      */
     public void ensureIdentityRecoveryDueBestEffort(String runId, long tenantId, long userId, long dueAtMs) {
-        if (StringUtils.isBlank(runId)) {
+        if (StringUtils.isBlank(runId) || !isRecoverySideEffectAllowed(runId, tenantId, userId)) {
             return;
         }
         try {
@@ -3360,6 +3413,9 @@ public class RunStore {
      */
     public boolean isRecoveryCandidateDeferred(String runId, long tenantId, long userId, long expectedDueAtMs,
                                                long nextDueAtMs) {
+        if (!isRecoverySideEffectAllowed(runId, tenantId, userId)) {
+            return false;
+        }
         try {
             String member = RunKeyScope.indexMember(tenantId, userId, runId);
             String ttlMs = String.valueOf(ttlFor(runId).toMillis());
@@ -3382,6 +3438,9 @@ public class RunStore {
      * score 已变化表示有更新写者，旧读者不得删除或复活该成员；删除路径不续期任何索引。
      */
     public boolean isRecoveryCandidateRemoved(String runId, long tenantId, long userId, long expectedDueAtMs) {
+        if (!isRecoverySideEffectAllowed(runId, tenantId, userId)) {
+            return false;
+        }
         try {
             Long removed = this.redis.execute(RECOVERY_REMOVE_SCRIPT, List.of(RECOVERY_DUE_INDEX),
                     String.valueOf(expectedDueAtMs), RunKeyScope.indexMember(tenantId, userId, runId));
@@ -3405,7 +3464,8 @@ public class RunStore {
      * <p>未确认归档前不得调用；score 已变化说明有更新写者，让新候选继续存在。
      */
     public void removeTerminalRecoveryCandidateBestEffort(String runId, long tenantId, long userId) {
-        if (this.redis == null || StringUtils.isBlank(runId)) {
+        if (this.redis == null || StringUtils.isBlank(runId)
+                || !isRecoverySideEffectAllowed(runId, tenantId, userId)) {
             return;
         }
         try {
@@ -5210,22 +5270,19 @@ public class RunStore {
             return new RunListPage(List.of(), start, pageSize, start, true);
         }
         List<RunListEntry> entries = new ArrayList<>(tuples.size());
-        int removed = 0;
         for (ZSetOperations.TypedTuple<String> tuple : tuples) {
             String runId = tuple == null ? null : tuple.getValue();
             Double score = tuple == null ? null : tuple.getScore();
             if (StringUtils.isBlank(runId) || score == null) {
                 continue;
             }
-            if (isRunListMemberRemoved(tenantId, userId, runId, score.longValue())) {
-                // 死成员不进本页：它的快照已不存在，逐条投影只会得到空条目。
-                removed++;
+            if (isRunListMemberDead(tenantId, userId, runId)) {
+                // 快照与轻量状态都不存在时无会话版本可判：死成员不 ZREM、不计入已摘除。
                 continue;
             }
             entries.add(new RunListEntry(runId, score.longValue()));
         }
-        // 摘除后后续成员前移，下一页偏移要扣掉摘除数（否则会跳过等量成员）。
-        long next = start + tuples.size() - removed;
+        long next = start + tuples.size();
         return new RunListPage(entries, start, pageSize, next, tuples.size() < pageSize);
     }
 
@@ -5238,24 +5295,17 @@ public class RunStore {
     }
 
     /**
-     * 列表索引成员对账：快照与轻量状态键都不存在 ⇒ 条件摘除（score CAS）。
-     *
-     * @return true = 本次确实摘除了一个死成员（用于校正下一页偏移）
+     * 列表索引成员存活检查：快照与轻量状态键都不存在时只从本页投影跳过，不做任何 ZREM/索引清理。
      */
-    private boolean isRunListMemberRemoved(long tenantId, long userId, String runId, long expectedScore) {
+    private boolean isRunListMemberDead(long tenantId, long userId, String runId) {
         try {
             boolean snapshotGone = BooleanUtils.isNotTrue(this.redis.hasKey(
                     runScopedKey(RUN_PREFIX, tenantId, userId, runId)));
             boolean stateGone = BooleanUtils.isNotTrue(this.redis.hasKey(
                     runScopedKey(RUN_STATE_PREFIX, tenantId, userId, runId)));
-            if (!snapshotGone || !stateGone) {
-                return false;
-            }
-            Long removed = this.redis.execute(RECOVERY_REMOVE_SCRIPT,
-                    List.of(runListIndexKey(tenantId, userId)), String.valueOf(expectedScore), runId);
-            return removed != null && removed > 0L;
+            return snapshotGone && stateGone;
         } catch (RuntimeException ex) {
-            log.warn("run list dead-member reconcile failed tenantId={} userId={} runId={} (retry on a later page)",
+            log.warn("run list dead-member check failed tenantId={} userId={} runId={} (keep member)",
                     tenantId, userId, runId, ex);
             return false;
         }
@@ -5460,16 +5510,13 @@ public class RunStore {
         try {
             RunKeyScope.IndexRef ref = RunKeyScope.parseIndexMember(member);
             if (ref == null) {
-                Long result = this.redis.execute(RECOVERY_REMOVE_SCRIPT, List.of(RECOVERY_DUE_INDEX),
-                        String.valueOf(expectedScore), member);
-                return result != null && result > 0L ? 1 : 0;
+                // 非法 member 不可判定会话版本：不 ZREM、不伪报清理成功。
+                return 0;
             }
             RunSnapshot snapshot = get(ref.runId(), ref.tenantId(), ref.userId());
             if (snapshot == null) {
-                if (isRecoveryCandidateRemoved(ref.runId(), ref.tenantId(), ref.userId(), expectedScore)) {
-                    removeDeadRunListMember(ref.tenantId(), ref.userId(), ref.runId());
-                    return 1;
-                }
+                // 快照缺失时无会话版本可判：不 ZREM、不伪造清理成功。
+                return 0;
             }
             // 终态候选在终帧归档确认前必须保留；由统一终帧对账确认归档后按 score CAS 清理。
             return 0;
@@ -5477,25 +5524,6 @@ public class RunStore {
             log.warn("recovery due index member prune failed member={} score={} (skipping this member; continuing bounded reconcile)",
                     member, expectedScore, ex);
             return 0;
-        }
-    }
-
-    /**
-     * 摘除列表索引里的死成员：先读成员当前 score 再按 score CAS（{@code ZSCORE == expected} 才
-     * {@code ZREM}），并发重写/多实例重复对账都不会误删被刷新过的成员。
-     */
-    private void removeDeadRunListMember(long tenantId, long userId, String runId) {
-        String key = runListIndexKey(tenantId, userId);
-        try {
-            Double score = this.redis.opsForZSet().score(key, runId);
-            if (score == null) {
-                return;
-            }
-            this.redis.execute(RECOVERY_REMOVE_SCRIPT, List.of(key), String.valueOf(score.longValue()), runId);
-        } catch (RuntimeException ex) {
-            log.warn(
-                    "run list dead-member removal failed tenantId={} userId={} runId={} (left to TTL/later page)",
-                    tenantId, userId, runId, ex);
         }
     }
 
@@ -7490,6 +7518,10 @@ public class RunStore {
             return false;
         }
         if (RunSnapshot.isTerminal(snapshot.getStatus())) {
+            return false;
+        }
+        if (!isConversationSideEffectAllowed(snapshot.getSessionId(), snapshot.getTenantId(),
+                snapshot.getUserId())) {
             return false;
         }
         String runId = snapshot.getRunId();

@@ -14,6 +14,7 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.PostConstruct;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -38,6 +39,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -51,7 +57,20 @@ class ResumeNotifyListenerTest {
     private final FakeBus bus = new FakeBus();
     private final FakeTruth truth = new FakeTruth();
     private final RecordingTrigger trigger = new RecordingTrigger();
-    private final ResumeNotifyListener listener = new ResumeNotifyListener(this.bus, this.truth, this.trigger);
+    private final ResumeService versionService = mock(ResumeService.class);
+    private final ResumeNotifyListener listener = newListener(this.bus, this.truth, this.trigger);
+
+    @BeforeEach
+    void allowCurrentConversationVersion() {
+        when(this.versionService.isConversationVersionCurrent(anyString(), anyLong(), anyLong())).thenReturn(true);
+    }
+
+    private ResumeNotifyListener newListener(ResumeNotifyBus targetBus, ResumeNotifyTruth targetTruth,
+                                             ResumeNotifyTrigger targetTrigger) {
+        ResumeNotifyListener created = new ResumeNotifyListener(targetBus, targetTruth, targetTrigger);
+        created.setResumeServiceForTest(this.versionService);
+        return created;
+    }
 
     @AfterEach
     void clearTestContext() {
@@ -212,7 +231,7 @@ class ResumeNotifyListenerTest {
         ManualScheduler scheduler = new ManualScheduler();
         AiProperties properties = new AiProperties();
         properties.getLease().setTtl(Duration.ofSeconds(5));
-        ResumeNotifyListener scheduled = new ResumeNotifyListener(this.bus, this.truth, this.trigger);
+        ResumeNotifyListener scheduled = newListener(this.bus, this.truth, this.trigger);
         scheduled.setRecoveryWorkQueueForTest(queueFor(scheduler));
         ReflectionTestUtils.setField(scheduled, "properties", properties);
 
@@ -259,7 +278,7 @@ class ResumeNotifyListenerTest {
     void explicitZeroAndNegativeNotifyStateIsHandledAndPreserved() {
         TenantUser identity = new TenantUser(0L, -7L);
         ManualScheduler scheduler = new ManualScheduler();
-        ResumeNotifyListener scheduled = new ResumeNotifyListener(this.bus, this.truth, this.trigger);
+        ResumeNotifyListener scheduled = newListener(this.bus, this.truth, this.trigger);
         TestRecoveryWorkQueue queue = queueFor(scheduler);
         scheduled.setRecoveryWorkQueueForTest(queue);
         long dueAtMs = System.currentTimeMillis();
@@ -305,7 +324,7 @@ class ResumeNotifyListenerTest {
             }
         };
         ManualScheduler scheduler = new ManualScheduler();
-        ResumeNotifyListener scheduled = new ResumeNotifyListener(this.bus, leaseTruth, this.trigger);
+        ResumeNotifyListener scheduled = newListener(this.bus, leaseTruth, this.trigger);
         scheduled.setRecoveryWorkQueueForTest(queueFor(scheduler));
         ReflectionTestUtils.setField(scheduled, "properties", properties);
 
@@ -326,7 +345,7 @@ class ResumeNotifyListenerTest {
         ListAppender<ILoggingEvent> logs = attachListenerLogs();
         try {
             ControlledBus bus = new ControlledBus();
-            ResumeNotifyListener listener = new ResumeNotifyListener(bus, this.truth, this.trigger);
+            ResumeNotifyListener listener = newListener(bus, this.truth, this.trigger);
             assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
 
             listener.onLeaseLost(IDENTITY, RUN_ID, OWNER, 7L);
@@ -356,7 +375,7 @@ class ResumeNotifyListenerTest {
                 Thread.currentThread().interrupt();
             }
         });
-        ResumeNotifyListener listener = new ResumeNotifyListener(bus, this.truth, this.trigger);
+        ResumeNotifyListener listener = newListener(bus, this.truth, this.trigger);
         assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
         Thread closer = new Thread(() -> listener.onLeaseLost(IDENTITY, RUN_ID, OWNER, 7L), "notify-close-lock-test");
         closer.start();
@@ -381,7 +400,7 @@ class ResumeNotifyListenerTest {
     void handleNotifyWorkRebuildsRegistrationWhenLocalRegistrationMissing() {
         ManualScheduler scheduler = new ManualScheduler();
         TestRecoveryWorkQueue queue = queueFor(scheduler);
-        ResumeNotifyListener listener = new ResumeNotifyListener(this.bus, this.truth, this.trigger);
+        ResumeNotifyListener listener = newListener(this.bus, this.truth, this.trigger);
         listener.setRecoveryWorkQueueForTest(queue);
         TenantUser identity = new TenantUser(1L, 101L);
         String runId = "run-missing";
@@ -407,7 +426,7 @@ class ResumeNotifyListenerTest {
         ListAppender<ILoggingEvent> logs = attachListenerLogs();
         try {
             ControlledBus bus = new ControlledBus();
-            ResumeNotifyListener listener = new ResumeNotifyListener(bus, this.truth, this.trigger);
+            ResumeNotifyListener listener = newListener(bus, this.truth, this.trigger);
             ManualScheduler scheduler = attachScheduler(listener, 5L);
             assertThat(scheduler.repeating).as("每实例仅一个本地 close flush 周期任务").hasSize(1);
             assertThat(scheduler.repeatingDelays).containsExactly(Duration.ofSeconds(5));
@@ -434,7 +453,7 @@ class ResumeNotifyListenerTest {
         ListAppender<ILoggingEvent> logs = attachListenerLogs();
         try {
             ControlledBus bus = new ControlledBus();
-            ResumeNotifyListener listener = new ResumeNotifyListener(bus, this.truth, this.trigger);
+            ResumeNotifyListener listener = newListener(bus, this.truth, this.trigger);
             ManualScheduler scheduler = attachScheduler(listener, 5L);
             assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
 
@@ -486,7 +505,7 @@ class ResumeNotifyListenerTest {
         Thread periodic = null;
         try {
             ControlledBus bus = new ControlledBus();
-            ResumeNotifyListener listener = new ResumeNotifyListener(bus, this.truth, this.trigger);
+            ResumeNotifyListener listener = newListener(bus, this.truth, this.trigger);
             ManualScheduler scheduler = attachScheduler(listener, 5L);
             assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
             listener.onLeaseLost(IDENTITY, RUN_ID, OWNER, 7L);
@@ -538,7 +557,7 @@ class ResumeNotifyListenerTest {
         ListAppender<ILoggingEvent> logs = attachListenerLogs();
         try {
             ControlledBus bus = new ControlledBus();
-            ResumeNotifyListener listener = new ResumeNotifyListener(bus, this.truth, this.trigger);
+            ResumeNotifyListener listener = newListener(bus, this.truth, this.trigger);
             ManualScheduler scheduler = attachScheduler(listener, 5L);
             assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
             listener.onLeaseLost(IDENTITY, RUN_ID, OWNER, 7L);
@@ -564,7 +583,7 @@ class ResumeNotifyListenerTest {
         Thread periodic = null;
         try {
             ControlledBus bus = new ControlledBus();
-            ResumeNotifyListener listener = new ResumeNotifyListener(bus, this.truth, this.trigger);
+            ResumeNotifyListener listener = newListener(bus, this.truth, this.trigger);
             ManualScheduler scheduler = attachScheduler(listener, 5L);
             assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
             listener.onLeaseLost(IDENTITY, RUN_ID, OWNER, 7L);
@@ -613,7 +632,7 @@ class ResumeNotifyListenerTest {
         ListAppender<ILoggingEvent> logs = attachListenerLogs();
         try {
             ControlledBus bus = new ControlledBus();
-            ResumeNotifyListener listener = new ResumeNotifyListener(bus, this.truth, this.trigger);
+            ResumeNotifyListener listener = newListener(bus, this.truth, this.trigger);
             ManualScheduler scheduler = attachScheduler(listener, 5L);
             assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
             listener.onLeaseLost(IDENTITY, RUN_ID, OWNER, 7L);
@@ -658,7 +677,7 @@ class ResumeNotifyListenerTest {
         Thread periodic = null;
         try {
             ControlledBus bus = new ControlledBus();
-            ResumeNotifyListener listener = new ResumeNotifyListener(bus, this.truth, this.trigger);
+            ResumeNotifyListener listener = newListener(bus, this.truth, this.trigger);
             ManualScheduler scheduler = attachScheduler(listener, 5L);
             assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
             listener.onLeaseLost(IDENTITY, RUN_ID, OWNER, 7L);
@@ -705,7 +724,7 @@ class ResumeNotifyListenerTest {
         ListAppender<ILoggingEvent> logs = attachListenerLogs();
         try {
             ControlledBus bus = new ControlledBus();
-            ResumeNotifyListener listener = new ResumeNotifyListener(bus, this.truth, this.trigger);
+            ResumeNotifyListener listener = newListener(bus, this.truth, this.trigger);
             ManualScheduler scheduler = attachScheduler(listener, 5L);
             assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
             listener.onLeaseLost(IDENTITY, RUN_ID, OWNER, 7L);
@@ -749,8 +768,8 @@ class ResumeNotifyListenerTest {
             FakeTruth truth2 = new FakeTruth();
             RecordingTrigger trigger1 = new RecordingTrigger();
             RecordingTrigger trigger2 = new RecordingTrigger();
-            ResumeNotifyListener listener1 = new ResumeNotifyListener(bus1, truth1, trigger1);
-            ResumeNotifyListener listener2 = new ResumeNotifyListener(bus2, truth2, trigger2);
+            ResumeNotifyListener listener1 = newListener(bus1, truth1, trigger1);
+            ResumeNotifyListener listener2 = newListener(bus2, truth2, trigger2);
             ManualScheduler scheduler1 = attachScheduler(listener1, 5L);
             ManualScheduler scheduler2 = attachScheduler(listener2, 5L);
             assertThat(scheduler1.repeating).hasSize(1);
@@ -794,7 +813,7 @@ class ResumeNotifyListenerTest {
         ControlledBus bus1 = new ControlledBus();
         FakeTruth truth1 = new FakeTruth();
         RecordingTrigger trigger1 = new RecordingTrigger();
-        ResumeNotifyListener listener1 = new ResumeNotifyListener(bus1, truth1, trigger1);
+        ResumeNotifyListener listener1 = newListener(bus1, truth1, trigger1);
         ManualScheduler scheduler = attachScheduler(listener1, 5L);
         TestRecoveryWorkQueue queue = queueFor(scheduler);
         listener1.setRecoveryWorkQueueForTest(queue);
@@ -804,7 +823,7 @@ class ResumeNotifyListenerTest {
         FakeTruth truth2 = new FakeTruth();
         truth2.lease = ResumeNotifyTruth.LeaseState.LOST;
         RecordingTrigger trigger2 = new RecordingTrigger();
-        ResumeNotifyListener listener2 = new ResumeNotifyListener(bus2, truth2, trigger2);
+        ResumeNotifyListener listener2 = newListener(bus2, truth2, trigger2);
         listener2.setRecoveryWorkQueueForTest(queue);
 
         assertThat(listener1.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
@@ -840,7 +859,7 @@ class ResumeNotifyListenerTest {
             ControlledBus bus = new ControlledBus();
             bus.setThrowOnClose(true);
             bus.setConfirmOnClose(true);
-            ResumeNotifyListener listener = new ResumeNotifyListener(bus, this.truth, this.trigger);
+            ResumeNotifyListener listener = newListener(bus, this.truth, this.trigger);
             ManualScheduler scheduler = attachScheduler(listener, 5L);
             assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
             ControlledSubscription subscription = bus.subscriptions(IDENTITY, RUN_ID).getFirst();
@@ -866,7 +885,7 @@ class ResumeNotifyListenerTest {
         ListAppender<ILoggingEvent> logs = attachListenerLogs();
         try {
             ControlledBus bus = new ControlledBus();
-            ResumeNotifyListener listener = new ResumeNotifyListener(bus, this.truth, this.trigger);
+            ResumeNotifyListener listener = newListener(bus, this.truth, this.trigger);
             ManualScheduler scheduler = attachScheduler(listener, 5L);
             for (int i = 0; i < 256; i++) {
                 assertThat(listener.isRegistered(IDENTITY, "run-cap-" + i, OWNER, 7L)).isTrue();
@@ -906,7 +925,7 @@ class ResumeNotifyListenerTest {
         ListAppender<ILoggingEvent> logs = attachListenerLogs();
         try {
             ControlledBus bus = new ControlledBus();
-            ResumeNotifyListener listener = new ResumeNotifyListener(bus, this.truth, this.trigger);
+            ResumeNotifyListener listener = newListener(bus, this.truth, this.trigger);
             attachScheduler(listener, 5L);
             assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
 

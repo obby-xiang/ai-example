@@ -195,6 +195,7 @@
       "mirrorQuotaExceeded": "当前浏览器无法保存本轮草稿，刷新后可能看不到刚才的对话。",
       "sessionPurged": "本次对话已失效，旧内容仅本机可见；发送已暂停。可新建对话，输入草稿会保留。",
       "sessionExpired": "本次对话已过期，旧内容仅本机可见；发送已暂停。可新建对话，输入草稿会保留。",
+      "conversationVersionStopped": "此对话版本已停止，请新建对话。",
       "formSubmittedElsewhere": "该表单已在其他窗口提交，本地填写已停止",
       "upstreamRetry": "连接中断，正在恢复",
       "turnError": "本轮未完成，已生成和已填写的内容保留。请重试。",
@@ -529,6 +530,7 @@
         "newChat": "新建对话（保留草稿）",
         "readOnly": "本次对话已过期，以下内容仅本机可见（只读）；发送与继续会话操作已暂停。"
       },
+      "conversationVersionStopped": "此对话版本已停止，请新建对话。",
       "sendNotSentInline": "（这条消息没有发出去：{message}）",
       "degradeUnknown": "未检测到 AI 可用性，请稍后重试或联系管理员。",
       "composer": {

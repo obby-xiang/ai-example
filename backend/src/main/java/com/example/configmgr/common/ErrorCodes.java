@@ -74,6 +74,14 @@ public final class ErrorCodes {
      */
     public static final String SESSION_EXPIRED = "SESSION_EXPIRED";
     /**
+     * 409：合法非当前整数主版本会话，停止继续写入与状态确认。
+     */
+    public static final String AI_CONVERSATION_VERSION_UNSUPPORTED = "AI_CONVERSATION_VERSION_UNSUPPORTED";
+    /**
+     * 503：锚点存在但主版本缺失、非整数或不可解析。
+     */
+    public static final String AI_CONVERSATION_VERSION_INVALID = "AI_CONVERSATION_VERSION_INVALID";
+    /**
      * 409：未知或已过期的 runId。
      */
     public static final String UNKNOWN_RUN = "UNKNOWN_RUN";

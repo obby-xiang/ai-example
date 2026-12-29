@@ -71,6 +71,9 @@ class ConfirmGateExportRejectionTest {
         this.current = new ExportFilterDraftStore.Draft(List.of(new ExportJobInput.Item("CURRENCY",
                 Map.of("code", "CNY", "name", "旧名称"))), 4L);
         RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+        snapshot.setTenantId(1L);
+        snapshot.setUserId(101L);
+        snapshot.setLanguage("ZH");
         snapshot.setStatus(RunSnapshot.RUNNING);
         this.store.save(snapshot);
         PendingToolCall pending = new PendingToolCall();

@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -62,7 +63,10 @@ class StartupResumeRealStoreDiscoveryTest {
 
 	private static final String RUN_ID = "run-startup-real-store";
 
-	private static final String SESSION_ID = "s-startup-real-store";
+	private static final String SESSION_ID = "1001";
+
+	private static final String CURRENT_ANCHOR =
+			"{\"sessionId\":\"" + SESSION_ID + "\",\"conversationVersion\":1}";
 
 	private static final long TENANT_ID = 1L;
 
@@ -122,8 +126,8 @@ class StartupResumeRealStoreDiscoveryTest {
 			.put("01/1/A", 500d);
 		this.fake.zsetsByKey.computeIfAbsent(RunStore.RECOVERY_DUE_INDEX, key -> new ConcurrentHashMap<>())
 			.put("01/1/B", 500d);
-		seedSnapshotJson(1L, 1L, "A", "s-a", false);
-		seedSnapshotJson(1L, 1L, "B", "s-b", true);
+		seedSnapshotJson(1L, 1L, "A", "1001", false);
+		seedSnapshotJson(1L, 1L, "B", "1002", true);
 		this.properties.getResume().setMaxOnStartup(1);
 		this.properties.getResume().setScanMaxAttempts(1);
 		ResumeService service = spy(realResumeService());
@@ -164,8 +168,8 @@ class StartupResumeRealStoreDiscoveryTest {
 			.put("run-req-A", 500d);
 		this.fake.zsetsByKey.computeIfAbsent(identityDueKey, key -> new ConcurrentHashMap<>())
 			.put("run-req-B", 500d);
-		seedSnapshotJson(7L, 88L, "run-req-A", "s-req-a", false);
-		seedSnapshotJson(7L, 88L, "run-req-B", "s-req-b", true);
+		seedSnapshotJson(7L, 88L, "run-req-A", "1001", false);
+		seedSnapshotJson(7L, 88L, "run-req-B", "1002", true);
 		this.properties.getResume().setMaxOnStartup(1);
 		this.properties.getResume().setScanMaxAttempts(1);
 		ResumeService service = spy(realResumeService());
@@ -210,6 +214,8 @@ class StartupResumeRealStoreDiscoveryTest {
 		if (withIdentity) {
 			snapshot.setTenantId(tenantId);
 			snapshot.setUserId(userId);
+			this.fake.strings.put(AiSessionService.keyFor(sessionId, tenantId, userId),
+					"{\"sessionId\":\"" + sessionId + "\",\"conversationVersion\":1}");
 		}
 		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, tenantId, userId, runId),
 				this.mapper.writeValueAsString(snapshot));
@@ -249,6 +255,7 @@ class StartupResumeRealStoreDiscoveryTest {
 	 */
 	private long seedSuspendedRun() {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_ID, USER_ID)) {
+			this.fake.strings.put(AiSessionService.keyFor(SESSION_ID, TENANT_ID, USER_ID), CURRENT_ANCHOR);
 			this.store.create(RUN_ID, SESSION_ID, AiContext.empty(), List.of(), this.codec, null, "test-model",
 					new RunSnapshot.FrozenParams(null, null, 4096, false), null, "恢复扫描",
 					System.currentTimeMillis());

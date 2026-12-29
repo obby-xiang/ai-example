@@ -115,19 +115,18 @@ class RunStoreIdentityPortTest {
 	}
 
 	@Test
-	void pruneRunIndexRemovesLegacyBareMembersButKeepsLiveDiscovery() {
-		// pre-deploy 遗留：恢复 due 索引里是裸 runId（无身份复合成员，无法还原身份）⇒ 机会式清理摘掉。
+	void pruneRunIndexKeepsLegacyBareMembersBecauseVersionIsUnjudgeable() {
+		// 裸 runId 无身份/无快照 ⇒ 无法判定会话版本：不 ZREM、不伪报清理成功。
 		this.fake.zsetsByKey.computeIfAbsent(RunStore.RECOVERY_DUE_INDEX,
 				ignored -> new java.util.concurrent.ConcurrentHashMap<>()).put(RUN_ID, 0.0);
 		createRun(TENANT_A, USER_A);
 		String member = TENANT_A + "/" + USER_A + "/" + RUN_ID;
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			assertThat(this.store.pruneRunIndex()).as("只摘无法还原身份的裸成员").isEqualTo(1);
+			assertThat(this.store.pruneRunIndex()).as("无法还原身份/版本的裸成员不清理").isZero();
 			assertThat(this.fake.zsetsByKey.getOrDefault(RunStore.RECOVERY_DUE_INDEX, Map.of()))
-				.as("活轮次的恢复成员不得被删（调用线程有身份不改变判活口径）")
-				.containsKey(member)
-				.doesNotContainKey(RUN_ID);
+				.as("活轮次与不可判定的裸成员均保留")
+				.containsKeys(member, RUN_ID);
 		}
 	}
 

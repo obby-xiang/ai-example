@@ -9,8 +9,8 @@ import java.time.Duration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 撞号保护：新号落在<b>已存在的会话键</b>上时，{@code register} 只能报告 EXISTED 并续期 TTL，
- * <b>不得重写会话记录</b>（旧会话的归属与历史不能被另一个号覆盖）。
+ * 撞号保护：新号落在<b>已存在的会话键</b>上时，{@code register} 只能报告 EXISTED，
+ * <b>不得重写会话记录、不得覆盖版本、不得续期 TTL</b>（旧会话的归属、历史与 TTL 不能被另一个号改写）。
  *
  * <p>发号方（{@code POST /api/ai/session}）据"已存在"<b>有界重取号</b>（最多
  * {@code AiSessionController.SESSION_ID_ATTEMPTS} 次，每次重新向 {@code IdGenerator} 取号）；
@@ -42,7 +42,7 @@ class AiSessionCollisionProtectionTest {
 		assertThat(registration).as("已存在的号必须报告 EXISTED，发号方据此换号")
 			.isEqualTo(AiSessionService.Registration.EXISTED);
 		assertThat(this.fake.strings).as("撞号不得重写旧会话记录（归属/历史保持原样）").containsEntry(key, existing);
-		assertThat(this.fake.ttls.get(key)).as("续期只刷新 TTL").isEqualTo(new AiProperties().getSessionTtl());
+		assertThat(this.fake.ttls.get(key)).as("撞号不得续期：原 1 分钟 TTL 保持不变").isEqualTo(Duration.ofMinutes(1));
 	}
 
 }

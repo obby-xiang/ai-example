@@ -133,12 +133,25 @@ public class ResumeNotifyListener {
         }
     }
 
+    private boolean isConversationVersionCurrent(RegistrationKey key) {
+        if (key == null) {
+            return false;
+        }
+        ResumeService service = resolveResumeService();
+        if (service == null) {
+            log.warn("resume notify skipped: resume service unavailable for conversation version check runId={} owner={} epoch={}",
+                    key.runId(), key.owner(), key.epoch());
+            return false;
+        }
+        return service.isConversationVersionCurrent(key.runId(), key.tenantId(), key.userId());
+    }
+
     private void reconcileTerminalFrameSafely(RegistrationKey key, String reason) {
         if (key == null) {
             return;
         }
         ResumeService service = resolveResumeService();
-        if (service == null) {
+        if (service == null || !isConversationVersionCurrent(key)) {
             return;
         }
         try {
@@ -387,6 +400,9 @@ public class ResumeNotifyListener {
     }
 
     private void dispatchTrigger(RegistrationKey key, TenantUser identity) {
+        if (!isConversationVersionCurrent(key)) {
+            return;
+        }
         ResumeNotifyTruth.LeaseState leaseState = this.truth.verifyLease(identity, key.runId(), key.owner(),
                 key.epoch());
         if (leaseState == ResumeNotifyTruth.LeaseState.LOST) {
@@ -406,6 +422,10 @@ public class ResumeNotifyListener {
                                                   boolean triggerResume, boolean onlyIfAbsent) {
         if (this.recoveryWorkQueue == null) {
             return RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_INVALID, "no queue");
+        }
+        if (!isConversationVersionCurrent(key)) {
+            return RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_CHAINS,
+                    "conversation version not current");
         }
         RecoveryChain chain = RecoveryChain.notifyVerify(key.tenantId(), key.userId(), key.runId(), key.owner(),
                 key.epoch(), dueAtMs, attempt, failureCount, triggerResume);
@@ -429,6 +449,9 @@ public class ResumeNotifyListener {
         }
         RegistrationKey key = new RegistrationKey(state.tenantId(), state.userId(), state.runId(), state.owner(),
                 state.epoch());
+        if (!isConversationVersionCurrent(key)) {
+            return;
+        }
         TenantUser identity = new TenantUser(state.tenantId(), state.userId());
         try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             ensureRegistration(key);

@@ -1,7 +1,11 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.session.AiConversationVersionException;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.SessionExpiredException;
+import com.example.configmgr.common.SessionPurgedException;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.example.configmgr.ai.config.AiConfigService;
@@ -624,7 +628,6 @@ public class ResumeService {
         }
         if (snapshot == null) {
             if (recovery) {
-                this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
                 out.add(recoverySkippedItem(runId, tenantId, userId, expectedDueAtMs, recoveryMember,
                         "SNAPSHOT_MISSING"));
             }
@@ -634,6 +637,14 @@ public class ResumeService {
             if (!RunStore.isSnapshotContextValid(snapshot)) {
                 throw new IllegalStateException("Run snapshot context is missing or invalid runId=" + runId);
             }
+            if (recovery) {
+                String versionSkip = conversationVersionSkipCode(snapshot);
+                if (versionSkip != null) {
+                    out.add(recoverySkippedItem(runId, tenantId, userId, expectedDueAtMs, recoveryMember,
+                            versionSkip));
+                    return;
+                }
+            }
             try (RunContextScope.Scope ignored = RunContextScope.open(
                     new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
                 Optional<RunListItem> item = recovery
@@ -642,7 +653,6 @@ public class ResumeService {
                 if (item.isPresent()) {
                     out.add(item.get().fields());
                 } else if (recovery) {
-                    this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
                     out.add(recoverySkippedItem(runId, tenantId, userId, expectedDueAtMs, recoveryMember,
                             "SNAPSHOT_MISSING"));
                 }
@@ -1139,6 +1149,10 @@ public class ResumeService {
         // 若在 finally 里现取，摘除键会与登记键不同（互斥位永久占住）。
         String resumeKey = LocalRunKey.of(identity, runId);
         try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+            ResumeResult versionDenied = conversationVersionPreflight(runId);
+            if (versionDenied != null) {
+                return versionDenied;
+            }
             // ===== 接管前初检 =====
             // 抢租会把 fence 推到新 epoch（旧驱动从此只读），所以"驱动还活着"的判定必须在<b>还没夺权</b>时做。
             // 否则"先抢租 → 复核发现驱动还活 → 拒绝并把租约还掉"的净结果是
@@ -1422,6 +1436,10 @@ public class ResumeService {
 
     private ResumeResult resumeInternal(String runId, String resumeKey, boolean forceTakeover,
                                         LeaseService.Lease lease, boolean freshLease, String resumeReason) {
+        ResumeResult versionDenied = conversationVersionPreflight(runId);
+        if (versionDenied != null) {
+            return versionDenied;
+        }
         ResumeResult leaseDenied = verifyResumeLease(runId, lease);
         if (leaseDenied != null) {
             return leaseDenied;
@@ -1478,6 +1496,94 @@ public class ResumeService {
         leases.markDriving(state.lease,
                 () -> this.resuming.containsKey(state.resumeKey) && isSnapshotNotTerminal(state.runId, identity),
                 identity);
+    }
+
+    /**
+     * Task 2：先只读 snapshot/session/version 再抢租；resume(Lease)/resumeInternal 复用以覆盖续租、
+     * loadResume 与终态对账前的再次校验。非 CURRENT 按既有版本异常失败关闭，snapshot/session 不可知
+     * 返回 typed 结局且不产生 lease/业务写。
+     */
+    private ResumeResult conversationVersionPreflight(String runId) {
+        RunSnapshot snapshot;
+        try {
+            snapshot = this.store.get(runId);
+        } catch (AiStateUnavailableException ex) {
+            log.warn("resume version preflight snapshot read failed runId={} (fail-closed, no lease)", runId, ex);
+            return new ResumeResult(Outcome.STATE_UNKNOWN, Map.of("runId", runId, "resumed", false,
+                    "reason", "STATE_UNKNOWN", "code", ErrorCodes.AI_REDIS_UNAVAILABLE));
+        }
+        if (snapshot == null) {
+            return new ResumeResult(Outcome.NOT_FOUND, Map.of("runId", runId, "resumed", false,
+                    "reason", "UNKNOWN_RUN", "instanceId", this.store.instanceId()));
+        }
+        try {
+            if (snapshot.getTenantId() == null || snapshot.getUserId() == null) {
+                this.store.requireCurrentConversationVersion(snapshot.getSessionId());
+            } else {
+                this.store.requireCurrentConversationVersion(snapshot.getSessionId(), snapshot.getTenantId(),
+                        snapshot.getUserId());
+            }
+        } catch (CodedIllegalArgumentException ex) {
+            log.warn("resume version preflight session unresolved runId={} sessionId={} (fail-closed, no lease)",
+                    runId, snapshot.getSessionId());
+            return new ResumeResult(Outcome.STATE_UNKNOWN, Map.of("runId", runId, "resumed", false,
+                    "reason", "SESSION_UNRESOLVED"));
+        }
+        return null;
+    }
+
+    /**
+     * 后台再入点的会话主版本判定（只读、不抛业务异常）：仅 CURRENT 返回 true；
+     * 旧版、非法、不可知、锚点缺失、快照缺失/无身份与非法会话号均返回 false，调用方必须零写入。
+     */
+    public boolean isConversationVersionCurrent(RunSnapshot snapshot) {
+        return conversationVersionSkipCode(snapshot) == null;
+    }
+
+    /**
+     * 按记录身份读取快照并判定会话主版本；读取失败/缺失一律 false。
+     */
+    public boolean isConversationVersionCurrent(String runId, long tenantId, long userId) {
+        if (StringUtils.isBlank(runId)) {
+            return false;
+        }
+        RunSnapshot snapshot;
+        try {
+            snapshot = this.store.get(runId, tenantId, userId);
+        } catch (RuntimeException ex) {
+            log.warn("background conversation version snapshot read failed runId={} (skip all writes)", runId, ex);
+            return false;
+        }
+        return isConversationVersionCurrent(snapshot);
+    }
+
+    /**
+     * 返回非 CURRENT 的 discovery 跳过码；CURRENT 返回 null。必须在任何恢复副作用之前调用。
+     */
+    private String conversationVersionSkipCode(RunSnapshot snapshot) {
+        if (snapshot == null || !RunContextScope.isUsable(snapshot.getTenantId(), snapshot.getUserId())) {
+            return "SNAPSHOT_MISSING";
+        }
+        try {
+            this.store.requireCurrentConversationVersion(snapshot.getSessionId(), snapshot.getTenantId(),
+                    snapshot.getUserId());
+            return null;
+        } catch (AiConversationVersionException ex) {
+            return ErrorCodes.AI_CONVERSATION_VERSION_UNSUPPORTED.equals(ex.getCode())
+                    ? "VERSION_UNSUPPORTED" : "VERSION_INVALID";
+        } catch (CodedIllegalArgumentException ex) {
+            return "SESSION_UNRESOLVED";
+        } catch (SessionPurgedException ex) {
+            return "SESSION_PURGED";
+        } catch (SessionExpiredException ex) {
+            return "SNAPSHOT_MISSING";
+        } catch (AiStateUnavailableException ex) {
+            return "READ_FAILED";
+        } catch (RuntimeException ex) {
+            log.warn("background conversation version evaluation failed runId={} (skip all writes)",
+                    snapshot.getRunId(), ex);
+            return "READ_FAILED";
+        }
     }
 
     private ResumeResult verifyResumeLease(String runId, LeaseService.Lease lease) {
