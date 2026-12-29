@@ -620,6 +620,82 @@
           "reason": "当前暂存 13 文件（+943/-91，v4 covered=7、测试排除 6）；对齐前保存 diff/stat（prealign 3bb90200…）与批准 r3 一致，唯一 stash 0814dfeb 后 ff-only 844d0ba7 并 pop 无冲突，postalign diff 7a1fc724… 与 prealign 仅 base 行号/index 哈希差异、0 内容 hunk 差异，stat 一致 ef08e12b…；RED 后端日志 refresh-recovery-matrix-r2-red-backend.log Tests run 61、Failures 3（Redis 合并、死分支反射、null toolName），GREEN r2-green-backend.log 61/61、r2-backend-related.log 相关 102/102，前端 r2-frontend-tests.log 4 文件 129/129（另一次既有 start-review-card 并行时序抖动单独 44/44 通过 r2-start-review-card-only.log），typecheck/lint 退出 0、build ✓ built in 26.31s、后端 compile BUILD SUCCESS；真实 Playwright 4 passed (35.8s)（refresh-recovery-matrix-browser-logs/，report.md 记录 history=4、写请求 0、0 ERROR/2 既有 WARN、无监听端口）；IDEA Reformat(optimizeImports=false) 3 文件 ok 前后 SHA 一致；git diff --check HEAD 退出 0；DeepSeek R3 与 K3 R2 均 APPROVED；check-d6-sync --standards 实算指纹 sha256:4c0a373f9ca14dc8bf477249fab267a80bbf506b5a2d737f0b92b0159c831acf 匹配，提交前执行完整 pre-commit 未绕过；真实模型、全量测试、IDEA Inspect NOT_RUN，未把未执行项写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:694e6d1bb7e6c0336a7fef695d5782475062f0a42c3fa72dfda93ff9f65ab3b5",
+      "status": "reviewed",
+      "reason": "本批为历史次级显示修复最终暂存逐文件逐 hunk 审查：worktree history-secondary-display-worktree，BASE/HEAD dc85a24b50950da5d9629d6318d5d60d49fe115f，主仓同 BASE 且干净，最终 diff 与批准 history-secondary-display.diff/stat 一致。暂存 6 文件：5 个纳管前端生产文件（AiPanel.vue、zh-CN/en-US locale、stores/ai.ts、utils/tool-summaries.ts）与新增测试按 v4 排除；实现包含合法 taskId 仍走 ImportPrepareCard 原专用卡、start_precheck 缺/空 arguments/空对象/缺 taskId/非法 JSON 显示现有标题的只读或降级卡与真实摘要、工具名缺失由 stores/ai.ts 保留空名并由显示层显示“未识别的操作”通用诊断卡与真实 args/result、非法 JSON 不解析不伪造业务字段；未改 confirm/submit 业务状态/后端/依赖/其他卡结构。DeepSeek history-secondary-display-deepseek-review.md APPROVED 与 K3 history-secondary-display-k3-review.md APPROVED 均通过。证据：RED 8 例 7 failed/1 passed、GREEN 10 passed、ai-import-flow 9/9、定向 precheck 4/4、定向 panel 3/3、related 3 failed/41 passed 的失败与未修改主仓全文件同一 3 失败一致；vue-tsc、eslint、build 退出 0，git diff --check HEAD 退出 0；真实浏览器/模型/服务/全量测试/后端编译 NOT_RUN，未把未执行项写成通过。",
+      "reviewedAt": "2026-12-29T12:05:00+08:00",
+      "reviewer": "提交执行者 agent-2119（DeepSeek/deepseek-flash）对最终暂存 6 文件逐文件逐 hunk 自检；DeepSeek history-secondary-display-deepseek-review.md 与 K3 history-secondary-display-k3-review.md 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "start_precheck 缺 arguments、空串、空对象、缺 taskId 或非法 JSON 时不再因无 locale 标题被隐藏，新增 tool.start_precheck.title/summary/withTask 与三类 ai.panel 降级提示，按现有“上传配置并开始预检”标题显示只读或通用降级卡；合法 taskId 仍经 importPreparePending 走既有 ImportPrepareCard 专用只读/待决卡，非法 JSON 不解析不伪造任务或配置字段。",
+          "reason": "合法缺字段历史不得静默消失，展示层需以现有标题和真实摘要呈现并区分无效参数，同时保持既有专用卡与业务提交逻辑不变。",
+          "impact": "仅前端显示层 AiPanel.vue、tool-summaries.ts 与中英文 locale；合法 start_precheck 卡片结构、confirm/submit、业务状态、后端与 SSE 不变。"
+        },
+        {
+          "change": "历史 toolCalls[].name 缺失时 stores/ai.ts 不再填充“未知工具”字面量，改保留空名；显示层以“未识别的操作”通用诊断卡和“工具名称缺失”提示展示并保留真实 args/result，已有名称但未登记的工具仍按既有规则过滤隐藏。",
+          "reason": "工具名缺失属于合法缺字段历史，不能因标题为空而整张卡静默消失，也不能伪造工具名或影响未登记命名工具的既有产品规则。",
+          "impact": "仅历史展示投影与 AiPanel 缺名卡片标题/提示；ToolPart 业务字段、复制资格、工具状态、提交逻辑与其他卡结构不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 处模板提示块（:530-538、:616-624、:701-709，分别覆盖只读、通用与待决门卡）、import toolArgsOf、isMissingToolName/shouldShowToolPart（:3708-3716，仅对缺名豁免标题过滤）、cardTitle 缺名分支（:4265-4269）、toolLabel 空名短路与 isStartPrecheckDegraded/startPrecheckDegradedText（:4575-4598）；复用 isBlankText/toolArgsOf/importPreparePending 与既有 Tailwind 样式，未改提交或状态逻辑。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "核对新增 6 个 ai.panel 缺名/缺参提示键与 tool.start_precheck.title/summary/withTask（:612-616、:938-942），标题与既有 ai.importPrepare.title 逐字一致，JSON 合法且未改其他键。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "核对与 zh-CN 对应的 6 个 ai.panel 键及 tool.start_precheck.title/summary/withTask 英文文案（:612-616、:938-942），与中文键结构一致，JSON 合法且未改其他键。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 :6601 一行：历史 calls.map 中 call.name 缺失时由 '未知工具' 改为空串，作为展示层缺名诊断判据；未改 toolCallId、status、state、result、segments 或业务状态逻辑。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅新增 start_precheck case（:94-95）复用既有 withTask 与 optional 机制，真实 taskId 存在才拼任务号，缺失回落 tool.start_precheck.summary；未改其他工具摘要映射。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批前端生产文件复用既有 isBlankText/argRows 同源 toolArgsOf/importPreparePending/isEmpty、lodash 与 Tailwind 卡片样式；未修改 package.json、锁文件或新增依赖，未另写 JSON 解析器或平行状态实现。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅前端 Vue/TypeScript/JSON 与前端测试，无 Java/后端 API 修改；前端沿用既有工具链并按报告记录 vue-tsc --noEmit、eslint src、node scripts/build.mjs 退出 0，IDEA Reformat 按规范不用于前端。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch 或日志；非法 JSON 继续经既有 toolArgsOf/parseArgObject 的 logCaughtError 记录，展示层只输出本地化降级文案，不上屏原始 JSON/异常文本，不改变既有错误收口与敏感信息边界。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "缺参 start_precheck 显示现有标题与降级摘要、合法 taskId 保持 ImportPrepareCard 专用卡、工具名缺失显示通用诊断卡并保留真实参数/结果；非法 JSON 不编造业务字段，未登记命名工具仍隐藏；前端交互文案中英文同步，卡片交互结构未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批未修改 API/SSE 帧、ConfirmGate/confirm/submit、Redis、锁、数据库或并发语义；stores/ai.ts 仅改历史展示 name 默认值，tool-summaries 仅增摘要展示映射。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析；新增 locale 与诊断文案均为合法 UTF-8 文本且未改变文本截断逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 6 文件（5 个 covered 前端生产文件 + 1 个 v4 排除测试），与批准 history-secondary-display.diff/stat 一致；git diff --check HEAD 退出 0；RED log 7 failed/1 passed (8)，GREEN log 10 passed (10)，ai-import-flow 9/9，定向 precheck 4/4，定向 panel 3/3，related 3 failed/41 passed 与主仓 BASE 同一 3 failed 对照；typecheck/lint 空输出 exit 0，build log:89 ✓ built in 28.15s；DeepSeek/K3 均 APPROVED；真实浏览器、真实模型、服务、全量测试、后端编译均为 NOT_RUN，未将未执行项写成通过。"
+        }
+      }
     }
   ]
 }

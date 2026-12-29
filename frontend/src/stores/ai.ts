@@ -6598,7 +6598,7 @@ export const useAiStore = defineStore('ai', {
                         } as MessagePart]
                         : []),
                     ...calls.map((call, toolIndex): ToolPart => {
-                        const name = call.name ?? '未知工具'
+                        const name = call.name ?? ''
                         const state = !isNil(call.id) && call.id !== ''
                             ? item.toolCallStates?.[call.id]
                             : undefined

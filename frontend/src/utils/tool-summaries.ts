@@ -91,6 +91,8 @@ function summaryFor(name: string, args: ToolArgs): string | null {
       return withTask() ?? optional('tool.start_export.summary')
     case 'start_review':
       return optional('tool.start_review.summary')
+    case 'start_precheck':
+      return withTask() ?? optional('tool.start_precheck.summary')
     case 'navigate_to':
     case 'open_page': {
       const page = str(args, 'page')

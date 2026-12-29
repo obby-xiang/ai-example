@@ -527,6 +527,16 @@
                                   :class="['flex max-h-[min(280px,35vh)] flex-col gap-[8px] overflow-y-auto', SCROLLBAR_CLASS]">
 
                                 <div
+                                    v-if="isMissingToolName(part)"
+                                    class="rounded-[8px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[10px] py-[7px] text-[11.9px] leading-[1.6] text-[#57606a]"
+                                    :data-testid="'tool-name-missing-' + part.toolCallId"
+                                >{{ t('ai.panel.missingToolNameHint') }}</div>
+                                <div
+                                    v-if="startPrecheckDegradedText(part)"
+                                    class="rounded-[8px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[10px] py-[7px] text-[11.9px] leading-[1.6] text-[#57606a]"
+                                    :data-testid="'start-precheck-degraded-' + part.toolCallId"
+                                >{{ startPrecheckDegradedText(part) }}</div>
+                                <div
                                     v-if="!isEmpty(gateRows(part))"
                                     class="rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[10px] py-[2px]"
                                     :data-testid="'ro-rows-' + part.toolCallId"
@@ -602,6 +612,16 @@
                                   :class="['flex flex-col gap-[8px] overflow-y-auto', toolContentLimitClass(part), SCROLLBAR_CLASS]"
                               >
 
+                                <div
+                                    v-if="isMissingToolName(part)"
+                                    class="rounded-[8px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[10px] py-[7px] text-[11.9px] leading-[1.6] text-[#57606a]"
+                                    :data-testid="'tool-name-missing-' + part.toolCallId"
+                                >{{ t('ai.panel.missingToolNameHint') }}</div>
+                                <div
+                                    v-if="startPrecheckDegradedText(part)"
+                                    class="rounded-[8px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[10px] py-[7px] text-[11.9px] leading-[1.6] text-[#57606a]"
+                                    :data-testid="'start-precheck-degraded-' + part.toolCallId"
+                                >{{ startPrecheckDegradedText(part) }}</div>
                                 <div v-if="!isEmpty(paramRows(part))">
                                   <div class="mb-[4px] block text-[11px] uppercase tracking-[.5px] text-[#8b949e]">{{
                                       t('ai.panel.args')
@@ -677,6 +697,16 @@
                                        状态仅由卡头 chip 表达；不重复操作行或后端开发向说明。
                                        待决与只读卡均保留必要后果。 -->
                                   <div v-if="!exportFilterPending(part) && !importPreparePending(part) && part.name !== 'start_review'" data-testid="hitl-gate">
+                                    <div
+                                        v-if="isMissingToolName(part)"
+                                        class="mb-[8px] rounded-[8px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[10px] py-[7px] text-[11.9px] leading-[1.6] text-[#57606a]"
+                                        :data-testid="'tool-name-missing-' + part.toolCallId"
+                                    >{{ t('ai.panel.missingToolNameHint') }}</div>
+                                    <div
+                                        v-if="startPrecheckDegradedText(part)"
+                                        class="mb-[8px] rounded-[8px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[10px] py-[7px] text-[11.9px] leading-[1.6] text-[#57606a]"
+                                        :data-testid="'start-precheck-degraded-' + part.toolCallId"
+                                    >{{ startPrecheckDegradedText(part) }}</div>
                                     <!-- 字段表在内滚动；后果说明与操作按钮在外。 -->
                                     <div
                                         v-if="!isEmpty(gateRows(part))"
@@ -1402,6 +1432,7 @@ import {
   importPreparePendingOf as importPreparePending,
   formSpecOf,
   isBlankText,
+  toolArgsOf,
   isFormAwaitingOutcome,
   isReadOnlyCard,
   isStartToolSubmitting,
@@ -3674,11 +3705,15 @@ function isBlockPartSignatureMatch(part: MessagePart, signature: BlockPartSignat
       && (part.kind !== 'tool' || Object.is(signature.part, part))
 }
 
+function isMissingToolName(part: ToolPart): boolean {
+  return isBlankText(part.name)
+}
+
 function shouldShowToolPart(part: ToolPart): boolean {
   if (isSystemRejectPhantom(part.name, part.userTextCode)) {
     return false
   }
-  if (cardTypeOf(part) !== 'form' && toolLabel(part.name) === '') {
+  if (cardTypeOf(part) !== 'form' && !isMissingToolName(part) && toolLabel(part.name) === '') {
     return false
   }
   if (part.status === 'skipped') {
@@ -4229,6 +4264,9 @@ function formCardTitle(part: ToolPart): string {
 /** 卡头只表达短动作或用途；完整业务对象由卡体字段承担。 */
 function cardTitle(part: ToolPart): string {
   return cachedForLocale(cardTitleCache, part, 'cardTitle', [part.name, part.kind2, part.args], () => {
+    if (isMissingToolName(part)) {
+      return t('ai.panel.missingToolName')
+    }
     if (isUploadHandoffTool(part)) {
       return t('ai.uploadHandoff.title')
     }
@@ -4535,9 +4573,29 @@ function faceReasonText(part: ToolPart): string {
  * 未登记工具返回空串，不再回退“其他操作”。
  */
 function toolLabel(name: string): string {
+  if (isBlankText(name)) {
+    return ''
+  }
   const key = `tool.${name}.title`
   const value = t(key)
   return value === key ? '' : value
+}
+
+function isStartPrecheckDegraded(part: ToolPart): boolean {
+  return part.name === 'start_precheck' && importPreparePending(part) === null
+}
+
+function startPrecheckDegradedText(part: ToolPart): string {
+  if (!isStartPrecheckDegraded(part)) {
+    return ''
+  }
+  if (isBlankText(part.args)) {
+    return t('ai.panel.startPrecheckMissingArgs')
+  }
+  if (toolArgsOf(part) === null) {
+    return t('ai.panel.startPrecheckInvalidArgs')
+  }
+  return t('ai.panel.startPrecheckMissingTask')
 }
 
 /**

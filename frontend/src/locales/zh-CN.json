@@ -609,6 +609,11 @@
       "gateExpiredHuman": "已失效，本轮已结束，未执行。",
       "toolKindMismatch": "这一步没有执行，请重新发起这项操作。",
       "formUnavailable": "表单内容不可用",
+      "missingToolName": "未识别的操作",
+      "missingToolNameHint": "工具名称缺失，无法确认具体操作。",
+      "startPrecheckMissingArgs": "准备信息不完整：缺少参数，无法显示配置与文件清单。",
+      "startPrecheckInvalidArgs": "准备信息不完整：参数缺失或无法解析，无法显示配置与文件清单。",
+      "startPrecheckMissingTask": "准备信息不完整：缺少有效的任务信息，无法显示配置与文件清单。",
       "args": "参数",
       "output": "结果",
       "truncated": "已截断",
@@ -929,6 +934,11 @@
     "start_review": {
       "title": "提交复核",
       "summary": "提交复核"
+    },
+    "start_precheck": {
+      "title": "上传配置并开始预检",
+      "summary": "上传配置并开始预检",
+      "withTask": "上传配置并开始预检（任务 #{taskId}）"
     },
     "download_export_files": {
       "title": "下载导出文件",

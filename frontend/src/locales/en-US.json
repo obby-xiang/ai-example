@@ -609,6 +609,11 @@
       "gateExpiredHuman": "Expired. This turn has ended and the action was not executed.",
       "toolKindMismatch": "This step was not executed. Please start the action again.",
       "formUnavailable": "Form content is unavailable",
+      "missingToolName": "Unrecognized action",
+      "missingToolNameHint": "The tool name is missing, so this action cannot be identified.",
+      "startPrecheckMissingArgs": "Preparation details are incomplete: arguments are missing, so configurations and files cannot be shown.",
+      "startPrecheckInvalidArgs": "Preparation details are incomplete: the arguments are missing or could not be parsed, so configurations and files cannot be shown.",
+      "startPrecheckMissingTask": "Preparation details are incomplete: valid task information is missing, so configurations and files cannot be shown.",
       "args": "Arguments",
       "output": "Result",
       "truncated": "Truncated",
@@ -929,6 +934,11 @@
     "start_review": {
       "title": "Submit for review",
       "summary": "Submit for review"
+    },
+    "start_precheck": {
+      "title": "Upload configuration and start precheck",
+      "summary": "Upload configuration and start precheck",
+      "withTask": "Upload configuration and start precheck (task #{taskId})"
     },
     "download_export_files": {
       "title": "Download export files",
