@@ -261,7 +261,9 @@ class AiToolsInvocationTest {
         assertThat(startReview.getParameterTypes()).containsExactly(ToolContext.class);
         assertThat(startReview.getAnnotation(org.springframework.ai.tool.annotation.Tool.class).description())
                 .doesNotContain("reviewerId", "预填", "预选")
-                .contains("不接受任何业务参数", "宿主复核表单", "提交复核", "用户明确提交", "真实分配");
+                .doesNotContain("幂等", "同提交人", "同复核人", "同绑定预检")
+                .contains("不接受任何业务参数", "宿主复核表单", "提交复核", "用户明确提交", "真实分配",
+                        "只有宿主表单提交后真实分配成功才返回权威结果", "重复提交", "REVIEW_STATE_INVALID");
         String text = aiTools.createTask("不应创建的导入任务", new String[0], null, null, null, null, null,
                 ctx("s-neg-import"));
         Task task = taskRepository.findById(firstId(text)).orElseThrow();

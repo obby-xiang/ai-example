@@ -217,7 +217,7 @@
 
 ## 10. 导入预检重跑、复核优先与失败关闭（import-ai-precheck-retry）
 
-本节仅覆盖 IMPORT 任务在 `UPLOAD` 步骤的 AI 宿主 `start_precheck` 准备卡重跑/重试、`start_review` 动作预检与复核确认卡边界；真实浏览器正例必须经 AI 面板触发宿主卡片与真实 `start_review`（专用确认卡经 `/api/ai/confirm` 携带 `reviewSubmission.reviewerId`，真实 `ReviewService.assignReviewer` 成功或幂等才返回权威结果），不得以手工 REST 重跑冒充 AI 宿主正例。除明确授权创建 PRE_CHECK/复核卡片的用例外，负例只验证“不产生新卡、不产生新作业、不出现新增 PENDING”，不修改既有任务状态。
+本节仅覆盖 IMPORT 任务在 `UPLOAD` 步骤的 AI 宿主 `start_precheck` 准备卡重跑/重试、`start_review` 动作预检与复核确认卡边界；真实浏览器正例必须经 AI 面板触发宿主卡片与真实 `start_review`（专用确认卡经 `/api/ai/confirm` 携带 `reviewSubmission.reviewerId`，真实 `ReviewService.assignReviewer` 分配成功才返回权威结果；重复提交/已分配状态按任务状态 `REVIEW_STATE_INVALID` 等拒绝，不做幂等成功），不得以手工 REST 重跑冒充 AI 宿主正例。除明确授权创建 PRE_CHECK/复核卡片的用例外，负例只验证“不产生新卡、不产生新作业、不出现新增 PENDING”，不修改既有任务状态。
 
 | 用例编号 | 场景 | 前置/输入 | 预期（真实浏览器与后端核对） |
 | --- | --- | --- | --- |

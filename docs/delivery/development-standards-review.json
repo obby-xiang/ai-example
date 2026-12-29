@@ -402,6 +402,62 @@
           "reason": "按最终暂存逐 hunk 核对 ImportPrepareCard.vue 与批准 diff（SHA-256 0d237fe5… 与 import-prepare-blocked-fix.diff 一致）；import-prepare-card 新测试 RED 8 failed/68 passed（76），GREEN 76/76；引用 ImportPrepareCard 的另外 3 个测试文件 ai-import-flow 9/9 通过，ai-panel-parts-render 93 与 export-filter-ai-panel 3 失败已由 BASE 临时 worktree 复跑确认同名单既有失败；vue-tsc --noEmit、eslint src、build 退出 0，git diff --check 退出 0；独立 DeepSeek 审查与 K3.1 Pro 终审均 APPROVED；真实浏览器/服务统一验收为 NOT_RUN，未把未执行项写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:3292c34d297f43b40644a920e67c1c84022a4a21b8ff8707a49d6cc7bdb464b7",
+      "status": "reviewed",
+      "reason": "提交前逐文件逐 hunk 复核当前暂存 5 文件（v4 covered=2：AiTools.java、docs/test-cases/ai-conversation-create-task.md；3 个 backend/src/test 明文测试文件按 v4 排除）并追加工件记录：AiTools.java 仅 Javadoc 与 @Tool 描述两处文本 hunk（startReview 方法体与全部运行时逻辑零改动）——Javadoc 删除旧“真实分配（或既有幂等返回）”表述，明确只有宿主表单提交后真实分配成功才返回权威结果，重复分配/已受理状态按 REVIEW_STATE_INVALID 等冲突拒绝、不做幂等成功；@Tool 描述删除“同提交人、同复核人、同绑定预检的既有幂等分配才返回权威结果”，改为“只有宿主表单提交后真实分配成功才返回权威结果；重复提交（任务已分配、已受理或不允许当前操作的状态）按任务状态失败关闭（REVIEW_STATE_INVALID 等），不重复执行分配”，其余无参数/宿主复核人/空候选/非法输入/锁定/取消/已发布/预检失效/在途冲突/快照漂移失败关闭文案保持；docs/test-cases/ai-conversation-create-task.md:220 仅将“成功或幂等才返回权威结果”改为“分配成功才返回权威结果；重复提交/已分配状态按任务状态 REVIEW_STATE_INVALID 等拒绝，不做幂等成功”，与 §38 当前规格一致。测试文件配套更新 ToolDefinitionConvergenceTest 的 start_review desc 基线（5ed8e14a… → 1ce0d53066474da499306b8ee06f2726fa70a8965cea8cf67006540103a98bfd，其余 16 个工具 desc/schema/scope/risk/channel/category 全部未变）以及 AiToolsToolSchemaTest/AiToolsInvocationTest 的描述禁词与真实成功/重复失败关闭契约断言。只读核对 ReviewService.assignReviewer/inspectAssignment 对已分配任务确实抛 REVIEW_STATE_INVALID、无幂等成功分支，生产行为不变。验证：RED 16 跑 4 失败（2 个新契约断言因旧描述含幂等禁词失败 + 2 个既有 BASE 失败 listConfigDefsReturnsGlmCatalog/workspaceStateHintsWhenNoTask，对照既有基线日志同名同点）；定向 GREEN 5/5（ToolDefinitionConvergenceTest 3/3、AiToolsInvocationTest 与 AiToolsToolSchemaTest 定向各 1/1）；相关类全量 19 跑 17 过 2 个既有 BASE 失败（如实保留，未改断言掩盖）；后端 clean compile 413 源文件 BUILD SUCCESS；IDEA Reformat(optimizeImports=false) 返回 ok 且 AiTools.java SHA-256 不变；git diff --check HEAD RC=0。合并前已唯一 stash 后 ff-only 对齐 main 728d33f4 并精确 pop，post-pop 暂存 diff/status 与批准证据逐字节一致；当前暂存指纹 sha256:3292c34d297f43b40644a920e67c1c84022a4a21b8ff8707a49d6cc7bdb464b7 由 check-d6-sync --standards 实算匹配；完整 pre-commit 提交前实际执行，未绕过。",
+      "reviewedAt": "2026-12-29T09:59:50+08:00",
+      "reviewer": "agent-2117（DeepSeek/deepseek-flash）提交执行者，对 start-review 工具旧文案修正暂存区逐文件逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "模型可见 start_review @Tool 描述、Javadoc 与当前用例文档第 10 节导语去除“既有幂等返回/既有幂等分配才返回权威结果”表述：只有宿主表单提交后真实分配成功才返回权威结果；重复提交（任务已分配/已受理或不允许当前操作状态）按任务状态失败关闭（REVIEW_STATE_INVALID 等），不重复执行分配。",
+          "reason": "与 ReviewService.assignReviewer/inspectAssignment 当前对已分配状态直接拒绝的真实语义对齐，避免模型/维护者被旧文案误导为重复提交可幂等成功；生产运行逻辑不变。",
+          "impact": "仅模型可见工具描述、Javadoc 与当前用例文档导语；start_review 参数 schema、执行链、返回 JSON、错误码与测试契约更新（描述哈希 1ce0d530…），其他 16 个工具描述/schema 哈希与前端/后端行为均不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 2 处文本变化：Javadoc（453-458）由“真实分配（或既有幂等返回）”改为“真实分配。只有宿主表单提交后真实分配成功才返回权威结果；重复分配或任务已受理状态按 REVIEW_STATE_INVALID 等冲突拒绝，不做幂等成功；任务号只取当前权威任务上下文”；@Tool 描述（459-463）删除既有幂等分配成功措辞并明确重复提交按任务状态失败关闭、不重复执行分配。startReview 方法体（465-493）未改，无语句/异常/日志/import/依赖变更；IDEA Reformat(optimizeImports=false) 返回 ok 且文件 SHA-256 不变；真实 clean compile 413 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "仅第 220 行 §10 导语 1 处文本更新：真实 ReviewService.assignReviewer 分配成功才返回权威结果；重复提交/已分配状态按任务状态 REVIEW_STATE_INVALID 等拒绝，不做幂等成功。与本文档 §38 start-review-host-form-only（同任务同复核人再次提交按任务状态拒绝且不做幂等成功）一致；其余用例行、章节编号、历史记录与 NOT_RUN 边界未改；git diff --check HEAD RC=0。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改 AiTools.java 的 Javadoc 与 @Tool 描述文本及 1 行当前用例文档导语；未新增/升级任何依赖、未改 pom/锁文件/import，也未新增、删除或替换任何工具类；测试沿用既有 JUnit/AssertJ 与 Spring AI ToolCallback，不涉及 Commons/Guava/Spring/lodash 复用选择。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对生产 Java 仅 2 处注释/注解字符串文本变化（无代码语句）：Javadoc 多行块同步当前行为、无 Tab/UTF-8 正常，方法体 465-493 与签名/注解元数据未改，无集合/空值/Boolean/Optional/方法 50 行/复杂度/import/JSON 变化；IDEA Reformat(optimizeImports=false) 返回 ok 无磁盘改动；后端 clean compile 413 源文件 BUILD SUCCESS；ToolDefinitionConvergenceTest 全文描述哈希与其余 16 工具哈希均通过。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改任何 catch、日志、异常类型、错误码或用户可见运行时文案；startReview 仍按既有 ReviewService/ConflictException 抛出 REVIEW_STATE_INVALID 等业务错误，描述与 Javadoc 仅说明该既有失败关闭语义，不改变日志内容与异常传播。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "仅模型可见 start_review 工具说明与 Javadoc/当前用例文档导语去除重复提交可幂等成功的承诺，明确重复分配按任务状态失败关闭；未改前端组件、i18n、ToC 卡片/滚动/选择交互或模型参数 schema，不引入模型意图识别或场景特判。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE、Redis、锁、幂等键、并发状态机或任何执行代码；ReviewService 行锁与已分配/锁定/取消/发布状态冲突拒绝行为原样保留，本批仅让描述/Javadoc 与用例文档对既有行为的表述一致。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、代理对/字素簇截断、流式解析或 SSE 分帧；新增/替换的中文描述文本 UTF-8 哈希 1ce0d53066474da499306b8ee06f2726fa70a8965cea8cf67006540103a98bfd 已由 ToolDefinitionConvergenceTest 与独立复算验证，其他 16 工具描述哈希不变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存 5 文件（+13/-8）：v4 covered=2（AiTools.java、docs/test-cases/ai-conversation-create-task.md），3 个测试文件按 v4 排除；git diff --binary HEAD SHA-256 7d7d53a2… 与批准 diff 逐字节一致，status 5 行与 pre728 一致；RED 16 跑 4 失败（2 个新描述契约失败 + 2 个既有 BASE 失败已对照基线日志）、定向 GREEN 5/5、相关类 19 跑 17 过 2 个既有 BASE 失败（未掩盖）、clean compile 413 源文件 BUILD SUCCESS；IDEA Reformat(optimizeImports=false) ok 无改动；对齐 728d33f4 无损 stash/pop 日志留存；check-d6-sync --standards 实算指纹 sha256:3292c34d297f43b40644a920e67c1c84022a4a21b8ff8707a49d6cc7bdb464b7 匹配，完整 pre-commit 提交前实际执行无绕过；真实浏览器/服务、全量测试与前端验证 NOT_RUN。"
+        }
+      }
     }
   ]
 }

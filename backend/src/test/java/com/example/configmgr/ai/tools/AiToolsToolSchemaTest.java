@@ -86,9 +86,11 @@ class AiToolsToolSchemaTest {
         assertThat(propertyNames).as("start_review 不得暴露 reviewerId 或任何业务参数").isEmpty();
         assertThat(document.path("required").size()).as("start_review 不得要求模型业务参数").isZero();
         assertThat(startReview.getToolDefinition().description())
-                .as("模型只触发动作，不提取/传递复核人，也不接受预填")
+                .as("模型只触发动作，不提取/传递复核人，也不接受预填；仅真实分配成功返回权威结果，重复提交失败关闭")
                 .doesNotContain("reviewerId", "预填", "预选", "模型提供")
-                .contains("提交复核", "不接受任何业务参数", "宿主复核表单", "不得从对话提取或传递审核人");
+                .doesNotContain("幂等", "同提交人", "同复核人", "同绑定预检")
+                .contains("提交复核", "不接受任何业务参数", "宿主复核表单", "不得从对话提取或传递审核人",
+                        "只有宿主表单提交后真实分配成功才返回权威结果", "重复提交", "REVIEW_STATE_INVALID");
 
         List<String> methodParams = new ArrayList<>();
         for (Method method : AiTools.class.getDeclaredMethods()) {
