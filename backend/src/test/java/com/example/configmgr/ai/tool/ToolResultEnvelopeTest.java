@@ -1,7 +1,9 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -38,6 +40,56 @@ class ToolResultEnvelopeTest {
 
 		ToolResultEnvelope parsed = ToolResultEnvelope.fromJson(json);
 		assertThat(parsed).isEqualTo(envelope);
+	}
+
+	@Test
+	void textFieldsPreserveOriginalWhitespaceAndEmptyStringsThroughProtocolRoundTrip() {
+		for (String raw : List.of("  result\n", "   ", "", "\tline\r\n")) {
+			ToolResultEnvelope envelope = new ToolResultEnvelope(true, raw, raw, false,
+					Map.of("taskId", "7"), raw, false, raw, raw.length(), raw.length(), raw,
+					ToolResultEnvelope.TargetStatus.PRESENT);
+
+			ToolResultEnvelope plain = ToolResultEnvelope.fromJson(envelope.toJson());
+			assertThat(plain.code()).as("code=%s", raw).isEqualTo(raw);
+			assertThat(plain.outcome()).as("outcome=%s", raw).isEqualTo(raw);
+			assertThat(plain.message()).as("message=%s", raw).isEqualTo(raw);
+			assertThat(plain.strategy()).as("strategy=%s", raw).isEqualTo(raw);
+			assertThat(plain.notice()).as("notice=%s", raw).isEqualTo(raw);
+
+			ToolResultLimiter.Truncation truncation = new ToolResultLimiter.Truncation(
+					false, "  strategy\n", raw.length(), raw.length(), "  notice\n", raw);
+			ToolResultEnvelope model = ToolResultEnvelope.fromJson(envelope.toModelJsonWith(truncation));
+			assertThat(model.code()).as("model code=%s", raw).isEqualTo(raw);
+			assertThat(model.outcome()).as("model outcome=%s", raw).isEqualTo(raw);
+			assertThat(model.message()).as("model message=%s", raw).isEqualTo(raw);
+			assertThat(model.strategy()).as("model strategy=%s", raw).isEqualTo("  strategy\n");
+			assertThat(model.notice()).as("model notice=%s", raw).isEqualTo("  notice\n");
+		}
+	}
+
+	@Test
+	void targetNumericTypesSurviveEnvelopeSerializationAndProtocolReading() throws Exception {
+		Map<String, Object> target = new LinkedHashMap<>();
+		target.put("taskId", "7");
+		target.put("page", 9007199254740993L);
+		target.put("openWizard", true);
+		ToolResultEnvelope envelope = new ToolResultEnvelope(true, null, ToolOutcome.OK.wire(), false,
+				target, "完成", false, null, 2, 2, null, ToolResultEnvelope.TargetStatus.PRESENT);
+
+		String json = envelope.toJson();
+		JsonNode tree = ProtocolJson.READER.readTree(json);
+		assertThat(tree.path("target").path("page").isIntegralNumber())
+				.as("toJson 不得把 target 数值写成展示字符串").isTrue();
+		assertThat(tree.path("target").path("page").longValue()).isEqualTo(9007199254740993L);
+		ToolResultEnvelope parsed = ToolResultEnvelope.fromJson(json);
+		assertThat(parsed.target().get("page")).isInstanceOf(Long.class).isEqualTo(9007199254740993L);
+		assertThat(parsed.target().get("openWizard")).isEqualTo(true);
+
+		Map<String, Object> parsedTarget = ToolResultEnvelope.targetOf(
+				"{\"taskId\":7,\"jobId\":8,\"defCode\":\"CURRENCY\",\"step\":\"EXPORT\",\"page\":42,\"openWizard\":true}");
+		assertThat(parsedTarget).containsEntry("taskId", "7").containsEntry("jobId", "8")
+				.containsEntry("page", 42).containsEntry("openWizard", true);
+		assertThat(parsedTarget.get("page")).isInstanceOf(Integer.class);
 	}
 
 	@Test

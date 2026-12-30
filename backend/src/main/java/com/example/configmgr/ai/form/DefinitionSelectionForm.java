@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.form;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -370,7 +370,7 @@ public class DefinitionSelectionForm extends HostForm {
      */
     private static Optional<String> toJson(Map<String, Object> arguments) {
         try {
-            return Optional.of(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(arguments));
+            return Optional.of(ProtocolJson.WRITER.writeValueAsString(arguments));
         } catch (JsonProcessingException ex) {
             log.warn("could not serialize host frontend tool arguments; not sent this time", ex);
             return Optional.empty();

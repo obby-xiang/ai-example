@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.tool;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.slot.TaskSlotResolver.TaskLookup;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.common.ResourceNotFoundException;
@@ -570,14 +570,14 @@ public class ContextBuilder {
     }
 
     /**
-     * 值的序列化（对象走 Jackson，保证"给模型看的是 JSON 而不是 Java toString"）。
+     * 值的序列化（对象走模型协议 JSON writer，保证"给模型看的是 JSON 而不是 Java toString"）。
      */
     private String serialize(Object value) {
         if (value instanceof String text) {
             return text;
         }
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value);
+            return ProtocolJson.WRITER.writeValueAsString(value);
         } catch (Exception ex) {
             log.warn("could not serialize extra value; falling back to text", ex);
             return String.valueOf(value);

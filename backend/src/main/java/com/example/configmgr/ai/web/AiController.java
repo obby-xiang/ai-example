@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.web;
 
 import com.example.configmgr.common.jackson.JsonValues;
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiConfigService;
@@ -1167,7 +1167,7 @@ public class AiController {
         }
         JsonNode arguments;
         try {
-            arguments = AiJsonUtils.OBJECT_MAPPER.readTree(entry.getArguments());
+            arguments = ProtocolJson.readTree(entry.getArguments());
         } catch (Exception ex) {
             throw new IllegalStateException("pending tool arguments are not valid JSON", ex);
         }
@@ -1511,7 +1511,7 @@ public class AiController {
             return false;
         }
         try {
-            return FormPurposes.isSelection(AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson).path("form"));
+            return FormPurposes.isSelection(ProtocolJson.readTree(argumentsJson).path("form"));
         } catch (Exception ex) {
             log.warn("tool arguments could not be parsed while classifying selection arguments", ex);
             return false;
@@ -2622,7 +2622,7 @@ public class AiController {
         entry.put("claimedEpoch", pending.getClaimedEpoch() > 0L ? pending.getClaimedEpoch() : null);
         entry.put("kind", pending.getKind());
         entry.put("name", pending.getName());
-        entry.put("arguments", pending.getArguments());
+        entry.put("arguments", pending.displayArguments());
         entry.put("req", BooleanUtils.isTrue(pending.getReq()));
         entry.put("reqAtMs", pending.getReqAtMs() > 0L ? pending.getReqAtMs() : null);
         entry.put("expiresAt", pending.getExpiresAt());

@@ -790,6 +790,39 @@ class TranscriptEntriesTest {
 	}
 
 	@Test
+	void assistantToolCallsProjectNumericTaskIdToStringAndPreserveScale() {
+		PendingToolCall pending = exportConfirmation("{\"taskId\":123,\"free\":1.2300}");
+		AssistantMessage assistant = AssistantMessage.builder().content("").toolCalls(List.of(
+				new AssistantMessage.ToolCall("c-1", "function", "start_export",
+						"{\"taskId\":123,\"free\":1.2300}"))).build();
+
+		List<TranscriptEntry> entries = TranscriptEntries.fromRunTerminal(List.of(assistant),
+				Map.of("c-1", pending), "run-a", 1L, false,
+				Map.of("c-1", PendingToolCall.PENDING), id -> false);
+
+		assertThat(entries).singleElement().satisfies(entry -> assertThat(entry.toolCalls())
+				.singleElement().satisfies(call -> assertThat(call.arguments())
+						.isEqualTo("{\"taskId\":\"123\",\"free\":1.2300}")));
+	}
+
+	@Test
+	void confirmedExportValuesProjectNumericTaskIdToString() throws Exception {
+		String arguments = "{\"taskId\":123,"
+				+ "\"items\":[{\"defCode\":\"MERP_HTAX_SS_140\","
+				+ "\"conditions\":{\"taxCalcCommunityCode\":[\"0021\"]}}],"
+				+ "\"revision\":\"2\",\"fingerprint\":\"sha256:abc\"}";
+		PendingToolCall pending = exportConfirmation(arguments);
+		pending.setStatus(PendingToolCall.APPROVED);
+
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.APPROVED);
+
+		var projected = confirmedProjection(state);
+		assertThat(projected.get("taskId").isTextual()).isTrue();
+		assertThat(projected.get("taskId").asText()).isEqualTo("123");
+		assertThat(pending.getArguments()).as("canonical arguments 不得被投影改写").isEqualTo(arguments);
+	}
+
+	@Test
 	void executedStartExportWithOkProjectsConfirmedArguments() throws Exception {
 		PendingToolCall pending = exportConfirmation(completeExportArguments());
 		pending.setStatus(PendingToolCall.APPROVED);

@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.tool;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.form.FormIssue;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -162,7 +162,7 @@ public interface FrontendToolGuard {
             return false;
         }
         try {
-            JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(resultJson);
+            JsonNode root = ProtocolJson.readTree(resultJson);
             return root != null && (root.isObject() || root.isArray());
         } catch (Exception notJson) {
             // 坏 JSON / 超深嵌套 / 超长字符串：一律按普通文本处理

@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.tool;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.gate.HostLaunchFinalFact;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.common.CodedIllegalArgumentException;
@@ -90,8 +90,8 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
     /**
      * 内部持久化信封的读取器：未知字段忽略，已知字段按现有规则读取。
      */
-    private static final ObjectReader ENVELOPE_READER = AiJsonUtils.OBJECT_MAPPER
-            .readerFor(ToolResultEnvelope.class);
+    private static final ObjectReader ENVELOPE_READER = ProtocolJson.READER
+            .forType(ToolResultEnvelope.class);
 
     /**
      * 目标资源提取的字段白名单（顺序即序列化顺序）。
@@ -294,7 +294,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
             return new TargetRead(TargetStatus.MISSING, Map.of());
         }
         try {
-            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+            JsonNode node = ProtocolJson.readTree(argumentsJson);
             if (node == null || !node.isObject()) {
                 return new TargetRead(TargetStatus.INVALID, Map.of());
             }
@@ -303,7 +303,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
                 JsonNode value = node.get(key);
                 if (value != null && !value.isNull()) {
                     target.put(key, ("taskId".equals(key) || "jobId".equals(key)) && value.isNumber() ? value.asText()
-                            : AiJsonUtils.OBJECT_MAPPER.convertValue(value, Object.class));
+                            : ProtocolJson.READER.readValue(value, Object.class));
                 }
             }
             List<String> batchDefCodes = batchDefCodes(node);
@@ -349,7 +349,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
      */
     public String toJson() {
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(this);
+            return ProtocolJson.WRITER.writeValueAsString(this);
         } catch (JsonProcessingException ex) {
             throw new CodedIllegalStateException(ErrorCodes.TOOL_ENVELOPE_SERIALIZE_FAILED,
                     "Failed to serialize tool result envelope", ex);

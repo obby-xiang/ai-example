@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.gate;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunStore;
@@ -18,7 +18,11 @@ import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
@@ -69,6 +73,10 @@ import java.util.Optional;
 @Slf4j
 @Component
 public class RunContextRefresher {
+
+    private static final ObjectReader MODEL_ARGUMENTS_READER = ProtocolJson.READER
+            .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .with(JsonNodeFactory.withExactBigDecimals(true));
 
     /**
      * 页面导航工具名（唯一注册定义在 {@link AiToolNames}；前端通道，成功回执代表"页面真的到了"）。
@@ -403,7 +411,7 @@ public class RunContextRefresher {
             return;
         }
         Map<String, Object> extra = ObjectUtils.getIfNull(base.getExtra(), LinkedHashMap::new);
-        extra.put(EXTRA_CREATE_TASK_CONDITIONS, conditions.toString());
+        extra.put(EXTRA_CREATE_TASK_CONDITIONS, writeProtocol(conditions));
         base.setExtra(extra);
     }
 
@@ -750,10 +758,18 @@ public class RunContextRefresher {
             return null;
         }
         try {
-            return AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+            return MODEL_ARGUMENTS_READER.readTree(argumentsJson);
         } catch (Exception ex) {
             log.warn("Failed to parse tool arguments JSON", ex);
             return null;
+        }
+    }
+
+    private static String writeProtocol(JsonNode node) {
+        try {
+            return ProtocolJson.WRITER.writeValueAsString(node);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize create_task conditions", ex);
         }
     }
 

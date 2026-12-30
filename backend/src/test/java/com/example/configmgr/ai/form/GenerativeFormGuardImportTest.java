@@ -18,6 +18,22 @@ class GenerativeFormGuardImportTest {
             new SlotDefinition("B", "配置B", List.of())));
 
     @Test
+    void malformedArgumentsAndResultJsonFailClosedWithSameCodes() {
+        GenerativeFormGuard.Verdict badArguments = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
+                "{bad", context("import", "IMPORT", "UPLOAD", true));
+        assertThat(badArguments.accepted()).isFalse();
+        assertThat(badArguments.code()).isEqualTo(GenerativeFormRules.SCHEMA_REJECTED);
+        assertThat(badArguments.issues()).extracting(FormIssue::code)
+                .contains(FormIssueCodes.ARG_NOT_OBJECT);
+
+        GenerativeFormGuard.Verdict badResult = this.guard.inspectResult(formArguments(), "{bad");
+        assertThat(badResult.accepted()).isFalse();
+        assertThat(badResult.code()).isEqualTo(GenerativeFormRules.RESULT_REJECTED);
+        assertThat(badResult.issues()).extracting(FormIssue::code)
+                .contains(FormIssueCodes.RESULT_NOT_OBJECT);
+    }
+
+    @Test
     void removedAssignReviewerPurposeIsRejectedBySchemaWhitelist() {
         String reviewArgs = "{\"form\":{\"purpose\":\"ASSIGN_REVIEWER\",\"title\":\"提交复核\","
                 + "\"fields\":[{\"key\":\"reviewerId\",\"label\":\"审核人\",\"type\":\"single_select\","

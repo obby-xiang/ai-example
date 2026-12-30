@@ -95,6 +95,44 @@ class HostLaunchFinalFactFactoryTest {
     }
 
     @Test
+    void schemaNamesAndSubmissionConversionKeepExactProtocolJsonSemantics() {
+        Job exportJob = job(20001L, 10001L, Job.JobType.EXPORT, Job.JobStatus.RUNNING);
+        ExportJobInput frozen = new ExportJobInput(10001L,
+                List.of(new ExportJobInput.Item("A", Map.of())), 2L, "sha256:abc");
+        String arguments = "{\"taskId\":\"10001\",\"schema\":["
+                + "{\"defCode\":\" A \",\"defName\":\" 配置甲 \"},"
+                + "{\"defCode\":\"A\",\"defName\":\"重复名称\"},"
+                + "{\"defCode\":\"B\",\"defName\":\"   \"}]}";
+
+        HostLaunchFinalFact exportFact = HostLaunchFinalFactFactory.export(exportJob, frozen, false,
+                "不筛选（全部数据）", arguments, false);
+
+        assertThat(exportFact.target()).containsEntry("configSummary", "A（配置甲）");
+        assertThat(exportFact.target().get("defCodes")).isEqualTo(List.of("A"));
+
+        Job precheckJob = job(20002L, 10002L, Job.JobType.PRECHECK, Job.JobStatus.RUNNING);
+        ImportPrepareSubmission submission = new ImportPrepareSubmission(" EXCEL ", List.of("A"),
+                List.of(new ImportPrepareSubmission.File("upload-1", "A.xlsx", 12L, "xlsx", List.of("A"))),
+                List.of(new ImportPrepareSubmission.ServerFile("A", "A.xlsx", "UPLOAD", "secret/key")));
+        Map<String, Object> preflight = new LinkedHashMap<>();
+        preflight.put("configSummary", "A（配置A）");
+        preflight.put("submission", submission.toWhitelistMap());
+
+        HostLaunchFinalFact importFact = HostLaunchFinalFactFactory.precheck(precheckJob, preflight,
+                "{\"taskId\":\"10002\"}", false);
+
+        assertThat(importFact.target()).containsEntry("taskId", "10002")
+                .containsEntry("jobId", "20002")
+                .containsEntry("mode", "EXCEL")
+                .containsEntry("defCodes", List.of("A"))
+                .containsEntry("configSummary", "A（配置A）")
+                .containsEntry("files", List.of(file("upload-1", "A.xlsx", 12, "xlsx", List.of("A"))))
+                .containsEntry("serverFiles", List.of(
+                        Map.of("defCode", "A", "fileName", "A.xlsx", "fileType", "UPLOAD")));
+        assertNoSensitiveKeys(importFact.target());
+    }
+
+    @Test
     void exportConditionSummaryPreservesExplicitNoFilterAndDroppedFourState() {
         Job job = job(20001L, 10001L, Job.JobType.EXPORT, Job.JobStatus.PENDING);
         ExportJobInput explicitEmpty = new ExportJobInput(10001L,

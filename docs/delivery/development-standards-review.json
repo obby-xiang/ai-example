@@ -373,6 +373,217 @@
           "reason": "对最终暂存 34 文件（14 covered：12 生产 + 统一测试文档 + 2026-12-29 归档，其余为测试排除）逐文件逐 hunk 审查；IDEA Reformat Code（optimizeImports=false）7 个后端生产 Java 均 ok 且 pre/post patch 字节一致无机械差异；后端 43 tests 0F/0E（Sse 归档 9、ResumeService 16、ResumeNotify 8、FileUploadCleanupRedis 10），测试日志已实际编译 416 main 与 1002 test 源文件，随后 -DskipTests compile up-to-date BUILD SUCCESS；前端历史 test/typecheck 与 workstream 证据见各组日志，E2E/真实模型/多实例/Cluster/全量测试 NOT_RUN，既有基线失败未写成通过；DeepSeek review-deepseek-standards-fix.md 与 K3.1 Pro review-k31-final-r1.md 均 APPROVED，git diff --cached --check 与 check-d6-sync --standards 以最终暂存为准。 本次实算指纹 sha256:81eccb4384f085586721d834420ddabafe038aaa0a5666fc629add8d8f10b749 与最终暂存匹配。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7a555d4083d2e16c15fc701651af4a4a0d8e26d4ea055f98c8cca1201486ae88",
+      "status": "reviewed",
+      "reason": "本批为 AI 模型协议 JSON 保真与前端契约保持（Task1–Task5）最终暂存逐文件逐 hunk 审查：按 delivery-files.txt 明确暂存 51 文件（49 tracked 修改 + 新建 RunStoreContextProtocolTest.java 221 行 + 批准计划），另追加本 standards 记录；v4 covered 26（24 个生产 Java、批准计划、统一测试文档 §43），25 个 backend/src/test 测试文件按规则排除。核心 hunk：ToolResultEnvelope 协议 reader/writer/readTarget；RunStore context CAS exact tree、RunSnapshot context 字段协议映射、ContextBuilder 协议 writer；create/start_export arguments exact-decimal 与 fingerprint、条件快照；宿主 Form/prepare/confirmed numeric taskId、PendingToolCall.displayArguments（含 FAIL_ON_TRAILING_TOKENS 多根/尾随回退）与全前端出口字符串投影；toolCallId/name/type 原文保护；HostForm/ReviewAssignmentForm/TruncationContract/HostLaunchFinalFact 协议归口；五处 N5 只读 reader。IDEA Reformat Code(optimizeImports=false) 24 个后端生产 Java 逐一 ok 且 pre-format.patch 与 post-format.patch 字节一致（无机械/语义差异）；格式化后 IDEA Maven 增量 compile up-to-date BUILD SUCCESS，最终源码的 416 main/1003 test 实际 javac 记录在 trailing-fix-green.log:22-23,41。证据：review-k31-final-r1.md（agent-2230）与 review-deepseek-trailing-fix.md（agent-293）均 APPROVED；各组 RED/GREEN 与既有基线失败边界（Task3 15 项等）见统一文档 §43；E2E/真实模型/多实例/Cluster/全量/IDEA Inspect NOT_RUN 未写成通过；指纹由最终暂存内容实算。",
+      "reviewedAt": "2026-12-30T13:48:49+08:00",
+      "reviewer": "agent-301（DeepSeek/deepseek-flash）提交官，对最终暂存 26 个 covered 文件（24 个后端生产 Java + 批准计划 + 统一测试文档）逐文件逐 hunk 复核；独立审查者 agent-293（DeepSeek/deepseek-flash，review-deepseek-trailing-fix.md）与 agent-2230（kimi-code/k3.1-pro，review-k31-final-r1.md）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "C1：ToolResultEnvelope 的信封 reader、toJson、模型侧 writer 与 readTarget 改用 ProtocolJson，message/code/outcome/strategy/notice 原文、纯空白/控制字符及 target 数值类型保持，SSE/Transcript 字段结构不变。",
+          "reason": "独立裁决 C1：展示 mapper 对协议信封做 trim/数值字符串化，模型历史收缩与恢复对账会改写原文。",
+          "impact": "ToolResultEnvelope.java 及 ToolResultEnvelopeTest/ToolResultDualChannelContractTest；模型结果、恢复与历史收缩共用同一协议入口，SSE/Transcript 字段保持不变。"
+        },
+        {
+          "change": "C2/N3：RunStore 的挂起 context CAS 复用 exact-decimal PROTOCOL_SNAPSHOT_READER，仅替换 context/contextPresent，其余 requestExtraBody/assistantMetadata 的 1.2300、指数、大整数、未知键与 JSON null 逐值保持；RunSnapshot.context 增加字段级协议 MapSerializer/MapDeserializer；ContextBuilder.serialize 改用 ProtocolJson.WRITER；RunStore 三处模型恢复证据 parser 归 ProtocolJson。",
+          "reason": "独立裁决 C2/N3：展示 mapper 整树读写会改写冻结协议字段；context 属于模型上下文与恢复数据。",
+          "impact": "RunStore.java、RunSnapshot.java、ContextBuilder.java 及 RunStoreContextProtocolTest/ContextBuilderTest；非模型 validateSnapshotRecord 和 asMap 投影未改，REST/SSE/前端 context 形状不变。"
+        },
+        {
+          "change": "C3：SpToolCallingManager、CreateTaskReferenceResolver、ToolPreflightService、RunContextRefresher 对 create_task/start_export arguments、conditions 与 canonical fingerprint 使用 ProtocolJson 及派生 exact-decimal reader（USE_BIG_DECIMAL_FOR_FLOATS + JsonNodeFactory.withExactBigDecimals(true)）；POJO/Map 经 ProtocolJson.WRITER 写串再 exact reader 读树；bindCreateTaskConditions 使用协议 writer 写条件快照；组内 N5 只读点同步归口。",
+          "reason": "独立裁决 C3：模型参数与条件快照经整树展示读写会改变小数 scale、Long 与 null，fingerprint 需从协议 writer 派生。",
+          "impact": "SpToolCallingManager/CreateTaskReferenceResolver/ToolPreflightService/RunContextRefresher 及对应直接测试；业务规范化、校验、targetOf 字符串 taskId、revision/fingerprint 字符串契约保持。"
+        },
+        {
+          "change": "C4：三个宿主 Form 与 ToolPreflightService.prepareExport/confirmedExportArguments 将 canonical taskId 写为 JSON number；PendingToolCall.displayArguments 仅把根对象数值 taskId 投影为字符串，供 asMap、SSE suspended/tool_start/confirm_request/frontend_tool_request、AiController.pendingEntry、SpToolCallingManager.toolCallViews、TranscriptEntries assistant/toolCalls 与 confirmedExportValues 使用；多根/尾随文本无效输入经 FAIL_ON_TRAILING_TOKENS 抛错后返回完整原串并记录 WARN+Throwable；模型执行与 ResumeService.rebuildAssistant 继续只读 canonical。",
+          "reason": "独立裁决 C4 与前端边界取证：宿主合成 Long taskId 不得字符串化进入模型记忆，而前端全部既有出口必须保持十进制字符串；K3 I-1 要求无效多根/尾随输入不得截首根投影。",
+          "impact": "DefinitionSelectionForm/ExportStartForm/ImportPrepareForm、PendingToolCall、SseChatEmitter、AiController、TranscriptEntries、SpToolCallingManager、ToolPreflightService 及 PendingToolCallTest/SseChatEmitterFramesTest/AiControllerRunsCurrentTest/AiControllerHistoryTranscriptTest/TranscriptEntriesTest 等；canonical 与前端字段类型契约保持。"
+        },
+        {
+          "change": "C5：PendingToolCall 的 toolCallId/name/type 三字段增加既有的 @JsonDeserialize(using = StringDeserializer.class)，Redis 读回保留模型协议标识原文，其余混合对象字段仍走既有映射。",
+          "reason": "独立裁决 C5：展示 StringDeserializer 会 trim 含首尾空白的合法工具调用标识，破坏 pending hash key、响应配对与续跑重建。",
+          "impact": "PendingToolCall.java 及 PendingToolCallTest.protocolIdentityFieldsKeepExactTextOnDeserialization；arguments/resultText 既有保护与其他字段序列化不变。"
+        },
+        {
+          "change": "N1/N2/N4：HostForm.formArguments/parseJson、ReviewAssignmentForm.successResultJson、TruncationContract.jsonMarker、HostLaunchFinalFactFactory.schemaNames/readSubmission 改用既有 ProtocolJson reader/writer；HostLaunchFinalFactFactory 解析 catch 扩展为 Exception 保持既有 WARN+Throwable 与 malformed 包装。",
+          "reason": "独立裁决 N1/N2/N4：固定表单 schema、复核成功结果、截断 marker 与宿主 finalFact 进入模型协议/恢复边界，应统一协议入口且保持精确 JSON 与异常语义。",
+          "impact": "HostForm/ReviewAssignmentForm/TruncationContract/HostLaunchFinalFactFactory 及对应直接测试；TruncationContract.isStructured 原 reader、字段顺序、转义、长度与前端契约保持。"
+        },
+        {
+          "change": "N5：ToolTargetResolver.parse、GenerativeFormGuard.parse、ExcelToolGuard.parseObject、FrontendToolGuard.isStructuredResult、ResilientChatService.parseFactJson 五处已裁决只读模型 arguments/结果 reader 由 AiJsonUtils 改为 ProtocolJson.readTree；ToolPreflightService/RunContextRefresher/AiController/RunStore 所属 N5 点随对应任务归口。",
+          "reason": "独立裁决 N5：纯只读模型协议解析应使用协议 reader，同时不得改 Transcript/SSE 展示 reader、非模型状态、异常与业务校验。",
+          "impact": "上述五文件及 ToolTargetResolverTest/GenerativeFormGuardImportTest/ExcelToolGuardTest/FrontendToolGuardVerdictTest/ResilientChatServiceParkTest 等；解析结果、错误码、WARN、后续 UserMessage 文本保持，展示边界与非模型状态未改。"
+        },
+        {
+          "change": "统一测试文档新增 §43，登记 C1–C5/N1–N5 测试契约、实际测试文件、workstream 证据日志、既有基线失败与 E2E/真实模型/多实例 NOT_RUN 边界；批准计划原件按交付清单纳入提交。",
+          "reason": "批准计划 Final Verification 要求统一测试文档与交付清单一并纳入，保持规格/证据边界可追踪且不把未跑项写成通过。",
+          "impact": "docs/test-cases/ai-conversation-create-task.md、docs/superpowers/plans/2026-12-30-ai-protocol-json.md 与 delivery-files.txt；仅测试契约文档与计划，不改变运行时行为。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/excel/ExcelToolGuard.java",
+          "status": "checked",
+          "reason": "仅 parseObject 的 readTree 改为 ProtocolJson.readTree 并替换 import；ExcelToolGuard 的对象判定、字段白名单、isIntegerValue/asInt、拒绝文案与非法 JSON WARN+Throwable 未改，基线/GREEN 均为 14 tests 0F/0E。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "仅 toJson 的 arguments writer 由 AiJsonUtils 改为 ProtocolJson.WRITER；navigate_to 参数仍由 LinkedHashMap 保持 page/taskId 顺序，taskId 输出为 JSON number；其余导航判定、工具身份与挂起流程未改，DefinitionSelectionFormTest 14 相关用例通过（2 项既有基线失败未变）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java",
+          "status": "checked",
+          "reason": "仅 exportArguments 的 Map writer 改为 ProtocolJson.WRITER，long taskId 输出 JSON number；注释同步当前协议 number 语义；导出任务选择、preflight 调用与挂起流程未改，ExportStartFormTest 43 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "仅 parse 的 readTree 改为 ProtocolJson.readTree 并替换 import；schema/回灌 JSON 解析失败仍返回 null 并产出原 FormIssue 码与 WARN，固定选择契约与目录选项比对未改，GenerativeFormGuardImportTest 6 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "仅 formArguments 的 writeValueAsString 改为 ProtocolJson.WRITER、parseJson 的 readTree 改为 ProtocolJson.readTree 并替换 import；固定 schema 字段、空白文本保留、非法 JSON WARN/空 Optional 与 toolCall 载体构造未改，HostFormFullTextTest 5 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ImportPrepareForm.java",
+          "status": "checked",
+          "reason": "仅 arguments 的 Map writer 改为 ProtocolJson.WRITER，long taskId 输出 JSON number；start_precheck 挂起、文件/任务就绪判定与预检流程未改，ImportPrepareFormTest 8 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ReviewAssignmentForm.java",
+          "status": "checked",
+          "reason": "仅 successResultJson 的 Map writer 改为 ProtocolJson.WRITER 并替换 import；成功结果字段顺序/值、hasBusinessArguments 与模型参数 fail-closed 校验未改，ReviewAssignmentFormTest 7 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "resolve 与条件读取改用由 ProtocolJson.READER 派生 exact-decimal reader；节点写出统一 ProtocolJson.WRITER（writeNode），数组/对象/文本节点由 ProtocolJson/TextNode 生成，条件与原条件审计串保留 scale/null；引用解析、丢弃规则与失败返回原串语义未改，CreateTaskReferenceResolverTest 新增 scale 用例通过（1 项既有反射基线失败未变）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/HostLaunchFinalFactFactory.java",
+          "status": "checked",
+          "reason": "仅 schemaNames 改 ProtocolJson.readTree、readSubmission 经 ProtocolJson.WRITER/READER 转换并替换 import；解析 catch 扩展为 Exception 仍记录原 WARN+Throwable 并包装 IllegalArgumentException；下游 trim/白名单/文件与 serverFiles 归一逻辑未改，HostLaunchFinalFactFactoryTest 14 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "parse 改用由 ProtocolJson.READER 派生 exact-decimal reader，bindCreateTaskConditions 的条件快照由 JsonNode.toString 改为 ProtocolJson.WRITER 写串（writeProtocol）；任务/导航/条件草案业务规则与失败语义未改，RunContextRefresherTest 6 tests 含条件 scale/null 断言全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "normalizeCreateTaskType/isImportCreateTask 改用 exact-decimal ProtocolJson reader 与 ProtocolJson.WRITER；toolCallViews 参数改用 PendingToolCall.displayArguments；模型执行、确认门、preflight 与事件流仍读 canonical getArguments，其他逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "prepareExport/readExportInput/confirmedExportArguments 与只读解析改为 exact-decimal PROTOCOL_ARGUMENTS_READER、ProtocolJson.WRITER、protocolTree/EXPORT_ITEMS_READER/CONDITION_MAP_READER；CANONICAL_JSON 改用 ProtocolJson.WRITER；prepare/confirmed 的 taskId 写 JSON number，revision/fingerprint 仍字符串；targetOf 字符串 taskId、预检规则与异常文案未改，ToolPreflightServiceTest 86 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "仅 parse 的 readTree 改为 ProtocolJson.readTree 并替换 import；taskIdOf/check 的 JsonValues.longValueExact、正整数判据、仓储失败开放、诊断与 WARN 未改，ToolTargetResolverTest 10 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "toolCalls(AssistantMessage) 与 confirmedExportValues 改经 PendingToolCall.displayArguments 投影根数值 taskId；confirmedExportValues 保留既有完整文档校验与白名单，展示解析/输出仍用 AiJsonUtils；toolCallState 其余字段与 Transcript 结构未改，TranscriptEntriesTest 54 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "DISPLAY_ARGUMENTS_READER 由 ProtocolJson.READER 派生 exact-decimal 并新增 FAIL_ON_TRAILING_TOKENS；新增 @JsonIgnore displayArguments()/静态投影，仅根数值 taskId 转字符串，多根/尾随/坏 JSON 返回原串并记录不含原文的 WARN+Throwable；asMap 改用 displayArguments；toolCallId/name/type 增加既有 StringDeserializer 保留原文；canonical 与既有字段映射未改，PendingToolCallTest 12 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "仅 parseFactJson 的 readTree 改为 ProtocolJson.readTree 并替换 import；selectionFactLine/startReviewFactLine/jsonText/fallbackToolResultLine 及后续 UserMessage 事实行文本、异常 WARN 与其他状态机逻辑未改，ResilientChatServiceParkTest 16 tests 含精确事实行断言全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "仅在 context 字段增加 ProtocolJson.MapSerializer/MapDeserializer 注解并替换 import；其余字段、asMap 手工人读投影与序列化形状未改，RunStoreContextProtocolTest 3 tests 与 ContextBuilderTest 8 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "suspendedSnapshotAtVersion 改用既有 exact-decimal PROTOCOL_SNAPSHOT_READER，contextUpdatedJson 用 ProtocolJson.treeOf/write 仅改 context/contextPresent；三处模型恢复证据 parser 改用 ProtocolJson.READER.createParser；非模型 validateSnapshotRecord 与其他读写语义未改，RunStoreContextProtocolTest 3 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "仅 toolStart/confirmRequest/frontendToolRequest 的 args/summary 改用 pending.displayArguments()；suspended 经 asMap 自动投影；tool_result/frontend_tool_result、Transcript/SSE 组织逻辑、ToolResultEnvelope 调用与帧结构未改，SseChatEmitterFramesTest 24 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "仅 serialize 非 String 值的 writeValueAsString 改为 ProtocolJson.WRITER 并同步 Javadoc；String 直通、异常 WARN+Throwable 回退 String.valueOf、白名单/顺序/限长与提示词结构未改，ContextBuilderTest 8 tests 含精确渲染断言全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/FrontendToolGuard.java",
+          "status": "checked",
+          "reason": "仅 isStructuredResult 的 readTree 改为 ProtocolJson.readTree 并替换 import；null/空白/首字符预检、对象/数组判断与异常 return false 语义未改，FrontendToolGuardVerdictTest 2 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "ENVELOPE_READER 改 ProtocolJson.READER.forType、readTarget 改 ProtocolJson.readTree/READER.readValue、toJson/toModelJsonWith 改 ProtocolJson.WRITER；空白/空串/控制字符与 target Long 数值保持，neutralize/截断/notice 去重与字段结构未改，ToolResultEnvelopeTest 21 与 ToolResultDualChannelContractTest 4 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/TruncationContract.java",
+          "status": "checked",
+          "reason": "仅 render 的 marker writer 改为 ProtocolJson.WRITER 并替换 import；字段顺序/值、转义、returnedChars 计算与 isStructured 原 reader 未改，ToolResultLimiterTest 18 tests 全过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "pendingEntry 的 arguments 改用 pending.displayArguments()；pendingTaskId 与 isSelectionArguments 的 N5 readTree 改为 ProtocolJson.readTree 并移除 AiJsonUtils import；其他 REST 投影、错误体、决策与流控制未改，AiControllerRunsCurrentTest 18 与 AiControllerHistoryTranscriptTest 10 全过。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-30-ai-protocol-json.md",
+          "status": "checked",
+          "reason": "按批准计划原样纳入交付：文件为 Task1–Task5 的 C1–C5/N1–N5 范围、接口与验证清单，与 review-k31-final-r1.md、workstream-1..5 报告及 delivery-files.txt 一致，未改写；该文件为本次提交的批准计划原件。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "新增 §43 登记 C1–C5/N1–N5 测试契约、实际测试文件与 <EVIDENCE>/workstream-N 证据日志；记录 Task3 15 项既有基线失败与 §42 既有失败不得外推，明确 E2E/真实模型/多实例/Cluster/全量等 NOT_RUN；未虚构测试数量、未写入本地绝对路径，既有章节未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对全部 24 个生产文件均复用既有 ProtocolJson.READER/WRITER/readTree/MapSerializer/MapDeserializer 与 JsonValues、StringDeserializer；exact reader 由既有 ProtocolJson.READER 派生，未引入新依赖、新 mapper、新生产类或第二份事实。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "检查 PendingToolCall.displayArguments（~20 行）及 exact reader 静态字段、ProtocolJson 读写与导入；方法规模/复杂度未超限，显式大括号、null 判断、包装类型比较、不可变常量与导入风格保持；HostLaunchFinalFactFactory catch 适配受检异常未改变返回值/包装语义；未改 ObjectMapper 创建或配置。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 displayArguments 失败仅记录英文参数化 WARN+Throwable 与 argumentsLength，不输出原 JSON；HostLaunchFinalFactFactory catch 扩展为 Exception 仍记录原 WARN+Throwable 并包装 cause；其他 catch/WARN 文案、错误码与失败关闭语义未改，未吞异常或降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "核对前端协议契约：canonical taskId 为 number，PendingToolCall.asMap、SSE 四类帧、AiController.pendingEntry、toolCallViews、TranscriptEntries assistant/toolCalls 与 confirmedExportValues 保持字符串；多根/尾随无效输入返回原串；UserMessage 事实行文本与 REST/SSE/Transcript 字段结构未改，统一测试文档 §43 如实登记基线失败与 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "核对 RunStore CAS 仅替换 context/contextPresent，复用 exact-decimal PROTOCOL_SNAPSHOT_READER 与 ProtocolJson.write；RunSnapshot.context 字段级 MapSerializer/MapDeserializer 保留 Long/scale/null/未知键；未新增或改动 Redis 命令、Lua、跨槽、锁/lease/fence/并发状态机，非模型 validateSnapshotRecord 未动。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "核对 JSON 字符串/文本处理：ProtocolJson reader 保留文本原值，ToolResultEnvelope 空白/控制字符原文、TranscriptEntries 文本投影与 ContextBuilder String 直通未改；ResilientChatService.parseFactJson 的后续 UserMessage 文本有精确断言；未改 UTF-8 编解码、代理对/字素簇、SSE 分帧或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "本次暂存 52 文件（51 条交付清单：24 生产 Java + 25 测试 + 计划 + 统一文档；另 standards ledger 自身），v4 covered 26（24 生产 + 计划 + 文档）；IDEA Reformat 24/24 ok 且 pre/post patch 字节一致；编译命令与日志 submission/compile.log 及既有 416 源实际编译证据；独立审查 review-k31-final-r1.md 与 review-deepseek-trailing-fix.md 均 APPROVED；各组既有 RED/GREEN 证据、既有基线失败与 NOT_RUN 边界未外推，git diff --check 与 check-d6-sync 以最终暂存为准。"
+        }
+      }
     }
   ]
 }

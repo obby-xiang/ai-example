@@ -138,7 +138,7 @@ class DefinitionSelectionFormTest {
 		PendingToolCall navigation = captor.getValue().getFirst();
 		assertThat(navigation.getToolCallId()).isEqualTo("host-nav-" + RUN_ID + "-" + TASK_ID);
 		assertThat(navigation.getName()).isEqualTo(RunContextRefresher.TOOL_NAVIGATE);
-		assertThat(navigation.getArguments()).isEqualTo("{\"page\":\"export\",\"taskId\":\"42\"}");
+		assertThat(navigation.getArguments()).isEqualTo("{\"page\":\"export\",\"taskId\":42}");
 	}
 
 	@Test

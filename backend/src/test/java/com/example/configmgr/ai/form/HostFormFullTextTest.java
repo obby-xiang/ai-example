@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -20,8 +21,10 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.mockito.InOrder;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,6 +40,43 @@ import static org.mockito.Mockito.when;
 class HostFormFullTextTest {
 
 	private static final String RUN_ID = "run-host-full-text";
+
+	@Test
+	void formArgumentsAndParseJsonKeepExactJsonShapeAndWhitespaceSemantics() {
+		RunStore store = mock(RunStore.class);
+		TestHostForm form = new TestHostForm(store, mock(RunRegistry.class), mock(ConfirmGate.class),
+				new MessageJsonCodec());
+		Map<String, Object> option = new LinkedHashMap<>();
+		option.put("value", "A");
+		option.put("label", "配置项 A");
+		Map<String, Object> field = new LinkedHashMap<>();
+		field.put("key", "defCodes");
+		field.put("label", "配置项");
+		field.put("type", "multi_select");
+		field.put("required", true);
+		field.put("options", List.of(option));
+		Map<String, Object> schema = new LinkedHashMap<>();
+		schema.put("purpose", "SELECT_DEFINITIONS");
+		schema.put("title", "选择配置项");
+		schema.put("fields", List.of(field));
+
+		Optional<String> arguments = form.arguments(schema);
+
+		assertThat(arguments).isPresent();
+		assertThat(arguments.get()).isEqualTo("{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择配置项\","
+				+ "\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\","
+				+ "\"required\":true,\"options\":[{\"value\":\"A\",\"label\":\"配置项 A\"}]}]}}");
+		JsonNode parsed = form.parsed(arguments.get());
+		assertThat(parsed).isNotNull();
+		assertThat(parsed.path("form").path("purpose").asText()).isEqualTo("SELECT_DEFINITIONS");
+		assertThat(parsed.path("form").path("fields").get(0).path("options").get(0).path("label").asText())
+				.isEqualTo("配置项 A");
+		JsonNode whitespace = form.parsed("{\"form\":{\"title\":\" 保留 \"}}");
+		assertThat(whitespace).isNotNull();
+		assertThat(whitespace.path("form").path("title").asText()).isEqualTo(" 保留 ");
+		assertThat(form.parsed("   ")).isNull();
+		assertThat(form.parsed("{bad")).isNull();
+	}
 
 	@Test
 	void secondHostParkUsesCurrentFullTextAndKeepsToolPairs() {
@@ -145,6 +185,7 @@ class HostFormFullTextTest {
 		pending.setToolCallId(id);
 		pending.setName(AiToolNames.GENERATIVE_FORM);
 		pending.setKind(PendingToolCall.KIND_FRONTEND);
+		pending.setArguments("{}");
 		pending.setStatus(PendingToolCall.PENDING);
 		return pending;
 	}
@@ -162,6 +203,14 @@ class HostFormFullTextTest {
 
 		private boolean issued(String runId, String toolCallId) {
 			return hasIssued(runId, toolCallId);
+		}
+
+		private Optional<String> arguments(Map<String, Object> form) {
+			return formArguments(form);
+		}
+
+		private JsonNode parsed(String json) {
+			return parseJson(json);
 		}
 	}
 }

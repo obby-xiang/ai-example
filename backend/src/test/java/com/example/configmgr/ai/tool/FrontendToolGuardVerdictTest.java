@@ -12,6 +12,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class FrontendToolGuardVerdictTest {
 
     @Test
+    void structuredResultDetectionUsesParsedJsonShapeNotFirstCharOnly() {
+        assertThat(FrontendToolGuard.isStructuredResult("any", null)).isFalse();
+        assertThat(FrontendToolGuard.isStructuredResult("any", "   ")).isFalse();
+        assertThat(FrontendToolGuard.isStructuredResult("any", "普通文本 {x}")).isFalse();
+        assertThat(FrontendToolGuard.isStructuredResult("any", "{\"a\":1}")).isTrue();
+        assertThat(FrontendToolGuard.isStructuredResult("any", " [1,2] ")).isTrue();
+        assertThat(FrontendToolGuard.isStructuredResult("any", "{bad")).isFalse();
+    }
+
+    @Test
     void nullListsNormalizeToImmutableCopies() {
         FrontendToolGuard.Verdict empty = new FrontendToolGuard.Verdict(false, "CODE", "message", null, null);
         assertThat(empty.reasons()).isEmpty();

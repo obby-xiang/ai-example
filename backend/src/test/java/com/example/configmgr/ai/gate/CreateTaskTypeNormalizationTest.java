@@ -60,10 +60,23 @@ class CreateTaskTypeNormalizationTest {
         assertThat(result.has("type")).isFalse();
     }
 
+    @Test
+    void normalizationPreservesDecimalScaleLongAndJsonNull() throws Exception {
+        String normalized = normalizeRaw(
+                "{\"taskType\":\"EXPORT\",\"taskId\":null,\"amount\":1.2300,\"big\":9007199254740993}");
+
+        assertThat(normalized).contains("\"taskId\":null");
+        assertThat(normalized).contains("\"amount\":1.2300");
+        assertThat(normalized).contains("\"big\":9007199254740993");
+    }
+
     private static JsonNode normalize(String arguments) throws Exception {
+        return AiJsonUtils.OBJECT_MAPPER.readTree(normalizeRaw(arguments));
+    }
+
+    private static String normalizeRaw(String arguments) throws Exception {
         Method method = SpToolCallingManager.class.getDeclaredMethod("normalizeCreateTaskType", String.class);
         method.setAccessible(true);
-        String normalized = (String) method.invoke(null, arguments);
-        return AiJsonUtils.OBJECT_MAPPER.readTree(normalized);
+        return (String) method.invoke(null, arguments);
     }
 }

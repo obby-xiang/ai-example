@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.gate;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.form.ImportPrepareSubmission;
 import com.example.configmgr.ai.form.ReviewAssignmentForm;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -37,10 +37,14 @@ import com.example.configmgr.export.filter.ExportFilterOptionService;
 import com.example.configmgr.export.filter.ExportFilterSchemaService;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.TaxUnitCatalog;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.digest.DigestUtils;
@@ -186,7 +190,19 @@ public class ToolPreflightService {
 
     private static final String EXPORT_FILE_TYPE = "EXPORT";
 
-    private static final ObjectWriter CANONICAL_JSON = AiJsonUtils.OBJECT_MAPPER.writer()
+    private static final ObjectReader PROTOCOL_ARGUMENTS_READER = ProtocolJson.READER
+            .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .with(JsonNodeFactory.withExactBigDecimals(true));
+
+    private static final ObjectReader EXPORT_ITEMS_READER = PROTOCOL_ARGUMENTS_READER.forType(
+            new TypeReference<List<ExportJobInput.Item>>() {
+            });
+
+    private static final ObjectReader CONDITION_MAP_READER = PROTOCOL_ARGUMENTS_READER.forType(
+            new TypeReference<Map<String, Object>>() {
+            });
+
+    private static final ObjectWriter CANONICAL_JSON = ProtocolJson.WRITER
             .with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
 
     /**
@@ -315,14 +331,14 @@ public class ToolPreflightService {
             ExportFilterDraftStore.Draft draft = this.exportFilterDraftStore.write(sessionId, runId, items);
             clearCreateConditions(context);
             try {
-                ObjectNode arguments = (ObjectNode) AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
-                arguments.set("items", AiJsonUtils.OBJECT_MAPPER.valueToTree(draft.items()));
-                arguments.set("currentValues", AiJsonUtils.OBJECT_MAPPER.valueToTree(draft.items()));
-                arguments.set("schema", AiJsonUtils.OBJECT_MAPPER.valueToTree(exportSchema(task, schemaSnapshot)));
-                arguments.put("taskId", String.valueOf(taskId));
+                ObjectNode arguments = (ObjectNode) PROTOCOL_ARGUMENTS_READER.readTree(argumentsJson);
+                arguments.set("items", protocolTree(draft.items()));
+                arguments.set("currentValues", protocolTree(draft.items()));
+                arguments.set("schema", protocolTree(exportSchema(task, schemaSnapshot)));
+                arguments.put("taskId", taskId);
                 arguments.put("revision", String.valueOf(draft.revision()));
                 arguments.put("fingerprint", exportFingerprint(taskId, draft.items()));
-                return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(arguments);
+                return ProtocolJson.WRITER.writeValueAsString(arguments);
             } catch (Exception ex) {
                 throw new IllegalStateException("Failed to create export filter form", ex);
             }
@@ -367,10 +383,9 @@ public class ToolPreflightService {
      */
     public static ExportJobInput readExportInput(String argumentsJson) {
         try {
-            JsonNode arguments = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
-            List<ExportJobInput.Item> items = AiJsonUtils.OBJECT_MAPPER.convertValue(arguments.path("items"),
-                    new TypeReference<List<ExportJobInput.Item>>() {
-                    });
+            JsonNode arguments = PROTOCOL_ARGUMENTS_READER.readTree(argumentsJson);
+            List<ExportJobInput.Item> items = EXPORT_ITEMS_READER.readValue(
+                    ProtocolJson.WRITER.writeValueAsString(arguments.path("items")));
             Long taskId = JsonValues.longValueExact(arguments.path("taskId"));
             Long revision = JsonValues.longValueExact(arguments.path("revision"));
             if (taskId == null || revision == null) {
@@ -392,18 +407,18 @@ public class ToolPreflightService {
 
     public static String confirmedExportArguments(String argumentsJson, ExportFilterDraftStore.Draft confirmed) {
         try {
-            ObjectNode arguments = (ObjectNode) AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+            ObjectNode arguments = (ObjectNode) PROTOCOL_ARGUMENTS_READER.readTree(argumentsJson);
             Long parsedTaskId = JsonValues.longValueExact(arguments.path("taskId"));
             if (parsedTaskId == null) {
                 throw new IllegalArgumentException("taskId must be a decimal integer within Long range");
             }
             ExportJobInput input = confirmedExportInput(parsedTaskId, confirmed);
-            arguments.set("items", AiJsonUtils.OBJECT_MAPPER.valueToTree(input.items()));
-            arguments.set("currentValues", AiJsonUtils.OBJECT_MAPPER.valueToTree(input.items()));
-            arguments.put("taskId", String.valueOf(parsedTaskId));
+            arguments.set("items", protocolTree(input.items()));
+            arguments.set("currentValues", protocolTree(input.items()));
+            arguments.put("taskId", parsedTaskId);
             arguments.put("revision", String.valueOf(input.revision()));
             arguments.put("fingerprint", input.fingerprint());
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(arguments);
+            return ProtocolJson.WRITER.writeValueAsString(arguments);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to update confirmed export filter values", ex);
         }
@@ -465,6 +480,10 @@ public class ToolPreflightService {
                     : new ExportJobInput.Item(item.defCode(), rebuilt.getOrDefault(item.defCode(), Map.of())));
         }
         return merged;
+    }
+
+    private static JsonNode protocolTree(Object value) throws JsonProcessingException {
+        return PROTOCOL_ARGUMENTS_READER.readTree(ProtocolJson.WRITER.writeValueAsString(value));
     }
 
     private static boolean hasDraftItem(ExportFilterDraftStore.Draft current, String defCode) {
@@ -766,7 +785,7 @@ public class ToolPreflightService {
 
     private static JsonNode parseExcelWriteArguments(String toolName, String argumentsJson) {
         try {
-            return AiJsonUtils.OBJECT_MAPPER.readTree(StringUtils.defaultString(argumentsJson));
+            return PROTOCOL_ARGUMENTS_READER.readTree(StringUtils.defaultString(argumentsJson));
         } catch (Exception notJson) {
             log.warn("Failed to parse Excel write arguments; failing closed toolName={} context={}", toolName,
                     "excel-write-preflight", notJson);
@@ -2141,7 +2160,7 @@ public class ToolPreflightService {
             return null;
         }
         try {
-            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+            JsonNode node = PROTOCOL_ARGUMENTS_READER.readTree(argumentsJson);
             return node != null && node.isObject() ? node : null;
         } catch (Exception ex) {
             log.warn("Failed to parse JSON arguments", ex);
@@ -2158,8 +2177,8 @@ public class ToolPreflightService {
             return Map.of();
         }
         try {
-            return AiJsonUtils.OBJECT_MAPPER.convertValue(conditionsNode, Map.class);
-        } catch (RuntimeException ex) {
+            return CONDITION_MAP_READER.readValue(ProtocolJson.WRITER.writeValueAsString(conditionsNode));
+        } catch (Exception ex) {
             log.warn("Failed to convert conditions JSON to map", ex);
             return Map.of();
         }
@@ -2183,7 +2202,7 @@ public class ToolPreflightService {
         }
         JsonNode node;
         try {
-            node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+            node = PROTOCOL_ARGUMENTS_READER.readTree(argumentsJson);
         } catch (Exception ex) {
             log.warn("Failed to parse create_task defCodes JSON", ex);
             return new DefCodes(false, false, List.of());
@@ -2448,7 +2467,7 @@ public class ToolPreflightService {
 
     private String frozenConditionClause(String entryDefCode, FrozenExportConditionReader.Field field,
                                          List<String> defCodes, SchemaSnapshotContext schema) {
-        ObjectNode entry = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
+        ObjectNode entry = ProtocolJson.newObjectNode();
         entry.put("fieldCode", field.fieldCode());
         entry.put("operator", field.operator());
         if (StringUtils.isNotBlank(entryDefCode)) {
@@ -2635,7 +2654,7 @@ public class ToolPreflightService {
             return null;
         }
         try {
-            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+            JsonNode node = PROTOCOL_ARGUMENTS_READER.readTree(argumentsJson);
             return node == null ? null : JsonValues.longValueExact(node.get("taskId"));
         } catch (Exception ex) {
             log.warn("Failed to parse taskId from arguments", ex);
@@ -2651,7 +2670,7 @@ public class ToolPreflightService {
             return null;
         }
         try {
-            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+            JsonNode node = PROTOCOL_ARGUMENTS_READER.readTree(argumentsJson);
             JsonNode value = node == null ? null : node.get(field);
             return value == null || value.isNull() ? null : value.asText();
         } catch (Exception ex) {

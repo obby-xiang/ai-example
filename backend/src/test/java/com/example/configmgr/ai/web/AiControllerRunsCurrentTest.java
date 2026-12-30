@@ -124,6 +124,19 @@ class AiControllerRunsCurrentTest {
 	}
 
 	@Test
+	void pendingEntryArgumentsProjectRootNumericTaskIdToString() throws Exception {
+		PendingToolCall export = pending("c-export", PendingToolCall.PENDING, PendingToolCall.KIND_CONFIRM);
+		export.setName("start_export");
+		export.setArguments("{\"taskId\":123,\"free\":1.2300}");
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(export));
+
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.pendingEntries[0].arguments")
+				.value("{\"taskId\":\"123\",\"free\":1.2300}"));
+	}
+
+	@Test
 	void timedOutEntryIsReportedAsTimeout() throws Exception {
 		// 分支一：已超时 —— 等待循环把条目置 TIMEOUT， awaitingExternal 必须翻成 false
 		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.TIMEOUT,

@@ -2781,7 +2781,7 @@ public class RunStore {
     private ObjectNode suspendedSnapshotAtVersion(String raw, String runId, long expectedEpoch, long expectedUpdatedAtMs) {
         JsonNode stored;
         try {
-            stored = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
+            stored = PROTOCOL_SNAPSHOT_READER.readTree(raw);
         } catch (Exception ex) {
             log.warn("suspended context CAS skipped: snapshot unreadable runId={}", runId, ex);
             return null;
@@ -2798,14 +2798,14 @@ public class RunStore {
     private String contextUpdatedJson(ObjectNode stored, Map<String, Object> context, RunSnapshot snapshot,
                                       String runId) {
         validateStoredSnapshotWriteContext(stored, snapshot, runId);
-        if (MapUtils.isEmpty(context)) {
-            stored.remove("context");
-        } else {
-            stored.set("context", AiJsonUtils.OBJECT_MAPPER.valueToTree(context));
-        }
-        stored.put("contextPresent", true);
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(stored);
+            if (MapUtils.isEmpty(context)) {
+                stored.remove("context");
+            } else {
+                stored.set("context", ProtocolJson.treeOf(context));
+            }
+            stored.put("contextPresent", true);
+            return ProtocolJson.write(stored);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize run snapshot " + runId, ex);
         }
@@ -6606,7 +6606,7 @@ public class RunStore {
         }
         String sessionId = null;
         boolean truncated = false;
-        try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(raw)) {
+        try (JsonParser parser = ProtocolJson.READER.createParser(raw)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 return new SnapshotEvidence(SnapshotOwner.unreadable(new IllegalStateException(
                         "Run snapshot top-level JSON is not an object runId=" + runId
@@ -6659,7 +6659,7 @@ public class RunStore {
     }
 
     private Boolean getMessageTruncationEvidence(String rawMessage, String toolCallId) throws Exception {
-        try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(rawMessage)) {
+        try (JsonParser parser = ProtocolJson.READER.createParser(rawMessage)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 throw new IllegalStateException("messageJson entry must contain an object");
             }
@@ -6737,7 +6737,7 @@ public class RunStore {
         if (StringUtils.isBlank(json)) {
             return false;
         }
-        try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(json)) {
+        try (JsonParser parser = ProtocolJson.READER.createParser(json)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 throw new IllegalStateException("tool result envelope must be an object");
             }

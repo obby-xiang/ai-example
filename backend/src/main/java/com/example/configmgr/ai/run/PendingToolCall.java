@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.gate.HostLaunchFinalFact;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.job.entity.Job;
@@ -7,11 +8,18 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.deser.std.StringDeserializer;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.EnumUtils;
@@ -31,10 +39,16 @@ import java.util.Map;
  * （executed/executedBy/executedAtMs —— 跨进程防重放的判据），以及结果文本
  * （resultText，用于重建 {@code role:tool} 消息）。
  */
+@Slf4j
 @Getter
 @Setter
 @ToString(onlyExplicitlyIncluded = true)
 public class PendingToolCall {
+
+    private static final ObjectReader DISPLAY_ARGUMENTS_READER = ProtocolJson.READER
+            .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .with(JsonNodeFactory.withExactBigDecimals(true));
 
     public static final String CREATED_TASK_ID = "createdTaskId";
 
@@ -152,10 +166,12 @@ public class PendingToolCall {
     public static final String KIND_BACKEND = "BACKEND";
 
     @JsonProperty("toolCallId")
+    @JsonDeserialize(using = StringDeserializer.class)
     @ToString.Include
     private String toolCallId;
 
     @JsonProperty("name")
+    @JsonDeserialize(using = StringDeserializer.class)
     @ToString.Include
     private String name;
 
@@ -163,6 +179,7 @@ public class PendingToolCall {
      * {@code AssistantMessage.ToolCall.type()} 原文（OpenAI 协议下为 function）。
      */
     @JsonProperty("type")
+    @JsonDeserialize(using = StringDeserializer.class)
     private String type = "function";
 
     /**
@@ -450,13 +467,43 @@ public class PendingToolCall {
         return expected != null && expected.equals(this.kind);
     }
 
+    @JsonIgnore
+    public String displayArguments() {
+        return displayArguments(this.arguments);
+    }
+
+    /**
+     * 前端展示投影：仅将根对象数值 taskId 转为十进制字符串；canonical arguments 保持不变。
+     */
+    public static String displayArguments(String arguments) {
+        if (StringUtils.isBlank(arguments)) {
+            return arguments;
+        }
+        try {
+            JsonNode parsed = DISPLAY_ARGUMENTS_READER.readTree(arguments);
+            if (!(parsed instanceof ObjectNode root)) {
+                return arguments;
+            }
+            JsonNode taskId = root.get("taskId");
+            if (taskId == null || !taskId.isNumber()) {
+                return arguments;
+            }
+            root.put("taskId", taskId.asText());
+            return ProtocolJson.write(root);
+        } catch (JsonProcessingException ex) {
+            log.warn("could not project pending tool arguments for display; keeping original argumentsLength={}",
+                    StringUtils.length(arguments), ex);
+            return arguments;
+        }
+    }
+
     public Map<String, Object> asMap() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("toolCallId", this.toolCallId);
         out.put("name", this.name);
         out.put("type", this.type);
         out.put("kind", this.kind);
-        out.put("arguments", this.arguments);
+        out.put("arguments", displayArguments());
         out.put("status", this.status);
         out.put("transcriptSegmentRequired", this.transcriptSegmentRequired);
         out.put("transcriptReasoningVisible", this.transcriptReasoningVisible);

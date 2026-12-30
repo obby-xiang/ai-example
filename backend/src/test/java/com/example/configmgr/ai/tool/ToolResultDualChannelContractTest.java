@@ -101,6 +101,19 @@ class ToolResultDualChannelContractTest {
     }
 
     @Test
+    void whitespaceResultKeepsOriginalTextOnFrameAndModelRoundTrip() {
+        String raw = "  result\n";
+        this.out.toolResult(pending("c-1"), false, raw);
+
+        Map<String, Object> frame = this.store.events(RUN_ID).get(0);
+        assertThat(frame.get("result")).as("帧侧保留原文").isEqualTo(raw);
+
+        String modelJson = ToolResultEnvelope.of(ToolOutcome.OK, null, raw, "{}").toModelJson(this.limiter, TOOL);
+        ToolResultEnvelope modelEnvelope = ToolResultEnvelope.fromJson(modelJson);
+        assertThat(modelEnvelope.message()).as("模型侧信封与读取保留原文").isEqualTo(raw);
+    }
+
+    @Test
     void structuredResultIsNeverHalfCutOnEitherChannel() throws Exception {
         StringBuilder sb = new StringBuilder("{\"rows\":[");
         // 700 条 ≈ 4.7 万字节：超模型侧 20000 字符、仍在单帧 64KB 以内（帧侧不做字节截断）

@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.form;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.TaskSlots;
@@ -212,7 +212,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
             return null;
         }
         try {
-            return AiJsonUtils.OBJECT_MAPPER.readTree(json);
+            return ProtocolJson.readTree(json);
         } catch (Exception ex) {
             log.warn("generative_form JSON payload could not be parsed; treating as invalid", ex);
             return null;

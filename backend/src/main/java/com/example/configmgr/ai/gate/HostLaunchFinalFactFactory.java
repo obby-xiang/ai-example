@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.gate;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.form.ImportPrepareSubmission;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.TaxUnitCatalog;
@@ -189,7 +189,7 @@ public final class HostLaunchFinalFactFactory {
             return Map.of();
         }
         try {
-            JsonNode schema = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson).path("schema");
+            JsonNode schema = ProtocolJson.readTree(argumentsJson).path("schema");
             Map<String, String> names = new LinkedHashMap<>();
             if (schema.isArray()) {
                 for (JsonNode entry : schema) {
@@ -220,8 +220,9 @@ public final class HostLaunchFinalFactFactory {
         }
         ImportPrepareSubmission submission;
         try {
-            submission = AiJsonUtils.OBJECT_MAPPER.convertValue(raw, ImportPrepareSubmission.class);
-        } catch (RuntimeException ex) {
+            submission = ProtocolJson.READER.readValue(ProtocolJson.WRITER.writeValueAsString(raw),
+                    ImportPrepareSubmission.class);
+        } catch (Exception ex) {
             log.warn("Failed to parse persisted import submission for final fact", ex);
             throw new IllegalArgumentException("Import preflight submission is malformed", ex);
         }

@@ -127,6 +127,20 @@ class RunContextRefresherTest {
         assertThat(written).containsExactly(new ExportJobInput.Item(DEF, Map.of()));
     }
 
+    @Test
+    void createTaskConditionSnapshotPreservesDecimalScaleAndJsonNull() {
+        stubTask();
+
+        AiContext next = this.refresher.next(RUN_ID, context(), settled(
+                "{\"type\":\"EXPORT\",\"defCodes\":[],\"conditions\":{\"fields\":["
+                        + "{\"fieldCode\":\"rate\",\"operator\":\"EQ\",\"value\":1.2300}],\"nil\":null}}"))
+                .orElseThrow();
+
+        assertThat(String.valueOf(next.getExtra().get(RunContextRefresher.EXTRA_CREATE_TASK_CONDITIONS)))
+                .contains("\"value\":1.2300")
+                .contains("\"nil\":null");
+    }
+
     private List<ExportJobInput.Item> write(String conditions) {
         this.refresher.next(RUN_ID, context(), settled("{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,"
                 + "\"defCodes\":[\"" + DEF + "\"],\"conditions\":" + conditions + "}")).orElseThrow();

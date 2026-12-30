@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.gate;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
@@ -148,7 +148,7 @@ public class ToolTargetResolver {
             return null;
         }
         try {
-            return AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+            return ProtocolJson.readTree(argumentsJson);
         } catch (Exception ex) {
             log.warn("Failed to parse tool target arguments", ex);
             return null;

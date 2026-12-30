@@ -356,15 +356,17 @@ class ExportStartFormTest {
     }
 
     @Test
-    void exportArgumentsWriteTaskIdAndRevisionAsDecimalStringsOnPrepareAndConfirm() {
+    void exportArgumentsWriteNumericTaskIdAndRevisionAsDecimalStringOnPrepareAndConfirm() throws Exception {
         Task task = exportTask();
         JobService jobService = mock(JobService.class);
         ToolPreflightService preflight = hostPreflight(jobService, task, null);
 
-        JsonNode prepared = read(preflight.prepareExport("session-export", RUN_ID, "{\"taskId\":42}",
-                AiContext.empty()));
-        assertThat(prepared.path("taskId").isTextual()).as("prepare 写回 taskId 必须是十进制字符串").isTrue();
-        assertThat(prepared.path("taskId").asText()).isEqualTo("42");
+        String preparedRaw = preflight.prepareExport("session-export", RUN_ID,
+                "{\"taskId\":42,\"free\":1.2300}", AiContext.empty());
+        JsonNode prepared = read(preparedRaw);
+        assertThat(prepared.path("taskId").isNumber()).as("prepare 写回 taskId 必须是 JSON number").isTrue();
+        assertThat(prepared.path("taskId").asLong()).isEqualTo(42L);
+        assertThat(preparedRaw).as("prepare 重写树必须保留协议 decimal scale").contains("\"free\":1.2300");
         assertThat(prepared.path("revision").isTextual()).as("prepare 写回 revision 必须是十进制字符串").isTrue();
         assertThat(prepared.path("revision").asText()).isEqualTo("7");
         assertThat(prepared.path("schema")).isNotEmpty();
@@ -372,16 +374,27 @@ class ExportStartFormTest {
 
         ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(List.of(
                 new ExportJobInput.Item("CURRENCY", Map.of("code", "CNY"))), 9L);
-        JsonNode confirmedArguments = read(
-                ToolPreflightService.confirmedExportArguments(prepared.toString(), confirmed));
+        String confirmedRaw = ToolPreflightService.confirmedExportArguments(preparedRaw, confirmed);
+        JsonNode confirmedArguments = read(confirmedRaw);
 
-        assertThat(confirmedArguments.path("taskId").isTextual()).as("confirmed 写回 taskId 必须是十进制字符串").isTrue();
-        assertThat(confirmedArguments.path("taskId").asText()).isEqualTo("42");
+        assertThat(confirmedArguments.path("taskId").isNumber()).as("confirmed 写回 taskId 必须是 JSON number").isTrue();
+        assertThat(confirmedArguments.path("taskId").asLong()).isEqualTo(42L);
+        assertThat(confirmedRaw).as("confirmed 重写树必须保留协议 decimal scale").contains("\"free\":1.2300");
         assertThat(confirmedArguments.path("revision").isTextual()).as("confirmed 写回 revision 必须是十进制字符串").isTrue();
         assertThat(confirmedArguments.path("revision").asText()).isEqualTo("9");
         assertThat(confirmedArguments.path("items")).isEqualTo(confirmedArguments.path("currentValues"));
         assertThat(confirmedArguments.path("items").get(0).path("conditions").path("code").asText()).isEqualTo("CNY");
         assertThat(confirmedArguments.path("fingerprint").asText()).startsWith("sha256:");
+    }
+
+    @Test
+    void hostExportArgumentsWriteTaskIdAsJsonNumber() throws Exception {
+        java.lang.reflect.Method method = ExportStartForm.class.getDeclaredMethod("exportArguments", long.class);
+        method.setAccessible(true);
+
+        String arguments = (String) method.invoke(null, TASK_ID);
+
+        assertThat(arguments).isEqualTo("{\"taskId\":42}");
     }
 
     @Test

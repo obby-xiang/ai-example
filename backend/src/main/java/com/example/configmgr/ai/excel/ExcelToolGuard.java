@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.excel;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.form.FormIssue;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
@@ -955,7 +955,7 @@ public class ExcelToolGuard implements FrontendToolGuard {
             return null;
         }
         try {
-            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
+            JsonNode node = ProtocolJson.readTree(json);
             return node != null && node.isObject() ? node : null;
         } catch (Exception notJson) {
             log.warn("Excel tool JSON parse failed; rejecting (fail-closed) tool={} context={}", toolName, context,

@@ -154,6 +154,20 @@ class ResilientChatServiceParkTest {
 	}
 
 	@Test
+	void hostToolResultFactLineReadsJsonWithoutChangingUserMessageText() {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("host-start-review-run-service-park");
+		pending.setName(AiToolNames.START_REVIEW);
+		pending.setResultText("{\"taskId\":7,\"reviewerId\":\"102\",\"reviewerName\":\"复核人02\","
+				+ "\"reviewStatus\":\"PENDING_REVIEW\",\"currentStep\":\"REVIEW\",\"reviewPrecheckJobId\":41}");
+
+		String line = ReflectionTestUtils.invokeMethod(this.service, "hostToolFactLine", pending, "");
+
+		assertThat(line).isEqualTo(
+				"- 复核：taskId=7，reviewerId=102，reviewerName=复核人02，reviewStatus=PENDING_REVIEW，currentStep=REVIEW，reviewPrecheckJobId=41");
+	}
+
+	@Test
 	void parkedTurnEndsSilentlyWithoutTerminalFrameOrRetry() {
 		when(this.chatModel.stream(any(Prompt.class)))
 			.thenReturn(Flux.error(new RunParkedException(RUN_ID, "call-1", "CONFIRM")));

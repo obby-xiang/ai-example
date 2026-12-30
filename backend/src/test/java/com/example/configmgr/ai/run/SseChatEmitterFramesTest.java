@@ -100,7 +100,24 @@ class SseChatEmitterFramesTest {
         this.emitter.toolStart(pending("call-9"));
 
         List<Map<String, Object>> archived = archivedFrames();
-        assertThat(archived.get(archived.size() - 1)).containsEntry("seq", 42L);
+        assertThat(archived.get(archived.size() - 1))
+                .containsEntry("seq", 42L)
+                .containsEntry("args", "{\"taskId\":\"7\"}");
+    }
+
+    @Test
+    void suspendedFrameProjectsNumericTaskIdToDisplayString() {
+        PendingToolCall pending = pending("call-suspended");
+
+        this.emitter.suspended(List.of(pending), "state-key", "pending-key", "writer");
+
+        Map<String, Object> frame = archivedFrames().getLast();
+        assertThat(frame).containsEntry("type", "suspended");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> calls = (List<Map<String, Object>>) frame.get("toolCalls");
+        assertThat(calls).singleElement().satisfies(call -> assertThat(call)
+                .containsEntry("arguments", "{\"taskId\":\"7\"}"));
+        assertThat(pending.getArguments()).as("canonical 保持 number").isEqualTo("{\"taskId\":7}");
     }
 
     // ── T4：expiresAt ────────────────────────────────────────────────────────
@@ -125,8 +142,8 @@ class SseChatEmitterFramesTest {
                 .containsKeys("type", "seq", "atMs", "preflight")
                 .containsEntry("toolCallId", "call-1")
                 .containsEntry("name", "start_export")
-                .containsEntry("args", "{\"taskId\":7}")
-                .containsEntry("summary", "{\"taskId\":7}")
+                .containsEntry("args", "{\"taskId\":\"7\"}")
+                .containsEntry("summary", "{\"taskId\":\"7\"}")
                 .doesNotContainKey("irreversible")
                 .doesNotContainKey("expiresAt")
                 .doesNotContainKey("timeoutSeconds")
@@ -136,7 +153,7 @@ class SseChatEmitterFramesTest {
         assertThat(archived.get(1)).containsKeys("type", "seq", "atMs")
                 .containsEntry("toolCallId", "call-2")
                 .containsEntry("name", "start_export")
-                .containsEntry("args", "{\"taskId\":7}")
+                .containsEntry("args", "{\"taskId\":\"7\"}")
                 .containsEntry("timeoutSeconds", 30)
                 .doesNotContainKey("callback");
         assertThat(archived.get(2)).as("generative_form 无上限：键不出现（与 confirm_request 同口径）")

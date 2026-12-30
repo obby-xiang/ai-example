@@ -604,7 +604,11 @@ public final class TranscriptEntries {
             return null;
         }
         try {
-            JsonNode arguments = JSON_DOCUMENT_READER.readValue(argumentsJson);
+            JsonNode validated = JSON_DOCUMENT_READER.readValue(argumentsJson);
+            if (validated == null || !validated.isObject()) {
+                return null;
+            }
+            JsonNode arguments = JSON_DOCUMENT_READER.readValue(PendingToolCall.displayArguments(argumentsJson));
             if (arguments == null || !arguments.isObject()) {
                 return null;
             }
@@ -796,7 +800,8 @@ public final class TranscriptEntries {
         }
         List<TranscriptEntry.ToolCallView> calls = new ArrayList<>(assistant.getToolCalls().size());
         for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
-            calls.add(new TranscriptEntry.ToolCallView(call.id(), call.type(), call.name(), call.arguments()));
+            calls.add(new TranscriptEntry.ToolCallView(call.id(), call.type(), call.name(),
+                    PendingToolCall.displayArguments(call.arguments())));
         }
         return calls;
     }

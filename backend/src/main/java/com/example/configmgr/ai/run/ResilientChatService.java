@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiConfigService;
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
@@ -5646,7 +5646,7 @@ public class ResilientChatService {
             return null;
         }
         try {
-            JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
+            JsonNode root = ProtocolJson.readTree(raw);
             return root != null && root.isObject() ? root : null;
         } catch (JsonProcessingException ex) {
             log.warn("long-term memory fact JSON unreadable toolCallId={}", pending.getToolCallId(), ex);

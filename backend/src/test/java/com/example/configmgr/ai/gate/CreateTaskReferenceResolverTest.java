@@ -64,6 +64,21 @@ class CreateTaskReferenceResolverTest {
     }
 
     @Test
+    void canonicalArgumentsPreserveExactDecimalScaleLongAndJsonNull() {
+        CreateTaskReferenceResolver resolver = resolver(() -> List.of(currency("CNY", "USD")));
+
+        CreateTaskReferenceResolver.Resolution resolution = resolver.resolve("""
+                {"type":"EXPORT","defCodes":[],"conditions":{},"free":{"amount":1.2300,"big":9007199254740993,"nil":null}}
+                """);
+
+        assertThat(resolution.status()).isEqualTo(Status.RESOLVED);
+        assertThat(resolution.canonicalArguments()).contains("\"amount\":1.2300");
+        assertThat(resolution.canonicalArguments()).contains("\"big\":9007199254740993");
+        assertThat(resolution.canonicalArguments()).contains("\"nil\":null");
+        assertThat(resolution.canonicalArguments()).doesNotContain("\"big\":\"9007199254740993\"");
+    }
+
+    @Test
     void normalizesFullwidthAndCaseVariantsToCatalogCanonicalCodes() {
         SlotDefinition tax = new SlotDefinition("MERP_HTAX_SS_140", "税则配置",
                 List.of(new SlotField("code", "编码", true, List.of())));

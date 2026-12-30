@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -165,7 +166,7 @@ public final class TruncationContract {
         marker.put(NOTICE_FIELD, notice);
         marker.put(PREVIEW_FIELD, StringUtils.defaultString(preview));
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(marker);
+            return ProtocolJson.WRITER.writeValueAsString(marker);
         } catch (Exception ex) {
             // 只有 String/Integer/Boolean，序列化不可能失败；兜底给一份最小合法 JSON
             log.warn("truncation marker serialization failed; using minimal JSON marker originalChars={} returnedChars={} previewLength={} noticeLength={}",

@@ -165,6 +165,20 @@ class ResumeReasoningMetadataTest {
 		assertThat(pairingOf(history)).isEqualTo(CALL_ID);
 	}
 
+	/** 续跑重建只读 canonical arguments，不得经过前端展示投影（taskId 仍为 number、小数 scale 保真）。 */
+	@Test
+	void rebuildAssistantKeepsCanonicalArgumentsWithoutDisplayProjection() {
+		RunSnapshot snapshot = new RunSnapshot();
+		PendingToolCall item = entry();
+		item.setArguments("{\"taskId\":123,\"free\":1.2300}");
+		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(item)));
+
+		AssistantMessage assistant = ResumeService.rebuildAssistant(snapshot);
+
+		assertThat(assistant.getToolCalls()).singleElement()
+			.satisfies(call -> assertThat(call.arguments()).isEqualTo("{\"taskId\":123,\"free\":1.2300}"));
+	}
+
 	/** 存储层：{@code saveSuspended} 的 metadata 是<b>不透明 JSON</b>，落库/回读逐键相等。 */
 	@Test
 	void saveSuspendedPersistsTheWholeMetadataMapOpaquely() throws Exception {

@@ -2,6 +2,7 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
@@ -104,6 +105,20 @@ class SpToolCallingManagerPendingArgumentsTest {
         assertThat(bind(original, "导出CONFIG_CODE").getArguments()).isEqualTo(empty);
         assertThat(bind(original, "create an export task").getArguments()).isEqualTo(empty);
         assertThat(bind(original, "今天天气如何").getArguments()).isEqualTo(empty);
+    }
+
+    @Test
+    void canonicalArgumentsPreserveExactDecimalScaleLongAndJsonNull() {
+        String original = "{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],"
+                + "\"conditions\":{\"fields\":[{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\"}]},"
+                + "\"free\":{\"amount\":1.2300,\"big\":9007199254740993,\"nil\":null}}";
+
+        PendingToolCall pending = bind(original, "普通问答");
+
+        assertThat(pending.getArguments()).contains("\"amount\":1.2300");
+        assertThat(pending.getArguments()).contains("\"big\":9007199254740993");
+        assertThat(pending.getArguments()).contains("\"nil\":null");
+        assertThat(pending.getArguments()).doesNotContain("\"big\":\"9007199254740993\"");
     }
 
     @Test
@@ -359,6 +374,24 @@ class SpToolCallingManagerPendingArgumentsTest {
         PendingToolCall pending = bind("{\"taskType\":\"EXPORT\",\"defCodes\":[],\"openWizard\":\"yes\",\"conditions\":{}}", "普通问答");
         assertThat(read(pending.getArguments()).has("type")).isFalse();
         assertThat(RunContextRefresher.isOpenWizard(pending.getArguments())).isFalse();
+    }
+
+    @Test
+    void toolCallViewsProjectNumericTaskIdForFrontendTranscript() throws Exception {
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId("call-view");
+        pending.setName("start_export");
+        pending.setArguments("{\"taskId\":123,\"free\":1.2300}");
+        java.lang.reflect.Method method = SpToolCallingManager.class.getDeclaredMethod("toolCallViews", List.class);
+        method.setAccessible(true);
+
+        @SuppressWarnings("unchecked")
+        List<TranscriptEntry.ToolCallView> views = (List<TranscriptEntry.ToolCallView>) method.invoke(null,
+                List.of(pending));
+
+        assertThat(views).singleElement()
+                .satisfies(view -> assertThat(view.arguments()).isEqualTo("{\"taskId\":\"123\",\"free\":1.2300}"));
+        assertThat(pending.getArguments()).isEqualTo("{\"taskId\":123,\"free\":1.2300}");
     }
 
     private PendingToolCall bind(String arguments, String userText) {

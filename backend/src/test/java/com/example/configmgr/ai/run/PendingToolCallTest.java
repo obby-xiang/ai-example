@@ -1,11 +1,17 @@
 package com.example.configmgr.ai.run;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -112,5 +118,123 @@ class PendingToolCallTest {
         assertThat(call.getPreflight()).as("源 Map 后改不影响条目").containsKey("target");
         assertThatThrownBy(() -> call.getPreflight().put("other", 1))
                 .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void protocolIdentityFieldsKeepExactTextOnDeserialization() throws Exception {
+        String raw = "{\"toolCallId\":\" call_1 \",\"name\":\" start_export \","
+                + "\"type\":\" function \",\"arguments\":\"{}\"}";
+
+        PendingToolCall call = this.mapper.readValue(raw, PendingToolCall.class);
+
+        assertThat(call.getToolCallId()).isEqualTo(" call_1 ");
+        assertThat(call.getName()).isEqualTo(" start_export ");
+        assertThat(call.getType()).isEqualTo(" function ");
+    }
+
+    @Test
+    void displayArgumentsProjectsRootNumericTaskIdWithoutChangingCanonical() throws Exception {
+        String canonical = "{\"taskId\":123,\"nested\":{\"taskId\":456},\"amount\":1.2300,\"kept\":null}";
+        PendingToolCall call = new PendingToolCall();
+        call.setArguments(canonical);
+
+        String display = displayArguments(call);
+
+        assertThat(display).isEqualTo(
+                "{\"taskId\":\"123\",\"nested\":{\"taskId\":456},\"amount\":1.2300,\"kept\":null}");
+        assertThat(call.getArguments()).isEqualTo(canonical);
+        assertThat(call.asMap()).containsEntry("arguments", display);
+        assertThat(this.mapper.writeValueAsString(call)).doesNotContain("displayArguments");
+        Method method = PendingToolCall.class.getMethod("displayArguments");
+        assertThat(method.isAnnotationPresent(com.fasterxml.jackson.annotation.JsonIgnore.class)).isTrue();
+    }
+
+    @Test
+    void displayArgumentsFallsBackForNonObjectAndNonNumericTaskId() throws Exception {
+        for (String raw : List.of("[]", "\"x\"", "{\"taskId\":\"123\"}",
+                "{\"nested\":{\"taskId\":123}}")) {
+            PendingToolCall call = new PendingToolCall();
+            call.setArguments(raw);
+            assertThat(displayArguments(call)).as(raw).isEqualTo(raw);
+        }
+    }
+
+    @Test
+    void displayArgumentsInvalidJsonKeepsOriginalAndWarnsWithoutRawJson() throws Exception {
+        Logger logger = (Logger) LoggerFactory.getLogger(PendingToolCall.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        String raw = "{\"taskId\":123,\"secret\":\"do-not-log\"";
+        try {
+            PendingToolCall call = new PendingToolCall();
+            call.setArguments(raw);
+
+            assertThat(displayArguments(call)).isEqualTo(raw);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+        assertThat(appender.list).singleElement().satisfies(event -> {
+            assertThat(event.getLevel()).isEqualTo(Level.WARN);
+            assertThat(event.getFormattedMessage()).contains("argumentsLength=").doesNotContain("do-not-log");
+            assertThat(event.getThrowableProxy()).isNotNull();
+        });
+    }
+
+    @Test
+    void displayArgumentsMultiRootJsonKeepsOriginalAndWarnsWithoutRawJson() throws Exception {
+        Logger logger = (Logger) LoggerFactory.getLogger(PendingToolCall.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        String raw = "{\"taskId\":123} {\"taskId\":456}";
+        try {
+            PendingToolCall call = new PendingToolCall();
+            call.setArguments(raw);
+
+            assertThat(displayArguments(call)).isEqualTo(raw);
+            assertThat(call.getArguments()).isEqualTo(raw);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+        assertThat(appender.list).singleElement().satisfies(event -> {
+            assertThat(event.getLevel()).isEqualTo(Level.WARN);
+            assertThat(event.getFormattedMessage()).contains("argumentsLength=")
+                    .doesNotContain("taskId").doesNotContain("{");
+            assertThat(event.getThrowableProxy()).isNotNull();
+        });
+    }
+
+    @Test
+    void displayArgumentsTrailingTextKeepsOriginalAndWarnsWithoutRawJson() throws Exception {
+        Logger logger = (Logger) LoggerFactory.getLogger(PendingToolCall.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        String raw = "{\"taskId\":123} trailing-text";
+        try {
+            PendingToolCall call = new PendingToolCall();
+            call.setArguments(raw);
+
+            assertThat(displayArguments(call)).isEqualTo(raw);
+            assertThat(call.getArguments()).isEqualTo(raw);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+        assertThat(appender.list).singleElement().satisfies(event -> {
+            assertThat(event.getLevel()).isEqualTo(Level.WARN);
+            assertThat(event.getFormattedMessage()).contains("argumentsLength=")
+                    .doesNotContain("taskId").doesNotContain("trailing-text");
+            assertThat(event.getThrowableProxy()).isNotNull();
+        });
+    }
+
+    private static String displayArguments(PendingToolCall call) throws Exception {
+        Method method = PendingToolCall.class.getMethod("displayArguments");
+        method.setAccessible(true);
+        return (String) method.invoke(call);
     }
 }

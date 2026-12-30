@@ -1,6 +1,5 @@
 package com.example.configmgr.ai.form;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.common.GraphemeText;
 import com.example.configmgr.task.entity.Reviewer;
@@ -151,7 +150,7 @@ public final class ReviewAssignmentForm {
         result.put("reviewPrecheckJobId", task.getReviewPrecheckJobId() == null ? null
                 : String.valueOf(task.getReviewPrecheckJobId()));
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(result);
+            return ProtocolJson.WRITER.writeValueAsString(result);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize review assignment result", ex);
         }

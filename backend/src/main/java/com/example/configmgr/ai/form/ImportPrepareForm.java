@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.form;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.ToolPreflightService;
@@ -279,7 +279,7 @@ public class ImportPrepareForm extends HostForm {
 
     private static String arguments(long taskId) {
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(Map.of("taskId", taskId));
+            return ProtocolJson.WRITER.writeValueAsString(Map.of("taskId", taskId));
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to serialize import precheck arguments", ex);
         }

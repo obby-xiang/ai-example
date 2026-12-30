@@ -312,6 +312,52 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
+	void exportInputAndConfirmedArgumentsPreserveDecimalScaleAndNumericTaskId() {
+		String input = "{\"taskId\":\"42\",\"revision\":\"2\",\"fingerprint\":\"sha256:x\","
+				+ "\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{\"rate\":1.2300}}]}";
+
+		ExportJobInput parsed = ToolPreflightService.readExportInput(input);
+		assertThat(parsed.taskId()).isEqualTo(42L);
+		assertThat(parsed.items().getFirst().conditions().get("rate").toString()).isEqualTo("1.2300");
+
+		ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(List.of(
+				new ExportJobInput.Item("CURRENCY", Map.of("rate", new java.math.BigDecimal("1.2300")))), 3L);
+		String confirmedArgs = ToolPreflightService.confirmedExportArguments(input, confirmed);
+
+		assertThat(confirmedArgs).contains("\"taskId\":42").doesNotContain("\"taskId\":\"42\"");
+		assertThat(confirmedArgs).contains("\"revision\":\"3\"");
+		assertThat(confirmedArgs).contains("\"rate\":1.2300");
+	}
+
+	@Test
+	void exportFingerprintUsesExactProtocolCanonicalNumbers() {
+		List<ExportJobInput.Item> exact = List.of(new ExportJobInput.Item("CURRENCY",
+				Map.of("rate", new java.math.BigDecimal("1.2300"))));
+		List<ExportJobInput.Item> stripped = List.of(new ExportJobInput.Item("CURRENCY",
+				Map.of("rate", new java.math.BigDecimal("1.23"))));
+		String canonical = "[{\"defCode\":\"CURRENCY\",\"conditions\":{\"rate\":1.2300}}]";
+		String expected = "sha256:" + org.apache.commons.codec.digest.DigestUtils.sha256Hex("5\n" + canonical);
+
+		assertThat(ToolPreflightService.exportFingerprint(5L, exact)).isEqualTo(expected);
+		assertThat(ToolPreflightService.exportFingerprint(5L, stripped)).isNotEqualTo(expected);
+	}
+
+	@Test
+	void createTaskConditionsMapPreservesDecimalScale() {
+		DefinitionService definitions = mock(DefinitionService.class);
+		when(definitions.findAll()).thenReturn(List.of(configDefinition("CURRENCY")));
+		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
+
+		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
+				"{\"taskType\":\"EXPORT\",\"defCodes\":[\"CURRENCY\"],\"conditions\":{\"fields\":["
+						+ "{\"fieldCode\":\"code\",\"operator\":\"EQ\",\"value\":\"CNY\",\"weight\":1.2300}]}}",
+				AiContext.empty());
+
+		assertThat(report.pass()).isTrue();
+		assertThat(String.valueOf(report.target().get("conditions"))).contains("1.2300");
+	}
+
+	@Test
 	void typeMismatchFails() {
 		// 任务本身是导入任务，却要发导出作业
 		stubTask(task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE));

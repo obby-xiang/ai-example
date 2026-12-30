@@ -3507,7 +3507,7 @@ public class SseChatEmitter {
         frame.put("toolCallId", pending.getToolCallId());
         frame.put("name", pending.getName());
         frame.put("kind", pending.getKind());
-        frame.put("args", pending.getArguments());
+        frame.put("args", pending.displayArguments());
         emit(frame);
     }
 
@@ -3660,8 +3660,8 @@ public class SseChatEmitter {
         Map<String, Object> frame = frame("confirm_request");
         frame.put("toolCallId", pending.getToolCallId());
         frame.put("name", pending.getName());
-        frame.put("args", pending.getArguments());
-        frame.put("summary", pending.getArguments());
+        frame.put("args", pending.displayArguments());
+        frame.put("summary", pending.displayArguments());
         // F5：只读预检报告随请求帧下发（契约可选字段；缺省 null = 不带预检报告）
         frame.put("preflight", pending.getPreflight());
         emit(frame);
@@ -3694,7 +3694,7 @@ public class SseChatEmitter {
         Map<String, Object> frame = frame("frontend_tool_request");
         frame.put("toolCallId", pending.getToolCallId());
         frame.put("name", pending.getName());
-        frame.put("args", pending.getArguments());
+        frame.put("args", pending.displayArguments());
         if (timeoutSeconds != null) {
             frame.put("timeoutSeconds", timeoutSeconds);
             // T4 同口径（纯增量）：有时限的前端工具一并给出绝对时钟，前端不必用本地常量推断到期时刻。

@@ -4,8 +4,8 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
-import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.context.CompactionFuse;
 import com.example.configmgr.ai.context.ContextEstimator;
 import com.example.configmgr.ai.context.ContextLimitResolver;
@@ -65,7 +65,10 @@ import com.example.configmgr.export.filter.ExportJobInputStore;
 import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
@@ -266,6 +269,10 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 回退工具超时执行器关闭时等待在飞调用收尾的上界（毫秒）。
      */
     private static final long TOOL_TIMEOUT_SHUTDOWN_MILLIS = 2_000L;
+
+    private static final ObjectReader MODEL_ARGUMENTS_READER = ProtocolJson.READER
+            .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .with(JsonNodeFactory.withExactBigDecimals(true));
 
     private static final RunContextScope.Scope NO_RECORD_SCOPE = () -> {
     };
@@ -991,7 +998,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private static String normalizeCreateTaskType(String argumentsJson) {
         try {
-            JsonNode parsed = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+            JsonNode parsed = MODEL_ARGUMENTS_READER.readTree(argumentsJson);
             if (!(parsed instanceof ObjectNode root)) {
                 return argumentsJson;
             }
@@ -1000,7 +1007,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (taskTypeNode == null || taskTypeNode.isNull()) {
                 root.put("taskType", "EXPORT");
             }
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(root);
+            return ProtocolJson.WRITER.writeValueAsString(root);
         } catch (Exception ex) {
             log.warn("Failed to normalize create_task type in tool arguments; keeping original", ex);
             return argumentsJson;
@@ -1009,7 +1016,7 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private static boolean isImportCreateTask(String argumentsJson) {
         try {
-            JsonNode parsed = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
+            JsonNode parsed = MODEL_ARGUMENTS_READER.readTree(argumentsJson);
             JsonNode type = parsed == null ? null : parsed.get("taskType");
             return type != null && type.isTextual() && Strings.CI.equals("IMPORT", type.asText());
         } catch (Exception ex) {
@@ -5548,7 +5555,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             calls.add(new TranscriptEntry.ToolCallView(pending.getToolCallId(),
                     ObjectUtils.getIfNull(pending.getType(), "function"), pending.getName(),
-                    pending.getArguments()));
+                    pending.displayArguments()));
         }
         return calls;
     }

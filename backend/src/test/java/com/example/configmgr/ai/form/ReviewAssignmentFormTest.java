@@ -106,7 +106,10 @@ class ReviewAssignmentFormTest {
         task.setReviewStatus(ReviewStatus.PENDING_REVIEW);
         task.setReviewPrecheckJobId(88L);
 
-        JsonNode json = AiJsonUtils.OBJECT_MAPPER.readTree(ReviewAssignmentForm.successResultJson(task));
+        String raw = ReviewAssignmentForm.successResultJson(task);
+        assertThat(raw).isEqualTo("{\"taskId\":\"61\",\"reviewerId\":\"102\",\"reviewerName\":\"复核人02\","
+                + "\"reviewStatus\":\"PENDING_REVIEW\",\"currentStep\":\"REVIEW\",\"reviewPrecheckJobId\":\"88\"}");
+        JsonNode json = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
 
         assertThat(json.path("taskId").asText()).isEqualTo("61");
         assertThat(json.path("reviewerId").asText()).isEqualTo("102");

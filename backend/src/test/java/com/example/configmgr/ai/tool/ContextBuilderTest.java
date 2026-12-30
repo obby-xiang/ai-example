@@ -8,6 +8,7 @@ import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -187,6 +188,24 @@ class ContextBuilderTest {
         assertThatThrownBy(() -> explicitBuilder.readTask(AiContext.of("tasks", null, null, 7L, Map.of())))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("db down");
+    }
+
+    @Test
+    void typicalWorkspaceExtraRenderingRemainsEquivalentThroughPromptPayload() {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("pageId", "export");
+        extra.put("dataVersion", 14);
+        extra.put("selectedDefs", List.of("CURRENCY", "COUNTRY"));
+
+        String rendered = builder.renderExtra(extra);
+        String contextMessage = builder.buildContextMessage(AiContext.of("export", null, null, null, extra));
+
+        assertThat(rendered)
+                .isEqualTo("{pageId=export, selectedDefs=[\"CURRENCY\",\"COUNTRY\"], dataVersion=14}");
+        assertThat(contextMessage)
+                .contains("额外上下文: " + rendered)
+                .contains("pageId=export")
+                .doesNotContain("pageId=\"export\"");
     }
 
     @Test

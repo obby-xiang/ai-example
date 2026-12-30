@@ -18,6 +18,7 @@ import com.example.configmgr.task.entity.Task;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
@@ -243,6 +244,36 @@ class AiControllerHistoryTranscriptTest {
 				.andExpect(jsonPath("$.data.messages[0].segments[0].endedAt").value("3000"))
 				.andExpect(jsonPath("$.data.messages[0].segments[0].lastFrameAt").isString())
 				.andExpect(jsonPath("$.data.messages[0].segments[0].lastFrameAt").value("2500"));
+	}
+
+	@Test
+	void historyProjectsNumericTaskIdInToolCallsAndSubmittedValues() throws Exception {
+		String arguments = "{\"taskId\":123,\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{}}],"
+				+ "\"revision\":\"2\",\"fingerprint\":\"sha256:abc\"}";
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("c-export");
+		pending.setName("start_export");
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setStatus(PendingToolCall.APPROVED);
+		pending.setArguments(arguments);
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.APPROVED);
+		AssistantMessage assistant = AssistantMessage.builder().content("")
+				.toolCalls(List.of(new AssistantMessage.ToolCall("c-export", "function", "start_export", arguments)))
+				.properties(Map.of("toolCallStates", Map.of("c-export", state))).build();
+		List<TranscriptEntry> entries = TranscriptEntries.fromRunTerminal(List.of(assistant),
+				Map.of("c-export", pending), "run-a", 1L, true,
+				Map.of("c-export", PendingToolCall.APPROVED), id -> false);
+		stubPage(entries, 1L, null, false);
+
+		mockMvc().perform(get("/api/ai/history/1001"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.messages[0].toolCalls[0].arguments")
+						.value("{\"taskId\":\"123\",\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{}}],"
+								+ "\"revision\":\"2\",\"fingerprint\":\"sha256:abc\"}"))
+				.andExpect(jsonPath("$.data.messages[0].toolCallStates.c-export.submittedValues")
+						.value(org.hamcrest.Matchers.containsString("\"taskId\":\"123\"")))
+				.andExpect(jsonPath("$.data.messages[0].toolCallStates.c-export.submittedValues")
+						.value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("\"taskId\":123"))));
 	}
 
 	@Test

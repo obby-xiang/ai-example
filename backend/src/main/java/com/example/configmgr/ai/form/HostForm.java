@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.form;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
@@ -92,7 +92,7 @@ abstract class HostForm {
         arguments.put("form", form);
         String json;
         try {
-            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(arguments);
+            json = ProtocolJson.WRITER.writeValueAsString(arguments);
         } catch (Exception ex) {
             log.warn("host form serialization failed; not sent this time", ex);
             return Optional.empty();
@@ -455,7 +455,7 @@ abstract class HostForm {
             return null;
         }
         try {
-            return AiJsonUtils.OBJECT_MAPPER.readTree(json);
+            return ProtocolJson.readTree(json);
         } catch (Exception ex) {
             log.warn("host form JSON arguments could not be parsed; treating as absent", ex);
             return null;

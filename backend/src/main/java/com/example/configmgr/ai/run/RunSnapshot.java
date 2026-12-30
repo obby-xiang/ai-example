@@ -231,6 +231,8 @@ public class RunSnapshot {
      */
     @JsonProperty("context")
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    @JsonSerialize(using = ProtocolJson.MapSerializer.class)
+    @JsonDeserialize(using = ProtocolJson.MapDeserializer.class)
     private Map<String, Object> context = new LinkedHashMap<>();
 
     @JsonProperty("contextPresent")

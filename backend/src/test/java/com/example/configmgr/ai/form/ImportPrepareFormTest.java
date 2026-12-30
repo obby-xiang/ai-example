@@ -19,6 +19,7 @@ import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -98,8 +99,9 @@ class ImportPrepareFormTest {
         assertThat(parked.getKind()).isEqualTo(PendingToolCall.KIND_CONFIRM);
         assertThat(parked.isHostIssued()).isTrue();
         assertThat(parked.getToolCallId()).isEqualTo(ImportPrepareForm.toolCallId(RUN_ID, TASK_ID));
-        assertThat(AiJsonUtils.OBJECT_MAPPER.readTree(parked.getArguments()).path("taskId").asLong())
-                .isEqualTo(TASK_ID);
+        JsonNode taskId = AiJsonUtils.OBJECT_MAPPER.readTree(parked.getArguments()).path("taskId");
+        assertThat(taskId.isNumber()).as("宿主 start_precheck 参数 taskId 必须是 JSON number").isTrue();
+        assertThat(taskId.asLong()).isEqualTo(TASK_ID);
         assertThat(parked.getPreflight()).containsEntry("reportHash", "hash-ok");
     }
 

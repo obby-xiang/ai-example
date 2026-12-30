@@ -276,6 +276,22 @@ class ToolResultLimiterTest {
     }
 
     @Test
+    void jsonMarkerKeepsExactProtocolJsonFieldShapeAndEscaping() throws Exception {
+        String json = TruncationContract.jsonMarker("预览\n\"x\"", 123, "截断说明");
+
+        assertThat(json).isEqualTo("{\"truncated\":true,\"strategy\":\"head\",\"originalChars\":123,"
+                + "\"returnedChars\":" + json.length()
+                + ",\"notice\":\"截断说明\",\"preview\":\"预览\\n\\\"x\\\"\"}");
+        JsonNode marker = com.example.configmgr.ai.config.ProtocolJson.READER.readTree(json);
+        assertThat(marker.path("truncated").asBoolean()).isTrue();
+        assertThat(marker.path("strategy").asText()).isEqualTo("head");
+        assertThat(marker.path("originalChars").asInt()).isEqualTo(123);
+        assertThat(marker.path("returnedChars").asInt()).isEqualTo(json.length());
+        assertThat(marker.path("notice").asText()).isEqualTo("截断说明");
+        assertThat(marker.path("preview").asText()).isEqualTo("预览\n\"x\"");
+    }
+
+    @Test
     void structuredResultWithinBudgetIsUntouched() {
         String json = "{\"rows\":[{\"code\":\"C-1\"}],\"total\":1}";
 
