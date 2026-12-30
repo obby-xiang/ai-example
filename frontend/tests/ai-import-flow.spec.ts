@@ -692,7 +692,7 @@ describe('start_precheck 准备卡取消操作', () => {
     expect(api.frontendToolResult).not.toHaveBeenCalled()
   })
 
-  it('切到别的任务后旧卡点击取消：不调用 decide/ai.confirm（零 API）', async () => {
+  it('切到别的任务后旧卡取消仍走 decide(false)：无 stale、不保存业务值', async () => {
     const store = useAiStore()
     const workspace = useWorkspaceStore()
     workspace.enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: 7})
@@ -722,17 +722,22 @@ describe('start_precheck 准备卡取消操作', () => {
     } as never)
     await waitUntil(() => wrapper.find('[data-testid="import-prepare-card"]').exists())
 
-    // 工作区切到别的任务：旧卡进入 stale 态
+    // 工作区切到别的任务：旧卡不再进入 stale 或禁用，取消仍按同一 toolCallId 走 decide(false)
     workspace.enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99'})
     await flushPromises()
+    expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(false)
     const cancelButton = wrapper.get('[data-testid="import-prepare-cancel"]')
-    expect(cancelButton.attributes('disabled')).toBeDefined()
+    expect(cancelButton.attributes('disabled')).toBeUndefined()
     await cancelButton.trigger('click')
+    await waitUntil(() => api.confirm.mock.calls.length === 1)
     await flushPromises()
 
-    expect(api.confirm).not.toHaveBeenCalled()
+    expect(api.confirm.mock.calls[0]?.[0]).toMatchObject({toolCallId: 'precheck-cancel-inactive', approved: false})
     expect(tasks.uploadFile).not.toHaveBeenCalled()
     expect(api.frontendToolResult).not.toHaveBeenCalled()
+    const part = findToolPartOf(store, 'precheck-cancel-inactive')
+    expect(part).toMatchObject({status: 'rejected', decision: 'rejected'})
+    expect(part?.submittedValues).toBeUndefined()
   })
 })
 

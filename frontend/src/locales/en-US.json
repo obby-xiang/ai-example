@@ -409,7 +409,6 @@
       "fileErrorModeMismatch": "The file does not match the current upload mode. Remove it and choose again.",
       "fileErrorRequirements": "The file does not meet the upload requirements.",
       "fileErrorUploadFailed": "Upload failed. Try again.",
-      "taskSwitched": "The task has changed; this card no longer accepts actions for the current task.",
       "reconciling": "Reconciling uploaded files…",
       "reconcileUnknown": "Uploaded file results are unknown (file list could not be read). Refresh to verify.",
       "loadFailed": "Failed to load the task configuration and file list. Please retry.",

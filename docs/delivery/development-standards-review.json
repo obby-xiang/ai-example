@@ -409,6 +409,82 @@
           "reason": "提交官逐文件逐 hunk 核对最终暂存区 19 文件（18 业务+测试文档 §50），确认范围仅 7 生产+11 测试+文档；K3 终审 final-k3-review.md APPROVED 与 scope-amendment-k3-review.md 一致；后端 RED 62/4F/0E→GREEN 62/0F/0E/0S BUILD SUCCESS、返修未改 Java；前端最终 return-fix2-green.log 3 failed/8 passed 文件、105 failed/444 passed（549），失败名与 baseline-main.log 双向差集为空且明确非全绿；return-fix2-typecheck.log exit_code=0；commit-compile.log 实际编译 416 源文件 BUILD SUCCESS；IDEA reformat 无变化；真实模型/浏览器/Redis/数据库/服务、全量测试、mvn clean、IDEA Inspect、CI PASS 全部 NOT_RUN，未外推为真实回归通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:aff0485fc300a2badc262544c2a3a9cc1901d3711a907a02814aa64e99429e29",
+      "status": "reviewed",
+      "reason": "提交官 agent-301（DeepSeek/deepseek-flash）对批次3最终暂存区逐文件逐 hunk 复核：9 个暂存文件为 4 个允许生产文件、3 个直接测试文件与统一测试文档 §51；v4 covered 5 项（4 生产+测试文档），3 个测试文件按规则排除。已核对批次3终审 final-k3-review.md 与 review.md 均为 APPROVED；改动仅为删除 ImportPrepareCard 工作区实时守卫/stale 及 selectionFactLine 结构化 mismatch fallback，未改公共上传接口、ConfirmGate、/chat、问题3提示逻辑或 GitHub Workflow；前端 87 tests RED 7F/80P→GREEN 87 passed、后端 19 tests RED 1F→GREEN 0F/0E/0S、typecheck exit_code=0、提交门禁实际编译 416 源文件 BUILD SUCCESS；测试文档 §51 为仓内相对路径+<EVIDENCE>占位无本机绝对路径。",
+      "reviewedAt": "2026-12-31T03:03:40+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）",
+      "specChanges": [
+        {
+          "change": "删除 ImportPrepareCard 的 isTaskActive、workspace.taskId watch、OperationOwner/TemplateOwner.workspaceTaskId 及 isCurrent/isTemplateCurrent 工作区比较、loadState 早退、stale 提示与中英文 ai.importPrepare.taskSwitched 词条；卡片始终按 props.taskId 加载原任务，workspace B/null 不清空、不显示 stale、不额外刷新检测，取消仍发出且不保存业务值。",
+          "reason": "落实批次3方案第1、2条：上传卡不再依赖当前工作区判断可用性/清空，避免切页导致原任务卡误清空或禁用；同时保留卡身份 watch、token/generation/mounted/ownerKey 在途防串写、只读/提交中锁定与 browserUnknown 提交态。",
+          "impact": "影响 AI 面板 start_precheck 准备卡在 workspace 切换/为 null 时的数据保留、禁用条件与 cancel 行为；公共上传接口、上传 Controller 与其他非 AI 页面不变，问题3提示逻辑不变。"
+        },
+        {
+          "change": "ResilientChatService.selectionFactLine 对结构化 TASK_CONTEXT_MISMATCH 直接复用 fallbackToolResultLine(pending, responseData, \"配置选择\")，不再调用 parseFactJson；选择成功 JSON 的 defCodes 分支、startReviewFactLine 六字段与其他 outcome/code 解析和 WARN 均保持不变。",
+          "reason": "落实批次3方案第2条：结构化 mismatch 结果不是 JSON，应先复用既有 fallback 事实行，避免产生 long-term memory fact JSON unreadable WARN/JsonParseException 并保证长期记忆事实存在。",
+          "impact": "仅影响选择卡上下文 mismatch 的长期记忆事实行生成；选择成功 JSON 与复核六字段解析、其他失败/非法 JSON 的 WARN 路径、模型协议与 Redis 均不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 3+/0-：selectionFactLine 开头新增 ErrorCodes.TASK_CONTEXT_MISMATCH.equals(pending.effectiveCode()) 守卫，命中时在 parseFactJson 前直接 return fallbackToolResultLine(pending, responseData, \"配置选择\")；effectiveCode() 只读结构化持久化码，成功分支遍历 defCodes JSON 数组逻辑未改；startReviewFactLine 六字段与 mismatch guard 未改；IDEA MCP reformat_file（optimizeImports=false）返回 ok 且 pre/post sha256=880aa3ad5b256dad7a34881fbf231a3a8f93a86a52fcfcdc78e0c0eef5354ea7 与 patch sha256 不变；最终 Maven compile 实际编译 416 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 15+/73-：删除 useWorkspaceStore import 与 const workspace、OperationOwner/TemplateOwner.workspaceTaskId 字段及赋值/比较、isTaskActive computed、workspace.taskId watch、loadState 的 !isTaskActive 早退、全部操作/禁用条件/缺失项/错误计算中的 isTaskActive、模板 stale 块与 reconciling 的 isTaskActive；保留 props.taskId/toolCallId/readonly/submission watch、operationToken/templateToken/generation/mounted/ownerKey 在途防串写、businessWriteBlocked/cardOperationLocked、browserUnknown 提交态与取消仅 emit cancel 不保存；未改上传 API 调用。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 复核 0+/1-：仅删除 ai.importPrepare.taskSwitched 中文词条及其逗号，JSON 保持合法；未改其他 i18n 词条或问题3提示文案。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 复核 0+/1-：仅删除 ai.importPrepare.taskSwitched 英文词条及其逗号，JSON 保持合法；与中文词条同步，无其他文案变化。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅末尾追加 §51（27 行、0 删除）：登记批次3方案、施工/审查/终审 APPROVED、7 文件范围（4 生产+3 测试）、工作区守卫删除/保留行为、selectionFactLine mismatch fallback 与成功/startReview 不变、前端 87 tests（RED 7F/80P→GREEN 87）、后端 19 tests（RED 1F→GREEN 0F/0E/0S）、typecheck/compile 与 NOT_RUN；使用仓内相对路径与 <EVIDENCE> 占位，无本机绝对路径；§1-§50 未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未改 pom.xml、package.json 或锁文件，无新增/升级依赖；后端复用既有 ErrorCodes、fallbackToolResultLine 与 parseFactJson，前端复用既有 Vue computed/watch/nextTick、tasksApi 与上传/对账链，未新增 mapper 或状态存储。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ResilientChatService.java 仅新增 3 行选择守卫，方法 selectionFactLine 含方法头共 20 行、圈复杂度低于 20，显式大括号、沿用 ErrorCodes 常量侧 Objects 判等与既有风格，无新增异常分支/废弃引用/Tab；IDEA Reformat 无内容变化；前端按既有 TypeScript 风格。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "结构化 selection mismatch 在 parseFactJson 前走 fallback，测试断言 3 次调用均无 long-term memory fact JSON unreadable WARN 与 JsonParseException；其他 outcome/code 与非法 JSON 的 parseFactJson WARN/Throwable 路径保留；前端未新增异常吞没或日志降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "删除上传准备卡 stale 提示与 taskSwitched 中英文词条；workspace B/null 下保留原任务数据/本地文件与可操作性、取消不保存；selection mismatch 事实行使用既有标签“配置选择”；未改问题3 reason/result/error 提示组件或文案逻辑。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改公共上传接口、上传 Controller、SSE、Redis、ConfirmGate 或 /chat；前端保留 token/generation/mounted/ownerKey 在途防串写及只读/提交中/browserUnknown 锁定，取消仍仅失效当前操作并发出事件；后端仅结构化 effectiveCode 分支判断，不新增并发/状态源。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改 UTF-8 编解码、SSE 帧切分、流式增量、代理对或字素处理；selection mismatch 直接复用原始文本 fallback，不新增文本/JSON 解析；两 locale 仅删除词条；测试文档 §51 为 UTF-8 中文且无本机绝对路径或用户名。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官逐文件逐 hunk 复核最终暂存区 9 文件（7 业务/测试+测试文档 §51），确认范围与 final-k3-review.md、review.md APPROVED 一致；前端 RED 7 failed/80 passed（87）→GREEN 87 passed、后端 RED 19 tests/1 failed→GREEN 19/0F/0E/0S BUILD SUCCESS、typecheck exit_code=0、commit-compile.log 实际编译 416 源文件 BUILD SUCCESS；IDEA reformat 哈希不变；真实模型/浏览器/Redis/数据库/服务、全量测试、mvn clean、IDEA Inspect、CI PASS 全部 NOT_RUN，未把定向结果外推为全量或真实回归通过。"
+        }
+      }
     }
   ]
 }

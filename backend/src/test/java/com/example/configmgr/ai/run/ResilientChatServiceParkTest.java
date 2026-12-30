@@ -176,6 +176,55 @@ class ResilientChatServiceParkTest {
 	}
 
 	@Test
+	void selectionSuccessFactLineKeepsDefCodesBranch() {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("host-import-def-form-run-service-park-7");
+		pending.setName(AiToolNames.GENERATIVE_FORM);
+		pending.setResultText("{\"defCodes\":[\"COUNTRY\",\"CURRENCY\"]}");
+
+		String line = ReflectionTestUtils.invokeMethod(this.service, "hostToolFactLine", pending, "");
+
+		assertThat(line).isEqualTo("- 配置选择：defCodes=[COUNTRY, CURRENCY]");
+	}
+
+	@Test
+	void selectionContextMismatchFactLineUsesFallbackWithoutJsonWarningAcrossReloads() {
+		String resultText = "TASK_CONTEXT_MISMATCH：本次调用未执行 —— 当前页面上下文属于任务 #7，该调用挂起于任务 #42。";
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("host-def-form-run-service-park-42");
+		pending.setName(AiToolNames.GENERATIVE_FORM);
+		pending.setKind(PendingToolCall.KIND_FRONTEND);
+		pending.setStatus(PendingToolCall.REJECTED_ARGUMENTS);
+		pending.setOutcome(ToolOutcome.REJECTED.wire());
+		pending.setCode(ErrorCodes.TASK_CONTEXT_MISMATCH);
+		pending.setReason(ErrorCodes.TASK_CONTEXT_MISMATCH);
+		pending.setExecuted(false);
+		pending.setResultText(resultText);
+
+		Logger serviceLogger = (Logger) LoggerFactory.getLogger(ResilientChatService.class);
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		serviceLogger.addAppender(appender);
+		try {
+			for (int reload = 0; reload < 3; reload++) {
+				String line = ReflectionTestUtils.invokeMethod(this.service, "hostToolFactLine", pending, "");
+				assertThat(line).as("selection mismatch 事实行直接复用 fallback，不解析 JSON")
+					.isEqualTo("- 配置选择：" + resultText);
+			}
+		} finally {
+			serviceLogger.detachAppender(appender);
+		}
+
+		assertThat(appender.list)
+			.as("selection mismatch 不触发 long-term memory fact JSON unreadable")
+			.noneMatch(event -> event.getFormattedMessage().contains("long-term memory fact JSON unreadable"));
+		assertThat(appender.list)
+			.as("selection mismatch 不产生 JsonParseException")
+			.noneMatch(event -> event.getThrowableProxy() != null
+				&& event.getThrowableProxy().getClassName().contains("JsonParseException"));
+	}
+
+	@Test
 	void parkedTurnEndsSilentlyWithoutTerminalFrameOrRetry() {
 		when(this.chatModel.stream(any(Prompt.class)))
 			.thenReturn(Flux.error(new RunParkedException(RUN_ID, "call-1", "CONFIRM")));

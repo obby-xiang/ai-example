@@ -12,20 +12,13 @@
       >{{ readOnlyReasonText }}
       </div>
       <div
-          v-if="!isReadonlyView && !isTaskActive"
-          class="mb-[8px] text-[12.2px] leading-[1.6] text-[#9a6700]"
-          role="status"
-          data-testid="import-prepare-stale"
-      >{{ t('ai.importPrepare.taskSwitched') }}
-      </div>
-      <div
           v-if="showNoDefs && !isReadonlyView"
           class="mb-[8px] text-[12.2px] leading-[1.6] text-[#57606a]"
           data-testid="import-prepare-no-defs"
       >{{ t('ai.importPrepare.noDefs') }}
       </div>
       <div
-          v-if="!isReadonlyView && isTaskActive && filesState === 'loading'"
+          v-if="!isReadonlyView && filesState === 'loading'"
           class="mb-[8px] text-[12.2px] leading-[1.6] text-[#57606a]"
           data-testid="import-prepare-reconciling"
       >{{ t('ai.importPrepare.reconciling') }}
@@ -243,7 +236,6 @@ import {definitionsApi} from '@/api/definitions'
 import {tasksApi} from '@/api/tasks'
 import {checkUploadFile, uploadExtensionOf} from '@/constants/upload'
 import {useAiStore} from '@/stores/ai'
-import {useWorkspaceStore} from '@/stores/workspace'
 import {downloadBlob, xlsxFileName} from '@/utils/excel'
 import {logCaughtError} from '@/utils/log-caught-error'
 import type {Task, TaskFile} from '@/types/task'
@@ -303,13 +295,11 @@ interface OperationOwner {
   token: object
   key: string
   taskId: string
-  workspaceTaskId: string | null
 }
 
 interface TemplateOwner {
   token: object
   key: string
-  workspaceTaskId: string | null
 }
 
 const MAX_FILE_NAME_LENGTH = 255
@@ -382,7 +372,6 @@ const emit = defineEmits<{
 
 const {t} = useI18n()
 const ai = useAiStore()
-const workspace = useWorkspaceStore()
 
 function displayStatusOf(status: LocalStatus): DisplayStatus {
   if (status === 'UPLOADING') {
@@ -517,23 +506,21 @@ function beginOperation(): OperationOwner {
   generation += 1
   const token = {}
   operationToken = token
-  return {token, key: ownerKey(), taskId: props.taskId, workspaceTaskId: workspace.taskId}
+  return {token, key: ownerKey(), taskId: props.taskId}
 }
 
 function isCurrent(owner: OperationOwner): boolean {
   return mounted && operationToken === owner.token && ownerKey() === owner.key
-    && workspace.taskId === owner.workspaceTaskId
 }
 
 function beginTemplateOperation(): TemplateOwner {
   const token = {}
   templateToken = token
-  return {token, key: baseOwnerKey(), workspaceTaskId: workspace.taskId}
+  return {token, key: baseOwnerKey()}
 }
 
 function isTemplateCurrent(owner: TemplateOwner): boolean {
   return mounted && templateToken === owner.token && baseOwnerKey() === owner.key
-    && workspace.taskId === owner.workspaceTaskId
 }
 
 function invalidateOperations(): void {
@@ -555,8 +542,6 @@ const defCodes = computed<string[]>(() => {
   return cachedDefCodes.value
 })
 
-/** 当前工作区仍绑定这张卡所属任务：切到别的任务后旧卡不得再发起任何操作。 */
-const isTaskActive = computed(() => workspace.taskId !== null && String(workspace.taskId) === props.taskId)
 const isReadonlyView = computed(() => props.readonly || submitted.value)
 const isMultiDef = computed(() => size(defCodes.value) > 1)
 const isExcelMulti = computed(() => mode.value === 'EXCEL' && isMultiDef.value)
@@ -729,7 +714,7 @@ const uploadedDefCodes = computed<string[]>(() => uniq(files.value
   .map((file) => trim(String(file.defCode ?? '')))))
 
 const missingDefCodes = computed(() => {
-  if (!isTaskActive.value || filesState.value !== 'known') {
+  if (filesState.value !== 'known') {
     return []
   }
   return defCodes.value.filter((code) => !includes(uploadedDefCodes.value, code))
@@ -749,7 +734,7 @@ const readonlyDefsLabel = computed(() => defCodes.value.length > 0
   : t('ai.importPrepare.defsFromTaskRecord'))
 
 const readOnlyReasonText = computed(() => props.readOnlyReason ?? '')
-const showNoDefs = computed(() => isTaskActive.value && filesState.value === 'known' && isEmpty(defCodes.value))
+const showNoDefs = computed(() => filesState.value === 'known' && isEmpty(defCodes.value))
 
 const selectedCountText = computed(() => readonlyWithoutSnapshot.value
   ? '—'
@@ -758,32 +743,32 @@ const selectedCountText = computed(() => readonlyWithoutSnapshot.value
     max: maxFiles.value
   }))
 
-const canChooseMore = computed(() => !props.readonly && !submitted.value && isTaskActive.value
+const canChooseMore = computed(() => !props.readonly && !submitted.value
   && !props.businessWriteBlocked && filesState.value === 'known' && !isEmpty(defCodes.value)
   && !hasInFlight.value && !validation.value.overLimit && displayFiles.value.length < maxFiles.value
   && !hasMismatch.value && !hasLocalInvalid.value)
 
-const chooseDisabled = computed(() => props.readonly || submitted.value || !isTaskActive.value
+const chooseDisabled = computed(() => props.readonly || submitted.value
   || cardOperationLocked.value || !canChooseMore.value)
 
-const modeLocked = computed(() => props.readonly || submitted.value || !isTaskActive.value
+const modeLocked = computed(() => props.readonly || submitted.value
   || cardOperationLocked.value)
 
-const canSubmit = computed(() => !props.readonly && !submitted.value && isTaskActive.value
+const canSubmit = computed(() => !props.readonly && !submitted.value
   && !cardOperationLocked.value && filesState.value === 'known' && !isEmpty(defCodes.value)
   && displayFiles.value.length > 0
   && !validation.value.overLimit && !hasMismatch.value && !hasLocalInvalid.value
   && (missingDefCodes.value.length === 0 || validation.value.retryable))
 
-const templateDisabled = computed(() => !isTaskActive.value || isEmpty(defCodes.value)
+const templateDisabled = computed(() => isEmpty(defCodes.value)
   || cardOperationLocked.value
   || (props.readonly && readonlyWithoutSnapshot.value && localFiles.value.length === 0))
 
-const cancelDisabled = computed(() => props.readonly || submitted.value || !isTaskActive.value
+const cancelDisabled = computed(() => props.readonly || submitted.value
   || cardOperationLocked.value)
 
 const activeErrorKey = computed<GlobalErrorKey | null>(() => {
-  if (props.readonly || submitted.value || !isTaskActive.value) {
+  if (props.readonly || submitted.value) {
     return null
   }
   if (loadFailed.value) {
@@ -923,12 +908,12 @@ function statusTone(status: DisplayStatus): string {
 }
 
 function canRemove(file: DisplayFile): boolean {
-  return file.isLocal && !props.readonly && !submitted.value && isTaskActive.value
+  return file.isLocal && !props.readonly && !submitted.value
     && !cardOperationLocked.value
 }
 
 function downloadDisabled(file: DisplayFile): boolean {
-  return !isTaskActive.value || cardOperationLocked.value || file.downloadDefCode === null
+  return cardOperationLocked.value || file.downloadDefCode === null
 }
 
 function markLocalItemUploaded(item: LocalFile, matched: TaskFile[], usedDefCodes: Set<string>): void {
@@ -1014,13 +999,6 @@ async function loadState(): Promise<void> {
   if (props.readonly) {
     // 只读卡面（已决 / 会话过期 / 历史恢复）：不做任何读取，只展示快照或中性参数。
     filesState.value = 'known'
-    return
-  }
-  if (!isTaskActive.value) {
-    task.value = null
-    files.value = []
-    filesState.value = 'unknown'
-    loadFailed.value = false
     return
   }
   const owner = beginOperation()
@@ -1430,7 +1408,7 @@ function buildSubmissionCandidate(): ImportPrepareSubmission | null {
 }
 
 async function submit(): Promise<void> {
-  if (!canSubmit.value || !isTaskActive.value || props.readonly || submitted.value) {
+  if (!canSubmit.value || props.readonly || submitted.value) {
     return
   }
   const owner = beginOperation()
@@ -1561,42 +1539,6 @@ watch(() => props.toolCallId, () => {
     applySubmission(props.submission ?? null)
   }
   void loadState()
-})
-
-watch(() => workspace.taskId, (current, previous) => {
-  if (current === previous) {
-    return
-  }
-  if (current !== null && String(current) === props.taskId) {
-    // 切回本任务：清空上一批反馈并重新 loadState（加载中禁用提交，完成后按 getTask/getFiles
-    // 权威结果恢复配置/文件，不能停留在 unknown）。
-    if (props.readonly) {
-      return
-    }
-    invalidateOperations()
-    busy.value = null
-    downloadingFileKey.value = null
-    loadFailed.value = false
-    precheckFailed.value = false
-    precheckErrorDetail.value = null
-    emptyPick.value = false
-    void loadState()
-    return
-  }
-  // 切任务：在途模板/上传/对账一律作废，并清空旧任务/文件与本地反馈；
-  // 旧卡此后对所有新上传/模板/提交入口统一禁止（isTaskActive=false）。
-  invalidateOperations()
-  busy.value = null
-  downloadingFileKey.value = null
-  task.value = null
-  files.value = []
-  localFiles.value = []
-  submitted.value = false
-  loadFailed.value = false
-  precheckFailed.value = false
-  precheckErrorDetail.value = null
-  emptyPick.value = false
-  filesState.value = 'unknown'
 })
 
 onMounted(() => {

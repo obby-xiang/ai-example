@@ -1368,3 +1368,30 @@
 - 返修阶段后端单测重跑：**NOT_RUN**（Java 未新增变化，沿用初始 62/62 GREEN）。
 - 本批未实施批次3（上传监听与选择记忆）、问题3（reason/result/error 显示逻辑）、公共上传接口或 `/chat` 改造；未改 GitHub Workflow。
 - 真实浏览器/故障注入/多实例等场景不得由本批定向单测推断通过；CI 状态不在本批验证范围，不以任何聚合结果推断 CI PASS。
+
+## 51. 上传卡工作区监听删除与选择记忆（workspace-root-fix 批次3，2026-12-31）
+
+本节登记已批准方案 `<EVIDENCE>/implementation-plan-r2.md`（批次3）、施工报告 `<EVIDENCE>/batch3/report.md`、`<EVIDENCE>/batch3/review.md` 与整体 K3 终审 `<EVIDENCE>/batch3/final-k3-review.md`（APPROVED）。本批仅修改 4 个生产文件与 3 个直接测试文件（共 7 文件）；不触碰问题3提示逻辑、公共上传接口、ConfirmGate、`/chat` 或 GitHub Workflow；未增加前端或业务上传工作区校验。
+
+### 51.1 实现范围与契约边界
+
+| 契约项 | 实现/测试落点 | 证据 | 本次结果/边界 |
+| --- | --- | --- | --- |
+| 删除 `ImportPrepareCard` 实时工作区守卫与 stale 状态：删除 `isTaskActive`、`workspace.taskId` watch、`OperationOwner`/`TemplateOwner.workspaceTaskId` 与 `isCurrent`/`isTemplateCurrent` 工作区比较、`loadState` 早退、stale 模板及中英文 `ai.importPrepare.taskSwitched` 词条；卡片仍按 `props.taskId` 加载原任务，切到 B 或 `workspace.taskId=null` 时不清空、不显示 stale、不额外刷新检测 | 生产：`frontend/src/components/AiPanel/ImportPrepareCard.vue`、`frontend/src/locales/zh-CN.json`、`frontend/src/locales/en-US.json`；测试：`frontend/tests/import-prepare-card.spec.ts`、`frontend/tests/ai-import-flow.spec.ts` | `<EVIDENCE>/batch3/frontend-red.log`（7 failed/80 passed，exit_code=1）、`frontend-green.log`（87 passed，exit_code=0） | **PASS（定向前端单测）**：workspace B/null 原任务加载与本地文件保留、B→A 不额外请求 `getTask/getFiles`、取消零上传/零提交/零存储写入、连续 3 次重新挂载一致；真实取消走 `decide(false)` 且 part 无 submittedValues |
+| 保留卡身份 `props.taskId`/`toolCallId`/`readonly`/`submission` watch、token/generation/mounted/ownerKey 在途防串写、`businessWriteBlocked`/`cardOperationLocked`、批次2 `browserUnknown` 提交态及公共上传接口不变 | 生产：`ImportPrepareCard.vue`；测试：`import-prepare-card.spec.ts`（含上传在途切 B 迟到回包仍收口原卡、卸载迟到回包不写状态）、`ai-import-flow.spec.ts`（batch2 真实点击网络未知→PENDING 恢复用例保留） | `<EVIDENCE>/batch3/frontend-green.log` | **PASS（定向前端单测）**：未改 `frontend/src/api/tasks.ts`、上传 Controller 或 ConfirmGate；只读/提交中锁定与在途防串写保留 |
+| `ResilientChatService.selectionFactLine` 对结构化 `TASK_CONTEXT_MISMATCH` 直接复用既有 `fallbackToolResultLine(pending, responseData, "配置选择")`，不再调用 `parseFactJson`；选择成功 JSON 的 `defCodes` 分支不变、`startReviewFactLine` 六字段不变、其他 outcome/code 解析与 WARN 不变 | 生产：`backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java`；测试：`backend/src/test/java/com/example/configmgr/ai/run/ResilientChatServiceParkTest.java`（新增 selection mismatch 连续 3 次 fallback 无 WARN/`JsonParseException` 与 selection 成功 JSON 分支回归；既有 startReview 六字段与 mismatch 用例保留） | `<EVIDENCE>/batch3/backend-red.log`（19 tests/1F/0E，BUILD FAILURE，exit_code=1）、`backend-green.log`（19 tests/0F/0E/0S，BUILD SUCCESS，exit_code=0） | **PASS（直接后端单测）**：结构化 mismatch 复用 fallback 事实行且无 JSON 解析 WARN/堆栈；成功 JSON 与 startReview 六字段行为不变 |
+| 提交门禁：后端生产 `ResilientChatService.java` 执行 IDEA MCP `reformat_file`（`optimizeImports=false`，无内容/sha/patch 变化）；实际 `mvn -s maven-settings.xml -B -DskipTests compile`（禁止 clean）；统一测试文档 §51 与 standards ledger 同批追加，`check-d6-sync.mjs --standards`、`git diff --cached --check`、完整 pre-commit 实测 | 文档：`docs/test-cases/ai-conversation-create-task.md`；记录：`docs/delivery/development-standards-review.json`；日志：`<EVIDENCE>/batch3/commit-report.md`、`commit-compile.log` | 见 `<EVIDENCE>/batch3/commit-report.md` | **PASS（提交门禁实际执行）**：编译结果、standards/指纹/pre-commit、提交 hash 与推送状态以提交报告为准；IDEA Inspect **NOT_RUN** |
+
+### 51.2 测试数量与日志复算
+
+- 前端：`import-prepare-card.spec.ts` 77 tests + `ai-import-flow.spec.ts` 10 tests = **87 tests**；RED `frontend-red.log` 为 **2 文件失败、7 failed / 80 passed（87）、exit_code=1**（6 个 ImportPrepareCard workspace/取消/刷新/在途用例 + 1 个 ai-import-flow 切任务后取消用例）；GREEN `frontend-green.log` 为 **2 文件、87 passed、exit_code=0**。
+- 后端：`ResilientChatServiceParkTest` 共 **19 tests**；RED `backend-red.log` 为 **19 tests / 1 failed / 0 errors / 0 skipped、BUILD FAILURE、exit_code=1**（selection mismatch 用例预期失败；selection 成功分支回归通过）；GREEN `backend-green.log` 为 **19 tests / 0 failed / 0 errors / 0 skipped、BUILD SUCCESS、exit_code=0**。
+- 前端类型检查：`<EVIDENCE>/batch3/typecheck.log` — `npx vue-tsc --noEmit`、exit_code=0（无错误输出）。
+- 后端编译：`<EVIDENCE>/batch3/backend-compile.log` — `mvn.cmd -s maven-settings.xml -B -DskipTests compile`（禁止 clean），实际编译 416 个源文件，BUILD SUCCESS、exit_code=0。
+- 上述结果为直接定向单测/契约层、typecheck 与实际编译证据，只证明本批 7 文件及实际覆盖面，不代表全量测试、真实模型、真实浏览器、真实 Redis/数据库或多实例通过。
+
+**NOT_RUN（§51）**：
+- 真实模型（`deepseek`/`deepseek-flash`）与真实 Chromium 回归、真实 Redis/Cluster、多实例/滚动部署、数据库与作业回归：**NOT_RUN**。
+- 全量前后端测试、`mvn clean`：**NOT_RUN**；IDEA Inspect Code、Checkstyle/PMD：**NOT_RUN**。
+- 未改造公共上传接口、未增加前端/业务上传工作区校验，未实施问题3（reason/result/error 显示逻辑）或 `/chat` 改造，未改 GitHub Workflow。
+- 真实浏览器/故障注入/多实例等场景不得由本批定向单测推断通过；CI 状态不在本批验证范围，不以任何聚合结果推断 CI PASS。

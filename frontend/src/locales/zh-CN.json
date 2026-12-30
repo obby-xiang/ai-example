@@ -409,7 +409,6 @@
       "fileErrorModeMismatch": "文件与当前上传方式不匹配，请删除后重新选择。",
       "fileErrorRequirements": "文件不符合上传要求。",
       "fileErrorUploadFailed": "上传失败，请重试。",
-      "taskSwitched": "任务已切换，此卡片不再对当前任务开放操作。",
       "reconciling": "正在核对已上传文件…",
       "reconcileUnknown": "已上传文件结果未知（文件清单读取失败），请刷新核对后再试。",
       "loadFailed": "任务配置与文件清单读取失败，请重试。",

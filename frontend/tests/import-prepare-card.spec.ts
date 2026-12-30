@@ -1285,141 +1285,184 @@ describe('ImportPrepareCard：operation 代次、任务切换与只读', () => {
     wrapper.unmount()
   })
 
-  it('工作区切到别的任务后：旧卡清空本地文件与旧任务并禁止模板、选择、提交（零 API）', async () => {
-    api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
+  it('工作区切到 B：原任务数据与本地文件保留、无 stale、仍可操作；取消不保存', async () => {
     const submitHandler = vi.fn(async () => undefined)
-    const wrapper = mountCard({ submitHandler })
+    const wrapper = mountCard({ submitHandler, defCodes: ['COUNTRY'] })
     await flushPromises()
-    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
+    expect(api.getTask).toHaveBeenCalledTimes(1)
+    expect(api.getFiles).toHaveBeenCalledTimes(1)
 
     useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99' })
     await flushPromises()
 
-    expect(fileCards(wrapper)).toHaveLength(0)
-    expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(true)
-    expect(cardTestId(wrapper, 'import-prepare-template').attributes('disabled')).toBeDefined()
-    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
-    expect(cardTestId(wrapper, 'import-prepare-cancel').attributes('disabled')).toBeDefined()
-    expect((cardTestId(wrapper, 'import-prepare-file').element as HTMLInputElement).disabled).toBe(true)
+    expect(api.getTask).toHaveBeenCalledTimes(1)
+    expect(api.getFiles).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(false)
+    expect(fileCards(wrapper)).toHaveLength(1)
+    expect(cardNames(wrapper)).toEqual(['COUNTRY.xlsx'])
+    expect(cardTestId(wrapper, 'import-prepare-template').attributes('disabled')).toBeUndefined()
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+    expect(cardTestId(wrapper, 'import-prepare-cancel').attributes('disabled')).toBeUndefined()
+    expect((cardTestId(wrapper, 'import-prepare-mode-EXCEL').element as HTMLInputElement).disabled).toBe(false)
 
-    api.downloadTemplates.mockClear()
+    const sessionBefore = storageKeysOf(sessionStorage)
+    const localBefore = storageKeysOf(localStorage)
     api.uploadFile.mockClear()
-    api.getFiles.mockClear()
-    await cardTestId(wrapper, 'import-prepare-template').trigger('click')
-    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
-    await cardTestId(wrapper, 'import-prepare-submit').trigger('click')
+    await cardTestId(wrapper, 'import-prepare-cancel').trigger('click')
     await flushPromises()
-
-    expect(api.downloadTemplates).not.toHaveBeenCalled()
+    expect(wrapper.emitted('cancel')).toHaveLength(1)
     expect(api.uploadFile).not.toHaveBeenCalled()
-    expect(api.getFiles).not.toHaveBeenCalled()
     expect(submitHandler).not.toHaveBeenCalled()
+    expect(storageKeysOf(sessionStorage)).toEqual(sessionBefore)
+    expect(storageKeysOf(localStorage)).toEqual(localBefore)
     wrapper.unmount()
   })
 
-  it('切到别的任务后再切回原任务（最小参数）：重新 loadState，加载中禁用提交，完成后按权威结果恢复', async () => {
+  it('切到 B 再切回原任务 A：不额外刷新检测，不重复请求 getTask/getFiles', async () => {
     const wrapper = mountCard()
     await flushPromises()
-    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('0/1')
+    expect(api.getTask).toHaveBeenCalledTimes(1)
+    expect(api.getFiles).toHaveBeenCalledTimes(1)
 
     useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99' })
     await flushPromises()
-    expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(true)
-
-    const pendingTask = deferred<Task>()
-    const pendingFiles = deferred<TaskFile[]>()
-    api.getTask.mockReset()
-    api.getTask.mockReturnValueOnce(pendingTask.promise)
-    api.getFiles.mockReset()
-    api.getFiles.mockReturnValueOnce(pendingFiles.promise)
+    expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(false)
 
     useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '7' })
     await flushPromises()
 
     expect(api.getTask).toHaveBeenCalledTimes(1)
-    expect(api.getTask).toHaveBeenCalledWith('7')
     expect(api.getFiles).toHaveBeenCalledTimes(1)
-    expect(wrapper.find('[data-testid="import-prepare-reconciling"]').exists()).toBe(true)
-    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(false)
-
-    pendingTask.resolve(taskOf(['COUNTRY']))
-    pendingFiles.resolve(uploadFiles(['COUNTRY']))
-    await flushPromises()
-
-    expect(cardNames(wrapper)).toEqual(['COUNTRY.xlsx'])
-    expect(statusOf(fileCard(wrapper, 'COUNTRY.xlsx'))).toBe('已上传')
-    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
-    expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="import-prepare-reconciling"]').exists()).toBe(false)
+    expect(cardTestId(wrapper, 'import-prepare-count').text()).toBe('0/1')
     wrapper.unmount()
   })
 
-  it('旧卡非激活时点取消：不发 cancel；激活时取消原行为不变', async () => {
-    const wrapper = mountCard()
-    await flushPromises()
-    useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99' })
-    await flushPromises()
+  it('workspace B/null 下取消仍发出且不保存业务值（零上传/零提交/零存储写入）', async () => {
+    for (const target of ['99', null] as const) {
+      vi.clearAllMocks()
+      api.listDefinitions.mockResolvedValue([])
+      api.downloadTemplates.mockResolvedValue(new Blob(['tpl']))
+      api.downloadUploadFile.mockResolvedValue(new Blob(['upload']))
+      api.getTask.mockResolvedValue(taskOf(['COUNTRY']))
+      api.getFiles.mockResolvedValue([])
+      useWorkspaceStore().enterPage({
+        pageId: 'import',
+        page: 'import',
+        taskType: target === null ? null : 'IMPORT',
+        step: target === null ? null : 'UPLOAD',
+        taskId: target
+      })
+      const submitHandler = vi.fn(async () => undefined)
+      const wrapper = mountCard({ submitHandler })
+      await flushPromises()
+      const sessionBefore = storageKeysOf(sessionStorage)
+      const localBefore = storageKeysOf(localStorage)
 
-    const cancelButton = cardTestId(wrapper, 'import-prepare-cancel')
-    expect(cancelButton.attributes('disabled')).toBeDefined()
-    await cancelButton.trigger('click')
-    await flushPromises()
-    expect(wrapper.emitted('cancel')).toBeUndefined()
+      const cancelButton = cardTestId(wrapper, 'import-prepare-cancel')
+      expect(cancelButton.attributes('disabled')).toBeUndefined()
+      await cancelButton.trigger('click')
+      await flushPromises()
 
-    useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '7' })
-    await flushPromises()
-    await cardTestId(wrapper, 'import-prepare-cancel').trigger('click')
-    await flushPromises()
-    expect(wrapper.emitted('cancel')).toHaveLength(1)
-    wrapper.unmount()
+      expect(wrapper.emitted('cancel')).toHaveLength(1)
+      expect(api.uploadFile).not.toHaveBeenCalled()
+      expect(submitHandler).not.toHaveBeenCalled()
+      expect(storageKeysOf(sessionStorage)).toEqual(sessionBefore)
+      expect(storageKeysOf(localStorage)).toEqual(localBefore)
+      wrapper.unmount()
+    }
   })
 
-  it('非激活挂载（workspace.taskId=null）：不调用 getTask/getFiles/listDefinitions，显示 stale 且禁止输入', async () => {
+  it('workspace.taskId=null 挂载：仍按 props.taskId=7 加载原任务并可选择文件，无 stale', async () => {
     useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: null, step: null, taskId: null })
     api.getTask.mockResolvedValue(taskOf(['COUNTRY']))
-    api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
+    api.getFiles.mockResolvedValue([])
     api.listDefinitions.mockResolvedValue([{ code: 'COUNTRY', name: '国家' }])
     const submitHandler = vi.fn(async () => undefined)
 
-    const wrapper = mountCard({ submitHandler })
+    const wrapper = mountCard({ submitHandler, defCodes: ['COUNTRY'] })
     await flushPromises()
 
-    expect(api.getTask).not.toHaveBeenCalled()
-    expect(api.getFiles).not.toHaveBeenCalled()
-    expect(api.listDefinitions).not.toHaveBeenCalled()
-    expect(fileCards(wrapper)).toHaveLength(0)
-    expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(true)
-    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeDefined()
-    expect((cardTestId(wrapper, 'import-prepare-file').element as HTMLInputElement).disabled).toBe(true)
+    expect(api.getTask).toHaveBeenCalledWith('7')
+    expect(api.getFiles).toHaveBeenCalledWith('7')
+    expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="import-prepare-reconciling"]').exists()).toBe(false)
+    expect(cardTestId(wrapper, 'import-prepare-template').attributes('disabled')).toBeUndefined()
+    expect(cardTestId(wrapper, 'import-prepare-cancel').attributes('disabled')).toBeUndefined()
+    expect((cardTestId(wrapper, 'import-prepare-mode-EXCEL').element as HTMLInputElement).disabled).toBe(false)
+
+    await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
+    expect(fileCards(wrapper)).toHaveLength(1)
+    expect(cardNames(wrapper)).toEqual(['COUNTRY.xlsx'])
+    expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
   })
 
-  it('上传在途切任务（workspace.taskId 变化）⇒ 迟到回包不更新当前卡片、不发起对账', async () => {
-    const pending = deferred<{ matchedFiles: Array<{ defCode: string; fileName: string }>; unmatchedFiles: string[]; count: number }>()
+  it('上传在途切到 B：迟到回包仍收口原卡并提交（workspace 不再作废在途操作）', async () => {
+    const pending = deferred<{
+      fileId?: string
+      matchedFiles: Array<{ defCode: string; fileName: string }>
+      unmatchedFiles: string[]
+      count: number
+    }>()
     api.uploadFile.mockReturnValueOnce(pending.promise)
     const submitHandler = vi.fn(async () => undefined)
-    const wrapper = mountCard({ submitHandler })
+    const wrapper = mountCard({ submitHandler, defCodes: ['COUNTRY'] })
     await flushPromises()
 
     await pickFiles(wrapper, [new File(['x'], 'COUNTRY.xlsx')])
     await clickSubmit(wrapper)
+    api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
     api.getFiles.mockClear()
 
     useWorkspaceStore().enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: '99' })
     await flushPromises()
     pending.resolve({
+      fileId: 'upload-COUNTRY',
       matchedFiles: [{ defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx' }],
-      unmatchedFiles: ['ghost.xlsx'],
+      unmatchedFiles: [],
       count: 1
     })
     await flushPromises()
     await flushPromises()
 
-    expect(api.getFiles).not.toHaveBeenCalled()
-    expect(submitHandler).not.toHaveBeenCalled()
-    expect(fileCards(wrapper)).toHaveLength(0)
-    expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(true)
+    expect(api.getFiles).toHaveBeenCalledWith('7')
+    expect(submitHandler).toHaveBeenCalledTimes(1)
+    expect(fileCards(wrapper)).toHaveLength(1)
+    expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+
+  it('workspace B/null 交替连续 3 次刷新：每次按 props.taskId=7 加载同一原任务且无 stale', async () => {
+    api.getTask.mockResolvedValue(taskOf(['COUNTRY']))
+    api.getFiles.mockResolvedValue(uploadFiles(['COUNTRY']))
+    api.listDefinitions.mockResolvedValue([{ code: 'COUNTRY', name: '国家' }])
+    const targets = ['99', null, '7'] as const
+    for (const target of targets) {
+      api.getTask.mockClear()
+      api.getFiles.mockClear()
+      api.listDefinitions.mockClear()
+      useWorkspaceStore().enterPage({
+        pageId: 'import',
+        page: 'import',
+        taskType: target === null ? null : 'IMPORT',
+        step: target === null ? null : 'UPLOAD',
+        taskId: target
+      })
+      const wrapper = mountCard()
+      await flushPromises()
+
+      expect(api.getTask).toHaveBeenCalledTimes(1)
+      expect(api.getTask).toHaveBeenCalledWith('7')
+      expect(api.getFiles).toHaveBeenCalledTimes(1)
+      expect(api.getFiles).toHaveBeenCalledWith('7')
+      expect(wrapper.find('[data-testid="import-prepare-stale"]').exists()).toBe(false)
+      expect(cardNames(wrapper)).toEqual(['COUNTRY.xlsx'])
+      expect(cardTestId(wrapper, 'import-prepare-submit').attributes('disabled')).toBeUndefined()
+      wrapper.unmount()
+    }
   })
 
   it('上传在途卸载组件 ⇒ 迟到回包不写状态、不发起对账', async () => {
