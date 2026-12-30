@@ -115,7 +115,7 @@ class SpToolCallingManagerContextMismatchSilenceTest {
 
 	@Test
 	void nonParkConfirmFallbackDoesNotEmitToolResultForTaskContextMismatch() {
-		String reason = "TASK_CONTEXT_MISMATCH：本次未执行 —— 当前页面上下文属于任务 #7，而该调用挂起于任务 #42；请返回原任务 #42 后再操作。";
+		String reason = "TASK_CONTEXT_MISMATCH：本次调用未执行 —— 当前页面上下文属于任务 #7，该调用挂起于任务 #42。结果已结算，无需重试，也不要调用任何工具、切换或导航任务、新建会话；本轮直接结束并向用户说明本次操作未执行。";
 		when(this.gate.awaitDecision(eq(RUN_ID), any(PendingToolCall.class))).thenAnswer(invocation -> {
 			PendingToolCall pending = invocation.getArgument(1);
 			pending.setStatus(PendingToolCall.REJECTED_ARGUMENTS);

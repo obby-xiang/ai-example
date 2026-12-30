@@ -10948,6 +10948,13 @@ export const useAiStore = defineStore('ai', {
                     this.clearSuspendedIfNoOtherConfirms(toolCallId)
                     return
                 }
+                if (error instanceof ApiError && error.code === ErrorCode.TASK_CONTEXT_MISMATCH) {
+                    this.applyContextMismatchSettled(toolCallId)
+                    await this.reconnectSuspendedRun(runId, toolCallId, parkedAtDecision, terminalSeqAtDecision)
+                    this.advanceRestoredDecision(runId, toolCallId)
+                    this.clearSuspendedIfNoOtherConfirms(toolCallId)
+                    return
+                }
                 if (error instanceof ApiError && error.code === ErrorCode.DUPLICATE_TOOL_CALL_ID) {
                     // 409 只说"这条已有决策"，**不说是哪一个** —— 旧口径一律硬写
                     // `approved`+`running`，于是"其实已被拒/已超时"也会被显示成「已批准」（诚实性缺陷）。
@@ -11171,6 +11178,14 @@ export const useAiStore = defineStore('ai', {
                     this.applySessionExpiry(expiry)
                     this.noteSessionExpiredOnce()
                     return {ok: false, expired: true}
+                }
+                if (error instanceof ApiError && error.code === ErrorCode.TASK_CONTEXT_MISMATCH) {
+                    this.applyContextMismatchSettled(toolCallId)
+                    await this.reconnectSuspendedRun(targetRunId, toolCallId, parkedAtDecision,
+                        terminalSeqAtDecision)
+                    this.advanceRestoredDecision(targetRunId, toolCallId)
+                    this.clearSuspendedIfNoOtherConfirms(toolCallId)
+                    return {ok: false, duplicate: true}
                 }
                 if (error instanceof ApiError && error.code === ErrorCode.DUPLICATE_TOOL_CALL_ID) {
                     // T2a-D#4：409 DUPLICATE 是中性终态（不报错）：按响应体携带的条目 status
@@ -15841,6 +15856,42 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
+         * 跨任务 mismatch 已由后端单写者结算为 {@code REJECTED_ARGUMENTS/TASK_CONTEXT_MISMATCH}，
+         * 409 响应不携带终态帧：本地目标段收敛为只读已结算（不复活可重试 pending、不写提交值），
+         * 只清理本次条目的表单/队列/恢复队列/提交态；其他真实待决卡与挂起态不受影响。
+         */
+        applyContextMismatchSettled(toolCallId: string): void {
+            this.clearGateSubmission(toolCallId)
+            for (const message of this.messages) {
+                const part = findToolPart(message, toolCallId)
+                if (!part) {
+                    continue
+                }
+                this.upsertToolPart(message, {
+                    toolCallId,
+                    name: part.name,
+                    kind2: part.kind2,
+                    status: 'rejected',
+                    decision: 'rejected',
+                    decidedAt: part.decidedAt ?? Date.now(),
+                    submittedValues: undefined,
+                    reason: null,
+                    userTextCode: undefined,
+                    userTextArgs: undefined,
+                    requiresAction: false
+                }, false)
+                deriveProjections(message)
+            }
+            this.restoredPendingQueue = this.restoredPendingQueue.filter((entry) => entry.toolCallId !== toolCallId)
+            delete this.unsubmittedFormValues[toolCallId]
+            clearFormDraft(toolCallId)
+            clearFormRejection(toolCallId)
+            frontendToolsInFlight.delete(toolCallId)
+            this.settleActiveForm(toolCallId)
+            this.discardQueuedForm(toolCallId)
+        },
+
+        /**
          * 工具帧 → `parts` 的唯一写点（对话时序包 批1 建立、批2 起是权威写口）：
          * 与批1 的 `upsertToolRun` 同语义（按 toolCallId 就地 spread 合并，不产生重复段），
          * 差别只在写的是段序列。本 action 是 `utils/parts.ts` 纯函数的**薄包装**（既有调用点与
@@ -16359,6 +16410,7 @@ export const useAiStore = defineStore('ai', {
                 // outcome='failed'（这是"确定性失败"，不是用户取消，故不写 cancelled）。
                 // 停止/换轮后**不覆盖** —— 停止已把段收成 cancelled，晚到的异常结论不该把它翻成失败。
                 let accepted = false
+                let duplicate = false
                 if (isStillHere()) {
                     const crashSubmit = await this.submitFrontendToolResult(
                         frame.toolCallId,
@@ -16369,18 +16421,25 @@ export const useAiStore = defineStore('ai', {
                         'failed'
                     )
                     accepted = crashSubmit.ok
+                    duplicate = crashSubmit.duplicate === true
                 }
                 if (isStillHere()) {
-                    this.upsertToolPart(message, {
-                        toolCallId: frame.toolCallId,
-                        name: frame.name,
-                        kind2: 'FRONTEND',
-                        status: 'failed',
-                        result: EXECUTOR_CRASH_TEXT,
-                        userTextCode: 'FRONTEND_EXECUTOR_FAILED',
-                        requiresAction: false
-                    })
-                    deriveProjections(message)
+                    if (duplicate) {
+                        // 409 已落权威终态（含 mismatch 的只读 rejected）：与主执行路径同口径，
+                        // 不把已结算段回写为通用失败。
+                        this.settleUnfinishedToolPart(message, frame.toolCallId)
+                    } else {
+                        this.upsertToolPart(message, {
+                            toolCallId: frame.toolCallId,
+                            name: frame.name,
+                            kind2: 'FRONTEND',
+                            status: 'failed',
+                            result: EXECUTOR_CRASH_TEXT,
+                            userTextCode: 'FRONTEND_EXECUTOR_FAILED',
+                            requiresAction: false
+                        })
+                        deriveProjections(message)
+                    }
                 } else {
                     this.settleAbandonedToolPart(message, frame.toolCallId)
                 }

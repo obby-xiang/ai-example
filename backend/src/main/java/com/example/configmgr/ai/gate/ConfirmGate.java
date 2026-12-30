@@ -2889,10 +2889,9 @@ public class ConfirmGate {
     private static String contextMismatchResultText(Long originalTaskId, Long currentTaskId) {
         String original = originalTaskId == null ? "未知任务" : "任务 #" + originalTaskId;
         String current = currentTaskId == null ? "未知任务" : "任务 #" + currentTaskId;
-        String exit = originalTaskId == null ? "请返回原任务后再操作"
-                : "请返回原任务 #" + originalTaskId + " 后再操作";
-        return "TASK_CONTEXT_MISMATCH：本次未执行 —— 当前页面上下文属于" + current
-                + "，而该调用挂起于" + original + "；" + exit + "，不要在当前任务重试同一调用。";
+        return "TASK_CONTEXT_MISMATCH：本次调用未执行 —— 当前页面上下文属于" + current
+                + "，该调用挂起于" + original
+                + "。结果已结算，无需重试，也不要调用任何工具、切换或导航任务、新建会话；本轮直接结束并向用户说明本次操作未执行。";
     }
 
     private Submission submitAcceptedFrontendResult(String runId, String toolCallId, PendingToolCall pending,

@@ -5,6 +5,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
@@ -360,6 +361,351 @@ class SpToolCallingManagerMixedFrontendTranscriptTest {
 
         assertRecreatedEmitterReadsSameCanonicalOrder(calls);
         assertTerminalRecoveryReadsSameArchive(calls);
+    }
+
+    // ── 跨任务 mismatch：仅放行已结算 mismatch，其余静默项仍排除 ─────────
+
+    @Test
+    void parkedMismatchSettlementRewritesSameEntryIdTerminalAndKeepsMixedBatchVisibleCalls() {
+        configure(true);
+        List<Call> calls = List.of(Call.rejectedExcel("r-1"), Call.rejectedForm("f-1"), Call.legalExcel("l-1"));
+        assertThatThrownBy(() -> execute(calls)).isInstanceOf(RunParkedException.class);
+
+        List<String> parkKeys = List.copyOf(this.persisted.keySet());
+        TranscriptEntry parkAssistant = assistantWithTools(this.persisted);
+        assertThat(parkAssistant.toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
+                .containsExactly("r-1", "l-1");
+        Map<?, ?> parkMismatchState = (Map<?, ?>) parkAssistant.toolCallStates().get("l-1");
+        assertThat(parkMismatchState.get("status")).isEqualTo(PendingToolCall.PENDING);
+        assertThat(parkMismatchState.get("userTextCode")).isEqualTo("TOOL_RESULT_UNCERTAIN");
+        Map<?, ?> parkRejectedState = (Map<?, ?>) parkAssistant.toolCallStates().get("r-1");
+        Object parkRejectedCode = parkRejectedState.get("code");
+
+        ConfirmGate.Submission submission = this.gate.settleContextMismatch(RUN_ID, "l-1",
+                PendingToolCall.KIND_FRONTEND, 42L, 7L);
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        assertThat(this.store.pending(RUN_ID, "l-1").getStatus()).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
+        assertThat(this.store.pending(RUN_ID, "l-1").getCode()).isEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
+        assertThat(this.store.pending(RUN_ID, "l-1").isTranscriptSegmentRequired()).isFalse();
+
+        ResumeFixture resume = resumeFixture();
+        ResumeService.ResumeResult result = resume.service().resume(RUN_ID);
+        assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+
+        assertThat(this.persisted.keySet()).containsExactlyElementsOf(parkKeys);
+        assertThat(this.persisted).doesNotContainKey(TranscriptEntries.toolEntryId(RUN_ID, "f-1"));
+        TranscriptEntry assistant = assistantWithTools(this.persisted);
+        assertThat(assistant.entryId()).isEqualTo(parkAssistant.entryId());
+        assertThat(assistant.toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
+                .containsExactly("r-1", "l-1");
+        assertThat(assistant.toolCallStates()).doesNotContainKey("f-1");
+        Map<?, ?> mismatchState = (Map<?, ?>) assistant.toolCallStates().get("l-1");
+        assertThat(mismatchState.get("status")).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
+        assertThat(mismatchState.get("outcome")).isEqualTo(ToolOutcome.REJECTED.wire());
+        assertThat(mismatchState.get("code")).isEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
+        assertThat(mismatchState.get("transcriptSegmentRequired")).isEqualTo(false);
+        assertThat(mismatchState.get("decision")).isEqualTo("rejected");
+        assertThat(mismatchState.get("userTextCode")).isNotEqualTo("TOOL_RESULT_UNCERTAIN");
+        Map<?, ?> rejectedState = (Map<?, ?>) assistant.toolCallStates().get("r-1");
+        assertThat(rejectedState.get("status")).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
+        assertThat(rejectedState.get("code")).isEqualTo(parkRejectedCode);
+        assertThat(rejectedState.get("code")).isNotEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
+        TranscriptEntry mismatchTool = this.persisted.get(TranscriptEntries.toolEntryId(RUN_ID, "l-1"));
+        assertThat(mismatchTool).isNotNull();
+        assertThat(mismatchTool.status()).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
+        assertThat(mismatchTool.outcome()).isEqualTo(ToolOutcome.REJECTED.wire());
+        assertThat(mismatchTool.result()).isEqualTo(this.store.pending(RUN_ID, "l-1").getResultText());
+        assertThat(mismatchTool.result()).doesNotContain("返回原任务", "原任务未");
+        assertThat(assistant.segments()).filteredOn(segment -> "tool".equals(segment.kind()))
+                .extracting(TranscriptEntry.SegmentView::toolCallId)
+                .containsExactly("r-1", "l-1");
+        assertModelResponseOrderCaptured(resume.history(), calls);
+        assertThat(this.store.events(RUN_ID)).noneMatch(frame -> "error".equals(frame.get("type"))
+                && ErrorCodes.AI_TRANSCRIPT_INCOMPLETE.equals(frame.get("code")));
+        assertRejectedFrameCounts(calls, 1);
+    }
+
+    @Test
+    void mismatchSettledTranscriptRewriteIsIdempotentAndCoversOldPendingInPlace() {
+        configure(true);
+        List<Call> calls = List.of(Call.legalExcel("l-1"));
+        assertThatThrownBy(() -> execute(calls)).isInstanceOf(RunParkedException.class);
+        ConfirmGate.Submission submission = this.gate.settleContextMismatch(RUN_ID, "l-1",
+                PendingToolCall.KIND_FRONTEND, 42L, 7L);
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        List<String> parkKeys = List.copyOf(this.persisted.keySet());
+        PendingToolCall settled = this.store.pending(RUN_ID, "l-1");
+        AssistantMessage assistant = AssistantMessage.builder().content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall("l-1", "function", "excel_state",
+                        "{\"action\":\"read\",\"maxRows\":10}")))
+                .build();
+
+        String assistantEntryId = TranscriptEntries.assistantEntryId(RUN_ID, List.of(
+                new TranscriptEntry.ToolCallView("l-1", "function", "excel_state",
+                        "{\"action\":\"read\",\"maxRows\":10}")));
+        this.manager.refreshSettledBatchTranscript(RUN_ID, assistant, List.of(settled));
+        assertThat(this.persisted.keySet()).containsExactlyElementsOf(parkKeys);
+        TranscriptEntry first = this.persisted.get(assistantEntryId);
+        Map<?, ?> firstState = (Map<?, ?>) first.toolCallStates().get("l-1");
+        assertThat(firstState.get("status")).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
+        assertThat(firstState.get("outcome")).isEqualTo(ToolOutcome.REJECTED.wire());
+        assertThat(firstState.get("code")).isEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
+        assertThat(firstState.get("transcriptSegmentRequired")).isEqualTo(false);
+        assertThat(firstState.get("userTextCode")).isNotEqualTo("TOOL_RESULT_UNCERTAIN");
+        int appendAfterFirst = this.appendCalls.get();
+
+        this.manager.refreshSettledBatchTranscript(RUN_ID, assistant, List.of(settled));
+        assertThat(this.appendCalls.get()).isEqualTo(appendAfterFirst + 1);
+        assertThat(this.persisted.keySet()).containsExactlyElementsOf(parkKeys);
+        TranscriptEntry second = this.persisted.get(assistantEntryId);
+        Map<?, ?> secondState = (Map<?, ?>) second.toolCallStates().get("l-1");
+        assertThat(secondState.get("status")).isEqualTo(firstState.get("status"));
+        assertThat(secondState.get("outcome")).isEqualTo(firstState.get("outcome"));
+        assertThat(secondState.get("code")).isEqualTo(firstState.get("code"));
+        assertThat(secondState.get("transcriptSegmentRequired"))
+                .isEqualTo(firstState.get("transcriptSegmentRequired"));
+        assertThat(secondState.get("userTextCode")).isEqualTo(firstState.get("userTextCode"));
+        assertThat(this.persisted.get(TranscriptEntries.toolEntryId(RUN_ID, "l-1")).status())
+                .isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
+    }
+
+    @Test
+    void onlySettledMismatchIsExemptFromTranscriptSegmentRequiredFilter() {
+        configure(false);
+        PendingToolCall silentSchema = settledSilentPending("f-schema", "generative_form",
+                ErrorCodes.FORM_SCHEMA_REJECTED);
+        PendingToolCall silentSlots = settledSilentPending("f-slots", "generative_form",
+                ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
+        this.store.putPending(RUN_ID, silentSchema);
+        this.store.putPending(RUN_ID, silentSlots);
+        AssistantMessage silentAssistant = AssistantMessage.builder().content("")
+                .toolCalls(List.of(
+                        new AssistantMessage.ToolCall("f-schema", "function", "generative_form", "{}"),
+                        new AssistantMessage.ToolCall("f-slots", "function", "generative_form", "{}")))
+                .build();
+        int before = this.appendCalls.get();
+
+        this.manager.refreshSettledBatchTranscript(RUN_ID, silentAssistant,
+                List.of(silentSchema, silentSlots));
+
+        assertThat(this.appendCalls.get()).isEqualTo(before);
+        assertThat(this.persisted).isEmpty();
+
+        PendingToolCall mismatch = settledSilentPending("f-mismatch", "generative_form", ErrorCodes.TASK_CONTEXT_MISMATCH);
+        this.store.putPending(RUN_ID, mismatch);
+        AssistantMessage mixedAssistant = AssistantMessage.builder().content("")
+                .toolCalls(List.of(
+                        new AssistantMessage.ToolCall("f-mismatch", "function", "generative_form", "{}"),
+                        new AssistantMessage.ToolCall("f-schema", "function", "generative_form", "{}"),
+                        new AssistantMessage.ToolCall("f-slots", "function", "generative_form", "{}")))
+                .build();
+
+        this.manager.refreshSettledBatchTranscript(RUN_ID, mixedAssistant, List.of(mismatch, silentSchema, silentSlots));
+
+        assertThat(this.appendCalls.get()).isEqualTo(before + 1);
+        TranscriptEntry assistant = assistantWithTools(this.persisted);
+        assertThat(assistant.toolCalls()).extracting(TranscriptEntry.ToolCallView::id).containsExactly("f-mismatch");
+        assertThat(assistant.toolCallStates()).containsOnlyKeys("f-mismatch");
+        Map<?, ?> state = (Map<?, ?>) assistant.toolCallStates().get("f-mismatch");
+        assertThat(state.get("status")).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
+        assertThat(state.get("code")).isEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
+        assertThat(state.get("transcriptSegmentRequired")).isEqualTo(false);
+        assertThat(this.persisted).doesNotContainKeys(
+                TranscriptEntries.toolEntryId(RUN_ID, "f-schema"),
+                TranscriptEntries.toolEntryId(RUN_ID, "f-slots"));
+    }
+
+    @Test
+    void mismatchFirstMixedBatchKeepsMismatchEntryIdThroughParkRewritePendingRetentionAndTerminal() {
+        configure(true);
+        List<Call> calls = List.of(Call.legalExcel("m-1"), Call.rejectedExcel("o-1"),
+                Call.rejectedForm("s-1"), Call.legalExcel("p-1"));
+        assertThatThrownBy(() -> execute(calls)).isInstanceOf(RunParkedException.class);
+
+        List<String> parkKeys = List.copyOf(this.persisted.keySet());
+        String mismatchEntryId = TranscriptEntries.assistantEntryId(RUN_ID, List.of(
+                new TranscriptEntry.ToolCallView("m-1", "function", "excel_state",
+                        "{\"action\":\"read\",\"maxRows\":10}"),
+                new TranscriptEntry.ToolCallView("o-1", "function", "excel_state",
+                        "{\"action\":\"read\",\"maxRows\":21}"),
+                new TranscriptEntry.ToolCallView("p-1", "function", "excel_state",
+                        "{\"action\":\"read\",\"maxRows\":10}")));
+        TranscriptEntry parkAssistant = assistantWithTools(this.persisted);
+        assertThat(parkAssistant.entryId()).isEqualTo(mismatchEntryId);
+        assertThat(parkAssistant.toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
+                .containsExactly("m-1", "o-1", "p-1");
+        assertThat(parkAssistant.toolCallStates()).containsOnlyKeys("m-1", "o-1", "p-1");
+        assertThat(((Map<?, ?>) parkAssistant.toolCallStates().get("m-1")).get("status"))
+                .isEqualTo(PendingToolCall.PENDING);
+        assertThat(this.persisted).doesNotContainKey(TranscriptEntries.assistantEntryId(RUN_ID, List.of(
+                new TranscriptEntry.ToolCallView("o-1", "function", "excel_state", "{}"))));
+
+        ConfirmGate.Submission submission = this.gate.settleContextMismatch(RUN_ID, "m-1",
+                PendingToolCall.KIND_FRONTEND, 42L, 7L);
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+
+        // ResumeService 对其余外部 PENDING 返回 PENDING_UNRESOLVED；以下直接调用其 finally 同一写点，
+        // 验证 mismatch 已结算时普通待决项仍被保留在同一 mismatch 命名的 assistant 条目中。
+        List<PendingToolCall> batch = List.copyOf(this.store.get(RUN_ID).getInFlightToolCalls());
+        AssistantMessage batchAssistant = AssistantMessage.builder().content("")
+                .toolCalls(List.of(
+                        new AssistantMessage.ToolCall("m-1", "function", "excel_state",
+                                "{\"action\":\"read\",\"maxRows\":10}"),
+                        new AssistantMessage.ToolCall("o-1", "function", "excel_state",
+                                "{\"action\":\"read\",\"maxRows\":21}"),
+                        new AssistantMessage.ToolCall("s-1", "function", "generative_form",
+                                "{\"form\":{\"bad\":true}}"),
+                        new AssistantMessage.ToolCall("p-1", "function", "excel_state",
+                                "{\"action\":\"read\",\"maxRows\":10}")))
+                .build();
+        this.manager.refreshSettledBatchTranscript(RUN_ID, batchAssistant, batch);
+
+        assertThat(this.persisted.keySet()).containsExactlyElementsOf(parkKeys);
+        TranscriptEntry retainedAssistant = assistantWithTools(this.persisted);
+        assertThat(retainedAssistant.entryId()).isEqualTo(mismatchEntryId);
+        assertThat(retainedAssistant.toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
+                .containsExactly("m-1", "o-1", "p-1");
+        assertThat(retainedAssistant.toolCallStates()).doesNotContainKey("s-1");
+        Map<?, ?> mismatchState = (Map<?, ?>) retainedAssistant.toolCallStates().get("m-1");
+        assertThat(mismatchState.get("status")).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
+        assertThat(mismatchState.get("outcome")).isEqualTo(ToolOutcome.REJECTED.wire());
+        assertThat(mismatchState.get("code")).isEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
+        assertThat(mismatchState.get("transcriptSegmentRequired")).isEqualTo(false);
+        assertThat(mismatchState.get("userTextCode")).isNotEqualTo("TOOL_RESULT_UNCERTAIN");
+        assertThat(retainedAssistant.toolCallStates().get("o-1")).isInstanceOf(Map.class);
+        assertThat(((Map<?, ?>) retainedAssistant.toolCallStates().get("o-1")).get("status"))
+                .isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
+        assertThat(((Map<?, ?>) retainedAssistant.toolCallStates().get("p-1")).get("status"))
+                .isEqualTo(PendingToolCall.PENDING);
+
+        ConfirmGate.Submission pendingSettled = this.gate.submitFrontendResult(RUN_ID, "p-1",
+                "{\"ok\":true}", "r3-test", false, ToolOutcome.OK.wire(), null);
+        assertThat(pendingSettled.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+
+        ResumeFixture resume = resumeFixture();
+        ResumeService.ResumeResult resumed = resume.service().resume(RUN_ID);
+        assertThat(resumed.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+        assertThat(this.persisted.keySet()).containsExactlyElementsOf(parkKeys);
+        TranscriptEntry afterResume = assistantWithTools(this.persisted);
+        assertThat(afterResume.entryId()).isEqualTo(mismatchEntryId);
+        assertThat(afterResume.toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
+                .containsExactly("m-1", "o-1", "p-1");
+        assertThat(this.persisted).doesNotContainKey(TranscriptEntries.assistantEntryId(RUN_ID, List.of(
+                new TranscriptEntry.ToolCallView("o-1", "function", "excel_state", "{}"))));
+
+        PendingToolCall m = this.store.pending(RUN_ID, "m-1");
+        PendingToolCall o = this.store.pending(RUN_ID, "o-1");
+        PendingToolCall s = this.store.pending(RUN_ID, "s-1");
+        PendingToolCall p = this.store.pending(RUN_ID, "p-1");
+        Map<String, PendingToolCall> pendings = new LinkedHashMap<>();
+        pendings.put("m-1", m);
+        pendings.put("o-1", o);
+        pendings.put("s-1", s);
+        pendings.put("p-1", p);
+        Map<String, String> statuses = new LinkedHashMap<>();
+        for (Map.Entry<String, PendingToolCall> item : pendings.entrySet()) {
+            statuses.put(item.getKey(), item.getValue().getStatus());
+        }
+        ToolResponseMessage toolMessage = ToolResponseMessage.builder()
+                .responses(List.of(
+                        new ToolResponseMessage.ToolResponse("m-1", "excel_state", m.getResultText()),
+                        new ToolResponseMessage.ToolResponse("o-1", "excel_state", "o-result"),
+                        new ToolResponseMessage.ToolResponse("s-1", "generative_form", "silent"),
+                        new ToolResponseMessage.ToolResponse("p-1", "excel_state", "p-result")))
+                .build();
+        AssistantMessage finalAssistant = AssistantMessage.builder().content("最终回答").build();
+        List<TranscriptEntry> terminalEntries = TranscriptEntries.fromRunTerminal(
+                List.of(batchAssistant, toolMessage, finalAssistant), pendings, RUN_ID, 1L, true, statuses,
+                id -> false);
+        TranscriptEntry terminalToolAssistant = terminalEntries.stream()
+                .filter(entry -> "assistant".equals(entry.kind()) && entry.toolCalls() != null)
+                .findFirst().orElseThrow();
+        assertThat(terminalToolAssistant.entryId()).isEqualTo(mismatchEntryId);
+        assertThat(terminalToolAssistant.toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
+                .containsExactly("o-1", "p-1");
+        assertThat(terminalEntries).extracting(TranscriptEntry::entryId)
+                .noneMatch(id -> id.contains("assistant:o-1") || id.contains("assistant:p-1") || id.contains("s-1"));
+        assertThat(terminalEntries).filteredOn(entry -> "tool".equals(entry.kind()))
+                .extracting(TranscriptEntry::toolCallId).containsExactly("o-1", "p-1");
+        assertThat(terminalEntries).filteredOn(entry -> "assistant".equals(entry.kind())
+                        && (entry.toolCalls() == null || entry.toolCalls().isEmpty()))
+                .extracting(TranscriptEntry::text).contains("最终回答");
+        assertModelResponseOrderCaptured(resume.history(), calls);
+        assertThat(this.store.events(RUN_ID)).noneMatch(frame -> "error".equals(frame.get("type"))
+                && ErrorCodes.AI_TRANSCRIPT_INCOMPLETE.equals(frame.get("code")));
+    }
+
+    @Test
+    void silentFirstMixedBatchKeepsOrdinaryEntryIdThroughParkRewriteResumeAndTerminal() {
+        configure(true);
+        List<Call> calls = List.of(Call.rejectedForm("s-1"), Call.legalExcel("o-1"));
+        assertThatThrownBy(() -> execute(calls)).isInstanceOf(RunParkedException.class);
+
+        String ordinaryEntryId = TranscriptEntries.assistantEntryId(RUN_ID, List.of(
+                new TranscriptEntry.ToolCallView("o-1", "function", "excel_state",
+                        "{\"action\":\"read\",\"maxRows\":10}")));
+        TranscriptEntry parkAssistant = assistantWithTools(this.persisted);
+        assertThat(parkAssistant.entryId()).isEqualTo(ordinaryEntryId);
+        assertThat(parkAssistant.toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
+                .containsExactly("o-1");
+        assertThat(this.persisted.keySet()).noneMatch(id -> id.contains("s-1"));
+
+        ConfirmGate.Submission settled = this.gate.submitFrontendResult(RUN_ID, "o-1", "{\"ok\":true}",
+                "r3-test", false, ToolOutcome.OK.wire(), null);
+        assertThat(settled.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        ResumeFixture resume = resumeFixture();
+        assertThat(resume.service().resume(RUN_ID).outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+        TranscriptEntry afterResume = assistantWithTools(this.persisted);
+        assertThat(afterResume.entryId()).isEqualTo(ordinaryEntryId);
+        assertThat(afterResume.toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
+                .containsExactly("o-1");
+        assertThat(this.persisted.keySet()).noneMatch(id -> id.contains("s-1"));
+
+        PendingToolCall silent = this.store.pending(RUN_ID, "s-1");
+        PendingToolCall ordinary = this.store.pending(RUN_ID, "o-1");
+        Map<String, PendingToolCall> pendings = new LinkedHashMap<>();
+        pendings.put("s-1", silent);
+        pendings.put("o-1", ordinary);
+        Map<String, String> statuses = Map.of("s-1", silent.getStatus(), "o-1", ordinary.getStatus());
+        AssistantMessage assistant = AssistantMessage.builder().content("")
+                .toolCalls(List.of(
+                        new AssistantMessage.ToolCall("s-1", "function", "generative_form",
+                                "{\"form\":{\"bad\":true}}"),
+                        new AssistantMessage.ToolCall("o-1", "function", "excel_state",
+                                "{\"action\":\"read\",\"maxRows\":10}")))
+                .build();
+        ToolResponseMessage toolMessage = ToolResponseMessage.builder()
+                .responses(List.of(
+                        new ToolResponseMessage.ToolResponse("s-1", "generative_form", "silent"),
+                        new ToolResponseMessage.ToolResponse("o-1", "excel_state", "o-result")))
+                .build();
+        List<TranscriptEntry> terminalEntries = TranscriptEntries.fromRunTerminal(List.of(assistant, toolMessage),
+                pendings, RUN_ID, 1L, false, statuses, id -> false);
+        assertThat(terminalEntries).isNotEmpty();
+        assertThat(terminalEntries.getFirst().entryId()).isEqualTo(ordinaryEntryId);
+        assertThat(terminalEntries.getFirst().toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
+                .containsExactly("o-1");
+        assertThat(terminalEntries).extracting(TranscriptEntry::entryId).noneMatch(id -> id.contains("s-1"));
+        assertThat(terminalEntries).filteredOn(entry -> "tool".equals(entry.kind()))
+                .extracting(TranscriptEntry::toolCallId).containsExactly("o-1");
+    }
+
+    private PendingToolCall settledSilentPending(String toolCallId, String name, String code) {
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId(toolCallId);
+        pending.setName(name);
+        pending.setType("function");
+        pending.setKind(PendingToolCall.KIND_FRONTEND);
+        pending.setArguments("{}");
+        pending.setStatus(PendingToolCall.REJECTED_ARGUMENTS);
+        pending.setOutcome(ToolOutcome.REJECTED.wire());
+        pending.setCode(code);
+        pending.setReason(code);
+        pending.setResultText("system rejected: " + code);
+        pending.setTranscriptSegmentRequired(false);
+        pending.setExecuted(false);
+        pending.setResolvedAtMs(System.currentTimeMillis());
+        return pending;
     }
 
     // ── 断言辅助 ──────────────────────────────────────────────────────────

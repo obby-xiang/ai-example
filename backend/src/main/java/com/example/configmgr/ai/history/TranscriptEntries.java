@@ -230,7 +230,8 @@ public final class TranscriptEntries {
     private static TranscriptEntry assistantEntry(AssistantMessage assistant, int index, int currentRunStart,
                                                   int lastAssistant, boolean includeLastAssistant, Map<String, PendingToolCall> pendings, String runId,
                                                   long turnStartedAtMs, long atMs) {
-        List<TranscriptEntry.ToolCallView> calls = toolCalls(assistant).stream()
+        List<TranscriptEntry.ToolCallView> allCalls = toolCalls(assistant);
+        List<TranscriptEntry.ToolCallView> calls = allCalls.stream()
                 .filter(call -> isTranscriptVisible(call.id(), pendings)).toList();
         boolean hasOwnToolCall = !calls.isEmpty() && calls.stream()
                 .anyMatch(call -> call.id() != null && pendings.containsKey(call.id()));
@@ -247,7 +248,14 @@ public final class TranscriptEntries {
             return null;
         }
         Map<String, Object> states = visibleStates(metadata, pendings);
-        String entryId = calls.isEmpty() ? textEntryId(runId, assistant, index) : assistantEntryId(runId, calls);
+        String entryId;
+        if (calls.isEmpty()) {
+            entryId = textEntryId(runId, assistant, index);
+        } else {
+            List<TranscriptEntry.ToolCallView> identityCalls = allCalls.stream()
+                    .filter(call -> isTranscriptIdentityCandidate(call.id(), pendings)).toList();
+            entryId = assistantEntryId(runId, identityCalls);
+        }
         return new TranscriptEntry(entryId, "assistant", runId, turnStartedAtMs, atMs, assistant.getText(),
                 visibleReasoning(assistant, calls, states),
                 metadata != null && isTrueFlag(metadata.get(STOPPED_KEY)) ? Boolean.TRUE : null,
@@ -259,6 +267,17 @@ public final class TranscriptEntries {
     private static boolean isTranscriptVisible(String toolCallId, Map<String, PendingToolCall> pendings) {
         PendingToolCall pending = toolCallId == null ? null : pendings.get(toolCallId);
         return pending == null || pending.isTranscriptSegmentRequired();
+    }
+
+    /**
+     * assistant entryId 的身份候选：普通可见调用 + 已结算的跨任务 mismatch（展示仍只按可见项过滤）。
+     */
+    private static boolean isTranscriptIdentityCandidate(String toolCallId, Map<String, PendingToolCall> pendings) {
+        if (isTranscriptVisible(toolCallId, pendings)) {
+            return true;
+        }
+        PendingToolCall pending = toolCallId == null ? null : pendings.get(toolCallId);
+        return isSettledContextMismatch(pending);
     }
 
     private static Map<String, Object> visibleStates(Map<String, Object> metadata,
@@ -766,6 +785,16 @@ public final class TranscriptEntries {
                 || PendingToolCall.BLOCKED.equals(status)
                 || PendingToolCall.SKIPPED.equals(status)
                 || PendingToolCall.PRECHECK_FAILED.equals(status);
+    }
+
+    /**
+     * 已结算的跨任务 mismatch：park 后不可见但仍参与 assistant entryId 身份候选，
+     * 批次重写与终态投影共用同一谓词。
+     */
+    public static boolean isSettledContextMismatch(PendingToolCall pending) {
+        return pending != null
+                && ErrorCodes.TASK_CONTEXT_MISMATCH.equals(pending.effectiveCode())
+                && isSettledStatus(pending.getStatus());
     }
 
     /**

@@ -11,6 +11,8 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.history.TranscriptEntries;
+import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -43,6 +45,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -77,7 +80,9 @@ class ResumeContextMismatchExitTest {
 
 	private static final long CURRENT_TASK_ID = 7L;
 
-	private static final String FINAL_TEXT = "当前页面属于任务 #7，与挂起的任务 #42 不同，本次调用未执行；请返回任务 #42 后再处理。";
+	private static final String FINAL_TEXT = "当前页面属于任务 #7，与挂起的任务 #42 不同，本次调用未执行；本轮直接结束并向用户说明。";
+
+	private static final String EXPECTED_MISMATCH_TEXT = "TASK_CONTEXT_MISMATCH：本次调用未执行 —— 当前页面上下文属于任务 #7，该调用挂起于任务 #42。结果已结算，无需重试，也不要调用任何工具、切换或导航任务、新建会话；本轮直接结束并向用户说明本次操作未执行。";
 
 	private static final String SYSTEM_TEXT = "PERSONA 行\n\n## 当前工作区状态\n<workspace_state>\n页面：export\n"
 		+ "任务: #42\n</workspace_state>\n";
@@ -110,6 +115,10 @@ class ResumeContextMismatchExitTest {
 
 	private final ToolResultLimiter limiter = new ToolResultLimiter(this.properties);
 
+	private final Map<String, TranscriptEntry> persistedTranscript = new LinkedHashMap<>();
+
+	private ConversationTranscriptStore transcript;
+
 	private ScheduledExecutorService watchdogExecutor;
 
 	private RunRegistry registry;
@@ -137,11 +146,22 @@ class ResumeContextMismatchExitTest {
 		this.chatService = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
 			this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 			this.cancellations, this.beacon, this.watchdogExecutor);
-		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
-		when(transcript.readPage(anyString(), anyLong(), anyLong(), any(), anyInt()))
-			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
-		when(transcript.isAppended(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
-		ReflectionTestUtils.setField(this.chatService, "transcript", transcript);
+		this.persistedTranscript.clear();
+		this.transcript = mock(ConversationTranscriptStore.class);
+		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), anyInt()))
+			.thenAnswer(invocation -> new ConversationTranscriptStore.ReadPage(
+				List.copyOf(this.persistedTranscript.values()), this.persistedTranscript.size(), 1L, null,
+				false, false));
+		when(this.transcript.isAppended(anyString(), anyLong(), anyLong(), anyList(), anyLong()))
+			.thenAnswer(invocation -> {
+				List<TranscriptEntry> entries = invocation.getArgument(3);
+				for (TranscriptEntry entry : entries) {
+					this.persistedTranscript.put(entry.entryId(), entry);
+				}
+				return true;
+			});
+		when(this.transcript.isRemoved(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		ReflectionTestUtils.setField(this.chatService, "transcript", this.transcript);
 		ProviderRuntime runtime = new ProviderRuntime(7L, "openai", "test-model", "http://localhost",
 			"/chat/completions", "7|fp", OpenAiChatOptions.builder().model("test-model").build(), null,
 			this.chatModel, null);
@@ -174,6 +194,7 @@ class ResumeContextMismatchExitTest {
 		this.toolCallingManager = new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry,
 			this.codec, this.beacon, this.cancellations, this.limiter, List.of(), null, null, null, null,
 			this.properties, null);
+		this.toolCallingManager.setConversationTranscriptStore(this.transcript);
 		this.resumeService = new ResumeService(this.store, this.registry, this.codec, this.chatService,
 			this.toolCallingManager, this.suspendExecutor, this.properties, this.cancellations, this.limiter);
 	}
@@ -201,6 +222,7 @@ class ResumeContextMismatchExitTest {
 	private void runMismatchExit(String kind, String name, String callId) {
 		PendingToolCall pending = pendingEntry(kind, name, callId);
 		seedSuspendedRun(pending);
+		seedParkedPendingTranscript(kind, name, callId);
 		FrameWire wire = FrameWire.attachTo(this.out);
 		this.out.start(SESSION_ID);
 
@@ -210,6 +232,7 @@ class ResumeContextMismatchExitTest {
 
 		ResumeService.ResumeResult result = this.resumeService.resume(RUN_ID);
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertParkedTranscriptRewrittenToTerminal(name, callId);
 
 		// ① 模型请求历史：assistant tool_calls + role:tool 含 rejected / TASK_CONTEXT_MISMATCH / 未执行原因
 		ArgumentCaptor<Prompt> promptCaptor = ArgumentCaptor.forClass(Prompt.class);
@@ -220,10 +243,8 @@ class ResumeContextMismatchExitTest {
 		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.REJECTED.wire());
 		assertThat(envelope.code()).isEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
 		assertThat(envelope.message())
-			.contains("未执行")
-			.contains("任务 #42")
-			.contains("任务 #7")
-			.contains("返回原任务 #42");
+			.isEqualTo(EXPECTED_MISMATCH_TEXT)
+			.doesNotContain("返回原任务", "原任务未", "后再操作");
 
 		// ② 最终 assistant 与 done 帧
 		RunSnapshot finished = this.store.get(RUN_ID);
@@ -267,6 +288,132 @@ class ResumeContextMismatchExitTest {
 		assertThat(settled.getCreatedTaskId()).isEqualTo(43L);
 		assertThat(settled.getCreatedJobId()).isEqualTo(44L);
 		assertThat(this.store.ledgerCounts(RUN_ID)).isEmpty();
+
+		// ⑤ 终态写点再次过滤 mismatch 后旧 PENDING 不得复活，最终 assistant 正常落 transcript
+		assertParkedTranscriptRewrittenToTerminal(name, callId);
+		assertThat(this.persistedTranscript.values())
+			.filteredOn(entry -> "assistant".equals(entry.kind()) && entry.toolCalls().isEmpty())
+			.anySatisfy(entry -> assertThat(entry.text()).contains(FINAL_TEXT));
+	}
+
+	private void seedParkedPendingTranscript(String kind, String name, String callId) {
+		List<TranscriptEntry.ToolCallView> calls = List.of(
+			new TranscriptEntry.ToolCallView(callId, "function", name, "{\"taskId\":42}"));
+		Map<String, Object> state = new LinkedHashMap<>();
+		state.put("status", PendingToolCall.PENDING);
+		state.put("transcriptSegmentRequired", true);
+		state.put("transcriptReasoningVisible", true);
+		state.put("kind", kind);
+		state.put("userTextCode", "TOOL_RESULT_UNCERTAIN");
+		TranscriptEntry assistant = TranscriptEntries.assistant(RUN_ID, 1L, 2L, "", calls, Map.of(callId, state));
+		this.persistedTranscript.put(assistant.entryId(), assistant);
+		TranscriptEntry tool = TranscriptEntries.tool(RUN_ID, 1L, 2L, callId, name, kind,
+				PendingToolCall.PENDING, null)
+			.withOutcome(ToolOutcome.UNKNOWN.wire(), null, null, null, null);
+		this.persistedTranscript.put(tool.entryId(), tool);
+	}
+
+	private void assertParkedTranscriptRewrittenToTerminal(String name, String callId) {
+		List<TranscriptEntry.ToolCallView> calls = List.of(
+			new TranscriptEntry.ToolCallView(callId, "function", name, "{\"taskId\":42}"));
+		TranscriptEntry assistant = this.persistedTranscript.get(TranscriptEntries.assistantEntryId(RUN_ID, calls));
+		assertThat(assistant).isNotNull();
+		assertThat(assistant.entryId()).isEqualTo(TranscriptEntries.assistantEntryId(RUN_ID, calls));
+		Map<?, ?> state = (Map<?, ?>) assistant.toolCallStates().get(callId);
+		assertThat(state).isNotNull();
+		assertThat(state.get("status")).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
+		assertThat(state.get("outcome")).isEqualTo(ToolOutcome.REJECTED.wire());
+		assertThat(state.get("code")).isEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
+		assertThat(state.get("transcriptSegmentRequired")).isEqualTo(false);
+		assertThat(state.get("decision")).isEqualTo("rejected");
+		assertThat(state.get("userTextCode")).isNotEqualTo("TOOL_RESULT_UNCERTAIN");
+		TranscriptEntry tool = this.persistedTranscript.get(TranscriptEntries.toolEntryId(RUN_ID, callId));
+		assertThat(tool).isNotNull();
+		assertThat(tool.status()).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
+		assertThat(tool.outcome()).isEqualTo(ToolOutcome.REJECTED.wire());
+		assertThat(tool.result()).isEqualTo(EXPECTED_MISMATCH_TEXT);
+	}
+
+	@Test
+	void mismatchFirstMixedBatchKeepsMismatchEntryIdThroughResumeFinallyTerminalAndDone() {
+		PendingToolCall mismatch = pendingEntry(PendingToolCall.KIND_FRONTEND, "generative_form", "m-1");
+		PendingToolCall ordinarySettled = pendingEntry(PendingToolCall.KIND_FRONTEND, "excel_state", "o-1");
+		ordinarySettled.setStatus(PendingToolCall.REJECTED_ARGUMENTS);
+		ordinarySettled.setOutcome(ToolOutcome.REJECTED.wire());
+		ordinarySettled.setCode("EXCEL_TOOL_ARGUMENTS_REJECTED");
+		ordinarySettled.setReason("EXCEL_TOOL_ARGUMENTS_REJECTED");
+		ordinarySettled.setResultText("表格参数被拒");
+		ordinarySettled.setResolvedAtMs(System.currentTimeMillis());
+		PendingToolCall silent = pendingEntry(PendingToolCall.KIND_FRONTEND, "generative_form", "s-1");
+		silent.setStatus(PendingToolCall.REJECTED_ARGUMENTS);
+		silent.setOutcome(ToolOutcome.REJECTED.wire());
+		silent.setCode(ErrorCodes.FORM_SCHEMA_REJECTED);
+		silent.setReason(ErrorCodes.FORM_SCHEMA_REJECTED);
+		silent.setResultText("表单参数被拒");
+		silent.setTranscriptSegmentRequired(false);
+		silent.setResolvedAtMs(System.currentTimeMillis());
+		PendingToolCall pendingFront = pendingEntry(PendingToolCall.KIND_FRONTEND, "generative_form", "p-1");
+		pendingFront.setResultText("等待前端结果");
+		List<PendingToolCall> ordered = List.of(mismatch, ordinarySettled, silent, pendingFront);
+		seedSuspendedRun(ordered);
+		seedParkedMixedTranscript(ordered);
+		FrameWire wire = FrameWire.attachTo(this.out);
+		this.out.start(SESSION_ID);
+		this.out.toolStart(ordinarySettled);
+		this.out.toolResult(ordinarySettled, false, "o-result");
+		this.out.toolStart(pendingFront);
+
+		ConfirmGate.Submission submission = this.gate.settleContextMismatch(RUN_ID, "m-1",
+			PendingToolCall.KIND_FRONTEND, ORIGINAL_TASK_ID, CURRENT_TASK_ID);
+		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+
+		// 普通待决项存在时 ResumeService 不进入 finally，park 记录与待决项保持原样。
+		ResumeService.ResumeResult unresolved = this.resumeService.resume(RUN_ID);
+		assertThat(unresolved.outcome()).isEqualTo(ResumeService.Outcome.PENDING_UNRESOLVED);
+		List<TranscriptEntry.ToolCallView> parkCalls = List.of(
+			new TranscriptEntry.ToolCallView("m-1", "function", "generative_form", "{\"taskId\":42}"),
+			new TranscriptEntry.ToolCallView("o-1", "function", "excel_state", "{\"taskId\":42}"),
+			new TranscriptEntry.ToolCallView("p-1", "function", "generative_form", "{\"taskId\":42}"));
+		String mismatchEntryId = TranscriptEntries.assistantEntryId(RUN_ID, parkCalls);
+		TranscriptEntry beforeSettle = this.persistedTranscript.get(mismatchEntryId);
+		assertThat(beforeSettle).isNotNull();
+		assertThat(((Map<?, ?>) beforeSettle.toolCallStates().get("m-1")).get("status"))
+			.isEqualTo(PendingToolCall.PENDING);
+		assertThat(((Map<?, ?>) beforeSettle.toolCallStates().get("p-1")).get("status"))
+			.isEqualTo(PendingToolCall.PENDING);
+
+		ConfirmGate.Submission pendingSettled = this.gate.submitFrontendResult(RUN_ID, "p-1",
+			"{\"ok\":true}", "r3-test", false, ToolOutcome.OK.wire(), null);
+		assertThat(pendingSettled.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+		ResumeService.ResumeResult resumed = this.resumeService.resume(RUN_ID);
+		assertThat(resumed.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+
+		RunSnapshot finished = this.store.get(RUN_ID);
+		assertThat(finished.getStatus()).isEqualTo(RunSnapshot.DONE);
+		assertThat(finished.getFinalText()).contains(FINAL_TEXT);
+		List<Map<String, Object>> frames = wire.frames();
+		assertThat(FrameContract.oneOfType(frames, "done")).isNotNull();
+		assertThat(FrameContract.types(frames)).doesNotContain("error");
+		assertThat(this.persistedTranscript).doesNotContainKeys(
+			TranscriptEntries.assistantEntryId(RUN_ID, List.of(parkCalls.get(1), parkCalls.get(2))),
+			TranscriptEntries.assistantEntryId(RUN_ID, List.of(parkCalls.get(2))));
+		assertThat(this.persistedTranscript.keySet())
+			.noneMatch(id -> id.contains(":assistant:o-1") || id.contains(":assistant:p-1") || id.contains("s-1"));
+		TranscriptEntry assistant = this.persistedTranscript.get(mismatchEntryId);
+		assertThat(assistant).isNotNull();
+		assertThat(assistant.entryId()).isEqualTo(mismatchEntryId);
+		assertThat(assistant.toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
+			.containsExactly("o-1", "p-1");
+		assertThat(assistant.toolCallStates()).containsOnlyKeys("o-1", "p-1");
+		assertThat(assistant.toolCallStates().values().stream()
+			.map(state -> String.valueOf(((Map<?, ?>) state).get("status"))).toList())
+			.containsExactly(PendingToolCall.REJECTED_ARGUMENTS, PendingToolCall.FRONTEND_RESULT);
+		assertThat(assistant.toolCallStates().values())
+			.noneMatch(state -> "TOOL_RESULT_UNCERTAIN".equals(((Map<?, ?>) state).get("userTextCode")));
+		assertThat(this.persistedTranscript.values())
+			.filteredOn(entry -> "assistant".equals(entry.kind()) && entry.toolCalls().isEmpty())
+			.anySatisfy(entry -> assertThat(entry.text()).contains(FINAL_TEXT));
+		assertThat(this.store.ledgerCounts(RUN_ID)).isEmpty();
 	}
 
 	private PendingToolCall pendingEntry(String kind, String name, String callId) {
@@ -288,6 +435,10 @@ class ResumeContextMismatchExitTest {
 	}
 
 	private void seedSuspendedRun(PendingToolCall pending) {
+		seedSuspendedRun(List.of(pending));
+	}
+
+	private void seedSuspendedRun(List<PendingToolCall> pendings) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
@@ -301,9 +452,33 @@ class ResumeContextMismatchExitTest {
 			Map.of("pageId", "export", "selectedDefs", List.of("CURRENCY"), "selectionSynced", true)).toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(
 			new SystemMessage(SYSTEM_TEXT), new UserMessage("继续任务 A"))));
-		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(pending)));
+		snapshot.setInFlightToolCalls(new ArrayList<>(pendings));
 		this.store.save(snapshot);
-		this.store.putPending(RUN_ID, pending);
+		for (PendingToolCall pending : pendings) {
+			this.store.putPending(RUN_ID, pending);
+		}
+	}
+
+	private void seedParkedMixedTranscript(List<PendingToolCall> pendings) {
+		List<TranscriptEntry.ToolCallView> calls = List.of(
+			new TranscriptEntry.ToolCallView("m-1", "function", "generative_form", "{\"taskId\":42}"),
+			new TranscriptEntry.ToolCallView("o-1", "function", "excel_state", "{\"taskId\":42}"),
+			new TranscriptEntry.ToolCallView("p-1", "function", "generative_form", "{\"taskId\":42}"));
+		List<PendingToolCall> visible = pendings.stream()
+			.filter(pending -> !"s-1".equals(pending.getToolCallId())).toList();
+		Map<String, String> statuses = new LinkedHashMap<>();
+		for (PendingToolCall pending : visible) {
+			statuses.put(pending.getToolCallId(), pending.getStatus());
+		}
+		Map<String, Object> states = TranscriptEntries.statesFrom(visible, statuses);
+		TranscriptEntry assistant = TranscriptEntries.assistant(RUN_ID, 1L, 2L, "", calls, states);
+		this.persistedTranscript.put(assistant.entryId(), assistant);
+		for (PendingToolCall pending : visible) {
+			TranscriptEntry tool = TranscriptEntries.tool(RUN_ID, 1L, 2L, pending.getToolCallId(),
+					pending.getName(), pending.getKind(), pending.getStatus(), pending.getResultText())
+				.withOutcome(pending.effectiveOutcome().wire(), null, null, null, null);
+			this.persistedTranscript.put(tool.entryId(), tool);
+		}
 	}
 
 	private static ToolResponseMessage.ToolResponse singleToolResponse(List<Message> history, String callId) {

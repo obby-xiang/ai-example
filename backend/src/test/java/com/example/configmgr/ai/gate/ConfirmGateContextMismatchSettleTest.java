@@ -102,10 +102,8 @@ class ConfirmGateContextMismatchSettleTest {
 		assertThat(settled.getCode()).isEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
 		assertThat(settled.getReason()).isEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
 		assertThat(settled.getResultText())
-			.contains("未执行")
-			.contains("任务 #42")
-			.contains("任务 #7")
-			.contains("返回原任务 #42");
+			.isEqualTo(expectedResultText("任务 #7", "任务 #42"))
+			.doesNotContain("返回原任务", "原任务未", "后再操作");
 		assertThat(settled.isTranscriptSegmentRequired()).isFalse();
 		assertThat(settled.isExecuted()).isFalse();
 		assertThat(settled.getExecutedBy()).isNull();
@@ -145,12 +143,51 @@ class ConfirmGateContextMismatchSettleTest {
 		assertThat(settled.getOutcome()).isEqualTo(ToolOutcome.REJECTED.wire());
 		assertThat(settled.getCode()).isEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
 		assertThat(settled.getReason()).isEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
-		assertThat(settled.getResultText()).contains("未执行", "任务 #42", "任务 #7", "返回原任务 #42");
+		assertThat(settled.getResultText())
+			.isEqualTo(expectedResultText("任务 #7", "任务 #42"))
+			.doesNotContain("返回原任务", "原任务未", "后再操作");
 		assertThat(settled.isTranscriptSegmentRequired()).isFalse();
 		assertThat(settled.isExecuted()).isFalse();
 		assertThat(settled.getExecutedBy()).isNull();
 		assertThat(wire.types()).doesNotContain("tool_start", "tool_result", "frontend_tool_result",
 			"confirm_decision", "confirm_request", "frontend_tool_request");
+	}
+
+	@Test
+	void contextMismatchResultTextIsNeutralAndExactForNullTaskBranches() {
+		String nullOriginalCall = "call-null-original";
+		PendingToolCall nullOriginal = pending(PendingToolCall.KIND_CONFIRM);
+		nullOriginal.setToolCallId(nullOriginalCall);
+		this.store.putPending(RUN_ID, nullOriginal);
+		this.gate.settleContextMismatch(RUN_ID, nullOriginalCall, PendingToolCall.KIND_CONFIRM, null,
+			CURRENT_TASK_ID);
+		assertThat(this.store.pendingRaw(RUN_ID, nullOriginalCall).getResultText())
+			.isEqualTo(expectedResultText("任务 #7", "未知任务"))
+			.doesNotContain("返回原任务", "原任务未", "后再操作");
+
+		String nullCurrentCall = "call-null-current";
+		PendingToolCall nullCurrent = pending(PendingToolCall.KIND_FRONTEND);
+		nullCurrent.setToolCallId(nullCurrentCall);
+		this.store.putPending(RUN_ID, nullCurrent);
+		this.gate.settleContextMismatch(RUN_ID, nullCurrentCall, PendingToolCall.KIND_FRONTEND, ORIGINAL_TASK_ID,
+			null);
+		assertThat(this.store.pendingRaw(RUN_ID, nullCurrentCall).getResultText())
+			.isEqualTo(expectedResultText("未知任务", "任务 #42"))
+			.doesNotContain("返回原任务", "原任务未", "后再操作");
+
+		String bothNullCall = "call-both-null";
+		PendingToolCall bothNull = pending(PendingToolCall.KIND_CONFIRM);
+		bothNull.setToolCallId(bothNullCall);
+		this.store.putPending(RUN_ID, bothNull);
+		this.gate.settleContextMismatch(RUN_ID, bothNullCall, PendingToolCall.KIND_CONFIRM, null, null);
+		assertThat(this.store.pendingRaw(RUN_ID, bothNullCall).getResultText())
+			.isEqualTo(expectedResultText("未知任务", "未知任务"))
+			.doesNotContain("返回原任务", "原任务未", "后再操作");
+	}
+
+	private static String expectedResultText(String current, String original) {
+		return "TASK_CONTEXT_MISMATCH：本次调用未执行 —— 当前页面上下文属于" + current
+			+ "，该调用挂起于" + original + "。结果已结算，无需重试，也不要调用任何工具、切换或导航任务、新建会话；本轮直接结束并向用户说明本次操作未执行。";
 	}
 
 	@Test

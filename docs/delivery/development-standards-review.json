@@ -943,6 +943,92 @@
           "reason": "提交官 agent-301 对最终暂存 20 个交付文件（8 covered + 12 测试排除）逐文件逐 hunk 复核；4 个后端生产 Java 逐一执行 IDEA Reformat Code（optimizeImports=false），pre/post sha256 与 patch 完全一致、无语义变化；IDEA Maven -o -s maven-settings.xml -DskipTests compile rc=0 BUILD SUCCESS（增量 up-to-date）；组合态直接后端测试 104 tests/0F/0E/0S、前端 12 tests passed、typecheck exit=0 与聚焦 RED 59 tests/10 failures 均引用集成日志既有证据且未伪造成本次重跑；既有基线失败与真实模型/浏览器/E2E/服务/全量/IDEA Inspect NOT_RUN 边界保留；DeepSeek 审查 agent-293 与 K3 最终复审 agent-2238 均 APPROVED。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7e59cd600e807ea8c23c2b9d08bd6e20375dfa5a6beb6353bb50cd02ec0c2cef",
+      "status": "reviewed",
+      "reason": "提交官 agent-301 对最终暂存 13 个交付文件（5 个 covered 非测试文件 + 7 个 v4 排除测试文件 + 本 ledger）逐文件逐 hunk 复核：ConfirmGate 中性精确终态文案、SpToolCallingManager 已结算 mismatch 批次重写与守卫抽取及静默谓词复用、TranscriptEntries assistant entryId 身份/展示候选分离与公共 isSettledContextMismatch、前端 confirm 与 GF submit/cancel 409 mismatch 静默收口及 runFrontendTool 崩溃 duplicate 处理、§47 测试文档；3 个后端生产 Java 逐一执行 IDEA Reformat Code（optimizeImports=false），pre/post sha256 与 patch 完全一致、无语义变化；IDEA Maven -o -s maven-settings.xml -DskipTests compile rc=0 BUILD SUCCESS（增量 up-to-date）；直接单测/typecheck 引用既有日志且未伪造成本次重跑；既有基线失败与 NOT_RUN 边界保留；独立 DeepSeek 审查 agent-293（r2/r3）与 K3 终审 agent-2240（r3）均 APPROVED。",
+      "reviewedAt": "2026-12-30T20:43:20+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）；独立审查 agent-293（DeepSeek/deepseek-flash，r2/r3）；K3 终审 agent-2240（kimi-code/k3.1-pro，r3）",
+      "specChanges": [
+        {
+          "change": "跨任务 mismatch 模型可见结果文案改为中性精确终态：ConfirmGate.contextMismatchResultText 统一返回“TASK_CONTEXT_MISMATCH：本次调用未执行 —— 当前页面上下文属于{current}，该调用挂起于{original}。结果已结算，无需重试，也不要调用任何工具、切换或导航任务、新建会话；本轮直接结束并向用户说明本次操作未执行。”，任务为空时仍取“未知任务”，删除旧“请返回原任务后再操作”分支。",
+          "reason": "真实回归中模型把旧文案“请返回原任务后再操作”当作继续行动的指令，随后再次 navigate_to 或调用工具导致再次挂起、轮次无最终 assistant/done。",
+          "impact": "仅改 TASK_CONTEXT_MISMATCH 结算写入 pending 的 resultText 与模型可见信封 message；pending 终态字段（REJECTED_ARGUMENTS、outcome=rejected、code/reason=TASK_CONTEXT_MISMATCH、transcriptSegmentRequired=false、executed=false、executedBy=null）、无用户帧、HTTP 409 与续流流程不变；ConfirmGateContextMismatchSettleTest 与 ResumeContextMismatchExitTest 对正常任务号、单 null 与双 null 分支全文精确断言。"
+        },
+        {
+          "change": "SpToolCallingManager.recordSettledBatchTranscript 对已结算且 effectiveCode=TASK_CONTEXT_MISMATCH 的条目例外放行进入既有 appendSettledTranscript，用同一 assistant entryId 重写为 REJECTED_ARGUMENTS/rejected/TASK_CONTEXT_MISMATCH/transcriptSegmentRequired=false 终态，覆盖旧 PENDING 或 TOOL_RESULT_UNCERTAIN 而不新增第二张卡；守卫抽取为 canRewriteSettledBatchTranscript，静默谓词复用 TranscriptEntries.isSettledContextMismatch 并删除私有重复实现，其他 transcriptSegmentRequired=false 静默码仍排除。",
+          "reason": "真实回归刷新后出现幻影卡的根因是 park 写点已落 PENDING，但 mismatch 结算把 transcriptSegmentRequired 置 false 后 transcript 写点全部过滤，旧 PENDING 永不被终态覆盖，isSystemRejectPhantom 无 state.code 可隐藏。",
+          "impact": "影响 ResumeService finally 调用的批次重写入口、公共谓词共用与可见项/mismatch/其他静默混合批的状态、顺序与幂等；普通 park 写点、普通可见已结算与待决调用、其他静默拒绝、时间线不要求 mismatch SSE 工具段、终态写点不复活均保持；R3 保证 mismatch 首位混合批 assistant entryId 始终为 assistant:<mismatch>。"
+        },
+        {
+          "change": "TranscriptEntries.assistantEntry 分离展示候选与身份候选：展示 calls/states/tool entries 仍只按 isTranscriptVisible 过滤，entryId 身份候选为普通可见调用加已结算 TASK_CONTEXT_MISMATCH（新增 isTranscriptIdentityCandidate）；新增公共静态 isSettledContextMismatch(pending)（非空 && effectiveCode=TASK_CONTEXT_MISMATCH && ErrorCodes.isSettledStatus）供批次过滤与终态投影共用；无可见调用时仍用正文 textEntryId。",
+          "reason": "R3 批准的 B1/R2 修正：终态 fromRunTerminal 以过滤后可见首项计算 entryId 时，[mismatch, ordinary] 混合批 park 条目为 assistant:mismatch、终态变为 assistant:ordinary 导致旧条目不更新且普通卡重复；若把全部原始调用都作为身份来源，[silent, ordinary] 会错误生成 assistant:silent。",
+          "impact": "影响 TranscriptEntries.assistantEntry/fromRunTerminal 的 entryId 计算与 Redis 合并键、SpToolCallingManager 批次过滤复用；mismatch 仍不产生可见 tool entry 或 segment；普通首项可见、单 mismatch、全静默、正文 ID、旧轮排除、可见 calls/states/segments 顺序不变。"
+        },
+        {
+          "change": "frontend/src/stores/ai.ts 对 confirm 与 submitFrontendToolResult（GF submit/cancel/queued cancel 共用）409 TASK_CONTEXT_MISMATCH 走新 applyContextMismatchSettled：清理 gate submission 与本次活动表单、queuedForms、restoredPendingQueue、草稿、拒绝标记与在途锁，目标段置只读 rejected/requiresAction=false 且不写 submittedValues、不触发选择同步、不写 notice 或失败卡、即使 propagateError=true 也不外抛，返回 {ok:false, duplicate:true}；以提交前捕获的 runId/toolCallId/parkedAtDecision/terminalSeqAtDecision 调用既有 reconnectSuspendedRun + advanceRestoredDecision + clearSuspendedIfNoOtherConfirms；runFrontendTool 执行器崩溃遇 crashSubmit.duplicate 时沿用 settleUnfinishedToolPart，不再把 rejected 覆盖为 failed/FRONTEND_EXECUTOR_FAILED。",
+          "reason": "后端已单写者结算为不可重试终态，旧 catch 走通用失败会把段回退 pending 与 requiresAction=true、写提交值或触发选择同步、外抛错误并丢失最终 assistant；独立审查 Important-1 指出崩溃路径 duplicate 后仍无条件写 failed 会覆盖只读终态。",
+          "impact": "影响前端 confirm 与前端工具结果 409 mismatch 分支及 runFrontendTool 崩溃 duplicate 分支的段状态、表单/队列清理与既有重连参数；普通成功、其他 409/410/DUPLICATE/400、普通崩溃写 failed/FRONTEND_EXECUTOR_FAILED、其他真实待决卡与 suspended 保留、GF 下一张表单 filling 与队列推进、done 收口均保持。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 contextMismatchResultText 文案改为中性精确终态并删除旧“请返回原任务/后再操作”分支；任务号为 null 时仍取“未知任务”，pending 终态字段、单写者结算、无用户帧、幂等与续流调用未改；全文与 ConfirmGateContextMismatchSettleTest 及 ResumeContextMismatchExitTest 的精确断言一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 recordSettledBatchTranscript 仅对已结算 TASK_CONTEXT_MISMATCH 例外放行并复用既有 appendSettledTranscript，守卫抽取为 canRewriteSettledBatchTranscript（两方法非空行 29/35 ≤50）；静默谓词复用 TranscriptEntries.isSettledContextMismatch 并删除私有重复方法；其他 transcriptSegmentRequired=false、R1/R4/写权限检查与 WARN/异常语义保持，混合批顺序与终态重写幂等由直接测试覆盖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 assistantEntry 新增 allCalls/identityCalls，仅将身份候选切到普通可见加已结算 TASK_CONTEXT_MISMATCH（isTranscriptIdentityCandidate），展示 calls 仍只 isTranscriptVisible；新增公共静态 isSettledContextMismatch（非空、TASK_CONTEXT_MISMATCH、isSettledStatus），Javadoc 同步；无可见调用仍用 textEntryId，普通、单 mismatch、全静默、旧轮契约不变（assistantEntry 36、isTranscriptIdentityCandidate 10、isSettledContextMismatch 9 非空行 ≤50）。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅在末尾追加 §47（跨任务真实回归最小修复与 R3 混合批 entryId 稳定性）：6 行契约表、生产与测试落点、逐项直接单测/typecheck/编译历史证据、NOT_RUN 与既有基线失败边界；本机绝对路径已改为 <EVIDENCE> 占位；历史 §1-§46 未改。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 applyContextMismatchSettled、confirm 与 submitFrontendToolResult 409 TASK_CONTEXT_MISMATCH 分支、runFrontendTool 崩溃 duplicate 分支：只做只读终态、表单/队列/草稿清理与既有 reconnectSuspendedRun 精确四参数调用，不写提交值、不同步选择、不外抛、不写失败卡；普通成功与其他错误、普通崩溃与非 duplicate 路径、其他待决卡与队列行为未改；前端未使用 IDEA 格式化，沿用既有工具链。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未改 pom.xml、package.json 或锁文件，无新增依赖；后端复用 ErrorCodes.TASK_CONTEXT_MISMATCH/isSettledStatus、既有 appendSettledTranscript 与 PendingToolCall 模型，前端复用既有 reconnectSuspendedRun、advanceRestoredDecision、clearSuspendedIfNoOtherConfirms、settleUnfinishedToolPart 与状态清理/查找辅助，未新增第二套恢复或状态机。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增/修改方法均 ≤50 非空行（assistantEntry 36、isTranscriptIdentityCandidate 10、isSettledContextMismatch 9、recordSettledBatchTranscript 29、canRewriteSettledBatchTranscript 35），布尔谓词以 is 前缀命名且 null 安全，String 比较用 ErrorCodes 常量 equals，无包装值拆箱比较、无废弃 API、无新 Lombok equals/hashCode 或 ObjectMapper 配置；3 个后端生产 Java 经 IDEA Reformat Code（optimizeImports=false）pre/post sha256 与 patch 一致，UTF-8 空格缩进。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增吞错 catch 或静默失败；后端沿用既有 WARN 日志与异常传播，批次重写守卫保持 R1/R4/写权限检查语义，mismatch 静默仅由结构化 ErrorCodes.TASK_CONTEXT_MISMATCH 触发而不按用户或模型文本判断；前端 409 mismatch 分支仅对结构化 code 生效，普通错误仍走既有失败路径，崩溃 duplicate 不覆盖只读终态；未打印敏感字段。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "前端只静默收口 confirm 与 GF 409 mismatch 为只读 rejected 并调用既有续流，保持其他待决卡与 suspended、GF 下一张表单 filling、队列推进与 done 收口，不新写 notice 或失败卡、不复活可编辑表单、不写 submittedValues 或选择同步；历史幻影卡仍由既有 isSystemRejectPhantom 按 state.code 隐藏；未改文案模板、组件、滚动或 i18n。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 SSE 帧结构、Redis 键/TTL 或模型协议字段；批次重写与终态 fromRunTerminal 沿用同一 assistant entryId 写入，依赖既有 Redis rank 覆盖与合并（ConversationTranscriptStoreRedisMergeTest 真实 6379 Redis 覆盖 PENDING→REJECTED_ARGUMENTS、preflight/其他调用保留与 mismatch 首位同 ID）；mismatch 仍为单写者结算、可选段、不要求不存在的 SSE 工具段，无新增本地唯一事实源或跨槽操作。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "无编解码、流式切帧、截断或字素簇处理改动；ConfirmGate 中性文案为普通 UTF-8 字符串且以既有字符串拼接生成，无本地化资源或正则解析；前端只按结构化错误码分支；文档 §47 为 UTF-8 且 git diff --check rc=0。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官 agent-301 对最终暂存 13 文件（5 covered + 7 测试排除 + 本 ledger）逐文件逐 hunk 复核并核对批准计划、独立审查 r2/r3 与 K3 终审 r3 均 APPROVED；3 个后端生产 Java 逐一执行 IDEA Reformat Code（optimizeImports=false）pre/post sha256 与 patch 完全一致；IDEA Maven -o -s maven-settings.xml -DskipTests compile rc=0 BUILD SUCCESS（增量 up-to-date）；直接单测/typecheck 引用既有日志（首轮 RED 39 tests/8F 与前端 7F、GREEN 128 tests/0F 与 7 passed、返修 34 tests/0F 与 9 passed、R3 RED 93 tests/4F、R3 GREEN 95 tests/0F 与前端 10 passed、r3-typecheck exit_code=0）且未伪造成本次重跑；真实 8 轮/真实浏览器、IDEA Inspect、Checkstyle/PMD、全量/服务/Cluster 与既有基线失败 NOT_RUN 边界保留。"
+        }
+      }
     }
   ]
 }

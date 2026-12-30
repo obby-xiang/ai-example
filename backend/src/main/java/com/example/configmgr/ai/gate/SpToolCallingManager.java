@@ -5523,35 +5523,7 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private void recordSettledBatchTranscript(String runId, RunSnapshot snapshot, AssistantMessage assistant,
                                               List<PendingToolCall> batch) {
-        if (this.transcript == null || snapshot == null || assistant == null || CollectionUtils.isEmpty(batch)
-                || !TenantKeyScope.hasIdentity(snapshot.getTenantId(), snapshot.getUserId())) {
-            return;
-        }
-        // R1：轮次已终态（取消/完成/失败）⇒ 不写。终态写点（finish/cancel/fail）负责最终展示历史，
-        // 这里若在取消终态之后补写，会把已经写好的 CANCELLED 覆盖回 APPROVED/PENDING。
-        if (RunSnapshot.isTerminal(snapshot.getStatus())) {
-            if (log.isDebugEnabled()) {
-                log.debug("transcript batch rewrite skipped: turn already terminal runId={} status={} (terminal write owns it)", runId,
-                        snapshot.getStatus());
-            }
-            return;
-        }
-        // R4：toolCallId 缺失的条目无法形成有归属的卡（statuses/states 都以 id 为键）⇒ 整批不写，
-        // 不产出无归属卡（否则 assistant 里会留一个没有状态的调用，前端占位成 succeeded）。
-        if (batch.stream().anyMatch(pending -> pending == null || pending.getToolCallId() == null)) {
-            if (log.isDebugEnabled()) {
-                log.debug("transcript batch rewrite skipped: batch has an entry without toolCallId runId={}", runId);
-            }
-            return;
-        }
-        try {
-            if (!this.store.isWritePermitted(runId, "transcript")) {
-                return;
-            }
-        } catch (RuntimeException ex) {
-            log.warn(
-                    "transcript write-ownership check failed (batch settlement does not rewrite tool cards) runId={}",
-                    runId, ex);
+        if (!canRewriteSettledBatchTranscript(runId, snapshot, assistant, batch)) {
             return;
         }
         try {
@@ -5560,7 +5532,9 @@ public class SpToolCallingManager implements ToolCallingManager {
                 return;
             }
             List<PendingToolCall> settledBatch = read.entries().stream()
-                    .filter(PendingToolCall::isTranscriptSegmentRequired).toList();
+                    .filter(pending -> pending.isTranscriptSegmentRequired()
+                            || TranscriptEntries.isSettledContextMismatch(pending))
+                    .toList();
             if (settledBatch.isEmpty()) {
                 return;
             }
@@ -5576,6 +5550,42 @@ public class SpToolCallingManager implements ToolCallingManager {
                     "transcript batch settlement rewrite failed (tool execution/resume unaffected) runId={}", runId,
                     ex);
         }
+    }
+
+    private boolean canRewriteSettledBatchTranscript(String runId, RunSnapshot snapshot, AssistantMessage assistant,
+                                                     List<PendingToolCall> batch) {
+        if (this.transcript == null || snapshot == null || assistant == null || CollectionUtils.isEmpty(batch)
+                || !TenantKeyScope.hasIdentity(snapshot.getTenantId(), snapshot.getUserId())) {
+            return false;
+        }
+        // R1：轮次已终态（取消/完成/失败）⇒ 不写。终态写点（finish/cancel/fail）负责最终展示历史，
+        // 这里若在取消终态之后补写，会把已经写好的 CANCELLED 覆盖回 APPROVED/PENDING。
+        if (RunSnapshot.isTerminal(snapshot.getStatus())) {
+            if (log.isDebugEnabled()) {
+                log.debug("transcript batch rewrite skipped: turn already terminal runId={} status={} (terminal write owns it)", runId,
+                        snapshot.getStatus());
+            }
+            return false;
+        }
+        // R4：toolCallId 缺失的条目无法形成有归属的卡（statuses/states 都以 id 为键）⇒ 整批不写，
+        // 不产出无归属卡（否则 assistant 里会留一个没有状态的调用，前端占位成 succeeded）。
+        if (batch.stream().anyMatch(pending -> pending == null || pending.getToolCallId() == null)) {
+            if (log.isDebugEnabled()) {
+                log.debug("transcript batch rewrite skipped: batch has an entry without toolCallId runId={}", runId);
+            }
+            return false;
+        }
+        try {
+            if (!this.store.isWritePermitted(runId, "transcript")) {
+                return false;
+            }
+        } catch (RuntimeException ex) {
+            log.warn(
+                    "transcript write-ownership check failed (batch settlement does not rewrite tool cards) runId={}",
+                    runId, ex);
+            return false;
+        }
+        return true;
     }
 
     private TranscriptEntry assistantTranscript(String runId, RunSnapshot snapshot, long turnStartedAtMs, long atMs,

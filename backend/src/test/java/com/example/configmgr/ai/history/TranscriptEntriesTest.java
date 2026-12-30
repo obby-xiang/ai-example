@@ -1140,6 +1140,175 @@ class TranscriptEntriesTest {
 				.doesNotContainKey("conditionSummary");
 	}
 
+	@Test
+	void settledContextMismatchPredicateIsNullSafeAndRequiresSettledStatus() {
+		PendingToolCall settled = r3Pending("m-1", "generative_form", PendingToolCall.REJECTED_ARGUMENTS,
+			ToolOutcome.REJECTED.wire(), ErrorCodes.TASK_CONTEXT_MISMATCH, false);
+		PendingToolCall pending = r3Pending("m-2", "generative_form", PendingToolCall.PENDING, null,
+			ErrorCodes.TASK_CONTEXT_MISMATCH, false);
+		PendingToolCall approved = r3Pending("m-3", "generative_form", PendingToolCall.APPROVED, null,
+			ErrorCodes.TASK_CONTEXT_MISMATCH, false);
+		PendingToolCall otherCode = r3Pending("m-4", "generative_form", PendingToolCall.REJECTED_ARGUMENTS,
+			ToolOutcome.REJECTED.wire(), ErrorCodes.FORM_SCHEMA_REJECTED, false);
+
+		assertThat(TranscriptEntries.isSettledContextMismatch(settled)).isTrue();
+		assertThat(TranscriptEntries.isSettledContextMismatch(null)).isFalse();
+		assertThat(TranscriptEntries.isSettledContextMismatch(pending)).isFalse();
+		assertThat(TranscriptEntries.isSettledContextMismatch(approved)).isFalse();
+		assertThat(TranscriptEntries.isSettledContextMismatch(otherCode)).isFalse();
+	}
+
+	@Test
+	void settledMismatchFirstMixedBatchKeepsMismatchEntryIdAndFiltersInvisibleCalls() {
+		List<PendingToolCall> pendingList = List.of(
+			r3Pending("m-1", "generative_form", PendingToolCall.REJECTED_ARGUMENTS, ToolOutcome.REJECTED.wire(),
+				ErrorCodes.TASK_CONTEXT_MISMATCH, false),
+			r3Pending("o-1", "excel_state", PendingToolCall.REJECTED_ARGUMENTS, ToolOutcome.REJECTED.wire(),
+				"EXCEL_TOOL_ARGUMENTS_REJECTED", true),
+			r3Pending("s-1", "generative_form", PendingToolCall.REJECTED_ARGUMENTS, ToolOutcome.REJECTED.wire(),
+				ErrorCodes.FORM_SCHEMA_REJECTED, false),
+			r3Pending("p-1", "generative_form", PendingToolCall.PENDING, null, null, true));
+		Map<String, PendingToolCall> pendings = new LinkedHashMap<>();
+		Map<String, String> statuses = new LinkedHashMap<>();
+		for (PendingToolCall pending : pendingList) {
+			pendings.put(pending.getToolCallId(), pending);
+			statuses.put(pending.getToolCallId(), pending.getStatus());
+		}
+		Map<String, Object> states = TranscriptEntries.statesFrom(pendingList, statuses);
+		AssistantMessage assistant = AssistantMessage.builder().content("")
+			.properties(Map.of("toolCallStates", states))
+			.toolCalls(pendingList.stream().map(pending -> new AssistantMessage.ToolCall(
+				pending.getToolCallId(), "function", pending.getName(), "{}")).toList())
+			.build();
+		ToolResponseMessage toolMessage = ToolResponseMessage.builder()
+			.responses(pendingList.stream().map(pending -> new ToolResponseMessage.ToolResponse(
+				pending.getToolCallId(), pending.getName(), pending.getResultText())).toList())
+			.build();
+
+		List<TranscriptEntry> entries = TranscriptEntries.fromRunTerminal(List.of(assistant, toolMessage),
+			pendings, "run-r3", 1L, false, statuses, id -> false);
+
+		TranscriptEntry entry = entries.getFirst();
+		assertThat(entry.entryId()).isEqualTo("run-r3:assistant:m-1");
+		assertThat(entry.toolCalls()).extracting(TranscriptEntry.ToolCallView::id).containsExactly("o-1", "p-1");
+		assertThat(entry.toolCallStates()).containsOnlyKeys("o-1", "p-1");
+		assertThat(entries).extracting(TranscriptEntry::entryId)
+			.noneMatch(id -> id.contains("assistant:o-1") || id.contains("assistant:p-1") || id.contains("s-1"));
+		assertThat(entries).filteredOn(item -> "tool".equals(item.kind()))
+			.extracting(TranscriptEntry::toolCallId).containsExactly("o-1", "p-1");
+		assertThat(entries).noneMatch(item -> item.toolCalls() != null && item.toolCalls().stream()
+			.anyMatch(call -> "m-1".equals(call.id()) || "s-1".equals(call.id())));
+	}
+
+	@Test
+	void silentFirstMixedBatchKeepsOrdinaryEntryIdWithoutSilentNamedEntry() {
+		for (String silentCode : List.of(ErrorCodes.FORM_SCHEMA_REJECTED, ErrorCodes.FORM_SLOTS_ALREADY_KNOWN)) {
+			PendingToolCall silent = r3Pending("s-1", "generative_form", PendingToolCall.REJECTED_ARGUMENTS,
+				ToolOutcome.REJECTED.wire(), silentCode, false);
+			PendingToolCall ordinary = r3Pending("o-1", "generative_form", PendingToolCall.PENDING, null, null, true);
+			Map<String, PendingToolCall> pendings = new LinkedHashMap<>();
+			pendings.put("s-1", silent);
+			pendings.put("o-1", ordinary);
+			Map<String, String> statuses = Map.of("s-1", PendingToolCall.REJECTED_ARGUMENTS, "o-1", PendingToolCall.PENDING);
+			AssistantMessage assistant = AssistantMessage.builder().content("")
+				.properties(Map.of("toolCallStates", TranscriptEntries.statesFrom(List.of(silent, ordinary), statuses)))
+				.toolCalls(List.of(
+					new AssistantMessage.ToolCall("s-1", "function", "generative_form", "{}"),
+					new AssistantMessage.ToolCall("o-1", "function", "generative_form", "{}")))
+				.build();
+			ToolResponseMessage toolMessage = ToolResponseMessage.builder()
+				.responses(List.of(
+					new ToolResponseMessage.ToolResponse("s-1", "generative_form", "silent"),
+					new ToolResponseMessage.ToolResponse("o-1", "generative_form", "visible")))
+				.build();
+
+			List<TranscriptEntry> entries = TranscriptEntries.fromRunTerminal(List.of(assistant, toolMessage),
+				pendings, "run-r3", 1L, false, statuses, id -> false);
+
+			assertThat(entries).as("silent code " + silentCode).isNotEmpty();
+			assertThat(entries.getFirst().entryId()).isEqualTo("run-r3:assistant:o-1");
+			assertThat(entries.getFirst().toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
+				.containsExactly("o-1");
+			assertThat(entries).extracting(TranscriptEntry::entryId).noneMatch(id -> id.contains("s-1"));
+			assertThat(entries).filteredOn(item -> "tool".equals(item.kind()))
+				.extracting(TranscriptEntry::toolCallId).containsExactly("o-1");
+		}
+	}
+
+	@Test
+	void ordinaryFirstSingleMismatchAllInvisibleAndBodyTextKeepExistingContracts() {
+		PendingToolCall mismatch = r3Pending("m-1", "generative_form", PendingToolCall.REJECTED_ARGUMENTS,
+			ToolOutcome.REJECTED.wire(), ErrorCodes.TASK_CONTEXT_MISMATCH, false);
+		PendingToolCall ordinary = r3Pending("o-1", "excel_state", PendingToolCall.EXECUTED,
+			ToolOutcome.OK.wire(), null, true);
+		Map<String, PendingToolCall> pendings = new LinkedHashMap<>();
+		pendings.put("o-1", ordinary);
+		pendings.put("m-1", mismatch);
+		Map<String, String> statuses = Map.of("o-1", PendingToolCall.EXECUTED, "m-1", PendingToolCall.REJECTED_ARGUMENTS);
+		AssistantMessage ordinaryFirst = AssistantMessage.builder().content("")
+			.properties(Map.of("toolCallStates", TranscriptEntries.statesFrom(List.of(ordinary, mismatch), statuses)))
+			.toolCalls(List.of(
+				new AssistantMessage.ToolCall("o-1", "function", "excel_state", "{}"),
+				new AssistantMessage.ToolCall("m-1", "function", "generative_form", "{}")))
+			.build();
+		assertThat(TranscriptEntries.fromRunTerminal(List.of(ordinaryFirst), pendings, "run-r3", 1L, false,
+			statuses, id -> false))
+			.singleElement().satisfies(entry -> {
+				assertThat(entry.entryId()).isEqualTo("run-r3:assistant:o-1");
+				assertThat(entry.toolCalls()).extracting(TranscriptEntry.ToolCallView::id).containsExactly("o-1");
+			});
+
+		AssistantMessage mismatchOnly = AssistantMessage.builder().content("")
+			.properties(Map.of("toolCallStates", TranscriptEntries.statesFrom(List.of(mismatch), statuses)))
+			.toolCalls(List.of(new AssistantMessage.ToolCall("m-1", "function", "generative_form", "{}")))
+			.build();
+		assertThat(TranscriptEntries.fromRunTerminal(List.of(mismatchOnly), Map.of("m-1", mismatch), "run-r3", 1L,
+			false, Map.of("m-1", PendingToolCall.REJECTED_ARGUMENTS), id -> false)).isEmpty();
+
+		PendingToolCall silent = r3Pending("s-1", "generative_form", PendingToolCall.REJECTED_ARGUMENTS,
+			ToolOutcome.REJECTED.wire(), ErrorCodes.FORM_SLOTS_ALREADY_KNOWN, false);
+		AssistantMessage allInvisible = AssistantMessage.builder().content("")
+			.properties(Map.of("toolCallStates", TranscriptEntries.statesFrom(List.of(mismatch, silent),
+				Map.of("m-1", PendingToolCall.REJECTED_ARGUMENTS, "s-1", PendingToolCall.REJECTED_ARGUMENTS))))
+			.toolCalls(List.of(
+				new AssistantMessage.ToolCall("m-1", "function", "generative_form", "{}"),
+				new AssistantMessage.ToolCall("s-1", "function", "generative_form", "{}")))
+			.build();
+		assertThat(TranscriptEntries.fromRunTerminal(List.of(allInvisible), Map.of("m-1", mismatch, "s-1", silent),
+			"run-r3", 1L, false, Map.of("m-1", PendingToolCall.REJECTED_ARGUMENTS,
+				"s-1", PendingToolCall.REJECTED_ARGUMENTS), id -> false)).isEmpty();
+
+		AssistantMessage body = AssistantMessage.builder().content("只有正文").build();
+		assertThat(TranscriptEntries.fromRunTerminal(List.of(body), Map.of(), "run-r3", 1L, false, Map.of(), id -> false))
+			.singleElement().satisfies(entry -> {
+				assertThat(entry.entryId()).isEqualTo("run-r3:assistant:text-0");
+				assertThat(entry.text()).isEqualTo("只有正文");
+				assertThat(entry.toolCalls()).isEmpty();
+			});
+	}
+
+	private static PendingToolCall r3Pending(String toolCallId, String name, String status, String outcome,
+	                                         String code, boolean transcriptVisible) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(toolCallId);
+		pending.setName(name);
+		pending.setKind(PendingToolCall.KIND_FRONTEND);
+		pending.setStatus(status);
+		if (outcome != null) {
+			pending.setOutcome(outcome);
+		}
+		if (code != null) {
+			pending.setCode(code);
+			pending.setReason(code);
+		}
+		pending.setResultText("result-" + toolCallId);
+		pending.setTranscriptSegmentRequired(transcriptVisible);
+		if (!PendingToolCall.PENDING.equals(status)) {
+			pending.setResolvedAtMs(1L);
+		}
+		return pending;
+	}
+
 	@SuppressWarnings("unchecked")
 	private static Map<String, Object> castMap(Object value) {
 		return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
