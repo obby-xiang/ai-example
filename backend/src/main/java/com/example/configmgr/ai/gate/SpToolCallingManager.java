@@ -37,6 +37,7 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.CorrectionPrefixes;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ReplyLanguage;
+import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -44,6 +45,7 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.StreamViolationException;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.slot.TaskSlotResolver.TaskLookup;
 import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
@@ -94,6 +96,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
@@ -465,6 +468,23 @@ public class SpToolCallingManager implements ToolCallingManager {
     @Autowired(required = false)
     public void setContextRefresher(RunContextRefresher refresher) {
         this.contextRefresher = refresher;
+    }
+
+    /**
+     * 权威 SYSTEM 构造入口（非 park 批后刷新上下文时复用同一条 {@link ResilientChatService#systemPromptText}）。
+     * 用 {@link ObjectProvider} 延迟取 bean，避免与 AiProviderRegistry 的构造器依赖形成循环。
+     */
+    private ObjectProvider<ResilientChatService> chatServiceProvider;
+
+    private ResilientChatService chatServiceOverride;
+
+    @Autowired(required = false)
+    public void setChatServiceProvider(ObjectProvider<ResilientChatService> chatServiceProvider) {
+        this.chatServiceProvider = chatServiceProvider;
+    }
+
+    void setChatServiceForTest(ResilientChatService chatService) {
+        this.chatServiceOverride = chatService;
     }
 
     private CreateTaskReferenceResolver createTaskReferenceResolver;
@@ -1690,7 +1710,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         ToolCallEndTrace.emitOnce(this.settlementObservations, state.runId, state.snapshot.getSessionId(), source,
                 pending.getToolCallId(), pending.getName(), pending.getKind(), totalToolMs,
                 execMsOf(source, totalToolMs), text);
-        refreshRunContext(state.runId, source);
+        refreshRunContext(state, source);
         state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                 modelData(source, text, state.modelBudget)));
         if (isBatchHalted(source)) {
@@ -1730,6 +1750,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             modelHistory.add(SyntheticMessages.internalUser(STEP_LIMIT_WRAP_UP, SyntheticMessages.Kind.STEP_LIMIT, "step-limit"));
             persistedHistory.add(SyntheticMessages.internalUser(STEP_LIMIT_WRAP_UP, SyntheticMessages.Kind.STEP_LIMIT, "step-limit"));
         }
+        syncNonParkTurnContext(state, modelHistory, persistedHistory);
         TurnBudgetOutcome budget = applyTurnBudget(state.runId, state.snapshot, state.prompt, chatResponse,
                 state.assistant, modelHistory, persistedHistory, state.budgetArmed, stepWrapped);
         persistToolSteps(state.runId, state.stepsUsed);
@@ -1788,6 +1809,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         private final List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>();
         private PendingToolCall haltedBy;
         private List<PendingToolCall> pendings;
+        private AiContext nextContext;
+        private TaskLookup nextContextLookup;
+        private RunSnapshot refreshedSnapshot;
 
         private ToolBatchState(String runId, RunSnapshot snapshot, Prompt prompt, AssistantMessage assistant,
                                AiContext context, SseChatEmitter out, ModelWriteBudget modelBudget, boolean budgetArmed) {
@@ -3224,7 +3248,8 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 确认门：放行则执行（经资源锁、认领与台账，恰好一次）；用户拒绝终止本轮，
+     * 确认门：放行则执行（经资源锁、认领与台账，恰好一次）；系统内部拒绝（含跨任务未执行结算）
+     * 复用 resultText 且不发用户可见 tool_result 帧；用户拒绝终止本轮，
      * 历史遗留的 TIMEOUT 记录以"未执行"语义回填并继续循环。
      */
     private String awaitConfirm(String runId, Prompt prompt, PendingToolCall pending, AiContext context) {
@@ -3234,7 +3259,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         throwIfUserDecision(resolved);
         String text = ObjectUtils.getIfNull(resolved.getResultText(), "该操作未执行。");
-        this.registry.of(runId).toolResult(resolved, false, text);
+        if (!isSystemRejectedWithoutUserFrames(resolved)) {
+            this.registry.of(runId).toolResult(resolved, false, text);
+        }
         return text;
     }
 
@@ -5623,11 +5650,14 @@ public class SpToolCallingManager implements ToolCallingManager {
     /**
      * 模型输入或调用顺序可由其下一拍纠正的零副作用拒绝，不产生用户可见工具帧。
      *
-     * <p>静默只覆盖生成式表单的 schema/槽位拒绝；条目、日志和模型回执全部保留。
-     * 表单回灌值不合法、用户拒绝/取消和真实执行失败不在此列。
+     * <p>静默覆盖跨任务未执行结算（任意工具名）与生成式表单的 schema/槽位拒绝；
+     * 条目、日志和模型回执全部保留。表单回灌值不合法、用户拒绝/取消和真实执行失败不在此列。
      */
     private static boolean isSystemRejectedWithoutUserFrames(PendingToolCall pending) {
         String code = pending.effectiveCode();
+        if (ErrorCodes.TASK_CONTEXT_MISMATCH.equals(code)) {
+            return true;
+        }
         return GenerativeFormRules.TOOL_NAME.equals(pending.getName())
                 && (ErrorCodes.FORM_SCHEMA_REJECTED.equals(code)
                 || ErrorCodes.FORM_SLOTS_ALREADY_KNOWN.equals(code));
@@ -5636,24 +5666,25 @@ public class SpToolCallingManager implements ToolCallingManager {
     /**
      * 工具批后把<b>运行上下文</b>推进到真实结果（多步工作流批）。
      *
-     * <p>三层口径：
+     * <p>四层口径：
      * <ol>
      * <li><b>只由成功结算触发</b>：判据（工具名 + {@code outcome=OK}）在
-     * {@link RunContextRefresher#next} 里，本方法只负责"读快照 → 算 → 写回"；</li>
+     * {@link RunContextRefresher#apply} 里，本方法只负责"读快照 → 算 → 写回 → 重读确认"；</li>
      * <li><b>批内冻结</b>：这里只改<b>外置快照</b>，执行循环里那份 {@code context} 变量一字不动 ——
      * 同一批里"导航 + 选配置"仍按批首 scope 被拒（{@code SCOPE_NOT_DISCLOSED}），下一批才放行；</li>
-     * <li><b>失败不打断</b>：任何异常（读快照/任务服务/写快照）只 WARN，保留旧上下文，
-     * 工具轮照常返回 —— 刷新是"让下一步更准"的增强，不是本批的判定面。</li>
+     * <li><b>失败分流</b>：读/算失败只 WARN 并保持旧一致视图；保存异常或重读异常/为空/解析失败/
+     * 结果既非新值也非旧值时抛 {@code STATE_UNAVAILABLE} 停止下一跳（不回滚）；仅保存成功且重读仍等于
+     * 旧上下文（写未生效）时保持旧一致视图；确认后由 {@link #syncNonParkTurnContext} 同步双历史与信封，
+     * 派生失败同样抛 {@code STATE_UNAVAILABLE} 停止下一跳。</li>
      * </ol>
      */
-    private void refreshRunContext(String runId, PendingToolCall settled) {
+    private void refreshRunContext(ToolBatchState state, PendingToolCall settled) {
+        String runId = state.runId;
         RunContextRefresher refresher = this.contextRefresher;
         if (settled == null || !RunContextRefresher.isSupported(settled.getName())) {
             return;
         }
         if (refresher == null) {
-            // 可观测性：本批确有"能推进上下文"的结果，但装配里没有刷新器 —— 下一跳会沿用请求边界的
-            // 旧上下文（步骤工具不披露）。这不是"已证根因"，但必须是可检索的一条痕。
             log.warn("cannot refresh run context after tool batch: RunContextRefresher not injected (next hop uses stale context; step tools may not be disclosed) runId={} tool={}", runId, settled.getName());
             return;
         }
@@ -5664,30 +5695,186 @@ public class SpToolCallingManager implements ToolCallingManager {
                 return;
             }
             AiContext before = AiContext.fromMap(fresh.getContext());
-            Optional<AiContext> next = refresher.next(runId, before, settled);
-            if (next == null || next.isEmpty()) {
-                return;
-            }
-            AiContext after = next.get();
-            if (after.equals(before)) {
-                return;
-            }
-            fresh.setContext(after.toMap());
-            this.store.save(fresh);
-            if (log.isDebugEnabled()) {
-                log.debug("run context refreshed after tool batch runId={} tool={} page={} taskId={} taskType={} step={} status={}", runId, settled.getName(), after.getPage(), after.getTaskId(), after.getTaskType(), after.getStep(), after.getTaskStatus());
-            }
+            applyRefreshedContext(state, runId, settled, fresh, before,
+                    refresher.apply(runId, before, settled, null));
+        } catch (StreamViolationException ex) {
+            throw ex;
         } catch (RunContextRefresher.ExportFilterDraftWriteException ex) {
-            if (fresh != null) {
-                fresh.setContext(ex.context().toMap());
-                this.store.save(fresh);
-            }
-            log.warn("export filter draft write failed; blocked context saved runId={} tool={}", runId,
-                    settled.getName(), ex);
+            applyBlockedRefreshedContext(state, runId, settled, fresh, ex);
         } catch (RuntimeException ex) {
             log.warn("failed to refresh run context after tool batch; keeping the old context (tool turn not blocked) runId={} tool={}", runId,
                     settled.getName(), ex);
         }
+    }
+
+    private void applyRefreshedContext(ToolBatchState state, String runId, PendingToolCall settled,
+                                       RunSnapshot fresh, AiContext before, RunContextRefresher.ApplyResult applied) {
+        Optional<AiContext> next = applied == null ? null : applied.context();
+        if (next == null || next.isEmpty()) {
+            return;
+        }
+        AiContext after = next.get();
+        if (Objects.equals(after.toMap(), before.toMap())) {
+            return;
+        }
+        fresh.setContext(after.toMap());
+        try {
+            this.store.save(fresh);
+        } catch (RuntimeException ex) {
+            log.warn("refreshed run context save failed after tool batch; stopping before next hop runId={} tool={}",
+                    runId, settled.getName(), ex);
+            throw refreshedContextStop(runId, "save failed", ex);
+        }
+        confirmRefreshedContext(state, runId, before, after, applied.taskLookup());
+        if (log.isDebugEnabled()) {
+            log.debug("run context refreshed after tool batch runId={} tool={} page={} taskId={} taskType={} step={} status={}", runId,
+                    settled.getName(), after.getPage(), after.getTaskId(), after.getTaskType(), after.getStep(), after.getTaskStatus());
+        }
+    }
+
+    private void applyBlockedRefreshedContext(ToolBatchState state, String runId, PendingToolCall settled,
+                                              RunSnapshot fresh,
+                                              RunContextRefresher.ExportFilterDraftWriteException ex) {
+        if (fresh == null) {
+            log.warn("export filter draft write failed without readable snapshot; keeping old context runId={} tool={}",
+                    runId, settled.getName(), ex);
+            return;
+        }
+        AiContext before = AiContext.fromMap(fresh.getContext());
+        try {
+            fresh.setContext(ex.context().toMap());
+            this.store.save(fresh);
+        } catch (RuntimeException saveEx) {
+            log.warn("export filter draft write failure context save failed; stopping before next hop runId={} tool={}",
+                    runId, settled.getName(), saveEx);
+            throw refreshedContextStop(runId, "save failed", saveEx);
+        }
+        confirmRefreshedContext(state, runId, before, ex.context(), ex.taskLookup());
+        log.warn("export filter draft write failed; blocked context saved runId={} tool={}", runId,
+                settled.getName(), ex);
+    }
+
+    private void confirmRefreshedContext(ToolBatchState state, String runId, AiContext before, AiContext expected,
+                                         TaskLookup lookup) {
+        RunSnapshot reread;
+        try {
+            reread = this.store.get(runId);
+        } catch (RuntimeException ex) {
+            log.warn("refreshed run context reread failed after save; stopping before next hop runId={}", runId, ex);
+            throw refreshedContextStop(runId, "reread failed", ex);
+        }
+        if (reread == null) {
+            log.warn("refreshed run context reread empty after save; stopping before next hop runId={}", runId);
+            throw refreshedContextStop(runId, "reread empty", null);
+        }
+        AiContext persisted;
+        try {
+            persisted = AiContext.fromMap(reread.getContext());
+        } catch (RuntimeException ex) {
+            log.warn("refreshed run context reread unreadable after save; stopping before next hop runId={}", runId, ex);
+            throw refreshedContextStop(runId, "reread unreadable", ex);
+        }
+        if (Objects.equals(expected.toMap(), persisted.toMap())) {
+            state.nextContext = persisted;
+            state.nextContextLookup = lookup;
+            state.refreshedSnapshot = reread;
+            return;
+        }
+        if (Objects.equals(before.toMap(), persisted.toMap())) {
+            log.warn("refreshed run context write not confirmed (persisted remains old context); keeping old consistent view runId={}",
+                    runId);
+            return;
+        }
+        log.warn("refreshed run context reread matches neither expected nor old context; stopping before next hop runId={} expectedPage={} persistedPage={}",
+                runId, expected.getPage(), persisted.getPage());
+        throw refreshedContextStop(runId, "reread matches neither expected nor old context", null);
+    }
+
+    private static StreamViolationException refreshedContextStop(String runId, String detail, Throwable cause) {
+        return new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
+                "Refreshed context confirmation failed: " + detail + " (stop before next hop; runId=" + runId + ")",
+                cause);
+    }
+
+    private void syncNonParkTurnContext(ToolBatchState state, List<Message> modelHistory, List<Message> persistedHistory) {
+        if (this.properties.getPark().isEnabled()) {
+            return;
+        }
+        AiContext next = state.nextContext;
+        if (next == null || Objects.equals(next.toMap(), state.context.toMap())) {
+            return;
+        }
+        RunSnapshot refreshed = state.refreshedSnapshot;
+        if (refreshed == null) {
+            throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
+                    "Refreshed context has no confirmed snapshot (stop before next hop; runId=" + state.runId + ")");
+        }
+        String systemText = refreshedSystemPrompt(state, next);
+        replaceLeadingSystemMessage(state.runId, modelHistory, systemText);
+        replaceLeadingSystemMessage(state.runId, persistedHistory, systemText);
+        updateRefreshedToolContext(state, refreshed);
+        log.info("non-park system prompt and tool execution envelope refreshed before next hop runId={} page={} taskId={} step={}",
+                state.runId, next.getPage(), next.getTaskId(), next.getStep());
+    }
+
+    private String refreshedSystemPrompt(ToolBatchState state, AiContext context) {
+        ResilientChatService service = this.chatServiceOverride;
+        if (service == null && this.chatServiceProvider != null) {
+            service = this.chatServiceProvider.getIfAvailable();
+        }
+        if (service == null) {
+            log.warn("refreshed context requires authoritative system prompt builder; stopping before next hop runId={}", state.runId);
+            throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
+                    "Refreshed context requires authoritative system prompt builder (stop before next hop; runId="
+                            + state.runId + ")");
+        }
+        String text;
+        try {
+            text = service.systemPromptText(context, state.nextContextLookup);
+        } catch (RuntimeException ex) {
+            log.warn("failed to derive authoritative system prompt for refreshed context; stopping before next hop runId={}",
+                    state.runId, ex);
+            throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
+                    "Failed to derive authoritative system prompt for refreshed context (stop before next hop; runId="
+                            + state.runId + ")", ex);
+        }
+        if (StringUtils.isBlank(text)) {
+            log.warn("authoritative system prompt for refreshed context is blank; stopping before next hop runId={}",
+                    state.runId);
+            throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
+                    "Authoritative system prompt for refreshed context is empty (stop before next hop; runId="
+                            + state.runId + ")");
+        }
+        return text;
+    }
+
+    private static void replaceLeadingSystemMessage(String runId, List<Message> history, String systemText) {
+        if (CollectionUtils.isEmpty(history) || !(history.getFirst() instanceof SystemMessage)) {
+            log.warn("refreshed context history has no leading SYSTEM message; stopping before next hop runId={}", runId);
+            throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
+                    "Refreshed context history has no leading SYSTEM message (stop before next hop; runId=" + runId + ")");
+        }
+        history.set(0, new SystemMessage(systemText));
+    }
+
+    private void updateRefreshedToolContext(ToolBatchState state, RunSnapshot refreshed) {
+        if (!(state.prompt.getOptions() instanceof ToolCallingChatOptions options)) {
+            log.warn("refreshed context requires tool-calling options for execution envelope; stopping before next hop runId={}",
+                    state.runId);
+            throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
+                    "Refreshed context requires tool-calling options (stop before next hop; runId=" + state.runId + ")");
+        }
+        ToolExecutionEnvelope existing = ToolExecutionEnvelope.fromToolContext(options.getToolContext());
+        ToolExecutionEnvelope updated = ToolExecutionEnvelope.fromSnapshot(refreshed,
+                existing == null ? null : existing.seqFloor());
+        if (updated == null) {
+            log.warn("refreshed context could not build execution envelope; stopping before next hop runId={}", state.runId);
+            throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
+                    "Refreshed context could not build execution envelope (stop before next hop; runId=" + state.runId + ")");
+        }
+        Map<String, Object> toolContext = new LinkedHashMap<>(MapUtils.emptyIfNull(options.getToolContext()));
+        toolContext.put(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, updated);
+        options.setToolContext(toolContext);
     }
 
     private String runIdOf(Prompt prompt) {

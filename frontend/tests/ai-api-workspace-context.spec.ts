@@ -60,24 +60,33 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
     expect((context.extra as Record<string, unknown>).selectionSynced).toBe(false)
   })
 
-  it('A 卡所属任务与当前 B 工作区不一致时 confirm 不附带 B context', async () => {
+  it('A 卡所属任务与当前 B 工作区不一致时 confirm 携带 B context 作为拒绝证据', async () => {
     const workspace = useWorkspaceStore()
     workspace.enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'PRECHECK', taskId: 7 })
 
     await confirm({ runId: 'r-a', toolCallId: 'c-a', approved: true }, owner(42))
 
     const [, body] = post.mock.calls[0] as unknown as [string, Record<string, unknown>]
-    expect(body.context).toBeUndefined()
+    const context = body.context as Record<string, unknown>
+    expect(context).toBeTruthy()
+    expect(context.page).toBe('import')
+    expect(context.step).toBe('PRECHECK')
+    expect(context.taskId).toBe('7')
+    expect(Object.keys(body).filter((key) => key === 'context')).toHaveLength(1)
   })
 
-  it('A 卡所属任务与当前 B 工作区不一致时 frontendToolResult 不附带 B context', async () => {
+  it('A 卡所属任务与当前 B 工作区不一致时 frontendToolResult 携带 B context 作为拒绝证据', async () => {
     const workspace = useWorkspaceStore()
     workspace.enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'PRECHECK', taskId: 7 })
 
     await frontendToolResult({ runId: 'r-a', toolCallId: 'c-a', result: 'ok' }, owner(42))
 
     const [, body] = post.mock.calls[0] as unknown as [string, Record<string, unknown>]
-    expect(body.context).toBeUndefined()
+    const context = body.context as Record<string, unknown>
+    expect(context).toBeTruthy()
+    expect(context.step).toBe('PRECHECK')
+    expect(context.taskId).toBe('7')
+    expect(Object.keys(body).filter((key) => key === 'context')).toHaveLength(1)
   })
 
   it('无法证明挂起归属时不附带当前 workspace', async () => {
@@ -102,7 +111,7 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
     expect((body.context as Record<string, unknown>).taskId).toBe('42')
   })
 
-  it('快照为 null 时 pending 的 A 任务证据优先，当前 B 不附带', async () => {
+  it('快照为 null 时 pending 证明 A 归属，当前 B context 仍作为拒绝证据携带', async () => {
     const workspace = useWorkspaceStore()
     workspace.enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'PRECHECK', taskId: 7 })
     const evidence = workspaceOwnerEvidence({ taskId: null }, {
@@ -116,7 +125,9 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
     } as any)
 
     const [, body] = post.mock.calls[0] as unknown as [string, Record<string, unknown>]
-    expect(body.context).toBeUndefined()
+    const context = body.context as Record<string, unknown>
+    expect(context).toBeTruthy()
+    expect(context.taskId).toBe('7')
   })
 
   it('快照字段非法不等于已证明 create_task 创建前为空', () => {

@@ -16,6 +16,9 @@ import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.ErrorBodyFactory;
+import com.example.configmgr.common.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +41,8 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -282,7 +287,7 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(jsonPath("$.accepted").value(true));
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
-		verify(this.runStore).save(snapshot);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
 	}
 
 	@Test
@@ -306,7 +311,7 @@ class AiControllerWorkspaceContextTest {
 		AiContext stored = AiContext.fromMap(snapshot.getContext());
 		assertThat(stored.getTaskId()).isEqualTo(7L);
 		assertThat(stored.getExtra()).doesNotContainKey("importMode");
-		verify(this.runStore).save(snapshot);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
 	}
 
 	/** 旧客户端不带 context：快照一个字都不动（兼容方向 = 可选字段，缺省不改行为）。 */
@@ -343,12 +348,14 @@ class AiControllerWorkspaceContextTest {
 			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"))
-			.andExpect(jsonPath("$.message").value("The task has changed. Return to the original task and try again."));
+			.andExpect(jsonPath("$.message").value("当前任务已切换，请返回原任务后再处理"));
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
 		assertThat(AiContext.fromMap(snapshot.getContext()).getExtra().get("selectedDefs"))
 			.isEqualTo(List.of("CURRENCY"));
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, 7L);
 		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
 	}
 
@@ -364,13 +371,17 @@ class AiControllerWorkspaceContextTest {
 			.thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
-					false, null, null, otherTaskContext()))))
+			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "B-result", null,
+					true, "failed", "UI_IGNORED", otherTaskContext()))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
 
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
-		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_FRONTEND, 42L, 7L);
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), anyString(), any(), anyBoolean(), any(),
+			any());
 	}
 
 	@Test
@@ -390,6 +401,7 @@ class AiControllerWorkspaceContextTest {
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, null);
 		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
 	}
 
@@ -413,6 +425,7 @@ class AiControllerWorkspaceContextTest {
 		assertThat(AiContext.fromMap(snapshot.getContext()).getExtra().get("selectedDefs"))
 			.isEqualTo(List.of("CURRENCY"));
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, 7L);
 		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
 	}
 
@@ -509,6 +522,7 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, null, 7L);
 		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
 	}
 
@@ -560,6 +574,7 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(status().isConflict());
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
 	}
 
 	/** DUPLICATE（条目已被处理过，非 PENDING）⇒ 409，且不写。 */
@@ -579,6 +594,7 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(status().isConflict());
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
 	}
 
 	/** 错 kind（入口预读命中另一通道的条目）⇒ 409，且不写。 */
@@ -594,6 +610,7 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(status().isConflict());
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
 	}
 
 	/**
@@ -618,7 +635,7 @@ class AiControllerWorkspaceContextTest {
 	}
 
 	@Test
-	void snapshotAndPendingTaskConflictRejectsEvenWhenRequestMatchesPending() throws Exception {
+	void snapshotAndPendingTaskConflictRejectsAsBadRequestWithoutSettlement() throws Exception {
 		RunSnapshot snapshot = suspendedSnapshot();
 		when(this.runStore.get(RUN)).thenReturn(snapshot);
 		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
@@ -628,15 +645,16 @@ class AiControllerWorkspaceContextTest {
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
-			.andExpect(status().isConflict())
-			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
 		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
 	}
 
 	@Test
-	void malformedPendingArgumentsRejectInsteadOfFallingBackToSnapshot() throws Exception {
+	void malformedPendingArgumentsRejectAsBadRequestWithoutSettlement() throws Exception {
 		RunSnapshot snapshot = suspendedSnapshot();
 		when(this.runStore.get(RUN)).thenReturn(snapshot);
 		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
@@ -646,15 +664,16 @@ class AiControllerWorkspaceContextTest {
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
-			.andExpect(status().isConflict())
-			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
 		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
 	}
 
 	@Test
-	void malformedSnapshotTaskIdRejectsWithoutDecision() throws Exception {
+	void malformedSnapshotTaskIdRejectsAsBadRequestWithoutSettlement() throws Exception {
 		RunSnapshot snapshot = suspendedSnapshot();
 		Map<String, Object> malformed = new LinkedHashMap<>(snapshot.getContext());
 		malformed.put("taskId", "not-a-number");
@@ -666,27 +685,81 @@ class AiControllerWorkspaceContextTest {
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
-			.andExpect(status().isConflict())
-			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
 		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
 	}
 
 	@Test
-	void snapshotReadFailureRejectsWithoutDecision() throws Exception {
+	void snapshotReadFailureFailsClosedWithoutMismatchSettlement() throws Exception {
 		when(this.runStore.get(RUN)).thenThrow(new IllegalStateException("snapshot read failed"));
 		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 
-		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+		advisedMvc().perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
-			.andExpect(status().isConflict())
-			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("ILLEGAL_STATE"));
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
 		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void snapshotStateUnavailableReturns503WithoutMismatchSettlement() throws Exception {
+		when(this.runStore.get(RUN)).thenReturn(suspendedSnapshot())
+			.thenThrow(new AiStateUnavailableException("redis read failed"));
+		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		advisedMvc().perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void frontendToolResultReadFailureFailsClosedWithoutMismatchSettlement() throws Exception {
+		when(this.runStore.get(RUN)).thenThrow(new IllegalStateException("snapshot read failed"));
+		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		advisedMvc().perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
+					false, null, null, context()))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("ILLEGAL_STATE"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+	}
+
+	@Test
+	void frontendToolResultStateUnavailableReturns503WithoutMismatchSettlement() throws Exception {
+		when(this.runStore.get(RUN)).thenReturn(suspendedSnapshot())
+			.thenThrow(new AiStateUnavailableException("redis read failed"));
+		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		advisedMvc().perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
+					false, null, null, context()))))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
 	}
 
 	@Test
@@ -745,6 +818,7 @@ class AiControllerWorkspaceContextTest {
 		assertThat(AiContext.fromMap(snapshot.getContext()).getExtra().get("selectedDefs")).isEqualTo(List.of());
 		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
 		verify(this.gate).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
 	}
 
 	@Test
@@ -764,6 +838,7 @@ class AiControllerWorkspaceContextTest {
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(43L);
 		verify(this.gate).submitFrontendResult(eq(RUN), eq(hostCall), eq("ok"), any(), eq(false), any(), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
 	}
 
 	@Test
@@ -775,11 +850,12 @@ class AiControllerWorkspaceContextTest {
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(frontendResult(CALL, taskContext(44L)))))
-			.andExpect(status().isConflict())
-			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
 		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
 	}
 
@@ -792,10 +868,12 @@ class AiControllerWorkspaceContextTest {
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(frontendResult(CALL, contextWithTask(null)))))
-			.andExpect(status().isConflict())
-			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
 	}
 
 	@Test
@@ -809,10 +887,12 @@ class AiControllerWorkspaceContextTest {
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(frontendResult(CALL, taskContext(43L)))))
-			.andExpect(status().isConflict())
-			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
 	}
 
 	@Test
@@ -825,10 +905,12 @@ class AiControllerWorkspaceContextTest {
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(frontendResult(CALL, taskContext(43L)))))
-			.andExpect(status().isConflict())
-			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
 	}
 
 	@Test
@@ -840,10 +922,11 @@ class AiControllerWorkspaceContextTest {
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, taskContext(43L), null))))
-			.andExpect(status().isConflict())
-			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
 		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
 	}
 
@@ -947,6 +1030,7 @@ class AiControllerWorkspaceContextTest {
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
 		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
 	}
 
 	private static PendingToolCall navigatePending(String kind, String callId, long targetTaskId) {
@@ -1051,6 +1135,20 @@ class AiControllerWorkspaceContextTest {
 			logger.detachAppender(logs);
 			logs.stop();
 		}
+	}
+
+	private MockMvc advisedMvc() {
+		var beans = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+		ResourceBundleMessageSource source = new ResourceBundleMessageSource();
+		source.setBasename("messages");
+		source.setDefaultEncoding(java.nio.charset.StandardCharsets.UTF_8.name());
+		source.setFallbackToSystemLocale(false);
+		beans.registerSingleton(org.springframework.context.MessageSource.class.getName(), source);
+		GlobalExceptionHandler handler = new GlobalExceptionHandler(
+				new ErrorBodyFactory(beans.getBeanProvider(org.springframework.context.MessageSource.class)));
+		return com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller)
+			.setControllerAdvice(handler)
+			.build();
 	}
 
 	private AiController controller() {

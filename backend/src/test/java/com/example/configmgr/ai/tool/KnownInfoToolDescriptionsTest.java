@@ -27,6 +27,17 @@ class KnownInfoToolDescriptionsTest {
     }
 
     @Test
+    void workspaceStateDescriptionClarifiesRunSnapshotBindingAndLiveReads() throws Exception {
+        String annotation = annotationDescription("getWorkspaceState", Long.class,
+                org.springframework.ai.chat.model.ToolContext.class);
+
+        assertTrue(annotation.contains("page/taskId 取自当前 run 绑定快照，不取自实时前端路由"), annotation);
+        assertTrue(annotation.contains("按该 taskId 实时读取任务、作业、文件与已保存结果"), annotation);
+        assertTrue(annotation.contains("页面未提交选择"), annotation);
+        assertFalse(annotation.contains("page/taskId 取自实时前端路由"), annotation);
+    }
+
+    @Test
     void generativeFormDescriptionBansKnownInfoConfirmationAndAutoReask() throws Exception {
         String annotation = annotationDescription("generativeForm", AiTools.FormSpec.class);
         assertTrue(annotation.contains("配置项选择"), annotation);

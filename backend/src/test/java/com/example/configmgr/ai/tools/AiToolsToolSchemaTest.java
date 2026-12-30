@@ -57,6 +57,9 @@ class AiToolsToolSchemaTest {
                 .orElseThrow();
 
         assertThat(getWorkspaceState.getToolDefinition().description())
+                .contains("page/taskId 取自当前 run 绑定快照，不取自实时前端路由")
+                .contains("按该 taskId 实时读取任务、作业、文件与已保存结果")
+                .contains("页面未提交选择")
                 .contains("用户询问当前任务/工作区状态、已保存配置项、已确认筛选条件、最近作业、导出文件等当前事实")
                 .contains("若当前系统工作区快照未直接给出该事实且尚无当前权威结果，必须先调用本工具读取当前快照")
                 .contains("同一会话、同一任务且上下文未变化、已有当前权威结果时")

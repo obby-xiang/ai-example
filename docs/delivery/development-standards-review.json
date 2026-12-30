@@ -847,6 +847,102 @@
           "reason": "提交官 agent-301 对最终暂存 15 个纳管文件逐文件逐 hunk 复核；9 个后端生产 Java 已逐一执行 IDEA Reformat Code（optimizeImports=false，pre/post sha256 与 patch 完全一致，无语义变化）；IDEA Maven -DskipTests compile rc=0 BUILD SUCCESS；直接后端测试 135 tests/0F/0E/0S 与既有 PUBLISHED/下载/创建卡证据保留，前端既有 CURR/卡头与后端基线失败未写成通过；真实模型/浏览器/E2E 与服务启动 NOT_RUN；DeepSeek 审查 agent-293 与 K3 终审 agent-2236 均 APPROVED。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:661f99f67229576eee01f93ea8980fc896490f2749114f65e69b03ee9623c1ea",
+      "status": "reviewed",
+      "reason": "提交官 agent-301 对最终暂存 20 个交付文件（8 个 covered 非测试文件 + 12 个 v4 排除测试文件）逐文件逐 hunk 复核：AiController 跨任务校验分流与 400 BAD_REQUEST 非法证据出口、确定 A/B 409 静默结算、ConfirmGate.settleContextMismatch 单写者未执行结算、SpToolCallingManager 批后刷新/重读确认/保存异常停止下一跳/双历史与信封同步/静默分类、AiTools 仅 get_workspace_state 描述、前端证据携带与幻影卡隐藏、批准计划与 §46 测试文档均已核对；4 个后端生产 Java 逐一执行 IDEA Reformat Code（optimizeImports=false），pre/post sha256 与 patch 完全一致、无语义变化；IDEA Maven -o -s maven-settings.xml -DskipTests compile rc=0 BUILD SUCCESS；组合态直接后端 104 tests/0F/0E/0S、前端 12 tests passed、typecheck exit=0 与聚焦 RED 59 tests/10 failures 证据来自集成日志且未伪造成本次重跑；既有基线失败与 NOT_RUN 边界保留；独立 DeepSeek 审查 agent-293 与 K3 最终复审 agent-2238 均 APPROVED。",
+      "reviewedAt": "2026-12-30T18:47:17+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）；独立审查 agent-293（DeepSeek/deepseek-flash）；K3 最终复审 agent-2238（kimi-code/k3.1-pro）",
+      "specChanges": [
+        {
+          "change": "跨任务请求返回明确未执行结果：/confirm 与 /frontend-tool-result 携带当前任务 B 作为拒绝证据，AiController 校验工作区上下文后对确定挂起 A/当前 B 不一致返回结构化 mismatch 信号，由 ConfirmGate.settleContextMismatch 单写者把 pending 收敛为 REJECTED_ARGUMENTS（code/reason=TASK_CONTEXT_MISMATCH、transcriptSegmentRequired=false、executed=false）并返回 409；非法证据与 snapshot/pending 内部任务冲突改为 400 BAD_REQUEST 校验失败，不生成 TASK_CONTEXT_MISMATCH、不进入结算、不写 B、不发用户帧；前端 isSystemRejectPhantom 按结构化 TASK_CONTEXT_MISMATCH 隐藏历史与连续刷新幻影卡。",
+          "reason": "原实现在跨任务请求上继续正常提交或退化为普通工具错误，可能把当前任务 B 写入挂起任务 A 或向用户展示未执行失败；K3 终审 I-1 明确要求非法/内部冲突证据不得生成跨任务码或进入结算。",
+          "impact": "影响 /confirm 与 /frontend-tool-result 的上下文校验与 pending 结算出口、AiController/ConfirmGate/SpToolCallingManager 的静默分类、前端请求体证据与历史幻影过滤；同任务流程、合法 navigate_to 与确定 A/B mismatch 之外的行为及任务/作业/文件/草稿数据不变。"
+        },
+        {
+          "change": "非 park 同轮提示、持久历史与工具信封一致：工具批后刷新上下文成功并重读确认后，下一跳前把 modelHistory 与 persistedHistory 首条 SYSTEM 同步为刷新后上下文，并更新 toolContext.executionEnvelope；普通刷新 store.save 异常、blocked 路径 saveEx 异常、重读异常/为空/解析失败/既非新值也非旧值以及 SYSTEM/信封派生失败均抛 STATE_UNAVAILABLE 停止下一跳且不回滚；仅保存成功且重读仍为旧上下文（写未生效）时保持旧一致视图；park=true 跳过该同步并由既有 ResumeService 单次重写。",
+          "reason": "原实现在上下文变化后仍以旧 SYSTEM/信封进入下一跳，或在刷新保存/重读失败后形成快照 B、提示/信封 A 的混合视图；K3 终审 I-2 要求保存异常与未知写结局同样 fail-closed 停止下一跳且不回滚。",
+          "impact": "影响 SpToolCallingManager 批后刷新、重读确认、双历史 SYSTEM/执行信封同步与续跑停止出口；读/算失败仍 WARN 保持旧一致视图，正常工具执行顺序、历史非 SYSTEM 顺序与 park 续跑逻辑不变。"
+        },
+        {
+          "change": "get_workspace_state 事实来源口径澄清：工具描述明确 page/taskId 取自当前 run 绑定快照而非实时前端路由，任务/作业/文件与已保存结果按该 taskId 实时读取，结果不含页面未提交选择（含页面实时未提交选择），只读且不创建/选择任务或推进步骤。",
+          "reason": "原描述未区分 run 绑定快照与实时前端路由，模型可能误以为工具读取当前页面未提交选择或会重新绑定任务。",
+          "impact": "仅影响 get_workspace_state 的 @Tool 描述文本及 17 工具描述收敛基线哈希；工具输入输出、方法签名、参数 schema 与调用规则不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 settleContextMismatch：仅对仍为 PENDING 的条目单写者收敛为 REJECTED_ARGUMENTS，写入 outcome=rejected、code/reason=TASK_CONTEXT_MISMATCH、transcriptSegmentRequired=false、executed=false、executedBy=null、resolvedAtMs，复用 tryApplyDecision/isSignalDelivered/settleParkedToolCall/maybeTriggerResume 既有骨架并记录含 runId/toolCallId/name/originalTaskId/currentTaskId 的 WARN；结果文案明确未执行/当前任务不同/返回原任务；kind mismatch、duplicate 与 not found 分支沿用既有幂等出口，普通确认/拒绝流程未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：refreshRunContext 外层显式重抛 StreamViolationException；applyRefreshedContext 与 applyBlockedRefreshedContext 的 store.save 异常均 WARN 带 runId/tool/Throwable 后抛 refreshedContextStop(runId, save failed, ex)；confirmRefreshedContext 对重读异常、null、解析失败、既非 expected 也非 before 抛 STATE_UNAVAILABLE，仅 persisted 等于 before 时保持旧一致视图；syncNonParkTurnContext 在 park 启用时跳过，否则同步双历史首条 SYSTEM 与 executionEnvelope；replaceLeadingSystemMessage 用 CollectionUtils.isEmpty(history)，updateRefreshedToolContext 用 MapUtils.emptyIfNull 创建 LinkedHashMap 副本；isSystemRejectedWithoutUserFrames 对 TASK_CONTEXT_MISMATCH 任意工具名静默且不发 tool_result 帧；各失败分支均有 WARN 与 runId 上下文。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 get_workspace_state 的 @Tool 描述两行文本更新（page/taskId 取自 run 绑定快照、按 taskId 实时读取、不含页面未提交选择、只读不推进步骤）；方法签名、查询实现、返回字段与参数 schema 均未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 applyWorkspaceContext 分流：AiStateUnavailableException 原样上抛，其他 sanitize/snapshot 读取异常 WARN 后失败关闭；校验解析异常与 snapshot/pending 内部任务冲突统一走 validationRejected 返回 400 BAD_REQUEST（reason=workspace_context_validation_failed）且不写 B、不结算；resolveWorkspaceTaskMismatch 对内部冲突抛 IllegalStateException 转校验失败，仅确定 A/B 不一致返回 ContextMismatch 由端点 409 静默结算；同任务与合法 navigate_to 写回路径保留；writeWorkspaceContextBack 失败仅 WARN；错误响应文案与既有 errorBodyForRun 构造一致。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-30-workspace-state-consistency.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核为已批准的 workspace-state-consistency 计划文档（三任务规格、施工步骤、验证要求、审查与 NOT_RUN 边界），本次随交付纳入版本库；不含可执行代码、配置或依赖变更。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅在文件末尾追加 §46 AI 工作区状态一致性修复（Task1/2/3 契约与证据、K3 终审 I-1/I-2/I-3 返修、组合态 104 后端/12 前端/typecheck/编译结果、NOT_RUN 与既有基线失败边界）；历史 §1-§45 内容未改。"
+        },
+        {
+          "path": "frontend/src/api/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核注释与 withWorkspaceContext 守卫：仅挂起归属可证明时附带当前工作区作为拒绝证据，明确跨任务时仍携带当前 context 交后端最终校验，归属未知或当前无上下文仍省略；请求/响应字段与其它 API 未改。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 TASK_CONTEXT_MISMATCH 常量与 isSystemRejectPhantom 条件：结构化码 TASK_CONTEXT_MISMATCH 对任意工具名静默隐藏幻影卡，生成式表单系统拒绝仍仅认两个表单码加生成式表单工具名，不按 result 文本判断；其他工具错误、用户拒绝与真实失败仍可见，其他 parts 投影与渲染未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未改 pom.xml、package.json 或锁文件，无新增依赖；复用 ConfirmGate 既有结算骨架、ResilientChatService.systemPromptText、RunContextRefresher.apply、ToolExecutionEnvelope.fromSnapshot 与 fromToolContext、Commons CollectionUtils/MapUtils/ObjectUtils，以及前端既有结构化错误码与 parts 投影；Store 判空/副本统一使用 Commons 工具，无第二套状态机或工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增/修改方法均未超 50 行且无复杂分支膨胀；包装值与 String 比较用 Objects.equals/ObjectUtils.notEqual，空值归一用 CollectionUtils.isEmpty/MapUtils.emptyIfNull，列表首项用 Java 21 getFirst() 且经短路保护；无废弃 commons-lang3 API、无新 Lombok equals/hashCode、无 ObjectMapper/new 配置；UTF-8 空格缩进；4 个后端生产 Java 均经 IDEA Reformat Code（optimizeImports=false），pre/post sha256 与 patch 完全一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增 catch 均记录 WARN 并保留 Throwable 与 runId/tool/上下文，不吞错；保存、重读、SYSTEM/信封派生失败均抛 STATE_UNAVAILABLE 失败关闭，不把未知写结局伪装成旧一致；非法/内部冲突证据以 400 校验失败返回且不泄露内部任务证据；静默仅由结构化 TASK_CONTEXT_MISMATCH 码触发，不按异常文本或结果文案判断；未记录敏感字段。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "前端仅调整 api/ai.ts 拒绝证据携带与 parts.ts 的 isSystemRejectPhantom 幻影卡隐藏；未改 ToC 文案模板、卡片组件、滚动、i18n 或恢复交互；非结构化工具错误、用户拒绝/取消与真实执行失败仍对用户可见，无通用失败卡，静默仅针对结构化跨任务码。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 SSE 帧结构、数据库访问、Redis 键/TTL 或模型协议；跨任务结算复用 tryApplyDecision 单写者 claim、isSignalDelivered 唤醒与 maybeTriggerResume 幂等骨架；刷新上下文通过 store.save 后重读确认，保存异常/重读失败/非新非旧均停止下一跳且不回滚，仅写未生效保持旧视图；park=true 跳过同步由 ResumeService 维持；非法证据不写 B、不结算。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "无编解码、流式切帧、截断或字素簇遍历改动；新增 Java/TypeScript 文案为普通字符串；计划与 §46 文档为 UTF-8，git diff --check 无空白错误；未引入二次转码或半帧处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官 agent-301 对最终暂存 20 个交付文件（8 covered + 12 测试排除）逐文件逐 hunk 复核；4 个后端生产 Java 逐一执行 IDEA Reformat Code（optimizeImports=false），pre/post sha256 与 patch 完全一致、无语义变化；IDEA Maven -o -s maven-settings.xml -DskipTests compile rc=0 BUILD SUCCESS（增量 up-to-date）；组合态直接后端测试 104 tests/0F/0E/0S、前端 12 tests passed、typecheck exit=0 与聚焦 RED 59 tests/10 failures 均引用集成日志既有证据且未伪造成本次重跑；既有基线失败与真实模型/浏览器/E2E/服务/全量/IDEA Inspect NOT_RUN 边界保留；DeepSeek 审查 agent-293 与 K3 最终复审 agent-2238 均 APPROVED。"
+        }
+      }
     }
   ]
 }

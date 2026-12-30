@@ -1,15 +1,21 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.session.AiSessionService;
+import com.example.configmgr.ai.slot.TaskSlotResolver.TaskLookup;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
@@ -22,6 +28,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatOptions;
@@ -41,6 +48,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -95,7 +103,7 @@ class ModelLoopHopToolDisclosureTest {
 
     private final ConfirmGate gate = mock(ConfirmGate.class);
 
-    private final MessageJsonCodec codec = mock(MessageJsonCodec.class);
+    private final MessageJsonCodec codec = new MessageJsonCodec();
 
     private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
@@ -108,6 +116,10 @@ class ModelLoopHopToolDisclosureTest {
     private final ToolResultLimiter limiter = new ToolResultLimiter(this.properties);
 
     private final TaskService taskService = mock(TaskService.class);
+
+    private final ContextBuilder contextBuilder = mock(ContextBuilder.class);
+
+    private ResilientChatService chatService;
 
     private final AtomicReference<Task> taskState = new AtomicReference<>();
 
@@ -145,8 +157,20 @@ class ModelLoopHopToolDisclosureTest {
 
         this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
                 this.beacon, this.cancellations, this.limiter, List.of());
+        when(this.store.isExecutionCompletedWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
+                org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(true);
         when(this.store.snapshotOwner(RUN_ID)).thenReturn(new RunStore.SnapshotOwner(
                 RunStore.SnapshotOwner.State.ATTRIBUTED, "sess-model-loop"));
+        when(this.contextBuilder.buildContextMessage(any(AiContext.class)))
+                .thenAnswer(invocation -> workspaceText(invocation.getArgument(0)));
+        when(this.contextBuilder.buildContextMessage(any(AiContext.class), any()))
+                .thenAnswer(invocation -> workspaceText(invocation.getArgument(0)));
+        this.chatService = new ResilientChatService(mock(AiProviderRegistry.class),
+                mock(org.springframework.ai.chat.memory.ChatMemory.class), this.codec, this.store, this.registry,
+                this.toolRegistry, this.contextBuilder, mock(AiSessionService.class), this.properties,
+                this.cancellations, this.beacon, mock(ScheduledExecutorService.class));
+        this.manager.setChatServiceForTest(this.chatService);
         RunContextRefresher refresher = new RunContextRefresher(this.taskService);
         refresher.setExportFilterDependencies(this.store, mock(ExportFilterDraftStore.class),
                 mock(ExportFilterConditionValidator.class));
@@ -177,16 +201,13 @@ class ModelLoopHopToolDisclosureTest {
                 OpenAiChatOptions.builder().model("deepseek-flash").build(), this.manager,
                 RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L);
 
-        // 请求边界：生产中由 ResilientChatService 组装的 options（冻结 callbacks + runId 通道）
-        OpenAiChatOptions boundary = OpenAiChatOptions.builder()
-            .model("deepseek-flash")
-            .toolCallbacks(this.toolRegistry.forContext(DEFINITIONS_PAGE))
-            .toolContext(Map.of("runId", RUN_ID))
-            .build();
+        // 请求边界：生产中由 ResilientChatService 组装的 options（冻结 callbacks + runId/envelope 通道）
+        OpenAiChatOptions boundary = boundaryOptions(DEFINITIONS_PAGE);
+        Prompt initialPrompt = new Prompt(List.of(
+                new SystemMessage(this.chatService.systemPromptText(DEFINITIONS_PAGE, TaskLookup.notRequired())),
+                new UserMessage("把月度导出打开")), boundary);
 
-        assertThat(model.stream(new Prompt(List.of(new UserMessage("把月度导出打开")), boundary))
-            .collectList()
-            .block()).as("官方循环应完整跑完两跳").isNotNull();
+        assertThat(model.stream(initialPrompt).collectList().block()).as("官方循环应完整跑完两跳").isNotNull();
 
         verify(api, times(2)).chatCompletionStream(any(), any());
         List<ChatCompletionRequest> requests = captor.getAllValues();
@@ -216,12 +237,96 @@ class ModelLoopHopToolDisclosureTest {
         verify(this.gate, times(1)).awaitFrontendResult(eq(RUN_ID), any(PendingToolCall.class));
     }
 
+    @Test
+    void secondHopSystemAndToolEnvelopeCarryRefreshedContext() {
+        seedSnapshot(DEFINITIONS_PAGE);
+        this.taskState.set(task(7L, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
+        frontendSucceeds();
+
+        OpenAiApi api = mock(OpenAiApi.class);
+        ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        when(api.chatCompletionStream(captor.capture(), any()))
+            .thenReturn(Flux.just(toolCallChunk(NAV_CALL_ID, "navigate_to", "{\"page\":\"export\",\"taskId\":7}")),
+                    Flux.just(toolCallChunk("call-probe-1", "context_probe", "{}")),
+                    Flux.just(textChunk("完成")));
+        ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+                OpenAiChatOptions.builder().model("deepseek-flash").build(), this.manager,
+                RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L);
+        OpenAiChatOptions boundary = boundaryOptions(DEFINITIONS_PAGE);
+        Prompt initialPrompt = new Prompt(List.of(
+                new SystemMessage(this.chatService.systemPromptText(DEFINITIONS_PAGE, TaskLookup.notRequired())),
+                new UserMessage("把月度导出打开")), boundary);
+
+        assertThat(model.stream(initialPrompt).collectList().block()).isNotNull();
+
+        verify(api, times(3)).chatCompletionStream(any(), any());
+        List<ChatCompletionRequest> requests = captor.getAllValues();
+        assertThat(requests).hasSize(3);
+        assertThat(requests.get(0).messages().getFirst().content()).contains("页面：definitions");
+        AiContext refreshed = AiContext.fromMap(this.stored.getContext());
+        assertThat(refreshed.getPage()).isEqualTo("export");
+        assertThat(refreshed.getTaskId()).isEqualTo(7L);
+        String expectedSystem = this.chatService.systemPromptText(refreshed,
+                TaskLookup.found(7L, this.taskState.get()));
+        assertThat(expectedSystem).contains("页面：export", "任务: #7").doesNotContain("页面：definitions");
+
+        assertThat(requests.get(1).messages().getFirst().role())
+                .isEqualTo(ChatCompletionMessage.Role.SYSTEM);
+        assertThat(requests.get(1).messages().getFirst().content()).isEqualTo(expectedSystem);
+        assertThat(requests.get(2).messages().getFirst().role())
+                .isEqualTo(ChatCompletionMessage.Role.SYSTEM);
+        assertThat(requests.get(2).messages().getFirst().content()).isEqualTo(expectedSystem);
+        assertThat(requests.get(1).messages())
+                .extracting(ChatCompletionMessage::role)
+                .containsExactly(ChatCompletionMessage.Role.SYSTEM, ChatCompletionMessage.Role.USER,
+                        ChatCompletionMessage.Role.ASSISTANT, ChatCompletionMessage.Role.TOOL);
+        assertThat(requests.get(2).messages())
+                .extracting(ChatCompletionMessage::role)
+                .containsExactly(ChatCompletionMessage.Role.SYSTEM, ChatCompletionMessage.Role.USER,
+                        ChatCompletionMessage.Role.ASSISTANT, ChatCompletionMessage.Role.TOOL,
+                        ChatCompletionMessage.Role.ASSISTANT, ChatCompletionMessage.Role.TOOL);
+        assertThat(requests.get(2).messages())
+                .filteredOn(message -> message.role() == ChatCompletionMessage.Role.TOOL
+                        && "call-probe-1".equals(message.toolCallId()))
+                .singleElement()
+                .satisfies(message -> assertThat(message.content()).contains("probe:export:7"));
+
+        List<org.springframework.ai.chat.messages.Message> persisted =
+                this.codec.deserializeAll(this.stored.getMessageJson());
+        assertThat(((SystemMessage) persisted.getFirst()).getText()).isEqualTo(expectedSystem);
+        assertThat(persisted.stream().map(message -> message.getMessageType().name()).toList())
+                .containsExactly("SYSTEM", "USER", "ASSISTANT", "TOOL", "ASSISTANT", "TOOL");
+    }
+
     // ── 桩与辅助 ────────────────────────────────────────────────────────────
+
+    private OpenAiChatOptions boundaryOptions(AiContext context) {
+        Map<String, Object> toolContext = new LinkedHashMap<>();
+        toolContext.put("runId", RUN_ID);
+        ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(copyOf(this.stored), 0L);
+        if (envelope != null) {
+            toolContext.put(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, envelope);
+        }
+        return OpenAiChatOptions.builder()
+            .model("deepseek-flash")
+            .toolCallbacks(this.toolRegistry.forContext(context))
+            .toolContext(toolContext)
+            .build();
+    }
+
+    private static String workspaceText(AiContext context) {
+        AiContext effective = context == null ? AiContext.empty() : context;
+        return "## 当前工作区状态\n<workspace_state>\n页面：" + effective.getPage()
+                + "\n任务: #" + effective.getTaskId() + "\n</workspace_state>\n";
+    }
 
     private void seedSnapshot(AiContext context) {
         RunSnapshot snapshot = new RunSnapshot();
         snapshot.setRunId(RUN_ID);
         snapshot.setSessionId("sess-model-loop");
+        snapshot.setTenantId(1L);
+        snapshot.setUserId(101L);
+        snapshot.setLanguage(RequestContext.ZH);
         snapshot.setStatus(RunSnapshot.RUNNING);
         snapshot.setContext(context.toMap());
         this.stored = snapshot;
@@ -284,6 +389,9 @@ class ModelLoopHopToolDisclosureTest {
         RunSnapshot copy = new RunSnapshot();
         copy.setRunId(source.getRunId());
         copy.setSessionId(source.getSessionId());
+        copy.setTenantId(source.getTenantId());
+        copy.setUserId(source.getUserId());
+        copy.setLanguage(source.getLanguage());
         copy.setStatus(source.getStatus());
         copy.setRound(source.getRound());
         copy.setAttempts(source.getAttempts());

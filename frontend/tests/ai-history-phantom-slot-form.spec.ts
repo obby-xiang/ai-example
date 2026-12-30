@@ -52,6 +52,9 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
   it('历史里系统拒绝的表单不建段，正常工具段照旧配对；其它拒绝码不受影响', async () => {
     expect(isSystemRejectPhantom('generative_form', 'FORM_SLOTS_ALREADY_KNOWN')).toBe(true)
     expect(isSystemRejectPhantom('generative_form', 'FORM_SCHEMA_REJECTED')).toBe(true)
+    expect(isSystemRejectPhantom('generative_form', 'TASK_CONTEXT_MISMATCH')).toBe(true)
+    expect(isSystemRejectPhantom('download_export_files', 'TASK_CONTEXT_MISMATCH')).toBe(true)
+    expect(isSystemRejectPhantom('navigate_to', 'TASK_CONTEXT_MISMATCH')).toBe(true)
     expect(isSystemRejectPhantom('generative_form', 'FORM_RESULT_REJECTED')).toBe(false)
     expect(isSystemRejectPhantom('download_export_files', 'FORM_SLOTS_ALREADY_KNOWN')).toBe(false)
     expect(isSystemRejectPhantom('generative_form', null)).toBe(false)
@@ -144,6 +147,7 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
         },
         {
           type: 'ASSISTANT',
+          runId: 'run-phantom-standalone',
           text: '',
           toolCalls: [{ id: 'select-real', name: 'download_export_files', arguments: '{"defCodes":["CURRENCY"]}' }],
           toolCallStates: { 'select-real': { status: 'FRONTEND_RESULT', outcome: 'ok', kind: 'FRONTEND' } }
@@ -153,7 +157,7 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
           text: '',
           toolResponses: [{ id: 'select-real', name: 'download_export_files', responseData: '已触发下载' }]
         },
-        { type: 'ASSISTANT', text: '下载已触发。' }
+        { type: 'ASSISTANT', runId: 'run-phantom-standalone', text: '下载已触发。' }
       ]
     })
 
@@ -170,14 +174,73 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
     // ② 没有任何 undefined / 空 parts 的消息（合并 pass 读到 undefined 会把它 push 进结果）
     expect(messages.every((message) => message !== undefined && message !== null)).toBe(true)
     expect(messages.every((message) => Array.isArray(message.parts) && message.parts.length > 0)).toBe(true)
-    // ③ 按位配对正确：幻影条目（原始 index=1）整条不产出消息，其余 id 仍是原始 index
-    //    （index=3 与 index=5 同属一个用户轮且中间只有被跳过的 TOOL ⇒ R-150 合并成一条）
-    expect(messages.map((message) => message.id)).toEqual(['history-0', 'history-3'])
+    // ③ 按位配对正确：幻影条目（原始 index=1）整条不产出消息，其余条目仍按同 run 合并为一条
+    //    （index=3 与 index=5 同属一个用户轮且中间只有被跳过的 TOOL ⇒ R-150 合并成一条；
+    //     有 runId 的助手复用逻辑身份 assistant-{runId}）
+    expect(messages.map((message) => message.id)).toEqual(['history-0', 'assistant-run-phantom-standalone'])
     // ④ 合并后的段：工具段（select_real）在前、正文段在后；工具结果按 id 配对，没被幻影抢走
     const parts = toolParts(messages as unknown as Array<{ parts: Array<{ kind: string }> }>)
     expect(parts.map((part) => part.toolCallId)).toEqual(['select-real'])
     expect(parts[0].result).toBe('已触发下载')
     expect(parts.some((part) => part.name === 'generative_form')).toBe(false)
     expect(messages[1].parts.map((part) => part.kind)).toEqual(['tool', 'text'])
+  })
+
+  it('跨任务未执行结算在历史与连续刷新中都不复活幻影卡，也不破坏正常工具配对', async () => {
+    api.history.mockResolvedValue({
+      sessionId: 'sess-phantom-mismatch',
+      count: 6,
+      messages: [
+        { type: 'USER', text: '在当前任务里继续' },
+        {
+          type: 'ASSISTANT',
+          text: '',
+          toolCalls: [
+            { id: 'mismatch-download', name: 'download_export_files', arguments: '{"taskId":42}' },
+            { id: 'select-real', name: 'download_export_files', arguments: '{"taskId":7,"defCodes":["CURRENCY"]}' },
+            { id: 'mismatch-form', name: 'generative_form', arguments: '{"taskId":42}' }
+          ],
+          toolCallStates: {
+            'mismatch-download': {
+              status: 'REJECTED_ARGUMENTS',
+              outcome: 'rejected',
+              code: 'TASK_CONTEXT_MISMATCH',
+              kind: 'FRONTEND',
+              transcriptSegmentRequired: false
+            },
+            'select-real': { status: 'FRONTEND_RESULT', outcome: 'ok', kind: 'FRONTEND' },
+            'mismatch-form': {
+              status: 'REJECTED_ARGUMENTS',
+              outcome: 'rejected',
+              code: 'TASK_CONTEXT_MISMATCH',
+              kind: 'FRONTEND',
+              transcriptSegmentRequired: false
+            }
+          }
+        },
+        {
+          type: 'TOOL',
+          text: '',
+          toolResponses: [
+            { id: 'mismatch-download', name: 'download_export_files', responseData: '{"outcome":"rejected","code":"TASK_CONTEXT_MISMATCH","message":"本次未执行"}' },
+            { id: 'select-real', name: 'download_export_files', responseData: '已触发下载' },
+            { id: 'mismatch-form', name: 'generative_form', responseData: '{"outcome":"rejected","code":"TASK_CONTEXT_MISMATCH","message":"本次未执行"}' }
+          ]
+        }
+      ]
+    })
+
+    const store = useAiStore()
+    store.sessionId = 'sess-phantom-mismatch'
+    await store.loadHistory()
+    await store.loadHistory()
+
+    expect(store.historyError).toBeNull()
+    const messages = store.messages as unknown as Array<{ id: string; parts: Array<{ kind: string }> }>
+    expect(messages.every((message) => Array.isArray(message.parts) && message.parts.length > 0)).toBe(true)
+    const parts = toolParts(messages)
+    expect(parts.map((part) => part.toolCallId)).toEqual(['select-real'])
+    expect(parts[0].result).toBe('已触发下载')
+    expect(parts.some((part) => part.result?.includes('TASK_CONTEXT_MISMATCH'))).toBe(false)
   })
 })

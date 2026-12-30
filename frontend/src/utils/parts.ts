@@ -599,6 +599,8 @@ const FORM_SCHEMA_REJECTED = 'FORM_SCHEMA_REJECTED'
 
 const SYSTEM_REJECT_GENERATIVE_FORM_CODES = new Set([FORM_SLOTS_ALREADY_KNOWN, FORM_SCHEMA_REJECTED])
 
+const TASK_CONTEXT_MISMATCH = 'TASK_CONTEXT_MISMATCH'
+
 /**
  * 该 toolCall 是否是后端未发用户帧的<b>系统拒绝幻影卡</b>。
  *
@@ -607,14 +609,16 @@ const SYSTEM_REJECT_GENERATIVE_FORM_CODES = new Set([FORM_SLOTS_ALREADY_KNOWN, F
  * 照旧保留 —— 于是历史载荷里仍有这条调用。前端若照常建段，就会出现"实时流里没有、刷新后多出一张"
  * 的幻影卡。历史加载与 AiPanel 的实时/镜像展示共用本判据，保持两种来源一致。
  *
- * <p>判据 = 工具名 + 结构化错误码，两者缺一不可，不检查 {@code result} 文本；
- * 其它拒绝、取消和真实失败仍要让用户看到，别的工具即便带同名码也不隐藏。
+ * <p>判据 = 工具名 + 结构化错误码；跨任务未执行结算（{@code TASK_CONTEXT_MISMATCH}）对任意工具名静默，
+ * 表单系统拒绝仍只认生成式表单的两个表单码。不检查 {@code result} 文本；其它拒绝、取消和真实失败
+ * 仍要让用户看到，别的工具即便带同名表单码也不隐藏。
  */
 export function isSystemRejectPhantom(name: unknown, code?: string | null): boolean {
   if (typeof code !== 'string') {
     return false
   }
-  return name === GENERATIVE_FORM_TOOL && SYSTEM_REJECT_GENERATIVE_FORM_CODES.has(code)
+  return code === TASK_CONTEXT_MISMATCH
+    || name === GENERATIVE_FORM_TOOL && SYSTEM_REJECT_GENERATIVE_FORM_CODES.has(code)
 }
 
 /**

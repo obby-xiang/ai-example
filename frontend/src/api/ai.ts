@@ -78,14 +78,15 @@ export function frontendToolResult(
 }
 
 /**
- * 只有挂起归属可证明时才附带当前工作区；明确跨任务或证据缺失均不附带，由后端做最终校验。
+ * 只有挂起归属可证明时才附带当前工作区作为拒绝证据；归属未知或当前无上下文仍省略，由后端做最终校验。
+ * 明确跨任务时同样携带当前 context（后端据此结算为未执行，不写回旧任务）。
  */
 function withWorkspaceContext<T extends object>(request: T, evidence?: WorkspaceOwnerEvidence): T {
     if (typeof evidence?.known !== 'boolean' || !evidence?.known) {
         return request
     }
     const context = currentWorkspaceContext()
-    if (!context || evidence.taskId !== null && evidence.taskId !== context.taskId) {
+    if (!context) {
         return request
     }
     return {...request, context} as T

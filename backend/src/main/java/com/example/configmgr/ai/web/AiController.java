@@ -1036,68 +1036,71 @@ public class AiController {
     // ── 外部输入：确认门 / 前端工具 ────────────────────────────────────────
 
     /**
-     * 挂起期工作区上下文的回写口（{@code /confirm} 与 {@code /frontend-tool-result} 共用）。
+     * 挂起期工作区上下文的校验与回写口（{@code /confirm} 与 {@code /frontend-tool-result} 共用）。
      *
-     * <h2>为什么把页面事实放在这两条写入口</h2>
-     * 挂起期间用户可以在向导里手动改步骤/勾选，而续跑只读<b>快照</b>里的上下文 —— 这两条入口是
-     * 决策落地前唯一还能拿到"用户此刻看到的页面"的地方。写回发生在
-     * {@link ConfirmGate#submitDecision} 之前，因此同一请求触发的续跑一定读到新值。
-     *
-     * <h2>写入口径</h2>
-     * <ul>
-     * <li><b>页面当前事实优先</b>：{@code page/step/taskId} 与 {@code extra} 里的页面键
-     *     （{@code pageId / selectedDefs / selectionSynced / recentActions / dataVersion / contractVersion}）
-     *     取本次回灌值；换任务或解除绑定必须覆盖旧 run 快照，不能继续操作旧任务。</li>
-     * <li><b>同一任务</b>的 {@code taskType/taskStatus/importMode} 保留服务端已有值，避免重复回灌翻转预检输入；
-     *     换任务时旧任务槽位、创建候选与发布模式作废，再由续跑按新任务权威值重算。</li>
-     * <li><b>可选字段</b>：旧客户端不带 {@code context} ⇒ 不读不写，行为不变；</li>
-     * <li><b>同一套消毒</b>：{@link ContextFieldGate} 白名单化（未知键丢弃并计数），客户端无法
-     *     伪造服务端槽位或越过终态收窄；</li>
-     * <li><b>只在"决策会被受理"时写</b>：调用方必须已预读待决条目；本方法要求条目存在、
-     *     {@code status=PENDING}、kind 完全匹配（缺失即 409，不放行）、
-     *     且快照状态为 {@code SUSPENDED}。未知/错 kind/DUPLICATE/RUNNING/终态一律<b>不写</b>
-     *     —— 入口拒绝必须保持零副作用，也不能给在跑轮换上下文（整对象写、后写者赢）。</li>
-     * <li><b>任务不一致先拒绝</b>：快照与 entry 证据必须同值，且原任务与请求任务必须一致，否则返回
-     *     {@code TASK_CONTEXT_MISMATCH}；唯一例外是前端通道 {@code navigate_to} 且 entry 目标任务等于本次
-     *     context 目标任务（允许旧快照任务 A→导航目标 B）。只有 create_task 可在两者都为空时按创建前处理，
-     *     其它无证据场景失败关闭。</li>
-     * <li><b>证据读取失败关闭</b>：快照读取、上下文或 entry 证据解析异常同样返回
-     *     {@code TASK_CONTEXT_MISMATCH}，不得带着未知任务绑定继续决策。</li>
-     * <li><b>写回失败只 WARN</b>：页面事实是"让续跑更准"的增强，不是决策/授权面 —— 合并或保存失败不得让
-     *     用户的确认走不通（续跑会退回旧上下文，与既有行为同形）；不新增 HITL、不自动重发。</li>
-     * </ul>
+     * <p>同任务/合法 {@code navigate_to} 才写回快照；确定的任务不一致只返回结构化信号，由端点复用
+     * {@link ConfirmGate} 结算为未执行结果，不写回请求任务 B。存储读取异常不得伪装成跨任务：
+     * {@code AiStateUnavailableException} 原样上抛，其它读取异常失败关闭交由上层异常出口；
+     * 非法证据或 snapshot/pending 内部任务证据冲突按 400 {@code BAD_REQUEST} 校验失败处理且不结算。
+     * 写回失败只 WARN（续跑退回旧上下文，不影响决策）。
      */
-    private ResponseEntity<?> applyWorkspaceContext(String runId, AiChatRequest.Context raw, PendingToolCall entry,
-                                                    String expectedKind) {
+    private WorkspaceContextOutcome applyWorkspaceContext(String runId, AiChatRequest.Context raw,
+                                                          PendingToolCall entry, String expectedKind) {
         if (raw == null || entry == null || expectedKind == null
                 || (entry.getKind() != null && ObjectUtils.notEqual(expectedKind, entry.getKind()))
                 || !PendingToolCall.PENDING.equals(entry.getStatus())) {
-            return null;
+            return WorkspaceContextOutcome.none();
         }
         AiChatRequest.Context effective;
-        RunSnapshot snapshot;
-        AiContext server;
         try {
             effective = sanitizedWorkspaceContext(raw);
-            if (effective == null || StringUtils.isBlank(effective.page())) {
-                return null;
-            }
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("workspace context sanitize failed runId={}", runId, ex);
+            return validationRejected(runId);
+        }
+        if (effective == null || StringUtils.isBlank(effective.page())) {
+            return WorkspaceContextOutcome.none();
+        }
+        RunSnapshot snapshot;
+        try {
             snapshot = this.runStore.get(runId);
-            if (snapshot == null || !RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
-                return null;
-            }
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("workspace context snapshot read failed runId={} (fail-closed, no mismatch settlement)",
+                    runId, ex);
+            throw ex;
+        }
+        if (snapshot == null || !RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
+            return WorkspaceContextOutcome.none();
+        }
+        AiContext server;
+        ContextMismatch mismatch;
+        try {
             server = AiContext.fromMap(snapshot.getContext());
-            ResponseEntity<?> taskRejection = workspaceTaskRejection(runId, server, entry, effective, expectedKind);
-            if (taskRejection != null) {
-                return taskRejection;
-            }
+            mismatch = resolveWorkspaceTaskMismatch(server, entry, effective, expectedKind);
         } catch (RuntimeException ex) {
             log.warn("workspace context validation failed runId={}", runId, ex);
-            deny(HttpStatus.CONFLICT, ErrorCodes.TASK_CONTEXT_MISMATCH, null, runId,
-                    "reason", "workspace_context_validation_failed");
-            return json(HttpStatus.CONFLICT, errorBodyForRun(runId, ErrorCodes.TASK_CONTEXT_MISMATCH,
-                    "当前任务已切换，请返回原任务后再处理"));
+            return validationRejected(runId);
         }
+        if (mismatch != null) {
+            return WorkspaceContextOutcome.mismatch(mismatch);
+        }
+        writeWorkspaceContextBack(runId, snapshot, server, effective);
+        return WorkspaceContextOutcome.none();
+    }
+
+    private WorkspaceContextOutcome validationRejected(String runId) {
+        deny(HttpStatus.BAD_REQUEST, ErrorCodes.BAD_REQUEST, null, runId,
+                "reason", "workspace_context_validation_failed");
+        return WorkspaceContextOutcome.rejected(json(HttpStatus.BAD_REQUEST,
+                errorBodyForRun(runId, ErrorCodes.BAD_REQUEST, "工作区上下文校验失败")));
+    }
+
+    private void writeWorkspaceContextBack(String runId, RunSnapshot snapshot, AiContext server,
+                                           AiChatRequest.Context effective) {
         try {
             AiContext merged = mergeWorkspaceFacts(runId, server, effective);
             Map<String, Object> mergedContext = merged.toMap();
@@ -1116,27 +1119,28 @@ public class AiController {
                     "workspace context write-back during suspension failed (ignored; resume falls back to previous context) runId={}",
                     runId, ex);
         }
-        return null;
     }
 
     /**
      * 任务一致性判定：只有前端通道的 navigate_to、且 entry 目标与本次 context 目标一致时，
-     * 才允许“旧快照任务 A → 导航目标 B”；其余 snapshot 与 entry 不一致一律显式拒绝。
+     * 才允许“旧快照任务 A → 导航目标 B”；snapshot 与 entry 内部证据冲突按校验失败拒绝，
+     * 其余原任务与请求任务不一致形成结构化不一致信号。
      */
-    private ResponseEntity<?> workspaceTaskRejection(String runId, AiContext server, PendingToolCall entry,
-                                                     AiChatRequest.Context effective, String expectedKind) {
+    private ContextMismatch resolveWorkspaceTaskMismatch(AiContext server, PendingToolCall entry,
+                                                         AiChatRequest.Context effective, String expectedKind) {
         Long snapshotTaskId = server.getTaskId();
         Long entryTaskId = pendingTaskId(entry);
         boolean intendedNavigation = isIntendedNavigateSwitch(expectedKind, entry, entryTaskId, effective);
         if (!intendedNavigation && snapshotTaskId != null && entryTaskId != null
                 && ObjectUtils.notEqual(snapshotTaskId, entryTaskId)) {
-            return workspaceTaskMismatch(runId);
+            throw new IllegalStateException("snapshot task #" + snapshotTaskId + " conflicts with pending task #"
+                    + entryTaskId);
         }
         Long originalTaskId = intendedNavigation ? entryTaskId
                 : snapshotTaskId != null ? snapshotTaskId : entryTaskId;
         if (originalTaskId == null && !AiToolNames.CREATE_TASK.equals(entry.getName())
                 || originalTaskId != null && ObjectUtils.notEqual(originalTaskId, effective.taskId())) {
-            return workspaceTaskMismatch(runId);
+            return new ContextMismatch(originalTaskId, effective.taskId());
         }
         return null;
     }
@@ -1150,11 +1154,42 @@ public class AiController {
                 && entryTaskId.equals(effective.taskId());
     }
 
+    private ResponseEntity<?> settleContextMismatch(String runId, String toolCallId, String expectedKind,
+                                                    ContextMismatch mismatch) {
+        AiTrace.bind(runId, null);
+        try {
+            this.confirmGate.settleContextMismatch(runId, toolCallId, expectedKind,
+                    mismatch.originalTaskId(), mismatch.currentTaskId());
+        } finally {
+            AiTrace.clear();
+        }
+        return workspaceTaskMismatch(runId);
+    }
+
     private ResponseEntity<?> workspaceTaskMismatch(String runId) {
         deny(HttpStatus.CONFLICT, ErrorCodes.TASK_CONTEXT_MISMATCH, null, runId,
                 "reason", "workspace_task_mismatch");
         return json(HttpStatus.CONFLICT, errorBodyForRun(runId, ErrorCodes.TASK_CONTEXT_MISMATCH,
                 "当前任务已切换，请返回原任务后再处理"));
+    }
+
+    private record ContextMismatch(Long originalTaskId, Long currentTaskId) {
+    }
+
+    private record WorkspaceContextOutcome(ContextMismatch mismatch, ResponseEntity<?> rejection) {
+
+        private static WorkspaceContextOutcome none() {
+            return new WorkspaceContextOutcome(null, null);
+        }
+
+        private static WorkspaceContextOutcome mismatch(ContextMismatch mismatch) {
+            return new WorkspaceContextOutcome(mismatch, null);
+        }
+
+        private static WorkspaceContextOutcome rejected(ResponseEntity<?> rejection) {
+            return new WorkspaceContextOutcome(null, rejection);
+        }
+
     }
 
     private Long pendingTaskId(PendingToolCall entry) {
@@ -1299,10 +1334,14 @@ public class AiController {
             return json(HttpStatus.CONFLICT, toolKindMismatch(request.runId(), request.toolCallId(), wrongKind,
                     PendingToolCall.KIND_CONFIRM));
         }
-        ResponseEntity<?> contextRejection = applyWorkspaceContext(request.runId(), request.context(), entry,
+        WorkspaceContextOutcome contextOutcome = applyWorkspaceContext(request.runId(), request.context(), entry,
                 PendingToolCall.KIND_CONFIRM);
-        if (contextRejection != null) {
-            return contextRejection;
+        if (contextOutcome.rejection() != null) {
+            return contextOutcome.rejection();
+        }
+        if (contextOutcome.mismatch() != null) {
+            return settleContextMismatch(request.runId(), request.toolCallId(), PendingToolCall.KIND_CONFIRM,
+                    contextOutcome.mismatch());
         }
         boolean approved = BooleanUtils.isTrue(request.approved());
         ConfirmGate.Submission submission = submitConfirmation(request, approved, confirmationReason.reason());
@@ -1444,10 +1483,14 @@ public class AiController {
         if (payload.rejection() != null) {
             return payload.rejection();
         }
-        ResponseEntity<?> contextRejection = applyWorkspaceContext(request.runId(), request.context(), entry,
+        WorkspaceContextOutcome contextOutcome = applyWorkspaceContext(request.runId(), request.context(), entry,
                 PendingToolCall.KIND_FRONTEND);
-        if (contextRejection != null) {
-            return contextRejection;
+        if (contextOutcome.rejection() != null) {
+            return contextOutcome.rejection();
+        }
+        if (contextOutcome.mismatch() != null) {
+            return settleContextMismatch(request.runId(), request.toolCallId(), PendingToolCall.KIND_FRONTEND,
+                    contextOutcome.mismatch());
         }
         ConfirmGate.Submission submission = submitFrontendResult(request, payload.result(), cancelled);
         ResponseEntity<?> rejection = frontendResultRejection(request, submission);

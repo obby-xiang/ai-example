@@ -2833,6 +2833,68 @@ public class ConfirmGate {
         return submitAcceptedFrontendResult(runId, toolCallId, pending, result, source, outcome, code, verdict);
     }
 
+    /**
+     * 跨任务请求的未执行结算：仅把仍为 {@code PENDING} 的条目单写者收敛为
+     * {@code REJECTED_ARGUMENTS}（outcome=rejected、code=reason=TASK_CONTEXT_MISMATCH、
+     * transcriptSegmentRequired=false、executed=false），复用既有落库/唤醒/park 结算/续跑派发骨架；
+     * 不发任何用户可见工具帧，其余字段保持不变。
+     */
+    public Submission settleContextMismatch(String runId, String toolCallId, String expectedKind,
+                                            Long originalTaskId, Long currentTaskId) {
+        PendingToolCall pending = pendingForWrite(runId, toolCallId);
+        if (pending == null) {
+            return new Submission(Outcome.NOT_FOUND, null, false, null);
+        }
+        if (isKindMismatch(pending, expectedKind, "context-mismatch")) {
+            return new Submission(Outcome.TOOL_KIND_MISMATCH, pending, false, null);
+        }
+        if (!PendingToolCall.PENDING.equals(pending.getStatus())) {
+            return new Submission(Outcome.DUPLICATE, pending, false, null);
+        }
+        String text = contextMismatchResultText(originalTaskId, currentTaskId);
+        applyContextMismatchSettlement(pending, text);
+        markDecisionRecoveryDue(runId);
+        RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending);
+        if (claim != null && !claim.won()) {
+            return convergeOnDecided(runId, toolCallId, claim.recorded());
+        }
+        boolean woke;
+        synchronized (submitLockFor(runId)) {
+            if (claim == null) {
+                this.store.putPending(runId, pending);
+            }
+            woke = isSignalDelivered(runId, toolCallId);
+        }
+        afterDecisionReceipt(runId);
+        if (canPublishRequestsAheadOfLoop()) {
+            settleParkedToolCall(runId, pending, text);
+        }
+        log.warn("context mismatch settled as not executed runId={} toolCallId={} name={} originalTaskId={} currentTaskId={} (no user frames)",
+                runId, toolCallId, pending.getName(), originalTaskId, currentTaskId);
+        return new Submission(Outcome.ACCEPTED, pending, woke, null, maybeTriggerResume(runId, woke));
+    }
+
+    private static void applyContextMismatchSettlement(PendingToolCall pending, String text) {
+        pending.setStatus(PendingToolCall.REJECTED_ARGUMENTS);
+        pending.setOutcome(ToolOutcome.REJECTED.wire());
+        pending.setCode(ErrorCodes.TASK_CONTEXT_MISMATCH);
+        pending.setReason(ErrorCodes.TASK_CONTEXT_MISMATCH);
+        pending.setResultText(text);
+        pending.setTranscriptSegmentRequired(false);
+        pending.setExecuted(false);
+        pending.setExecutedBy(null);
+        pending.setResolvedAtMs(System.currentTimeMillis());
+    }
+
+    private static String contextMismatchResultText(Long originalTaskId, Long currentTaskId) {
+        String original = originalTaskId == null ? "未知任务" : "任务 #" + originalTaskId;
+        String current = currentTaskId == null ? "未知任务" : "任务 #" + currentTaskId;
+        String exit = originalTaskId == null ? "请返回原任务后再操作"
+                : "请返回原任务 #" + originalTaskId + " 后再操作";
+        return "TASK_CONTEXT_MISMATCH：本次未执行 —— 当前页面上下文属于" + current
+                + "，而该调用挂起于" + original + "；" + exit + "，不要在当前任务重试同一调用。";
+    }
+
     private Submission submitAcceptedFrontendResult(String runId, String toolCallId, PendingToolCall pending,
                                                     String result, String source, String outcome, String code,
                                                     FrontendToolGuard.Verdict verdict) {
