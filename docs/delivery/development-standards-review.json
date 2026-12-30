@@ -640,6 +640,82 @@
           "reason": "对最终暂存 4 文件逐 hunk 复核：生产仅 AiTools.java 描述追加，2 测试同步全文锁/完整句/单 desc hash，文档 §44 登记 RED 14/3F、GREEN 28/0F/0E、编译 416 源 BUILD SUCCESS 及 NOT_RUN；IDEA Reformat pre/post patch 一致、compile.log 实际编译；独立审查 review-deepseek-r1.md 与 review-k31-final.md 均 APPROVED；指纹以最终暂存为准。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0f7d21e3396f076bb3de20ab028abac420701b553f4b671ceaefb63c847f4b25",
+      "status": "reviewed",
+      "reason": "提交官 agent-293（DeepSeek/deepseek-flash）对最终暂存的 5 份新增 docs/research Markdown 文档逐文件逐 hunk 复核：仅机械将本机绝对路径替换为 <WORKTREE>/<PROJECT_ANALYSIS> 占位（OpenAI/Vercel 目标 worktree 与项目分析路径、LangGraph 目标路径与项目分析路径、CopilotKit 与总结项目分析路径），官方 URL、调研证据与项目收敛建议结论未改；v4 covered 5、无测试文件混入；独立 K3 审查 agent-2234（review-r1.md）APPROVED；测试/构建/服务 NOT_RUN。",
+      "reviewedAt": "2026-12-30T16:41:45+08:00",
+      "reviewer": "agent-293（DeepSeek/deepseek-flash）提交官；独立审查者 agent-2234（kimi-code/k3.1-pro，review-r1.md 结论 APPROVED）",
+      "specChanges": [
+        {
+          "change": "新增 4 份独立官方调研文档（OpenAI 工作区与工具状态、LangGraph 工作区与状态检查点、Vercel AI SDK 工作区与消息状态、CopilotKit 上下文与前后端状态，均为 2026-12-30）。",
+          "reason": "用户明确要求调研 AI 工作区状态管理主流实践并为项目收敛提供官方依据；四份文档分别只基于各框架官方页面。",
+          "impact": "仅新增 docs/research 下 Markdown 调研文档，不修改生产代码、协议、配置、依赖或运行时行为；结论限定各框架官方证据边界。"
+        },
+        {
+          "change": "新增总结文档《调研-AI工作区状态管理主流实践与项目收敛建议-2026-12-30》，汇总四份独立调研的 5 条主流实践、项目保留/简化/不应增加清单及 get_workspace_state 必要边界。",
+          "reason": "用户要求基于四份独立调研给出不超过 5 条主流实践与项目收敛建议，并回答发送时上报+后端权威读取+按需查询是否足够。",
+          "impact": "仅新增 docs/research 下 Markdown 总结文档，不引入新依赖或设计方案扩张；项目取舍为只读分析建议，未修改项目代码。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/research/调研-AI工作区状态管理主流实践与项目收敛建议-2026-12-30.md",
+          "status": "checked",
+          "reason": "总结文档逐 hunk 复核：聚合 OpenAI/LangGraph/VercelAI/CopilotKit 四份调研的 5 条主流实践、框架差异速览、项目保留/简化/不应增加清单与 get_workspace_state 边界；K3 R1 已确认页面变化边界与 Conversation 数据范围表述修正；仅将 worktree 与项目分析绝对路径替换为占位符，官方 URL 与结论未改。"
+        },
+        {
+          "path": "docs/research/调研-CopilotKit上下文与前后端状态-2026-12-30.md",
+          "status": "checked",
+          "reason": "CopilotKit 调研文档逐 hunk 复核：覆盖 useAgentContext/useCopilotReadable、Frontend Tools、CoAgents shared state、HITL interrupt/resolve、thread 隔离等官方页面要点与能/不能支持结论；仅将项目分析绝对路径替换为 <PROJECT_ANALYSIS> 占位，docs.copilotkit.ai URL 未改。"
+        },
+        {
+          "path": "docs/research/调研-LangGraph工作区与状态检查点-2026-12-30.md",
+          "status": "checked",
+          "reason": "LangGraph 调研文档逐 hunk 复核：覆盖 Graph API channels/reducer、checkpointer super-step 边界、durability exit/async/sync、interrupt/Command(resume) 同 thread_id 节点重跑、thread_id 隔离与 stateless run 等官方要点；仅将目标路径与项目分析绝对路径替换为 <WORKTREE>/<PROJECT_ANALYSIS> 占位，docs.langchain.com URL 未改。"
+        },
+        {
+          "path": "docs/research/调研-OpenAI工作区与工具状态-2026-12-30.md",
+          "status": "checked",
+          "reason": "OpenAI 调研文档逐 hunk 复核：覆盖 conversation-state（请求无状态、instructions 仅当次、Conversations/previous_response_id 可选）与 function calling（应用侧执行、tool output 回传）官方要点及能/不能支持结论；仅将 worktree 与项目分析绝对路径替换为占位符，platform.openai.com URL 未改。"
+        },
+        {
+          "path": "docs/research/调研-VercelAI工作区与消息状态-2026-12-30.md",
+          "status": "checked",
+          "reason": "Vercel AI SDK 调研文档逐 hunk 复核：覆盖 useChat UIMessage/ModelMessage、convertToModelMessages、prepareStep messages、工具执行与审批、消息持久化/流恢复、runtimeContext 不自动入 prompt 等官方要点；仅将 worktree 与项目分析绝对路径替换为占位符，ai-sdk.dev URL 未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅新增 docs/research 下 5 份 Markdown 调研/总结文档，未修改 pom.xml、package.json、依赖声明、import 或工具方法；文档中的框架对比属于只读调研，未引入新依赖或工具链。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 源码、方法、字段、空返回、Optional、BooleanUtils 或 JSON 映射变更；5 份文件均为 Markdown 文档，不适用 Java 方法行数/复杂度与编码规则。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改任何 Java 或前端代码的 catch、日志语句、异常出口、脱敏或限流配置；文档中关于日志/异常/未知结局的论述仅为调研结论与项目建议，不改变运行日志行为。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批不修改前端 ToC 文案、卡片、i18n、渲染组件或交互逻辑；总结文档中关于工作区/页面 context 的建议仅为架构收敛清单，不改变 ToC 交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API/SSE 协议、Redis 键或 TTL、锁/幂等/状态机代码；文档仅分析 workspace context、run 快照与 get_workspace_state 的只读事实链，未改模型调用或并发行为。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "5 份 Markdown 文档为 UTF-8 文本，路径占位符替换为纯 ASCII <WORKTREE>/<PROJECT_ANALYSIS>，中文与官方 URL 保持完整；无代理对/字素截断、无二次转码、无代码缩进变化，git diff --cached 将校验空白。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官 agent-293 对最终暂存的 5 份新增文档逐文件逐 hunk 复核；仅机械替换本机绝对路径为 <WORKTREE>/<PROJECT_ANALYSIS> 占位，未改官方 URL 或证据结论；K3 独立审查 agent-2234（review-r1.md）APPROVED；v4 covered 5、测试排除 0；node scripts/ci/check-d6-sync.mjs --standards 与 pre-commit 以最终暂存校验；测试/构建/服务 NOT_RUN。"
+        }
+      }
     }
   ]
 }
