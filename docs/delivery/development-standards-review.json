@@ -1150,6 +1150,51 @@
           "reason": "提交官 agent-301 对暂存 10 文件（4 生产 + 4 测试排除 + 文档 + 本 ledger）逐 hunk 复核，并核对方案审查 plan-k3-review.md、独立 DeepSeek 审查 task1/review.md 与 task2/review.md、K3 终审 final-k3-review.md 均 APPROVED；原始日志：Task 1 RED 55 tests/3F→GREEN 55/0F/0E/0S，Task 2 RED 17/1F→GREEN 17/0F/0E/0S，合并 72 tests 0F/0E/0S BUILD SUCCESS，集成编译增量 up-to-date BUILD SUCCESS；4 生产 Java IDEA Reformat 无语义变化；真实模型/浏览器/服务日志/全量测试/IDEA Inspect/Checkstyle/PMD/CI PASS 均 NOT_RUN，未将既有负路径日志写成零告警。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:837d5a59f3da5123a3585376e92a77751d4093ea62e110cff90cbe9ca1f365e5",
+      "status": "reviewed",
+      "reason": "提交官 agent-297 对暂存 2 文件（docs/test-cases/ai-conversation-create-task.md covered + 本 ledger）逐文件逐 hunk 复核，并核对独立 DeepSeek 审查 agent-293 doc-deepseek-review.md 与 K3 终审 agent-2242 doc-k3-review.md 均 APPROVED；文档仅在 §48 追加两项修复（§47 观察项：mismatch 历史用户文案/TOOL code 与 start_review 长期记忆事实）的真实验收结果：§48.1 契约表更新真实模型/浏览器边界并指向 §48.2，新增 §48.2 真实模型 + 真实 Chromium 3 轮（O2-START-REVIEW-PLAIN、O2-START-REVIEW-NONRETRY、O2-GF-SUBMIT）3/3 PASS、每轮 26 项 oracle criteria 共 78/78 PASS，HTTP 409 TASK_CONTEXT_MISMATCH、pending REJECTED_ARGUMENTS/rejected/TASK_CONTEXT_MISMATCH/transcriptSegmentRequired=false、实时重连 events/{runId}?lastSeq=70/72/78 200 含 done、3 次刷新无幻影（cards=0/gfForms=0）、下一轮 done=true 且说明未执行及 #2178 与原任务不一致原因；history 两层 userTextCode=TASK_CONTEXT_MISMATCH、TOOL 文案“本次调用未执行，无需重试。”、TOOL_FAILED_GENERIC 与“稍后重试”为 0；后端 backend-run.log 172 行 ERROR 0/WARN 3（均为预期 ConfirmGate context mismatch settled）、前端 frontend-run.log 78 行仅启动窗口 17 条 Vite proxy error、console-scan 6 条预期 409 且 pageerror 0；隐藏 rejected 段旧 result、HTTP 409 旧 message、2/2 样本措辞边界 3 条观察项与故障注入/confirm cancel/GF non-retry/完整恢复链/Redis Cluster/多实例/全量测试/前端测试/IDEA Inspect/Checkstyle/PMD/CI 推断等 NOT_RUN 边界如实保留；新增内容使用 <EVIDENCE> 占位，无本机绝对路径；本批不改代码/测试/配置/依赖。",
+      "reviewedAt": "2026-12-30T22:53:00+08:00",
+      "reviewer": "提交官 agent-297（DeepSeek/deepseek-flash）；独立审查 agent-293（DeepSeek/deepseek-flash）；K3 终审 agent-2242（kimi-code/k3.1-pro）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅修改 §48（+22/-5，3 个 hunk）：§48.1 三处契约项的“真实模型/浏览器 NOT_RUN”更新为指向 §48.2 的 3/3 PASS 与日志验收并保留“PASS（直接单测/契约层）”及 NOT_RUN 边界；新增 §48.2 记录 commit e2ed431f 推送与主仓对齐后按 local-real-model.md 启动（htax、8081/5202、deepseek/deepseek-flash、keyRef=ENV）的真实 3 轮：O2-START-REVIEW-PLAIN（A=2215/sid 1798641467220）、O2-START-REVIEW-NONRETRY（A=2225/sid 1798641485795）、O2-GF-SUBMIT（A=2001/sid 1798641503814），每轮 HTTP 409、pending 精确终态、lastSeq=70/72/78 重连 200 含 done、3 次刷新 cards=0/gfForms=0 无“结果尚未确认”DOM、下一轮 done=true 说明未执行及 #2178 与原任务不一致；history 校验 TOOL 文案精确“本次调用未执行，无需重试。”且 TOOL_FAILED_GENERIC/“稍后重试”为 0；后端 172 行 ERROR 0/WARN 3（行 95/123/157 均 ConfirmGate）、目标 WARN/JsonParseException 0，前端 78 行 17 条 proxy error 均在 22:37:27-29 启动窗口，console-scan 6 条预期 409/non409 0/pageerror 0；3 条观察项与 NOT_RUN 边界未写成已修复或通过；§1-§47 未改，新增内容无 E:/、C:/ 等绝对路径。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本次仅修改 docs/test-cases/ai-conversation-create-task.md 的 §48 测试文档（+22/-5），未改 pom.xml、package.json 或锁文件，未新增/升级/替换任何依赖；§48.2 引用的 deepseek/deepseek-flash、htax、8081/5202 均为既有 local-real-model.md 环境，不引入代码或工具库改动。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本次 diff 只有 §48 文档内容，不含 Java/TypeScript/Vue 源码、方法签名、集合/Map/JSON/Lombok 或格式化改动；§48.2 仅登记两项修复（ToolResultUserText/TranscriptEntry/SpToolCallingManager 与 ResilientChatService）的真实验收结果与日志，未改变任何实现形态。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本次未修改日志或异常处理代码；文档 §48.2 如实登记 backend-run.log 172 行 ERROR 0、WARN 3 条均为预期 ConfirmGate context mismatch settled（行 95/123/157），目标 long-term memory fact JSON unreadable/JsonParseException 为 0，frontend-run.log 78 行 17 条启动窗口 proxy error、就绪后 0，console-scan 6 条均预期 409 且 pageerror 0，未把既有告警改写为通过。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本次未修改前端组件、文案模板、滚动或 i18n；文档仅记录真实 Chromium 下 TOOL 历史文案“本次调用未执行，无需重试。”与 3 次刷新无幻影、下一轮明确未执行原因，并保留隐藏 rejected 段旧 result、HTTP 409 旧 message 两条观察项，不引入交互实现改动。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本次未修改 API、SSE、Redis、状态机或并发实现；文档 §48.2 仅引用真实 409 TASK_CONTEXT_MISMATCH、pending REJECTED_ARGUMENTS/rejected/transcriptSegmentRequired=false、events/{runId}?lastSeq=70/72/78 重连 200 含 done 与 userTextCode=TASK_CONTEXT_MISMATCH 的 history 证据，协议与 Redis 设计未变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本次未改 UTF-8 编解码、SSE 切帧、截断或字素处理代码；新增内容均为 UTF-8 中文/英文文档文本、<EVIDENCE>/real-browser 相对语义路径与日志数字，git diff --cached --check 通过，无本机绝对路径、二次转码或半帧处理改动。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官 agent-297 对暂存 2 文件（docs/test-cases/ai-conversation-create-task.md covered + 本 ledger）逐 hunk 复核，并核对独立 DeepSeek 审查 agent-293 doc-deepseek-review.md 与 K3 终审 agent-2242 doc-k3-review.md 均 APPROVED；独立复算 summary-1798641524467.json 为 3/3 PASS，三份 oracle.json 各 26 项 criteria 共 78/78 PASS，backend-run.log 172 行 ERROR 0/WARN 3、frontend-run.log 78 行 17 条 proxy error、console-scan 6 条预期 409/pageerror 0、history 专属文案与 TOOL_FAILED_GENERIC/“稍后重试”为 0 均与 §48.2 一致；观察项与 NOT_RUN（故障注入、confirm cancel、GF non-retry、完整服务恢复链、Redis Cluster、多实例/滚动/扩缩容、后端全量测试、前端测试/typecheck/E2E、IDEA Inspect、Checkstyle/PMD、CI 推断）如实保留；本次提交本身未重跑单测/服务，check-d6-sync --standards 与 pre-commit 见 <EVIDENCE>/doc-commit-report.md，不将既有结果外推为 CI PASS。"
+        }
+      }
     }
   ]
 }
