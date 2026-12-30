@@ -355,6 +355,30 @@ class AiControllerHistoryTranscriptTest {
 	}
 
 	@Test
+	void transcriptMismatchToolEntryProjectsDedicatedNonRetryUserCopy() throws Exception {
+		TranscriptEntry mismatchTool = new TranscriptEntry("run-a:tool:c-mismatch", "tool", "run-a", 1L, 30L,
+				null, null, null, null, null, null,
+				"c-mismatch", "start_review", "CONFIRM", "REJECTED_ARGUMENTS",
+				"TASK_CONTEXT_MISMATCH：本次调用未执行 —— 当前页面上下文属于任务 #7，该调用挂起于任务 #42。",
+				com.example.configmgr.common.ErrorCodes.TASK_CONTEXT_MISMATCH,
+				false, null, null, null,
+				null, null, com.example.configmgr.ai.tool.ToolOutcome.REJECTED.wire(), null, null, null);
+		stubPage(List.of(mismatchTool), 1L, null, false);
+
+		mockMvc().perform(get("/api/ai/history/1001"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.messages[0].type").value("TOOL"))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+						.value("本次调用未执行，无需重试。"))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+						.value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("稍后重试"))))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode")
+						.value(com.example.configmgr.common.ErrorCodes.TASK_CONTEXT_MISMATCH))
+				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode")
+						.value(org.hamcrest.Matchers.not("TOOL_FAILED_GENERIC")));
+	}
+
+	@Test
 	void transcriptHistoricalListTasksResponseOmitsRemovedResultViewKey() throws Exception {
 		String historicalText = "（共 2 条，本次返回 2 条）\n"
 				+ "- #7 [EXPORT] 当时的标题 步骤:EXPORT 状态:ACTIVE\n"

@@ -199,6 +199,18 @@ public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProp
                 this.toolCallsPresent, this.toolCallStatesPresent, this.segmentsPresent, this.origin);
     }
 
+    /**
+     * 返回仅替换 code 的新条目，其余字段保持原值。
+     */
+    public TranscriptEntry withCode(String code) {
+        return new TranscriptEntry(this.entryId, this.kind, this.runId, this.turnStartedAtMs, this.atMs,
+                this.text, this.reasoning, this.stopped, this.truncated, this.toolCalls, this.toolCallStates,
+                this.toolCallId, this.name, this.kind2, this.status, this.result, code,
+                this.toolTruncated, this.toolStrategy, this.toolOriginalChars, this.toolReturnedChars,
+                this.errorCode, this.errorMessage, this.outcome, this.errorCardKey, this.unconfirmed, this.segments,
+                this.toolCallsPresent, this.toolCallStatesPresent, this.segmentsPresent, this.origin);
+    }
+
     public TranscriptEntry withOrigin(String origin) {
         return new TranscriptEntry(this.entryId, this.kind, this.runId, this.turnStartedAtMs, this.atMs,
                 this.text, this.reasoning, this.stopped, this.truncated, this.toolCalls, this.toolCallStates,

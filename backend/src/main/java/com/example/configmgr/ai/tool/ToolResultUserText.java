@@ -79,6 +79,8 @@ public final class ToolResultUserText {
                     "系统正在处理该操作，本次没有重复执行。"),
             Map.entry(ToolOutcome.CODE_REJECTED,
                     "已拒绝，本次未执行。"),
+            Map.entry(ErrorCodes.TASK_CONTEXT_MISMATCH,
+                    "本次调用未执行，无需重试。"),
             Map.entry(ErrorCodes.RUN_CANCELLED,
                     "本轮已停止，该操作未执行。"),
             Map.entry(ErrorCodes.FRONTEND_CANCELLED,

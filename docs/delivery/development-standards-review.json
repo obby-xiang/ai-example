@@ -1074,6 +1074,82 @@
           "reason": "提交官 agent-301 对暂存 2 文件（docs/test-cases/ai-conversation-create-task.md covered + 本 ledger）逐 hunk 复核，并核对独立 DeepSeek 审查 agent-293 doc-deepseek-review-r3.md 与 K3 终审 agent-2240 doc-k3-final-review-r2.md 均 APPROVED；真实 8 轮 8/8 PASS 与 R3 第 1 次 PASS 与 report.md/summary/oracle 一致；后端 194 个带失败/错误类级汇总集合一致，方法级当前/父 610/609（FAILURE 315/314 + ERROR 295/295）、Failures 320/319、Errors 295/295，唯一差异 ContextCompactorTest.eventIdAllocatedOnlyOnCommit（CI 1133 行同毫秒碰撞，本地单点一次 rc=0 Tests run 1/0F/0E/0S、BUILD SUCCESS，类与本批 diff 无关，不归因本批且 CI 仍 failure 不写成 PASS）；前端 100 vs 102 失败文件当前无新增；文档门禁 check-docs-after-doc-update.log 仍既有 8 命中无新增；NOT_RUN 保留基础设施故障、R3 第 2-5 次、多实例/Cluster/滚动/IDEA Inspect 等边界，且本次提交未重跑单测/服务、未将既有结果外推为 CI PASS。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:9e43261915fe921c1b2f29451a28c7c440924b5d3901493d468c23f6e3b259b3",
+      "status": "reviewed",
+      "reason": "提交官 agent-301 对暂存 10 文件（5 covered：4 个后端生产 Java + 测试文档；4 个测试 Java 依 v4 排除；本 ledger）逐文件逐 hunk 复核，并核对批准计划 plan.md、方案审查 plan-k3-review.md、施工报告 task1/report.md 与 task2/report.md、独立 DeepSeek 审查 task1/review.md 与 task2/review.md（agent-293）、K3.1 Pro 终审 final-k3-review.md（agent-2242）均 APPROVED；修复 §47 两条观察项：① ToolResultUserText 新增 TASK_CONTEXT_MISMATCH 专属摘要与 userTextCode，TranscriptEntry 新增不可变 withCode，SpToolCallingManager 仅在已结算 mismatch 的 park/settled TOOL 写点写结构化 code（其余 null），/api/ai/history 投影为“本次调用未执行，无需重试。”；② ResilientChatService.startReviewFactLine 仅按结构化 TASK_CONTEXT_MISMATCH 返回既有 fallback 事实，长期记忆与下一轮 Prompt 保留未执行及原/当前任务信息，不再触发 JSON 解析 WARN/JsonParseException；未改 mismatch 终态、409、前端隐藏、canonical、恢复或业务状态；RED/GREEN：Task 1 55 tests（3F→0F）、Task 2 17 tests（1F→0F）、合并 72 tests 0F/0E/0S BUILD SUCCESS，集成编译增量 up-to-date BUILD SUCCESS；4 个生产 Java IDEA Reformat 无机械变化（pre/post sha 与 patch 一致）；真实模型/浏览器/服务/全量测试/CI 状态 NOT_RUN。",
+      "reviewedAt": "2026-12-30T22:34:00+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）；独立审查 agent-293（DeepSeek/deepseek-flash）；K3 终审 agent-2242（kimi-code/k3.1-pro）",
+      "specChanges": [
+        {
+          "change": "ToolResultUserText.SUMMARIES 新增 ErrorCodes.TASK_CONTEXT_MISMATCH → “本次调用未执行，无需重试。”，userTextCode 返回 TASK_CONTEXT_MISMATCH；TranscriptEntry 新增不可变 withCode(String)；SpToolCallingManager 的 park 与 settled 两个 TOOL 写点仅在 TranscriptEntries.isSettledContextMismatch(pending) 成立时 withCode(pending.effectiveCode())，其他条目保持 null；canRecordPendingTranscript 原样抽取原 recordPendingTranscript 前置校验；/api/ai/history 对带该 code 的 TOOL 条目投影专属文案与 userTextCode。",
+          "reason": "§47 观察项：历史持久层 mismatch 的 TOOL 用户文案与 userTextCode 仍为 TOOL_FAILED_GENERIC 与通用重试兜底，与不可重试语义冲突。",
+          "impact": "仅影响已结算 TASK_CONTEXT_MISMATCH 的 TOOL transcript code 与历史用户文案；OK/UNKNOWN/TIMEOUT/REJECTED(CODE_REJECTED)/其他未映射码摘要及 code=null 不变；park 未决与同批普通 rejected 仍 code=null；mismatch 终态、409、前端隐藏、canonical 与恢复协议不变。"
+        },
+        {
+          "change": "ResilientChatService.startReviewFactLine 首行仅当 ErrorCodes.TASK_CONTEXT_MISMATCH.equals(pending.effectiveCode()) 时返回 fallbackToolResultLine(pending, responseData, “复核”)，长期记忆生成“- 复核：TASK_CONTEXT_MISMATCH：本次调用未执行……”事实行并进入下一轮 Prompt。",
+          "reason": "§47 观察项：start_review mismatch 的 resultText 为纯文本中性全文，原路径调用 parseFactJson 抛 JsonParseException 并打 WARN，宿主工具对被长期记忆移除且无替代事实。",
+          "impact": "仅影响结构化 TASK_CONTEXT_MISMATCH 的 start_review 长期记忆事实行；其他 outcome/code 的原 JSON 解析、WARN 与成功 JSON 六字段事实行不变；canonical、transcript 与状态机不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：canRecordPendingTranscript 原样抽取会话/批次身份、toolCallId、终态、写权限前置校验（检查顺序、DEBUG/WARN 原文、catch 与返回语义不变，仅保持方法 ≤50 行）；recordPendingTranscript 调用该守卫；park 与 settled 两个 TOOL 写点仅对 TranscriptEntries.isSettledContextMismatch 写 pending.effectiveCode()，其余条目 null；未改调用顺序、mismatch 静默/终态或既有混合批逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增不可变 withCode(String code)：按 record 全部组件原样构造新条目仅替换 code，其余字段、presence 标志与 origin 保留；与既有 withOutcome/withSegments/withOrigin 风格一致，无隐式 equals/hashCode 或敏感 toString 改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 startReviewFactLine 仅新增首行结构化分支：仅 ErrorCodes.TASK_CONTEXT_MISMATCH.equals(pending.effectiveCode()) 时返回 fallbackToolResultLine(pending, responseData, “复核”)；其后 parseFactJson、六字段成功事实行与其他失败码/非法 JSON 的 WARN 路径未改；按结构化 code 分支，不按文本前缀或关键字。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultUserText.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 SUMMARIES 仅新增 TASK_CONTEXT_MISMATCH 精确映射“本次调用未执行，无需重试。”，位于既有 CODE_REJECTED 之后；复用既有 summaryOf/userTextCode/forUser，未改 OK 保留原文、UNKNOWN/TIMEOUT、CODE_REJECTED 及其他未映射码兜底。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅在末尾追加 §48（+23 行，不改 §1-§47）：登记两项问题、4 生产 + 4 测试落点、RED/GREEN（55→55、17→17、合并 72）、history 与长期记忆契约、正常路径不变、提交门禁、日志边界（目标 WARN/异常 0，其余既有负路径不写成零告警）与 NOT_RUN（真实模型/浏览器/服务/全量/CI）；新增证据仅用 <EVIDENCE>/... 相对语义，无本机绝对路径或用户名。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未改 pom.xml、package.json 或锁文件，无新增依赖；复用既有 ErrorCodes.TASK_CONTEXT_MISMATCH、TranscriptEntries.isSettledContextMismatch、ToolResultUserText 既有 summaryOf/userTextCode/forUser、fallbackToolResultLine、CollectionUtils.isEmpty 与既有 logback/Mockito 测试设施，无手搓替代。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增/修改方法均 ≤50 行（withCode 8、canRecordPendingTranscript 29、recordPendingTranscript 33、startReviewFactLine 21、appendSettledTranscript 21），布尔谓词保持 can 前缀，withCode 与既有 with* 风格一致且仅替换单字段，Javadoc 为多行块，UTF-8 空格缩进无 Tab；IDEA Reformat 4 文件 pre/post sha 与 patch 一致无语义/文案变化；String 比较使用 ErrorCodes.TASK_CONTEXT_MISMATCH.equals，未新增包装比较或拆箱。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch 或吞错；canRecordPendingTranscript 保留原 DEBUG/WARN 原文、RuntimeException 记录并返回 false 语义；startReviewFactLine 对结构化 TASK_CONTEXT_MISMATCH 走明确分支，避免确定性非 JSON 被解析产生 WARN/JsonParseException，同时保留其他失败码/非法 JSON 的原 WARN 路径（未删除或降级）；Task 2 RED 确认 1 条目标 WARN+JsonParseException 到 GREEN 归零，未仅压日志留空事实。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未改前端组件、文案模板、滚动或 i18n；历史用户文案改为“本次调用未执行，无需重试。”与页面既有中性未执行口径及不可重试语义一致，前端隐藏 mismatch 与只读终态逻辑不变；不引入交互实现改动。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 API、SSE、Redis 键/TTL、状态机或并发实现；TOOL transcript 仅增加结构化 code 字段并经既有 JSON 序列化保存，落点仍在既有 park/settled 写点与原 entryId 覆盖；mismatch 终态 REJECTED_ARGUMENTS/rejected/transcriptSegmentRequired=false、409、canonical 与恢复流程不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "无编解码、SSE 切帧、截断或字素处理改动；新增文案为普通 UTF-8 中文字符串常量，复用既有字符串比较与模板；文档新增为 UTF-8 中文，git diff --cached --check 通过。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官 agent-301 对暂存 10 文件（4 生产 + 4 测试排除 + 文档 + 本 ledger）逐 hunk 复核，并核对方案审查 plan-k3-review.md、独立 DeepSeek 审查 task1/review.md 与 task2/review.md、K3 终审 final-k3-review.md 均 APPROVED；原始日志：Task 1 RED 55 tests/3F→GREEN 55/0F/0E/0S，Task 2 RED 17/1F→GREEN 17/0F/0E/0S，合并 72 tests 0F/0E/0S BUILD SUCCESS，集成编译增量 up-to-date BUILD SUCCESS；4 生产 Java IDEA Reformat 无语义变化；真实模型/浏览器/服务日志/全量测试/IDEA Inspect/Checkstyle/PMD/CI PASS 均 NOT_RUN，未将既有负路径日志写成零告警。"
+        }
+      }
     }
   ]
 }

@@ -206,4 +206,26 @@ class ToolResultUserTextTest {
         assertThat(ToolResultUserText.forUser(ToolOutcome.FAILED, "start_export",
                 ErrorCodes.PRECHECK_FAILED, "raw", args)).doesNotContain("已有作业正在执行");
     }
+
+    @Test
+    void taskContextMismatchUsesDedicatedNonRetryUserCopyWithoutChangingOtherOutcomes() {
+        String raw = "TASK_CONTEXT_MISMATCH：本次调用未执行 —— 当前页面上下文属于任务 #7，该调用挂起于任务 #42；结果已结算，无需重试。";
+
+        assertThat(ToolResultUserText.forUser(ToolOutcome.REJECTED, "start_review",
+                ErrorCodes.TASK_CONTEXT_MISMATCH, raw, null)).isEqualTo("本次调用未执行，无需重试。");
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.REJECTED, "start_review",
+                ErrorCodes.TASK_CONTEXT_MISMATCH, null)).isEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
+
+        assertThat(ToolResultUserText.forUser(ToolOutcome.OK, "navigate_to", "UI_ALREADY_ON_PAGE",
+                "已打开任务 #7", null)).isEqualTo("已打开任务 #7");
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.OK, "navigate_to", "UI_ALREADY_ON_PAGE", null)).isNull();
+        assertThat(ToolResultUserText.forUser(ToolOutcome.UNKNOWN, "run_job", null, "未知原文", null))
+                .contains("结果尚未确认");
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.UNKNOWN, "run_job", null, null))
+                .isEqualTo(ToolResultUserText.TOOL_RESULT_UNCERTAIN);
+        assertThat(ToolResultUserText.forUser(ToolOutcome.REJECTED, "start_export",
+                ToolOutcome.CODE_REJECTED, "拒绝原文", null)).isEqualTo("已拒绝，本次未执行。");
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.REJECTED, "start_export",
+                ToolOutcome.CODE_REJECTED, null)).isEqualTo(ToolOutcome.CODE_REJECTED);
+    }
 }

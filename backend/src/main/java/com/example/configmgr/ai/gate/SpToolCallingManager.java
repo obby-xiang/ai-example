@@ -5351,24 +5351,19 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * B2：挂起时把本批工具卡写进 transcript（status=pending 的进展示历史）。
-     *
-     * <p>只写用户面原文：assistant 的工具调用（id/name/arguments）+ 每条 pending 的
-     * {@code resultText}（已执行的那些就是原文）。后续终态写点用同一 {@code entryId} 覆盖，
-     * 因此 pending → 已决/失败/取消不会留下两张卡。
+     * 挂起写点前置校验：会话/批次有效、非终态且当前实例拥有写权限。
      */
-    private void recordPendingTranscript(String runId, RunSnapshot snapshot, Prompt prompt, AssistantMessage assistant,
-                                         List<PendingToolCall> pendings) {
+    private boolean canRecordPendingTranscript(String runId, RunSnapshot snapshot, List<PendingToolCall> pendings) {
         if (this.transcript == null || snapshot == null || CollectionUtils.isEmpty(pendings)
                 || !TenantKeyScope.hasIdentity(snapshot.getTenantId(), snapshot.getUserId())) {
-            return;
+            return false;
         }
         // R4：toolCallId 缺失 ⇒ 整批不写（与结算写点同一口径）：不产出无归属卡。
         if (pendings.stream().anyMatch(pending -> pending == null || pending.getToolCallId() == null)) {
             if (log.isDebugEnabled()) {
                 log.debug("transcript park entry skipped: batch has an entry without toolCallId runId={}", runId);
             }
-            return;
+            return false;
         }
         // 轮次已终态（取消/完成/失败）⇒ 不写：挂起写点若在取消终态之后执行，会把 CANCELLED 覆盖回
         // PENDING/APPROVED。终态写点负责最终展示历史。
@@ -5377,15 +5372,27 @@ public class SpToolCallingManager implements ToolCallingManager {
                 log.debug("transcript park entry skipped: turn already terminal runId={} status={} (terminal write owns it)", runId,
                         snapshot.getStatus());
             }
-            return;
+            return false;
         }
         try {
-            if (!this.store.isWritePermitted(runId, "transcript")) {
-                return;
-            }
+            return this.store.isWritePermitted(runId, "transcript");
         } catch (RuntimeException ex) {
             log.warn(
                     "transcript write-ownership check failed (not written) runId={}", runId, ex);
+            return false;
+        }
+    }
+
+    /**
+     * B2：挂起时把本批工具卡写进 transcript（status=pending 的进展示历史）。
+     *
+     * <p>只写用户面原文：assistant 的工具调用（id/name/arguments）+ 每条 pending 的
+     * {@code resultText}（已执行的那些就是原文）。后续终态写点用同一 {@code entryId} 覆盖，
+     * 因此 pending → 已决/失败/取消不会留下两张卡。
+     */
+    private void recordPendingTranscript(String runId, RunSnapshot snapshot, Prompt prompt, AssistantMessage assistant,
+                                         List<PendingToolCall> pendings) {
+        if (!this.canRecordPendingTranscript(runId, snapshot, pendings)) {
             return;
         }
         try {
@@ -5406,7 +5413,8 @@ public class SpToolCallingManager implements ToolCallingManager {
                 entries.add(TranscriptEntries.tool(runId, turnStartedAtMs, System.currentTimeMillis(),
                                 pending.getToolCallId(), pending.getName(), pending.getKind(),
                                 statuses.get(pending.getToolCallId()), pending.getResultText())
-                        .withOutcome(pending.effectiveOutcome().wire(), null, null, null, null));
+                        .withOutcome(pending.effectiveOutcome().wire(), null, null, null, null)
+                        .withCode(TranscriptEntries.isSettledContextMismatch(pending) ? pending.effectiveCode() : null));
             }
             this.transcript.isAppended(snapshot.getSessionId(), snapshot.getTenantId(), snapshot.getUserId(), entries,
                     snapshot.getRunEpoch());
@@ -5515,7 +5523,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             entries.add(TranscriptEntries.tool(runId, turnStartedAtMs, atMs, pending.getToolCallId(),
                             pending.getName(), pending.getKind(), statuses.get(pending.getToolCallId()),
                             pending.getResultText())
-                    .withOutcome(pending.effectiveOutcome().wire(), null, null, null, null));
+                    .withOutcome(pending.effectiveOutcome().wire(), null, null, null, null)
+                    .withCode(TranscriptEntries.isSettledContextMismatch(pending) ? pending.effectiveCode() : null));
         }
         this.transcript.isAppended(snapshot.getSessionId(), snapshot.getTenantId(), snapshot.getUserId(), entries,
                 snapshot.getRunEpoch());

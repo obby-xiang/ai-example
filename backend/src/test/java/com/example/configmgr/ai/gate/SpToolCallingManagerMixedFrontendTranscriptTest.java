@@ -380,6 +380,9 @@ class SpToolCallingManagerMixedFrontendTranscriptTest {
         assertThat(parkMismatchState.get("userTextCode")).isEqualTo("TOOL_RESULT_UNCERTAIN");
         Map<?, ?> parkRejectedState = (Map<?, ?>) parkAssistant.toolCallStates().get("r-1");
         Object parkRejectedCode = parkRejectedState.get("code");
+        TranscriptEntry parkMismatchTool = this.persisted.get(TranscriptEntries.toolEntryId(RUN_ID, "l-1"));
+        assertThat(parkMismatchTool).isNotNull();
+        assertThat(parkMismatchTool.code()).isNull();
 
         ConfirmGate.Submission submission = this.gate.settleContextMismatch(RUN_ID, "l-1",
                 PendingToolCall.KIND_FRONTEND, 42L, 7L);
@@ -414,8 +417,13 @@ class SpToolCallingManagerMixedFrontendTranscriptTest {
         assertThat(mismatchTool).isNotNull();
         assertThat(mismatchTool.status()).isEqualTo(PendingToolCall.REJECTED_ARGUMENTS);
         assertThat(mismatchTool.outcome()).isEqualTo(ToolOutcome.REJECTED.wire());
+        assertThat(mismatchTool.code()).isEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
         assertThat(mismatchTool.result()).isEqualTo(this.store.pending(RUN_ID, "l-1").getResultText());
         assertThat(mismatchTool.result()).doesNotContain("返回原任务", "原任务未");
+        TranscriptEntry rejectedTool = this.persisted.get(TranscriptEntries.toolEntryId(RUN_ID, "r-1"));
+        assertThat(rejectedTool).isNotNull();
+        assertThat(rejectedTool.code()).isNull();
+        assertThat(rejectedTool.code()).isNotEqualTo(ErrorCodes.TASK_CONTEXT_MISMATCH);
         assertThat(assistant.segments()).filteredOn(segment -> "tool".equals(segment.kind()))
                 .extracting(TranscriptEntry.SegmentView::toolCallId)
                 .containsExactly("r-1", "l-1");

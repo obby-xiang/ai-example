@@ -1,5 +1,8 @@
 package com.example.configmgr.ai.run;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
@@ -20,6 +23,7 @@ import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,12 +31,16 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 
@@ -531,6 +539,115 @@ class ResilientChatServiceParkTest {
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 	}
 
+	@Test
+	void startReviewContextMismatchWritesNeutralMemoryFactAndNextRoundPromptWithoutJsonWarning() throws Exception {
+		String toolCallId = "call-start-review-mismatch";
+		String resultText = "TASK_CONTEXT_MISMATCH：本次调用未执行 —— 当前页面上下文属于任务 #7，该调用挂起于任务 #42。"
+			+ "结果已结算，无需重试，也不要调用任何工具、切换或导航任务、新建会话；本轮直接结束并向用户说明本次操作未执行。";
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(toolCallId);
+		pending.setName(AiToolNames.START_REVIEW);
+		pending.setType("function");
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setStatus(PendingToolCall.REJECTED_ARGUMENTS);
+		pending.setOutcome(ToolOutcome.REJECTED.wire());
+		pending.setCode(ErrorCodes.TASK_CONTEXT_MISMATCH);
+		pending.setReason(ErrorCodes.TASK_CONTEXT_MISMATCH);
+		pending.setExecuted(false);
+		pending.setResultText(resultText);
+		pending.setTranscriptSegmentRequired(false);
+
+		List<Message> history = new ArrayList<>();
+		history.add(new UserMessage("提交复核"));
+		history.add(AssistantMessage.builder().content("")
+			.toolCalls(List.of(new AssistantMessage.ToolCall(toolCallId, "function", AiToolNames.START_REVIEW, "{}")))
+			.build());
+		history.add(ToolResponseMessage.builder().responses(List.of(
+			new ToolResponseMessage.ToolResponse(toolCallId, AiToolNames.START_REVIEW, resultText))).build());
+		RunSnapshot seeded = this.store.get(RUN_ID);
+		seeded.setMessageJson(this.codec.serializeAll(history));
+		seeded.setContext(AiContext.empty().toMap());
+		seeded.setStatus(RunSnapshot.RUNNING);
+		this.store.save(seeded);
+		this.store.seedPending(RUN_ID, pending);
+		when(this.transcript.isRemoved(anyString(), anyLong(), anyLong(), any(), anyLong())).thenReturn(true);
+		when(this.chatModel.stream(any(Prompt.class)))
+			.thenReturn(Flux.just(textChunk("最终回答"), terminalChunk()));
+
+		Logger serviceLogger = (Logger) LoggerFactory.getLogger(ResilientChatService.class);
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		serviceLogger.addAppender(appender);
+		List<Message> written;
+		ArgumentCaptor<Prompt> promptCaptor = ArgumentCaptor.forClass(Prompt.class);
+		try {
+			this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), new ArrayList<>(history),
+				this.registry.of(RUN_ID));
+			@SuppressWarnings("unchecked")
+			ArgumentCaptor<List<Message>> memoryCaptor = ArgumentCaptor.forClass(List.class);
+			verify(this.chatMemory).add(eq(SESSION_ID), memoryCaptor.capture());
+			written = memoryCaptor.getValue();
+
+			String nextRunId = "run-service-park-next";
+			List<Message> nextHistory = new ArrayList<>(written);
+			nextHistory.add(new UserMessage("继续说明刚才的结果"));
+			long nextNow = System.currentTimeMillis();
+			RunSnapshot nextSnapshot = this.store.seedRun(nextRunId, SESSION_ID);
+			nextSnapshot.setTenantId(1L);
+			nextSnapshot.setUserId(101L);
+			nextSnapshot.setModelId("model");
+			nextSnapshot.setCreatedAtMs(nextNow);
+			nextSnapshot.setTurnStartedAtMs(nextNow - 1L);
+			nextSnapshot.setMessageJson(this.codec.serializeAll(nextHistory));
+			nextSnapshot.setContext(AiContext.empty().toMap());
+			this.store.save(nextSnapshot);
+			this.store.seedArchive(nextRunId, FrameContract.fixture("start", 1L, "runId", nextRunId,
+				"sessionId", SESSION_ID));
+			this.service.driveResumed(nextRunId, SESSION_ID, AiContext.empty(), nextHistory,
+				this.registry.of(nextRunId));
+		} finally {
+			serviceLogger.detachAppender(appender);
+		}
+		verify(this.chatModel, org.mockito.Mockito.atLeastOnce()).stream(promptCaptor.capture());
+
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
+		String facts = written.stream()
+			.filter(UserMessage.class::isInstance)
+			.map(Message::getText)
+			.filter(text -> text != null && text.startsWith("内部记忆业务事实"))
+			.findFirst()
+			.orElse("");
+		assertThat(facts)
+			.as("mismatch 长期记忆事实使用中性全文 instead of 空事实")
+			.contains("- 复核：TASK_CONTEXT_MISMATCH：本次调用未执行",
+				"本次调用未执行 —— 当前页面上下文属于任务 #7，该调用挂起于任务 #42")
+			.doesNotContain("reviewerId=", "reviewStatus=", "reviewerName=");
+		assertThat(written)
+			.as("宿主 assistant/tool 对可由事实行替代")
+			.noneMatch(message -> message instanceof AssistantMessage assistant
+				&& assistant.getToolCalls().stream().anyMatch(call -> toolCallId.equals(call.id())))
+			.noneMatch(message -> message instanceof ToolResponseMessage response
+				&& response.getResponses().stream().anyMatch(item -> toolCallId.equals(item.id())));
+
+		Prompt nextPrompt = promptCaptor.getAllValues().getLast();
+		String nextPromptText = nextPrompt.getInstructions().stream()
+			.map(Message::getText)
+			.filter(java.util.Objects::nonNull)
+			.reduce("", (left, right) -> left + "\n" + right);
+		assertThat(nextPromptText)
+			.as("下一轮模型输入保留长期记忆事实")
+			.contains("- 复核：TASK_CONTEXT_MISMATCH：本次调用未执行",
+				"本次调用未执行 —— 当前页面上下文属于任务 #7，该调用挂起于任务 #42");
+
+		assertThat(appender.list)
+			.as("mismatch 事实不再触发 long-term memory fact JSON unreadable")
+			.noneMatch(event -> event.getFormattedMessage().contains("long-term memory fact JSON unreadable"));
+		assertThat(appender.list)
+			.as("不再产生 JsonParseException")
+			.noneMatch(event -> event.getThrowableProxy() != null
+				&& event.getThrowableProxy().getClassName().contains("JsonParseException"));
+	}
+
 	private static PendingToolCall precheckFailedPending(String toolCallId, String code) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(toolCallId);
@@ -557,6 +674,15 @@ class ResilientChatServiceParkTest {
 		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(pending)));
 		snapshot.setAssistantMetadata(metadataReasoning == null ? null : Map.of("reasoningContent", metadataReasoning));
 		this.store.save(snapshot);
+	}
+
+	private static ChatResponse textChunk(String text) {
+		return new ChatResponse(List.of(new Generation(AssistantMessage.builder().content(text).build())));
+	}
+
+	private static ChatResponse terminalChunk() {
+		return new ChatResponse(List.of(new Generation(AssistantMessage.builder().content("").build(),
+			ChatGenerationMetadata.builder().finishReason("stop").build())));
 	}
 
 	private static ChatResponse reasoningChunk(String reasoning) {

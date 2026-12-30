@@ -5622,6 +5622,9 @@ public class ResilientChatService {
     }
 
     private String startReviewFactLine(PendingToolCall pending, String responseData) {
+        if (ErrorCodes.TASK_CONTEXT_MISMATCH.equals(pending.effectiveCode())) {
+            return fallbackToolResultLine(pending, responseData, "复核");
+        }
         JsonNode root = parseFactJson(pending, responseData);
         if (root == null) {
             return null;
