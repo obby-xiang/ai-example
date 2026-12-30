@@ -1,5 +1,5 @@
 /**
- * 2026-12-08：未提交 GF 草稿的展示副本（停止/取消保留内容，不写 submittedValues）。
+ * 2026-12-08：未提交 GF 草稿处理（批次2：停止/取消清除本地未提交修改，不再保留展示副本）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
@@ -43,19 +43,21 @@ beforeEach(() => {
 })
 
 describe('2026-12-08 · 未提交草稿展示副本', () => {
-  it('停止：保留当前填写值到展示副本，活动表单收起', async () => {
+  it('停止：清除未提交草稿，活动表单收起，不保留展示副本', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     store.presentGenerativeForm('call-stop', 'run-1', schema)
     store.updateFormDraft({ defCodes: ['A'] })
+    store.loading = true
 
-    store.suspendActiveFormDrafts()
+    await store.stop()
 
     expect(store.activeForm).toBeNull()
-    expect(store.unsubmittedFormValues['call-stop']).toEqual({ defCodes: ['A'] })
+    expect(store.unsubmittedFormValues['call-stop']).toBeUndefined()
+    expect(sessionStorage.getItem('cm.ai.form.draft.call-stop')).toBeNull()
   })
 
-  it('显式取消：先取草稿再清存储，值只进展示副本、不进 submittedValues', async () => {
+  it('显式取消：清除草稿与本地值，不写入 submittedValues', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     store.presentGenerativeForm('call-cancel', 'run-1', schema)
@@ -65,13 +67,13 @@ describe('2026-12-08 · 未提交草稿展示副本', () => {
     await store.cancelGenerativeForm()
 
     expect(store.activeForm).toBeNull()
-    expect(store.unsubmittedFormValues['call-cancel']).toEqual({ defCodes: ['B'] })
+    expect(store.unsubmittedFormValues['call-cancel']).toBeUndefined()
     expect(sessionStorage.getItem('cm.ai.form.draft.call-cancel')).toBeNull()
   })
 })
 
 describe('2026-12-08 · 队列取消 / 取消未知 / 提交同步', () => {
-  it('队列取消：先取队列草稿再清存储，保留到展示副本', async () => {
+  it('队列取消：清除队列草稿与本地值', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const { saveFormDraft } = await import('@/utils/form-draft')
     const store = useAiStore()
@@ -82,7 +84,8 @@ describe('2026-12-08 · 队列取消 / 取消未知 / 提交同步', () => {
 
     await store.cancelQueuedForm('call-queue')
 
-    expect(store.unsubmittedFormValues['call-queue']).toEqual({ defCodes: ['A'] })
+    expect(store.unsubmittedFormValues['call-queue']).toBeUndefined()
+    expect(sessionStorage.getItem('cm.ai.form.draft.call-queue')).toBeNull()
   })
 
   it('取消未知：保持待确认（cancelling），期间停止不冻结为已提交', async () => {
@@ -115,7 +118,8 @@ describe('2026-12-08 · 队列取消 / 取消未知 / 提交同步', () => {
 
     const part = store.messages[0]?.parts[0] as { submittedValues?: unknown }
     expect(part.submittedValues).toBeUndefined()
-    expect(store.unsubmittedFormValues['call-unknown']).toEqual({ defCodes: ['B'] })
+    expect(store.unsubmittedFormValues['call-unknown']).toBeUndefined()
+    expect(sessionStorage.getItem('cm.ai.form.draft.call-unknown')).toBeNull()
   })
 
   it('提交先把本次 values（含选择快照）同步回表单', async () => {
@@ -180,5 +184,97 @@ describe('2026-12-08 · SSE 重连检查', () => {
     expect(store.noticeCode).toBe('ai.notice.sessionExpired')
     expect(store.notice).not.toBeNull()
     expect(store.sessionExpiryPrompted).toHaveLength(1)
+  })
+})
+
+describe('批次2返修2 · 普通工具 unknown 与 GF 浏览器未知', () => {
+  it('停止不把普通 BACKEND/FRONTEND unknown 段误改 cancelled', async () => {
+    const { useAiStore } = await import('@/stores/ai')
+    const { aiApi } = await import('@/api/ai')
+    const store = useAiStore()
+    store.activeRunId = 'run-ordinary'
+    store.loading = true
+    store.messages = [{
+      id: 'm-ordinary',
+      role: 'assistant',
+      content: '',
+      parts: [
+        {
+          kind: 'tool', seg: 0, toolCallId: 'ord-bg', name: 'check_job_status', kind2: 'BACKEND',
+          status: 'unknown', args: '{"taskId":7}', result: '作业状态未知', requiresAction: false
+        },
+        {
+          kind: 'tool', seg: 1, toolCallId: 'ord-fe', name: 'navigate_to', kind2: 'FRONTEND',
+          status: 'unknown', args: '{"page":"jobs"}', result: '', requiresAction: false
+        }
+      ],
+      reasoning: '', toolRuns: [], pendingCall: null, streaming: false, done: false
+    } as never]
+    ;(aiApi.cancel as unknown as { mockResolvedValue: (v: unknown) => void }).mockResolvedValue({ cancelled: true })
+
+    await store.stop()
+
+    const bg = store.messages[0]!.parts[0] as { status?: string; decision?: string; result?: string }
+    const fe = store.messages[0]!.parts[1] as { status?: string; decision?: string }
+    expect(bg).toMatchObject({ status: 'unknown', result: '作业状态未知' })
+    expect(bg.decision).toBeUndefined()
+    expect(fe).toMatchObject({ status: 'unknown' })
+    expect(fe.decision).toBeUndefined()
+  })
+
+  it('GF 浏览器未知保留内容；权威 PENDING 恢复可编辑且值仍在', async () => {
+    const { useAiStore } = await import('@/stores/ai')
+    const { aiApi } = await import('@/api/ai')
+    const store = useAiStore()
+    store.sessionId = 'sess-gf-unknown'
+    store.messages = [{
+      id: 'm-gf-unknown',
+      role: 'assistant',
+      content: '',
+      parts: [{
+        kind: 'tool', seg: 0, toolCallId: 'call-gf-unknown', name: 'generative_form', kind2: 'FRONTEND',
+        status: 'running', requiresAction: true,
+        args: JSON.stringify({ form: schema })
+      }],
+      reasoning: '', toolRuns: [], pendingCall: null, streaming: false, done: true
+    } as never]
+    store.presentGenerativeForm('call-gf-unknown', 'run-1', schema)
+    store.updateFormDraft({ defCodes: ['A'] })
+    vi.spyOn(store, 'submitFrontendToolResult').mockResolvedValue({ uncertain: true } as never)
+
+    await store.submitGenerativeForm({ defCodes: ['A'] })
+
+    const unknownPart = store.messages[0]!.parts[0] as { status?: string; decision?: string; submittedValues?: unknown }
+    expect(unknownPart).toMatchObject({ status: 'unknown', decision: undefined, submittedValues: undefined })
+    expect(store.activeForm?.status).toBe('submitted')
+    expect(store.activeForm?.values).toMatchObject({ defCodes: ['A'] })
+    expect(store.unsubmittedFormValues['call-gf-unknown']).toEqual({ defCodes: ['A'] })
+    const { loadFormDraft } = await import('@/utils/form-draft')
+    expect(loadFormDraft('call-gf-unknown')).toEqual({ defCodes: ['A'] })
+
+    ;(aiApi.runsCurrent as unknown as { mockResolvedValue: (v: unknown) => void }).mockResolvedValue({
+      found: true,
+      runId: 'run-1',
+      snapshotStatus: 'SUSPENDED',
+      pendingEntries: [{
+        toolCallId: 'call-gf-unknown',
+        entryStatus: 'PENDING',
+        kind: 'FRONTEND',
+        name: 'generative_form',
+        arguments: JSON.stringify({ form: schema }),
+        req: true
+      }],
+      unresolvedExternal: [],
+      awaitingExternal: true,
+      archiveMaxSeq: '2'
+    })
+
+    await store.syncGateFromAuthority('call-gf-unknown')
+
+    const restoredPart = store.messages[0]!.parts[0] as { status?: string; requiresAction?: boolean; submittedValues?: unknown }
+    expect(restoredPart).toMatchObject({ status: 'pending', requiresAction: true, submittedValues: undefined })
+    expect(store.activeForm?.status).toBe('filling')
+    expect(store.activeForm?.values).toMatchObject({ defCodes: ['A'] })
+    expect(store.unsubmittedFormValues['call-gf-unknown']).toBeUndefined()
   })
 })

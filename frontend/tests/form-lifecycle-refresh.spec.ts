@@ -355,8 +355,10 @@ describe('确认 POST 回包丢失', () => {
         fingerprint: 'fp-5'
       })
 
-      // 不写乐观裁决、也不撤成可重试：段回待决 + 提交态 syncing（按钮禁用）。
-      expect(findPart(store, 'filter-1')).toMatchObject({status: 'pending', requiresAction: true})
+      // 批次2：浏览器未收到响应 ⇒ 不写乐观裁决/提交值，段置 unknown 只读原卡且无状态标签 + syncing。
+      expect(findPart(store, 'filter-1')).toMatchObject({
+        status: 'unknown', decision: undefined, requiresAction: false
+      })
       expect(findPart(store, 'filter-1')?.submittedValues).toBeUndefined()
       expect(store.gateSubmissionOf('filter-1')?.syncing).toBe(true)
       expect(api.confirm).toHaveBeenCalledTimes(1)

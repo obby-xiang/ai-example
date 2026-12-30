@@ -234,7 +234,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {ElMessage} from 'element-plus'
 import {get, head, includes, isEmpty, join, size, take, trim, uniq} from 'lodash'
@@ -361,6 +361,8 @@ const props = withDefaults(defineProps<{
   readonly?: boolean
   serverError?: string | null
   businessWriteBlocked?: boolean
+  /** 浏览器未收到确认响应的本地未知态：仅禁用且不允许把本次提交标成已提交。 */
+  browserUnknown?: boolean
   readOnlyReason?: string | null
   readOnlyReasonTone?: 'error' | 'neutral'
 }>(), {
@@ -369,6 +371,7 @@ const props = withDefaults(defineProps<{
   readonly: false,
   serverError: null,
   businessWriteBlocked: false,
+  browserUnknown: false,
   readOnlyReason: null,
   readOnlyReasonTone: 'error'
 })
@@ -718,7 +721,7 @@ const hasLocalInvalid = computed(() => validation.value.localInvalid.length > 0)
 const hasInFlight = computed(() => validation.value.uploading || busy.value !== null || downloadingFileKey.value !== null)
 const submitting = computed(() => busy.value === 'upload' || busy.value === 'submit')
 /** 恢复/业务阻塞、提交中、上传中、对账中（含初始核对）整卡操作统一禁用。 */
-const cardOperationLocked = computed(() => props.businessWriteBlocked || busy.value !== null
+const cardOperationLocked = computed(() => props.businessWriteBlocked || props.browserUnknown || busy.value !== null
   || validation.value.uploading || downloadingFileKey.value !== null || filesState.value === 'loading')
 
 const uploadedDefCodes = computed<string[]>(() => uniq(files.value
@@ -1465,7 +1468,14 @@ async function submit(): Promise<void> {
     busy.value = 'submit'
     try {
       await props.submitHandler(submission)
+      await nextTick()
       if (!isCurrent(owner)) {
+        return
+      }
+      // 网络/5xx 未知时 confirm 正常返回但并非权威受理：由宿主 prop 判定，不能凭 resolve 记已提交。
+      if (props.browserUnknown) {
+        precheckFailed.value = false
+        precheckErrorDetail.value = null
         return
       }
       submitted.value = true

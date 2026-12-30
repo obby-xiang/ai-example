@@ -408,14 +408,16 @@ public final class TranscriptEntries {
         if (StringUtils.isNotBlank(kind)) {
             state.put("kind", kind);
         }
-        String decision = decisionOf(pending.getStatus());
+        String decision = decisionOf(pending, status);
         if (decision != null) {
             state.put("decision", decision);
         }
         if (pending.getResolvedAtMs() > 0) {
             state.put("decidedAt", pending.getResolvedAtMs());
         }
-        if (PendingToolCall.KIND_FRONTEND.equals(kind) && ToolOutcome.fromWire(pending.getOutcome()) == ToolOutcome.OK
+        if (PendingToolCall.KIND_FRONTEND.equals(kind)
+                && AiToolNames.GENERATIVE_FORM.equals(pending.getName())
+                && isRetainedFrontendSubmission(pending, status)
                 && isJsonObjectDocument(pending.getResultText())) {
             state.put("submittedValues", pending.getResultText());
         }
@@ -483,18 +485,14 @@ public final class TranscriptEntries {
 
     /**
      * 宿主已受理的 start_export 筛选值：仅 {@code {taskId, items, revision, fingerprint}}，
-     * 供历史只读卡在刷新后回填；参数缺项或契约不完整时不写，绝不改写原始 args/resultText。
+     * 供历史只读卡在刷新后回填；批准依据只认条目 kind/status（取消、拒绝、mismatch 优先排除；
+     * 预批准 BLOCKED 的初始 arguments 不是受理证据），参数缺项或契约不完整时不写，
+     * 绝不改写原始 args/resultText。批准后 failed/blocked/unknown 同样保留提交值。
      */
     private static void putConfirmedExportValues(Map<String, Object> state, PendingToolCall pending,
                                                  String kind, String status) {
-        if (!PendingToolCall.KIND_CONFIRM.equals(kind) || !AiToolNames.START_EXPORT.equals(pending.getName())) {
-            return;
-        }
-        boolean accepted = (PendingToolCall.APPROVED.equals(status)
-                && PendingToolCall.APPROVED.equals(pending.getStatus()))
-                || (PendingToolCall.EXECUTED.equals(status)
-                && ToolOutcome.fromWire(pending.getOutcome()) == ToolOutcome.OK);
-        if (!accepted) {
+        if (!PendingToolCall.KIND_CONFIRM.equals(kind) || !AiToolNames.START_EXPORT.equals(pending.getName())
+                || !isAcceptedConfirm(pending, status)) {
             return;
         }
         String projected = confirmedExportValues(pending.getArguments());
@@ -505,25 +503,48 @@ public final class TranscriptEntries {
 
     /**
      * 宿主已受理的 {@code start_precheck} 导入提交值：仅 {@code KIND_CONFIRM + start_precheck} 且
-     * {@code APPROVED} 或 {@code EXECUTED/OK} 时，把 {@code pending.preflight.submission} 按白名单
-     * 投影为 {@code submittedValues} 字符串；未决、拒绝、取消、失败、UNKNOWN 与无快照一律不投影。
+     * 批准/执行受理（取消、拒绝、mismatch 与预批准状态优先排除）时，把
+     * {@code pending.preflight.submission} 按白名单投影为 {@code submittedValues} 字符串；
+     * 批准后 failed/blocked/unknown 保留提交值，未受理与无快照不投影。
      */
     private static void putConfirmedImportValues(Map<String, Object> state, PendingToolCall pending,
                                                  String kind, String status) {
-        if (!PendingToolCall.KIND_CONFIRM.equals(kind) || !AiToolNames.START_PRECHECK.equals(pending.getName())) {
-            return;
-        }
-        boolean accepted = (PendingToolCall.APPROVED.equals(status)
-                && PendingToolCall.APPROVED.equals(pending.getStatus()))
-                || (PendingToolCall.EXECUTED.equals(status)
-                && ToolOutcome.fromWire(pending.getOutcome()) == ToolOutcome.OK);
-        if (!accepted) {
+        if (!PendingToolCall.KIND_CONFIRM.equals(kind) || !AiToolNames.START_PRECHECK.equals(pending.getName())
+                || !isAcceptedConfirm(pending, status)) {
             return;
         }
         String projected = confirmedImportSubmission(pending.getPreflight());
         if (projected != null) {
             state.put("submittedValues", projected);
         }
+    }
+
+    /**
+     * CONFIRM 条目是否已有批准/执行受理事实：原始 status 为 APPROVED/EXECUTED 证明受理，
+     * 但取消、拒绝、mismatch 优先排除；预批准 PENDING/BLOCKED 不构成受理证据。
+     */
+    private static boolean isAcceptedConfirm(PendingToolCall pending, String status) {
+        if (!PendingToolCall.KIND_CONFIRM.equals(pending.getKind()) || isCancelRejectOrMismatch(pending, status)) {
+            return false;
+        }
+        return PendingToolCall.APPROVED.equals(pending.getStatus())
+                || PendingToolCall.EXECUTED.equals(pending.getStatus());
+    }
+
+    /**
+     * 前端工具提交值保留口径：GF 的权威 resultText 在已受理后保留（含 failed/blocked/unknown），
+     * 取消、拒绝、mismatch 不写值。
+     */
+    private static boolean isRetainedFrontendSubmission(PendingToolCall pending, String status) {
+        return !isCancelRejectOrMismatch(pending, status);
+    }
+
+    private static boolean isCancelRejectOrMismatch(PendingToolCall pending, String status) {
+        ToolOutcome outcome = pending.effectiveOutcome();
+        return ErrorCodes.TASK_CONTEXT_MISMATCH.equals(pending.effectiveCode())
+                || outcome == ToolOutcome.CANCELLED || outcome == ToolOutcome.REJECTED
+                || PendingToolCall.CANCELLED.equals(status) || PendingToolCall.FRONTEND_CANCELLED.equals(status)
+                || PendingToolCall.REJECTED.equals(status) || PendingToolCall.REJECTED_ARGUMENTS.equals(status);
     }
 
     private static String confirmedImportSubmission(Map<String, Object> preflight) {
@@ -798,17 +819,26 @@ public final class TranscriptEntries {
     }
 
     /**
-     * 条目态 → 决策口径（APPROVED → approved / 拒绝 → rejected / 取消 → cancel；其它 null）。
+     * 条目态 → 决策口径，kind-aware：只有 KIND_CONFIRM 的 APPROVED/EXECUTED 可映射 approved；
+     * 取消、拒绝（含 mismatch）优先于批准；其它条目返回 null。
      */
-    private static String decisionOf(String status) {
-        if (PendingToolCall.APPROVED.equals(status)) {
-            return "approved";
-        }
-        if (PendingToolCall.REJECTED.equals(status) || PendingToolCall.REJECTED_ARGUMENTS.equals(status)) {
+    private static String decisionOf(PendingToolCall pending, String status) {
+        ToolOutcome outcome = pending.effectiveOutcome();
+        if (ErrorCodes.TASK_CONTEXT_MISMATCH.equals(pending.effectiveCode())
+                || PendingToolCall.REJECTED.equals(status) || PendingToolCall.REJECTED_ARGUMENTS.equals(status)
+                || outcome == ToolOutcome.REJECTED) {
             return "rejected";
         }
-        if (PendingToolCall.CANCELLED.equals(status)) {
+        if (PendingToolCall.CANCELLED.equals(status) || PendingToolCall.FRONTEND_CANCELLED.equals(status)
+                || outcome == ToolOutcome.CANCELLED) {
             return "cancel";
+        }
+        if (!PendingToolCall.KIND_CONFIRM.equals(pending.getKind())) {
+            return null;
+        }
+        if (PendingToolCall.APPROVED.equals(pending.getStatus()) || PendingToolCall.EXECUTED.equals(pending.getStatus())
+                || PendingToolCall.APPROVED.equals(status) || PendingToolCall.EXECUTED.equals(status)) {
+            return "approved";
         }
         return null;
     }

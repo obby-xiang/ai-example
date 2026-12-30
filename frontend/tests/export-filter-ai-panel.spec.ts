@@ -9,6 +9,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { ChatMessage, MessagePart, ToolPart } from '@/types/ai'
 import { mirrorStorageKey } from '@/utils/ai-identity'
 import { deriveCopyText } from '@/utils/parts'
+import { ApiError } from '@/api/http'
 import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
@@ -695,6 +696,32 @@ describe('R03 · 筛选卡取消只传决策', () => {
     expect(payload.approved).toBe(false)
     expect(payload.input).toBeUndefined()
   })
+
+  it('拒绝筛选卡后清理未提交草稿与未受理的本地提交值', async () => {
+    const store = useAiStore()
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    store.messages = [message('pending')]
+    const part = store.messages[0]!.parts[0] as ToolPart
+    part.requiresAction = true
+    part.exportFilterDraft = finalItems
+    part.submittedValues = { taskId: 7, items: finalItems }
+    store.unsubmittedFormValues['export-terminal'] = { taxRegimeCode: 'R2' }
+    api.confirm.mockClear()
+    api.confirm.mockResolvedValue({})
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    await wrapper.get('[data-testid="gf-cancel"]').trigger('click')
+    await flushPromises()
+
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+    const after = store.messages[0]!.parts[0] as ToolPart
+    expect(after.status).toBe('rejected')
+    expect(after.exportFilterDraft).toBeUndefined()
+    expect(after.submittedValues).toBeUndefined()
+    expect(store.unsubmittedFormValues['export-terminal']).toBeUndefined()
+  })
 })
 
 function task4Deferred<T>() {
@@ -1264,5 +1291,89 @@ describe('Task 1 · start_precheck 专用宿主与复制对照', () => {
     const base = deriveCopyText(built[0] as ChatMessage)
     expect(copied).toBe(`${base}\n\n${PRECHECK_FACT}`)
     expect(copied.split(PRECHECK_FACT)).toHaveLength(2)
+  })
+})
+
+
+describe('批次2返修 · 浏览器未知保留筛选草稿与组件实例', () => {
+  it('unknown 不重挂、无状态标签、操作禁用且草稿保留；对账用尽后仍保留；权威 PENDING 恢复可编辑', async () => {
+    const store = useAiStore()
+    store.sessionId = 'sess-export-unknown'
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    store.messages = [message('pending')]
+    const initialPart = store.messages[0]!.parts[0] as ToolPart
+    initialPart.requiresAction = true
+    initialPart.exportFilterDraft = finalItems
+    api.confirm.mockReset()
+    api.confirm.mockRejectedValue(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+    api.runsCurrent.mockReset()
+    api.runsCurrent.mockRejectedValue(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+
+    const inlineEl = wrapper.get('[data-testid="export-filter-inline"]').element
+    const beforeField = field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement
+    expect(beforeField.value).toBe('R2')
+    expect(beforeField.disabled).toBe(false)
+
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+
+    const unknownPart = store.messages[0]!.parts[0] as ToolPart
+    expect(unknownPart).toMatchObject({status: 'unknown', decision: undefined, submittedValues: undefined})
+    expect(unknownPart.exportFilterDraft).toEqual(finalItems)
+    expect(wrapper.get('[data-testid="export-filter-inline"]').element).toBe(inlineEl)
+    expect(wrapper.find('[data-testid="ro-badge-export-terminal"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="card-status-export-terminal"]').exists()).toBe(false)
+    const unknownField = field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement
+    expect(unknownField.value).toBe('R2')
+    expect(unknownField.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gf-cancel"]').exists()).toBe(false)
+
+    // 权威校正连续失败至重试用尽：仍是浏览器未知，草稿与原卡实例保留
+    await store.syncGateFromAuthority('export-terminal')
+    await store.syncGateFromAuthority('export-terminal')
+    await store.syncGateFromAuthority('export-terminal')
+    await flushPromises()
+    expect(store.gateSubmissionOf('export-terminal')).toBeNull()
+    const exhaustedPart = store.messages[0]!.parts[0] as ToolPart
+    expect(exhaustedPart).toMatchObject({status: 'unknown', decision: undefined, submittedValues: undefined})
+    expect(exhaustedPart.exportFilterDraft).toEqual(finalItems)
+    expect(wrapper.get('[data-testid="export-filter-inline"]').element).toBe(inlineEl)
+    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
+    expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).disabled).toBe(true)
+
+    // 权威仍 PENDING ⇒ 恢复可编辑，草稿内容仍在
+    api.runsCurrent.mockResolvedValue({
+      found: true,
+      runId: 'run-export',
+      snapshotStatus: 'SUSPENDED',
+      pendingEntries: [{
+        toolCallId: 'export-terminal',
+        entryStatus: 'PENDING',
+        kind: 'CONFIRM',
+        name: 'start_export',
+        arguments: args(finalItems),
+        req: true
+      }],
+      unresolvedExternal: [],
+      awaitingExternal: true,
+      archiveMaxSeq: '2'
+    } as never)
+    await store.syncGateFromAuthority('export-terminal')
+    await flushPromises()
+
+    const restoredPart = store.messages[0]!.parts[0] as ToolPart
+    expect(restoredPart).toMatchObject({status: 'pending', requiresAction: true})
+    expect(restoredPart.exportFilterDraft).toEqual(finalItems)
+    expect(wrapper.get('[data-testid="export-filter-inline"]').element).toBe(inlineEl)
+    const restoredField = field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement
+    expect(restoredField.value).toBe('R2')
+    expect(restoredField.disabled).toBe(false)
+    api.confirm.mockResolvedValue({})
   })
 })

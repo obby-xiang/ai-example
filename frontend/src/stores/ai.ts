@@ -15,7 +15,8 @@
 import {defineStore, getActivePinia} from 'pinia'
 import {markRaw, nextTick, watch} from 'vue'
 import {findLast, get, head, isEmpty, isFinite, isNil, isObjectLike, last, nth, size, trim, uniq} from 'lodash'
-import {importPreflightSubmission, isBlankText, reviewResultOf, reviewTargetOf, startLaunchSubmissionOf} from '@/utils/blocks'
+import {importPreflightSubmission, isBlankText, isBrowserUnknownPart, reviewResultOf, reviewTargetOf,
+    startLaunchSubmissionOf, TASK_CONTEXT_MISMATCH} from '@/utils/blocks'
 import {ApiError, FRONTEND_ERROR_CODES} from '@/api/http'
 import {aiApi, type AiHistoryPage} from '@/api/ai'
 import {
@@ -1601,26 +1602,39 @@ export function createPageIdToken(): string {
  * `EXECUTED`**（`/confirm` 的 409 响应体与 `runs/current` 却正是这两个值），照用会把"已批准"
  * 读成"未定"⇒ 门卡永远收不了口。`null` = 条目仍未定（PENDING / 未知态）。
  */
-function gateReceiptOfStatus(status: unknown): {
+function gateReceiptOfStatus(status: unknown, outcome?: unknown, executed?: unknown): {
     decision?: 'approved' | 'rejected' | 'cancel';
-    status: ToolRunStatus
+    status: ToolRunStatus;
+    accepted?: boolean;
 } | null {
     switch (status) {
         case 'APPROVED':
-            return {decision: 'approved', status: 'running'}
-        case 'EXECUTED':
-            return {decision: 'approved', status: 'succeeded'}
+        case 'EXECUTED': {
+            const terminal = status === 'EXECUTED' || executed === true
+            const mapped = terminal ? outcomeStatus(outcome) : null
+            if (outcome === 'rejected' || mapped === 'rejected') {
+                return {decision: 'rejected', status: 'rejected', accepted: false}
+            }
+            if (outcome === 'cancelled' || mapped === 'cancelled') {
+                return {decision: 'cancel', status: 'cancelled', accepted: false}
+            }
+            return {
+                decision: 'approved',
+                status: terminal ? (mapped ?? 'succeeded') : 'running',
+                accepted: true
+            }
+        }
         case 'REJECTED':
         case 'REJECTED_ARGUMENTS':
-            return {decision: 'rejected', status: 'rejected'}
+            return {decision: 'rejected', status: 'rejected', accepted: false}
         case 'TIMEOUT':
-            return {status: 'expired'}
+            return {status: 'expired', accepted: false}
         case 'CANCELLED':
         case 'FRONTEND_CANCELLED':
             // S13：取消是用户决策（与 confirm_decision(decision=cancel) 帧同口径）⇒「✗ 已取消」
-            return {decision: 'cancel', status: 'cancelled'}
+            return {decision: 'cancel', status: 'cancelled', accepted: false}
         case 'BLOCKED':
-            return {status: 'blocked'}
+            return {status: 'blocked', accepted: false}
         default:
             return null
     }
@@ -6673,8 +6687,23 @@ export const useAiStore = defineStore('ai', {
                             requiresAction: false
                         }
                         // 回读决策元数据三字段（历史路不读会让刷新回执卡不渲染）。decision 按当前词表白名单
-                        // （approved/rejected/cancel）；decidedAt 按 Long 十进制字符串/数值归一；submittedValues 为后端
-                        // resultText 原文（限 FRONTEND、成功终态，且整段原文是完整 JSON 对象文档）。
+                        // （approved/rejected/cancel）；decidedAt 按 Long 十进制字符串/数值归一；
+                        // submittedValues 仅在已受理状态保留（含 failed/blocked/unknown；取消/拒绝/mismatch 不写），
+                        // 解析/形状校验归口 parts.ts；start_export 可用批准后 arguments、precheck 可用 preflight.submission 兜底。
+                        const cancelRejectOrMismatch = state?.code === TASK_CONTEXT_MISMATCH
+                            || state?.userTextCode === TASK_CONTEXT_MISMATCH
+                            || matched?.userTextCode === TASK_CONTEXT_MISMATCH
+                            || state?.status === 'REJECTED' || state?.status === 'REJECTED_ARGUMENTS'
+                            || state?.status === 'CANCELLED' || state?.status === 'FRONTEND_CANCELLED'
+                            || state?.outcome === 'rejected' || state?.outcome === 'cancelled'
+                        const acceptedFrontend = kind === 'FRONTEND'
+                            && mappedStatus !== null && mappedStatus !== 'pending' && mappedStatus !== 'running'
+                            && mappedStatus !== 'rejected' && mappedStatus !== 'cancelled' && mappedStatus !== 'skipped'
+                        const acceptedConfirm = kind === 'CONFIRM'
+                            && (state?.status === 'APPROVED' || state?.status === 'EXECUTED'
+                                || state?.decision === 'approved')
+                        const acceptsSubmittedValues = !cancelRejectOrMismatch
+                            && (acceptedFrontend || acceptedConfirm)
                         if (state) {
                             if (state.decision === 'approved' || state.decision === 'rejected'
                                 || state.decision === 'cancel') {
@@ -6684,16 +6713,16 @@ export const useAiStore = defineStore('ai', {
                             if (decidedAt !== null) {
                                 part.decidedAt = decidedAt
                             }
-                            // 解析、形状校验与兜底只归口 parts.ts 的统一 helper；历史与帧同一口径：
-                            // FRONTEND 只认成功终态；start_export 的宿主筛选卡与 start_precheck 的
-                            // 导入准备卡还允许 APPROVED（running）。
-                            const acceptsSubmittedValues = kind === 'FRONTEND'
-                                ? mappedStatus === 'succeeded'
-                                : kind === 'CONFIRM' && (name === 'start_export' || name === 'start_precheck')
-                                    && (mappedStatus === 'succeeded' || mappedStatus === 'running')
                             if (acceptsSubmittedValues && typeof state.submittedValues === 'string') {
                                 part.submittedValues =
                                     submittedValuesFromResult(name, state.submittedValues) ?? undefined
+                            }
+                            if (acceptsSubmittedValues && part.submittedValues === undefined
+                                && (name === 'start_export' || name === 'start_precheck')) {
+                                const snapshot = startLaunchSubmissionOf(name, undefined, call.arguments, state.preflight)
+                                if (snapshot !== null) {
+                                    part.submittedValues = snapshot
+                                }
                             }
                         }
                         // start_review 权威结果：后端历史把工具结果原文放在 TOOL 条目 responseData，
@@ -6703,6 +6732,11 @@ export const useAiStore = defineStore('ai', {
                             part.submittedValues = submittedValuesFromResult(name, matched.responseData) ?? undefined
                         }
                         part.userTextCode = matched?.userTextCode === undefined ? state?.userTextCode : matched.userTextCode
+                        if (cancelRejectOrMismatch && (state?.code === TASK_CONTEXT_MISMATCH
+                            || state?.userTextCode === TASK_CONTEXT_MISMATCH
+                            || matched?.userTextCode === TASK_CONTEXT_MISMATCH)) {
+                            part.userTextCode = TASK_CONTEXT_MISMATCH
+                        }
                         part.userTextArgs = matched?.userTextArgs === undefined ? state?.userTextArgs : matched.userTextArgs
                         if (matched) {
                             part.result = matched.responseData ?? null
@@ -7458,7 +7492,8 @@ export const useAiStore = defineStore('ai', {
                     // 确认门按权威裁决落只读回执（APPROVED→执行中 / EXECUTED→已批准 / REJECTED→已拒绝）：
                     // 历史在结算前仍是 PENDING，只纠 status 会留下可点的双按钮或丢掉 decision/decidedAt。
                     if (entry.kind === 'CONFIRM') {
-                        const receipt = gateReceiptOfStatus(entry.entryStatus)
+                        const authority = entry as AiRunCurrentEntry & {outcome?: unknown; executed?: unknown}
+                        const receipt = gateReceiptOfStatus(entry.entryStatus, authority.outcome, authority.executed)
                         if (receipt) {
                             this.applyGateReceipt(entry.toolCallId, {
                                 ...receipt,
@@ -8864,6 +8899,31 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
+         * 浏览器未收到响应的本地未知态：段收敛为只读 unknown（不显示状态标签、不写提交值），
+         * 保留原卡片组件/表格/表单的当前内容；权威确认后再恢复或落真实终态。
+         */
+        markPendingUnknownReadonly(toolCallId: string): void {
+            for (const message of this.messages) {
+                const part = findToolPart(message, toolCallId)
+                if (!part) {
+                    continue
+                }
+                this.upsertToolPart(message, {
+                    toolCallId,
+                    name: part.name,
+                    kind2: part.kind2,
+                    status: 'unknown',
+                    decision: undefined,
+                    decidedAt: undefined,
+                    submittedValues: undefined,
+                    reason: null,
+                    requiresAction: false
+                })
+                deriveProjections(message)
+            }
+        },
+
+        /**
          * 权威快照仍报 PENDING ⇒ 本地提交值/决策只是**未受理的尝试**，不得当已决事实。
          *
          * <p>清掉段上的 `submittedValues/decision/decidedAt` 与提交态，并把用户输入还原成草稿
@@ -8876,10 +8936,12 @@ export const useAiStore = defineStore('ai', {
          */
         reconcileUnconfirmedPendingEntry(toolCallId: string): void {
             const hasLocalAttempt = this.gateSubmissions[toolCallId] !== undefined
+                || this.unsubmittedFormValues[toolCallId] !== undefined
+                || (this.activeForm?.toolCallId === toolCallId && this.activeForm.status !== 'filling')
                 || this.messages.some((message) => message.parts.some((part) => part.kind === 'tool'
                     && part.toolCallId === toolCallId
                     && (part.submittedValues !== undefined || part.decision !== undefined
-                        || part.decidedAt !== undefined)))
+                        || part.decidedAt !== undefined || part.status === 'unknown')))
             if (!hasLocalAttempt) {
                 return
             }
@@ -8914,6 +8976,7 @@ export const useAiStore = defineStore('ai', {
                 }
                 deriveProjections(message)
             }
+            delete this.unsubmittedFormValues[toolCallId]
             this.clearGateSubmission(toolCallId)
         },
 
@@ -8948,6 +9011,7 @@ export const useAiStore = defineStore('ai', {
                 activeForm.fieldErrors = rejection?.fieldErrors ?? []
                 activeForm.values = loadFormDraft(toolCallId) ?? activeForm.values
             }
+            delete this.unsubmittedFormValues[toolCallId]
             frontendToolsInFlight.delete(toolCallId)
         },
 
@@ -10495,7 +10559,16 @@ export const useAiStore = defineStore('ai', {
             const entry = Array.isArray(current?.pendingEntries)
                 ? current.pendingEntries.find((item) => item.toolCallId === toolCallId)
                 : undefined
-            const receipt = entry ? gateReceiptOfStatus(entry.entryStatus) : null
+            if (entry && entry.entryStatus === 'PENDING') {
+                if (entry.kind === 'FRONTEND' && entry.name === GENERATIVE_FORM_TOOL) {
+                    this.reconcileUnconfirmedGenerativeForm(toolCallId)
+                } else {
+                    this.reconcileUnconfirmedPendingEntry(toolCallId)
+                }
+                return
+            }
+            const authority = entry as (AiRunCurrentEntry & {outcome?: unknown; executed?: unknown}) | undefined
+            const receipt = entry ? gateReceiptOfStatus(entry.entryStatus, authority?.outcome, authority?.executed) : null
             if (receipt) {
                 // M-a（fix2）：同一份 `pendingEntries` 一并交给校正口 —— 补下一张前必须先按它分流
                 this.applyGateReceipt(
@@ -10595,6 +10668,7 @@ export const useAiStore = defineStore('ai', {
             receipt: {
                 decision?: 'approved' | 'rejected' | 'cancel';
                 status: ToolRunStatus;
+                accepted?: boolean;
                 args?: string;
                 preflight?: ToolPart['preflight']
             },
@@ -10610,27 +10684,41 @@ export const useAiStore = defineStore('ai', {
                 if (!correctable && !part.requiresAction) {
                     continue
                 }
+                const accepted = receipt.accepted ?? receipt.decision === 'approved'
                 const args = receipt.args ?? part.args
                 const preflight = receipt.preflight !== undefined ? receipt.preflight : part.preflight
-                const snapshot = receipt.status === 'running' || receipt.status === 'succeeded'
+                const snapshot = accepted
                     ? startLaunchSubmissionOf(part.name, part.submittedValues, args, preflight)
                     : null
+                const rejectedOrCancelled = receipt.status === 'rejected' || receipt.status === 'cancelled'
+                const clearDraft = receipt.args !== undefined || accepted
+                    || receipt.status !== 'running' && receipt.status !== 'succeeded'
                 this.upsertToolPart(message, {
                     toolCallId,
                     name: part.name,
                     kind2: part.kind2,
                     status: receipt.status,
                     // 权威快照里的入参可能是裁决后刷新的值：以快照为准并清本地未提交草稿，
-                    // 但不得清空有效提交快照；仅当权威已决且可推导时先补写快照再切只读。
-                    ...(receipt.args !== undefined ? {args: receipt.args, exportFilterDraft: undefined} : {}),
+                    // 但不得清空有效提交快照；仅当受理证据成立时恢复提交快照（含 failed/blocked/unknown）。
+                    ...(receipt.args !== undefined ? {args: receipt.args} : {}),
                     ...(receipt.preflight !== undefined ? {preflight: receipt.preflight} : {}),
                     ...(snapshot !== null ? {submittedValues: snapshot} : {}),
+                    ...(!accepted && rejectedOrCancelled ? {submittedValues: undefined} : {}),
                     decision: receipt.decision ?? part.decision,
                     // 权威快照不带决策时刻：只有本次真出了裁决才盖本地时刻（沿用旧口径），否则不动原值
                     ...(receipt.decision !== undefined && part.decidedAt === undefined ? {decidedAt: Date.now()} : {}),
                     reason: null,
                     requiresAction: false
                 })
+                const written = findToolPart(message, toolCallId)
+                if (written && clearDraft) {
+                    written.exportFilterDraft = undefined
+                }
+                if (rejectedOrCancelled) {
+                    delete this.unsubmittedFormValues[toolCallId]
+                    clearFormDraft(toolCallId)
+                    clearFormRejection(toolCallId)
+                }
                 deriveProjections(message)
             }
             this.clearGateSubmission(toolCallId)
@@ -10873,11 +10961,11 @@ export const useAiStore = defineStore('ai', {
                         items: exportInput.items,
                         revision: exportInput.revision,
                         fingerprint: exportInput.fingerprint
-                    })
+                    }, false)
                 }
                 if (approved && importSubmission) {
                     this.writeSubmittedValues(toolCallId,
-                        importSubmission as unknown as Record<string, unknown>)
+                        importSubmission as unknown as Record<string, unknown>, false)
                 }
                 if (host) {
                     const accepted = findToolPart(host, toolCallId)
@@ -10890,10 +10978,19 @@ export const useAiStore = defineStore('ai', {
                             decision: approved ? 'approved' : 'rejected',
                             decidedAt: accepted.decidedAt ?? Date.now(),
                             reason: null,
+                            ...(approved ? {} : {submittedValues: undefined}),
                             requiresAction: false
                         })
+                        const settled = findToolPart(host, toolCallId)
+                        if (settled) {
+                            settled.exportFilterDraft = undefined
+                        }
                         deriveProjections(host)
                     }
+                }
+                if (!approved) {
+                    delete this.unsubmittedFormValues[toolCallId]
+                    clearFormDraft(toolCallId)
                 }
                 // 决策送达 ⇒ 带 lastSeq 重连收流（挂起期连接已被服务端收掉）。
                 // 顺序先于 clearSuspendedIfNoOtherConfirms：后者在多卡批次里可能把 suspended 置 false，
@@ -10991,7 +11088,10 @@ export const useAiStore = defineStore('ai', {
                 // 请求已发出但回包丢失（网络/超时）或服务端未知结局：不得立刻回退成可重复提交。
                 // 与 409 同口径进入有界权威对账；仍未知时由决策提示给出唯一出口，不伪造裁决。
                 if (error instanceof ApiError && isUnknownOutcomeError(error)) {
+                    // 浏览器未收到响应：不写提交值/决策，原卡片内容只读且不显示状态标签；
+                    // 权威对账仍为 PENDING 时恢复可编辑。
                     this.markGateSyncing(toolCallId, {name, kind})
+                    this.markPendingUnknownReadonly(toolCallId)
                     this.armGateSync(toolCallId)
                     return
                 }
@@ -11503,8 +11603,7 @@ export const useAiStore = defineStore('ai', {
          * 换会话（孤儿键由 {@link pruneOrphanFormDrafts} 清）。
          */
         suspendActiveFormDrafts(): void {
-            // F-1：停止是"保留草稿"的出口 —— 合并窗口里的最终值必须先写实，否则停手到停止之间
-            // 那几个字会随卡一起消失（恢复出来是 250ms 前的样子）。
+            // 仅供会话过期保留草稿出口；停止/取消走 discardActiveFormDrafts 清理未提交值。
             const form = this.activeForm
             if (form) {
                 this.unsubmittedFormValues[form.toolCallId] = {...form.values}
@@ -11517,6 +11616,25 @@ export const useAiStore = defineStore('ai', {
                     this.unsubmittedFormValues[entry.toolCallId] = draft
                 }
                 flushFormDraft(entry.toolCallId)
+                frontendToolsInFlight.delete(entry.toolCallId)
+            }
+            this.activeForm = null
+            this.queuedForms = []
+        },
+
+        /** 停止/取消路径：丢弃活动与排队表单的未提交值，不写展示副本、不保留草稿。 */
+        discardActiveFormDrafts(): void {
+            const form = this.activeForm
+            if (form) {
+                clearFormDraft(form.toolCallId)
+                clearFormRejection(form.toolCallId)
+                delete this.unsubmittedFormValues[form.toolCallId]
+                frontendToolsInFlight.delete(form.toolCallId)
+            }
+            for (const entry of this.queuedForms) {
+                clearFormDraft(entry.toolCallId)
+                clearFormRejection(entry.toolCallId)
+                delete this.unsubmittedFormValues[entry.toolCallId]
                 frontendToolsInFlight.delete(entry.toolCallId)
             }
             this.activeForm = null
@@ -11976,7 +12094,8 @@ export const useAiStore = defineStore('ai', {
          */
         holdSubmittedFormPart(toolCallId: string, values: Record<string, unknown>): void {
             // 单一写口已同时落 submittedValues + decidedAt + requiresAction=false（见 parts.ts）。
-            this.writeSubmittedValues(toolCallId, values)
+            // first-wins：首次权威受理值已存在时不覆盖后到的本地值。
+            this.writeSubmittedValues(toolCallId, values, false)
         },
 
         /**
@@ -12156,20 +12275,21 @@ export const useAiStore = defineStore('ai', {
                     form.error = null
                     form.fieldErrors = []
                     if (!outcome.duplicate) {
-                        this.writeSubmittedValues(form.toolCallId, values)
+                        this.writeSubmittedValues(form.toolCallId, values, false)
                     }
                 }
                 return
             }
-            // 回包丢失 / 服务端未知结局：提交事实保留为只读「结果待确认」，不得回退成可重复提交。
+            // 浏览器未收到响应：不写 submittedValues、不显示状态标签；保留当前表单内容只读，
+            // 权威确认后再决定，权威仍 PENDING 时恢复可编辑（草稿保留）。
             if (outcome.uncertain) {
-                this.holdSubmittedFormPart(form.toolCallId, values)
-                this.writeFormPartReason(form.toolCallId, translate('ai.notice.decisionPending'))
-                if (this.activeForm?.toolCallId === form.toolCallId) {
-                    form.status = 'submitted'
-                    form.error = null
-                    form.fieldErrors = []
-                }
+                saveFormDraft(form.toolCallId, values)
+                this.unsubmittedFormValues[form.toolCallId] = {...values}
+                form.values = {...values}
+                form.status = 'submitted'
+                form.error = null
+                form.fieldErrors = []
+                this.markPendingUnknownReadonly(form.toolCallId)
                 return
             }
             if (outcome.ok || outcome.duplicate || (typeof outcome.accepted === 'boolean' && outcome.accepted)) {
@@ -12182,7 +12302,7 @@ export const useAiStore = defineStore('ai', {
                 // 409 DUPLICATE = 该 toolCallId 已是终态（他端先提交）—— 本地这份值不是
                 // 权威提交值，不写回（既不覆盖先到帧值，也不写入空段冒充「同值」）。正常 ok 路径照旧。
                 if (!outcome.duplicate) {
-                    this.writeSubmittedValues(form.toolCallId, values)
+                    this.writeSubmittedValues(form.toolCallId, values, false)
                 }
                 if (outcome.ok && submittedDefCodes !== null) {
                     // 后端已在 GF 结算链写完选择：前端只读同步，绝不二次保存。
@@ -12386,8 +12506,8 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             if (this.activeForm?.toolCallId === form.toolCallId) {
-                // 已有可判定结局：先留只读展示副本，再按原口径清草稿、收卡（明确失败只落原因）。
-                this.unsubmittedFormValues[form.toolCallId] = {...values}
+                // 已有可判定结局：取消不保留/不恢复未提交值，清草稿、收卡（明确失败只落原因）。
+                delete this.unsubmittedFormValues[form.toolCallId]
                 clearFormDraft(form.toolCallId)
                 clearFormRejection(form.toolCallId)
                 form.values = {}
@@ -12458,10 +12578,7 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 this.restoredPendingQueue = this.restoredPendingQueue.filter((item) => item.toolCallId !== toolCallId)
-                const queuedDraft = loadFormDraft(toolCallId)
-                if (queuedDraft !== null && !isEmpty(queuedDraft)) {
-                    this.unsubmittedFormValues[toolCallId] = queuedDraft
-                }
+                delete this.unsubmittedFormValues[toolCallId]
                 this.discardQueuedForm(toolCallId)
                 if (!this.hasDecidedPendingResidue(toolCallId)) {
                     this.applyPendingTerminal(toolCallId, 'cancelled')
@@ -13223,16 +13340,8 @@ export const useAiStore = defineStore('ai', {
             // 问题9：停止收敛本轮残留的恢复期与提示（不新增提示；已停止内容照旧保留）。
             clearRecoveryOperations(this)
             clearNotice(this)
-            // 问题5：表单 POST 已发出（status='submitting'）⇒ 把用户提交的值快照到段上，
-            // 让这一段保持既有「✓ 已提交 / 结果待确认」只读态，而不是被下面伪记成取消。
-            const submittingForm = this.activeForm
-            if (submittingForm !== null && submittingForm.status === 'submitting'
-                && (typeof submittingForm.cancelling !== 'boolean' || !submittingForm.cancelling)) {
-                this.holdSubmittedFormPart(submittingForm.toolCallId, submittingForm.values)
-            }
-            // 停止只收起表单卡，**保留未提交草稿**（只有明确放弃才清 —— 见
-            // `suspendActiveFormDrafts`）。停掉一轮不该顺手删用户手填的内容。
-            this.suspendActiveFormDrafts()
+            // 停止路径清理未提交值：不写 submittedValues、不持久化/恢复未提交修改，原卡片与原始内容保留。
+            this.discardActiveFormDrafts()
             // S1：段级就地收敛（输入框解禁的直接前提：pendingToolCall 由段派生）——
             // 已提交/结果在途的段由该方法跳过（问题5）。
             this.cancelRoundParts()
@@ -13314,13 +13423,14 @@ export const useAiStore = defineStore('ai', {
                     if (part.kind !== 'tool') {
                         return
                     }
-                    if (!part.requiresAction && part.status !== 'pending' && part.status !== 'running') {
+                    const browserUnknown = isBrowserUnknownPart(part)
+                    if (!part.requiresAction && part.status !== 'pending' && part.status !== 'running' && !browserUnknown) {
                         return
                     }
-                    const submitted = this.gateSubmissions[part.toolCallId] !== undefined
+                    const submitted = !browserUnknown && (this.gateSubmissions[part.toolCallId] !== undefined
                         || (part.decision === 'approved' && part.status === 'running')
                         || (part.name === GENERATIVE_FORM_TOOL && part.kind2 === 'FRONTEND'
-                            && !isNil(part.submittedValues))
+                            && !isNil(part.submittedValues)))
                     if (submitted) {
                         if (part.requiresAction) {
                             message.parts.splice(index, 1, {...part, requiresAction: false})
@@ -13332,8 +13442,12 @@ export const useAiStore = defineStore('ai', {
                         ...part,
                         requiresAction: false,
                         status: 'cancelled',
-                        decision: 'cancel'
+                        decision: 'cancel',
+                        submittedValues: undefined,
+                        exportFilterDraft: undefined
                     })
+                    delete this.unsubmittedFormValues[part.toolCallId]
+                    clearFormDraft(part.toolCallId)
                     touched = true
                 })
                 if (touched) {
@@ -15846,12 +15960,17 @@ export const useAiStore = defineStore('ai', {
                 // 只有真的写了状态才清占位；占位 unknown 的空写不得先删账。
                 historyPlaceholderStatusIds.delete(toolCallId)
             }
+            if (mapped === 'rejected' || mapped === 'cancelled') {
+                delete this.unsubmittedFormValues[toolCallId]
+                clearFormDraft(toolCallId)
+                clearFormRejection(toolCallId)
+            }
             this.writeMirrorNow()
         },
 
         /**
          * 跨任务 mismatch 已由后端单写者结算为 {@code REJECTED_ARGUMENTS/TASK_CONTEXT_MISMATCH}，
-         * 409 响应不携带终态帧：本地目标段收敛为只读已结算（不复活可重试 pending、不写提交值），
+         * 409 响应不携带终态帧：本地目标段收敛为只读已结算（保留结构化 mismatch 标记、不写提交值），
          * 只清理本次条目的表单/队列/恢复队列/提交态；其他真实待决卡与挂起态不受影响。
          */
         applyContextMismatchSettled(toolCallId: string): void {
@@ -15870,10 +15989,14 @@ export const useAiStore = defineStore('ai', {
                     decidedAt: part.decidedAt ?? Date.now(),
                     submittedValues: undefined,
                     reason: null,
-                    userTextCode: undefined,
+                    userTextCode: TASK_CONTEXT_MISMATCH,
                     userTextArgs: undefined,
                     requiresAction: false
                 }, false)
+                const settled = findToolPart(message, toolCallId)
+                if (settled) {
+                    settled.exportFilterDraft = undefined
+                }
                 deriveProjections(message)
             }
             this.restoredPendingQueue = this.restoredPendingQueue.filter((entry) => entry.toolCallId !== toolCallId)

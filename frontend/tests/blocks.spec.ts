@@ -294,10 +294,10 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
   })
 
   it('2A/r15：已决只读态全集与默认展开（门卡四态 / 表单两态；六态一律折叠）', () => {
-    // 门卡：decision 优先；批准后的执行失败仍显示「已批准」（失败由段 status 承载）
+    // 批次2：failed + decision=approved 显示失败（失败优先于批准事实）
     expect(readOnlyStateOf(makeTool({ kind2: 'CONFIRM', status: 'running', decision: 'approved' }))).toBe('approved')
     expect(readOnlyStateOf(makeTool({ kind2: 'CONFIRM', status: 'succeeded', decision: 'approved' }))).toBe('approved')
-    expect(readOnlyStateOf(makeTool({ kind2: 'CONFIRM', status: 'failed', decision: 'approved' }))).toBe('approved')
+    expect(readOnlyStateOf(makeTool({ kind2: 'CONFIRM', status: 'failed', decision: 'approved' }))).toBe('failed')
     expect(readOnlyStateOf(makeTool({ kind2: 'CONFIRM', status: 'rejected', decision: 'rejected' }))).toBe('rejected')
     expect(readOnlyStateOf(makeTool({ kind2: 'CONFIRM', status: 'expired' }))).toBe('expired')
     // 批G · S13：**用户停止 = 一次决策**（decision='cancel'）⇒「已取消」；无决策元数据的
@@ -307,10 +307,12 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
       key: 'cancelled', label: '已取消', tone: 'danger'
     })
     expect(readOnlyStateOf(makeTool({ kind2: 'CONFIRM', status: 'cancelled' }))).toBe('cancelled')
-    // blocked / unknown / pending 不是决策态 ⇒ 不进只读卡（继续走普通工具卡）
-    for (const status of ['blocked', 'unknown', 'pending'] as const) {
-      expect(isReadOnlyCard(makeTool({ kind2: 'CONFIRM', status, requiresAction: false }))).toBe(false)
-    }
+    // 批次2返修：blocked 沿用原卡只读布局；浏览器未知（无 decision/提交值）保留原交互卡只禁用；
+    // pending 非终态仍可交互
+    expect(isReadOnlyCard(makeTool({ kind2: 'CONFIRM', status: 'blocked', requiresAction: false }))).toBe(true)
+    expect(isReadOnlyCard(makeTool({ kind2: 'CONFIRM', status: 'unknown', requiresAction: false }))).toBe(false)
+    expect(isReadOnlyCard(makeTool({ kind2: 'CONFIRM', status: 'unknown', decision: 'approved', requiresAction: false }))).toBe(true)
+    expect(isReadOnlyCard(makeTool({ kind2: 'CONFIRM', status: 'pending', requiresAction: false }))).toBe(false)
     // 无 decision 的历史段回退 status：没有批准证据的失败/未执行 ⇒ 未批准·未执行（批4）
     expect(readOnlyStateOf(makeTool({ kind2: 'CONFIRM', status: 'succeeded' }))).toBe('approved')
     expect(readOnlyStateOf(makeTool({ kind2: 'CONFIRM', status: 'failed' }))).toBe('failed')
@@ -414,7 +416,8 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
       ['approved', makeTool({ kind2: 'CONFIRM', status: 'succeeded', decision: 'approved' })],
       ['rejected', makeTool({ kind2: 'CONFIRM', status: 'rejected', decision: 'rejected' })],
       ['expired', makeTool({ kind2: 'CONFIRM', status: 'expired' })],
-      ['approved', makeTool({ kind2: 'CONFIRM', status: 'failed', decision: 'approved' })],
+      ['failed', makeTool({ kind2: 'CONFIRM', status: 'failed', decision: 'approved' })],
+      ['notApproved', makeTool({ kind2: 'CONFIRM', status: 'blocked' })],
       ['submitted', makeTool({ name: 'generative_form', kind2: 'FRONTEND', status: 'succeeded' })],
       ['cancelled', makeTool({ name: 'generative_form', kind2: 'FRONTEND', status: 'cancelled' })]
     ]
@@ -438,12 +441,15 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
     expect(isReadOnlyCard(makeTool({ name: 'start_review', kind2: 'CONFIRM', status: 'cancelled', decision: 'cancel' }))).toBe(true)
   })
 
-  it('r15 负控制：pending / blocked / unknown 与 requiresAction 待决门卡不走只读折叠策略', () => {
-    for (const status of ['pending', 'blocked', 'unknown'] as const) {
-      const part = makeTool({ kind2: 'CONFIRM', status, requiresAction: false })
-      expect(isReadOnlyCard(part)).toBe(false)
-      expect(groupParts([part], 'm')[0]!.defaultExpanded).toBe(false)
-    }
+  it('r15 负控制：pending/浏览器未知与 requiresAction 待决门卡不走只读折叠策略；blocked 走只读折叠', () => {
+    const pending = makeTool({ kind2: 'CONFIRM', status: 'pending', requiresAction: false })
+    expect(isReadOnlyCard(pending)).toBe(false)
+    expect(groupParts([pending], 'm')[0]!.defaultExpanded).toBe(false)
+    const browserUnknown = makeTool({ kind2: 'CONFIRM', status: 'unknown', requiresAction: false })
+    expect(isReadOnlyCard(browserUnknown)).toBe(false)
+    const blocked = makeTool({ kind2: 'CONFIRM', status: 'blocked', requiresAction: false })
+    expect(isReadOnlyCard(blocked)).toBe(true)
+    expect(groupParts([blocked], 'm')[0]!.defaultExpanded).toBe(false)
     const gate = makeTool({ kind2: 'CONFIRM', status: 'pending', requiresAction: true })
     expect(isReadOnlyCard(gate)).toBe(false)
     expect(groupParts([gate], 'm')[0]!.defaultExpanded).toBe(true)
@@ -849,7 +855,7 @@ describe('卡片三类型统一判据（tool / hitl / form）', () => {
       [makeTool({ kind2: 'CONFIRM', status: 'succeeded', decision: 'approved' }), { key: 'approved', label: '已批准', tone: 'success' }],
       [makeTool({ kind2: 'CONFIRM', status: 'rejected', decision: 'rejected' }), { key: 'rejected', label: '已拒绝', tone: 'danger' }],
       [makeTool({ kind2: 'CONFIRM', status: 'expired' }), { key: 'expired', label: '已失效', tone: 'warning' }],
-      [makeTool({ kind2: 'CONFIRM', status: 'failed', decision: 'approved' }), { key: 'approved', label: '已批准', tone: 'success' }],
+      [makeTool({ kind2: 'CONFIRM', status: 'failed', decision: 'approved' }), { key: 'failed', label: '失败', tone: 'danger' }],
       // 无批准证据的失败：status=failed 落「失败」（不是未批准未执行）
       [makeTool({ kind2: 'CONFIRM', status: 'failed' }), { key: 'failed', label: '失败', tone: 'danger' }],
       [makeTool({ kind2: 'CONFIRM', status: 'blocked', decision: 'approved' }), { key: 'approved', label: '已批准', tone: 'success' }],
@@ -880,18 +886,18 @@ describe('卡片三类型统一判据（tool / hitl / form）', () => {
     })
   })
 
-  it('GF 无批准步骤：failed 只说「执行失败」；门卡 CONFIRM 的批准后失败仍读决策态「已批准」', () => {
+  it('GF 无批准步骤：failed 只说「执行失败」；门卡 CONFIRM 的批准后失败显示失败', () => {
     expect(cardStatusOf(makeTool({ name: 'generative_form', kind2: 'FRONTEND', status: 'failed' }))).toEqual({
       key: 'failed', label: '执行失败', tone: 'danger'
     })
     expect(cardStatusOf(makeTool({ kind2: 'CONFIRM', status: 'failed', decision: 'approved' }))).toEqual({
-      key: 'approved', label: '已批准', tone: 'success'
+      key: 'failed', label: '失败', tone: 'danger'
     })
   })
 
-  it('负控制：blocked / unknown / 非决策 pending 继续走普通状态文案', () => {
+  it('blocked / unknown / 非决策 pending：unknown 无标签，blocked 走只读原卡，pending 走普通状态文案', () => {
     expect(cardStatusOf(makeTool({ kind2: 'CONFIRM', status: 'blocked' }))).toEqual({
-      key: 'blocked', label: '未执行', tone: 'neutral'
+      key: 'notApproved', label: '未执行', tone: 'neutral'
     })
     expect(cardStatusOf(makeTool({ kind2: 'CONFIRM', status: 'unknown' }))).toEqual({
       key: 'unknown', label: '需人工核对', tone: 'neutral'
@@ -907,7 +913,7 @@ describe('卡片三类型统一判据（tool / hitl / form）', () => {
       key: 'skipped', label: '已跳过', tone: 'neutral'
     })
     expect(cardStatusOf(makeTool({ name: 'generative_form', kind2: 'FRONTEND', status: 'blocked' }))).toEqual({
-      key: 'blocked', label: '未执行', tone: 'neutral'
+      key: 'notExecuted', label: '未执行', tone: 'warning'
     })
     expect(cardStatusOf(makeTool({ name: 'generative_form', kind2: 'FRONTEND', status: 'unknown' }))).toEqual({
       key: 'unknown', label: '需人工核对', tone: 'neutral'

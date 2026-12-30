@@ -313,6 +313,102 @@
           "reason": "提交官 agent-301 对最终暂存区逐文件逐 hunk 复核并核对 review-r3.md、final-k3-review.md、implementation-plan-r2-k3-review.md 均 APPROVED；TDD 证据链完整：后端初始 RED 82 tests/15F/3E→初始 GREEN 82/0/0/0，续接返修 RED 89/0F/6E→GREEN 89/0/0/0，显式 null RED 93/2F/1E→最终 GREEN 93/0F/0E/0S；前端 RED 8F/2P→GREEN 10 passed，vue-tsc --noEmit exit_code=0；最终 commit-compile.log 实际编译 416 main 源文件 BUILD SUCCESS；3 个后端生产 Java IDEA Reformat 无内容/sha/patch 变化；真实模型/浏览器/Redis/数据库/服务、全量测试、mvn clean、IDEA Inspect、Checkstyle/PMD、CI PASS 全部 NOT_RUN，未把静态审查或定向测试写成真实回归通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:047617bdd216206e9f7f218704dba3f00a87cf0ec308b6e9a967efb74e053531",
+      "status": "reviewed",
+      "reason": "提交官 agent-301（DeepSeek/deepseek-flash）对最终暂存区逐文件逐 hunk 复核批次2：18 个暂存文件为 7 个允许生产文件、11 个直接测试文件及统一测试文档 §50；v4 covered 为 7 个生产文件+测试文档共 8 项（11 个测试文件按规则排除），已核对整体 K3 终审 final-k3-review.md、review-r4.md、范围修订 scope-amendment-k3-review.md 均 APPROVED。逐 hunk 确认为卡片状态/布局/提交值与未知恢复逻辑，未改问题3提示函数、公共上传接口、ConfirmGate、/chat 或 GitHub Workflow；测试文档 §50 为仓内相对路径+<EVIDENCE>占位，无本机绝对路径；后端 62 tests GREEN（返修未再改 Java）与前端定向 105 既有基线失败/无新增失败边界均如实，不写成全绿；TranscriptEntries.java 经 IDEA MCP reformat_file（optimizeImports=false）哈希不变，最终 mvn -s maven-settings.xml -B -DskipTests compile 实际编译 416 源文件 BUILD SUCCESS。",
+      "reviewedAt": "2026-12-31T02:48:00+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）",
+      "specChanges": [
+        {
+          "change": "已结算 mismatch 历史不再隐藏，统一保留结构化 TASK_CONTEXT_MISMATCH 标记并展示为“已失效”中性卡头；FORM 两码继续隐藏；浏览器未知（仅 CONFIRM/generative_form 的 unknown 无 decision 无 submittedValues）保留原交互组件实例与当前内容、无状态标签、仅禁用操作，权威 PENDING 时恢复可编辑；已决 blocked/unknown/failed/skipped 沿用原卡片只读布局。",
+          "reason": "落实批次2方案第1、2、4条及 Important-1 返修，修复 mismatch 与未知结局丢失选择/localFiles/exportFilterDraft 及普通工具 unknown 被误伤的问题，同时保持后端已受理 unknown 的批准事实和权威提交值。",
+          "impact": "影响前端卡片状态判据、历史构建/实时结算与 AI 面板组件分支；不改变后端 ConfirmGate 状态机、Redis 协议、公共上传接口、问题3提示逻辑或非 AI 页面。"
+        },
+        {
+          "change": "批准事实与提交值按 kind/status/outcome/受理证据投影并保持 first-wins：TranscriptEntries decisionOf 改为 kind-aware 并新增 isAcceptedConfirm，已受理 failed/blocked/unknown 保留提交值，未受理预批准不写 arguments；前端 gateReceiptOfStatus/applyGateReceipt/buildHistoryMessages 按 entryStatus+outcome+executed 判断受理，POST 写口改 overwrite=false；ImportPrepareCard 增加 browserUnknown 提交态门控，取消/拒绝/停止/mismatch 才清理。",
+          "reason": "落实批次2方案第3、4、5、6条及范围修订，避免后到本地值覆盖首次权威受理值、避免网络未知被 resolve 误记已提交，并清理真实终态/取消路径的未提交修改。",
+          "impact": "影响握手回执/历史投影/提交值写入与 ImportPrepareCard 禁用及提交状态；测试覆盖已受理与浏览器未知分离及真实点击恢复；不新增持久化字段或公共接口契约。"
+        },
+        {
+          "change": "卡头 label+tone 改为统一映射表单一来源（删除 businessCardStatusTone），failed+decision=approved 显示失败；cardStatusView 缓存依赖加入 userTextCode。",
+          "reason": "落实批次2方案第7条，消除二次状态重映射与缓存依赖缺失导致的文案/色族不一致。",
+          "impact": "仅影响 BusinessCardHeader 呈现的 label/tone 与缓存命中；不改组件结构、className 配方或问题3提示文案逻辑。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 58+/28-：decisionOf 改 kind-aware（仅 KIND_CONFIRM+APPROVED/EXECUTED 映射 approved，取消/拒绝/TASK_CONTEXT_MISMATCH 优先）；新增 isAcceptedConfirm 仅以 CONFIRM 原始 APPROVED/EXECUTED 判受理；putConfirmedExportValues 用批准后 arguments、putConfirmedImportValues 用 preflight.submission，并经受理判据对 failed/blocked/unknown 保留值；GF 提交值投影改为非取消/拒绝/mismatch 且 resultText 为完整 JSON 对象即写；toolCallState 使用新 decisionOf；IDEA MCP reformat_file（optimizeImports=false）返回 ok 且 pre/post sha256 与 patch 完全一致；最终 Maven compile 实际编译 416 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 89+/21-：导入 isBrowserUnknownPart；reviewSelectionMustClear 对浏览器未知不清理终态选择（并移除 unknown 清理），StartReviewCard 只读取值保持取消/拒绝/停止/mismatch 清空；liveForm 与 formHostMessageId 覆盖浏览器未知 GF，FormRenderer 传 disabled/business-write-blocked；cardStatusView 缓存依赖补 userTextCode；cardStatusTone 改消费统一映射；交互分支对浏览器未知保留 ExportFilterLaunchDialog/StartReviewCard/ImportPrepareCard 原实例（传 readonly/business-write-blocked/browser-unknown），通用 CONFIRM 按钮禁用，未知无状态标签；ImportPrepareCard 传 browserUnknown；无问题3提示函数改动。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "按 K3 批准范围修订逐 hunk 复核 12+/2-：仅新增 browserUnknown prop（默认 false）及 nextTick 导入；cardOperationLocked 纳入 props.browserUnknown；submit() 在 await submitHandler 后 await nextTick()，仅 !props.browserUnknown 才置 submitted=true 并清错误，浏览器未知直接返回不伪造提交事实；未改工作区监听、任务接口、上传业务逻辑或公共上传接口。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/cardPresentation.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 10+/19-：删除 businessCardStatusTone 二次映射函数；新增 BUSINESS_TONE_BY_CARD_TONE: Record<CardTone, BusinessCardTone> 五色单一映射（primary→blue/success→green/danger→red/warning→amber/neutral→neutral）；无新增依赖或其他展示配置变化。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 185+/62-：gateReceiptOfStatus 改为联合 entryStatus+outcome+executed 返回 {decision,status,accepted}；buildHistoryMessages 恢复 mismatch 标记、按 kind/受理状态/取消拒绝 mismatch 判断提交值并支持 start_export 批准后 arguments 与 precheck preflight.submission 兜底；applyGateReceipt 仅受理时恢复快照、清草稿/拒绝取消值；新增 markPendingUnknownReadonly；confirm 网络/5xx 未知进入只读未知并清拒绝取消草稿/submittedValues；GF uncertain 保存草稿与未提交展示值；reconcileUnconfirmedPendingEntry/GenerativeForm 复位并清 unsubmitted；stop/discardActiveFormDrafts/cancelRoundParts 清理且普通工具 unknown 不误改；holdSubmittedFormPart 及 POST 写口 overwrite=false first-wins；syncGateFromAuthority PENDING 对 GF 走 GF 对账。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 57+/2-：新增 TASK_CONTEXT_MISMATCH/isContextMismatchPart；新增 isBrowserUnknownPart 并限定 kind2==='CONFIRM' 或 name===GENERATIVE_FORM_TOOL，排除普通 BACKEND/FRONTEND unknown；isReadOnlyCard 对浏览器未知返回 false、NON_INTERACTIVE_STATUSES 收窄为 pending/running；readOnlyStateOf/readOnlyToneOf 增加 mismatch→expired/neutral 及取消拒绝失败优先；cardStatusOf 前置 mismatch/unknown/skipped 单源返回 neutral tone；保留 start_review 预检失败通道与既有调用。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 10+/10-：TASK_CONTEXT_MISMATCH 常量迁至 blocks（此处仅移除旧本地定义），isSystemRejectPhantom 只保留 generative_form 的 FORM_SLOTS_ALREADY_KNOWN/FORM_SCHEMA_REJECTED 两码，不再隐藏 mismatch；frontend_tool_result 提交值保留条件由仅 succeeded 改为 status/frameStatus 非 cancelled/rejected/skipped（已受理 failed/blocked/unknown 保留，取消/拒绝/skipped 不写）；无 Unicode/SSE 解析改动。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅末尾追加 §50（31 行、0 删除）：登记批次2方案/范围修订/K3 终审 APPROVED、7 生产+11 测试共 18 文件范围、七类契约实现与测试落点、后端 62 tests/0F/0E/0S 与增量编译边界、前端定向 11 文件 105 failed/444 passed（549）且 105 为基线既有失败的非全绿结论、RED 日志与 NOT_RUN；全文使用仓内相对路径与 <EVIDENCE> 占位，无本机绝对路径；§1-§49 未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未改 pom.xml、package.json 或锁文件，无新增依赖/ObjectMapper/状态存储；后端复用既有常量、Commons/Spring 类型与既有 PendingToolCall/AiJsonUtils；前端复用既有 lodash、Vue nextTick、cardStatusOf/cardStatusView 单一源、既有提交值写口、既有 ExportFilterLaunchDialog/StartReviewCard/FormRenderer 组件，未手搓替代已有能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "TranscriptEntries.java 新增/调整校验 helper 均为短方法且无圈复杂度越界：decisionOf/isAcceptedConfirm/putConfirmedExportValues/putConfirmedImportValues 使用显式大括号、既有常量与 Objects/String 判等，不返回空集合、不隐式拆箱、不改 record/JSON 字段名；IDEA Reformat 无内容变化；无新增注释失步或 Tab；前端 TypeScript 按既有风格无新依赖。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "后端未新增吞错或降低日志级别，取消/拒绝/mismatch 分支仍按既有路径返回 null 不伪造成功；前端 confirm/GF 网络未知仅记录既有日志并返回不确定状态，不把未知写成功；新逻辑不新增敏感字段日志或异常控制流；测试构造的非法 JSON/网络错误输出为测试负例。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "mismatch 统一“已失效”中性；blocked/unknown/failed/skipped 已决沿原卡片/表格/表单；浏览器未知保留原交互组件实例与内容、无状态标签、仅禁用，PENDING 恢复可编辑；普通工具 unknown 原卡体保留；取消/拒绝/停止/mismatch 才清理；未新增用户可见技术话术或改动问题3提示逻辑。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未新增 Redis 键/TTL/命令、未改 SSE/取消/ConfirmGate 协议与多实例假设；后端受理与浏览器未知靠 decision/权威 submittedValues/runs/current entryStatus+outcome+executed 区分；first-wins 写口避免后到本地值覆盖权威值；真实终态/取消/mismatch 清理与普通工具 unknown 停止语义经定向测试验证。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改 UTF-8 解码、SSE 帧切分、流式增量、代理对或字素簇处理；前端提交值仍由 submittedValuesFromResult 完整 JSON 对象解析（坏 JSON/数组/标量不写），mismatch 仅比较结构化常量，不解析文本；测试文档 §50 为 UTF-8 中文且无本机绝对路径或用户名。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官逐文件逐 hunk 核对最终暂存区 19 文件（18 业务+测试文档 §50），确认范围仅 7 生产+11 测试+文档；K3 终审 final-k3-review.md APPROVED 与 scope-amendment-k3-review.md 一致；后端 RED 62/4F/0E→GREEN 62/0F/0E/0S BUILD SUCCESS、返修未改 Java；前端最终 return-fix2-green.log 3 failed/8 passed 文件、105 failed/444 passed（549），失败名与 baseline-main.log 双向差集为空且明确非全绿；return-fix2-typecheck.log exit_code=0；commit-compile.log 实际编译 416 源文件 BUILD SUCCESS；IDEA reformat 无变化；真实模型/浏览器/Redis/数据库/服务、全量测试、mvn clean、IDEA Inspect、CI PASS 全部 NOT_RUN，未外推为真实回归通过。"
+        }
+      }
     }
   ]
 }

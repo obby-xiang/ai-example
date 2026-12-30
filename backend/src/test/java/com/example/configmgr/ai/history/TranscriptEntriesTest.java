@@ -665,18 +665,25 @@ class TranscriptEntriesTest {
 	}
 
 	@Test
-	void toolCallStateOmitsSubmittedValuesForNonSuccessOutcome() {
+	void toolCallStateKeepsAuthoritativeSubmittedValuesForAcceptedFailedBlockedAndUnknownOutcomes() {
 		String raw = "{\"region\":\"HB\"}";
 
 		assertThat(stateFor(raw, PendingToolCall.FRONTEND_RESULT, ToolOutcome.FAILED.wire()))
-				.as("失败终态的对象结果不是提交值（与帧路径一致）")
-				.doesNotContainKey("submittedValues");
+				.as("已受理的执行失败保留权威 resultText 提交值")
+				.containsEntry("submittedValues", raw);
+		assertThat(stateFor(raw, PendingToolCall.FRONTEND_RESULT, ToolOutcome.BLOCKED.wire()))
+				.containsEntry("submittedValues", raw);
+		assertThat(stateFor(raw, PendingToolCall.FRONTEND_RESULT, ToolOutcome.UNKNOWN.wire()))
+				.containsEntry("submittedValues", raw);
 		assertThat(stateFor(raw, PendingToolCall.CANCELLED, ToolOutcome.CANCELLED.wire()))
-				.as("取消终态的对象结果不是提交值")
-				.doesNotContainKey("submittedValues");
+				.as("取消不写提交值").doesNotContainKey("submittedValues");
 		assertThat(stateFor(raw, PendingToolCall.REJECTED, ToolOutcome.REJECTED.wire()))
-				.as("拒绝终态的对象结果不是提交值")
-				.doesNotContainKey("submittedValues");
+				.as("拒绝不写提交值").doesNotContainKey("submittedValues");
+		PendingToolCall mismatch = frontendResult(raw, PendingToolCall.REJECTED_ARGUMENTS, ToolOutcome.REJECTED.wire());
+		mismatch.setCode(ErrorCodes.TASK_CONTEXT_MISMATCH);
+		mismatch.setReason(ErrorCodes.TASK_CONTEXT_MISMATCH);
+		assertThat(TranscriptEntries.toolCallState(mismatch, PendingToolCall.REJECTED_ARGUMENTS))
+				.as("mismatch 不写提交值").doesNotContainKey("submittedValues");
 	}
 
 	@Test
@@ -899,14 +906,16 @@ class TranscriptEntriesTest {
 	}
 
 	@Test
-	void executedStartExportWithoutOkDoesNotProjectConfirmedArguments() {
+	void executedStartExportWithFailedOutcomeStillProjectsAcceptedConfirmedArguments() throws Exception {
 		PendingToolCall pending = exportConfirmation(completeExportArguments());
 		pending.setStatus(PendingToolCall.APPROVED);
 		pending.setExecuted(true);
 		pending.setOutcome(ToolOutcome.FAILED.wire());
 
-		assertThat(TranscriptEntries.toolCallState(pending, PendingToolCall.EXECUTED))
-			.doesNotContainKey("submittedValues");
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.EXECUTED);
+
+		assertThat(state).containsEntry("decision", "approved");
+		assertThat(confirmedProjection(state).get("fingerprint").asText()).isEqualTo("sha256:abc");
 	}
 
 	@Test
@@ -1032,6 +1041,15 @@ class TranscriptEntriesTest {
 		PendingToolCall snapshotButRejectedEntry = importConfirmation(importSubmission());
 		snapshotButRejectedEntry.setStatus(PendingToolCall.REJECTED);
 
+		PendingToolCall blocked = importConfirmation(importSubmission());
+		blocked.setStatus(PendingToolCall.APPROVED);
+		blocked.setExecuted(true);
+		blocked.setOutcome(ToolOutcome.BLOCKED.wire());
+		PendingToolCall mismatch = importConfirmation(importSubmission());
+		mismatch.setStatus(PendingToolCall.REJECTED_ARGUMENTS);
+		mismatch.setOutcome(ToolOutcome.REJECTED.wire());
+		mismatch.setCode(ErrorCodes.TASK_CONTEXT_MISMATCH);
+
 		assertThat(TranscriptEntries.toolCallState(stillPending, PendingToolCall.PENDING))
 			.doesNotContainKey("submittedValues");
 		assertThat(TranscriptEntries.toolCallState(rejected, PendingToolCall.REJECTED))
@@ -1039,9 +1057,13 @@ class TranscriptEntriesTest {
 		assertThat(TranscriptEntries.toolCallState(cancelled, PendingToolCall.CANCELLED))
 			.doesNotContainKey("submittedValues");
 		assertThat(TranscriptEntries.toolCallState(failed, PendingToolCall.EXECUTED))
-			.doesNotContainKey("submittedValues");
+			.as("已受理 failed 保留导入提交值").containsKey("submittedValues");
 		assertThat(TranscriptEntries.toolCallState(unknown, PendingToolCall.EXECUTED))
-			.doesNotContainKey("submittedValues");
+			.as("已受理 unknown 保留导入提交值").containsKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(blocked, PendingToolCall.EXECUTED))
+			.as("已受理 blocked 保留导入提交值").containsKey("submittedValues");
+		assertThat(TranscriptEntries.toolCallState(mismatch, PendingToolCall.REJECTED_ARGUMENTS))
+			.as("mismatch 不写提交值").doesNotContainKey("submittedValues");
 		assertThat(TranscriptEntries.toolCallState(noSnapshot, PendingToolCall.APPROVED))
 			.doesNotContainKey("submittedValues");
 		assertThat(TranscriptEntries.toolCallState(snapshotButRejectedEntry, PendingToolCall.APPROVED))
@@ -1329,6 +1351,90 @@ class TranscriptEntriesTest {
 
 		assertThat(projected.get("files").get(0).has("size")).as("size 缺省允许（不补 0）").isFalse();
 		assertThat(projected.get("files").get(0).get("uploadFileId").asText()).isEqualTo("upload-1");
+	}
+
+	@Test
+	void decisionOfIsKindAwareAndCancelRejectMismatchTakePriority() {
+		PendingToolCall approved = confirmPending(PendingToolCall.APPROVED);
+		assertThat(TranscriptEntries.toolCallState(approved, PendingToolCall.APPROVED))
+			.containsEntry("decision", "approved");
+		PendingToolCall executed = confirmPending(PendingToolCall.EXECUTED);
+		assertThat(TranscriptEntries.toolCallState(executed, PendingToolCall.EXECUTED))
+			.containsEntry("decision", "approved");
+
+		PendingToolCall approvedCancelled = confirmPending(PendingToolCall.APPROVED);
+		approvedCancelled.setOutcome(ToolOutcome.CANCELLED.wire());
+		assertThat(TranscriptEntries.toolCallState(approvedCancelled, PendingToolCall.CANCELLED))
+			.as("取消优先于批准").containsEntry("decision", "cancel");
+
+		PendingToolCall approvedMismatch = confirmPending(PendingToolCall.APPROVED);
+		approvedMismatch.setOutcome(ToolOutcome.REJECTED.wire());
+		approvedMismatch.setCode(ErrorCodes.TASK_CONTEXT_MISMATCH);
+		assertThat(TranscriptEntries.toolCallState(approvedMismatch, PendingToolCall.REJECTED_ARGUMENTS))
+			.as("mismatch 优先于批准").containsEntry("decision", "rejected");
+
+		PendingToolCall approvedRejected = confirmPending(PendingToolCall.APPROVED);
+		approvedRejected.setOutcome(ToolOutcome.REJECTED.wire());
+		assertThat(TranscriptEntries.toolCallState(approvedRejected, PendingToolCall.REJECTED))
+			.as("拒绝优先于批准").containsEntry("decision", "rejected");
+
+		PendingToolCall frontendApproved = frontendResult("{}");
+		frontendApproved.setStatus(PendingToolCall.APPROVED);
+		frontendApproved.setOutcome(ToolOutcome.OK.wire());
+		assertThat(TranscriptEntries.toolCallState(frontendApproved, PendingToolCall.APPROVED))
+			.as("非 CONFIRM 条目不得映射 approved").doesNotContainKey("decision");
+	}
+
+	@Test
+	void acceptedFailedBlockedUnknownStartExportRetainsApprovedArguments() throws Exception {
+		for (String outcome : List.of(ToolOutcome.FAILED.wire(), ToolOutcome.BLOCKED.wire(),
+				ToolOutcome.UNKNOWN.wire())) {
+			PendingToolCall pending = exportConfirmation(completeExportArguments());
+			pending.setStatus(PendingToolCall.APPROVED);
+			pending.setExecuted(true);
+			pending.setOutcome(outcome);
+
+			Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.EXECUTED);
+
+			assertThat(state).containsEntry("decision", "approved");
+			assertThat(confirmedProjection(state).get("fingerprint").asText())
+				.as("outcome=%s", outcome).isEqualTo("sha256:abc");
+		}
+		PendingToolCall preBlocked = exportConfirmation(completeExportArguments());
+		preBlocked.setStatus(PendingToolCall.PENDING);
+		preBlocked.setOutcome(ToolOutcome.BLOCKED.wire());
+		assertThat(TranscriptEntries.toolCallState(preBlocked, PendingToolCall.BLOCKED))
+			.as("预批准 blocked 不得把初始 arguments 当批准证据")
+			.doesNotContainKey("submittedValues").doesNotContainKey("decision");
+	}
+
+	@Test
+	void acceptedFailedBlockedUnknownStartReviewKeepsPreflightSubmission() {
+		for (String outcome : List.of(ToolOutcome.FAILED.wire(), ToolOutcome.BLOCKED.wire(),
+				ToolOutcome.UNKNOWN.wire())) {
+			Map<String, Object> preflight = startReviewPreflight();
+			preflight.put("submission", Map.of("reviewerId", "102"));
+			PendingToolCall pending = startReviewConfirmation(preflight);
+			pending.setStatus(PendingToolCall.APPROVED);
+			pending.setExecuted(true);
+			pending.setOutcome(outcome);
+
+			Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.EXECUTED);
+
+			assertThat(state).containsEntry("decision", "approved");
+			Map<String, Object> display = castMap(state.get("preflight"));
+			assertThat(display).containsEntry("submission", Map.of("reviewerId", "102"));
+		}
+	}
+
+	private static PendingToolCall confirmPending(String status) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("c-decision");
+		pending.setName(AiToolNames.START_EXPORT);
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setArguments("{}");
+		pending.setStatus(status);
+		return pending;
 	}
 
 	private static void attachLaunchFinalFact(PendingToolCall pending, String taskId, String message) {

@@ -502,6 +502,7 @@
                             </template>
                             <template v-else-if="importPreparePending(part)">
                               <ImportPrepareCard
+                                  :key="'ro-precheck-' + part.toolCallId + '-' + part.status + '-' + (part.decision ?? '')"
                                   :task-id="importPreparePending(part)!.taskId"
                                   :tool-call-id="part.toolCallId"
                                   :def-codes="importPreparePending(part)!.defCodes ?? []"
@@ -520,7 +521,7 @@
                                   :submitting="false"
                                   :hide-actions="isSessionExpiredReadOnly && (part.status === 'expired' || part.status === 'pending' || part.status === 'running')"
                                   :business-write-blocked="true"
-                                  :selected-reviewer-id="reviewSelectionOf(part.toolCallId)"
+                                  :selected-reviewer-id="readonlyReviewSelectionOf(part)"
                                   :server-error="part.reason"
                                   :read-only-reason="readOnlyReasonText(part) || null"
                                   :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
@@ -612,7 +613,7 @@
                                 :data-testid="'block-body-' + block.id"
                             >
                               <div
-                                  v-if="!part.requiresAction && !hasIndependentCardHeader(part) && !isStartToolSubmitting(part)"
+                                  v-if="!part.requiresAction && !hasIndependentCardHeader(part) && !isStartToolSubmitting(part) && !isBrowserUnknownPart(part)"
                                   :class="['flex flex-col gap-[8px] overflow-y-auto', toolContentLimitClass(part), SCROLLBAR_CLASS]"
                               >
 
@@ -695,8 +696,8 @@
                                   </div>
                                 </div>
                               </div>
-                              <template v-if="part.requiresAction || hasIndependentCardHeader(part) || isStartToolSubmitting(part)">
-                                <template v-if="part.kind2 === 'CONFIRM' && (part.status === 'pending' || isStartToolSubmitting(part))">
+                              <template v-if="part.requiresAction || hasIndependentCardHeader(part) || isStartToolSubmitting(part) || isBrowserUnknownPart(part)">
+                                <template v-if="part.kind2 === 'CONFIRM' && (part.status === 'pending' || isStartToolSubmitting(part) || isBrowserUnknownPart(part))">
                                   <!-- 确认卡保持单层：标题直接表达动作，字段表只保留必要业务参数，
                                        状态仅由卡头 chip 表达；不重复操作行或后端开发向说明。 -->
                                   <div v-if="!exportFilterPending(part) && !importPreparePending(part) && part.name !== 'start_review'" data-testid="hitl-gate">
@@ -744,13 +745,13 @@
                                 <button
                                     type="button"
                                     class="flex-none whitespace-nowrap min-w-[56px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-[#e3e6ea] transition-all duration-[150ms] bg-white text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:opacity-50 disabled:cursor-default"
-                                    :disabled="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part) || isSessionExpiredReadOnly"
+                                    :disabled="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part) || isSessionExpiredReadOnly || isBrowserUnknownPart(part)"
                                     @click="decide(false, part.toolCallId)"
                                 >{{ t('ai.panel.reject') }}</button>
                                 <button
                                     type="button"
                                     class="flex-none whitespace-nowrap min-w-[72px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-transparent transition-all duration-[150ms] bg-[#2563eb] text-white font-semibold hover:brightness-[1.08] disabled:opacity-50 disabled:cursor-default disabled:bg-[#8b949e] disabled:font-normal"
-                                    :disabled="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part) || isSessionExpiredReadOnly"
+                                    :disabled="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part) || isSessionExpiredReadOnly || isBrowserUnknownPart(part)"
                                     @click="decide(true, part.toolCallId)"
                                 >
                                   <span
@@ -776,9 +777,9 @@
                                       :revision="exportFilterPending(part)!.revision"
                                       :fingerprint="exportFilterPending(part)!.fingerprint"
                                       :server-error="part.reason"
-                                      :readonly="isSessionExpiredReadOnly"
+                                      :readonly="isSessionExpiredReadOnly || isBrowserUnknownPart(part)"
                                       :read-only-reason="isSessionExpiredReadOnly ? readOnlyReasonText(part) || null : null"
-                                      :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part) || isSessionExpiredReadOnly"
+                                      :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part) || isSessionExpiredReadOnly || isBrowserUnknownPart(part)"
                                       :launch-handler="(input) => launchExportFilter(part.toolCallId, input)"
                                       @update:model-value="part.exportFilterDraft = $event"
                                       @cancel="decide(false, part.toolCallId)"
@@ -791,7 +792,7 @@
                                       v-else-if="part.name === 'start_review'"
                                       :part="part"
                                       :submitting="isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part)"
-                                      :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part) || isSessionExpiredReadOnly"
+                                      :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part) || isSessionExpiredReadOnly || isBrowserUnknownPart(part)"
                                       :readonly="isSessionExpiredReadOnly"
                                       :hide-actions="isSessionExpiredReadOnly"
                                       :selected-reviewer-id="reviewSelectionOf(part.toolCallId)"
@@ -809,7 +810,8 @@
                                       :def-codes="importPreparePending(part)!.defCodes ?? []"
                                       :submission="importPrepareSubmissionOf(part)"
                                       :server-error="part.reason"
-                                      :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part)"
+                                      :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isStartToolSubmitting(part) || isBrowserUnknownPart(part)"
+                                      :browser-unknown="isBrowserUnknownPart(part)"
                                       :readonly="isSessionExpiredReadOnly"
                                       :read-only-reason="isSessionExpiredReadOnly ? readOnlyReasonText(part) || null : null"
                                       :submit-handler="(submission) => decide(true, part.toolCallId, submission, {propagateError: true})"
@@ -830,8 +832,8 @@
                                       :schema="liveForm.form"
                                       :submitting="liveForm.status === 'submitting'"
                                       :readonly="isSessionExpiredReadOnly"
-                                      :disabled="ai.restoringRecovery"
-                                      :business-write-blocked="ai.isBusinessWriteBlocked"
+                                      :disabled="ai.restoringRecovery || isBrowserUnknownPart(part)"
+                                      :business-write-blocked="ai.isBusinessWriteBlocked || isBrowserUnknownPart(part)"
                                       :error="liveForm.error"
                                       :field-errors="liveForm.fieldErrors"
                                       :rejected="liveForm.status === 'rejected'"
@@ -1435,6 +1437,8 @@ import {
   importPreparePendingOf as importPreparePending,
   formSpecOf,
   isBlankText,
+  isContextMismatchPart,
+  isBrowserUnknownPart,
   toolArgsOf,
   isFormAwaitingOutcome,
   isReadOnlyCard,
@@ -1469,8 +1473,8 @@ import ContextPill from '@/components/AiPanel/ContextPill.vue'
 import ReasoningHeader from '@/components/AiPanel/ReasoningHeader.vue'
 import BusinessCardHeader from '@/components/AiPanel/BusinessCardHeader.vue'
 import {
+  BUSINESS_TONE_BY_CARD_TONE,
   isBusinessCardDefaultExpanded,
-  businessCardStatusTone,
   hasUnknownReviewRequirement,
   type BusinessCardTone
 } from '@/components/AiPanel/cardPresentation'
@@ -1533,6 +1537,43 @@ watch(messageToolCallIdSignature, () => {
   for (const toolCallId of Object.keys(reviewSelectionSnapshots.value)) {
     if (!retained.has(toolCallId)) {
       delete reviewSelectionSnapshots.value[toolCallId]
+    }
+  }
+})
+
+function reviewSelectionMustClear(part: ToolPart): boolean {
+  if (isBrowserUnknownPart(part)) {
+    return false
+  }
+  return isContextMismatchPart(part) || part.decision === 'rejected' || part.decision === 'cancel'
+      || part.status === 'cancelled' || part.status === 'rejected' || part.status === 'expired'
+      || part.status === 'blocked' || part.status === 'skipped' || part.status === 'failed'
+}
+
+const reviewSelectionClearedSignature = computed(() => {
+  const cleared: string[] = []
+  for (const message of ai.messages) {
+    for (const part of message.parts) {
+      if (part.kind !== 'tool') {
+        continue
+      }
+      if (reviewSelectionMustClear(part)) {
+        cleared.push(part.toolCallId)
+      }
+    }
+  }
+  return JSON.stringify([...new Set(cleared)].sort())
+})
+
+watch(reviewSelectionClearedSignature, () => {
+  for (const message of ai.messages) {
+    for (const part of message.parts) {
+      if (part.kind !== 'tool') {
+        continue
+      }
+      if (reviewSelectionMustClear(part)) {
+        delete reviewSelectionSnapshots.value[part.toolCallId]
+      }
     }
   }
 })
@@ -2423,9 +2464,22 @@ const inputPlaceholder = computed(() => {
  */
 const liveForm = computed(() => {
   const form = ai.activeForm
-  return form && (form.status === 'filling' || form.status === 'submitting' || form.status === 'rejected')
-      ? form
-      : null
+  if (!form) {
+    return null
+  }
+  if (form.status === 'filling' || form.status === 'submitting' || form.status === 'rejected') {
+    return form
+  }
+  if (form.status === 'submitted') {
+    for (const message of ai.messages) {
+      for (const part of message.parts) {
+        if (part.kind === 'tool' && part.toolCallId === form.toolCallId && isBrowserUnknownPart(part)) {
+          return form
+        }
+      }
+    }
+  }
+  return null
 })
 
 /**
@@ -2442,8 +2496,8 @@ const formHostMessageId = computed(() => {
     const message = ai.messages[i]
     if (message?.parts.some((part) => part.kind === 'tool'
         && part.toolCallId === toolCallId
-        && part.requiresAction
-        && (part.status === 'pending' || part.status === 'running'))) {
+        && (isBrowserUnknownPart(part)
+          || (part.requiresAction && (part.status === 'pending' || part.status === 'running'))))) {
       return message.id
     }
   }
@@ -4296,7 +4350,7 @@ function cardStatusView(part: ToolPart): ReturnType<typeof cardStatusOf> {
       cardStatusCache,
       part,
       'cardStatus',
-      [part.name, part.kind2, part.args, part.status, part.decision, part.requiresAction, part.submittedValues, submitting, queued, syncing],
+      [part.name, part.kind2, part.args, part.status, part.decision, part.requiresAction, part.submittedValues, part.userTextCode, submitting, queued, syncing],
       () => cardStatusOf(part, {submitting, queued, syncing})
   )
 }
@@ -4329,7 +4383,7 @@ function cardStatusTone(part: ToolPart): BusinessCardTone {
   if (terminal) {
     return terminal === 'failed' ? 'red' : terminal === 'cancelled' ? 'gray' : 'green'
   }
-  return businessCardStatusTone(cardPresentationStatusKey(part), cardTypeOf(part))
+  return BUSINESS_TONE_BY_CARD_TONE[cardStatusView(part).tone]
 }
 
 function onCardHeadClick(block: Block, _part: ToolPart): void {
@@ -5035,6 +5089,10 @@ function readOnlyFormValues(part: ToolPart): Record<string, unknown> | null {
  * 其余已决卡以 pending 的权威 currentValues 为准。取值规则见 `ai-panel-readonly-values`。
  */
 function readonlyFilterCurrentValues(part: ToolPart): ExportFilterItemInput[] {
+  if (!Array.isArray(part.submittedValues?.items) && isGateSyncing(part.toolCallId)
+      && Array.isArray(part.exportFilterDraft)) {
+    return part.exportFilterDraft
+  }
   return readonlyFilterCurrentValuesOf(part, ai.gateSubmissions[part.toolCallId])
 }
 
@@ -5285,9 +5343,19 @@ function isGateSubmitting(toolCallId: string): boolean {
   return ai.gateSubmissionOf(toolCallId) !== null
 }
 
-/** 记录用户当次在 start_review 复核卡中的复核人选择，仅用于取消/只读后保持原表单选择。 */
+/** 记录用户当次在 start_review 复核卡中的复核人选择（仅提交/在途期间使用）。 */
 function reviewSelectionOf(toolCallId: string): string {
   return reviewSelectionSnapshots.value[toolCallId] ?? ''
+}
+
+/** 只读/已决复核卡：取消/拒绝/停止/mismatch 清理当次未提交选择；已受理由权威结果或 submission 恢复。 */
+function readonlyReviewSelectionOf(part: ToolPart): string {
+  if (part.status === 'cancelled' || part.status === 'rejected'
+      || part.decision === 'rejected' || part.decision === 'cancel'
+      || isContextMismatchPart(part)) {
+    return ''
+  }
+  return reviewSelectionOf(part.toolCallId)
 }
 
 function rememberReviewSelection(toolCallId: string, reviewerId: string): void {

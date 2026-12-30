@@ -1337,3 +1337,34 @@
 - 全量前后端测试、`mvn clean`：**NOT_RUN**；IDEA Inspect Code、Checkstyle/PMD：**NOT_RUN**。
 - 本批未实施批次2（卡片终态/历史投影/提交值）、批次3（上传监听与选择记忆）、问题3（reason/result/error 显示逻辑）、公共上传接口或 `/chat` 改造；未改 GitHub Workflow。
 - 真实浏览器/故障注入/多实例等场景不得由本批定向单测推断通过；CI 状态不在本批验证范围，不以任何聚合结果推断 CI PASS。
+
+## 50. 卡片布局、状态与提交值恢复（workspace-root-fix 批次2，2026-12-31）
+
+本节登记已批准方案 `<EVIDENCE>/implementation-plan-r2.md`（批次2）、范围修订 `<EVIDENCE>/implementation-plan-r2-scope-amendment.md`（K3 审查 `scope-amendment-k3-review.md` 为 APPROVED）、施工/返修报告 `<EVIDENCE>/batch2/report.md`、`return-fix-report.md` 与整体 K3 终审 `<EVIDENCE>/batch2/final-k3-review.md`（APPROVED）。本批覆盖 7 个生产文件与 11 个直接测试文件（共 18 文件）；不触碰问题3提示逻辑、公共上传接口、ConfirmGate、`/chat` 与 GitHub Workflow。
+
+### 50.1 实现范围与契约边界
+
+| 契约项 | 实现/测试落点 | 证据 | 本次结果/边界 |
+| --- | --- | --- | --- |
+| mismatch 保留结构化标记，统一“已失效”+ neutral；历史不再隐藏已结算 mismatch，FORM 两码继续隐藏；全卡 mismatch 与历史/连续刷新覆盖 | 生产：`frontend/src/utils/blocks.ts`、`frontend/src/utils/parts.ts`、`frontend/src/stores/ai.ts`、`frontend/src/components/AiPanel/AiPanel.vue`；测试：`context-mismatch-settled.spec.ts`、`ai-history-phantom-slot-form.spec.ts`、`blocks.spec.ts`、`ai-panel-parts-render.spec.ts` | `<EVIDENCE>/batch2/frontend-green.log`、`return-fix2-green.log` | **PASS（定向前端单测）**：历史带 mismatch 标记恢复 `TASK_CONTEXT_MISMATCH`，卡头“已失效”中性；普通 toolCallId 配对与正文顺序不变 |
+| 已决状态沿用原卡片/表格/表单只读布局；浏览器未知为未决例外：保留原交互组件实例与内容、无状态标签、仅禁用、不重挂；普通 BACKEND/FRONTEND unknown 卡体与停止语义保持 | 生产：`blocks.ts`（仅 CONFIRM/GF 的 `isBrowserUnknownPart`、`isReadOnlyCard`）、`AiPanel.vue`、`ImportPrepareCard.vue`（`browserUnknown` 仅用于禁用/提交态）；测试：`blocks.spec.ts`、`ai-panel-parts-render.spec.ts`、`start-review-card.spec.ts`、`ai-import-flow.spec.ts`、`export-filter-ai-panel.spec.ts`、`ai-form-unsubmitted-draft.spec.ts` | `<EVIDENCE>/batch2/return-fix-red.log`、`return-fix2-red.log`、`return-fix2-green.log` | **PASS（定向前端单测）**：浏览器未知旧实现重挂/选择或草稿丢失的 RED 已闭环；普通工具 unknown 卡体保留且停止不改 cancelled；真实取消/拒绝/停止/mismatch 仍清理 |
+| 批准事实用现有 kind/status/outcome 与受理证据，不新增持久化字段；后端已受理 unknown 保留权威值与批准事实，与浏览器未知分离；first-wins | 生产：`backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java`、`frontend/src/stores/ai.ts`、`blocks.ts`；测试：`TranscriptEntriesTest.java`、`submitted-values-contract.spec.ts`、`ai-form-unsubmitted-draft.spec.ts` | `<EVIDENCE>/batch2/backend-red.log`（62 tests/4F/0E）、`backend-green.log`（62 tests/0F/0E/0S，BUILD SUCCESS，exit_code=0）、`return-fix2-green.log`（`submitted-values-contract.spec.ts` 23 tests 通过） | **PASS（直接后端单测+前端契约单测）**：`decisionOf` kind-aware、`isAcceptedConfirm`；已受理 failed/blocked/unknown 保留值，未受理预批准不写值；浏览器未知不写 submittedValues/decision，PENDING 恢复可编辑；POST 写口 `overwrite=false` 保持 first-wins |
+| 浏览器未知三类卡与 GF 保留/恢复：`start_review` 选择、`start_precheck.localFiles` 与配置/文件表、`start_export.exportFilterDraft`（对账重试用尽后仍保留）、GF 表单内容均保留；权威 PENDING 恢复可编辑；真实点击提交网络未知→PENDING 可编辑→真实取消清理 | 生产：`AiPanel.vue`、`ImportPrepareCard.vue`（`browserUnknown` prop 与 `submit()` resolve 后 `nextTick` 门控 `submitted=true`）、`stores/ai.ts`（`markPendingUnknownReadonly`、`syncGateFromAuthority` PENDING 分支、`cancelRoundParts`）；测试：`start-review-card.spec.ts`、`ai-import-flow.spec.ts`、`export-filter-ai-panel.spec.ts`、`ai-form-unsubmitted-draft.spec.ts` | `<EVIDENCE>/batch2/return-fix-red.log`、`return-fix2-red.log`、`return-fix2-green.log` | **PASS（定向前端单测）**：真实点击 `import-prepare-submit`/`gf-submit` 与 `start_review` 提交网络未知覆盖；`start_precheck` 在 PENDING 恢复可编辑、真实取消后只读并清 localFiles；组件实例与内容保留、无标签禁用 |
+| 取消/拒绝/停止/mismatch 值清理（活动/排队 GF、停止路径、start_review 选择、localFiles、exportFilterDraft） | 生产：`stores/ai.ts`、`AiPanel.vue`；测试：`ai-form-unsubmitted-draft.spec.ts`、`start-review-card.spec.ts`、`export-filter-ai-panel.spec.ts`、`ai-import-flow.spec.ts` | `<EVIDENCE>/batch2/return-fix2-green.log` | **PASS（定向前端单测）**：真实取消/拒绝/停止/mismatch 清理，浏览器未知期间不清理 |
+| 卡头统一 label+tone 单一来源；`failed + decision=approved` 显示失败；问题3提示逻辑零改动 | 生产：`cardPresentation.ts`、`AiPanel.vue`、`blocks.ts`；测试：`blocks.spec.ts`、`ai-panel-parts-render.spec.ts`、`ai-approved-fixes.spec.ts` | `<EVIDENCE>/batch2/return-fix2-green.log`（`ai-approved-fixes.spec.ts` 12/12 通过） | **PASS（定向前端单测）**：卡头实际 class 断言失败红/中性；问题3组件与提示函数未改 |
+| 提交门禁：后端生产 `TranscriptEntries.java` 执行 IDEA MCP `reformat_file`（`optimizeImports=false`，pre/post sha256 一致、无内容变化）；实际 `mvn -s maven-settings.xml -B -DskipTests compile`（禁止 clean）保存 `commit-compile.log`；统一测试文档 §50 与 standards ledger 同批追加，逐 hunk 覆盖 7 生产文件+测试文档、七域、功能变化与证据边界，运行 `check-d6-sync.mjs --standards`、`git diff --cached --check`、完整 pre-commit，中文提交并推送到 `main` | 生产 7 文件+测试文档：`docs/delivery/development-standards-review.json`；证据 `<EVIDENCE>/batch2/commit-report.md`、`commit-compile.log` | 见 `<EVIDENCE>/batch2/commit-report.md` | **PASS（提交门禁实际执行）**：IDEA 返回 `ok` 且文件 sha256/patch 不变；编译结果、standards/指纹/pre-commit、提交 hash 与推送状态以提交报告为准；IDEA Inspect Code **NOT_RUN** |
+
+### 50.2 测试数量与日志复算
+
+- 后端：`TranscriptEntriesTest` 共 **62 tests**；初始 RED `backend-red.log` 为 62 tests/4F/0E（exit_code=1），初始 GREEN `backend-green.log` 为 **62 tests/0F/0E/0S、BUILD SUCCESS、exit_code=0**。返修阶段未新增 Java 改动，后端单测未重跑；`backend-compile.log`（增量 compile，禁止 clean）为 `BUILD SUCCESS`、exit_code=0；最终提交门禁的实际编译见 `commit-compile.log`。
+- 前端：最终定向 11 个测试文件（`import-prepare-card.spec.ts`、`ai-import-flow.spec.ts`、`start-review-card.spec.ts`、`export-filter-ai-panel.spec.ts`、`ai-panel-parts-render.spec.ts`、`form-lifecycle-refresh.spec.ts`、`context-mismatch-settled.spec.ts`、`blocks.spec.ts`、`ai-form-unsubmitted-draft.spec.ts`、`submitted-values-contract.spec.ts`、`ai-approved-fixes.spec.ts`）结果为 **3 文件失败/8 文件通过，105 failed / 444 passed（549 tests），exit_code=1**（`return-fix2-green.log`）。**整体非全绿**：105 个失败与主仓干净基线 `baseline-main.log` 的失败名双向差集为空、无新增失败，分布为 `ai-panel-parts-render` 91、`form-lifecycle-refresh` 11、`export-filter-ai-panel` 3（基线既有失败，本批未修复未隐藏）；其余 8 文件全部通过（含 `ai-approved-fixes.spec.ts` 12/12、`import-prepare-card.spec.ts` 76/76、`ai-import-flow.spec.ts` 10/10）。
+- 类型检查：最终 `return-fix2-typecheck.log` 为 `npx vue-tsc --noEmit`、exit_code=0（无错误输出）；历史阶段 `typecheck.log` 亦 exit_code=0。
+- 前端 RED 与返修 RED：初始 `frontend-current.log` 9 文件失败/1 通过、124 failed/330 passed（454），为旧断言未同步的真实 RED 快照；`return-fix-red.log` 为三类卡未知保留用例修复前分别失败；`return-fix2-red.log` 为普通工具停止误改、卡体缺失、真实点击导入未知不可编辑等修复前失败。
+- 上述均为定向单测/契约层、typecheck 与实际编译证据，未外推为全量测试、真实模型、真实浏览器、真实 Redis/数据库、多实例或 CI 通过。
+
+**NOT_RUN（§50）**：
+- 真实模型（`deepseek`/`deepseek-flash`）与真实 Chromium 回归、真实 Redis/Cluster、多实例/滚动部署、数据库与作业回归：**NOT_RUN**。
+- 全量前后端测试、`mvn clean`：**NOT_RUN**；IDEA Inspect Code、Checkstyle/PMD：**NOT_RUN**。
+- 返修阶段后端单测重跑：**NOT_RUN**（Java 未新增变化，沿用初始 62/62 GREEN）。
+- 本批未实施批次3（上传监听与选择记忆）、问题3（reason/result/error 显示逻辑）、公共上传接口或 `/chat` 改造；未改 GitHub Workflow。
+- 真实浏览器/故障注入/多实例等场景不得由本批定向单测推断通过；CI 状态不在本批验证范围，不以任何聚合结果推断 CI PASS。

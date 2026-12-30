@@ -472,7 +472,7 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     expect(notApproved.text()).not.toContain('已批准')
     w3.unmount()
 
-    // ④ 已批准但执行前未执行（blocked）/ 已批准后执行失败（failed）：decision 优先 ⇒ 均读「已批准」
+    // ④ 已批准但执行前未执行（blocked）读「已批准」/ 已批准后执行失败（failed）批次2 显示「失败」
     const approvedNotRunMsg = buildMessage([
       { kind: 'tool', seg: 0, toolCallId: 'b4post', name: 'start_export', kind2: 'CONFIRM', status: 'blocked', decision: 'approved', args: '{"taskId":7}', reason: '目标任务已终态，本次未执行', requiresAction: false }
     ])
@@ -490,8 +490,8 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     execFailedMsg.id = 'b4-fail'
     const w5 = await mountPanel([execFailedMsg])
     const execFailed = w5.find('[data-testid="ro-badge-b4fail"]')
-    expect(execFailed.attributes('data-state')).toBe('approved')
-    expect(execFailed.text()).toBe('已批准')
+    expect(execFailed.attributes('data-state')).toBe('failed')
+    expect(execFailed.text()).toBe('失败')
     w5.unmount()
   })
 
@@ -1806,7 +1806,7 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     store.loading = false
     await wrapper.vm.$nextTick()
     const keywords: Record<string, string> = {
-      't-ok': '已批准', 't-no': '已拒绝', 't-exp': '已失效', 't-bad': '已批准',
+      't-ok': '已批准', 't-no': '已拒绝', 't-exp': '已失效', 't-bad': '失败',
       'g-ok': '已提交', 'g-no': '已取消'
     }
     for (const id of ids) {
@@ -2160,8 +2160,9 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     // 无决策元数据的 cancelled 段按 status 落「已取消」
     expect(cardText('a-cancelled')).toContain('已取消')
     expect(cardText('a-rejected')).toContain('已拒绝')
-    // 执行失败 = 已批准之后工具失败（K3）：复合终态徽标
-    expect(cardText('a-failed')).toContain('已批准')
+    // 已批准后执行失败：批次2 失败优先显示「失败」
+    expect(cardText('a-failed')).toContain('失败')
+    expect(cardText('a-failed')).not.toContain('已批准')
     expect(cardText('a-approved')).toContain('已批准')
     // 旧字样零残留（全 DOM）
     for (const old of ['已不执行', '不批准', '已确认']) {
@@ -2173,7 +2174,7 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     for (const [prefix, id, keyword] of [
       ['e1', 'a-expired', '已失效'],
       ['e4', 'a-rejected', '已拒绝'],
-      ['e5', 'a-failed', '已批准'],
+      ['e5', 'a-failed', '失败'],
       ['e3', 'a-cancelled', '已取消']
     ] as const) {
       const card = wrapper.find(`[data-testid="msg-bubble-${id}"]`)
@@ -2196,7 +2197,7 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     wrapper.unmount()
   })
 
-  it('2A：徽标系决策态——approve 即显「已批准」；批准后失败仍读决策态；缺省回退 status', async () => {
+  it('2A：徽标系决策态——approve 即显「已批准」；批准后失败显示「失败」；缺省回退 status', async () => {
     const running = buildMessage([
       { kind: 'tool', seg: 0, toolCallId: 'r1', name: 'create_task', kind2: 'CONFIRM', status: 'running', args: '{"taskId":3}', requiresAction: false, decision: 'approved', decidedAt: 1_700_000_000_000 }
     ])
@@ -2218,8 +2219,9 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     const cardText = (id: string): string => wrapper.find(`[data-testid="msg-bubble-${id}"]`).find('[data-testid="hitl-receipt"]').text()
     // approve 即显「已批准」——running 期间不等 succeeded
     expect(cardText('a-running')).toContain('已批准')
-    // 已批准后执行失败：复合终态徽标（K3）
-    expect(cardText('a-failed')).toContain('已批准')
+    // 已批准后执行失败：批次2 失败优先显示「失败」
+    expect(cardText('a-failed')).toContain('失败')
+    expect(cardText('a-failed')).not.toContain('已批准')
     expect(cardText('a-rejected')).toContain('已拒绝')
     // decision 缺省（历史/超时）回退 status 派生（「已失效」，不带「作废」）
     expect(cardText('a-legacy')).toContain('已失效')
@@ -2405,7 +2407,7 @@ describe('卡片通道统一：三类型卡头（左裸 SVG / 中标题摘要 / 
       { testid: 'card-status-st-hitl-pending', label: '待操作', tone: 'text-[#b45309]', state: 'pending' },
       { testid: 'ro-badge-st-hitl-ok', label: '已批准', tone: 'text-[#1a7f45]', state: 'approved' },
       { testid: 'ro-badge-st-hitl-exp', label: '已失效', tone: 'text-[#b45309]', state: 'expired' },
-      { testid: 'ro-badge-st-hitl-failed', label: '已批准', tone: 'text-[#1a7f45]', state: 'approved' },
+      { testid: 'ro-badge-st-hitl-failed', label: '失败', tone: 'text-[#c0392b]', state: 'failed' },
       { testid: 'card-status-st-form-pending', label: '待操作', tone: 'text-[#b45309]', state: 'pending' },
       { testid: 'ro-badge-st-form-ok', label: '已提交', tone: 'text-[#1a7f45]', state: 'submitted' },
       { testid: 'ro-badge-st-form-cancel', label: '已取消', tone: 'text-[#c0392b]', state: 'cancelled' }
@@ -5509,7 +5511,7 @@ describe('问题1 偏差修正批：7 项走样补齐', () => {
     wrapper.unmount()
   })
 
-  it('2A：只读卡徽标规格（9.5px / leading 1.7 / px-5 / 圆角 5，与工具卡胶囊同档）+ 决策态优先', async () => {
+  it('2A：只读卡徽标规格（9.5px / leading 1.7 / px-5 / 圆角 5，与工具卡胶囊同档）+ failed 优先', async () => {
     const msg = buildMessage([
       {
         kind: 'tool', seg: 0, toolCallId: 'u1', name: 'start_export', kind2: 'CONFIRM',
@@ -5518,20 +5520,24 @@ describe('问题1 偏差修正批：7 项走样补齐', () => {
     ])
     const wrapper = await mountPanel([msg])
     const badge = wrapper.find('[data-testid="ro-badge-u1"]')
-    expect(badge.text()).toBe('已批准')
+    expect(badge.text()).toBe('失败')
     // 统一右标签底座（与工具卡同档；描边承载状态色，不再用只读专用 semibold 皮肤）
     expect(badge.classes()).toEqual(expect.arrayContaining(['text-[9.5px]', 'leading-[1.7]', 'px-[5px]', 'rounded-[5px]', 'border', 'border-solid', 'flex-none']))
     expect(badge.classes()).not.toContain('font-semibold')
-    expect(badge.attributes('data-state')).toBe('approved')
-    expect(badge.classes()).toContain('text-[#1a7f45]')
-    // 非决策态（unknown）不进审批只读卡 —— 不渲染 ro 徽标（改由普通工具卡状态胶囊承接）
+    expect(badge.attributes('data-state')).toBe('failed')
+    expect(badge.classes()).toContain('text-[#c0392b]')
+    // 批次2返修：浏览器未知保留原交互卡（不重挂只读卡）、无状态标签且操作禁用
     const unknown = buildMessage([
       { kind: 'tool', seg: 0, toolCallId: 'u2', name: 'start_export', kind2: 'CONFIRM', status: 'unknown', args: '{"taskId":3}', requiresAction: false }
     ])
     unknown.id = 'a-unknown'
     const w2 = await mountPanel([unknown])
     expect(w2.find('[data-testid="ro-badge-u2"]').exists()).toBe(false)
+    expect(w2.find('[data-testid="card-status-u2"]').exists()).toBe(false)
     expect(w2.find('[data-testid="tool-card-u2"]').exists()).toBe(true)
+    expect(w2.find('[data-testid="hitl-receipt"]').exists()).toBe(false)
+    const actions = w2.get('[data-testid="gate-actions"]')
+    expect(actions.findAll('button').every((button) => button.attributes('disabled') !== undefined)).toBe(true)
     w2.unmount()
     wrapper.unmount()
   })
@@ -7009,5 +7015,52 @@ describe('2026-12-27 · start_review 专用确认卡与权威结果；旧 ASSIGN
     expect(wrapper.find('[data-testid="start-review-submit"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('任务已提交复核（PENDING_REVIEW），当前待复核，无需重复提交。')
     wrapper.unmount()
+  })
+})
+
+describe('批次2 · 卡头统一 label+tone 单一来源', () => {
+  it('failed+approved 显示失败红；mismatch 显示已失效中性', async () => {
+    const failed = buildMessage([
+      { kind: 'tool', seg: 0, toolCallId: 'tone-fail', name: 'start_export', kind2: 'CONFIRM', status: 'failed', decision: 'approved', args: '{"taskId":3}', requiresAction: false }
+    ])
+    failed.id = 'tone-fail'
+    const w = await mountPanel([failed])
+    const badge = w.find('[data-testid="ro-badge-tone-fail"]')
+    expect(badge.text()).toBe('失败')
+    expect(badge.attributes('data-state')).toBe('failed')
+    expect(badge.classes()).toContain('text-[#c0392b]')
+    w.unmount()
+
+    const mismatch = buildMessage([
+      { kind: 'tool', seg: 0, toolCallId: 'tone-mm', name: 'start_export', kind2: 'CONFIRM', status: 'rejected', userTextCode: 'TASK_CONTEXT_MISMATCH', args: '{"taskId":3}', requiresAction: false }
+    ])
+    mismatch.id = 'tone-mm'
+    const w2 = await mountPanel([mismatch])
+    const mm = w2.find('[data-testid="ro-badge-tone-mm"]')
+    expect(mm.text()).toBe('已失效')
+    expect(mm.attributes('data-state')).toBe('expired')
+    expect(mm.classes()).toContain('text-[#57606a]')
+    w2.unmount()
+  })
+})
+
+describe('批次2返修2 · 普通工具 unknown 卡体保留', () => {
+  it('普通 BACKEND/FRONTEND unknown 仍渲染原工具卡体（参数/输出），不误判为浏览器未知交互卡', async () => {
+    const bg = buildMessage([{
+      kind: 'tool', seg: 0, toolCallId: 'ord-bg', name: 'create_task', kind2: 'BACKEND',
+      status: 'unknown', args: '{"title":"月报"}', result: '创建结果未知', requiresAction: false
+    }])
+    bg.id = 'ord-bg-msg'
+    const fe = buildMessage([{
+      kind: 'tool', seg: 0, toolCallId: 'ord-fe', name: 'navigate_to', kind2: 'FRONTEND',
+      status: 'unknown', args: '{"page":"jobs"}', result: '导航结果', requiresAction: false
+    }])
+    fe.id = 'ord-fe-msg'
+    const w = await mountPanel([bg, fe])
+    expect(w.find('[data-testid="tool-card-ord-bg"] [data-testid="args-rows-ord-bg"]').exists()).toBe(true)
+    expect(w.find('[data-testid="tool-card-ord-bg"] [data-testid="tool-output-text"]').text()).toContain('创建结果未知')
+    expect(w.find('[data-testid="tool-card-ord-fe"] [data-testid="args-rows-ord-fe"]').exists()).toBe(true)
+    expect(w.find('[data-testid="tool-card-ord-fe"] [data-testid="tool-output-text"]').text()).toContain('导航结果')
+    w.unmount()
   })
 })

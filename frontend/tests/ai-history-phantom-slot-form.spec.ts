@@ -52,9 +52,9 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
   it('历史里系统拒绝的表单不建段，正常工具段照旧配对；其它拒绝码不受影响', async () => {
     expect(isSystemRejectPhantom('generative_form', 'FORM_SLOTS_ALREADY_KNOWN')).toBe(true)
     expect(isSystemRejectPhantom('generative_form', 'FORM_SCHEMA_REJECTED')).toBe(true)
-    expect(isSystemRejectPhantom('generative_form', 'TASK_CONTEXT_MISMATCH')).toBe(true)
-    expect(isSystemRejectPhantom('download_export_files', 'TASK_CONTEXT_MISMATCH')).toBe(true)
-    expect(isSystemRejectPhantom('navigate_to', 'TASK_CONTEXT_MISMATCH')).toBe(true)
+    expect(isSystemRejectPhantom('generative_form', 'TASK_CONTEXT_MISMATCH')).toBe(false)
+    expect(isSystemRejectPhantom('download_export_files', 'TASK_CONTEXT_MISMATCH')).toBe(false)
+    expect(isSystemRejectPhantom('navigate_to', 'TASK_CONTEXT_MISMATCH')).toBe(false)
     expect(isSystemRejectPhantom('generative_form', 'FORM_RESULT_REJECTED')).toBe(false)
     expect(isSystemRejectPhantom('download_export_files', 'FORM_SLOTS_ALREADY_KNOWN')).toBe(false)
     expect(isSystemRejectPhantom('generative_form', null)).toBe(false)
@@ -186,7 +186,7 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
     expect(messages[1].parts.map((part) => part.kind)).toEqual(['tool', 'text'])
   })
 
-  it('跨任务未执行结算在历史与连续刷新中都不复活幻影卡，也不破坏正常工具配对', async () => {
+  it('跨任务 mismatch 在历史与连续刷新中保留结构化只读卡，FORM 两码仍隐藏且正常工具配对', async () => {
     api.history.mockResolvedValue({
       sessionId: 'sess-phantom-mismatch',
       count: 6,
@@ -234,13 +234,15 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
     store.sessionId = 'sess-phantom-mismatch'
     await store.loadHistory()
     await store.loadHistory()
+    await store.loadHistory()
 
     expect(store.historyError).toBeNull()
     const messages = store.messages as unknown as Array<{ id: string; parts: Array<{ kind: string }> }>
     expect(messages.every((message) => Array.isArray(message.parts) && message.parts.length > 0)).toBe(true)
     const parts = toolParts(messages)
-    expect(parts.map((part) => part.toolCallId)).toEqual(['select-real'])
-    expect(parts[0].result).toBe('已触发下载')
-    expect(parts.some((part) => part.result?.includes('TASK_CONTEXT_MISMATCH'))).toBe(false)
+    expect(parts.map((part) => part.toolCallId)).toEqual(['mismatch-download', 'select-real', 'mismatch-form'])
+    expect(parts[0].userTextCode).toBe('TASK_CONTEXT_MISMATCH')
+    expect(parts[2].userTextCode).toBe('TASK_CONTEXT_MISMATCH')
+    expect(parts[1].result).toBe('已触发下载')
   })
 })

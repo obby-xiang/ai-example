@@ -24,6 +24,14 @@ import {toTaskIdText} from '@/utils/task-id'
 
 export type ActivityPart = ToolPart | ReasoningPart
 
+/** 跨任务未执行结算的结构化用户文案码（历史/实时统一的 mismatch 标记）。 */
+export const TASK_CONTEXT_MISMATCH = 'TASK_CONTEXT_MISMATCH'
+
+/** 段是否携带结构化 mismatch 标记。 */
+export function isContextMismatchPart(part: Pick<ToolPart, 'userTextCode'> | null | undefined): boolean {
+    return part?.userTextCode === TASK_CONTEXT_MISMATCH
+}
+
 /**
  * 渲染块：text = 单段正文；activity = 单段 reasoning/tool 卡。
  * 已决交互卡在原工具段上只读渲染，不派生回执块；历史已决卡默认折叠。
@@ -967,10 +975,27 @@ export function isStartToolSubmitting(part: ToolPart): boolean {
         && !hasStartSubmissionSnapshot(part)
 }
 
+/**
+ * 浏览器未收到提交/决策响应形成的本地未知态：保留原交互卡组件实例与当前内容，
+ * 无状态标签、仅禁用操作；权威 PENDING 恢复可编辑，真实终态/取消/拒绝/mismatch 才按既定清理。
+ * 与后端已受理 unknown 的区分：后者带 decision 批准事实或权威 submittedValues，不落此分支。
+ */
+export function isBrowserUnknownPart(part: ToolPart): boolean {
+    if (part.kind2 !== 'CONFIRM' && part.name !== GENERATIVE_FORM_TOOL) {
+        return false
+    }
+    return part.status === 'unknown'
+        && part.decision === undefined
+        && (part.submittedValues === undefined || part.submittedValues === null)
+}
+
 /** 无决定、无提交值时，这些状态仍属于执行侧，不得冒充交互终态。 */
-const NON_DECISION_STATUSES: ReadonlySet<ToolRunStatus> = new Set(['pending', 'blocked', 'unknown', 'skipped'])
+const NON_INTERACTIVE_STATUSES: ReadonlySet<ToolRunStatus> = new Set(['pending', 'running'])
 
 export function isReadOnlyCard(part: ToolPart): boolean {
+    if (isBrowserUnknownPart(part)) {
+        return false
+    }
     if (part.name === 'start_review') {
         if (hasStartReviewResult(part) && part.decision !== 'rejected' && part.decision !== 'cancel') {
             return true
@@ -1005,7 +1030,7 @@ export function isReadOnlyCard(part: ToolPart): boolean {
         }
     }
     return (part.kind2 === 'CONFIRM' || part.name === GENERATIVE_FORM_TOOL)
-        && !NON_DECISION_STATUSES.has(part.status)
+        && !NON_INTERACTIVE_STATUSES.has(part.status)
 }
 
 /**
@@ -1100,6 +1125,9 @@ function statusReadOnlyState(part: ToolPart): ReadOnlyState {
 }
 
 export function readOnlyStateOf(part: ToolPart): ReadOnlyState {
+    if (isContextMismatchPart(part)) {
+        return 'expired'
+    }
     if (part.name === 'start_review') {
         if (part.status === 'cancelled' || part.decision === 'cancel') {
             return 'cancelled'
@@ -1122,6 +1150,12 @@ export function readOnlyStateOf(part: ToolPart): ReadOnlyState {
         return formReadOnlyState(part)
     }
     if (exportFilterPendingOf(part) !== null || importPreparePendingOf(part) !== null) {
+        if (part.status === 'cancelled' || part.decision === 'cancel') {
+            return 'cancelled'
+        }
+        if (part.status === 'failed') {
+            return 'failed'
+        }
         if (part.status === 'rejected' && part.decision === 'rejected') {
             return 'rejected'
         }
@@ -1135,6 +1169,15 @@ export function readOnlyStateOf(part: ToolPart): ReadOnlyState {
             }
         }
         return formReadOnlyState(part)
+    }
+    if (part.status === 'cancelled' || part.decision === 'cancel') {
+        return 'cancelled'
+    }
+    if (part.status === 'rejected' || part.decision === 'rejected') {
+        return 'rejected'
+    }
+    if (part.status === 'failed') {
+        return 'failed'
     }
     return decisionReadOnlyState(part) ?? statusReadOnlyState(part)
 }
@@ -1227,6 +1270,9 @@ const READ_ONLY_TONE: Record<ReadOnlyState, CardTone> = {
 
 /** 已决只读色族：导出筛选卡与导入准备卡的用户取消（按 cancelled 呈现）走中性，不染失败红。 */
 function readOnlyToneOf(part: ToolPart, state: ReadOnlyState): CardTone {
+    if (isContextMismatchPart(part)) {
+        return 'neutral'
+    }
     if (cardTypeOf(part) === 'form' && state === 'rejected'
         && (exportFilterPendingOf(part) !== null || importPreparePendingOf(part) !== null)) {
         return 'neutral'
@@ -1272,6 +1318,15 @@ function toolStatusLabelOf(status: Exclude<ToolRunStatus, 'pending'>): string {
  *   ⇒ 既有九态文案 + 色族（blocked / unknown / skipped 无批准决策时不落只读状态机；pending 已在前一分支处理）。
  */
 export function cardStatusOf(part: ToolPart, options: CardStatusOptions = {}): CardStatus {
+    if (isContextMismatchPart(part)) {
+        return {key: 'expired', label: translate('ai.card.status.expired'), tone: 'neutral'}
+    }
+    if (part.status === 'unknown' && part.decision === undefined) {
+        return {key: 'unknown', label: translate('ai.card.status.unknown'), tone: 'neutral'}
+    }
+    if (part.status === 'skipped' && part.decision === undefined) {
+        return {key: 'skipped', label: translate('ai.card.status.skipped'), tone: 'neutral'}
+    }
     if (isReadOnlyCard(part)) {
         const state = readOnlyStateOf(part)
         return {key: state, label: translate(readOnlyLabelKeyOf(part, state)), tone: readOnlyToneOf(part, state)}

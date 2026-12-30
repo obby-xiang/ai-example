@@ -36,7 +36,7 @@ beforeEach(() => {
 interface HistoryFormCase {
   readonly toolCallId: string
   readonly kind: string
-  readonly submittedValues: string
+  readonly submittedValues?: string
   readonly responseData: string
   /** 缺省 `generative_form`；非 GF 的前端工具用于锁定"历史不再旁路回读"的边界。 */
   readonly name?: string
@@ -45,6 +45,10 @@ interface HistoryFormCase {
   /** 缺省不写 outcome（段状态由 status 派生为 succeeded）。 */
   readonly outcome?: string
   readonly decision?: string
+  /** 工具入参（缺省 `{}`）。 */
+  readonly args?: string
+  readonly preflight?: Record<string, unknown>
+  readonly userTextCode?: string
 }
 
 /** 一条 ASSISTANT（带 toolCallStates）+ 一条 TOOL（原文）的最小历史片段。 */
@@ -56,7 +60,7 @@ function formHistory(toolCase: HistoryFormCase): AiHistoryMessage[] {
     {
       type: 'ASSISTANT',
       text: '',
-      toolCalls: [{ id: toolCase.toolCallId, name, arguments: '{}' }],
+      toolCalls: [{ id: toolCase.toolCallId, name, arguments: toolCase.args ?? '{}' }],
       segments: [{ kind: 'tool', toolCallId: toolCase.toolCallId, seq: '0' }],
       toolCallStates: {
         [toolCase.toolCallId]: {
@@ -64,7 +68,9 @@ function formHistory(toolCase: HistoryFormCase): AiHistoryMessage[] {
           kind: toolCase.kind,
           submittedValues: toolCase.submittedValues,
           ...(toolCase.outcome !== undefined ? { outcome: toolCase.outcome } : {}),
-          ...(toolCase.decision !== undefined ? { decision: toolCase.decision } : {})
+          ...(toolCase.decision !== undefined ? { decision: toolCase.decision } : {}),
+          ...(toolCase.preflight !== undefined ? { preflight: toolCase.preflight as never } : {}),
+          ...(toolCase.userTextCode !== undefined ? { userTextCode: toolCase.userTextCode } : {})
         }
       }
     },
@@ -228,7 +234,7 @@ describe('submittedValues 契约：历史回读只收 JSON 对象', () => {
     expect(stateOfText?.submittedValues).toBe(textRaw)
   })
 
-  it('非成功终态的对象结果不写提交值', () => {
+  it('已受理终态（failed/blocked/unknown）保留对象提交值；取消/拒绝不写', () => {
     const store = useAiStore()
     const raw = '{"region":"HB"}'
     const messages = store.buildHistoryMessages([
@@ -237,6 +243,22 @@ describe('submittedValues 契约：历史回读只收 JSON 对象', () => {
         kind: 'FRONTEND',
         status: 'FRONTEND_RESULT',
         outcome: 'failed',
+        submittedValues: raw,
+        responseData: raw
+      }),
+      ...formHistory({
+        toolCallId: 'g-blocked',
+        kind: 'FRONTEND',
+        status: 'FRONTEND_RESULT',
+        outcome: 'blocked',
+        submittedValues: raw,
+        responseData: raw
+      }),
+      ...formHistory({
+        toolCallId: 'g-unknown',
+        kind: 'FRONTEND',
+        status: 'FRONTEND_RESULT',
+        outcome: 'unknown',
         submittedValues: raw,
         responseData: raw
       }),
@@ -258,8 +280,10 @@ describe('submittedValues 契约：历史回读只收 JSON 对象', () => {
       })
     ])
 
-    // 与帧路径同一口径：只有 succeeded 才认提交值，失败/取消/拒绝即使结果是对象也不写
-    expect(toolPart(messages, 'g-failed').submittedValues).toBeUndefined()
+    // 批次2：后端已受理的 failed/blocked/unknown 保留权威提交值；取消/拒绝不写
+    expect(toolPart(messages, 'g-failed').submittedValues).toEqual({ region: 'HB' })
+    expect(toolPart(messages, 'g-blocked').submittedValues).toEqual({ region: 'HB' })
+    expect(toolPart(messages, 'g-unknown').submittedValues).toEqual({ region: 'HB' })
     expect(toolPart(messages, 'g-cancelled').submittedValues).toBeUndefined()
     expect(toolPart(messages, 'g-rejected').submittedValues).toBeUndefined()
     expect(toolPart(messages, 'g-failed').result).toBe(raw)
@@ -553,5 +577,88 @@ describe('submittedValues 契约：start_precheck 导入提交值', () => {
     )
 
     expect(part.submittedValues).toBeUndefined()
+  })
+})
+
+describe('批次2 · 已受理提交值兜底与未受理/失效不写值', () => {
+  const exportArgs = JSON.stringify({
+    taskId: '7',
+    items: [{defCode: 'MERP_HTAX_SS_140', conditions: {taxCalcCommunityCode: ['0021']}}],
+    revision: '3',
+    fingerprint: 'fp-3',
+    schema: [],
+    currentValues: []
+  })
+  const expectedExport = {
+    taskId: '7',
+    items: [{defCode: 'MERP_HTAX_SS_140', conditions: {taxCalcCommunityCode: ['0021']}}],
+    revision: '3',
+    fingerprint: 'fp-3'
+  }
+
+  it('start_export 已受理 failed/blocked/unknown 用批准后 arguments 保留提交值', () => {
+    const store = useAiStore()
+    const outcomes = ['failed', 'blocked', 'unknown'] as const
+    const messages = store.buildHistoryMessages(outcomes.flatMap((outcome) => formHistory({
+      toolCallId: `e-${outcome}`,
+      kind: 'CONFIRM',
+      name: 'start_export',
+      status: 'EXECUTED',
+      outcome,
+      decision: 'approved',
+      args: exportArgs,
+      responseData: '执行未成功'
+    })))
+
+    for (const outcome of outcomes) {
+      expect(toolPart(messages, `e-${outcome}`).submittedValues).toEqual(expectedExport)
+    }
+  })
+
+  it('start_export 未受理（PENDING / 预批准 BLOCKED）不得把 arguments 当提交值', () => {
+    const store = useAiStore()
+    const messages = store.buildHistoryMessages([
+      ...formHistory({
+        toolCallId: 'e-pending', kind: 'CONFIRM', name: 'start_export',
+        status: 'PENDING', args: exportArgs, responseData: ''
+      }),
+      ...formHistory({
+        toolCallId: 'e-blocked', kind: 'CONFIRM', name: 'start_export',
+        status: 'BLOCKED', outcome: 'blocked', args: exportArgs, responseData: '未执行'
+      })
+    ])
+
+    expect(toolPart(messages, 'e-pending').submittedValues).toBeUndefined()
+    expect(toolPart(messages, 'e-blocked').submittedValues).toBeUndefined()
+  })
+
+  it('mismatch 结算的 start_export 不写提交值', () => {
+    const store = useAiStore()
+    const messages = store.buildHistoryMessages(formHistory({
+      toolCallId: 'e-mismatch', kind: 'CONFIRM', name: 'start_export',
+      status: 'EXECUTED', outcome: 'ok', decision: 'approved', args: exportArgs,
+      userTextCode: 'TASK_CONTEXT_MISMATCH', responseData: '已失效'
+    }))
+
+    expect(toolPart(messages, 'e-mismatch').submittedValues).toBeUndefined()
+  })
+
+  it('start_precheck 已受理 failed 保留 preflight.submission；预批准 pending 不写', () => {
+    const store = useAiStore()
+    const submission = importSubmissionValue()
+    const messages = store.buildHistoryMessages([
+      ...formHistory({
+        toolCallId: 'p-failed', kind: 'CONFIRM', name: 'start_precheck',
+        status: 'EXECUTED', outcome: 'failed', decision: 'approved',
+        preflight: {submission}, responseData: '预检失败'
+      }),
+      ...formHistory({
+        toolCallId: 'p-pending', kind: 'CONFIRM', name: 'start_precheck',
+        status: 'PENDING', preflight: {submission}, responseData: ''
+      })
+    ])
+
+    expect(toolPart(messages, 'p-failed').submittedValues).toEqual(submission)
+    expect(toolPart(messages, 'p-pending').submittedValues).toBeUndefined()
   })
 })

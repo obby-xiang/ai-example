@@ -405,7 +405,7 @@ describe('R3 历史投影：mismatch 首位混合批终态载荷', () => {
     ]
   }
 
-  it('mismatch 按结构化 code 隐藏，普通 toolCallId 恰好一张卡，正文顺序不变', () => {
+  it('mismatch 保留结构化标记并按已失效展示，普通 toolCallId 恰好一张卡，正文顺序不变', () => {
     const store = useAiStore()
     const authoritative: AiHistoryMessage[] = [
       {
@@ -425,8 +425,11 @@ describe('R3 历史投影：mismatch 首位混合批终态载荷', () => {
     const built = store.buildHistoryMessages(authoritative)
     const cards = historyToolParts(built)
 
-    expect(cards.map((part) => part.toolCallId)).toEqual(['o-1', 'p-1'])
-    expect(cards.some((part) => part.toolCallId === 'm-1')).toBe(false)
+    expect(cards.map((part) => part.toolCallId)).toEqual(['m-1', 'o-1', 'p-1'])
+    const mismatchCard = cards.find((part) => part.toolCallId === 'm-1')
+    expect(mismatchCard?.userTextCode).toBe('TASK_CONTEXT_MISMATCH')
+    expect(mismatchCard?.status).toBe('rejected')
+    expect(cards.filter((part) => part.toolCallId === 'm-1')).toHaveLength(1)
     expect(cards.filter((part) => part.toolCallId === 'o-1')).toHaveLength(1)
     expect(cards.filter((part) => part.toolCallId === 'p-1')).toHaveLength(1)
     expect(built.flatMap((message) => message.parts
@@ -457,6 +460,7 @@ describe('R3 历史投影：mismatch 首位混合批终态载荷', () => {
       { type: 'ASSISTANT', text: '最终回答' }
     ]
     const legacyCards = historyToolParts(store.buildHistoryMessages(legacyDuplicate))
+    expect(legacyCards.filter((part) => part.toolCallId === 'm-1')).toHaveLength(1)
     expect(legacyCards.filter((part) => part.toolCallId === 'o-1')).toHaveLength(2)
     expect(legacyCards.filter((part) => part.toolCallId === 'p-1')).toHaveLength(2)
   })

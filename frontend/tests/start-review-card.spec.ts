@@ -1200,7 +1200,7 @@ describe('AiPanel 接入：start_review 专用卡与只读权威结果', () => {
     wrapper.unmount()
   })
 
-  it('取消后同一表单保持非空白只读并保留当次选择，操作区和按钮不存在', async () => {
+  it('取消后同一表单保持非空白只读并清理当次未提交选择，操作区和按钮不存在', async () => {
     const store = useAiStore()
     armReviewGate(store)
     const wrapper = await mountPanel()
@@ -1218,7 +1218,7 @@ describe('AiPanel 接入：start_review 专用卡与只读权威结果', () => {
     expect(wrapper.find('form').exists()).toBe(true)
     expect(wrapper.find('[data-testid="start-review-assignment-facts"]').exists()).toBe(false)
     const readonlySelect = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
-    expect(readonlySelect.value).toBe('103')
+    expect(readonlySelect.value).toBe('')
     expect(readonlySelect.disabled).toBe(true)
     expect(wrapper.find('[data-testid="start-review-actions"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="start-review-submit"]').exists()).toBe(false)
@@ -1249,11 +1249,68 @@ describe('AiPanel 接入：start_review 专用卡与只读权威结果', () => {
     expect(wrapper.find('form').exists()).toBe(true)
     expect(wrapper.find('[data-testid="start-review-reviewer-label"]').exists()).toBe(true)
     const readonlySelect = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+    expect(readonlySelect.value).toBe('')
     expect(readonlySelect.disabled).toBe(true)
     expect(wrapper.find('[data-testid="start-review-actions"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="start-review-submit"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="start-review-cancel"]').exists()).toBe(false)
     expect(wrapper.text().trim()).not.toBe('')
+    wrapper.unmount()
+  })
+
+  it('浏览器未知：start_review 保留原交互卡实例与复核人选择，无状态标签且操作禁用；权威 PENDING 恢复可编辑', async () => {
+    const store = useAiStore()
+    armReviewGate(store)
+    api.confirm.mockRejectedValue(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+    const wrapper = await mountPanel()
+    const selectEl = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+    await wrapper.get('[data-testid="start-review-options"]').setValue('103')
+    await wrapper.get('[data-testid="start-review-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(findPart()).toMatchObject({
+      status: 'unknown', decision: undefined, submittedValues: undefined, requiresAction: false
+    })
+    expect(wrapper.get('[data-testid="start-review-options"]').element).toBe(selectEl)
+    expect(wrapper.find('[data-testid="ro-badge-sr-1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="card-status-sr-1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-actions"]').exists()).toBe(true)
+    const unknownSelect = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+    expect(unknownSelect.value).toBe('103')
+    expect(unknownSelect.disabled).toBe(true)
+    expect(wrapper.get('[data-testid="start-review-submit"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="start-review-cancel"]').attributes('disabled')).toBeDefined()
+
+    api.runsCurrent.mockResolvedValue(snapshot([pendingEntry(TOOL_ID)]))
+    await store.syncGateFromAuthority(TOOL_ID)
+    await flushPromises()
+
+    expect(findPart()).toMatchObject({status: 'pending', requiresAction: true, decision: undefined})
+    expect(wrapper.get('[data-testid="start-review-options"]').element).toBe(selectEl)
+    const restoredSelect = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+    expect(restoredSelect.value).toBe('103')
+    expect(restoredSelect.disabled).toBe(false)
+    expect(wrapper.get('[data-testid="start-review-submit"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-testid="start-review-cancel"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('mismatch 结算后 start_review 保持只读、清空当次选择且不落提交值', async () => {
+    const store = useAiStore()
+    armReviewGate(store)
+    const wrapper = await mountPanel()
+    await wrapper.get('[data-testid="start-review-options"]').setValue('103')
+    store.applyContextMismatchSettled(TOOL_ID)
+    await flushPromises()
+
+    expect(findPart()).toMatchObject({
+      status: 'rejected', userTextCode: 'TASK_CONTEXT_MISMATCH', requiresAction: false
+    })
+    expect(findPart()?.submittedValues).toBeUndefined()
+    const readonlySelect = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+    expect(readonlySelect.value).toBe('')
+    expect(readonlySelect.disabled).toBe(true)
+    expect(wrapper.find('[data-testid="start-review-actions"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

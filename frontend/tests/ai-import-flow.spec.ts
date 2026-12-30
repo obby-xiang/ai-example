@@ -965,3 +965,104 @@ describe('start_precheck 候选缺失/非法：不静默省略 importSubmission'
     expect(store.gateSubmissionOf('precheck-invalid')).toBeNull()
   })
 })
+
+describe('start_precheck 浏览器未知：保留原交互卡实例、localFiles 与配置', () => {
+  it('真实点击提交遇到网络未知：原交互卡与本地文件保留、无标签禁用；权威 PENDING 恢复可编辑；真取消清理', async () => {
+    const store = useAiStore()
+    const workspace = useWorkspaceStore()
+    const toolCallId = 'precheck-unknown-1'
+    flow.selectedCodes = ['CURRENCY']
+    workspace.enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: 7})
+    store.historyLoaded = true
+    store.sessionId = 'sess-precheck-unknown'
+    store.activeRunId = 'run-import'
+    store.messages = [{
+      id: 'm-precheck-unknown',
+      role: 'assistant',
+      content: '',
+      parts: [],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: false
+    }]
+    const wrapper = mount(AiPanel, {attachTo: document.body, global: {plugins: [ElementPlus]}})
+    await flushPromises()
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId,
+      name: 'start_precheck',
+      args: JSON.stringify({taskId: '7'}),
+      runId: 'run-import',
+      seq: nextSeq()
+    } as never)
+    await waitUntil(() => wrapper.find('[data-testid="import-prepare-card"]').exists())
+    await waitUntil(() => wrapper.find('[data-testid="import-prepare-file"]').exists()
+      && !(wrapper.get('[data-testid="import-prepare-file"]').element as HTMLInputElement).disabled)
+
+    const input = wrapper.get('[data-testid="import-prepare-file"]')
+    Object.defineProperty(input.element, 'files', {
+      value: [new File(['x'], 'CURRENCY.xlsx')], configurable: true
+    })
+    await input.trigger('change')
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="import-prepare-file-card"]').text()).toContain('CURRENCY.xlsx')
+
+    api.confirm.mockRejectedValueOnce(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
+    await wrapper.get('[data-testid="import-prepare-submit"]').trigger('click')
+    await waitUntil(() => findToolPartOf(store, toolCallId)?.status === 'unknown')
+    await flushPromises()
+
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+    expect(findToolPartOf(store, toolCallId)).toMatchObject({
+      status: 'unknown', decision: undefined, submittedValues: undefined, requiresAction: false
+    })
+    expect(wrapper.find('[data-testid="import-prepare-readonly"]').exists()).toBe(false)
+    expect(wrapper.find(`[data-testid="ro-badge-${toolCallId}"]`).exists()).toBe(false)
+    expect(wrapper.find(`[data-testid="card-status-${toolCallId}"]`).exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="import-prepare-file-card"]').text()).toContain('CURRENCY.xlsx')
+    expect(wrapper.get('[data-testid="import-prepare-count"]').text()).toContain('1')
+    expect(wrapper.get('[data-testid="import-prepare-choose"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="import-prepare-cancel"]').attributes('disabled')).toBeDefined()
+    expect((wrapper.get('[data-testid="import-prepare-mode-EXCEL"]').element as HTMLInputElement).disabled).toBe(true)
+
+    api.runsCurrent.mockResolvedValue({
+      found: true,
+      runId: 'run-import',
+      snapshotStatus: 'SUSPENDED',
+      pendingEntries: [{
+        toolCallId,
+        entryStatus: 'PENDING',
+        kind: 'CONFIRM',
+        name: 'start_precheck',
+        arguments: JSON.stringify({taskId: '7'}),
+        req: true
+      }],
+      unresolvedExternal: [],
+      awaitingExternal: true,
+      archiveMaxSeq: '2'
+    } as never)
+    await store.syncGateFromAuthority(toolCallId)
+    await flushPromises()
+
+    expect(findToolPartOf(store, toolCallId)).toMatchObject({status: 'pending', requiresAction: true})
+    expect(wrapper.find('[data-testid="import-prepare-readonly"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="import-prepare-file-card"]').text()).toContain('CURRENCY.xlsx')
+    expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeUndefined()
+    expect((wrapper.get('[data-testid="import-prepare-mode-EXCEL"]').element as HTMLInputElement).disabled).toBe(false)
+
+    // 真实取消：清理本地文件并保持只读原卡
+    flow.uploaded = []
+    api.confirm.mockResolvedValue({})
+    await wrapper.get('[data-testid="import-prepare-cancel"]').trigger('click')
+    await waitUntil(() => findToolPartOf(store, toolCallId)?.status === 'rejected')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="import-prepare-readonly"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(0)
+  })
+})

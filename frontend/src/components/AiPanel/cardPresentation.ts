@@ -1,7 +1,17 @@
 import {isEmpty, toLower, trim} from 'lodash'
 import type {ToolPart} from '@/types/ai'
+import type {CardTone} from '@/utils/blocks'
 
 export type BusinessCardTone = 'neutral' | 'blue' | 'green' | 'amber' | 'red' | 'purple' | 'gray'
+
+/** 卡头色族直接消费 cardStatusOf 的统一 tone（单一 label+tone 映射，无二次状态重映射）。 */
+export const BUSINESS_TONE_BY_CARD_TONE: Record<CardTone, BusinessCardTone> = {
+    primary: 'blue',
+    success: 'green',
+    danger: 'red',
+    warning: 'amber',
+    neutral: 'neutral'
+}
 export type BusinessCardFamily = 'tool' | 'hitl' | 'form'
 
 export function hasUnknownReviewRequirement(part: ToolPart): boolean {
@@ -62,25 +72,6 @@ export function cardIconPaths(icon: string): string[] {
         return DELETE_ICON
     }
     return FAMILY_ICONS.tool
-}
-
-export function businessCardStatusTone(key: string, family: BusinessCardFamily): BusinessCardTone {
-    if (key === 'succeeded' || key === 'approved' || key === 'submitted') {
-        return 'green'
-    }
-    if (key === 'failed' || key === 'rejected') {
-        return 'red'
-    }
-    if (key === 'pending') {
-        return family === 'tool' ? 'blue' : 'amber'
-    }
-    if (key === 'running' || key === 'syncing' || key === 'submitting' || key === 'queued') {
-        return 'blue'
-    }
-    if (key === 'unknown' || key === 'expired' || key === 'notApproved' || key === 'notExecuted') {
-        return 'amber'
-    }
-    return 'neutral'
 }
 
 export function isBusinessCardDefaultExpanded(

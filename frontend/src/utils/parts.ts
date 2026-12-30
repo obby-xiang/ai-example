@@ -599,8 +599,6 @@ const FORM_SCHEMA_REJECTED = 'FORM_SCHEMA_REJECTED'
 
 const SYSTEM_REJECT_GENERATIVE_FORM_CODES = new Set([FORM_SLOTS_ALREADY_KNOWN, FORM_SCHEMA_REJECTED])
 
-const TASK_CONTEXT_MISMATCH = 'TASK_CONTEXT_MISMATCH'
-
 /**
  * 该 toolCall 是否是后端未发用户帧的<b>系统拒绝幻影卡</b>。
  *
@@ -609,16 +607,15 @@ const TASK_CONTEXT_MISMATCH = 'TASK_CONTEXT_MISMATCH'
  * 照旧保留 —— 于是历史载荷里仍有这条调用。前端若照常建段，就会出现"实时流里没有、刷新后多出一张"
  * 的幻影卡。历史加载与 AiPanel 的实时/镜像展示共用本判据，保持两种来源一致。
  *
- * <p>判据 = 工具名 + 结构化错误码；跨任务未执行结算（{@code TASK_CONTEXT_MISMATCH}）对任意工具名静默，
- * 表单系统拒绝仍只认生成式表单的两个表单码。不检查 {@code result} 文本；其它拒绝、取消和真实失败
- * 仍要让用户看到，别的工具即便带同名表单码也不隐藏。
+ * <p>判据只认生成式表单的两个系统拒绝码（{@code FORM_SLOTS_ALREADY_KNOWN} /
+ * {@code FORM_SCHEMA_REJECTED}）；跨任务 mismatch 是已结算的真实只读卡，不再隐藏。
+ * 不检查 {@code result} 文本；其它拒绝、取消和真实失败仍要让用户看到，别的工具即便带同名表单码也不隐藏。
  */
 export function isSystemRejectPhantom(name: unknown, code?: string | null): boolean {
   if (typeof code !== 'string') {
     return false
   }
-  return code === TASK_CONTEXT_MISMATCH
-    || name === GENERATIVE_FORM_TOOL && SYSTEM_REJECT_GENERATIVE_FORM_CODES.has(code)
+  return name === GENERATIVE_FORM_TOOL && SYSTEM_REJECT_GENERATIVE_FORM_CODES.has(code)
 }
 
 /**
@@ -1130,9 +1127,12 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         ? (existing?.status ?? 'failed')
         : frameStatus
       // 2A②：结局帧先于 POST 应答到达时，只读卡已挂载且 submittedValues 尚未写回 —— 同帧把
-      // result（提交值原文）落到段上，卡面无需等应答即可显示真值。只有帧本身是 succeeded 才写
-      // （失败 / 取消不伪造），已有值 first-wins；落值走唯一写口 `canWriteSubmittedValuesToMessage`。
-      const submittedValues = status === 'succeeded' && frameStatus === 'succeeded'
+      // result（提交值原文）落到段上，卡面无需等应答即可显示真值。已受理的 failed/blocked/unknown
+      // 保留权威提交值；取消、拒绝、skipped 不写值；已有值 first-wins，落值走唯一写口。
+      const retainsSubmittedValues = status !== 'cancelled' && status !== 'rejected'
+        && status !== 'skipped' && frameStatus !== 'cancelled' && frameStatus !== 'rejected'
+        && frameStatus !== 'skipped'
+      const submittedValues = retainsSubmittedValues
         ? submittedValuesFromResult(frame.name, frame.result)
         : null
       upsertToolPart(message, {
