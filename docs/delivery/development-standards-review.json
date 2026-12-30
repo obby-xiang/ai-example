@@ -1029,6 +1029,51 @@
           "reason": "提交官 agent-301 对最终暂存 13 文件（5 covered + 7 测试排除 + 本 ledger）逐文件逐 hunk 复核并核对批准计划、独立审查 r2/r3 与 K3 终审 r3 均 APPROVED；3 个后端生产 Java 逐一执行 IDEA Reformat Code（optimizeImports=false）pre/post sha256 与 patch 完全一致；IDEA Maven -o -s maven-settings.xml -DskipTests compile rc=0 BUILD SUCCESS（增量 up-to-date）；直接单测/typecheck 引用既有日志（首轮 RED 39 tests/8F 与前端 7F、GREEN 128 tests/0F 与 7 passed、返修 34 tests/0F 与 9 passed、R3 RED 93 tests/4F、R3 GREEN 95 tests/0F 与前端 10 passed、r3-typecheck exit_code=0）且未伪造成本次重跑；真实 8 轮/真实浏览器、IDEA Inspect、Checkstyle/PMD、全量/服务/Cluster 与既有基线失败 NOT_RUN 边界保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e896e6735551ab11466245daca1ab10c41b9792e90a051c971bf85f383070c3f",
+      "status": "reviewed",
+      "reason": "提交官 agent-301 对唯一纳管文档 docs/test-cases/ai-conversation-create-task.md 的 §47 追加更新逐 hunk 复核（1 covered 文件，+27/-6）：将真实 8 轮 8/8 PASS 与 R3 第 1 次真实达成 PASS、实时 SSE 重连与 3 次刷新无幻影、后端日志 ERROR 0/WARN 21 分类、前端启动窗口 17 条 proxy error、浏览器 18 条预期 409 且 pageerror 0、进程清理写入结果；保留隐藏 TOOL_FAILED_GENERIC、R3 隐藏调用顺序、S2-CONFIRM-APPROVE-2 下一轮模型措辞、7 条既有 memory fact JSON WARN+堆栈、HTTP 409 旧文案五项观察；新增 CI 基线对照（当前 run 52752544197/父 run 52734103834 均 failure、文档 8 命中一致、后端 194 个带失败/错误的类级汇总集合一致但方法级 610/609、Failures 320/319、Errors 295/295、唯一差异 ContextCompactorTest.eventIdAllocatedOnlyOnCommit 并记录本地单点 rc=0 Tests run 1/0F/0E/0S，前端失败文件 100 vs 102 且当前无新增、父独有 ai-panel-session-expiry.spec.ts 与 ai-followup-suggestions.spec.ts）与 NOT_RUN 边界；独立 DeepSeek 审查 agent-293 doc-deepseek-review-r3.md 与 K3 终审 agent-2240 doc-k3-final-review-r2.md 均 APPROVED；本批不修改代码/测试/配置/依赖，check-docs-after-doc-update.log 仍既有 8 命中无新增。",
+      "reviewedAt": "2026-12-30T21:29:00+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）；独立审查 agent-293（DeepSeek/deepseek-flash）；K3 终审 agent-2240（kimi-code/k3.1-pro）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅修改 §47（+27/-6）：真实回归结果（提交 4d101ca2 父 4029ae8e、deepseek/deepseek-flash、keyRef=ENV、htax、8081/5202、8 轮 8/8 PASS、R3 第 1 次真实达成 PASS、实时重连 lastSeq 序列与 3 次刷新、日志 ERROR 0/WARN 21 分类与清理）；观察项保留隐藏 TOOL_FAILED_GENERIC、R3 toolCalls 顺序变化、模型措辞矛盾、7 条 memory fact JSON WARN+堆栈、HTTP 409 旧 message；CI 基线对照写明当前/父 run 均 failure、文档 8 命中一致、后端 194 个类级汇总一致但方法级 610/609 与 Failures 320/319、Errors 295/295 及唯一差异 ContextCompactorTest.eventIdAllocatedOnlyOnCommit（本地单点 rc=0 且不归因本批、不写成 CI PASS）、前端 100 vs 102 失败文件；NOT_RUN 保留基础设施故障、R3 第 2-5 次与多实例/Cluster/滚动/IDEA Inspect 边界。历史 §1-§46 未改；所有新增证据仅使用 <EVIDENCE>/real-browser-r2/... 相对语义，无本机绝对路径或用户名；check-docs-after-doc-update.log 仍仅既有 8 命中且无新增。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本次仅修改 docs/test-cases/ai-conversation-create-task.md 的 §47 测试文档，未改 pom.xml、package.json 或锁文件，也未新增/升级/替换任何依赖；文档引用既有 deepseek/deepseek-flash、htax 环境、既有 CI 日志与测试证据，不引入代码或工具库改动。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本次 diff 只有 §47 文档内容（+27/-6），不含 Java/TypeScript/Vue 源码、方法签名、集合/Map/JSON/Lombok 或格式化改动；§47 仅登记既有提交 4d101ca2 的真实 8 轮/R3 结果、CI 对照与方法级计数，未改变任何实现形态。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本次未修改日志或异常处理代码；文档 §47 如实登记 backend-run.log 的 ERROR 0 与 WARN 21 分类（12 条 ConfirmGate 预期业务、7 条既有 memory fact JSON WARN 与 7 个 JsonParseException 堆栈、1 条 GenerativeFormGuard options 不匹配、1 条 FORM_SCHEMA_REJECTED 安全闸）、frontend-run.log 启动窗口 17 条 proxy error、浏览器 18 条预期 409/pageerror 0，未把既有告警或 CI 失败改写为通过。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本次未修改前端组件、文案模板、滚动或 i18n；文档仅记录真实 Chromium 下 3 次刷新无 PENDING/TOOL_RESULT_UNCERTAIN 幻影、本地段只读 rejected/requiresAction=false、GF 只读回执与零提交值/零选择同步、下一轮可继续对话，以及隐藏 TOOL_FAILED_GENERIC、HTTP 409 旧文案等既有观察项，不引入交互实现改动。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本次未修改 API、SSE、Redis、状态机或并发实现；文档仅引用既有提交 4d101ca2 的真实 SSE 重连（events/{runId}?lastSeq=... 均 200 含 done）、pending 精确终态、A/B 任务与 sid 不变、R3 混合批 entryId 稳定及实时/终态证据，同时登记隐藏调用顺序与 CI 方法级差异，未改变协议或 Redis 设计。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本次未改 UTF-8 编解码、SSE 切帧、截断或字素处理代码；新增内容均为 UTF-8 中文/英文文档文本、既有证据路径与 CI 数字，git diff --cached --check 通过，未引入二次转码、半帧处理或用户可见截断实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官 agent-301 对暂存 2 文件（docs/test-cases/ai-conversation-create-task.md covered + 本 ledger）逐 hunk 复核，并核对独立 DeepSeek 审查 agent-293 doc-deepseek-review-r3.md 与 K3 终审 agent-2240 doc-k3-final-review-r2.md 均 APPROVED；真实 8 轮 8/8 PASS 与 R3 第 1 次 PASS 与 report.md/summary/oracle 一致；后端 194 个带失败/错误类级汇总集合一致，方法级当前/父 610/609（FAILURE 315/314 + ERROR 295/295）、Failures 320/319、Errors 295/295，唯一差异 ContextCompactorTest.eventIdAllocatedOnlyOnCommit（CI 1133 行同毫秒碰撞，本地单点一次 rc=0 Tests run 1/0F/0E/0S、BUILD SUCCESS，类与本批 diff 无关，不归因本批且 CI 仍 failure 不写成 PASS）；前端 100 vs 102 失败文件当前无新增；文档门禁 check-docs-after-doc-update.log 仍既有 8 命中无新增；NOT_RUN 保留基础设施故障、R3 第 2-5 次、多实例/Cluster/滚动/IDEA Inspect 等边界，且本次提交未重跑单测/服务、未将既有结果外推为 CI PASS。"
+        }
+      }
     }
   ]
 }
