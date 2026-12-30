@@ -584,6 +584,62 @@
           "reason": "本次暂存 52 文件（51 条交付清单：24 生产 Java + 25 测试 + 计划 + 统一文档；另 standards ledger 自身），v4 covered 26（24 生产 + 计划 + 文档）；IDEA Reformat 24/24 ok 且 pre/post patch 字节一致；编译命令与日志 submission/compile.log 及既有 416 源实际编译证据；独立审查 review-k31-final-r1.md 与 review-deepseek-trailing-fix.md 均 APPROVED；各组既有 RED/GREEN 证据、既有基线失败与 NOT_RUN 边界未外推，git diff --check 与 check-d6-sync 以最终暂存为准。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:5167052624af4b0bc0decc8f105614ff6379fb5ec164d40778db50bdedfb8141",
+      "status": "reviewed",
+      "reason": "提交官 agent-297（DeepSeek/deepseek-flash）对最终暂存 4 文件逐文件逐 hunk 复核：AiTools.java 仅追加 list_config_defs 描述原句；PromptOnlyAlignmentContractTest.java 同步全文锁与完整句断言；ToolDefinitionConvergenceTest.java 仅更新 list_config_defs desc SHA-256；统一文档 §44 如实登记 RED 14/3F、GREEN 28/0F/0E、编译 416 源 BUILD SUCCESS 与 NOT_RUN，并按 DC-08 将证据绝对路径改为 <EVIDENCE> 占位符。独立审查 review-deepseek-r1.md（agent-293）与 review-k31-final.md（agent-2232）均 APPROVED；IDEA Reformat pre/post patch 一致，v4 covered 2、测试排除 2，指纹按最终暂存实算。",
+      "reviewedAt": "2026-12-30T14:57:17+08:00",
+      "reviewer": "agent-297（DeepSeek/deepseek-flash）提交官；独立审查者 agent-293（DeepSeek/deepseek-flash，review-deepseek-r1.md）与 agent-2232（kimi-code/k3.1-pro，review-k31-final.md）均 APPROVED",
+      "specChanges": [
+        {
+          "change": "恢复 list_config_defs 工具描述中的最终回答完整展示契约：用户明确要求列出全部配置定义时，最终回答必须逐项展示本次返回的全部编码、名称、层级和完整说明，不得省略说明、合并条目或只展示部分条目，数量直接使用权威总数。",
+          "reason": "恢复 2026-12-21 提交 8bd72287 删除的完整展示要求，修复最终答复遗漏配置说明的提示词回归；方案经 plan-review-v2.md 与 review-k31-final.md 批准，并在唯一工具描述来源追加，避免 PromptRulePacks 重复规则。",
+          "impact": "仅影响模型可见 list_config_defs 描述文本及配套契约测试锁与收敛基线 desc SHA-256；listConfigDefs() 查询/排序/行格式/完整说明与空目录分支、其他 16 工具 schema/描述、PromptRulePacks、前端、DB、mapper 均不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "AiTools.java:170 的 list_config_defs @Tool 描述文本块末尾仅追加批准原句，未动 listConfigDefs()、import、方法签名或任何业务实现；IDEA Reformat Code 格式化前后 patch 字节一致，指定 IDEA Maven -DskipTests compile 实际编译 416 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "统一测试文档 §44 登记完整列举（27 项配置定义）契约、实际 RED/GREEN 与编译证据、NOT_RUN 边界；证据定位使用 <EVIDENCE>/workstream-1/ 占位符（DC-08，避免提交绝对路径）；返修轮1 已将未执行的空目录断言从 PASS 移出并单列 NOT_RUN，未虚构覆盖；既有 §1–§43 未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改 AiTools.java 模型可见工具描述中文字串与统一测试文档 §44，无新增/升级依赖、无 import 或工具方法变化；测试文件由 v4 规则排除。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "AiTools.java hunk 仅文本块 description 末尾追加原句，未增删方法/分支/字段/import，空返回、包装类型比较、JSON 显式字段、Long 转换与方法复杂度均未改；IDEA Reformat 后 pre/post patch 一致。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改 catch、日志、异常出口、脱敏或限流；仅描述文本追加与统一测试文档登记。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "统一测试文档 §44 登记完整列举（27 项配置定义）契约与 NOT_RUN 边界；描述要求最终回答逐项展示编码/名称/层级/完整说明且数量用权威总数，不改 ToC 交互、卡片或渲染代码；空目录已单列 NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "无 API/SSE/Redis/并发/状态机/模型调用资源变化；工具 schema 与其他 16 工具描述 hash 不变由 ToolDefinitionConvergenceTest 3 tests GREEN 证实。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "模型可见文本块保持既有段落与缩进，追加中文原句无代理对/字素截断或转码；PromptOnlyAlignmentContractTest 全文精确锁与 ToolDefinitionConvergenceTest desc SHA-256 锁定最终文本。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "对最终暂存 4 文件逐 hunk 复核：生产仅 AiTools.java 描述追加，2 测试同步全文锁/完整句/单 desc hash，文档 §44 登记 RED 14/3F、GREEN 28/0F/0E、编译 416 源 BUILD SUCCESS 及 NOT_RUN；IDEA Reformat pre/post patch 一致、compile.log 实际编译；独立审查 review-deepseek-r1.md 与 review-k31-final.md 均 APPROVED；指纹以最终暂存为准。"
+        }
+      }
     }
   ]
 }

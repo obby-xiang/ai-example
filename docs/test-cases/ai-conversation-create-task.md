@@ -1148,3 +1148,24 @@
 **NOT_RUN 与基线边界**：
 - 本集成阶段未重跑各组测试/编译；全量前后端测试、前端 typecheck/lint/build、E2E/Playwright、真实浏览器、真实模型、服务启动与日志验收、多实例、Redis Cluster、滚动部署，以及 IDEA Reformat/Inspect、standards 记录、pre-commit、提交/推送均为 **NOT_RUN**。
 - 既有基线失败如实保留、不得外推：本批 Task3 的 15 项（`DefinitionSelectionFormTest.secondParkInTheSameRunIsSuppressedByItsOwnRunScopedId`、`theSameTaskNeverPopsASecondForm`；`CreateTaskReferenceResolverTest.createTaskRequiresDefCodesArrayInToolContract`；`SpToolCallingManagerPendingArgumentsTest` 12 项 10F/2E）未修复，不作为本批通过；§42 已登记的既有基线失败（`ai-panel-parts-render.spec.ts` 91 项、`ai-toc-present-20261029.spec.ts` 5 项、`export-filter-ai-panel.spec.ts` 3 项、`AiSessionPurgeRunIndexResidueTest` 10 项、`SessionPurgeGuardFailClosedTest` 1F/3E、`SseChatEmitterReasoningFramesTest.bufferedReasoningFlushesBeforeBodyAndNormalDone`、startup extended 94/9 与 9/1 等）同样未修复。局部通过不能外推为全量/环境通过。
+
+
+## 44. “列出全部配置定义”完整说明展示修复（list-config-defs-description-fix，2026-12-30）
+
+本节登记“列出全部配置定义”最终答复遗漏配置说明的回归修复契约与施工组证据；证据根目录为 `<EVIDENCE>/workstream-1/`。根因系历史提交 `8bd72287` 删除 `list_config_defs` `@Tool` 描述中的最终展示要求，本次仅在该描述末尾恢复方案原文，不改 `PromptRulePacks`、`listConfigDefs()` 实现、工具结果、其他工具、前端、DB 或 mapper。真实模型/浏览器验收由推送后的统一回归任务执行，本组未启动服务。
+
+| 契约项 | 实际测试文件 | 证据日志（绝对路径） | 本次实际结果/边界 |
+| --- | --- | --- | --- |
+| 完整列举契约（全部 27 项配置定义）：用户明确要求列出全部配置定义时，最终回答必须逐项展示本次返回的全部编码、名称、层级和完整说明，不得省略说明、合并条目或只展示部分条目；数量直接使用权威总数 | `backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java:170`；`backend/src/test/java/com/example/configmgr/ai/run/PromptOnlyAlignmentContractTest.java`（`LIST_CONFIG_DEFS_DESCRIPTION` 全文锁 + `listConfigDefsDescriptionSelectsAllMatchesAndInterpretsDirectorySemantics` 完整句断言） | `<EVIDENCE>/workstream-1/red.log:76,77,104,107-109,187-189`（旧描述失配预期 RED）；`.../green.log:76,112,119`（GREEN） | **PASS**（单测/契约层）：描述末尾精确包含并全文锁定方案原句；`PromptOnlyAlignmentContractTest` 11 tests 0F/0E/0S |
+| 工具描述收敛基线：仅 `list_config_defs` description SHA-256 更新为 `7d68f460633aa14cd6b58207b8f9423546f0c9b92c581988e93cf514624eaf64`，schema 与其他 16 个工具描述/基线不变 | `backend/src/test/java/com/example/configmgr/ai/tool/ToolDefinitionConvergenceTest.java`（`EXPECTED_BASELINE`） | `.../red.log:139,140,143,160`（仅该基线失配预期 RED）；`.../green.log:102`（3 tests 0F/0E/0S） | **PASS**：17 工具基线全量重算一致，schema 未变 |
+| 工具结果与描述既有语义不回归：仍按原顺序返回全部 27 项及完整未截断说明；无参、超 50 项与工具 schema 保持原契约 | `AiToolsListConfigDefsMetadataTest`、`AiToolsListConfigDefsTruncationTest`、`AiToolsToolSchemaTest`、`KnownInfoToolDescriptionsTest`（均 `backend/src/test/java/...`） | `.../green.log:78,104,106,108` | **PASS**：4+2+2+6 tests 均 0F/0E/0S；未修改这些测试 |
+| 空目录返回契约（`LIST_CONFIG_DEFS_EMPTY_TEXT`） | `backend/src/test/java/com/example/configmgr/ai/tools/AiToolsControlFlowTest.java:22-25`（未在本批 RED/GREEN 清单） | — | **NOT_RUN**：本轮未执行该类；`AiTools.listConfigDefs()` 空目录分支未被本次 diff 修改（`AiTools.java:177-180` 静态未变），上述四类 GREEN 测试不含空目录断言，不得计入 PASS 覆盖 |
+| 生产代码实际编译覆盖 `AiTools` | `backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java` | `.../compile.log:23,36`（`Compiling 416 source files`、`BUILD SUCCESS`） | **PASS**：删除旧 `AiTools.class` 后 `-DskipTests compile` 重新编译成功，未 clean |
+| TDD 顺序与受影响集合 | RED：`PromptOnlyAlignmentContractTest,ToolDefinitionConvergenceTest`；GREEN：上述两测试类 + `KnownInfoToolDescriptionsTest,AiToolsListConfigDefsMetadataTest,AiToolsListConfigDefsTruncationTest,AiToolsToolSchemaTest` | `.../red.log:247,250`（14 tests，3F/0E/0S，BUILD FAILURE）；`.../green.log:112,119`（28 tests，0F/0E/0S，BUILD SUCCESS） | **PASS**：先测试后生产修改；RED 失败项恰好为描述全文锁、完整句断言与收敛基线 |
+| 真实模型与浏览器“列出全部配置定义”验收（恰好一次 `list_config_defs`，最终回答对账 27 个编码/名称/层级/完整说明与权威总数，截图/原始工具结果/最终文本） | 方案 §5（推送后当前回归任务统一执行） | — | **NOT_RUN**：按方案由推送后真实服务验收执行，本组未启动服务、未调用模型/浏览器，不得以单测冒充 |
+| 服务启动/日志验收、E2E/Playwright、全量前后端测试、多实例/Cluster/滚动、IDEA Reformat/Inspect、standards/pre-commit、提交推送 | — | — | **NOT_RUN**：不在本施工组允许范围，由后续审查/提交流程执行 |
+
+**本次实际改动范围**：仅 `AiTools.java`（描述追加原句）、`PromptOnlyAlignmentContractTest.java`（全文锁与断言同步）、`ToolDefinitionConvergenceTest.java`（仅 `list_config_defs` desc hash）、本测试文档；对应 diff 证据 `<EVIDENCE>/workstream-1/diff.patch`、`.../diff.stat`。既有基线失败边界见 §42/§43，本次未运行全量，不外推为全量通过。
+
+
+**返修轮1说明（2026-12-30）**：针对独立审查 `<EVIDENCE>/workstream-1/review-deepseek.md` 开放问题 1，已从 §44“工具结果与描述既有语义不回归”PASS 行删除“空目录”，并单列“空目录返回契约”**NOT_RUN** 行（唯一断言 `backend/src/test/java/com/example/configmgr/ai/tools/AiToolsControlFlowTest.java:22-25` 不在本批 RED/GREEN 六类清单，所引四类既有测试不含空目录断言）；生产/测试代码未改、未重跑测试、`red.log`/`green.log`/`compile.log` 保持不变。开放问题 2 在仓外 `report.md` 补齐功能逻辑变化清单四项并同步七域自检。
