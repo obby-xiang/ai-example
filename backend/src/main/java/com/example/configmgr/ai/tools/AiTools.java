@@ -232,7 +232,8 @@ public class AiTools {
         StringBuilder sb = new StringBuilder();
         sb.append("页面：").append(ContextBuilder.pageLabel(page)).append("\n");
         if (taskId == null) {
-            sb.append("当前未打开任何任务；本结果不含任务、作业或文件信息。");
+            sb.append("当前未打开任何任务；本结果不含任务、作业或文件信息。\n");
+            appendReviewReadiness(sb, null);
             return sb.toString();
         }
         Task task = taskService.findById(taskId);
@@ -242,8 +243,35 @@ public class AiTools {
         appendLatestJob(sb, taskId);
         appendExportFiles(sb, taskId);
         appendSelection(sb, task);
+        appendReviewReadiness(sb, task);
         appendConfirmedFilter(sb, task);
         return sb.toString();
+    }
+
+    private void appendReviewReadiness(StringBuilder sb, Task task) {
+        ReviewService.ReviewReadiness readiness = reviewReadinessOf(task);
+        sb.append("reviewStatus: ").append(task == null || task.getReviewStatus() == null
+                ? "无" : task.getReviewStatus().name()).append("\n");
+        sb.append("reviewerId: ").append(task == null ? "无" : Objects.toString(task.getReviewerId(), "无")).append("\n");
+        sb.append("reviewerName: ").append(task == null ? "无"
+                : StringUtils.defaultIfBlank(task.getReviewerName(), "无")).append("\n");
+        sb.append("submitterId: ").append(task == null ? "无"
+                : Objects.toString(task.getSubmitterId(), "无")).append("\n");
+        sb.append("reviewPrecheckJobId: ").append(task == null ? "无"
+                : Objects.toString(task.getReviewPrecheckJobId(), "无")).append("\n");
+        sb.append("reviewReady: ").append(readiness.ready()).append("\n");
+        sb.append("reviewBlockReason: ").append(readiness.blockReason().name()).append("\n");
+    }
+
+    private ReviewService.ReviewReadiness reviewReadinessOf(Task task) {
+        if (task == null || task.getType() != Task.TaskType.IMPORT) {
+            return ReviewService.ReviewReadiness.notImport();
+        }
+        if (this.reviewService == null) {
+            return ReviewService.ReviewReadiness.blocked(ReviewService.ReviewBlockReason.NOT_IMPORT,
+                    ErrorCodes.REVIEW_STATE_INVALID);
+        }
+        return this.reviewService.reviewReadiness(task);
     }
 
     private void appendLatestJob(StringBuilder sb, Long taskId) {
@@ -458,7 +486,7 @@ public class AiTools {
      * 任务号只取当前权威任务上下文。
      */
     @Tool(name = AiToolNames.START_REVIEW, description = """
-            当用户在导入任务中明确要求“提交复核/提交审核/进入复核”时调用，实际提交复核动作；本工具不接受任何业务参数，不得从对话提取或传递审核人，复核人只能由宿主复核表单选择并由用户明确提交。任务号只取当前任务上下文，不接受任务号参数。只有宿主表单提交后真实分配成功才返回权威结果；重复提交（任务已分配、已受理或不允许当前操作的状态）按任务状态失败关闭（REVIEW_STATE_INVALID 等），不重复执行分配；不创建任务、不启动作业。空候选可查看并取消但不可提交；非候选、自提名、空值、类型错误、任务锁定/取消/已发布、预检失效、在途冲突和输入快照漂移均失败关闭；携带任何业务参数预检失败关闭，不进入确认卡或分配。\
+            仅在当前 IMPORT 任务 reviewReady=true（当前轮次有效 PRECHECK 为 COMPLETED 且错误数为 0、尚未分配复核、输入快照未漂移、无存活 runner）且用户明确要求“提交复核/提交审核/进入复核”时调用，实际提交复核动作；调用前先读取 get_workspace_state 核对 reviewReady 与 reviewBlockReason（当前工作区已给出或同一会话已有当前权威值时可直接使用），reviewReady=false 时不得调用，并按 reviewBlockReason 说明当前状态与下一步：PENDING_REVIEW/APPROVED 说明待复核/已通过，无需重复提交；PUBLISHED/CANCELLED 说明已发布/已取消，不重试；NO_PRECHECK/PRECHECK_PENDING/PRECHECK_RUNNING 先完成预检或等待预检完成；PRECHECK_FAILED/PRECHECK_ERRORS 重新完成有效预检；STALE_ROUND/INPUT_DRIFT 重新预检或核对输入；IN_FLIGHT 等待当前执行结束；NOT_IMPORT 说明当前任务不支持复核。本工具不接受任何业务参数，不得从对话提取或传递审核人，复核人只能由宿主复核表单选择并由用户明确提交。任务号只取当前任务上下文，不接受任务号参数。只有宿主表单提交后真实分配成功才返回权威结果；重复提交（任务已分配、已受理或不允许当前操作的状态）按任务状态失败关闭（REVIEW_STATE_INVALID 等），不重复执行分配；不创建任务、不启动作业。空候选可查看并取消但不可提交；非候选、自提名、空值、类型错误、任务锁定/取消/已发布、预检失效、在途冲突和输入快照漂移均失败关闭；携带任何业务参数预检失败关闭，不进入确认卡或分配。\
             """)
     @ToolScope("task:IMPORT")
     @ToolRisk(ToolMeta.RiskLevel.DANGER)
@@ -584,8 +612,9 @@ public class AiTools {
      */
     @Tool(name = AiToolNames.DOWNLOAD_EXPORT_FILES, description = """
             仅在用户明确要求下载当前 EXPORT 任务已有导出文件时使用；导出、筛选、创建、准备配置或查看文件清单不等于下载。1 个编码生成单文件 xlsx，2 个及以上编码打包为一个 zip，不启动新导出。
+            调用前先读取 get_workspace_state 核对当前任务类型、导出文件清单与最近作业；仅当当前任务为 EXPORT、导出文件清单非空且包含全部请求 defCodes、最近作业不是 PENDING/RUNNING 时才调用本工具；任一条件不满足时不得调用，直接说明当前状态、可用编码与下一步（无导出文件、作业尚未完成或可用编码）。
             下载对象以当前 <workspace_state> 中的任务号（context.taskId）为准；用户说“这个/当前/本任务”时不得改用历史消息、工具结果或任务列表中较新的任务号。用户明确指定其他 EXPORT 任务时，先调用 navigate_to(page="export", taskId=目标任务) 打开并刷新当前工作区后再调用本工具。
-            可用性以当前导出文件清单和预检回执为准；FAILED 任务已生成的部分文件可能可下载，任务/作业状态本身不构成文件事实或下载授权。当前有导出作业运行时，预检会拒绝本次调用并说明原因。浏览器只确认是否发起，落盘结局未确认时不得宣称已保存。\
+            可用性以当前导出文件清单和预检回执为准；FAILED 任务已生成的部分文件可能可下载，任务/作业状态本身不构成文件事实或下载授权。浏览器只确认是否发起，落盘结局未确认时不得宣称已保存。\
             """)
     @ToolScope(AiToolNames.SCOPE_EXPORT_EXECUTION)
     @ToolRisk(ToolMeta.RiskLevel.READ)

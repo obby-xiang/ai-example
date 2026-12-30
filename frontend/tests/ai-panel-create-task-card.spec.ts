@@ -665,3 +665,225 @@ describe('create_task 确认卡：任务类型单行与 IMPORT 摘要防御', ()
     }
   })
 })
+
+describe('create_task 操作提示只读隐藏与业务影响对照', () => {
+  const CONSEQUENCE = '不会立即开始导出。'
+  const EXPORT_ARGS = '{"taskType":"EXPORT","title":"月报"}'
+  const IMPORT_ARGS = '{"taskType":"IMPORT","title":"导入任务"}'
+  const EXPORT_PREFLIGHT = {
+    ...CREATE_PREFLIGHT,
+    target: {type: 'EXPORT', title: '月报'},
+    configSummary: 'MERP_HTAX_SS_140（税则配置）',
+    conditionSummary: '计税单元：0021'
+  } as unknown as ToolPreflight
+  const IMPORT_PREFLIGHT = {
+    ...CREATE_PREFLIGHT,
+    target: {type: 'IMPORT', title: '导入任务'},
+    impact: '将创建 IMPORT 任务「导入任务」（创建≠执行，不启动作业）',
+    configSummary: 'COUNTRY（国家）',
+    conditionSummary: '不适用（导入任务不使用导出筛选条件）'
+  } as unknown as ToolPreflight
+
+  it('pending 与 submitting 继续显示“不会立即开始导出。”且提交中按钮保持禁用', async () => {
+    const pendingId = 'c-consequence-pending'
+    const pending = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: pendingId,
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: EXPORT_ARGS,
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: EXPORT_PREFLIGHT
+      })
+    ])
+    expect(pending.get('[data-testid="gate-consequence"]').text()).toBe(CONSEQUENCE)
+    expect(pending.find('[data-testid="gate-syncing"]').exists()).toBe(false)
+    expect(pending.get('[data-testid="gate-actions"]').text()).toContain('批准')
+    expect(pending.get('[data-testid="gate-actions"]').text()).toContain('拒绝')
+    pending.unmount()
+
+    const submittingId = 'c-consequence-submitting'
+    const store = useAiStore()
+    store.gateSubmissions = {
+      [submittingId]: {decision: 'approved', submittedAt: 1, syncing: false}
+    }
+    const submitting = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: submittingId,
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'pending',
+        args: EXPORT_ARGS,
+        timeoutSeconds: 120,
+        requiresAction: true,
+        preflight: EXPORT_PREFLIGHT
+      })
+    ])
+    expect(submitting.get('[data-testid="gate-consequence"]').text()).toBe(CONSEQUENCE)
+    expect(submitting.find('[data-testid="gate-syncing"]').exists()).toBe(true)
+    const actions = submitting.get('[data-testid="gate-actions"]')
+    expect(actions.text()).toContain('同步中…')
+    for (const button of actions.findAll('button')) {
+      expect(button.attributes('disabled')).toBeDefined()
+    }
+    submitting.unmount()
+  })
+
+  it('EXPORT approved/running/succeeded/failed/rejected/cancelled/stopped 只读均无 ro-consequence，保留权威结果、卡头状态与 ro-rows', async () => {
+    const cases = [
+      {name: 'approved', status: 'running', decision: 'approved', badge: '已批准', result: '已创建导出任务 #12', stopped: false},
+      {name: 'running', status: 'running', decision: undefined, badge: '已批准', result: '已创建导出任务 #12', stopped: false},
+      {name: 'succeeded', status: 'succeeded', decision: 'approved', badge: '已批准', result: '已创建导出任务 #12', stopped: false},
+      {name: 'failed', status: 'failed', decision: 'approved', badge: '已批准', result: '创建任务失败', stopped: false},
+      {name: 'rejected', status: 'rejected', decision: 'rejected', badge: '已拒绝', result: '未创建任务', stopped: false},
+      {name: 'cancelled', status: 'cancelled', decision: 'cancel', badge: '已取消', result: '未创建任务', stopped: false},
+      {name: 'stopped', status: 'cancelled', decision: 'cancel', badge: '已取消', result: '未创建任务', stopped: true}
+    ] as const
+    let index = 0
+    for (const item of cases) {
+      const id = `c-readonly-${item.name}-${index++}`
+      const message = hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: id,
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: item.status,
+        decision: item.decision,
+        args: EXPORT_ARGS,
+        result: item.result,
+        requiresAction: false,
+        preflight: EXPORT_PREFLIGHT
+      } as ToolPart)
+      if (item.stopped) {
+        message.stopped = true
+      }
+      const wrapper = await mountPanel([message])
+      const stored = useAiStore().messages[0]!.parts.find(
+          (part): part is ToolPart => part.kind === 'tool' && part.toolCallId === id)
+      expect(stored?.result, id).toBe(item.result)
+      expect(wrapper.get(`[data-testid="ro-badge-${id}"]`).text(), id).toBe(item.badge)
+      const rows = wrapper.get(`[data-testid="ro-rows-${id}"]`).text()
+      expect(rows, id).toContain('导出配置')
+      expect(rows, id).toContain('MERP_HTAX_SS_140（税则配置）')
+      expect(rows, id).toContain('计税单元：0021')
+      expect(wrapper.find(`[data-testid="ro-consequence-${id}"]`).exists(), id).toBe(false)
+      expect(wrapper.find('[data-testid^="ro-consequence-"]').exists(), id).toBe(false)
+      expect(wrapper.text(), id).not.toContain(CONSEQUENCE)
+      wrapper.unmount()
+    }
+  })
+
+  it('历史恢复的 create_task EXPORT 同样无 ro-consequence 且业务结果保留', async () => {
+    const summaryPreflight = {
+      target: {type: 'EXPORT', title: '月报'},
+      impact: '将创建 EXPORT 任务「月报」',
+      configSummary: 'MERP_HTAX_SS_140（税则配置）',
+      conditionSummary: '计税单元：0021'
+    } as unknown as ToolPreflight
+    for (let round = 0; round < 2; round++) {
+      const id = `c-history-readonly-${round}`
+      const wrapper = await mountPanel([
+        hitlMessage({
+          kind: 'tool',
+          seg: 0,
+          toolCallId: id,
+          name: 'create_task',
+          kind2: 'CONFIRM',
+          status: 'succeeded',
+          decision: 'approved',
+          args: EXPORT_ARGS,
+          result: '已创建导出任务 #12',
+          requiresAction: false,
+          preflight: summaryPreflight
+        } as ToolPart)
+      ])
+      expect(wrapper.get(`[data-testid="ro-badge-${id}"]`).text()).toBe('已批准')
+      expect(wrapper.get(`[data-testid="ro-rows-${id}"]`).text()).toContain('MERP_HTAX_SS_140（税则配置）')
+      expect(wrapper.find(`[data-testid="ro-consequence-${id}"]`).exists()).toBe(false)
+      expect(wrapper.find('[data-testid^="ro-consequence-"]').exists()).toBe(false)
+      expect(useAiStore().messages[0]!.parts.find(
+          (part): part is ToolPart => part.kind === 'tool' && part.toolCallId === id)?.result)
+          .toBe('已创建导出任务 #12')
+      wrapper.unmount()
+    }
+  })
+
+  it('IMPORT 创建卡只读无 ro-consequence；Excel 只读仍保留 preflight.impact', async () => {
+    const importId = 'c-import-readonly-consequence'
+    const importWrapper = await mountPanel([
+      hitlMessage({
+        kind: 'tool',
+        seg: 0,
+        toolCallId: importId,
+        name: 'create_task',
+        kind2: 'CONFIRM',
+        status: 'succeeded',
+        decision: 'approved',
+        args: IMPORT_ARGS,
+        result: '已创建导入任务 #12',
+        requiresAction: false,
+        preflight: IMPORT_PREFLIGHT
+      } as ToolPart)
+    ])
+    expect(importWrapper.get(`[data-testid="ro-badge-${importId}"]`).text()).toBe('已批准')
+    expect(importWrapper.get(`[data-testid="ro-rows-${importId}"]`).text()).toContain('COUNTRY（国家）')
+    expect(importWrapper.find('[data-testid^="ro-consequence-"]').exists()).toBe(false)
+    importWrapper.unmount()
+
+    const excelCases = [
+      {
+        name: 'excel_edit',
+        target: {workbookId: '7:DEMO', workbookName: '演示配置', sheetName: 'Sheet1', sheetIndex: 0},
+        impact: '批准后将在当前 Workbook 按上述操作顺序编辑普通数据；执行前仍会复核公式、合并、实例与版本。'
+      },
+      {
+        name: 'excel_replace',
+        target: {workbookId: '7:DEMO', workbookName: '演示配置', sheetName: 'Sheet1', sheetIndex: 0},
+        impact: '批准后将在当前 Workbook 按上述条件执行替换；执行前仍会复核记录与版本。'
+      },
+      {
+        name: 'excel_history',
+        target: {workbookId: '7:DEMO', workbookName: '演示配置', sheetName: 'Sheet1', sheetIndex: 0, action: 'UNDO', steps: 1},
+        impact: '批准后将在当前 Workbook 按 AI 编辑计划撤销或恢复；执行前仍会核对计划前后状态。'
+      }
+    ]
+    let index = 0
+    for (const item of excelCases) {
+      const id = `c-excel-consequence-${index++}`
+      const wrapper = await mountPanel([
+        hitlMessage({
+          kind: 'tool',
+          seg: 0,
+          toolCallId: id,
+          name: item.name,
+          kind2: 'CONFIRM',
+          status: 'succeeded',
+          decision: 'approved',
+          args: '{}',
+          result: '已执行',
+          requiresAction: false,
+          preflight: {
+            target: item.target,
+            checks: [],
+            impact: item.impact,
+            conditionSummary: null,
+            publishMode: null,
+            reportHash: `hash-${id}`
+          } as unknown as ToolPreflight
+        } as ToolPart)
+      ])
+      expect(wrapper.get(`[data-testid="ro-badge-${id}"]`).text(), id).toBe('已批准')
+      expect(wrapper.get(`[data-testid="ro-rows-${id}"]`).text(), id).toContain('演示配置 (7:DEMO)')
+      expect(wrapper.get(`[data-testid="ro-consequence-${id}"]`).text(), id).toBe(item.impact)
+      expect(wrapper.text(), id).not.toContain(CONSEQUENCE)
+      wrapper.unmount()
+    }
+  })
+})

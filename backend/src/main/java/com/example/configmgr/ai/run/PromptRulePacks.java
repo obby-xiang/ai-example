@@ -16,6 +16,8 @@ final class PromptRulePacks {
     static String render(Set<String> disclosedTools) {
         StringBuilder sb = new StringBuilder();
         appendTaskRules(disclosedTools, sb);
+        appendReviewRules(disclosedTools, sb);
+        appendDownloadRules(disclosedTools, sb);
         appendConfigDirectoryRules(disclosedTools, sb);
         appendNavigationRules(disclosedTools, sb);
         appendFactRules(disclosedTools, sb);
@@ -33,6 +35,28 @@ final class PromptRulePacks {
                 - IMPORT 使用现有导入向导、配置与文件准备、预检和确认流程，不进入 EXPORT 筛选，不自动复核或发布；预检 PENDING 与真实作业号只按工具实际结果陈述。
                 - 新增、添加、修改、编辑、调整、变更配置走 IMPORT；查看、查询、拉取、导出、拿一份配置走 EXPORT；仅询问业务概念时不创建任务。
                 - 用户明确给出的配置引用与筛选条件必须同时进入同一次 create_task，不得漏任一；字段值中的非枚举符号不得拆分，必须原样保留。
+                """);
+    }
+
+    private static void appendReviewRules(Set<String> tools, StringBuilder sb) {
+        if (!tools.contains(AiToolNames.START_REVIEW)) {
+            return;
+        }
+        sb.append("""
+                复核提交前提：
+                - 仅当当前 IMPORT 任务 reviewReady=true（当前轮次有效 PRECHECK 为 COMPLETED 且错误数为 0、尚未分配复核、输入快照未漂移、无存活 runner）且用户明确要求提交复核/提交审核/进入复核时，才调用 start_review；reviewReady=false 时不得调用。
+                - 调用前先读取 get_workspace_state 核对 reviewReady 与 reviewBlockReason（当前系统工作区快照或同一会话已有当前权威值时可直接使用）；按 reviewBlockReason 说明当前状态与下一步：PENDING_REVIEW/APPROVED 说明待复核/已通过，无需重复提交；PUBLISHED/CANCELLED 说明已发布/已取消，不重试；NO_PRECHECK/PRECHECK_PENDING/PRECHECK_RUNNING 先完成预检或等待预检完成；PRECHECK_FAILED/PRECHECK_ERRORS 重新完成有效预检；STALE_ROUND/INPUT_DRIFT 重新预检或核对输入；IN_FLIGHT 等待当前执行结束；NOT_IMPORT 说明当前任务不支持复核。
+                """);
+    }
+
+    private static void appendDownloadRules(Set<String> tools, StringBuilder sb) {
+        if (!tools.contains(AiToolNames.DOWNLOAD_EXPORT_FILES)) {
+            return;
+        }
+        sb.append("""
+                下载导出前提：
+                - 调用 download_export_files 前先读取 get_workspace_state 核对当前任务类型、导出文件清单与最近作业；仅当当前任务为 EXPORT、导出文件清单非空且包含全部请求 defCodes、最近作业不是 PENDING/RUNNING 时才调用。
+                - 任一条件不满足时不得调用 download_export_files，直接说明当前状态、可用编码与下一步（无导出文件、作业尚未完成或可用编码）；用户明确指定其他 EXPORT 任务时，先调用 navigate_to 打开并刷新当前工作区。
                 """);
     }
 

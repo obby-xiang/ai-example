@@ -174,6 +174,23 @@ class AiToolsInvocationTest {
                 .contains(SYS_PARAM);
     }
 
+    @Test
+    void workspaceStateExposesReviewReadinessAndNeverFakesReadyForExportOrNoBinding() {
+        assertThat(aiTools.getWorkspaceState(null))
+                .contains("reviewStatus: 无", "reviewerId: 无", "reviewerName: 无", "submitterId: 无",
+                        "reviewPrecheckJobId: 无", "reviewReady: false", "reviewBlockReason: NOT_IMPORT");
+
+        Task export = taskService.create(Task.TaskType.EXPORT, "workspace-review-export");
+        assertThat(aiTools.getWorkspaceState(export.getId()))
+                .contains("reviewStatus: 无", "reviewReady: false", "reviewBlockReason: NOT_IMPORT")
+                .doesNotContain("reviewBlockReason: READY");
+
+        Task importTask = taskService.create(Task.TaskType.IMPORT, "workspace-review-import");
+        assertThat(aiTools.getWorkspaceState(importTask.getId()))
+                .contains("reviewStatus: 无", "reviewerId: 无", "reviewerName: 无", "submitterId: 无",
+                        "reviewPrecheckJobId: 无", "reviewReady: false", "reviewBlockReason: NO_PRECHECK");
+    }
+
     // ── 用例 3：create_task 创建即落库，并给出下一个动作 ──
 
     @Test

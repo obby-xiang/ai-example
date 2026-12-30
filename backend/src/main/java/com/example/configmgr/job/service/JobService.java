@@ -133,6 +133,35 @@ public class JobService {
     }
 
     /**
+     * 复核就绪只读检查的 runner 存活状态：存活、无存活或状态未知（Redis/读失败）。
+     */
+    public enum RunnerState {
+        ALIVE,
+        NONE,
+        UNKNOWN
+    }
+
+    /**
+     * 只读查询任务是否存在存活 runner；Redis/读失败不伪装成无存活，返回 UNKNOWN 由调用方上抛失败关闭。
+     */
+    public RunnerState runnerState(Long taskId) {
+        if (taskId == null) {
+            return RunnerState.NONE;
+        }
+        for (Job existing : jobRepository.findByTaskId(taskId)) {
+            try {
+                if (heartbeatRegistry.isRunnerAlive(existing.getId())) {
+                    return RunnerState.ALIVE;
+                }
+            } catch (JobHeartbeatRegistry.RunnerActiveStateUnavailableException e) {
+                log.warn("Runner state is unavailable for review readiness taskId={} jobId={}", taskId, existing.getId(), e);
+                return RunnerState.UNKNOWN;
+            }
+        }
+        return RunnerState.NONE;
+    }
+
+    /**
      * 旧 runner 仍存活时的只读冲突口径（AI 预检与执行前复核共用；无冲突返回 {@code null}）。
      */
     public ConflictException runnerConflict(Long taskId) {

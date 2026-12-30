@@ -258,13 +258,38 @@ function failedPreflight(): ToolPreflight {
       code: 'REVIEW_ASSIGNMENT',
       name: '复核提交条件',
       pass: false,
-      detail: '当前任务状态不允许提交复核',
+      detail: 'start_review 不接受业务参数；复核人只能由宿主复核表单选择并提交',
       args: { taskId: '3', precheckJobId: '41', errorCode: 'REVIEW_STATE_INVALID' }
     }]
   } as unknown as ToolPreflight
 }
 
 const PRECHECK_FAILED_SUMMARY = '本次操作未执行，请先完成以下准备：\n- 当前操作的前置条件尚未满足'
+
+function historySilentReviewConflict(): Record<string, unknown> {
+  return {
+    sessionId: SESSION,
+    count: 2,
+    total: '2',
+    hasMore: false,
+    revision: '0',
+    events: [],
+    messages: [
+      { type: 'USER', text: '提交复核' },
+      {
+        type: 'ASSISTANT',
+        text: '任务已提交复核（PENDING_REVIEW），当前待复核，无需重复提交。',
+        runId: RUN,
+        entryId: 'entry-sr-silent',
+        segments: [{
+          kind: 'text',
+          text: '任务已提交复核（PENDING_REVIEW），当前待复核，无需重复提交。',
+          seq: '11'
+        }]
+      }
+    ]
+  }
+}
 
 function historyPrecheckFailed(): Record<string, unknown> {
   return {
@@ -1443,8 +1468,8 @@ describe('刷新恢复：同一张 start_review 卡，不重调模型、不重�
   }, 20000)
 })
 
-describe('PRECHECK_FAILED 预检失败关闭：不形成有效确认卡，显示真实失败原因', () => {
-  it('历史 PRECHECK_FAILED（failed 无 decision）：不渲染 start_review 表单/控件，显示预检失败摘要', async () => {
+describe('PRECHECK_FAILED 可见失败通道（非法参数/基础设施不可用）：不形成有效确认卡，显示真实失败原因', () => {
+  it('历史 PRECHECK_FAILED（非法参数可见失败，failed 无 decision）：不渲染 start_review 表单/控件，显示预检失败摘要', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
     api.history.mockResolvedValue(historyPrecheckFailed())
@@ -1516,6 +1541,31 @@ describe('PRECHECK_FAILED 预检失败关闭：不形成有效确认卡，显示
     expect(body.attributes('style') ?? '').not.toContain('display: none')
     expect(body.text()).toContain('本次操作未执行，请先完成以下准备：')
     expect(body.text()).toContain('当前操作的前置条件尚未满足')
+    wrapper.unmount()
+  }, 20000)
+
+  it('预期复核状态冲突静默：历史无 start_review 工具段 ⇒ 无确认卡/失败卡、不复活、零 confirm/chat', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    api.history.mockResolvedValue(historySilentReviewConflict())
+    api.runsCurrent.mockResolvedValue(snapshot([]))
+
+    await store.loadHistory()
+    await flushPromises()
+
+    expect(findPart('sr-fail')).toBeNull()
+    expect(store.messages.flatMap((message) => message.parts)
+      .some((part) => part.kind === 'tool' && part.name === 'start_review')).toBe(false)
+
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-testid="start-review-card"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tool-card-sr-fail"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-submit"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('任务已提交复核（PENDING_REVIEW），当前待复核，无需重复提交。')
+    expect(api.confirm).not.toHaveBeenCalled()
+    expect(api.chat).not.toHaveBeenCalled()
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
     wrapper.unmount()
   }, 20000)
 })

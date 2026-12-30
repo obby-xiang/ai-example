@@ -19,6 +19,7 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.ai.tools.AiTools;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.ReviewService;
 import org.junit.jupiter.api.AfterEach;
@@ -26,11 +27,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.DefaultToolDefinition;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 
 import java.util.ArrayList;
@@ -40,10 +45,12 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -142,6 +149,11 @@ class SpToolCallingManagerReviewAssignmentTest {
         assertThat(pending.getOutcome()).isEqualTo(ToolOutcome.FAILED.wire());
         assertThat(pending.getCode()).isEqualTo(ToolOutcome.CODE_PRECHECK_FAILED);
         assertThat(pending.isExecuted()).isFalse();
+        assertThat(pending.isTranscriptSegmentRequired()).isTrue();
+        assertThat(pending.getResultText()).contains("start_review 不接受业务参数");
+        assertThat(pending.getPreflight().toString()).doesNotContain("reviewBlockReason");
+        verify(this.emitter, times(1)).toolStart(any());
+        verify(this.emitter, times(1)).toolResult(any(PendingToolCall.class), anyBoolean(), anyString());
         verify(this.reviewService, never()).inspectAssignment(any(), any());
         verify(this.reviewService, never()).assignReviewer(any(), any());
         verify(this.gate, never()).awaitDecision(eq(RUN_ID), any(PendingToolCall.class));
@@ -228,6 +240,125 @@ class SpToolCallingManagerReviewAssignmentTest {
         assertThat(text).contains("\"taskId\":\"61\"").contains("\"reviewerId\":\"102\"")
                 .contains("\"reviewStatus\":\"PENDING_REVIEW\"");
         verify(this.reviewService).assignReviewer(TASK_ID, 102L);
+    }
+
+    @Test
+    void expectedReviewStateConflictIsSilentForSingleToolAndKeepsModelReason() {
+        ToolPreflightService preflight = mock(ToolPreflightService.class);
+        ToolPreflightService.PreflightReport report = reviewBlockedReport("PENDING_REVIEW",
+                "任务已提交复核，当前待复核，无需重复提交");
+        when(preflight.inspect(eq(AiToolNames.START_REVIEW), eq("{}"), any(AiContext.class), any(), any(),
+                anyBoolean())).thenReturn(report);
+        SpToolCallingManager silentManager = managerWithPreflight(preflight);
+
+        org.springframework.ai.model.tool.ToolExecutionResult result = silentManager.executeToolCalls(
+                prompt(), response("{}"));
+
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+        assertThat(pending.getOutcome()).isEqualTo(ToolOutcome.FAILED.wire());
+        assertThat(pending.getCode()).isEqualTo(ToolOutcome.CODE_PRECHECK_FAILED);
+        assertThat(pending.isExecuted()).isFalse();
+        assertThat(pending.isTranscriptSegmentRequired()).isFalse();
+        assertThat(pending.getResultText()).contains("任务已提交复核，当前待复核，无需重复提交")
+                .doesNotContain("修正后重试", "重新上传");
+        assertThat(result.conversationHistory()).anySatisfy(message -> assertThat(message).isInstanceOfSatisfying(
+                ToolResponseMessage.class, tool -> assertThat(tool.getResponses()).singleElement().satisfies(
+                        response -> assertThat(response.responseData()).contains("任务已提交复核"))));
+        verify(this.emitter, never()).toolStart(any());
+        verify(this.emitter, never()).toolResult(any(PendingToolCall.class), anyBoolean(), anyString());
+        verify(this.emitter, never()).suspended(any(), anyString(), anyString(), anyString());
+        verify(this.gate, never()).awaitDecision(anyString(), any());
+        verify(this.reviewService, never()).inspectAssignment(any(), any());
+        verify(this.reviewService, never()).assignReviewer(any(), any());
+    }
+
+    @Test
+    void mixedWorkspaceAndSilentReviewBatchEmitsOnlyWorkspaceCard() {
+        ToolPreflightService preflight = mock(ToolPreflightService.class);
+        when(preflight.inspect(eq(AiToolNames.START_REVIEW), eq("{}"), any(AiContext.class), any(), any(),
+                anyBoolean())).thenReturn(reviewBlockedReport("PENDING_REVIEW",
+                "任务已提交复核，当前待复核，无需重复提交"));
+        SpToolCallingManager silentManager = managerWithPreflight(preflight);
+        ToolCallback workspaceCallback = mock(ToolCallback.class);
+        when(workspaceCallback.getToolMetadata()).thenReturn(ToolMetadata.builder().build());
+        when(workspaceCallback.getToolDefinition()).thenReturn(new DefaultToolDefinition(
+                AiToolNames.GET_WORKSPACE_STATE, "工作区快照", "{\"type\":\"object\"}"));
+        when(workspaceCallback.call("{}")).thenReturn("reviewReady: false\nreviewBlockReason: PENDING_REVIEW");
+        Prompt mixedPrompt = mixedPrompt(workspaceCallback);
+
+        org.springframework.ai.model.tool.ToolExecutionResult result = silentManager.executeToolCalls(
+                mixedPrompt, mixedResponse());
+
+        PendingToolCall reviewPending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(reviewPending.isTranscriptSegmentRequired()).isFalse();
+        assertThat(reviewPending.getResultText()).contains("任务已提交复核");
+        verify(this.emitter, times(1)).toolStart(org.mockito.ArgumentMatchers.argThat(
+                pending -> pending != null && AiToolNames.GET_WORKSPACE_STATE.equals(pending.getName())));
+        verify(this.emitter, never()).toolStart(org.mockito.ArgumentMatchers.argThat(
+                pending -> pending != null && AiToolNames.START_REVIEW.equals(pending.getName())));
+        verify(this.emitter, times(1)).toolResult(org.mockito.ArgumentMatchers.argThat(
+                pending -> pending != null && AiToolNames.GET_WORKSPACE_STATE.equals(pending.getName())),
+                anyBoolean(), anyString());
+        verify(this.emitter, never()).toolResult(org.mockito.ArgumentMatchers.argThat(
+                pending -> pending != null && AiToolNames.START_REVIEW.equals(pending.getName())),
+                anyBoolean(), anyString());
+        assertThat(result.conversationHistory()).anySatisfy(message -> assertThat(message).isInstanceOfSatisfying(
+                ToolResponseMessage.class, tool -> assertThat(tool.getResponses()).extracting(
+                        ToolResponseMessage.ToolResponse::id).contains("call-ws-1", CALL_ID)));
+    }
+
+    @Test
+    void invalidReviewerArgumentsAndInfrastructureFailureRemainVisibleFailures() {
+        ToolPreflightService preflight = mock(ToolPreflightService.class);
+        when(preflight.inspect(eq(AiToolNames.START_REVIEW), eq("{}"), any(AiContext.class), any(), any(),
+                anyBoolean())).thenThrow(new IllegalStateException("Redis unavailable"));
+        SpToolCallingManager failingManager = managerWithPreflight(preflight);
+
+        failingManager.executeToolCalls(prompt(), response("{}"));
+
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
+        assertThat(pending.getCode()).isEqualTo(ToolOutcome.CODE_PRECHECK_UNAVAILABLE);
+        assertThat(pending.isTranscriptSegmentRequired()).isTrue();
+        verify(this.emitter, times(1)).toolStart(any());
+        verify(this.emitter, times(1)).toolResult(any(PendingToolCall.class), anyBoolean(), anyString());
+    }
+
+    private SpToolCallingManager managerWithPreflight(ToolPreflightService preflight) {
+        return new SpToolCallingManager(this.store, this.registry, this.gate, this.toolRegistry,
+                new MessageJsonCodec(), mock(ToolActivityBeacon.class), this.cancellations,
+                new ToolResultLimiter(this.properties), List.of(), preflight, null, null, null, this.properties, null);
+    }
+
+    private static ToolPreflightService.PreflightReport reviewBlockedReport(String blockReason, String detail) {
+        return new ToolPreflightService.PreflightReport(false,
+                Map.of("review", Map.of("taskId", "61", "options", List.of())),
+                List.of(ToolPreflightService.PreflightReport.check(
+                        ToolPreflightService.CheckCode.REVIEW_ASSIGNMENT, false,
+                        Map.of("taskId", "61", "errorCode", ErrorCodes.REVIEW_STATE_INVALID,
+                                "reviewBlockReason", blockReason),
+                        detail)),
+                "", null, null, null, "review-blocked-hash");
+    }
+
+    private static Prompt mixedPrompt(ToolCallback workspaceCallback) {
+        ToolCallingChatOptions options = ToolCallingChatOptions.builder()
+                .toolContext(Map.of("runId", RUN_ID))
+                .toolCallbacks(List.of(workspaceCallback))
+                .build();
+        return new Prompt(List.of(new UserMessage("提交复核")), options);
+    }
+
+    private static ChatResponse mixedResponse() {
+        AssistantMessage assistant = AssistantMessage.builder()
+                .toolCalls(List.of(
+                        new AssistantMessage.ToolCall("call-ws-1", "function",
+                                AiToolNames.GET_WORKSPACE_STATE, "{}"),
+                        new AssistantMessage.ToolCall(CALL_ID, "function",
+                                AiToolNames.START_REVIEW, "{}")))
+                .build();
+        return new ChatResponse(List.of(new Generation(assistant)));
     }
 
     private static Prompt prompt() {

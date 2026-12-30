@@ -86,11 +86,16 @@ class AiToolsToolSchemaTest {
         assertThat(propertyNames).as("start_review 不得暴露 reviewerId 或任何业务参数").isEmpty();
         assertThat(document.path("required").size()).as("start_review 不得要求模型业务参数").isZero();
         assertThat(startReview.getToolDefinition().description())
-                .as("模型只触发动作，不提取/传递复核人，也不接受预填；仅真实分配成功返回权威结果，重复提交失败关闭")
+                .as("模型仅在 reviewReady=true 且用户明确要求时调用；不可提交时按 reviewBlockReason 说明，不提取/传递复核人")
                 .doesNotContain("reviewerId", "预填", "预选", "模型提供")
                 .doesNotContain("幂等", "同提交人", "同复核人", "同绑定预检")
                 .contains("提交复核", "不接受任何业务参数", "宿主复核表单", "不得从对话提取或传递审核人",
-                        "只有宿主表单提交后真实分配成功才返回权威结果", "重复提交", "REVIEW_STATE_INVALID");
+                        "只有宿主表单提交后真实分配成功才返回权威结果", "重复提交", "REVIEW_STATE_INVALID",
+                        "reviewReady=true", "reviewReady=false", "reviewBlockReason",
+                        "PENDING_REVIEW/APPROVED", "PUBLISHED/CANCELLED",
+                        "NO_PRECHECK/PRECHECK_PENDING/PRECHECK_RUNNING",
+                        "PRECHECK_FAILED/PRECHECK_ERRORS", "STALE_ROUND/INPUT_DRIFT",
+                        "IN_FLIGHT", "NOT_IMPORT");
 
         List<String> methodParams = new ArrayList<>();
         for (Method method : AiTools.class.getDeclaredMethods()) {
@@ -121,9 +126,13 @@ class AiToolsToolSchemaTest {
                 .isEqualTo("任务 ID 十进制字符串。调用前核对当前 <workspace_state> 中的任务号（context.taskId）：用户说“这个/当前/本任务”时，taskId 必须等于该任务号，即使历史消息、工具结果或任务列表中出现了更新的任务号也不得改用或优先选用历史较新任务。用户明确指定其他 EXPORT 任务号时，必须先调用 navigate_to(page=\"export\", taskId=目标任务)，导航成功并刷新当前工作区后再调用本工具下载。");
         assertThat(download.getToolDefinition().description())
                 .contains("仅在用户明确要求下载当前 EXPORT 任务已有导出文件时使用")
+                .contains("调用前先读取 get_workspace_state 核对当前任务类型、导出文件清单与最近作业")
+                .contains("仅当当前任务为 EXPORT、导出文件清单非空且包含全部请求 defCodes、最近作业不是 PENDING/RUNNING 时才调用")
+                .contains("任一条件不满足时不得调用，直接说明当前状态、可用编码与下一步（无导出文件、作业尚未完成或可用编码）")
                 .contains("下载对象以当前 <workspace_state> 中的任务号（context.taskId）为准；用户说“这个/当前/本任务”时不得改用历史消息、工具结果或任务列表中较新的任务号。")
                 .contains("用户明确指定其他 EXPORT 任务时，先调用 navigate_to(page=\"export\", taskId=目标任务) 打开并刷新当前工作区后再调用本工具。")
-                .contains("浏览器只确认是否发起");
+                .contains("浏览器只确认是否发起")
+                .doesNotContain("预检会拒绝本次调用并说明原因");
     }
 
     @Test

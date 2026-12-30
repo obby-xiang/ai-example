@@ -10,13 +10,14 @@
  * 挂载真实 ExportWizardView（shallowMount + 子组件/路由/API 全桩），经 `executeFrontendTool`
  * 的真实路由链驱动 —— 断言的是"真实回灌文本 + 真实下载调用计数"，不是 mock 行为。
  */
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { enableAutoUnmount, flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ElMessage } from 'element-plus'
 import ExportWizardView from '@/views/ExportWizardView.vue'
 import { executeFrontendTool, DOWNLOAD_PREFLIGHT_TIMEOUT_MS } from '@/utils/frontend-tools'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
   getTask: vi.fn(),
@@ -27,17 +28,31 @@ const api = vi.hoisted(() => ({
   downloadFile: vi.fn(),
   listJobs: vi.fn(),
   getIssues: vi.fn(),
+  getJob: vi.fn(),
   listDefinitions: vi.fn(),
   downloadBlob: vi.fn(),
   zipBlobs: vi.fn()
 }))
 
+const routeState = vi.hoisted(() => ({
+  taskId: '7',
+  setTaskId: (_id: string) => {}
+}))
+
+const routerState = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
+
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
+  const { reactive } = await import('vue')
+  const route = reactive({ query: { taskId: routeState.taskId } })
+  routeState.setTaskId = (id: string) => {
+    routeState.taskId = id
+    route.query.taskId = id
+  }
   return {
     ...actual,
-    useRoute: () => ({ query: { taskId: '7' } }),
-    useRouter: () => ({ push: vi.fn(), replace: vi.fn() })
+    useRoute: () => route,
+    useRouter: () => routerState
   }
 })
 
@@ -55,8 +70,25 @@ vi.mock('@/components/TaskWizard.vue', async () => {
 })
 
 vi.mock('@/api/tasks', () => ({ tasksApi: api }))
-vi.mock('@/api/jobs', () => ({ jobsApi: { listJobs: api.listJobs, getIssues: api.getIssues } }))
+vi.mock('@/api/jobs', () => ({ jobsApi: { listJobs: api.listJobs, getJob: api.getJob, getIssues: api.getIssues } }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
+vi.mock('@/api/ai', () => ({
+  aiApi: {
+    health: vi.fn(async () => ({ available: true, code: 'OK', model: 'm', baseUrl: 'b', sessionTtl: '1h', frontendToolTimeoutSeconds: 120, suspendPoolSize: 4, activeSuspendGates: 0, heldSessions: 0, sessionLockRenewals: 0, resumeOnStartup: false, instanceId: 'i', checkedAt: '2026-01-01T00:00:00Z' })),
+    history: vi.fn(async () => ({ sessionId: 'x', count: 0, messages: [] })),
+    runsCurrent: vi.fn(async () => ({
+      found: false, runId: null, snapshotStatus: null, pendingEntries: [],
+      unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
+    })),
+    getContext: vi.fn(async () => null),
+    reattachRun: vi.fn(async () => undefined),
+    chat: vi.fn(async () => undefined),
+    confirm: vi.fn(async () => undefined),
+    cancel: vi.fn(async () => undefined),
+    deleteHistory: vi.fn(async () => undefined),
+    frontendToolResult: vi.fn(async () => ({ accepted: true, duplicate: false }))
+  }
+}))
 vi.mock('@/api/http', async (importOriginal) => ({
   ...(await importOriginal<object>()) as object,
   saveBlob: api.downloadBlob
@@ -76,6 +108,12 @@ const TASK_7 = {
   status: 'IN_PROGRESS',
   items: [],
   currentStep: 'SELECT_DEFS'
+}
+
+const TASK_9 = {
+  ...TASK_7,
+  id: 9,
+  currentStep: 'EXPORT'
 }
 
 /** 任务 #7 的两个导出结果（≥2 码用例据此判定"可用码清单"与打包条目）。 */
@@ -108,20 +146,35 @@ const DEFS = [
  * 而本仓库测试不装 element-plus（未解析组件把插槽内容丢弃）⇒ `gridRefs` 为空，`buildXlsx` 取
  * "文件回落"支。两支路同名同源（都取该配置的当前导出结果），"逐码取字节"的计数断言不受影响。
  */
-async function mountWizard(): Promise<void> {
-  shallowMount(ExportWizardView, { global: { plugins: [createPinia()] } })
+async function mountWizard(): Promise<ReturnType<typeof shallowMount>> {
+  const wrapper = shallowMount(ExportWizardView, { global: { plugins: [createPinia()] } })
   await flushPromises()
+  return wrapper
 }
 
 /** 经真实路由链调用工具（scope 校验要求工作区处在 task:EXPORT/EXPORT 上下文）。 */
-async function runTool(args: Record<string, unknown>): Promise<Awaited<ReturnType<typeof executeFrontendTool>>> {
-  useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 7 })
+async function runTool(
+  args: Record<string, unknown>,
+  boundTaskId: number | string = 7
+): Promise<Awaited<ReturnType<typeof executeFrontendTool>>> {
+  useWorkspaceStore().enterPage({
+    pageId: 'export',
+    page: 'export',
+    taskType: 'EXPORT',
+    step: 'EXPORT',
+    taskId: boundTaskId
+  })
   return await executeFrontendTool({ name: 'download_export_files', args, budgetMs: 5_000 })
 }
 
+enableAutoUnmount(afterEach)
+
 beforeEach(() => {
+  sessionStorage.clear()
   setActivePinia(createPinia())
+  installIdentityFixture()
   vi.clearAllMocks()
+  routeState.setTaskId('7')
   api.getTask.mockResolvedValue(TASK_7)
   api.getFiles.mockResolvedValue(FILES)
   api.selectDefs.mockResolvedValue({})
@@ -129,6 +182,7 @@ beforeEach(() => {
   api.goToStep.mockResolvedValue(TASK_7)
   api.downloadFile.mockResolvedValue(new Blob(['x']))
   api.listJobs.mockResolvedValue([])
+  api.getJob.mockReturnValue(new Promise(() => {}))
   api.getIssues.mockResolvedValue({ content: [] })
   api.listDefinitions.mockResolvedValue(DEFS)
   api.zipBlobs.mockImplementation(async (entries: Array<{ name: string; blob: Blob }>) => {
@@ -137,20 +191,80 @@ beforeEach(() => {
 })
 
 describe('download_export_files 任务号精确绑定', () => {
-  it('19 位字符串任务号原样用于目标任务绑定，不丢位', async () => {
+  it('目标不是当前绑定任务 ⇒ 直接提示先 navigate_to，不预取/不改绑/不下载（19 位任务号原样保留）', async () => {
     await mountWizard()
     const large = '9007199254740993'
-    api.getTask.mockResolvedValue({ id: large, type: 'EXPORT', status: 'IN_PROGRESS', items: [], currentStep: 'EXPORT' })
-    api.getFiles.mockResolvedValue(FILES)
     api.getTask.mockClear()
     api.getFiles.mockClear()
+    routerState.push.mockClear()
+    routerState.replace.mockClear()
 
-    await runTool({ taskId: large, defCodes: ['DEMO'] })
+    const execution = await runTool({ taskId: large, defCodes: ['DEMO'] })
     await flushPromises()
 
-    expect(api.getTask).toHaveBeenCalledWith(large)
-    expect(api.getFiles).toHaveBeenCalledWith(large)
-    expect(useWorkspaceStore().taskId).toBe(large)
+    expect(execution.outcome).toBe('failed')
+    expect(execution.availability).toBe('degraded')
+    expect(execution.code).toBe('UI_DOWNLOAD_PRECHECK_FAILED')
+    expect(execution.result).toContain('请先navigate_to打开目标任务')
+    expect(execution.result).toContain(large)
+    expect(execution.result).toContain('未触发下载')
+    expect(execution.result).not.toContain('FRONTEND_EXECUTOR_FAILED')
+    expect(api.getTask).not.toHaveBeenCalled()
+    expect(api.getFiles).not.toHaveBeenCalledWith(large)
+    expect(api.downloadBlob).not.toHaveBeenCalled()
+    expect(api.zipBlobs).not.toHaveBeenCalled()
+    expect(routerState.push).not.toHaveBeenCalled()
+    expect(routerState.replace).not.toHaveBeenCalled()
+    expect(useWorkspaceStore().taskId).toBe('7')
+  })
+
+  it('navigate_to 已打开目标任务（当前绑定等于目标）⇒ 正常下载', async () => {
+    routeState.setTaskId('9')
+    api.getTask.mockResolvedValue(TASK_9)
+    await mountWizard()
+    api.getTask.mockClear()
+    api.getFiles.mockClear()
+    routerState.push.mockClear()
+    routerState.replace.mockClear()
+
+    const execution = await runTool({ taskId: 9, defCodes: ['DEMO'] }, 9)
+    await flushPromises()
+
+    expect(execution.outcome).toBe('ok')
+    expect(execution.result).toContain('已发起下载：任务 #9 的 DEMO 导出文件')
+    expect(api.getTask).not.toHaveBeenCalled()
+    expect(api.downloadBlob).toHaveBeenCalledTimes(1)
+    expect(routerState.push).not.toHaveBeenCalled()
+    expect(routerState.replace).not.toHaveBeenCalled()
+  })
+
+  it('同 ID 在途绑定完成后正常下载（等待绑定，不重复导航/改绑）', async () => {
+    await mountWizard()
+    let releaseJobs: (() => void) | null = null
+    api.getTask.mockResolvedValue(TASK_9)
+    api.listJobs.mockImplementation(() => new Promise((resolve) => {
+      releaseJobs = () => resolve([])
+    }))
+    routerState.push.mockClear()
+    routerState.replace.mockClear()
+
+    routeState.setTaskId('9')
+    await vi.waitFor(() => expect(releaseJobs).not.toBeNull())
+    const replaceBeforeTool = routerState.replace.mock.calls.length
+    const pushBeforeTool = routerState.push.mock.calls.length
+    const executionPromise = runTool({ taskId: 9, defCodes: ['DEMO'] }, 9)
+    await flushPromises()
+    releaseJobs!()
+
+    const execution = await executionPromise
+    await flushPromises()
+
+    expect(execution.outcome).toBe('ok')
+    expect(execution.result).toContain('已发起下载：任务 #9 的 DEMO 导出文件')
+    expect(api.downloadBlob).toHaveBeenCalledTimes(1)
+    expect(api.getTask).toHaveBeenCalledWith('9')
+    expect(routerState.replace.mock.calls.length).toBe(replaceBeforeTool)
+    expect(routerState.push.mock.calls.length).toBe(pushBeforeTool)
   })
 
   it('缺失/null/失真 number/非数字文本均失败关闭，不回退当前任务绑定', async () => {
@@ -239,11 +353,106 @@ describe('R-156 ④：无效码 ⇒ 整体显式失败（点名无效码 + 可�
 
     expect(execution.outcome).not.toBe('ok')
     expect(execution.outcome).toBe('failed')
+    expect(execution.availability).toBe('degraded')
+    expect(execution.code).toBe('UI_DOWNLOAD_PRECHECK_FAILED')
     expect(execution.result).toContain('无效码 NOPE')
     expect(execution.result).toContain('可用码清单 = DEMO、CURR')
+    expect(execution.result).toContain('本次未触发下载')
+    expect(execution.result).not.toContain('FRONTEND_EXECUTOR_FAILED')
+    expect(execution.result).not.toContain('执行异常')
+    expect(execution.userTextCode).toBeUndefined()
     // 只下"能下的那几个"会让模型以为整批已完成：一次下载都不发起
     expect(api.zipBlobs).not.toHaveBeenCalled()
     expect(api.downloadBlob).not.toHaveBeenCalled()
+  })
+})
+
+describe('下载预检可解释失败：具体原因保留、不进入通用 FRONTEND_EXECUTOR_FAILED、不下载/不改路由绑定', () => {
+  it('无导出文件 ⇒ 保留可用码空清单原因，不下载', async () => {
+    api.getFiles.mockResolvedValue([])
+    const wrapper = await mountWizard()
+    routerState.push.mockClear()
+    routerState.replace.mockClear()
+
+    const execution = await runTool({ taskId: 7, defCodes: ['DEMO'] })
+    await flushPromises()
+
+    expect(execution.outcome).toBe('failed')
+    expect(execution.availability).toBe('degraded')
+    expect(execution.code).toBe('UI_DOWNLOAD_PRECHECK_FAILED')
+    expect(execution.result).toContain('无效码 DEMO')
+    expect(execution.result).toContain('可用码清单 = （无）')
+    expect(execution.result).toContain('本次未触发下载')
+    expect(execution.result).not.toContain('FRONTEND_EXECUTOR_FAILED')
+    expect(execution.result).not.toContain('执行异常')
+    expect(api.downloadBlob).not.toHaveBeenCalled()
+    expect(api.zipBlobs).not.toHaveBeenCalled()
+    expect(useWorkspaceStore().taskId).toBe('7')
+    expect(routerState.push).not.toHaveBeenCalled()
+    expect(routerState.replace).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each(['PENDING', 'RUNNING'] as const)('最近导出作业 %s ⇒ 保留“尚未完成/等待完成”原因，不下载', async (status) => {
+    const runningJob = {
+      id: 99,
+      taskId: 7,
+      jobType: 'EXPORT',
+      status,
+      progress: 0,
+      total: 0,
+      errorCount: 0,
+      warningCount: 0,
+      items: []
+    }
+    api.listJobs.mockResolvedValue([runningJob])
+    api.getJob.mockResolvedValue(runningJob)
+    const wrapper = await mountWizard()
+    routerState.push.mockClear()
+    routerState.replace.mockClear()
+
+    const execution = await runTool({ taskId: 7, defCodes: ['DEMO'] })
+    await flushPromises()
+
+    expect(execution.outcome).toBe('failed')
+    expect(execution.availability).toBe('degraded')
+    expect(execution.code).toBe('UI_DOWNLOAD_PRECHECK_FAILED')
+    expect(execution.result).toContain('导出作业 #99 尚未完成，本次未触发下载；请等待完成后再试')
+    expect(execution.result).not.toContain('FRONTEND_EXECUTOR_FAILED')
+    expect(execution.result).not.toContain('执行异常')
+    expect(api.downloadBlob).not.toHaveBeenCalled()
+    expect(api.zipBlobs).not.toHaveBeenCalled()
+    expect(useWorkspaceStore().taskId).toBe('7')
+    expect(routerState.push).not.toHaveBeenCalled()
+    expect(routerState.replace).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('字段不可用 ⇒ 保留“没有字段就无法确认表格列”原因，不下载', async () => {
+    api.listDefinitions.mockResolvedValue([
+      { code: 'DEMO', name: '演示配置', level: 'GLOBAL', fields: [] },
+      DEFS[1]
+    ])
+    const wrapper = await mountWizard()
+    routerState.push.mockClear()
+    routerState.replace.mockClear()
+
+    const execution = await runTool({ taskId: 7, defCodes: ['DEMO'] })
+    await flushPromises()
+
+    expect(execution.outcome).toBe('failed')
+    expect(execution.availability).toBe('degraded')
+    expect(execution.code).toBe('UI_DOWNLOAD_PRECHECK_FAILED')
+    expect(execution.result).toContain('没有字段就无法确认导出文件的表格列')
+    expect(execution.result).toContain('本次未触发下载')
+    expect(execution.result).not.toContain('FRONTEND_EXECUTOR_FAILED')
+    expect(execution.result).not.toContain('执行异常')
+    expect(api.downloadBlob).not.toHaveBeenCalled()
+    expect(api.zipBlobs).not.toHaveBeenCalled()
+    expect(useWorkspaceStore().taskId).toBe('7')
+    expect(routerState.push).not.toHaveBeenCalled()
+    expect(routerState.replace).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 })
 
@@ -291,15 +500,20 @@ describe('§3.7：单文件在途与其他下载在途文案', () => {
 })
 
 describe('L-82：前置校验悬挂 ⇒ 显式超时结局（不能再无结局挂着）', () => {
-  it('任务绑定请求永不返回 ⇒ 到点回 timeout 结局 + 人话回执，且一次下载都不发起', async () => {
-    await mountWizard()
-    // 修前形态（真机 VL 域实测 >90s）：`ensureTaskBoundForTool` 的串行 HTTP 迟迟不落地
-    // （编辑器/引擎未预热），执行器既不给失败也不给成功 ⇒ 回灌悬空、模型与用户都拿不到结局。
-    api.getTask.mockReturnValue(new Promise(() => {}))
+  it('同 ID 在途绑定永不返回 ⇒ 到点回 timeout 结局 + 人话回执，且一次下载都不发起', async () => {
+    const wrapper = await mountWizard()
+    let jobsRequested = false
+    api.getTask.mockResolvedValue(TASK_9)
+    api.listJobs.mockImplementation(() => {
+      jobsRequested = true
+      return new Promise(() => {})
+    })
+    routeState.setTaskId('9')
+    await vi.waitFor(() => expect(jobsRequested).toBe(true))
 
     vi.useFakeTimers()
     try {
-      useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 7 })
+      useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 9 })
       const pending = executeFrontendTool({
         name: 'download_export_files',
         args: { taskId: 9, defCodes: ['DEMO'] },
@@ -318,6 +532,7 @@ describe('L-82：前置校验悬挂 ⇒ 显式超时结局（不能再无结局�
       expect(api.zipBlobs).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
+      wrapper.unmount()
     }
   })
 })

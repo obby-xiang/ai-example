@@ -19,9 +19,11 @@ import {
 } from '@/stores/workspace'
 import {
   executeFrontendTool,
+  makeExecution,
   registerFrontendToolExecutor,
   unregisterFrontendToolExecutor
 } from '@/utils/frontend-tools'
+import { findFrontendTool } from '@/types/tools'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { FakeLockManager } from './tab-ownership-fixtures'
 
@@ -121,6 +123,20 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('前端镜像工具描述与下载前置条件一致', () => {
+  it('download_export_files 描述明确先读工作区、仅满足条件才调用、否则不调用并说明状态', () => {
+    const download = findFrontendTool('download_export_files')
+    expect(download).not.toBeNull()
+    const text = download?.description ?? ''
+    expect(text).toContain('先读取 get_workspace_state')
+    expect(text).toContain('当前任务为 EXPORT')
+    expect(text).toContain('导出文件清单非空且包含全部请求 defCodes')
+    expect(text).toContain('最近作业不是 PENDING/RUNNING')
+    expect(text).toContain('任一条件不满足时不得调用')
+    expect(text).not.toContain('预检会拒绝')
+  })
+})
+
 describe('第9项：三路由异常 catch 回灌与通知', () => {
   it('路由1 注册工具：回灌 result 无异常原文、通知走 FRONTEND_EXECUTOR_FAILED、日志保留原文', async () => {
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
@@ -210,6 +226,41 @@ describe('第9项：三路由异常 catch 回灌与通知', () => {
     expect(store.noticeCode).toBe('ai.panel.toolResult.FRONTEND_EXECUTOR_FAILED')
     expect(String(store.notice ?? '')).not.toContain(SECRET)
     expect(JSON.stringify(consoleSpy.mock.calls)).toContain(SECRET)
+  })
+
+  it('下载预检结构化失败：store 回灌 POST、ToolPart 与用户可见文本均保留同一 preflight.message，不走 FRONTEND_EXECUTOR_FAILED', async () => {
+    const reason = '导出作业 #99 尚未完成，本次未触发下载；请等待完成后再试'
+    registerFrontendToolExecutor('download_export_files', () => makeExecution({
+      outcome: 'failed',
+      availability: 'degraded',
+      result: reason,
+      code: 'UI_DOWNLOAD_PRECHECK_FAILED'
+    }))
+    useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 7 })
+    const store = useAiStore()
+    store.activeRunId = 'run-visible-output'
+    const { message, frame } = armTool(store, 'route-preflight-failed', 'download_export_files',
+      { taskId: 7, defCodes: ['DEMO'] })
+
+    await store.runFrontendTool(message, frame)
+    await flushPromises()
+
+    const part = toolPart(message, 'route-preflight-failed')
+    expect(part.result).toBe(reason)
+    expect(part.userTextCode).toBeUndefined()
+    expect(part.result).not.toContain('FRONTEND_EXECUTOR_FAILED')
+    expect(api.frontendToolResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolCallId: 'route-preflight-failed',
+        result: reason,
+        outcome: 'failed',
+        code: 'UI_DOWNLOAD_PRECHECK_FAILED'
+      }),
+      expect.anything()
+    )
+    expect(store.noticeCode).toBeNull()
+    expect(store.notice).toBe(reason)
+    expect(store.notice).not.toContain('FRONTEND_EXECUTOR_FAILED')
   })
 
   it('正常结果不变：三路由成功结果与 userTextCode 缺省保持原样', async () => {

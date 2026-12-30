@@ -1,9 +1,12 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.slot.TaskSlotResolver.TaskLookup;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.task.entity.ReviewStatus;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
+import com.example.configmgr.task.service.ReviewService;
 import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
 
@@ -165,6 +168,54 @@ class ContextBuilderTest {
                 .contains("已选配置项: CURRENCY（来源：任务条目）");
         assertThat(missing).contains("任务: #7（加载失败；任务状态、步骤与选择未知）");
         verify(taskService, never()).findById(any());
+    }
+
+    @Test
+    void workspaceContextRendersReviewReadinessFieldsWithoutFakingReady() {
+        TaskService taskService = mock(TaskService.class);
+        ReviewService reviewService = mock(ReviewService.class);
+        ContextBuilder explicitBuilder = new ContextBuilder(taskService);
+        explicitBuilder.setReviewService(reviewService);
+        Task task = new Task();
+        task.setId(7L);
+        task.setType(Task.TaskType.IMPORT);
+        task.setTitle("导入任务");
+        task.setCurrentStep("REVIEW");
+        task.setStatus(Task.TaskStatus.COMPLETED);
+        task.setReviewStatus(ReviewStatus.PENDING_REVIEW);
+        task.setReviewerId(102L);
+        task.setReviewerName("复核人02");
+        task.setSubmitterId(101L);
+        task.setReviewPrecheckJobId(88L);
+        when(reviewService.reviewReadiness(any(Task.class))).thenReturn(ReviewService.ReviewReadiness.blocked(
+                ReviewService.ReviewBlockReason.PENDING_REVIEW, ErrorCodes.REVIEW_STATE_INVALID));
+        AiContext ctx = AiContext.of("import", "IMPORT", "REVIEW", 7L, Map.of());
+
+        String message = explicitBuilder.buildContextMessage(ctx, TaskLookup.found(7L, task));
+
+        assertThat(message).contains(
+                "reviewStatus: PENDING_REVIEW",
+                "reviewerId: 102",
+                "reviewerName: 复核人02",
+                "submitterId: 101",
+                "reviewPrecheckJobId: 88",
+                "reviewReady: false",
+                "reviewBlockReason: PENDING_REVIEW");
+
+        explicitBuilder.setReviewService(null);
+        Task export = new Task();
+        export.setId(8L);
+        export.setType(Task.TaskType.EXPORT);
+        export.setTitle("导出任务");
+        export.setCurrentStep("EXPORT");
+        export.setStatus(Task.TaskStatus.COMPLETED);
+        String exportMessage = explicitBuilder.buildContextMessage(
+                AiContext.of("export", "EXPORT", "EXPORT", 8L, Map.of()), TaskLookup.found(8L, export));
+        assertThat(exportMessage).contains("reviewReady: false", "reviewBlockReason: NOT_IMPORT")
+                .doesNotContain("reviewBlockReason: READY");
+        String noTaskMessage = explicitBuilder.buildContextMessage(AiContext.empty());
+        assertThat(noTaskMessage).contains("reviewReady: false", "reviewBlockReason: NOT_IMPORT")
+                .doesNotContain("reviewBlockReason: READY");
     }
 
     @Test

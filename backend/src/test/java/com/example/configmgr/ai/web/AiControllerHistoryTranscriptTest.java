@@ -174,6 +174,40 @@ class AiControllerHistoryTranscriptTest {
 						.value("TOOL_RESULT_UNCERTAIN"));
 	}
 
+	@Test
+	void silentReviewStateConflictProjectsNoHistoryToolCard() throws Exception {
+		PendingToolCall silent = new PendingToolCall();
+		silent.setToolCallId("sr-silent");
+		silent.setName("start_review");
+		silent.setKind(PendingToolCall.KIND_CONFIRM);
+		silent.setStatus(PendingToolCall.PRECHECK_FAILED);
+		silent.setOutcome(ToolOutcome.FAILED.wire());
+		silent.setCode(ToolOutcome.CODE_PRECHECK_FAILED);
+		silent.setExecuted(false);
+		silent.setResultText("任务已提交复核（PENDING_REVIEW），当前待复核，无需重复提交");
+		silent.setTranscriptSegmentRequired(false);
+		AssistantMessage assistant = AssistantMessage.builder()
+				.content("")
+				.toolCalls(List.of(new AssistantMessage.ToolCall("sr-silent", "function", "start_review", "{}")))
+				.properties(Map.of("toolCallStates", Map.of("sr-silent",
+						Map.of("status", PendingToolCall.PRECHECK_FAILED))))
+				.build();
+		ToolResponseMessage toolMessage = ToolResponseMessage.builder()
+				.responses(List.of(new ToolResponseMessage.ToolResponse("sr-silent", "start_review",
+						silent.getResultText())))
+				.build();
+		List<TranscriptEntry> entries = TranscriptEntries.fromRunTerminal(
+				List.of(assistant, toolMessage), Map.of("sr-silent", silent), "run-a", 1L, false,
+				Map.of("sr-silent", PendingToolCall.PRECHECK_FAILED), id -> false);
+		assertThat(entries).isEmpty();
+		stubPage(entries, 0L, null, false);
+
+		mockMvc().perform(get("/api/ai/history/1001"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.messages").isEmpty())
+				.andExpect(jsonPath("$.data.count").value(0));
+	}
+
 	private static PendingToolCall transcriptTool(String toolCallId, String name, ToolOutcome outcome, String code,
 	                                              String result, Long taskId) {
 		PendingToolCall pending = new PendingToolCall();

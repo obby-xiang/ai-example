@@ -20,6 +20,18 @@ class PromptRulePacksTest {
             - 用户明确给出的配置引用与筛选条件必须同时进入同一次 create_task，不得漏任一；字段值中的非枚举符号不得拆分，必须原样保留。
             """;
 
+    private static final String REVIEW_RULES = """
+            复核提交前提：
+            - 仅当当前 IMPORT 任务 reviewReady=true（当前轮次有效 PRECHECK 为 COMPLETED 且错误数为 0、尚未分配复核、输入快照未漂移、无存活 runner）且用户明确要求提交复核/提交审核/进入复核时，才调用 start_review；reviewReady=false 时不得调用。
+            - 调用前先读取 get_workspace_state 核对 reviewReady 与 reviewBlockReason（当前系统工作区快照或同一会话已有当前权威值时可直接使用）；按 reviewBlockReason 说明当前状态与下一步：PENDING_REVIEW/APPROVED 说明待复核/已通过，无需重复提交；PUBLISHED/CANCELLED 说明已发布/已取消，不重试；NO_PRECHECK/PRECHECK_PENDING/PRECHECK_RUNNING 先完成预检或等待预检完成；PRECHECK_FAILED/PRECHECK_ERRORS 重新完成有效预检；STALE_ROUND/INPUT_DRIFT 重新预检或核对输入；IN_FLIGHT 等待当前执行结束；NOT_IMPORT 说明当前任务不支持复核。
+            """;
+
+    private static final String DOWNLOAD_RULES = """
+            下载导出前提：
+            - 调用 download_export_files 前先读取 get_workspace_state 核对当前任务类型、导出文件清单与最近作业；仅当当前任务为 EXPORT、导出文件清单非空且包含全部请求 defCodes、最近作业不是 PENDING/RUNNING 时才调用。
+            - 任一条件不满足时不得调用 download_export_files，直接说明当前状态、可用编码与下一步（无导出文件、作业尚未完成或可用编码）；用户明确指定其他 EXPORT 任务时，先调用 navigate_to 打开并刷新当前工作区。
+            """;
+
     private static final String NAVIGATION_RULES =
             "完整流程在导航成功后的下一批按最新披露继续。越 scope 被拒绝时说明当前页面或步骤不支持，不自行借导航换页。";
 
@@ -68,19 +80,27 @@ class PromptRulePacksTest {
     }
 
     @Test
-    void formAndExportRulesBlocksAreDeleted() {
+    void formBlocksStayDeletedAndDownloadRulesGateOnWorkspaceFacts() {
         String formRules = PromptRulePacks.render(Set.of(AiToolNames.GENERATIVE_FORM));
         String exportRules = PromptRulePacks.render(Set.of(AiToolNames.DOWNLOAD_EXPORT_FILES));
 
         assertThat(formRules).isEqualTo(PromptRulePacks.SECTION_OPEN + FACT_RULES + "\n"
                 + FINAL_FACT_RULES + PromptRulePacks.SECTION_CLOSE);
-        assertThat(exportRules).isEqualTo(formRules);
+        assertThat(exportRules).isEqualTo(PromptRulePacks.SECTION_OPEN + DOWNLOAD_RULES + FACT_RULES + "\n"
+                + FINAL_FACT_RULES + PromptRulePacks.SECTION_CLOSE);
         assertThat(formRules).doesNotContain("generative_form")
                 .doesNotContain("SELECT_DEFINITIONS")
                 .doesNotContain("defaultValue")
                 .doesNotContain("REPLACE")
                 .doesNotContain("download_export_files")
                 .doesNotContain("FAILED 任务");
+        assertThat(exportRules).contains(
+                "下载导出前提：",
+                "调用 download_export_files 前先读取 get_workspace_state 核对当前任务类型、导出文件清单与最近作业",
+                "仅当当前任务为 EXPORT、导出文件清单非空且包含全部请求 defCodes、最近作业不是 PENDING/RUNNING 时才调用",
+                "任一条件不满足时不得调用 download_export_files，直接说明当前状态、可用编码与下一步（无导出文件、作业尚未完成或可用编码）",
+                "用户明确指定其他 EXPORT 任务时，先调用 navigate_to 打开并刷新当前工作区")
+                .doesNotContain("预检会拒绝");
     }
 
     @Test
@@ -176,6 +196,50 @@ class PromptRulePacksTest {
                 .contains("只输出一段简洁总结")
                 .contains("后续问答同样优先 target/message 等最新工具结果，而非初始候选")
                 .doesNotContain("finalFact");
+    }
+
+    @Test
+    void startReviewRulesAppearOnlyWhenToolIsDisclosedAndGateOnReviewReady() {
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.START_REVIEW));
+        String combined = PromptRulePacks.render(Set.of(AiToolNames.START_REVIEW, AiToolNames.GET_WORKSPACE_STATE));
+
+        assertThat(rules).isEqualTo(PromptRulePacks.SECTION_OPEN + REVIEW_RULES + FACT_RULES + "\n"
+                + FINAL_FACT_RULES + PromptRulePacks.SECTION_CLOSE);
+        assertThat(combined).isEqualTo(PromptRulePacks.SECTION_OPEN + REVIEW_RULES + FACT_RULES + "\n"
+                + FINAL_FACT_RULES + SNAPSHOT_RULES + "\n" + PromptRulePacks.SECTION_CLOSE);
+        assertThat(PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK)))
+                .doesNotContain("复核提交前提", "reviewReady", "reviewBlockReason");
+        assertThat(rules).contains(
+                "仅当当前 IMPORT 任务 reviewReady=true",
+                "reviewReady=false 时不得调用",
+                "PENDING_REVIEW/APPROVED 说明待复核/已通过，无需重复提交",
+                "PUBLISHED/CANCELLED 说明已发布/已取消，不重试",
+                "NO_PRECHECK/PRECHECK_PENDING/PRECHECK_RUNNING 先完成预检或等待预检完成",
+                "PRECHECK_FAILED/PRECHECK_ERRORS 重新完成有效预检",
+                "STALE_ROUND/INPUT_DRIFT 重新预检或核对输入",
+                "IN_FLIGHT 等待当前执行结束",
+                "NOT_IMPORT 说明当前任务不支持复核");
+    }
+
+    @Test
+    void downloadRulesAppearOnlyWhenToolIsDisclosedAndGateOnWorkspaceFacts() {
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.DOWNLOAD_EXPORT_FILES));
+        String combined = PromptRulePacks.render(Set.of(AiToolNames.DOWNLOAD_EXPORT_FILES,
+                AiToolNames.GET_WORKSPACE_STATE));
+
+        assertThat(rules).contains(DOWNLOAD_RULES)
+                .contains("下载导出前提：", "get_workspace_state", "PENDING/RUNNING", "任一条件不满足时不得调用");
+        assertThat(combined).contains(DOWNLOAD_RULES).contains(SNAPSHOT_RULES);
+        assertThat(PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK)))
+                .doesNotContain("下载导出前提", "download_export_files");
+        assertThat(PromptRulePacks.render(Set.of(AiToolNames.GET_WORKSPACE_STATE)))
+                .doesNotContain("下载导出前提");
+    }
+
+    @Test
+    void systemPromptLimitsDirectActionToSatisfiedToolPreconditions() {
+        assertThat(ResilientChatService.SYSTEM_PROMPT).contains(
+                "调用任何动作工具前必须先确认其前置条件已满足，前置条件未满足时不要调用，按当前权威状态说明原因与下一步");
     }
 
     @Test

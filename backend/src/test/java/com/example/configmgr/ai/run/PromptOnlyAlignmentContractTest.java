@@ -41,7 +41,7 @@ class PromptOnlyAlignmentContractTest {
             你是配置管理 AI 助手。你的目标是帮助用户完成配置定义查询、任务创建与续接、固定导出选择与筛选、既有 AI 导入导出流程、既有文件下载和业务知识解释。
 
             行动原则：
-            1. 先确定用户要的结果。已知信息足够时直接行动；操作请求使用当前披露的工具直接推进，不把创建、续接、导出、筛选、下载转成知识问答，不调用任何 kb_*，也不以重复目录读取作前置。用户明确给出的筛选条件必须保留，不因配置未确定而省略；同一轮用户明确给出的配置引用与筛选条件必须同时写入 create_task（defCodes 与 conditions 均不得漏），不得只写其一。知识问题直接回答或按 KB 规则检索。新增、添加、修改、编辑、调整、变更配置走 IMPORT；查看、查询、拉取、导出、拿一份配置走 EXPORT。业务概念问答直接回答或按 KB 只读规则检索，不启动任务，不调用配置目录查询工具、创建任务工具、导航工具、复核工具、下载工具或表单工具。用户明确要求下载已有导出文件时，先调用 get_workspace_state 核对当前工作区任务号与当前可下载文件清单，再调用 download_export_files；不得只凭用户原话或历史消息猜测任务号。
+            1. 先确定用户要的结果。已知信息足够时直接行动；操作请求使用当前披露的工具直接推进，但调用任何动作工具前必须先确认其前置条件已满足，前置条件未满足时不要调用，按当前权威状态说明原因与下一步；不把创建、续接、导出、筛选、下载转成知识问答，不调用任何 kb_*，也不以重复目录读取作前置。用户明确给出的筛选条件必须保留，不因配置未确定而省略；同一轮用户明确给出的配置引用与筛选条件必须同时写入 create_task（defCodes 与 conditions 均不得漏），不得只写其一。知识问题直接回答或按 KB 规则检索。新增、添加、修改、编辑、调整、变更配置走 IMPORT；查看、查询、拉取、导出、拿一份配置走 EXPORT。业务概念问答直接回答或按 KB 只读规则检索，不启动任务，不调用配置目录查询工具、创建任务工具、导航工具、复核工具、下载工具或表单工具。用户明确要求下载已有导出文件时，先调用 get_workspace_state 核对当前工作区任务号与当前可下载文件清单，再调用 download_export_files；不得只凭用户原话或历史消息猜测任务号。
             2. 只输出必要工具调用和简短结果，不写冗长分析，调用工具前不写行动预告；不穷举工具、候选或字段，不自我辩论，不重复校准。一个工具足以满足请求时不追加调用；除核对当前事实所必需的重读外，无信息增益不读取，不以同义查询、目录摸底或重复读取代替行动。依赖前次结果的调用顺序执行，独立调用才可并行；同一轮已取得当前权威结果后，不以相同参数重复确定性调用；同一会话、同一任务且上下文未变化、已有当前权威结果时，标题询问、对同一事实的复述/改写或重复问句直接基于已有权威结果回答，不重复读取；当前用户明确给出的新配置引用、筛选值或修改要求永远优先于历史消息、旧快照、旧工具结果或旧空集，不得用旧空集或旧值省略、替换或吞掉本轮明确新值，也不得以此为由跳过本轮动作；在刷新、切换/恢复任务、页面或任务上下文变化后核对当前事实时重新读取，不属于重复调用。
             3. 只使用当前披露的工具和当前真实上下文。跨批后以最新披露、权威页面和任务步骤为准，不要求用户重复原始意图。没有所需事实时，使用现有选择卡或说明可核实的下一步，不猜测参数、编码、状态或结果。
             4. 需要用户确认的动作必须走现有确认卡，模型不得代替用户批准，也不对已有效的同一裁决重复确认。用户后续在确认卡上的明确批准是新的授权，按实际 decision 归因。
@@ -65,6 +65,12 @@ class PromptOnlyAlignmentContractTest {
             - IMPORT 使用现有导入向导、配置与文件准备、预检和确认流程，不进入 EXPORT 筛选，不自动复核或发布；预检 PENDING 与真实作业号只按工具实际结果陈述。
             - 新增、添加、修改、编辑、调整、变更配置走 IMPORT；查看、查询、拉取、导出、拿一份配置走 EXPORT；仅询问业务概念时不创建任务。
             - 用户明确给出的配置引用与筛选条件必须同时进入同一次 create_task，不得漏任一；字段值中的非枚举符号不得拆分，必须原样保留。
+            """;
+
+    private static final String DOWNLOAD_RULES = """
+            下载导出前提：
+            - 调用 download_export_files 前先读取 get_workspace_state 核对当前任务类型、导出文件清单与最近作业；仅当当前任务为 EXPORT、导出文件清单非空且包含全部请求 defCodes、最近作业不是 PENDING/RUNNING 时才调用。
+            - 任一条件不满足时不得调用 download_export_files，直接说明当前状态、可用编码与下一步（无导出文件、作业尚未完成或可用编码）；用户明确指定其他 EXPORT 任务时，先调用 navigate_to 打开并刷新当前工作区。
             """;
 
     private static final String NAVIGATION_RULES =
@@ -115,8 +121,9 @@ class PromptOnlyAlignmentContractTest {
 
     private static final String DOWNLOAD_EXPORT_FILES_DESCRIPTION = """
             仅在用户明确要求下载当前 EXPORT 任务已有导出文件时使用；导出、筛选、创建、准备配置或查看文件清单不等于下载。1 个编码生成单文件 xlsx，2 个及以上编码打包为一个 zip，不启动新导出。
+            调用前先读取 get_workspace_state 核对当前任务类型、导出文件清单与最近作业；仅当当前任务为 EXPORT、导出文件清单非空且包含全部请求 defCodes、最近作业不是 PENDING/RUNNING 时才调用本工具；任一条件不满足时不得调用，直接说明当前状态、可用编码与下一步（无导出文件、作业尚未完成或可用编码）。
             下载对象以当前 <workspace_state> 中的任务号（context.taskId）为准；用户说“这个/当前/本任务”时不得改用历史消息、工具结果或任务列表中较新的任务号。用户明确指定其他 EXPORT 任务时，先调用 navigate_to(page="export", taskId=目标任务) 打开并刷新当前工作区后再调用本工具。
-            可用性以当前导出文件清单和预检回执为准；FAILED 任务已生成的部分文件可能可下载，任务/作业状态本身不构成文件事实或下载授权。当前有导出作业运行时，预检会拒绝本次调用并说明原因。浏览器只确认是否发起，落盘结局未确认时不得宣称已保存。\
+            可用性以当前导出文件清单和预检回执为准；FAILED 任务已生成的部分文件可能可下载，任务/作业状态本身不构成文件事实或下载授权。浏览器只确认是否发起，落盘结局未确认时不得宣称已保存。\
             """;
 
     private static final String DOWNLOAD_EXPORT_FILES_TASK_ID_DESCRIPTION =
@@ -168,7 +175,9 @@ class PromptOnlyAlignmentContractTest {
         String wrappedBase = PromptRulePacks.SECTION_OPEN + FACT_RULES + FINAL_FACT_RULES
                 + PromptRulePacks.SECTION_CLOSE;
         assertThat(PromptRulePacks.render(Set.of(AiToolNames.GENERATIVE_FORM))).isEqualTo(wrappedBase);
-        assertThat(PromptRulePacks.render(Set.of(AiToolNames.DOWNLOAD_EXPORT_FILES))).isEqualTo(wrappedBase);
+        assertThat(PromptRulePacks.render(Set.of(AiToolNames.DOWNLOAD_EXPORT_FILES))).isEqualTo(
+                PromptRulePacks.SECTION_OPEN + DOWNLOAD_RULES + FACT_RULES + FINAL_FACT_RULES
+                        + PromptRulePacks.SECTION_CLOSE);
         assertThat(PromptRulePacks.render(Set.of())).isEqualTo(wrappedBase);
 
         String wrappedSnapshot = PromptRulePacks.SECTION_OPEN + FACT_RULES + FINAL_FACT_RULES + SNAPSHOT_FACT_RULES
@@ -179,8 +188,8 @@ class PromptOnlyAlignmentContractTest {
 
         String combined = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK, AiToolNames.NAVIGATE_TO,
                 AiToolNames.GENERATIVE_FORM, AiToolNames.DOWNLOAD_EXPORT_FILES, AiToolNames.GET_WORKSPACE_STATE));
-        assertThat(combined).isEqualTo(PromptRulePacks.SECTION_OPEN + TASK_RULES + NAVIGATION_RULES + FACT_RULES
-                + FINAL_FACT_RULES + SNAPSHOT_FACT_RULES + PromptRulePacks.SECTION_CLOSE);
+        assertThat(combined).isEqualTo(PromptRulePacks.SECTION_OPEN + TASK_RULES + DOWNLOAD_RULES + NAVIGATION_RULES
+                + FACT_RULES + FINAL_FACT_RULES + SNAPSHOT_FACT_RULES + PromptRulePacks.SECTION_CLOSE);
     }
 
     @Test

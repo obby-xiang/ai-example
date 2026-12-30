@@ -372,6 +372,68 @@ class TranscriptEntriesTest {
 	}
 
 	@Test
+	void silentReviewPendingIsSuppressedFromAssistantAndToolUserProjection() {
+		PendingToolCall visible = new PendingToolCall();
+		visible.setToolCallId("ws-1");
+		visible.setName(AiToolNames.GET_WORKSPACE_STATE);
+		visible.setStatus(PendingToolCall.EXECUTED);
+		visible.setOutcome(ToolOutcome.OK.wire());
+		visible.setResultText("reviewReady: false\nreviewBlockReason: PENDING_REVIEW");
+		PendingToolCall silent = new PendingToolCall();
+		silent.setToolCallId("sr-silent");
+		silent.setName(AiToolNames.START_REVIEW);
+		silent.setStatus(PendingToolCall.PRECHECK_FAILED);
+		silent.setOutcome(ToolOutcome.FAILED.wire());
+		silent.setCode(ToolOutcome.CODE_PRECHECK_FAILED);
+		silent.setResultText("任务已提交复核，无需重复提交");
+		silent.setTranscriptSegmentRequired(false);
+		AssistantMessage assistant = AssistantMessage.builder()
+			.content("")
+			.toolCalls(List.of(
+				new AssistantMessage.ToolCall("ws-1", "function", AiToolNames.GET_WORKSPACE_STATE, "{}"),
+				new AssistantMessage.ToolCall("sr-silent", "function", AiToolNames.START_REVIEW, "{}")))
+			.properties(Map.of("toolCallStates", Map.of(
+				"ws-1", Map.of("status", PendingToolCall.EXECUTED),
+				"sr-silent", Map.of("status", PendingToolCall.PRECHECK_FAILED))))
+			.build();
+		ToolResponseMessage toolMessage = ToolResponseMessage.builder()
+			.responses(List.of(
+				new ToolResponseMessage.ToolResponse("ws-1", AiToolNames.GET_WORKSPACE_STATE,
+					"reviewReady: false"),
+				new ToolResponseMessage.ToolResponse("sr-silent", AiToolNames.START_REVIEW,
+					"任务已提交复核，无需重复提交")))
+			.build();
+		Map<String, PendingToolCall> pendings = Map.of("ws-1", visible, "sr-silent", silent);
+
+		List<TranscriptEntry> entries = TranscriptEntries.fromRunTerminal(
+			List.of(assistant, toolMessage), pendings, "run-silent", 100L, false,
+			Map.of("ws-1", PendingToolCall.EXECUTED, "sr-silent", PendingToolCall.PRECHECK_FAILED), id -> false);
+
+		assertThat(entries).hasSize(2);
+		assertThat(entries.getFirst().toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
+			.containsExactly("ws-1");
+		assertThat(entries.getFirst().toolCallStates()).containsOnlyKeys("ws-1");
+		assertThat(entries.getLast().toolCallId()).isEqualTo("ws-1");
+		assertThat(entries).extracting(TranscriptEntry::entryId)
+			.noneMatch(id -> id.contains("sr-silent"));
+
+		AssistantMessage silentOnly = AssistantMessage.builder()
+			.content("")
+			.toolCalls(List.of(new AssistantMessage.ToolCall("sr-silent", "function",
+				AiToolNames.START_REVIEW, "{}")))
+			.properties(Map.of("toolCallStates", Map.of("sr-silent", Map.of(
+				"status", PendingToolCall.PRECHECK_FAILED))))
+			.build();
+		ToolResponseMessage silentOnlyTool = ToolResponseMessage.builder()
+			.responses(List.of(new ToolResponseMessage.ToolResponse("sr-silent", AiToolNames.START_REVIEW,
+				"任务已提交复核，无需重复提交")))
+			.build();
+		assertThat(TranscriptEntries.fromRunTerminal(List.of(silentOnly, silentOnlyTool),
+			Map.of("sr-silent", silent), "run-silent-only", 100L, false,
+			Map.of("sr-silent", PendingToolCall.PRECHECK_FAILED), id -> false)).isEmpty();
+	}
+
+	@Test
 	void terminalProjectionIsStableForTheSameHistory() {
 		List<Message> attributed = List.of(
 				UserMessage.builder().text("同文").metadata(Map.of("runId", "run-a")).build(),

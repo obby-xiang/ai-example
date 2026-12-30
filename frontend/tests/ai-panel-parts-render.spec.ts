@@ -6996,4 +6996,18 @@ describe('2026-12-27 · start_review 专用确认卡与权威结果；旧 ASSIGN
       .toMatchObject({ name: 'start_precheck', status: 'succeeded', args: part.args, result: '预检作业 #88 已启动', submittedValues: submission })
     wrapper.unmount()
   })
+
+  it('预期复核状态冲突静默：无 start_review 工具段时不渲染失败卡/确认卡/复核表单，只保留说明正文', async () => {
+    const wrapper = await mountPanel([buildMessage([{
+      kind: 'text', seg: 0, text: '任务已提交复核（PENDING_REVIEW），当前待复核，无需重复提交。', streaming: false
+    }])])
+
+    expect(wrapper.findAll('[data-testid^="tool-card-sr-"]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-testid^="pending-card-sr-"]')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="start-review-card"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="start-review-submit"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('任务已提交复核（PENDING_REVIEW），当前待复核，无需重复提交。')
+    wrapper.unmount()
+  })
 })

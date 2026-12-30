@@ -119,7 +119,6 @@ class ResumeServiceParkFailedDeliveryTest {
                 && this.taskState.get().getId().equals(invocation.getArgument(0)) ? this.taskState.get() : null);
         when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
                 .thenAnswer(invocation -> invocation.<PendingToolCall>getArgument(2).getResultText());
-        when(this.reviewService.assignablePrecheckForReview(TASK_ID)).thenReturn(new com.example.configmgr.job.entity.Job());
         Reviewer reviewer = new Reviewer();
         reviewer.setId("102");
         reviewer.setName("复核人02");

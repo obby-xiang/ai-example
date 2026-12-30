@@ -1595,7 +1595,7 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private void addPreflightBlockedResponse(ToolBatchState state, PendingToolCall pending) {
         String text = StringUtils.defaultString(pending.getResultText());
-        if (isInternalCreateTaskReferenceRejection(state, pending)) {
+        if (isInternalCreateTaskReferenceRejection(state, pending) || isSilentReviewStateRejection(pending)) {
             state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                     modelData(pending, text, state.modelBudget)));
             traceToolSkipped(state.runId, state.snapshot.getSessionId(), pending, pending.effectiveCode());
@@ -1606,6 +1606,17 @@ public class SpToolCallingManager implements ToolCallingManager {
         state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                 modelData(pending, text, state.modelBudget)));
         traceToolSkipped(state.runId, state.snapshot.getSessionId(), pending, pending.effectiveCode());
+    }
+
+    /**
+     * 仅来自 ReviewReadiness 的预期业务状态冲突被标记为无需公开工具段（pending marker，非错误码/文案匹配）。
+     */
+    private static boolean isSilentReviewStateRejection(PendingToolCall pending) {
+        return pending != null
+                && AiToolNames.START_REVIEW.equals(pending.getName())
+                && PendingToolCall.PRECHECK_FAILED.equals(pending.getStatus())
+                && ToolOutcome.FAILED.wire().equals(pending.getOutcome())
+                && !pending.isTranscriptSegmentRequired();
     }
 
     private void addCreateTaskBlockedResponse(ToolBatchState state, PendingToolCall pending) {
@@ -2943,6 +2954,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setRequestedAtMs(now);
         pending.setResolvedAtMs(now);
         pending.setResultText(text);
+        if (AiToolNames.START_REVIEW.equals(pending.getName()) && report.isExpectedReviewStateConflict()) {
+            pending.setTranscriptSegmentRequired(false);
+        }
         putPendingSettlement(runId, pending);
         log.warn("preflight failed; not entering confirm gate runId={} tool={} failures={} (not parked, no confirm request, not executed)", runId,
                 pending.getName(),
@@ -5348,14 +5362,20 @@ public class SpToolCallingManager implements ToolCallingManager {
             return;
         }
         try {
-            List<TranscriptEntry.ToolCallView> calls = toolCallViews(pendings);
+            List<PendingToolCall> visiblePendings = pendings.stream()
+                    .filter(pending -> pending != null && pending.isTranscriptSegmentRequired())
+                    .toList();
+            if (CollectionUtils.isEmpty(visiblePendings)) {
+                return;
+            }
+            List<TranscriptEntry.ToolCallView> calls = toolCallViews(visiblePendings);
             long turnStartedAtMs = snapshot.transcriptToolTurnStartedAtMs();
             // 与结算写点同一口径：assistant 的 toolCallStates 与 tool 条目的 status 同源（每卡只解析一次）。
-            Map<String, String> statuses = TranscriptEntries.settledStatuses(pendings, null);
-            List<TranscriptEntry> entries = new ArrayList<>(pendings.size() + 1);
+            Map<String, String> statuses = TranscriptEntries.settledStatuses(visiblePendings, null);
+            List<TranscriptEntry> entries = new ArrayList<>(visiblePendings.size() + 1);
             entries.add(assistantTranscript(runId, snapshot, turnStartedAtMs, System.currentTimeMillis(), assistant, calls,
-                    TranscriptEntries.statesFrom(pendings, statuses)));
-            for (PendingToolCall pending : pendings) {
+                    TranscriptEntries.statesFrom(visiblePendings, statuses)));
+            for (PendingToolCall pending : visiblePendings) {
                 entries.add(TranscriptEntries.tool(runId, turnStartedAtMs, System.currentTimeMillis(),
                                 pending.getToolCallId(), pending.getName(), pending.getKind(),
                                 statuses.get(pending.getToolCallId()), pending.getResultText())

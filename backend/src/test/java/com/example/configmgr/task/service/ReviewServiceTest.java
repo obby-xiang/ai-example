@@ -1,11 +1,11 @@
 package com.example.configmgr.task.service;
 
-import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.gate.ToolPreflightService;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
@@ -19,7 +19,6 @@ import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskRepository;
 import org.junit.jupiter.api.Test;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -77,6 +76,8 @@ class ReviewServiceTest {
     private TaskFileRepository taskFileRepository;
     @Autowired
     private ReviewService reviewService;
+    @Autowired
+    private ToolPreflightService toolPreflightService;
 
     @MockitoSpyBean
     private JobService jobService;
@@ -537,99 +538,177 @@ class ReviewServiceTest {
     }
 
     @Test
-    void assignablePrecheckForReviewReturnsValidPrecheckAndRejectsUnavailableStates() throws Exception {
-        TaskSeed valid = assignableTask("review-assignable-valid");
-        Job precheck = this.reviewService.assignablePrecheckForReview(valid.taskId());
-        assertThat(precheck).isNotNull();
-        assertThat(precheck.getId()).isEqualTo(valid.precheckId());
-
-        assertThat(this.reviewService.assignablePrecheckForReview(null)).isNull();
-        assertThat(this.reviewService.assignablePrecheckForReview(0L)).isNull();
-        assertThat(this.reviewService.assignablePrecheckForReview(999999999L)).isNull();
-
-        long exportTask = taskService.create(Task.TaskType.EXPORT, "review-assignable-export").getId();
-        assertThat(this.reviewService.assignablePrecheckForReview(exportTask)).isNull();
-
-        TaskSeed cancelled = assignableTask("review-assignable-cancelled");
-        jdbcTemplate.update("UPDATE TASKS SET STATUS = 'CANCELLED' WHERE ID = ?", cancelled.taskId());
-        assertThat(this.reviewService.assignablePrecheckForReview(cancelled.taskId())).isNull();
-
-        long failedTask = taskService.create(Task.TaskType.IMPORT, "review-assignable-failed-precheck").getId();
-        taskService.selectDefs(failedTask, List.of(REVIEW_DEF));
-        seedUploadSnapshot(failedTask, REVIEW_DEF, "failed-precheck".getBytes(StandardCharsets.UTF_8));
-        saveJob(failedTask, Job.JobType.PRECHECK, Job.JobStatus.FAILED, 0);
-        assertThat(this.reviewService.assignablePrecheckForReview(failedTask)).isNull();
-
-        long errorTask = taskService.create(Task.TaskType.IMPORT, "review-assignable-error-precheck").getId();
-        taskService.selectDefs(errorTask, List.of(REVIEW_DEF));
-        seedUploadSnapshot(errorTask, REVIEW_DEF, "error-precheck".getBytes(StandardCharsets.UTF_8));
-        saveJob(errorTask, Job.JobType.PRECHECK, Job.JobStatus.COMPLETED, 1);
-        assertThat(this.reviewService.assignablePrecheckForReview(errorTask)).isNull();
-
-        TaskSeed locked = assignableTask("review-assignable-locked");
-        assign(locked.taskId(), 101, 102);
-        assertThat(this.reviewService.assignablePrecheckForReview(locked.taskId())).isNull();
-
-        TaskSeed approved = assignableTask("review-assignable-approved");
-        assign(approved.taskId(), 101, 102);
-        jdbcTemplate.update("UPDATE TASKS SET REVIEW_STATUS = 'APPROVED' WHERE ID = ?", approved.taskId());
-        assertThat(this.reviewService.assignablePrecheckForReview(approved.taskId())).isNull();
-
-        TaskSeed published = assignableTask("review-assignable-published");
-        saveJob(published.taskId(), Job.JobType.PUBLISH, Job.JobStatus.COMPLETED, 0);
-        assertThat(this.reviewService.assignablePrecheckForReview(published.taskId())).isNull();
-    }
-
-    @Test
-    void assignablePrecheckForReviewReturnsNullForDriftedSnapshotOrStaleRound() throws Exception {
-        TaskSeed drifted = assignableTask("review-assignable-drift");
-        TaskFile upload = taskFileRepository
-                .findByTaskIdAndDefCodeAndFileType(drifted.taskId(), REVIEW_DEF, "UPLOAD")
-                .orElseThrow();
-        fileStorage.write(fileStorage.resolve(upload.getStoragePath()),
-                "drifted-precheck".getBytes(StandardCharsets.UTF_8));
-        assertThat(this.reviewService.assignablePrecheckForReview(drifted.taskId())).isNull();
-
-        TaskSeed staleRound = assignableTask("review-assignable-stale-round");
-        assign(staleRound.taskId(), 101, 102);
-        setCreatedAt(staleRound.precheckId(), LocalDateTime.now().minusMinutes(5));
-        mockMvc.perform(authed(post("/api/tasks/{id}/review/reject", staleRound.taskId()), 102)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"redo\"}"))
-                .andExpect(status().isOk());
-        assertThat(this.reviewService.assignablePrecheckForReview(staleRound.taskId())).isNull();
-    }
-
-    @Test
-    void assignablePrecheckForReviewLogsBusinessRejectionAndReturnsNull() {
-        long taskId = taskService.create(Task.TaskType.IMPORT, "review-assignable-business-reject").getId();
-        Logger logger = (Logger) LoggerFactory.getLogger(ReviewService.class);
-        ListAppender<ILoggingEvent> logs = new ListAppender<>();
-        logs.start();
-        logger.addAppender(logs);
-        try {
-            assertThat(this.reviewService.assignablePrecheckForReview(taskId)).isNull();
-        } finally {
-            logger.detachAppender(logs);
-        }
-        assertThat(logs.list).anySatisfy(event -> {
-            assertThat(event.getLevel()).isEqualTo(Level.WARN);
-            assertThat(event.getFormattedMessage()).contains("taskId=" + taskId);
-            assertThat(event.getThrowableProxy()).isNotNull();
-        });
-    }
-
-    @Test
-    void assignablePrecheckForReviewPropagatesInfrastructureFailure() throws Exception {
-        TaskSeed seed = assignableTask("review-assignable-infra-error");
+    void reviewReadinessPropagatesSnapshotInfrastructureFailure() throws Exception {
+        TaskSeed seed = assignableTask("readiness-infra-error");
         doThrow(new IllegalStateException("review snapshot storage unavailable"))
                 .when(this.jobService).reviewImportConflict(eq(seed.taskId()), any(Job.class));
         try {
-            assertThatThrownBy(() -> this.reviewService.assignablePrecheckForReview(seed.taskId()))
+            assertThatThrownBy(() -> this.reviewService.reviewReadiness(seed.taskId()))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("review snapshot storage unavailable");
         } finally {
             doCallRealMethod().when(this.jobService).reviewImportConflict(any(), any());
         }
+    }
+
+    @Test
+    void reviewReadinessMapsEveryStateFamilyWithoutFakingReady() throws Exception {
+        TaskSeed ready = assignableTask("readiness-ready");
+        ReviewService.ReviewReadiness readyResult = reviewService.reviewReadiness(ready.taskId());
+        assertThat(readyResult.ready()).isTrue();
+        assertThat(readyResult.blockReason()).isEqualTo(ReviewService.ReviewBlockReason.READY);
+        assertThat(readyResult.errorCode()).isNull();
+        assertThat(readyResult.precheck()).isNotNull();
+        assertThat(readyResult.precheck().getId()).isEqualTo(ready.precheckId());
+
+        assertBlocked(reviewService.reviewReadiness(taskService.create(Task.TaskType.EXPORT, "readiness-export").getId()),
+                ReviewService.ReviewBlockReason.NOT_IMPORT, ErrorCodes.REVIEW_STATE_INVALID);
+        assertBlocked(reviewService.reviewReadiness(999_999L), ReviewService.ReviewBlockReason.NOT_IMPORT,
+                ErrorCodes.REVIEW_STATE_INVALID);
+        assertBlocked(reviewService.reviewReadiness((Long) null), ReviewService.ReviewBlockReason.NOT_IMPORT,
+                ErrorCodes.REVIEW_STATE_INVALID);
+        assertBlocked(reviewService.reviewReadiness(0L), ReviewService.ReviewBlockReason.NOT_IMPORT,
+                ErrorCodes.REVIEW_STATE_INVALID);
+
+        TaskSeed pending = assignableTask("readiness-pending-review");
+        assign(pending.taskId(), 101, 102);
+        assertBlocked(reviewService.reviewReadiness(pending.taskId()),
+                ReviewService.ReviewBlockReason.PENDING_REVIEW, ErrorCodes.REVIEW_STATE_INVALID);
+
+        TaskSeed approved = assignableTask("readiness-approved");
+        assign(approved.taskId(), 101, 102);
+        jdbcTemplate.update("UPDATE TASKS SET REVIEW_STATUS = 'APPROVED' WHERE ID = ?", approved.taskId());
+        assertBlocked(reviewService.reviewReadiness(approved.taskId()),
+                ReviewService.ReviewBlockReason.APPROVED, ErrorCodes.REVIEW_STATE_INVALID);
+
+        TaskSeed published = assignableTask("readiness-published");
+        saveJob(published.taskId(), Job.JobType.PUBLISH, Job.JobStatus.COMPLETED, 0);
+        assertBlocked(reviewService.reviewReadiness(published.taskId()),
+                ReviewService.ReviewBlockReason.PUBLISHED, ErrorCodes.REVIEW_STATE_INVALID);
+
+        TaskSeed cancelled = assignableTask("readiness-cancelled");
+        jdbcTemplate.update("UPDATE TASKS SET STATUS = 'CANCELLED' WHERE ID = ?", cancelled.taskId());
+        assertBlocked(reviewService.reviewReadiness(cancelled.taskId()),
+                ReviewService.ReviewBlockReason.CANCELLED, ErrorCodes.REVIEW_STATE_INVALID);
+
+        long noPrecheck = taskService.create(Task.TaskType.IMPORT, "readiness-no-precheck").getId();
+        assertBlocked(reviewService.reviewReadiness(noPrecheck),
+                ReviewService.ReviewBlockReason.NO_PRECHECK, ErrorCodes.REVIEW_STATE_INVALID);
+
+        long pendingPrecheck = taskService.create(Task.TaskType.IMPORT, "readiness-precheck-pending").getId();
+        saveJob(pendingPrecheck, Job.JobType.PRECHECK, Job.JobStatus.PENDING, 0);
+        assertBlocked(reviewService.reviewReadiness(pendingPrecheck),
+                ReviewService.ReviewBlockReason.PRECHECK_PENDING, ErrorCodes.REVIEW_STATE_INVALID);
+
+        long runningPrecheck = taskService.create(Task.TaskType.IMPORT, "readiness-precheck-running").getId();
+        saveJob(runningPrecheck, Job.JobType.PRECHECK, Job.JobStatus.RUNNING, 0);
+        assertBlocked(reviewService.reviewReadiness(runningPrecheck),
+                ReviewService.ReviewBlockReason.PRECHECK_RUNNING, ErrorCodes.REVIEW_STATE_INVALID);
+
+        long failedPrecheck = taskService.create(Task.TaskType.IMPORT, "readiness-precheck-failed").getId();
+        saveJob(failedPrecheck, Job.JobType.PRECHECK, Job.JobStatus.FAILED, 0);
+        assertBlocked(reviewService.reviewReadiness(failedPrecheck),
+                ReviewService.ReviewBlockReason.PRECHECK_FAILED, ErrorCodes.REVIEW_STATE_INVALID);
+
+        long errorPrecheck = taskService.create(Task.TaskType.IMPORT, "readiness-precheck-errors").getId();
+        saveJob(errorPrecheck, Job.JobType.PRECHECK, Job.JobStatus.COMPLETED, 2);
+        assertBlocked(reviewService.reviewReadiness(errorPrecheck),
+                ReviewService.ReviewBlockReason.PRECHECK_ERRORS, ErrorCodes.REVIEW_STATE_INVALID);
+
+        TaskSeed staleRound = assignableTask("readiness-stale-round");
+        assign(staleRound.taskId(), 101, 102);
+        setCreatedAt(staleRound.precheckId(), LocalDateTime.now().minusMinutes(5));
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/reject", staleRound.taskId()), 102)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"redo\"}"))
+                .andExpect(status().isOk());
+        assertBlocked(reviewService.reviewReadiness(staleRound.taskId()),
+                ReviewService.ReviewBlockReason.STALE_ROUND, ErrorCodes.REVIEW_STATE_INVALID);
+
+        TaskSeed drift = assignableTask("readiness-input-drift");
+        TaskFile upload = taskFileRepository
+                .findByTaskIdAndDefCodeAndFileType(drift.taskId(), REVIEW_DEF, "UPLOAD").orElseThrow();
+        fileStorage.write(fileStorage.resolve(upload.getStoragePath()),
+                "drifted-readiness".getBytes(StandardCharsets.UTF_8));
+        assertBlocked(reviewService.reviewReadiness(drift.taskId()),
+                ReviewService.ReviewBlockReason.INPUT_DRIFT, ErrorCodes.REVIEW_IMPORT_STALE);
+    }
+
+    @Test
+    void reviewReadinessTreatsApprovedTaskWithSuccessfulPublishAsPublished() throws Exception {
+        long taskId = approvedTaskWithCompletedPublish("readiness-approved-published");
+
+        assertBlocked(reviewService.reviewReadiness(taskId),
+                ReviewService.ReviewBlockReason.PUBLISHED, ErrorCodes.REVIEW_STATE_INVALID);
+    }
+
+    @Test
+    void startReviewPreflightForRealApprovedPublishedTaskReportsPublishedDetail() throws Exception {
+        long taskId = approvedTaskWithCompletedPublish("readiness-approved-published-preflight");
+        AiContext context = AiContext.of("import", "IMPORT", "REVIEW", taskId, "COMPLETED", Map.of());
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+                new TenantUser(1L, 101L), RequestContext.ZH)) {
+            ToolPreflightService.PreflightReport report = toolPreflightService.inspect("start_review", "{}", context);
+            ToolPreflightService.PreflightReport.Check assignment = report.checks().stream()
+                    .filter(check -> ToolPreflightService.CheckCode.REVIEW_ASSIGNMENT.code().equals(check.code()))
+                    .findFirst().orElseThrow();
+
+            assertThat(report.pass()).isFalse();
+            assertThat(report.isExpectedReviewStateConflict()).isTrue();
+            assertThat(assignment.pass()).isFalse();
+            assertThat(assignment.args())
+                    .containsEntry("reviewBlockReason", "PUBLISHED")
+                    .containsEntry("errorCode", ErrorCodes.REVIEW_STATE_INVALID);
+            assertThat(assignment.detail())
+                    .contains("已发布", "无需重试")
+                    .doesNotContain("已通过复核", "修正后重试", "重新上传");
+            assertThat(report.failureMessage())
+                    .contains("已发布", "无需重试")
+                    .doesNotContain("已通过复核", "修正后重试", "重新上传");
+        }
+    }
+
+    private long approvedTaskWithCompletedPublish(String title) throws Exception {
+        TaskSeed seed = assignableTask(title);
+        assign(seed.taskId(), 101, 102);
+        jdbcTemplate.update("UPDATE TASKS SET REVIEW_STATUS = 'APPROVED' WHERE ID = ?", seed.taskId());
+        saveJob(seed.taskId(), Job.JobType.PUBLISH, Job.JobStatus.COMPLETED, 0);
+        return seed.taskId();
+    }
+
+    @Test
+    void reviewReadinessAndAssignmentShareRunnerStateAndPropagateUnknown() throws Exception {
+        TaskSeed seed = assignableTask("readiness-runner");
+        Task before = taskRepository.findById(seed.taskId()).orElseThrow();
+        doReturn(JobService.RunnerState.ALIVE).when(jobService).runnerState(seed.taskId());
+        try {
+            assertBlocked(reviewService.reviewReadiness(seed.taskId()),
+                    ReviewService.ReviewBlockReason.IN_FLIGHT, ErrorCodes.JOB_ALREADY_RUNNING);
+            mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value(ErrorCodes.JOB_ALREADY_RUNNING));
+            Task after = taskRepository.findById(seed.taskId()).orElseThrow();
+            assertThat(after.getVersion()).isEqualTo(before.getVersion());
+            assertThat(after.getReviewStatus()).isNull();
+            assertThat(after.getReviewerId()).isNull();
+            assertThat(after.getReviewPrecheckJobId()).isNull();
+
+            doReturn(JobService.RunnerState.UNKNOWN).when(jobService).runnerState(seed.taskId());
+            assertThatThrownBy(() -> reviewService.reviewReadiness(seed.taskId()))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("runner state is unavailable");
+        } finally {
+            doCallRealMethod().when(jobService).runnerState(any());
+        }
+    }
+
+    private static void assertBlocked(ReviewService.ReviewReadiness readiness,
+                                      ReviewService.ReviewBlockReason blockReason, String errorCode) {
+        assertThat(readiness.ready()).isFalse();
+        assertThat(readiness.blockReason()).isEqualTo(blockReason);
+        assertThat(readiness.errorCode()).isEqualTo(errorCode);
+        assertThat(readiness.precheck()).isNull();
     }
 
     @Test

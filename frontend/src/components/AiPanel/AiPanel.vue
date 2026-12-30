@@ -557,7 +557,7 @@
                                   </div>
                                 </div>
                                 <div
-                                    v-if="gateConsequenceText(part)"
+                                    v-if="part.name !== 'create_task' && gateConsequenceText(part)"
                                     class="text-[11.9px] leading-[1.6] text-[#57606a]"
                                     :data-testid="'ro-consequence-' + part.toolCallId"
                                 >{{ gateConsequenceText(part) }}
@@ -698,8 +698,7 @@
                               <template v-if="part.requiresAction || hasIndependentCardHeader(part) || isStartToolSubmitting(part)">
                                 <template v-if="part.kind2 === 'CONFIRM' && (part.status === 'pending' || isStartToolSubmitting(part))">
                                   <!-- 确认卡保持单层：标题直接表达动作，字段表只保留必要业务参数，
-                                       状态仅由卡头 chip 表达；不重复操作行或后端开发向说明。
-                                       待决与只读卡均保留必要后果。 -->
+                                       状态仅由卡头 chip 表达；不重复操作行或后端开发向说明。 -->
                                   <div v-if="!exportFilterPending(part) && !importPreparePending(part) && part.name !== 'start_review'" data-testid="hitl-gate">
                                     <div
                                         v-if="isMissingToolName(part)"

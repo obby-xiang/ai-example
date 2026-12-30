@@ -1025,7 +1025,7 @@ async function recoverGridsAfterDefinitions(): Promise<void> {
   await ensureGridLoaded(code)
 }
 
-/** 任务详情与导出结果的加载结局（跨任务执行器据此区分失败类型，给出不同文案）。 */
+/** 任务详情与导出结果的加载结局（任务绑定前置校验与路由绑定据此区分失败类型，给出不同文案）。 */
 interface TaskLoadOutcome {
   /** 任务详情已加载（false ⇒ 任务不存在 / 请求失败） */
   taskOk: boolean
@@ -1478,22 +1478,22 @@ function stopJobWatchForTaskSwitch(): void {
  * 报出"该任务现有导出结果：（无）"这种**带着任务号、更具误导性的假阴性**。
  */
 let inFlightBinding: { taskId: string; promise: Promise<TaskLoadOutcome> } | null = null
-/** 绑定代次：先拉详情/校验目标，只有仍是最新一次绑定才提交页面与任务会话；工具预取路径由调用方在预取前占用并传入。 */
+/** 绑定代次：先拉详情/校验目标，只有仍是最新一次绑定才提交页面与任务会话。 */
 let bindingSequence = 0
 /** 本次路由到达由 AI 导航产生的真实 toolCallId（由 noteRouteTaskChanged 消费 armed 返回；手动到达为 null）。 */
 let routeNavigationToolCallId: string | null = null
 
-/** 占用新的绑定代次：须在绑定的首次异步等待前调用（工具预取与 applyTaskBinding 默认入口共用）。 */
+/** 占用新的绑定代次：须在绑定的首次异步等待前调用（由 applyTaskBinding 发起绑定时使用）。 */
 function allocateBindingSequence(): number {
   bindingSequence += 1
   return bindingSequence
 }
 
 /**
- * 绑定目标任务并**等详情与导出结果加载完**（watch 与跨任务执行器共用这一条链路）。
+ * 绑定目标任务并**等详情与导出结果加载完**（watch 与新建任务绑定共用这一条链路）。
  *
- * 绑定代次在 applyTaskBinding 发起时（首次异步等待前）分配；`presetSequence` 为调用方在自身
- * 异步等待前已占用的同一代次（工具预取路径），本函数不重新分配。详情请求无论以何种顺序返回，
+ * 绑定代次在 applyTaskBinding 发起时（首次异步等待前）分配；`presetSequence` 允许调用方传入已占用代次，
+ * 本函数不重新分配。详情请求无论以何种顺序返回，
  * 只有仍是最新意图的那次绑定才允许提交页面、workspace 与任务会话（较早发起的迟到详情
  * 不改绑、不重置页面、不创建会话）。详情可加载后才提交任务绑定；`loadTask` 成功应用详情后
  * 由本链路按绑定来源切换/恢复任务会话。
@@ -2609,36 +2609,23 @@ const HANDLER_NAMES = [
 /** AI 配置选择区域的根节点。 */
 const aiExportSelectDefsRef = ref<HTMLElement | null>(null)
 
-/** 跨任务绑定的失败分类：与文案一起返回，AI 与日志依此区分“未改绑 / 未切换 / 已改绑但文件失败 / 过期”。 */
-type ToolTaskFailureState = 'INVALID_ARGUMENT' | 'TASK_LOAD_FAILED' | 'FILES_LOAD_FAILED' | 'STALE'
+/** 任务绑定前置校验的失败分类：与文案一起返回，AI 与日志依此区分参数、未导航、任务加载或文件失败。 */
+type ToolTaskFailureState = 'INVALID_ARGUMENT' | 'NOT_NAVIGATED' | 'TASK_LOAD_FAILED' | 'FILES_LOAD_FAILED'
 
-/** 跨任务绑定的结局（供两个执行器给出互相可区分、对 AI 可行动的文案）。 */
+/** 任务绑定前置校验的结局（供执行器给出对 AI 可行动的文案）。 */
 type ToolTaskGate =
-    | { ok: true; isSwitched: boolean }
+    | { ok: true }
     | { ok: false; state: ToolTaskFailureState; message: string }
 
 /**
- * AI 传进来的 `taskId` 可能**不是**当前页面绑定的任务（"帮我打开任务 1 的导出文件编辑器"）。
+ * AI 传进来的 `taskId` 必须等于当前页面已绑定的任务（用户明确指定其他 EXPORT 任务时，
+ * 先调用 navigate_to 打开并刷新当前工作区后再下载）。
  *
- * 执行器若直接读 `exportResults`，读到的永远是**当前任务**的页面状态，于是同一句调用有两种坏结局
- * （均已在真实浏览器探针里复现）：
- * - 目标任务有文件、当前任务没有 ⇒ 假阴性："暂无导出结果文件，请先完成导出"；
- * - 当前任务恰好有**同名配置**的导出文件 ⇒ 张冠李戴：打开了另一个任务的同名文件却回灌成功。
- *
- * 因此：不一致时先完成绑定与导出结果加载（复用绑定链路 {@link applyTaskBinding}），
- * 再做 `exportResults` 检查。四类失败互不相同：
- * 1. 未提供有效 taskId ⇒ 失败关闭，不沿用当前绑定（缺失/非法/失真 number 均不得回退当前任务）；
- * 2. 任务不存在/加载不了 ⇒ **不改绑、不改路由**，向导停在原任务，AI 应提示用户在任务中心核对任务号并打开目标任务；
- * 3. 已切换但文件列表读取失败 ⇒ 已改绑，但结论不可用，AI 应稍后重试或让用户在界面上确认；
- * 4. 预取/绑定代次过期（期间出现更新的绑定意图，或详情未能应用）⇒ **未改绑、未创建会话**，
- *    返回明确 STALE 回执，不得宣称"已切换到任务 #旧目标"，也不得用文件加载失败文案冒充；
- *    当前任务与会话保持为最新意图。
+ * 不一致时在预取/改绑前直接拒绝：不得调用 `getTask`、不得占用绑定代次、不得改绑页面路由或工作区，
+ * 只返回「请先navigate_to打开目标任务」的可行动原因；未提供有效 taskId 仍失败关闭。
  *
  * `target === taskId.value` **不代表加载已完成** —— 同一 id 的绑定可能是
- * 由 watch（`navigate_to`）刚发起的、仍在途；此处先 `await` 那次在途绑定再放行。
- * 异 id 的绑定与 watch 共用同一条 `bindingSequence` 竞态守卫：本函数在预取详情前先占用绑定代次，
- * 并把同一代次传入 {@link applyTaskBinding}（不重新分配）；预取或提交期间若出现更新的绑定意图，
- * 本次按过期丢弃（不改绑、不创建会话），保证只最新意图提交。
+ * 由 watch（`navigate_to`）刚发起的、仍在途；此处先 `await` 那次在途绑定，再继续后续预检。
  */
 async function ensureTaskBoundForTool(rawTaskId: unknown): Promise<ToolTaskGate> {
   const target = toTaskIdText(rawTaskId)
@@ -2649,63 +2636,30 @@ async function ensureTaskBoundForTool(rawTaskId: unknown): Promise<ToolTaskGate>
       message: '缺少有效的任务 ID（正十进制整数）：未执行本动作。请核对传入的 taskId 后重试'
     }
   }
-  if (target === taskId.value) {
-    const pending = inFlightBinding
-    if (pending !== null && pending.taskId === target) {
-      const outcome = await pending.promise
-      if (!outcome.taskOk) {
-        return {
-          ok: false,
-          state: 'TASK_LOAD_FAILED',
-          message: `任务 #${target} 的绑定没有完成（任务不可加载）：未执行本动作`
-              + `。请在任务中心核对任务号并打开目标任务后重试`
-        }
-      }
-      if (!outcome.filesOk) {
-        return {ok: false, state: 'FILES_LOAD_FAILED', message: filesLoadFailedMessage(target)}
-      }
-    }
-    return {ok: true, isSwitched: false}
-  }
-  const sequence = allocateBindingSequence()
-  let preloaded: Task
-  try {
-    preloaded = await tasksApi.getTask(target)
-  } catch (error) {
-    const reason = userFacingErrorText(error, t('views.export.msg.taskLoadFailed'))
+  if (target !== taskId.value) {
     const current = taskId.value === null ? '未绑定任务' : `绑定任务 #${taskId.value}`
     return {
       ok: false,
-      state: 'TASK_LOAD_FAILED',
-      message: `任务 #${target} 无法加载（${reason}）：未切换向导，当前仍${current}。`
-          + `请在任务中心核对任务号并打开目标任务后重试`
+      state: 'NOT_NAVIGATED',
+      message: `请先navigate_to打开目标任务（任务 #${target}）；当前${current}，本次未切换向导、未触发下载`
     }
   }
-  const outcome = await applyTaskBinding(target, preloaded, sequence)
-  if (outcome.stale === true) {
-    return {ok: false, state: 'STALE', message: staleBindingMessage(target)}
+  const pending = inFlightBinding
+  if (pending !== null && pending.taskId === target) {
+    const outcome = await pending.promise
+    if (!outcome.taskOk) {
+      return {
+        ok: false,
+        state: 'TASK_LOAD_FAILED',
+        message: `任务 #${target} 的绑定没有完成（任务不可加载）：未执行本动作`
+            + `。请在任务中心核对任务号并打开目标任务后重试`
+      }
+    }
+    if (!outcome.filesOk) {
+      return {ok: false, state: 'FILES_LOAD_FAILED', message: filesLoadFailedMessage(target)}
+    }
   }
-  if (!outcome.taskOk) {
-    return {ok: false, state: 'TASK_LOAD_FAILED', message: bindingNotAppliedMessage(target)}
-  }
-  if (!outcome.filesOk) {
-    return {ok: false, state: 'FILES_LOAD_FAILED', message: filesLoadFailedMessage(target)}
-  }
-  return {ok: true, isSwitched: true}
-}
-
-/** 预取/绑定代次过期（未改绑）：明确 STALE 回执，不宣称已切换，也不复用文件加载失败文案。 */
-function staleBindingMessage(target: string): string {
-  const current = taskId.value === null ? '未绑定任务' : `绑定任务 #${taskId.value}`
-  return `任务 #${target} 的预取绑定已过期（STALE：期间出现更新的任务绑定），本次未改绑、未执行本动作；`
-      + `当前仍${current}。请针对当前任务重试，或提示用户在任务中心打开目标任务`
-}
-
-/** 任务详情未能应用（未改绑，非文件失败）：不得复用"已切换但文件列表失败"文案。 */
-function bindingNotAppliedMessage(target: string): string {
-  const current = taskId.value === null ? '未绑定任务' : `绑定任务 #${taskId.value}`
-  return `任务 #${target} 的任务详情未能应用（未改绑、未执行本动作）；当前仍${current}`
-      + '。请在任务中心核对任务号并打开目标任务后重试'
+  return {ok: true}
 }
 
 /** 文件列表读取失败（"已切换但结论不可用"）的统一文案。 */
@@ -2716,12 +2670,11 @@ function filesLoadFailedMessage(taskId: string): string {
 
 /** 目标任务里没有该配置的导出结果时的可区分文案（带上究竟是哪个任务、现有结果有哪些）。 */
 /**
- * `download_export_files` 的前置校验（方案 A 的"AI 真正该等的那一段"，**逐码**）：参数 →
- * 任务绑定闸门 → 结果存在性，外加切页（让用户看到下载发生的位置；统一走零写的 `viewStep`，
- * 不推进权威步骤、不 PUT 步骤 —— 见 §S3e）。
+ * `download_export_files` 的前置校验（**逐码**）：参数 → 任务绑定闸门 → 结果存在性，
+ * 外加切页（让用户看到下载发生的位置；统一走零写的 `viewStep`，不推进权威步骤、不 PUT 步骤）。
  *
  * 为什么这一段必须 `await` 且必须失败即回灌失败：三者任一不成立都**确定"未触发下载"**，
- * 可以如实回灌 `failed`（卡片显示原因）；而浏览器侧下载链路的结局是"可能已发生但不可知"，
+ * 可以如实回灌具体失败原因；而浏览器侧下载链路的结局是"可能已发生但不可知"，
  * 不在这段里等（见执行器与 {@link startDownloadInBackground}）。
  *
  * 无效码**整体失败**：只要有一个码不在当前可导出清单里就整批不下，
@@ -2930,7 +2883,9 @@ function registerHandlers(): void {
   // 前端工具 download_export_files：副作用在浏览器，必须由页面执行器完成（单工具按数量分流）
   //
   // 即发即回：AI 侧只等**前置校验**（{@link preflightDownload}：
-  // 参数 / 任务绑定 / 结果存在性 / 切页）—— 校验失败 ⇒ 抛错（回灌确定性失败、卡片 failed）；
+  // 参数 / 任务绑定 / 结果存在性 / 切页）—— 校验失败 ⇒ 直接返回结构化失败结果
+  // `makeExecution({outcome:'failed', availability:'degraded', result:preflight.message,
+  // code:'UI_DOWNLOAD_PRECHECK_FAILED'})`，保留具体原因且不进入通用 catch 的 FRONTEND_EXECUTOR_FAILED；
   // 校验通过 ⇒ **发起下载后立即返回**，不 `await` 浏览器下载链路。若写成
   // `await downloadOne(defCode)`：宿主浏览器拖住链路时回灌迟到 ⇒ 后端按超时收尾并回
   // "本次调用未获得数据"（假失败，而文件其实已落盘）。
@@ -2965,7 +2920,12 @@ function registerHandlers(): void {
     }
     const preflight = gated.result
     if (!preflight.ok) {
-      throw new Error(preflight.message)
+      return makeExecution({
+        outcome: 'failed',
+        availability: 'degraded',
+        result: preflight.message,
+        code: 'UI_DOWNLOAD_PRECHECK_FAILED'
+      })
     }
     const {defCodes} = preflight
     const busy = downloading.value
@@ -3074,7 +3034,7 @@ async function createAndBindTask(): Promise<void> {
  * 必须由本页自己跟上 —— 否则 URL 已带 `?taskId=N` 而 `workspace.taskId` 仍是 null，
  * 紧随的页面动作与上下文都会指向旧任务。
  *
- * 绑定走 {@link applyTaskBinding}（与跨任务执行器同一条链路）：先确认任务详情可加载，
+ * 绑定走 {@link applyTaskBinding}（与新建任务绑定同一条链路）：先确认任务详情可加载，
  * 校验通过后才复位页面、提交 workspace 绑定与任务会话并拉取导出结果；加载失败保持原绑定与原会话。
  * 绑定代次在 applyTaskBinding 发起时分配，较早发起的详情即使更晚返回也不得覆盖较新绑定。
  * AI 侧以 workspace.taskId 落到目标作为绑定完成判据（详情返回后才成立）。

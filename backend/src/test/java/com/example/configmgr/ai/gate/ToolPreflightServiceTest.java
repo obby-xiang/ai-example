@@ -1590,7 +1590,7 @@ class ToolPreflightServiceTest {
 		preflight.setReviewService(reviewService);
 		when(reviewService.listReviewers()).thenReturn(List.of(
 				reviewer("101", "当前用户"), reviewer("102", "复核人02"), reviewer("103", "")));
-		when(reviewService.assignablePrecheckForReview(5L)).thenReturn(precheck());
+		when(reviewService.reviewReadiness(any(Task.class))).thenReturn(ReviewService.ReviewReadiness.ready(precheck()));
 		AiContext context = AiContext.of("import", "IMPORT", "PRECHECK", 5L, "ACTIVE", Map.of());
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
@@ -1626,6 +1626,7 @@ class ToolPreflightServiceTest {
 					"{\"reviewerId\":\"102\"}", context);
 
 			assertThat(explicit.pass()).as("模型/伪造 reviewerId 必须预检失败关闭").isFalse();
+			assertThat(explicit.isExpectedReviewStateConflict()).as("非法参数不得进入内部静默分类").isFalse();
 			ToolPreflightService.PreflightReport.Check assignment = explicit.checks().stream()
 					.filter(item -> "REVIEW_ASSIGNMENT".equals(item.code())).findFirst().orElseThrow();
 			assertThat(assignment.pass()).isFalse();
@@ -1651,7 +1652,7 @@ class ToolPreflightServiceTest {
 		preflight.setReviewService(reviewService);
 		when(reviewService.listReviewers()).thenReturn(List.of(
 				reviewer("101", "当前用户"), reviewer("102", "复核人02")));
-		when(reviewService.assignablePrecheckForReview(5L)).thenReturn(precheck());
+		when(reviewService.reviewReadiness(any(Task.class))).thenReturn(ReviewService.ReviewReadiness.ready(precheck()));
 		AiContext context = AiContext.of("import", "IMPORT", "PRECHECK", 5L, "ACTIVE", Map.of());
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
@@ -1714,6 +1715,84 @@ class ToolPreflightServiceTest {
 					.filter(item -> "REVIEW_ASSIGNMENT".equals(item.code())).findFirst().orElseThrow();
 			assertThat(rejected.args()).containsEntry("errorCode", ErrorCodes.REVIEWER_INVALID);
 			assertThat(reviewTarget(invalid)).doesNotContainKey("reviewerId");
+		}
+	}
+
+	@Test
+	void startReviewPreflightUsesReadinessBlockReasonForDetailAndNextStep() {
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		stubTask(task);
+		ReviewService reviewService = mock(ReviewService.class);
+		TestService preflight = new TestService(this.jobService, this.taskFileRepository, null);
+		preflight.setReviewService(reviewService);
+		when(reviewService.listReviewers()).thenReturn(List.of(reviewer("101", "当前用户"),
+				reviewer("102", "复核人02")));
+		when(this.jobService.latestPrecheck(5L)).thenReturn(Optional.empty());
+		AiContext context = AiContext.of("import", "IMPORT", "REVIEW", 5L, "COMPLETED", Map.of());
+		Map<ReviewService.ReviewBlockReason, String> zhDetails = Map.ofEntries(
+				Map.entry(ReviewService.ReviewBlockReason.PENDING_REVIEW, "待复核，无需重复提交"),
+				Map.entry(ReviewService.ReviewBlockReason.APPROVED, "已通过复核"),
+				Map.entry(ReviewService.ReviewBlockReason.PUBLISHED, "已发布"),
+				Map.entry(ReviewService.ReviewBlockReason.CANCELLED, "已取消"),
+				Map.entry(ReviewService.ReviewBlockReason.NO_PRECHECK, "请先完成预检"),
+				Map.entry(ReviewService.ReviewBlockReason.PRECHECK_PENDING, "等待预检完成"),
+				Map.entry(ReviewService.ReviewBlockReason.PRECHECK_RUNNING, "等待预检完成"),
+				Map.entry(ReviewService.ReviewBlockReason.PRECHECK_FAILED, "重新完成有效预检"),
+				Map.entry(ReviewService.ReviewBlockReason.PRECHECK_ERRORS, "重新完成有效预检"),
+				Map.entry(ReviewService.ReviewBlockReason.STALE_ROUND, "旧预检已失效"),
+				Map.entry(ReviewService.ReviewBlockReason.INPUT_DRIFT, "核对输入"),
+				Map.entry(ReviewService.ReviewBlockReason.IN_FLIGHT, "等待当前执行结束"),
+				Map.entry(ReviewService.ReviewBlockReason.NOT_IMPORT, "不支持提交复核"));
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.ZH)) {
+			for (Map.Entry<ReviewService.ReviewBlockReason, String> entry : zhDetails.entrySet()) {
+				String errorCode = entry.getKey() == ReviewService.ReviewBlockReason.INPUT_DRIFT
+						? ErrorCodes.REVIEW_IMPORT_STALE
+						: entry.getKey() == ReviewService.ReviewBlockReason.IN_FLIGHT
+						? ErrorCodes.JOB_ALREADY_RUNNING : ErrorCodes.REVIEW_STATE_INVALID;
+				when(reviewService.reviewReadiness(any(Task.class))).thenReturn(
+						ReviewService.ReviewReadiness.blocked(entry.getKey(), errorCode));
+				ToolPreflightService.PreflightReport report = preflight.inspect("start_review", "{}", context);
+				ToolPreflightService.PreflightReport.Check assignment = report.checks().stream()
+						.filter(item -> "REVIEW_ASSIGNMENT".equals(item.code())).findFirst().orElseThrow();
+				assertThat(report.pass()).isFalse();
+				assertThat(report.isExpectedReviewStateConflict()).as("blockReason=%s", entry.getKey()).isTrue();
+				assertThat(assignment.args()).containsEntry("reviewBlockReason", entry.getKey().name())
+						.containsEntry("errorCode", errorCode);
+				assertThat(assignment.detail()).as("blockReason=%s", entry.getKey())
+						.contains(entry.getKey().name()).contains(entry.getValue());
+				assertThat(report.failureMessage()).contains(entry.getKey().name())
+						.doesNotContain("修正后重试", "重新上传");
+			}
+		}
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.EN)) {
+			when(reviewService.reviewReadiness(any(Task.class))).thenReturn(ReviewService.ReviewReadiness.blocked(
+					ReviewService.ReviewBlockReason.PENDING_REVIEW, ErrorCodes.REVIEW_STATE_INVALID));
+			ToolPreflightService.PreflightReport report = preflight.inspect("start_review", "{}", context);
+			assertThat(report.checks().stream().filter(item -> "REVIEW_ASSIGNMENT".equals(item.code()))
+					.findFirst().orElseThrow().detail()).contains("pending review", "do not submit again");
+			assertThat(report.failureMessage()).doesNotContain("Fix the reasons above", "upload them again");
+		}
+	}
+
+	@Test
+	void startReviewPreflightPropagatesRunnerStateUnknownForVisibleUnavailableChannel() {
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		stubTask(task);
+		ReviewService reviewService = mock(ReviewService.class);
+		TestService preflight = new TestService(this.jobService, this.taskFileRepository, null);
+		preflight.setReviewService(reviewService);
+		when(reviewService.reviewReadiness(any(Task.class)))
+				.thenThrow(new IllegalStateException("runner state is unavailable"));
+		AiContext context = AiContext.of("import", "IMPORT", "PRECHECK", 5L, "ACTIVE", Map.of());
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.ZH)) {
+			assertThatThrownBy(() -> preflight.inspect("start_review", "{}", context))
+					.isInstanceOf(IllegalStateException.class)
+					.hasMessageContaining("runner state is unavailable");
 		}
 	}
 

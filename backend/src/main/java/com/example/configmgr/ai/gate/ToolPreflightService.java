@@ -1108,55 +1108,49 @@ public class ToolPreflightService {
     }
 
     private ReviewInspection inspectAssignableReview(Long taskId, Task task, TenantUser current, boolean english) {
-        if (taskId == null || task == null) {
-            return new ReviewInspection(null, ErrorCodes.REVIEW_STATE_INVALID,
-                    english ? "Current task was not found" : "未找到当前任务");
-        }
-        if (task.getType() != Task.TaskType.IMPORT) {
-            return new ReviewInspection(null, ErrorCodes.REVIEW_STATE_INVALID,
-                    english ? "Review assignment requires an IMPORT task" : "提交复核仅支持 IMPORT 任务");
-        }
         if (this.reviewService == null || current == null) {
-            return new ReviewInspection(null, ErrorCodes.REVIEW_STATE_INVALID,
+            return new ReviewInspection(null, null, ErrorCodes.REVIEW_STATE_INVALID,
                     english ? "Review assignment service is unavailable" : "复核分配服务当前不可用");
         }
-        Job precheck = this.reviewService.assignablePrecheckForReview(taskId);
-        if (precheck == null) {
-            return new ReviewInspection(null, ErrorCodes.REVIEW_STATE_INVALID,
-                    english ? "Task state does not allow review assignment" : "当前任务状态不允许提交复核");
+        ReviewService.ReviewReadiness readiness = task == null
+                ? ReviewService.ReviewReadiness.notImport()
+                : this.reviewService.reviewReadiness(task);
+        if (!readiness.ready()) {
+            return new ReviewInspection(null, readiness, readiness.errorCode(),
+                    reviewBlockDetail(readiness.blockReason(), english));
         }
         return new ReviewInspection(new ReviewService.AssignmentInspection(
-                ReviewService.AssignmentStatus.READY, task, precheck), null, "");
+                ReviewService.AssignmentStatus.READY, task, readiness.precheck()), readiness, null, "");
     }
 
     private ReviewInspection inspectConfirmedReview(Long taskId, Task task, Long reviewerId, TenantUser current,
                                                     boolean english) {
         if (taskId == null || task == null) {
-            return new ReviewInspection(null, ErrorCodes.REVIEW_STATE_INVALID,
+            return new ReviewInspection(null, null, ErrorCodes.REVIEW_STATE_INVALID,
                     english ? "Current task was not found" : "未找到当前任务");
         }
         if (task.getType() != Task.TaskType.IMPORT) {
-            return new ReviewInspection(null, ErrorCodes.REVIEW_STATE_INVALID,
+            return new ReviewInspection(null, null, ErrorCodes.REVIEW_STATE_INVALID,
                     english ? "Review assignment requires an IMPORT task" : "提交复核仅支持 IMPORT 任务");
         }
         if (reviewerId == null) {
-            return new ReviewInspection(null, ErrorCodes.REVIEWER_INVALID,
+            return new ReviewInspection(null, null, ErrorCodes.REVIEWER_INVALID,
                     english ? "Reviewer is required" : "必须选择复核人");
         }
         if (this.reviewService == null || current == null) {
-            return new ReviewInspection(null, ErrorCodes.REVIEW_STATE_INVALID,
+            return new ReviewInspection(null, null, ErrorCodes.REVIEW_STATE_INVALID,
                     english ? "Review assignment service is unavailable" : "复核分配服务当前不可用");
         }
         try {
-            return new ReviewInspection(this.reviewService.inspectAssignment(taskId, reviewerId), null, "");
+            return new ReviewInspection(this.reviewService.inspectAssignment(taskId, reviewerId), null, null, "");
         } catch (CodedIllegalArgumentException ex) {
             log.warn("start_review confirmation rejected by argument rule taskId={} reviewerId={} code={}",
                     taskId, reviewerId, ex.getCode(), ex);
-            return new ReviewInspection(null, ex.getCode(), reviewFailureDetail(ex.getCode(), english));
+            return new ReviewInspection(null, null, ex.getCode(), reviewFailureDetail(ex.getCode(), english));
         } catch (ConflictException ex) {
             log.warn("start_review confirmation rejected by task state taskId={} reviewerId={} code={}",
                     taskId, reviewerId, ex.getCode(), ex);
-            return new ReviewInspection(null, ex.getCode(), reviewFailureDetail(ex.getCode(), english));
+            return new ReviewInspection(null, null, ex.getCode(), reviewFailureDetail(ex.getCode(), english));
         }
     }
 
@@ -1186,6 +1180,9 @@ public class ToolPreflightService {
         Map<String, Object> reviewArgs = argsOf("taskId", taskId, "precheckJobId", precheckId);
         if (reviewerId != null) {
             reviewArgs.put("reviewerId", String.valueOf(reviewerId));
+        }
+        if (checked.readiness() != null) {
+            reviewArgs.put("reviewBlockReason", checked.readiness().blockReason().name());
         }
         if (checked.failureCode() != null) {
             reviewArgs.put("errorCode", checked.failureCode());
@@ -1219,7 +1216,53 @@ public class ToolPreflightService {
         return english ? "Current task state does not allow review assignment" : "当前任务状态不允许提交复核";
     }
 
-    private record ReviewInspection(ReviewService.AssignmentInspection inspection, String failureCode,
+    private static String reviewBlockDetail(ReviewService.ReviewBlockReason reason, boolean english) {
+        return switch (reason) {
+            case READY -> "";
+            case PENDING_REVIEW -> english
+                    ? "Task is pending review (PENDING_REVIEW); wait for the reviewer, do not submit again"
+                    : "任务已提交复核（PENDING_REVIEW），当前待复核，无需重复提交";
+            case APPROVED -> english
+                    ? "Task is already approved (APPROVED); do not submit for review again"
+                    : "任务已通过复核（APPROVED），无需重复提交";
+            case PUBLISHED -> english
+                    ? "Task is already published (PUBLISHED); review is closed, do not retry"
+                    : "任务已发布（PUBLISHED），复核流程已结束，无需重试";
+            case CANCELLED -> english
+                    ? "Task is cancelled (CANCELLED); review cannot be submitted, do not retry"
+                    : "任务已取消（CANCELLED），不能提交复核，无需重试";
+            case NO_PRECHECK -> english
+                    ? "Task has no valid PRECHECK (NO_PRECHECK); complete a valid precheck before submitting for review"
+                    : "任务尚无有效预检（NO_PRECHECK），请先完成预检后再提交复核";
+            case PRECHECK_PENDING -> english
+                    ? "Latest PRECHECK is pending (PRECHECK_PENDING); wait for precheck to finish before submitting for review"
+                    : "最近预检尚未开始（PRECHECK_PENDING），请等待预检完成后再提交复核";
+            case PRECHECK_RUNNING -> english
+                    ? "Latest PRECHECK is running (PRECHECK_RUNNING); wait for precheck to finish before submitting for review"
+                    : "最近预检正在运行（PRECHECK_RUNNING），请等待预检完成后再提交复核";
+            case PRECHECK_FAILED -> english
+                    ? "Latest PRECHECK failed (PRECHECK_FAILED); complete a new valid precheck before submitting for review"
+                    : "最近预检失败（PRECHECK_FAILED），请重新完成有效预检后再提交复核";
+            case PRECHECK_ERRORS -> english
+                    ? "Latest PRECHECK has errors (PRECHECK_ERRORS); resolve errors and complete a new valid precheck before submitting for review"
+                    : "最近预检存在错误（PRECHECK_ERRORS），请处理错误并重新完成有效预检后再提交复核";
+            case STALE_ROUND -> english
+                    ? "PRECHECK belongs to an obsolete round after rejection (STALE_ROUND); complete a new precheck before submitting for review"
+                    : "驳回后的旧预检已失效（STALE_ROUND），请重新完成预检后再提交复核";
+            case INPUT_DRIFT -> english
+                    ? "Input or upload snapshot changed after precheck (INPUT_DRIFT); verify input and complete a new precheck before submitting for review"
+                    : "预检后输入或上传快照已变化（INPUT_DRIFT），请核对输入并重新完成预检后再提交复核";
+            case IN_FLIGHT -> english
+                    ? "A job runner is still active for this task (IN_FLIGHT); wait for it to finish before submitting for review"
+                    : "任务仍有执行器在运行（IN_FLIGHT），请等待当前执行结束后再提交复核";
+            case NOT_IMPORT -> english
+                    ? "Current task is not an IMPORT task or no task is bound (NOT_IMPORT); review submission is not supported"
+                    : "当前任务不是导入任务或未绑定任务（NOT_IMPORT），不支持提交复核";
+        };
+    }
+
+    private record ReviewInspection(ReviewService.AssignmentInspection inspection,
+                                    ReviewService.ReviewReadiness readiness, String failureCode,
                                     String failureDetail) {
     }
 
@@ -2774,6 +2817,17 @@ public class ToolPreflightService {
         }
 
         /**
+         * 是否来自 ReviewReadiness 的预期业务状态冲突（结构化 blockReason 标记，不按错误码或文案猜测）。
+         */
+        public boolean isExpectedReviewStateConflict() {
+            return this.checks.stream().anyMatch(check -> !check.pass()
+                    && CheckCode.REVIEW_ASSIGNMENT.code().equals(check.code())
+                    && check.args().get("reviewBlockReason") instanceof String reason
+                    && StringUtils.isNotBlank(reason)
+                    && !ReviewService.ReviewBlockReason.READY.name().equals(reason));
+        }
+
+        /**
          * 回给模型的人读文案：逐项列出未通过原因 + 明确的下一步（不是"失败了"，而是"改什么再试"）。
          * 确认门在这里<b>没有</b>被建立，模型应把它当成"这次没做成"向用户解释，而不是等一张卡。
          *
@@ -2791,10 +2845,12 @@ public class ToolPreflightService {
                 sb.append('\n').append(i + 1).append(". ").append(check.code()).append(" / ")
                         .append(check.name()).append(english ? ": " : "：").append(check.detail());
             }
-            sb.append(english
-                    ? "\nFix the reasons above and retry. If data files changed, upload them again and complete a new "
-                    + "precheck first."
-                    : "\n请按上述原因修正后重试；如涉及数据文件变更，先重新上传并完成新的预检。");
+            if (!isExpectedReviewStateConflict()) {
+                sb.append(english
+                        ? "\nFix the reasons above and retry. If data files changed, upload them again and complete a new "
+                        + "precheck first."
+                        : "\n请按上述原因修正后重试；如涉及数据文件变更，先重新上传并完成新的预检。");
+            }
             return sb.toString();
         }
 

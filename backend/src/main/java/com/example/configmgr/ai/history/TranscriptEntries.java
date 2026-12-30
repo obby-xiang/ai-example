@@ -230,7 +230,9 @@ public final class TranscriptEntries {
     private static TranscriptEntry assistantEntry(AssistantMessage assistant, int index, int currentRunStart,
                                                   int lastAssistant, boolean includeLastAssistant, Map<String, PendingToolCall> pendings, String runId,
                                                   long turnStartedAtMs, long atMs) {
-        boolean hasOwnToolCall = assistant.hasToolCalls() && assistant.getToolCalls().stream()
+        List<TranscriptEntry.ToolCallView> calls = toolCalls(assistant).stream()
+                .filter(call -> isTranscriptVisible(call.id(), pendings)).toList();
+        boolean hasOwnToolCall = !calls.isEmpty() && calls.stream()
                 .anyMatch(call -> call.id() != null && pendings.containsKey(call.id()));
         if (index < currentRunStart || assistant.hasToolCalls() && !hasOwnToolCall) {
             return null;
@@ -244,8 +246,7 @@ public final class TranscriptEntries {
                 && !(includeLastAssistant && index == lastAssistant && hasFailureFacts)) {
             return null;
         }
-        List<TranscriptEntry.ToolCallView> calls = toolCalls(assistant);
-        Map<String, Object> states = mapOf(metadata, TOOL_CALL_STATES_KEY);
+        Map<String, Object> states = visibleStates(metadata, pendings);
         String entryId = calls.isEmpty() ? textEntryId(runId, assistant, index) : assistantEntryId(runId, calls);
         return new TranscriptEntry(entryId, "assistant", runId, turnStartedAtMs, atMs, assistant.getText(),
                 visibleReasoning(assistant, calls, states),
@@ -253,6 +254,18 @@ public final class TranscriptEntries {
                 metadata != null && isTrueFlag(metadata.get(TRUNCATED_KEY)) ? Boolean.TRUE : null,
                 calls.isEmpty() ? null : calls, states, null, null, null, null, null, null, null, null, null, null,
                 stringOf(metadata, ERROR_CODE_KEY), stringOf(metadata, ERROR_MESSAGE_KEY), null, null, null, null);
+    }
+
+    private static boolean isTranscriptVisible(String toolCallId, Map<String, PendingToolCall> pendings) {
+        PendingToolCall pending = toolCallId == null ? null : pendings.get(toolCallId);
+        return pending == null || pending.isTranscriptSegmentRequired();
+    }
+
+    private static Map<String, Object> visibleStates(Map<String, Object> metadata,
+                                                     Map<String, PendingToolCall> pendings) {
+        Map<String, Object> states = new LinkedHashMap<>(mapOf(metadata, TOOL_CALL_STATES_KEY));
+        states.keySet().removeIf(toolCallId -> !isTranscriptVisible(toolCallId, pendings));
+        return states;
     }
 
     private static List<TranscriptEntry> toolEntries(ToolResponseMessage toolResponse,
@@ -263,6 +276,9 @@ public final class TranscriptEntries {
             PendingToolCall pending = response.id() == null ? null : pendings.get(response.id());
             if (pending == null) {
                 // 不属于本 run 的旧工具结果：保留在 memory/既有 transcript 里，不重复写
+                continue;
+            }
+            if (!pending.isTranscriptSegmentRequired()) {
                 continue;
             }
             String result = resultOf(pending, response.responseData());

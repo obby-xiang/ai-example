@@ -716,6 +716,137 @@
           "reason": "提交官 agent-293 对最终暂存的 5 份新增文档逐文件逐 hunk 复核；仅机械替换本机绝对路径为 <WORKTREE>/<PROJECT_ANALYSIS> 占位，未改官方 URL 或证据结论；K3 独立审查 agent-2234（review-r1.md）APPROVED；v4 covered 5、测试排除 0；node scripts/ci/check-d6-sync.mjs --standards 与 pre-commit 以最终暂存校验；测试/构建/服务 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:000fd922a8bd3829a497949459cd2cfbac8381641713a686ca06fd9dce56cfd5",
+      "status": "reviewed",
+      "reason": "提交官 agent-301 对最终暂存的 34 个文件（15 个 v4 纳管非测试文件：9 个后端生产 Java、4 个前端生产文件、批准计划与统一测试文档；19 个测试/e2e 文件按 v4 排除）逐文件逐 hunk 审查：ReviewService 唯一 reviewReadiness 全状态/真实 PUBLISHED/runner 三态与死代码清理、AiTools/ContextBuilder/PromptRulePacks/ResilientChatService 的调用门与工作区 7 字段、ToolPreflightService 原因文案与结构化预期冲突、SpToolCallingManager/TranscriptEntries 静默与历史投影、JobService runnerState；下载禁调/结构化 UI_DOWNLOAD_PRECHECK_FAILED/异 ID 不改绑与同 ID 等待、ExportWizardView/ui-receipt/types.tools 前端镜像；AiPanel 只读 create_task 隐藏 ro-consequence 与注释同步；文档 §45 三组契约与 NOT_RUN/基线失败边界。后端 9 个生产文件已逐一执行 IDEA Reformat Code（optimizeImports=false，pre/post sha256 与 patch 一致，无语义变化），IDEA Maven -DskipTests compile rc=0 BUILD SUCCESS；直接测试 135 tests/0F/0E/0S 与既有 PUBLISHED/下载/创建卡证据保留，既有基线失败未写成通过；DeepSeek 审查 agent-293 与 K3 终审 agent-2236 均 APPROVED。",
+      "reviewedAt": "2026-12-30T17:19:05+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）；独立审查 agent-293（DeepSeek/deepseek-flash）与 agent-2236（kimi-code/k3.1-pro，K3 终审）",
+      "specChanges": [
+        {
+          "change": "新增 start_review 复核调用门：ReviewService.reviewReadiness(Long/Task) 成为全状态唯一评估入口（READY/PENDING_REVIEW/APPROVED/PUBLISHED/CANCELLED/NO_PRECHECK/PRECHECK_PENDING/RUNNING/FAILED/ERRORS/STALE_ROUND/INPUT_DRIFT/IN_FLIGHT/NOT_IMPORT，真实 APPROVED+PUBLISH COMPLETED 返回 PUBLISHED；runner ALIVE/NONE/UNKNOWN）；工作区输出 7 项复核字段，start_review 描述/PromptRulePacks/系统提示要求仅 reviewReady=true 且用户明确要求才调用；非 READY 预期状态冲突静默安全网无失败卡，非法参数与基础设施失败保持可见。",
+          "reason": "原 start_review 描述把重复提交写成失败关闭，工作区无可复核状态，导致模型对不可复核任务继续调用并落到通用失败卡；按批准计划复用 ReviewService 既有守卫形成唯一判据。",
+          "impact": "影响 IMPORT 任务复核分配/预检/工作区读面与历史 transcript 用户投影；不改变 READY 正常确认卡与宿主表单分配流程，不改变 approve/reject 业务语义。"
+        },
+        {
+          "change": "download_export_files 调用前禁调规则与结构化预检回执：工具描述/PromptRulePacks/前端镜像要求先读取 get_workspace_state，仅当前 EXPORT、文件清单非空且包含全部请求 defCodes、最近作业非 PENDING/RUNNING 时调用，否则说明状态/可用编码；预检失败固定返回 makeExecution(outcome=failed, availability=degraded, result=preflight.message, code=UI_DOWNLOAD_PRECHECK_FAILED) 不进入通用 catch，真实异常保留 FRONTEND_EXECUTOR_FAILED；UI_CODES 登记该码；异 ID 直接提示先 navigate_to 且不改绑/不预取，同 ID 保留在途绑定等待。",
+          "reason": "原下载描述与前端镜像仅说明预检会拒绝，预检失败抛错被通用 catch 吞成 FRONTEND_EXECUTOR_FAILED，具体原因丢失；跨任务预检会先改绑页面，违反批准计划的禁调与不改绑要求。",
+          "impact": "影响 download_export_files 模型决策文案、前端执行器失败回执与回灌 POST/ToolPart/notice 文本、跨任务绑定路径；不改变 1 码 xlsx/多码 zip、超时 UI_DOWNLOAD_TIMEOUT、在途去重与换批作废逻辑。"
+        },
+        {
+          "change": "create_task 创建卡提示仅在待决显示：只读通用卡分支增加 part.name !== 'create_task' 守卫，待决/submitting 保留‘不会立即开始导出。’，七种已决状态与历史恢复不渲染 ro-consequence 并保留权威 result/卡头状态/ro-rows；同步删除 AiPanel 过时注释与 ReviewService 无消费者旧方法/@Slf4j/import。",
+          "reason": "gate-consequence 是操作前提示，已决只读无操作按钮时不应残留静态后果句；旧方法删除后 @Slf4j 与 import 无使用，按无消费者死代码清理规范处理。",
+          "impact": "仅影响 create_task EXPORT 只读卡是否显示 ro-consequence 及注释/死代码；IMPORT 与 Excel 只读 preflight.impact、待决提示、card 状态与业务结果文本均保持不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 blockPreflight 对 START_REVIEW 且 report.isExpectedReviewStateConflict 设置 transcriptSegmentRequired=false；addPreflightBlockedResponse 用 isSilentReviewStateRejection 结构化窄分类仅回模型 ToolResponse 不发 tool_start/tool_result；recordPendingTranscript 过滤无需公开工具段 pending；非法参数与 PRECHECK_UNAVAILABLE 仍可见失败。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 inspectAssignableReview 改用 reviewService.reviewReadiness(task) 生成 ReviewInspection，reviewChecks 写 reviewBlockReason 并保留 errorCode，reviewBlockDetail 覆盖全部非 READY 状态中英文原因与下一步，isExpectedReviewStateConflict 按 REVIEW_ASSIGNMENT 检查 args 判定，failureMessage 仅对非预期冲突追加重试尾句；确认路径四参 record 行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 assistantEntry 以 isTranscriptVisible 过滤 toolCalls/states/entryId，toolEntries 跳过 transcriptSegmentRequired=false 的 pending；canonical assistant/tool response 与 pending 不删除，普通可见工具与正文投影不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 appendReviewRules 仅在披露 START_REVIEW 时输出复核提交前提两条规则，appendDownloadRules 仅在披露 DOWNLOAD_EXPORT_FILES 时输出下载导出前提两条规则；任务/配置目录/导航/事实规则内容与顺序未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 SYSTEM_PROMPT 行动原则 1 仅新增‘调用任何动作工具前必须先确认前置条件已满足，未满足时不要调用并按当前权威状态说明原因与下一步’，保留直接行动、知识问答边界与下载前置规则原文。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增可选 reviewService 注入与 appendReviewReadiness，输出 reviewStatus/reviewerId/reviewerName/submitterId/reviewPrecheckJobId/reviewReady/reviewBlockReason 七字段；无任务/非 IMPORT 返回 NOT_IMPORT，reviewerName 经 safeDelimitedField；原有任务/选择/筛选上下文输出不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 workspaceState 输出同一七字段且无绑定/EXPORT 不伪造 READY；startReview 描述加入 reviewReady=true 调用门与各 reviewBlockReason 下一步；downloadExportFiles 描述加入先读 get_workspace_state 且仅当前 EXPORT/清单含全部 defCodes/最近作业非 PENDING/RUNNING 才调用并删除旧‘预检会拒绝’表述；工具 schema/业务参数未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 RunnerState {ALIVE,NONE,UNKNOWN} 与 runnerState(taskId)，存活返回 ALIVE，RunnerActiveStateUnavailableException 记录 WARN+taskId/jobId+Throwable 后返回 UNKNOWN，否则 NONE；旧 runnerConflict 保留未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/ReviewService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增不可变 ReviewReadiness 与唯一入口 reviewReadiness(Long/Task) 全状态族映射（CANCELLED→PENDING_REVIEW→hasSuccessfulPublish(PUBLISHED)→APPROVED→PRECHECK_*→STALE_ROUND→INPUT_DRIFT→IN_FLIGHT→READY），inspectAssignment/assignReviewer 经 requireReadyAssignment 复用；删除无生产消费者 assignablePrecheckForReview 及无用 @Slf4j/import；approve/reject/幂等守卫未改。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-30-tool-precondition-ux.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 133 行批准计划副本，与批准源计划逐字节一致；包含三 Task 范围、状态表、下载 UI_DOWNLOAD_PRECHECK_FAILED 验收与真实浏览器矩阵；无本机绝对路径。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅追加 §45 三组契约与证据登记（Task1/2/3、<EVIDENCE>/workstream-N 占位、NOT_RUN 与既有基线失败边界），并将 §45.1 start_review 可见失败码名更正为 PRECHECK_FAILED/PRECHECK_UNAVAILABLE；既有章节未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核只读通用卡 ro-consequence 分支仅新增 part.name !== 'create_task' 条件；待决 gate-consequence 与 gateConsequenceText 未改；同步删除第 700-701 行过时注释，模板与业务逻辑未变。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 download_export_files 前端镜像描述与后端一致：先读 get_workspace_state，仅当前 EXPORT、文件清单非空含全部 defCodes、最近作业非 PENDING/RUNNING 才调用，否则说明状态/可用编码；仅文案变化，类型与参数声明未改。"
+        },
+        {
+          "path": "frontend/src/utils/ui-receipt.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅在 UI_CODES 闭集新增 UI_DOWNLOAD_PRECHECK_FAILED 一条及注释；sanitizeUiCode/isUiCode 逻辑与其他闭集码未改，后端正则接受该 UI_ 码。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 ensureTaskBoundForTool 异 ID 直接返回 NOT_NAVIGATED 与‘请先navigate_to打开目标任务’，不调用 getTask/绑定代次/applyTaskBinding/路由；同 ID 保留 inFlightBinding 等待；download_export_files 预检失败返回 makeExecution(outcome=failed, availability=degraded, result=preflight.message, code=UI_DOWNLOAD_PRECHECK_FAILED) 不进入通用 catch；删除跨 ID 死 helper/isSwitched；其他下载成功/超时/批次逻辑未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未改 pom.xml/package.json/锁文件或新增依赖；复用 ReviewService/JobService 既有心跳与守卫、preflightDownload/makeExecution、既有 UI_CODES 闭集（仅登记 UI_DOWNLOAD_PRECHECK_FAILED）、既有 TranscriptEntries/SpToolCallingManager 机制，无第二套状态机或工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ReviewReadiness/ReviewBlockReason/RunnerState 使用 record/enum，reviewReadiness(Task)/runnerState/reviewBlockDetail 均未超 50 行；无包装值 ==/!=、无废弃 commons-lang3 API、无新 Lombok equals/hashCode、无新 ObjectMapper；ReviewService 删除旧方法与 @Slf4j 后无死代码；UTF-8 空格缩进，IDEA Reformat Code 后 pre/post patch 一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "JobService.runnerState 捕获 RunnerActiveStateUnavailableException 记录 WARN+taskId/jobId+Throwable 后返回 UNKNOWN；ReviewService UNKNOWN 上抛，SpToolCallingManager 捕获转 PRECHECK_UNAVAILABLE 可见失败；非法 reviewer 参数保持可见 PRECHECK_FAILED；静默仅由结构化 pending 标记触发，不按异常文本/错误码猜测；未新增敏感日志或吞错。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "非 READY 13 状态按枚举生成中英文原因与下一步且终态无重试重传；下载预检失败保留 preflight.message 到执行结果/ToolPart/回灌 POST/notice，真实异常仍 FRONTEND_EXECUTOR_FAILED；create_task 待决显示‘不会立即开始导出。’、已决与历史隐藏 ro-consequence 并保留 result/卡头/ro-rows；IMPORT/Excel impact 不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 API/SSE 协议结构、数据库结构、Redis 键/TTL 或模型协议；runner ALIVE/NONE/UNKNOWN 区分且 ALIVE 真实分配与只读共用；静默 pending 保留模型 ToolResponse 且不发用户工具帧、不进确认门/不分配/不建作业；异 ID 下载在 getTask/绑定/路由前拒绝且同 ID 等待 inFlightBinding；UI_DOWNLOAD_PRECHECK_FAILED 为既有 UI_ 闭集成员。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "无编解码、流式切帧、截断或 Unicode 遍历改动；新增中英文文案为普通 Java/Vue 字符串；reviewerName 在 ContextBuilder 经 safeDelimitedField；计划与文档为 UTF-8，git diff --check 无空白错误。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官 agent-301 对最终暂存 15 个纳管文件逐文件逐 hunk 复核；9 个后端生产 Java 已逐一执行 IDEA Reformat Code（optimizeImports=false，pre/post sha256 与 patch 完全一致，无语义变化）；IDEA Maven -DskipTests compile rc=0 BUILD SUCCESS；直接后端测试 135 tests/0F/0E/0S 与既有 PUBLISHED/下载/创建卡证据保留，前端既有 CURR/卡头与后端基线失败未写成通过；真实模型/浏览器/E2E 与服务启动 NOT_RUN；DeepSeek 审查 agent-293 与 K3 终审 agent-2236 均 APPROVED。"
+        }
+      }
     }
   ]
 }

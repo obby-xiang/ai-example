@@ -3,8 +3,10 @@ package com.example.configmgr.ai.tool;
 import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.slot.TaskSlotResolver.TaskLookup;
 import com.example.configmgr.ai.slot.TaskSlots;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.service.ReviewService;
 import com.example.configmgr.task.service.TaskService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -12,6 +14,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -19,6 +22,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
@@ -203,6 +207,12 @@ public class ContextBuilder {
 
     private final TaskService taskService;
 
+    private ReviewService reviewService;
+
+    @Autowired(required = false)
+    public void setReviewService(ReviewService reviewService) {
+        this.reviewService = reviewService;
+    }
 
     /**
      * 读取同操作任务快照：无 taskId 或无任务来源时不触发查询；任务不存在返回
@@ -282,6 +292,7 @@ public class ContextBuilder {
                 sb.append("任务: #").append(ctx.getTaskId()).append("（加载失败；任务状态、步骤与选择未知）\n");
             }
         }
+        appendReviewReadiness(sb, taskLookup != null && taskLookup.isFound() ? taskLookup.task() : null);
 
         String extra = renderExtra(ctx.getExtra());
         if (StringUtils.isNotEmpty(extra)) {
@@ -291,6 +302,34 @@ public class ContextBuilder {
 
         sb.append(WORKSPACE_STATE_CLOSE).append("\n");
         return sb.toString();
+    }
+
+    private void appendReviewReadiness(StringBuilder sb, Task task) {
+        ReviewService.ReviewReadiness readiness = reviewReadinessOf(task);
+        String status = task == null || task.getReviewStatus() == null ? "无" : task.getReviewStatus().name();
+        String reviewerId = task == null ? "无" : Objects.toString(task.getReviewerId(), "无");
+        String reviewerName = task == null ? "无"
+                : safeDelimitedField(StringUtils.defaultIfBlank(task.getReviewerName(), "无"), TITLE_MAX_CHARS);
+        String submitterId = task == null ? "无" : Objects.toString(task.getSubmitterId(), "无");
+        String precheckId = task == null ? "无" : Objects.toString(task.getReviewPrecheckJobId(), "无");
+        sb.append("reviewStatus: ").append(status).append("\n");
+        sb.append("reviewerId: ").append(reviewerId).append("\n");
+        sb.append("reviewerName: ").append(reviewerName).append("\n");
+        sb.append("submitterId: ").append(submitterId).append("\n");
+        sb.append("reviewPrecheckJobId: ").append(precheckId).append("\n");
+        sb.append("reviewReady: ").append(readiness.ready()).append("\n");
+        sb.append("reviewBlockReason: ").append(readiness.blockReason().name()).append("\n");
+    }
+
+    private ReviewService.ReviewReadiness reviewReadinessOf(Task task) {
+        if (task == null || task.getType() != Task.TaskType.IMPORT) {
+            return ReviewService.ReviewReadiness.notImport();
+        }
+        if (this.reviewService == null) {
+            return ReviewService.ReviewReadiness.blocked(ReviewService.ReviewBlockReason.NOT_IMPORT,
+                    ErrorCodes.REVIEW_STATE_INVALID);
+        }
+        return this.reviewService.reviewReadiness(task);
     }
 
     /**

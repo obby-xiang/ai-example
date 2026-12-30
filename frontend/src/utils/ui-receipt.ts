@@ -20,6 +20,8 @@ export const UI_CODES = [
     'UI_BUDGET_EXHAUSTED',
     /** 下载类工具的前置校验（任务绑定 / 结果清单 / 切页）在显式上限内未落地（不再无结局挂着）。 */
     'UI_DOWNLOAD_TIMEOUT',
+    /** 下载类工具的前置校验明确拒绝（参数/导航/结果清单/作业在途/字段不可用等具体原因保留）。 */
+    'UI_DOWNLOAD_PRECHECK_FAILED',
     /** 已在目标页（同页同参幂等直返）。 */
     'UI_ALREADY_ON_PAGE',
     /** 同一轮同参调用已执行过（去重白名单）。 */

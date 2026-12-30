@@ -3,7 +3,8 @@
  * - 已受理（running APPROVED）但无 tool_result：连续 3 次恢复/整页刷新仍保留最终复核人 102，零重复 confirm/chat；
  * - 成功：连续 3 次刷新原只读表单布局保留 102，操作区与按钮不存在，零重复 confirm/chat；
  * - 取消/停止：不保存业务数据，连续 3 次刷新表单布局保留只读非空白、操作区与按钮不存在，候选可为空；
- * - PRECHECK_FAILED：连续 3 次刷新仍是普通失败卡，不复活交互卡；
+ * - PRECHECK_FAILED：仅非法参数/基础设施不可用等可见失败通道，连续 3 次刷新仍是普通失败卡，不复活交互卡；
+ * - 预期复核状态冲突静默：历史无 start_review 工具段，连续 3 次刷新无失败卡/确认卡、不复活、零写请求；
  * - 待决无 submission 绝不预填，模型 arguments 始终不参与。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -171,6 +172,31 @@ function precheckFailedHistory(): Record<string, unknown> {
     userTextArgs: { reasons: ['PREPARATION_REQUIRED'] },
     preflight: failedPreflightSummary()
   }, '本次操作未执行，请先完成以下准备：\n- 当前操作的前置条件尚未满足')
+}
+
+function silentReviewConflictHistory(): Record<string, unknown> {
+  return {
+    sessionId: SESSION,
+    count: 2,
+    total: '2',
+    hasMore: false,
+    revision: '0',
+    events: [],
+    messages: [
+      { type: 'USER', text: '提交复核' },
+      {
+        type: 'ASSISTANT',
+        text: '任务已提交复核（PENDING_REVIEW），当前待复核，无需重复提交。',
+        runId: RUN,
+        entryId: 'entry-sr-silent',
+        segments: [{
+          kind: 'text',
+          text: '任务已提交复核（PENDING_REVIEW），当前待复核，无需重复提交。',
+          seq: '11'
+        }]
+      }
+    ]
+  }
 }
 
 function findPart(store: ReturnType<typeof useAiStore>): ToolPart | null {
@@ -375,7 +401,7 @@ describe('start_review 连续刷新恢复矩阵', () => {
     zeroSideEffects()
   })
 
-  it('PRECHECK_FAILED 连续 3 次刷新始终普通失败卡：无复核表单/按钮、不复活、零 confirm/chat', async () => {
+  it('可见失败（非法参数/基础设施不可用）PRECHECK_FAILED 连续 3 次刷新仍普通失败卡：无复核表单/按钮、不复活、零 confirm/chat', async () => {
     for (let round = 1; round <= 3; round += 1) {
       const store = await fullReload(precheckFailedHistory())
       const part = findPart(store)
@@ -392,6 +418,26 @@ describe('start_review 连续刷新恢复矩阵', () => {
       expect(wrapper.find('[data-testid="start-review-cancel"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="tool-card-' + TOOL_ID + '"]').exists()).toBe(true)
       expect(wrapper.text()).toContain('本次操作未执行，请先完成以下准备：')
+      wrapper.unmount()
+    }
+    zeroSideEffects()
+  })
+
+  it('预期复核状态冲突静默：连续 3 次刷新无 start_review 工具段/失败卡/确认卡、不复活、零 confirm/chat', async () => {
+    for (let round = 1; round <= 3; round += 1) {
+      const store = await fullReload(silentReviewConflictHistory())
+      expect(findPart(store), `round ${round}`).toBeNull()
+      expect(store.messages.flatMap((message) => message.parts)
+        .some((part) => part.kind === 'tool' && part.name === 'start_review'), `round ${round}`).toBe(false)
+
+      const wrapper = await mountPanel()
+      expect(wrapper.find('[data-testid="start-review-card"]').exists(), `round ${round}`).toBe(false)
+      expect(wrapper.find(`[data-testid="tool-card-${TOOL_ID}"]`).exists(), `round ${round}`).toBe(false)
+      expect(wrapper.find(`[data-testid="pending-card-${TOOL_ID}"]`).exists(), `round ${round}`).toBe(false)
+      expect(wrapper.find('[data-testid="start-review-options"]').exists(), `round ${round}`).toBe(false)
+      expect(wrapper.find('[data-testid="start-review-submit"]').exists(), `round ${round}`).toBe(false)
+      expect(wrapper.find('[data-testid="start-review-cancel"]').exists(), `round ${round}`).toBe(false)
+      expect(wrapper.text()).toContain('任务已提交复核（PENDING_REVIEW），当前待复核，无需重复提交。')
       wrapper.unmount()
     }
     zeroSideEffects()
