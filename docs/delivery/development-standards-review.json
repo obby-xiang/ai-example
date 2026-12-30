@@ -485,6 +485,51 @@
           "reason": "提交官逐文件逐 hunk 复核最终暂存区 9 文件（7 业务/测试+测试文档 §51），确认范围与 final-k3-review.md、review.md APPROVED 一致；前端 RED 7 failed/80 passed（87）→GREEN 87 passed、后端 RED 19 tests/1 failed→GREEN 19/0F/0E/0S BUILD SUCCESS、typecheck exit_code=0、commit-compile.log 实际编译 416 源文件 BUILD SUCCESS；IDEA reformat 哈希不变；真实模型/浏览器/Redis/数据库/服务、全量测试、mvn clean、IDEA Inspect、CI PASS 全部 NOT_RUN，未把定向结果外推为全量或真实回归通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:11fbc6a26b7ee569d091cb839c0923aa3c7ec5a89f99ac32a7e7d435d480b1c5",
+      "status": "reviewed",
+      "reason": "提交官 agent-301（DeepSeek/deepseek-flash）逐行复核暂存区唯一变更 docs/test-cases/ai-conversation-create-task.md（仅末尾追加 §52 共 31 行、0 删除，§1-§51 未改），与 doc-deepseek-review-r2.md、doc-k3-review-r2.md 均 APPROVED 一致；§52 如实登记真实模型 + 真实 Chromium 回归结果：A/B 3/3 PASS、C1/C3/C4 PASS、C2 NOT_RUN/C2B PASS_PARTIAL、D 取消 2/2 + 正例上传 PASS、E 未知 3/3 + 普通 FRONTEND unknown PASS、G start_export PASS；后端 WARN 26/ERROR 0 分类 2+9+6+6+2+1=26、SSE 客户端断开/驱逐 6；登记 D tasks-null 取消返回 409 TASK_CONTEXT_MISMATCH 的观察；F 批准后失败/blocked/unknown、FORM 两码历史隐藏、普通 BACKEND unknown、跨任务 continuation /confirm 409 真实路径均 NOT_RUN；A/B/C/E/G 原始 SSE 报文未保存仅解析帧摘要的证据边界；首轮 oracle 表达式误报已按原始 result/history 修正并重生成 oracle 与 summary，未改原始数据、未降低断言；仅改测试文档与 ledger，未改代码/测试/配置。",
+      "reviewedAt": "2026-12-31T03:44:40+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐行复核唯一 hunk @@ -1395,3 +1395,34 @@：仅末尾追加 §52（31 行、0 删除、0 改动旧行），§1-§51 未变；§52 记录真实 DeepSeek deepseek-flash + 真实 Chromium/Playwright 回归，A/B 3/3 均 409 TASK_CONTEXT_MISMATCH 且 pending 终态 REJECTED_ARGUMENTS、原任务 defCodes/jobs 不变、3 次刷新一致；C1 create_task confirm 200、C3 navigate_to 与 C4 excel_state 结果 ok 无 mismatch、C2 模型拒绝/C2B preflight failed 无业务写入；D 取消 2/2 零上传零提交且正例上传生成 PRECHECK COMPLETED errorCount=0；E 未知瞬态保留实例与内容、约 3s 恢复 PENDING 后再次提交 200 accepted；G mismatch 卡“已失效”中性样式与 3 次刷新保留；日志 WARN 26/ERROR 0 分类 2+9+6+6+2+1=26、SSE 6、long-term memory fact JSON unreadable/JsonParseException 0 命中、前端 proxy EACCES 17 条集中于启动窗口；记录 D tasks-null 取消 409 观察；F/FORM 两码历史/普通 BACKEND unknown/跨任务 continuation /confirm 409 NOT_RUN；A/B/C/E/G 原始 SSE 未保存仅解析帧摘要；首轮 oracle 误报修正记录含 C3/C4 与 G 判定表达式修正及重生成 summary，原始 result/history 未改写、断言未降低；文档使用仓内相对路径与 <EVIDENCE> 占位，无本机绝对路径或用户名。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本次仅修改测试文档 §52 与 ledger，未改 pom.xml、package.json、锁文件或任何源码，无新增/升级依赖；§52 登记的真实回归复用既有 Playwright 运行器、htax 固定库、Redis 6379 与既有前后端链路，未引入新库、自建解析器或替代实现；文档引用使用仓内相对路径与 <EVIDENCE> 占位。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无 Java 源码变更，不涉及方法风格、注解、格式化或编译状态；§52 仅登记后端既有 ConfirmGate TASK_CONTEXT_MISMATCH 409 结算、工具预检 PRECHECK_FAILED 与历史终态等真实行为，未修改任何 Java 文件或触发 Reformat 需求。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "无生产日志、异常处理或配置代码变更；§52 如实记录 backend-final-regression.log 最终 WARN 26/ERROR 0 及分类（GF schema 拒绝 2、预期 409 ConfirmGate 9、旧任务上传指纹 6、SSE 客户端断开/驱逐 6、RedisFrameStore trim 2、C2B preflight failed 1），long-term memory fact JSON unreadable/JsonParseException 均 0 命中，前端 proxy EACCES 17 条全部位于后端启动窗口；未改日志级别或异常分支。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无前端组件、文案或交互代码变更；§52 仅记录真实 Chromium 回归中既有卡片与交互表现：A/B/G 已结算 mismatch 卡“已失效”中性样式并在 3 次刷新后保留，D 取消后只读收口、零上传零提交且任务文件数不变，E 未知瞬态保留复核人选择/筛选值/本地文件卡并可恢复编辑后再次提交 200，另登记 D tasks-null 取消 409 的语义差异观察；未私修或新增修复建议。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "无协议、SSE、Redis 或并发实现变更；§52 登记 409 TASK_CONTEXT_MISMATCH 请求/响应与 history 终态、D 轮保存原始 SSE *-conn-*.txt 而 A/B/C/E/G 因 reload 缓冲重置仅保存解析帧摘要的证据边界，以及真实 Redis/Cluster、多实例、后端/DB/Redis 故障注入等 NOT_RUN 边界，未对协议或并发代码作修改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无 UTF-8 编解码、SSE 帧切分或文本截断代码变更；§52 为 UTF-8 中文文档且无本机绝对路径或用户名；如实区分 D 轮原始 SSE 报文与 A/B/C/E/G 解析帧/摘要的证据保存范围，未改动流解析、字素或截断实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官逐行复核唯一暂存文档 diff（+31 行 §52、0 删除）及 ledger 追加记录，与两份 APPROVED 终审一致；核对真实结果 A/B 3/3 PASS、C1/C3/C4 PASS、C2 NOT_RUN/C2B PASS_PARTIAL、D 取消 2/2 + 正例上传 PASS、E 未知 3/3 + 普通 FRONTEND unknown PASS、G start_export PASS；WARN 26/ERROR 0 分类 2+9+6+6+2+1=26、SSE 6；D tasks-null 取消 409；F/FORM 两码历史/普通 BACKEND unknown/跨任务 continuation /confirm 409 真实路径均 NOT_RUN；A/B/C/E/G 原始 SSE 未保存仅解析帧摘要；首轮 oracle 误报按原始 result/history 修正并重生成 oracle 与 summary，未改原始数据、未降低断言；证据目录 §52-diff.patch 已刷新为当前 diff；ledger 仅末尾追加 1 条，指纹与暂存区一致（sha256:11fbc6a2...）；本轮未改代码/测试/配置，未重跑真实回归、全量测试、mvn clean、IDEA Inspect、CU、子agent 或 GitHub Workflow，均 NOT_RUN，未外推为 CI 或全量通过。"
+        }
+      }
     }
   ]
 }

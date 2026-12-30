@@ -1395,3 +1395,34 @@
 - 全量前后端测试、`mvn clean`：**NOT_RUN**；IDEA Inspect Code、Checkstyle/PMD：**NOT_RUN**。
 - 未改造公共上传接口、未增加前端/业务上传工作区校验，未实施问题3（reason/result/error 显示逻辑）或 `/chat` 改造，未改 GitHub Workflow。
 - 真实浏览器/故障注入/多实例等场景不得由本批定向单测推断通过；CI 状态不在本批验证范围，不以任何聚合结果推断 CI PASS。
+
+## 52. 批次1-3真实模型与真实 Chromium 回归（workspace-root-fix，2026-12-31）
+
+本节登记已推送 `9c0ae842` 后的真实模型 + 真实 Chromium（Playwright）回归结果；证据目录 `<EVIDENCE>/real-browser/`，详见 `<EVIDENCE>/real-browser/report.md` 与 `rounds/<轮次>/result.json`、`oracle.json`、`history.json`、`sse-frames.json`、关键截图及 D 轮原始 SSE `*-conn-*.txt`。使用真实 DeepSeek `deepseek/deepseek-flash`、htax 固定库、8081/5202、Redis 6379、`keyRef=ENV`；启动健康、htax JDBC、Flyway up to date、Tomcat/Started、`AI provider runtime assembled provider=deepseek model=deepseek-flash` 均已核查，结束时已停止服务并确认 8081/5202 无 LISTEN、主仓 clean。
+
+### 52.1 真实回归执行结果
+
+| 场景 | 轮次/对象 | 真实结果 | 证据与判定 |
+| --- | --- | --- | --- |
+| A 导出选择卡 → SPA `/tasks` 提交 | 3 轮（任务 2243/2241/2003） | 3/3 轮均为 `POST /api/ai/frontend-tool-result` **409 `TASK_CONTEXT_MISMATCH`**、请求携带 `context`；pending 终态 `REJECTED_ARGUMENTS`；原任务 defCodes（27 项）与 jobs 不变、无新作业；live 重连 done 帧+assistant 最终回复；卡头“已失效”+中性 class、原表单布局保留；3 次刷新一致；history 终态完整。 | `rounds/A-SELECTION-MISMATCH-1..3/`，oracle 均 PASS |
+| B start_review → SPA `/tasks` 提交 | 3 轮（任务 2210，真实流程新建的合法预检就绪任务） | 3/3 轮均为 `POST /api/ai/confirm` **409 `TASK_CONTEXT_MISMATCH`**、请求带 `context`；pending 终态 `REJECTED_ARGUMENTS`；任务 `reviewStatus/reviewerId/reviewerName` 未变（未分配）；3 次刷新只读原卡保留“已失效”中性、无 `hitl-gate`；其中 2 轮先 reload 恢复再提交且 history 终态完整。 | `rounds/B-START-REVIEW-MISMATCH-1..3/`，oracle 均 PASS |
+| C 合法豁免/对照 | C1/C2/C2B/C3/C4 | C1 纯新建 create_task：hitl-gate 批准 confirm 200，创建任务 #2275（EXPORT ACTIVE），随后 host 选择卡挂起非 error；C3 纯页面导航：`navigate_to` frontend 结果 ok，到 `/definitions`，无 mismatch；C4 Excel 只读：`excel_state` 结果 ok，无 mismatch；C2 跨任务续接：模型按规则拒绝发请求（无业务写入）；C2B tasks-null 续接：模型调用 create_task 后工具预检 `PRECHECK_FAILED` 失败关闭，未进入确认门、未创建任务、无业务写入。 | `rounds/C1-*`/`C3-*`/`C4-*` PASS；`rounds/C2-*`/`C2B-*` 记录观测；`/confirm` 跨任务续接 409 真实路径 **NOT_RUN**（批次1直接单测覆盖） |
+| D ImportPrepareCard | 取消 2/2 + 正例上传 | 取消 2 轮（任务 2211/2210）：选择卡提交挂起 start_precheck；3 次 reload 均恢复原卡无 stale；选择真实样本 `MERP_HTAX_SS_115.xlsx` 后 SPA 切 `/tasks` 保留原卡/配置计数/本地文件且无额外 `getTask/getFiles/listDefinitions`；取消后只读收口、零上传/零提交、任务文件数未变。正例（任务 2210）：真实上传 + 对账 + `confirm 200 approved=true`，任务新增文件并生成作业 **#1793 PRECHECK COMPLETED errorCount=0**。 | `rounds/D-PRECHECK-CANCEL-1/2/`、`D-IMPORT-POSITIVE-UPLOAD/` 均 PASS |
+| E 浏览器未知（仅拦截首次 `/api/ai/confirm` 网络失败，不改后端） | start_review/start_export/start_precheck 各 1 轮 | 3/3 轮未知瞬态：原组件实例与当前内容保留（复核人选择 `102`、筛选字段值、本地文件卡）、无任何状态标签、操作禁用；store part 为 `unknown/decision=null/submittedValues=null`。约 3s 后权威 PENDING 恢复：同卡恢复可编辑且内容仍在；解除拦截再次真实提交均 **200 accepted**（review 任务进入 PENDING_REVIEW；precheck 任务生成作业 **#1795 PRECHECK COMPLETED errorCount=0**）。 | `rounds/E-UNKNOWN-START-REVIEW/`、`E-UNKNOWN-START-EXPORT/`、`E-UNKNOWN-START-PRECHECK/` 均 PASS |
+| E 普通工具 unknown 卡体 | 普通 FRONTEND `navigate_to` | Playwright 拦截 `/api/ai/frontend-tool-result` 构造普通 FRONTEND unknown：`tool-card-*` 仍渲染、`args-rows-*` 非空、无 `card-status`/`ro-badge` 状态标签、无 pageerror。 | `rounds/E-ORDINARY-FRONTEND-UNKNOWN-CARD/` PASS；普通 BACKEND unknown **NOT_RUN**（未自然构造） |
+| G mismatch 与普通工具 | GF（A 3 轮）、start_review（B 3 轮）、start_export（任务 2241 1 轮） | GF/start_review/start_export 已结算 mismatch 卡均“已失效”+中性 `text-[#57606a]`，3 次刷新后保留；history 中 `TASK_CONTEXT_MISMATCH` 终态存在；G start_export 任务 defCodes/jobs 未变，pending 终态 `REJECTED_ARGUMENTS`；该轮 run 随后因后续 host 选择卡 suspended（非 error）。普通工具历史与最终结果完整。 | `rounds/G-EXPORT-MISMATCH/` PASS；`FORM_SLOTS_ALREADY_KNOWN`/`FORM_SCHEMA_REJECTED` 历史隐藏真实触发 **NOT_RUN**（批次2单测覆盖） |
+| F 批准事实与提交值 | 已受理后 failed/blocked/unknown 与 `failed+decision=approved` 失败显示 | 真实模型流程未自然产生批准后失败/blocked/未知终态，未伪造 DB/Redis。 | **NOT_RUN**（批次2后端 62/62 与前端契约/定向单测覆盖，不外推真实回归通过） |
+
+### 52.2 一致性、日志与观察登记
+
+- 一致性与 WARN：A/B/G 的 history 终态与连续 3 次 reload 投影一致；全量后端日志检索 `long-term memory fact JSON unreadable` 与 `JsonParseException` 均 **0 命中**（`selectionFactLine`/`startReviewFactLine` 无 JSON WARN/堆栈）。
+- 后端日志 `backend-final-regression.log`：最终 **WARN 26 条、ERROR 0 条**（分类：真实模型首次 GF schema 非法 `GenerativeFormGuard`/`SpToolCallingManager` 拒绝 2；预期 409 `ConfirmGate context mismatch settled` 9；旧任务 `JobService Current upload fingerprint could not be read` 6；SSE 客户端断开/驱逐 6；`RedisFrameStore event log trimmed by byte budget` 2；C2B `SpToolCallingManager preflight failed` 1；无未归类 ERROR 行）。启动阶段 htax JDBC/Flyway/Tomcat/Started/AI provider runtime assembled 均正常。
+- 前端日志 `frontend-final-regression.log`：17 条 `[vite] http proxy error (EACCES)` 全部位于后端启动窗口 `03:07:06–03:07:07`，之后无 proxy error；无 Vite 编译/运行错误。
+- 浏览器 console/pageerror：所有轮次 `pageerror=0`；console error 仅为预期 409 资源/既有 `[ui] caught error ApiError` 日志、E 注入网络失败的 `Network Error`/`ApiError` 与拦截格式化引发的 `TypeError Invalid URL`（无页面异常，恢复后再次提交 200）；C1/C2/C3/C4/D 正例 console error=0。
+- 观察（不私修、不新增修复建议）：
+  1. D 在 SPA 切到 `/tasks`（tasks-null）后点击取消，`POST /api/ai/confirm approved=false` 返回 **409 `TASK_CONTEXT_MISMATCH` 结算**而非 200 cancel；仍满足取消不保存/不上传/只读收口且任务文件未变，行为与 200 cancel 语义不同，已登记。
+  2. 真实模型跨任务 continuation 未到达 `/confirm` 409：C2 模型按规则拒绝；C2B 在工具预检 `PRECHECK_FAILED` 失败关闭（零业务写入）。
+  3. F 受理后失败/blocked/unknown 与 `failed+decision=approved` 失败显示、G 的 `FORM_SLOTS_ALREADY_KNOWN`/`FORM_SCHEMA_REJECTED` 历史隐藏、普通 BACKEND unknown 均未在真实流程自然构造，标 **NOT_RUN**，未伪造 DB/Redis。
+  4. 原始 SSE 报文仅 D 轮保存 `*-conn-*.txt`；A/B/C/E/G 轮因 reload 后采集缓冲重置，仅保存 `result.json` 解析帧/`sse-frames.json`（请求/pending/history/截图/业务事实完整），未满足每轮原始 SSE 原文保存，如实登记。
+  5. 首轮 `oracle.json` 曾因验证脚本判定表达式误报，已仅按保存的原始 `result.json`/history 用 `fix_oracles.mjs` 修正判定表达式并重生成 oracle 及 `ab-summary.json`/`d-summary.json`/`controls-summary.json`/`e-summary.json`（清除旧 FAIL 残留），未修改原始 result/history、未降低产品断言：A/B 曾用请求体 `code` 而非 409 响应体 `code`；B 只读 `StartReviewCard` 仍带 `start-review-card` 测试标识曾被误判、重载布局条件有误；GF 选择卡只读徽标曾被误当未知卡标签；D 取消窗口曾把此前选择卡提交算入取消提交；**C3/C4** 曾把 FRONTEND `navigate_to`/`excel_state` 结果误判为需 `tool_result` 帧，原始帧实际为 `frontend_tool_result outcome=ok`、工具 `status=succeeded`、`done`、C3 URL `/definitions` 且无 mismatch；**G** 曾读取未写入 result 的 `historyText` 且把数值 `roBodies` 当数组取 `.length`，原始 `G-EXPORT-MISMATCH-history.json` 含 `TASK_CONTEXT_MISMATCH`/`REJECTED_ARGUMENTS`、3 次 reload `roBodies=2` 且存在“已失效”中性 `text-[#57606a]` 徽标、run 为 suspended 非 error。修正后 A/B/D/E/C1/C3/C4/G 的 oracle verdict 均为 PASS，C2 为 NOT_RUN，C2B 为 PASS_PARTIAL，原始 result/history 未改写。
+- 本轮为真实模型 + 真实 Chromium 定向回归，已包含 Playwright 对 `/api/ai/confirm` 与 `/api/ai/frontend-tool-result` 的网络失败拦截验证；真实 Redis/Cluster、多实例/滚动部署、服务长期运行日志、全量测试、IDEA，以及后端、DB/Redis 或其他基础设施故障注入等未覆盖项均为 **NOT_RUN**，未外推为 CI 或全量通过。
