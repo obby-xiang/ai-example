@@ -1310,3 +1310,30 @@
 - 完整服务恢复链、真实 Redis/Cluster、多实例/滚动部署/扩缩容 **NOT_RUN**。
 - 后端全量测试、前端测试/typecheck/E2E、IDEA Inspect Code、Checkstyle/PMD **NOT_RUN**；§42/§43/§45/§46/§47 已登记的既有基线失败保持原样，不因本批局部通过写成全绿。
 - CI 状态不在本批验证范围，不以任何聚合结果推断 CI PASS。
+
+## 49. 统一 AI 提交工作区上下文对账（workspace-root-fix，2026-12-31）
+
+本节登记已批准方案 `<EVIDENCE>/implementation-plan-r2.md`（独立方案审查 `implementation-plan-r2-k3-review.md` 为 APPROVED）、批次1施工/返修报告 `<EVIDENCE>/batch1/report.md`、`<EVIDENCE>/batch1/return-fix-report.md` 与整体 K3 终审 `<EVIDENCE>/batch1/final-k3-review.md`（APPROVED）。基线 `d95bd865`；本批只做批次1“上下文后端对账”，不改批次2/3、问题3的 reason/result/error 显示逻辑、公共上传接口、`/chat` 或页面级非 AI 写路径。
+
+### 49.1 实现范围与契约边界
+
+| 契约项 | 实现/测试落点 | 证据 | 本次结果/边界 |
+| --- | --- | --- | --- |
+| 两个提交接口始终尝试携带当前 workspace：`/confirm`、`/frontend-tool-result` 不再由 ownerEvidence 决定是否附带；无活动 pinia 或 store 异常时保持请求原样、不伪造 context、不阻断请求；显式身份头 config 原样透传 | 生产：`frontend/src/api/ai.ts`、`frontend/src/stores/ai.ts`；删除无消费者 `frontend/src/utils/workspace-owner.ts`；测试：`frontend/tests/ai-api-workspace-context.spec.ts` | `<EVIDENCE>/batch1/frontend-red.log`（8 failed/2 passed）、`return-fix-frontend-green.log`（10 passed）、`return-fix-typecheck.log`（`exit_code=0`） | **PASS（直接前端单测/typecheck）**：同任务/跨任务 B/tasks-null/取消回灌均携带当前 context；无 pinia 不伪造且不抛错；旧 ownerEvidence 类型与 `pendingTaskId` 实现整文件删除；`logCaughtError` 过期标签修正为 `api/ai.ts:97` |
+| 后端对账顺序固定：entry/kind/status 幂等守卫先于一切 raw 校验（非 PENDING 不进入上下文校验、快照读取与写回）；仅 PENDING 先执行 `ContextFieldGate` 消毒，raw null、空 page 或非法 context 统一 400 `BAD_REQUEST`（trace reason `workspace_context_validation_failed`）且不执行、不结算、不写回；消毒后再做结构化豁免/冲突/mismatch | 生产：`backend/src/main/java/com/example/configmgr/ai/web/AiController.java`（`applyWorkspaceContext`、`isPendingEntry`、`validationRejected`）；DTO 注释：`ConfirmRequest.java`、`FrontendToolResultRequest.java`；测试：`backend/src/test/java/com/example/configmgr/ai/web/AiControllerWorkspaceContextTest.java` | `<EVIDENCE>/batch1/backend-red.log`（82 tests/15F/3E）、`return-fix-red.log`、`return-fix2-red.log`（93 tests/2F/1E）、`return-fix2-green.log`（93 tests/0F/0E/0S） | **PASS（直接后端单测/编译）**：两接口各自覆盖 raw null/空 page/非法 context 形状/sanitize 抛错 400 不执行；非 PENDING 缺 context 与跨任务 context 均保持既有 409 `DUPLICATE_TOOL_CALL_ID` 幂等；`AiStateUnavailableException` 上抛、快照读失败失败关闭、snapshot/pending 冲突 400、mismatch 409 结算与 CAS 写回语义不变 |
+| 原任务结构化判定：`pendingTaskId` 依次读 `draftTaskId` → `preflight.target.taskId` → `preflight.target.review.taskId` → `arguments.taskId`/`draftTaskId`/`continuationOfTaskId`；`argumentTaskId` 对字段缺失与显式 JSON null 均视为缺省返回 null；非 null 小数/0/布尔/溢出等精确正整数校验失败关闭 → 400 不结算；不解析 `toolCallId` 或文本 | 生产：`AiController.java`（`pendingTaskId`、`argumentTaskId`、`preflightTaskId`、`reviewPreflightTaskId`、`positiveTaskId` 与 `isCreateTaskExempt`）；测试：`AiControllerWorkspaceContextTest` 嵌套 review/续接/显式 null/非法值用例 | `<EVIDENCE>/batch1/return-fix2-red.log`、`return-fix2-green.log`；`AiControllerWorkspaceContextTest` 共 93 tests | **PASS（直接后端单测）**：`start_review` 嵌套 review taskId 同任务 200、跨任务/tasks-null 409、与快照冲突 400；`continuationOfTaskId:null` 按纯新建豁免（snapshot42/effective7 → 200 不写回；snapshot null/effective7 → 200 既有采纳）；`7.5`/`0`/`true`/`9223372036854775808` 仍 400 |
+| 结构化豁免与快照归属：纯页面 `navigate_to` 仅 entry 与当前 context 都无 taskId 时放行且不写回（A→null、null→null；entry 无 taskId 但落到任务时 409）；带 taskId 目标导航继续 intendedNavigation；`download_export_files`、`excel_navigate/state/find` 只读豁免且仅同任务写回；`excel_edit/replace/history` 写确认不豁免（跨任务/tasks-null 409）；`create_task` 仅 `entryTaskId==null` 纯新建豁免，续接按原任务严格校验（跨任务/tasks-null/快照为空不采纳写回均 409，同任务 200，冲突 400）；豁免不把不同任务 current context 写回快照，连续 pending 保留原归属 | 生产：`AiController.java`（`resolveWorkspaceContext`、`rejectConflictingOwnership`、`isPurePageNavigation`、`isIntendedNavigateSwitch`、`isReadOnlyContextExempt`、`isCreateTaskExempt`）；测试：`AiControllerWorkspaceContextTest` 的 GF/start_review/Excel/start_export/start_precheck/create_task/download/navigate/连续 pending/续接用例 | `<EVIDENCE>/batch1/return-fix2-green.log`（后端 93 tests 0F/0E/0S）；`<EVIDENCE>/batch1/report.md` 与 `return-fix-report.md` | **PASS（直接后端单测）**：跨任务与 tasks-null 的 mismatch 时不执行、不写回；纯新建/只读/纯导航豁免后快照任务归属不变；续接不再套用纯新建豁免；目标导航与错误目标、冲突 400 保持既有测试 |
+| 提交门禁：3 个后端生产 Java 逐一 IDEA MCP `reformat_file`（工具 schema 仅 `{files, projectPath}`，无 `optimizeImports` 参数；未调用 optimize imports），pre/post sha256 与 patch 逐字节一致；IDEA Maven `-s maven-settings.xml -B -DskipTests compile`（禁止 clean）成功；统一测试文档与 standards ledger 同批追加/归档、`check-d6-sync.mjs --standards`、`git diff --cached --check`、完整 pre-commit 实测 | 生产：`AiController.java`、`ConfirmRequest.java`、`FrontendToolResultRequest.java`；日志：`<EVIDENCE>/batch1/commit-reformat/`、`<EVIDENCE>/batch1/commit-compile.log`、`<EVIDENCE>/batch1/commit-standards-check.log`、`<EVIDENCE>/batch1/commit-precheck.log`、`<EVIDENCE>/batch1/commit.log`；报告 `<EVIDENCE>/batch1/commit-report.md` | 见 `<EVIDENCE>/batch1/commit-report.md` | **PASS（提交门禁实际执行）**：IDEA 3 次均返回 `ok` 且文件内容/sha256/patch 不变；编译 `BUILD SUCCESS`；standards/pre-commit 结果与提交 hash 见提交报告；IDEA Inspect Code **NOT_RUN** |
+
+### 49.2 测试数量与日志复算
+
+- 后端：`AiControllerWorkspaceContextTest` 共 **93 tests**；初始 RED `backend-red.log` 为 82 tests/15F/3E（初始 GREEN 82/0/0/0），续接返修 `return-fix-red.log` 89 tests/0F/6E → `return-fix-backend-green.log` 89/0/0/0，显式 null 复审返修 `return-fix2-red.log` 93 tests/2F/1E → 最终 `return-fix2-green.log` **93 tests/0F/0E/0S**、`BUILD SUCCESS`、`exit_code=0`。
+- 前端：`ai-api-workspace-context.spec.ts` 共 **10 tests**；初始 RED `frontend-red.log` 8 failed/2 passed → `return-fix-frontend-green.log` **10 passed（10）**、`exit_code=0`；`vue-tsc --noEmit` `return-fix-typecheck.log` 非空且 `exit_code=0`。
+- 最终定向测试合计 **103 tests**（后端 93 + 前端 10），Skipped=0；最终生产编译 `commit-compile.log` 为 IDEA Maven `-s maven-settings.xml -B -DskipTests compile`（禁止 clean），结果为 `BUILD SUCCESS`、`exit_code=0`。
+- 上述均为直接单测/契约层、typecheck 与实际编译证据，未外推为真实模型、真实浏览器、真实 Redis/数据库或 CI 通过。
+
+**NOT_RUN（§49）**：
+- 真实模型（`deepseek`/`deepseek-flash`）与真实 Chromium 回归、真实 Redis/Cluster、多实例/滚动部署、数据库与作业回归：**NOT_RUN**（批次1未启动服务，留待批次4及后续）。
+- 全量前后端测试、`mvn clean`：**NOT_RUN**；IDEA Inspect Code、Checkstyle/PMD：**NOT_RUN**。
+- 本批未实施批次2（卡片终态/历史投影/提交值）、批次3（上传监听与选择记忆）、问题3（reason/result/error 显示逻辑）、公共上传接口或 `/chat` 改造；未改 GitHub Workflow。
+- 真实浏览器/故障注入/多实例等场景不得由本批定向单测推断通过；CI 状态不在本批验证范围，不以任何聚合结果推断 CI PASS。

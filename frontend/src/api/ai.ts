@@ -15,7 +15,6 @@ import {getActivePinia} from 'pinia'
 import {useWorkspaceStore} from '@/stores/workspace'
 import type {TenantUsersEntry} from '@/utils/ai-identity'
 import {normalizeSessionId} from '@/utils/ai-identity'
-import type {WorkspaceOwnerEvidence} from '@/utils/workspace-owner'
 import type {
     AiCancelResult,
     AiChatContext,
@@ -54,37 +53,32 @@ export function reattachRun(
  * POST /api/ai/confirm（HITL 放行/拒绝；重复 toolCallId → 409 DUPLICATE_TOOL_CALL_ID）。
  * start_export 的 `input` 与 approved 同属一个请求体，完整透传当前编辑值，不在客户端裁成批准标志。
  *
- * <p>`config` 用于显式身份头与挂起归属证据：身份头避免切身份后误发；归属证据决定能否附带当前工作区。
+ * <p>`config` 用于显式身份头：身份头避免切身份后误发。请求始终尝试附带当前工作区上下文；
+ * 无活动工作区或无上下文时不伪造，由后端对 PENDING 条目的缺失/非法 context 失败关闭。
  */
-interface WorkspaceRequestConfig extends AxiosRequestConfig {
-    workspaceOwnerEvidence?: WorkspaceOwnerEvidence
-}
-
-export function confirm(request: ConfirmRequest, config?: WorkspaceRequestConfig): Promise<ConfirmResult> {
-    return post<ConfirmResult>('/ai/confirm', withWorkspaceContext(request, config?.workspaceOwnerEvidence), config)
+export function confirm(request: ConfirmRequest, config?: AxiosRequestConfig): Promise<ConfirmResult> {
+    return post<ConfirmResult>('/ai/confirm', withWorkspaceContext(request), config)
 }
 
 /**
  * POST /api/ai/frontend-tool-result（前端工具回灌；重复 → 409，未知 → 409）。
  *
- * <p>`config` 同 {@link confirm}：提交时身份显式随请求发出，避免切换到新身份后旧回灌被 409 丢弃。
+ * <p>`config` 同 {@link confirm}：提交时身份显式随请求发出，避免切换到新身份后旧回灌被 409 丢弃；
+ * 请求同样始终尝试附带当前工作区上下文。
  */
 export function frontendToolResult(
     request: FrontendToolResultRequest,
-    config?: WorkspaceRequestConfig
+    config?: AxiosRequestConfig
 ): Promise<FrontendToolResultAck> {
     return post<FrontendToolResultAck>('/ai/frontend-tool-result',
-        withWorkspaceContext(request, config?.workspaceOwnerEvidence), config)
+        withWorkspaceContext(request), config)
 }
 
 /**
- * 只有挂起归属可证明时才附带当前工作区作为拒绝证据；归属未知或当前无上下文仍省略，由后端做最终校验。
- * 明确跨任务时同样携带当前 context（后端据此结算为未执行，不写回旧任务）。
+ * 始终尝试附带当前工作区上下文（含跨任务与无任务页面）；无活动 pinia 或 store 异常时保持请求原样，
+ * 绝不阻断请求，由后端按快照与结构化 pending 证据做最终校验。
  */
-function withWorkspaceContext<T extends object>(request: T, evidence?: WorkspaceOwnerEvidence): T {
-    if (typeof evidence?.known !== 'boolean' || !evidence?.known) {
-        return request
-    }
+function withWorkspaceContext<T extends object>(request: T): T {
     const context = currentWorkspaceContext()
     if (!context) {
         return request
@@ -100,7 +94,7 @@ function currentWorkspaceContext(): AiChatContext | undefined {
         }
         return useWorkspaceStore().buildContext()
     } catch (error) {
-        logCaughtError(error, 'api/ai.ts:102')
+        logCaughtError(error, 'api/ai.ts:97')
         return undefined
     }
 }

@@ -253,7 +253,7 @@ class AiControllerWorkspaceContextTest {
 	}
 
 	@Test
-	void blankWorkspacePageSkipsWriteBackButKeepsDecision() throws Exception {
+	void blankWorkspacePageIsRejectedWithoutDecisionOrWrite() throws Exception {
 		RunSnapshot snapshot = suspendedSnapshot();
 		when(this.runStore.get(RUN)).thenReturn(snapshot);
 		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
@@ -265,10 +265,13 @@ class AiControllerWorkspaceContextTest {
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context, null))))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.accepted").value(true));
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
 	}
 
 	@Test
@@ -314,9 +317,9 @@ class AiControllerWorkspaceContextTest {
 		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
 	}
 
-	/** 旧客户端不带 context：快照一个字都不动（兼容方向 = 可选字段，缺省不改行为）。 */
+	/** PENDING 缺 context：失败关闭 400，不执行、不写快照；只有版本预检读取一次快照。 */
 	@Test
-	void legacyRequestWithoutContextDoesNotTouchTheSnapshot() throws Exception {
+	void missingContextIsRejectedWithoutDecisionOrWrite() throws Exception {
 		RunSnapshot snapshot = suspendedSnapshot();
 		when(this.runStore.get(RUN)).thenReturn(snapshot);
 		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
@@ -326,10 +329,14 @@ class AiControllerWorkspaceContextTest {
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, null, null))))
-			.andExpect(status().isOk());
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getStep()).isEqualTo("SELECT_DEFS");
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
 	}
 
 	// ── 原任务非空时，其它任务的挂起上下文不得合并或提交 ─────────────────────
@@ -969,23 +976,88 @@ class AiControllerWorkspaceContextTest {
 	}
 
 	@Test
-	void purePageNavigationWithoutContextKeepsOptionalFieldSemantics() throws Exception {
+	void purePageNavigationFromTaskToNoTaskIsAllowedWithoutWriteBack() throws Exception {
 		RunSnapshot snapshot = suspendedSnapshot();
 		when(this.runStore.get(RUN)).thenReturn(snapshot);
-		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
-		pending.setName("navigate_to");
-		pending.setArguments("{\"page\":\"settings_ai\"}");
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_FRONTEND, CALL, AiToolNames.NAVIGATE_TO,
+			"{\"page\":\"tasks\"}");
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
 		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
 			.thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
-					false, null, null, null))))
-			.andExpect(status().isOk());
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, tasksContext()))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+	}
+
+	@Test
+	void purePageNavigationFromNoTaskToNoTaskIsAllowed() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		snapshot.setContext(AiContext.of("tasks", null, null, null, null, Map.of("pageId", "tasks")).toMap());
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_FRONTEND, CALL, AiToolNames.NAVIGATE_TO,
+			"{\"page\":\"tasks\"}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, tasksContext()))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isNull();
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+	}
+
+	@Test
+	void navigateToWithoutTaskIdLandingOnTaskIsRejectedAsMismatch() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_FRONTEND, CALL, AiToolNames.NAVIGATE_TO,
+			"{\"page\":\"export\"}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, otherTaskContext()))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_FRONTEND, 42L, 7L);
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), anyString(), any(), anyBoolean(), any(),
+			any());
+	}
+
+	@Test
+	void navigateToWithoutTaskIdWithNoSnapshotTaskLandingOnTaskIsRejected() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		snapshot.setContext(AiContext.of("tasks", null, null, null, null, Map.of("pageId", "tasks")).toMap());
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_FRONTEND, CALL, AiToolNames.NAVIGATE_TO,
+			"{\"page\":\"export\"}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, otherTaskContext()))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isNull();
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_FRONTEND, null, 7L);
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), anyString(), any(), anyBoolean(), any(),
+			any());
 	}
 
 	@Test
@@ -1031,6 +1103,1073 @@ class AiControllerWorkspaceContextTest {
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
 		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
 		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+	}
+
+	// ── PENDING 缺/空/非法 context 失败关闭；非 PENDING 幂等先行 ─────────────────
+
+	@Test
+	void confirmMissingContextForPendingEntryIsRejectedWithoutDecisionOrWrite() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, null, null))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void confirmInvalidContextShapeIsRejectedWithoutDecisionOrWrite() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		String body = "{\"runId\":\"" + RUN + "\",\"toolCallId\":\"" + CALL + "\",\"approved\":true,"
+				+ "\"context\":{\"page\":\"export\",\"taskId\":\"not-a-number\"}}";
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON).content(body))
+			.andExpect(status().isBadRequest());
+
+		verify(this.runStore, never()).get(RUN);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void confirmContextSanitizeFailureIsRejectedWithoutDecisionOrWrite() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		ContextFieldGate failingGate = mock(ContextFieldGate.class);
+		when(failingGate.sanitize(any())).thenThrow(new IllegalStateException("invalid context shape"));
+		AiController broken = controller();
+		ReflectionTestUtils.setField(broken, "contextFieldGate", failingGate);
+		MockMvc brokenMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(broken).build();
+
+		brokenMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void frontendToolResultMissingContextForPendingEntryIsRejectedWithoutDecisionOrWrite() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
+					false, null, null, null))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), anyString(), any(), anyBoolean(), any(),
+			any());
+	}
+
+	@Test
+	void frontendToolResultBlankContextPageIsRejectedWithoutDecisionOrWrite() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		AiChatRequest.Context blank = new AiChatRequest.Context(" ", null, null, 42L, null,
+				Map.of("pageId", "export"));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
+					false, null, null, blank))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), anyString(), any(), anyBoolean(), any(),
+			any());
+	}
+
+	@Test
+	void frontendToolResultInvalidContextShapeIsRejectedWithoutDecisionOrWrite() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		String body = "{\"runId\":\"" + RUN + "\",\"toolCallId\":\"" + CALL + "\",\"result\":\"ok\","
+				+ "\"context\":{\"page\":\"export\",\"extra\":\"not-a-map\"}}";
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON).content(body))
+			.andExpect(status().isBadRequest());
+
+		verify(this.runStore, never()).get(RUN);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), anyString(), any(), anyBoolean(), any(),
+			any());
+	}
+
+	@Test
+	void frontendToolResultContextSanitizeFailureIsRejectedWithoutDecisionOrWrite() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		ContextFieldGate failingGate = mock(ContextFieldGate.class);
+		when(failingGate.sanitize(any())).thenThrow(new IllegalStateException("invalid context shape"));
+		AiController broken = controller();
+		ReflectionTestUtils.setField(broken, "contextFieldGate", failingGate);
+		MockMvc brokenMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(broken).build();
+
+		brokenMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
+					false, null, null, context()))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), anyString(), any(), anyBoolean(), any(),
+			any());
+	}
+
+	@Test
+	void confirmNonPendingEntrySkipsContextValidationAndKeepsDuplicateSemantics() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall processed = pending(PendingToolCall.KIND_CONFIRM);
+		processed.setStatus(PendingToolCall.APPROVED);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(processed);
+		when(this.gate.submitDecision(eq(RUN), eq(CALL), eq(true), any()))
+			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.DUPLICATE, processed, false, null));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, null, null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("DUPLICATE_TOOL_CALL_ID"))
+			.andExpect(jsonPath("$.duplicate").value(true));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(any(RunSnapshot.class), any());
+		verify(this.gate, times(1)).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+	}
+
+	@Test
+	void confirmNonPendingEntryIgnoresOtherTaskContextAndKeepsDuplicateSemantics() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall processed = pending(PendingToolCall.KIND_CONFIRM);
+		processed.setStatus(PendingToolCall.REJECTED);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(processed);
+		when(this.gate.submitDecision(eq(RUN), eq(CALL), eq(true), any()))
+			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.DUPLICATE, processed, false, null));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("DUPLICATE_TOOL_CALL_ID"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+	}
+
+	@Test
+	void frontendToolResultNonPendingEntrySkipsContextValidationAndKeepsDuplicateSemantics() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall processed = pending(PendingToolCall.KIND_FRONTEND);
+		processed.setStatus(PendingToolCall.EXECUTED);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(processed);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.DUPLICATE, processed, false, null));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, "ok", null,
+					false, null, null, null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("DUPLICATE_TOOL_CALL_ID"))
+			.andExpect(jsonPath("$.duplicate").value(true));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(any(RunSnapshot.class), any());
+		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+	}
+
+	@Test
+	void frontendToolResultNonPendingEntryIgnoresOtherTaskContextAndKeepsDuplicateSemantics() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall processed = pending(PendingToolCall.KIND_FRONTEND);
+		processed.setStatus(PendingToolCall.APPROVED);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(processed);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.DUPLICATE, processed, false, null));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new FrontendToolResultRequest(RUN, CALL, "ok", null, false, null, null, otherTaskContext()))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("DUPLICATE_TOOL_CALL_ID"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+	}
+
+	// ── 实时无恢复各卡类上下文对账 ─────────────────────────────────────────────
+
+	@Test
+	void hostGenerativeFormWithOtherTaskOrTasksPageContextRejectsAsMismatch() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_FRONTEND, CALL, AiToolNames.GENERATIVE_FORM,
+			"{\"form\":{\"mode\":\"SELECT_DEFINITIONS\"}}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, otherTaskContext()))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, tasksContext()))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_FRONTEND, 42L, 7L);
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_FRONTEND, 42L, null);
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), anyString(), any(), anyBoolean(), any(),
+			any());
+	}
+
+	@Test
+	void hostGenerativeFormCancelWithOtherTaskContextRejectsAsMismatch() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_FRONTEND, CALL, AiToolNames.GENERATIVE_FORM,
+			"{\"form\":{\"mode\":\"SELECT_DEFINITIONS\"}}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new FrontendToolResultRequest(RUN, CALL, null, null,
+					true, null, null, otherTaskContext()))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_FRONTEND, 42L, 7L);
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), any(), any(), anyBoolean(), any(), any());
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+	}
+
+	@Test
+	void hostGenerativeFormOnSameTaskContextIsAllowedAndPersisted() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_FRONTEND, CALL, AiToolNames.GENERATIVE_FORM,
+			"{\"form\":{\"mode\":\"SELECT_DEFINITIONS\"}}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, context()))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getStep()).isEqualTo("EXPORT");
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+	}
+
+	@Test
+	void startReviewReadsNestedReviewTaskFromPreflightAndAllowsSameTask() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		snapshot.setContext(AiContext.of("tasks", null, null, null, null, Map.of("pageId", "tasks")).toMap());
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = reviewPending(CALL, 42L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).submitDecision(RUN, CALL, true, null);
+	}
+
+	@Test
+	void startReviewWithNestedReviewTaskRejectsOtherTaskAndTasksPageContext() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = reviewPending(CALL, 42L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, tasksContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, 7L);
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, null);
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void startReviewNestedReviewTaskConflictingWithSnapshotRejectsAsBadRequest() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = reviewPending(CALL, 43L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, contextWithTask(43L), null))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void startReviewCancelWithOtherTaskContextRejectsAsMismatch() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = reviewPending(CALL, 42L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, false, null, otherTaskContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, 7L);
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), anyBoolean(), any());
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+	}
+
+	@Test
+	void startReviewReturnToOriginalTaskContextIsAllowedAfterMismatch() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = reviewPending(CALL, 42L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, 7L);
+		verify(this.gate, times(1)).submitDecision(RUN, CALL, true, null);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+	}
+
+	@Test
+	void preflightTaskIdReadsNestedReviewTaskIdWithExactPositiveIntegerValidation() throws Exception {
+		Map<String, Object> reviewText = Map.of("target", Map.of("review", Map.of("taskId", "42")));
+		Object textTaskId = ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId", reviewText);
+		assertThat(textTaskId).isEqualTo(42L);
+		Map<String, Object> reviewNumber = Map.of("target", Map.of("review", Map.of("taskId", 42)));
+		Object numberTaskId = ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId", reviewNumber);
+		assertThat(numberTaskId).isEqualTo(42L);
+		Map<String, Object> reviewDecimal = Map.of("target", Map.of("review", Map.of("taskId", 42.0)));
+		Object decimalTaskId = ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId", reviewDecimal);
+		assertThat(decimalTaskId).isEqualTo(42L);
+
+		Map<String, Object> reviewMissing = Map.of("target", Map.of("review", Map.of()));
+		Object missingTaskId = ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId", reviewMissing);
+		assertThat(missingTaskId).isNull();
+		assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId",
+			Map.of("target", Map.of("review", Map.of("taskId", "7.5")))))
+			.isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId",
+			Map.of("target", Map.of("review", Map.of("taskId", "0")))))
+			.isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId",
+			Map.of("target", Map.of("review", Map.of("taskId", true)))))
+			.isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId",
+			Map.of("target", Map.of("review", Map.of("taskId", "9223372036854775808")))))
+			.isInstanceOf(IllegalStateException.class);
+		assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(this.controller, "preflightTaskId",
+			Map.of("target", Map.of("review", List.of())))).isInstanceOf(IllegalStateException.class);
+	}
+
+	@Test
+	void excelReadOnlyToolsWithOtherTaskContextAreAllowedWithoutWriteBack() throws Exception {
+		for (String name : List.of(AiToolNames.EXCEL_NAVIGATE, AiToolNames.EXCEL_STATE, AiToolNames.EXCEL_FIND)) {
+			String call = "c-excel-ro-" + name;
+			RunSnapshot snapshot = suspendedSnapshot();
+			when(this.runStore.get(RUN)).thenReturn(snapshot);
+			PendingToolCall pending = pendingTool(PendingToolCall.KIND_FRONTEND, call, name,
+				"{\"workbookId\":\"42:def\"}");
+			when(this.runStore.pendingLenient(RUN, call)).thenReturn(pending);
+			when(this.gate.submitFrontendResult(eq(RUN), eq(call), eq("ok"), any(), eq(false), any(), any()))
+				.thenReturn(accepted(pending));
+
+			mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+				.content(this.mapper.writeValueAsString(frontendResult(call, otherTaskContext()))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.accepted").value(true));
+
+			assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+			verify(this.runStore, never()).save(any(RunSnapshot.class));
+			verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+			verify(this.gate).submitFrontendResult(eq(RUN), eq(call), eq("ok"), any(), eq(false), any(), any());
+			verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		}
+	}
+
+	@Test
+	void excelReadOnlyToolOnSameTaskContextIsAllowedAndPersisted() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_FRONTEND, CALL, AiToolNames.EXCEL_STATE,
+			"{\"workbookId\":\"42:def\"}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, context()))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getStep()).isEqualTo("EXPORT");
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+	}
+
+	@Test
+	void excelReadOnlyToolWithTasksPageContextIsAllowedWithoutClearingOwnership() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_FRONTEND, CALL, AiToolNames.EXCEL_FIND,
+			"{\"workbookId\":\"42:def\"}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, tasksContext()))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+	}
+
+	@Test
+	void excelWriteConfirmToolsRejectOtherTaskAndTasksPageContext() throws Exception {
+		for (String name : List.of(AiToolNames.EXCEL_EDIT, AiToolNames.EXCEL_REPLACE, AiToolNames.EXCEL_HISTORY)) {
+			String call = "c-excel-write-" + name;
+			RunSnapshot snapshot = suspendedSnapshot();
+			when(this.runStore.get(RUN)).thenReturn(snapshot);
+			PendingToolCall pending = pendingTool(PendingToolCall.KIND_CONFIRM, call, name,
+				"{\"workbookId\":\"42:def\"}");
+			when(this.runStore.pendingLenient(RUN, call)).thenReturn(pending);
+
+			mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+				.content(this.mapper.writeValueAsString(
+						new ConfirmRequest(RUN, call, true, null, otherTaskContext(), null))))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+			mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+				.content(this.mapper.writeValueAsString(
+						new ConfirmRequest(RUN, call, true, null, tasksContext(), null))))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+			assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+			verify(this.runStore, never()).save(any(RunSnapshot.class));
+			verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+			verify(this.gate).settleContextMismatch(RUN, call, PendingToolCall.KIND_CONFIRM, 42L, 7L);
+			verify(this.gate).settleContextMismatch(RUN, call, PendingToolCall.KIND_CONFIRM, 42L, null);
+			verify(this.gate, never()).submitDecision(eq(RUN), eq(call), anyBoolean(), any());
+		}
+	}
+
+	@Test
+	void excelWriteConfirmOnSameTaskContextIsAllowedAndPersisted() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.EXCEL_EDIT,
+			"{\"workbookId\":\"42:def\"}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getStep()).isEqualTo("EXPORT");
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).submitDecision(RUN, CALL, true, null);
+	}
+
+	@Test
+	void startExportRejectsOtherTaskAndTasksPageContextAsMismatch() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = preflightPending(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.START_EXPORT,
+			"{\"taskId\":42}", 42L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, tasksContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, 7L);
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, null);
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void startExportOnSameTaskContextIsAllowedAndPersisted() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = preflightPending(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.START_EXPORT,
+			"{\"taskId\":42}", 42L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getStep()).isEqualTo("EXPORT");
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).submitDecision(RUN, CALL, true, null);
+	}
+
+	@Test
+	void startExportCancelWithOtherTaskContextRejectsAsMismatch() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = preflightPending(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.START_EXPORT,
+			"{\"taskId\":42}", 42L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, false, null, otherTaskContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, 7L);
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), anyBoolean(), any());
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+	}
+
+	@Test
+	void startPrecheckRejectsOtherTaskAndTasksPageContextAsMismatch() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = preflightPending(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.START_PRECHECK,
+			"{\"taskId\":42}", 42L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, tasksContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, 7L);
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, null);
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void startPrecheckOnSameTaskContextIsAllowedAndPersisted() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = preflightPending(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.START_PRECHECK,
+			"{\"taskId\":42}", 42L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getStep()).isEqualTo("EXPORT");
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).submitDecision(RUN, CALL, true, null);
+	}
+
+	// ── 豁免（download / Excel 只读 / create_task）不写回不同任务上下文 ────────────
+
+	@Test
+	void createTaskExemptionAllowsOtherTaskContextWithoutWriteBack() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.CREATE_TASK, "{}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		AiContext stored = AiContext.fromMap(snapshot.getContext());
+		assertThat(stored.getTaskId()).isEqualTo(42L);
+		assertThat(stored.getExtra().get("selectedDefs")).isEqualTo(List.of("CURRENCY"));
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).submitDecision(RUN, CALL, true, null);
+	}
+
+	@Test
+	void createTaskExemptionAllowsTasksPageContextWithoutClearingOwnership() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.CREATE_TASK, "{}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, tasksContext(), null))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+	}
+
+	@Test
+	void createTaskExemptionKeepsOriginalOwnershipForFollowingPending() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall create = pendingTool(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.CREATE_TASK, "{}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(create);
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(create));
+		PendingToolCall next = preflightPending(PendingToolCall.KIND_CONFIRM, "c-next",
+			AiToolNames.START_EXPORT, "{\"taskId\":42}", 42L);
+		when(this.runStore.pendingLenient(RUN, "c-next")).thenReturn(next);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
+			.andExpect(status().isOk());
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, "c-next", true, null, otherTaskContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		verify(this.gate).settleContextMismatch(RUN, "c-next", PendingToolCall.KIND_CONFIRM, 42L, 7L);
+		verify(this.gate, never()).submitDecision(eq(RUN), eq("c-next"), anyBoolean(), any());
+	}
+
+	@Test
+	void createTaskContinuationWithOtherTaskContextRejectsAsMismatchWithoutWriteBack() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = continuationCreatePending(CALL, 42L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		AiContext stored = AiContext.fromMap(snapshot.getContext());
+		assertThat(stored.getTaskId()).isEqualTo(42L);
+		assertThat(stored.getExtra().get("selectedDefs")).isEqualTo(List.of("CURRENCY"));
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, 7L);
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void createTaskContinuationWithTasksPageContextRejectsAsMismatch() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = continuationCreatePending(CALL, 42L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, tasksContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, null);
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void createTaskContinuationWithNoSnapshotTaskDoesNotAdoptOtherTaskContext() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		snapshot.setContext(AiContext.of("tasks", null, null, null, null, Map.of("pageId", "tasks")).toMap());
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = continuationCreatePending(CALL, 42L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isNull();
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, 7L);
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void createTaskContinuationOnSameTaskContextIsAllowedAndPersisted() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = continuationCreatePending(CALL, 42L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getStep()).isEqualTo("EXPORT");
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).submitDecision(RUN, CALL, true, null);
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+	}
+
+	@Test
+	void createTaskContinuationConflictingWithSnapshotRejectsAsBadRequest() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = continuationCreatePending(CALL, 43L);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, contextWithTask(43L), null))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void createTaskContinuationInvalidArgumentsRejectAsBadRequestWithoutSettlement() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.CREATE_TASK,
+			"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":7.5}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void createTaskExplicitNullContinuationWithOtherTaskContextIsPureNewExemption() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.CREATE_TASK,
+			"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":null}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		AiContext stored = AiContext.fromMap(snapshot.getContext());
+		assertThat(stored.getTaskId()).isEqualTo(42L);
+		assertThat(stored.getExtra().get("selectedDefs")).isEqualTo(List.of("CURRENCY"));
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).submitDecision(RUN, CALL, true, null);
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+	}
+
+	@Test
+	void createTaskExplicitNullContinuationWithNoSnapshotTaskAdoptsClientBinding() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		snapshot.setContext(AiContext.of("tasks", null, null, null, null, Map.of("pageId", "tasks")).toMap());
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.CREATE_TASK,
+			"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":null}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(7L);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).submitDecision(RUN, CALL, true, null);
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+	}
+
+	@Test
+	void pendingTaskIdTreatsExplicitNullJsonFieldsAsMissing() {
+		PendingToolCall allNull = pendingTool(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.CREATE_TASK,
+			"{\"taskId\":null,\"draftTaskId\":null,\"continuationOfTaskId\":null}");
+		Object allNullResult = ReflectionTestUtils.invokeMethod(this.controller, "pendingTaskId", allNull);
+		assertThat(allNullResult).isNull();
+		PendingToolCall continuationNull = pendingTool(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.CREATE_TASK,
+			"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":null}");
+		Object continuationNullResult = ReflectionTestUtils.invokeMethod(this.controller, "pendingTaskId",
+			continuationNull);
+		assertThat(continuationNullResult).isNull();
+	}
+
+	@Test
+	void createTaskContinuationNonNullInvalidArgumentsStillRejectAsBadRequest() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		for (String raw : List.of("7.5", "0", "true", "9223372036854775808")) {
+			PendingToolCall pending = pendingTool(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.CREATE_TASK,
+				"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":" + raw + "}");
+			when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+			mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+				.content(this.mapper.writeValueAsString(
+						new ConfirmRequest(RUN, CALL, true, null, context(), null))))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+		}
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void createTaskContinuationWithPreflightTargetTaskRejectsOtherTaskContext() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_CONFIRM, CALL, AiToolNames.CREATE_TASK,
+			"{\"taskType\":\"EXPORT\"}");
+		Map<String, Object> target = new LinkedHashMap<>();
+		target.put("taskId", "42");
+		Map<String, Object> preflight = new LinkedHashMap<>();
+		preflight.put("target", target);
+		pending.setPreflight(preflight);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, CALL, true, null, otherTaskContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).settleContextMismatch(RUN, CALL, PendingToolCall.KIND_CONFIRM, 42L, 7L);
+		verify(this.gate, never()).submitDecision(eq(RUN), eq(CALL), eq(true), any());
+	}
+
+	@Test
+	void downloadExemptionAllowsOtherTaskContextWithoutWriteBack() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_FRONTEND, CALL,
+			AiToolNames.DOWNLOAD_EXPORT_FILES, "{\"taskId\":42}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, otherTaskContext()))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		AiContext stored = AiContext.fromMap(snapshot.getContext());
+		assertThat(stored.getTaskId()).isEqualTo(42L);
+		assertThat(stored.getExtra().get("selectedDefs")).isEqualTo(List.of("CURRENCY"));
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.gate).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+		verify(this.gate, never()).settleContextMismatch(anyString(), anyString(), anyString(), any(), any());
+	}
+
+	@Test
+	void downloadExemptionAllowsTasksPageContextWithoutClearingOwnership() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_FRONTEND, CALL,
+			AiToolNames.DOWNLOAD_EXPORT_FILES, "{\"taskId\":42}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, tasksContext()))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+		verify(this.runStore, never()).isContextUpdatedIfSuspended(eq(snapshot), any());
+	}
+
+	@Test
+	void downloadExemptionKeepsOriginalOwnershipForFollowingPending() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall download = pendingTool(PendingToolCall.KIND_FRONTEND, CALL,
+			AiToolNames.DOWNLOAD_EXPORT_FILES, "{\"taskId\":42}");
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(download);
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+			.thenReturn(accepted(download));
+		PendingToolCall next = preflightPending(PendingToolCall.KIND_CONFIRM, "c-next",
+			AiToolNames.START_EXPORT, "{\"taskId\":42}", 42L);
+		when(this.runStore.pendingLenient(RUN, "c-next")).thenReturn(next);
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(frontendResult(CALL, otherTaskContext()))))
+			.andExpect(status().isOk());
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(
+					new ConfirmRequest(RUN, "c-next", true, null, otherTaskContext(), null))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
+
+		verify(this.gate).settleContextMismatch(RUN, "c-next", PendingToolCall.KIND_CONFIRM, 42L, 7L);
+		verify(this.gate, never()).submitDecision(eq(RUN), eq("c-next"), anyBoolean(), any());
+	}
+
+	// ── 夹具扩展 ──────────────────────────────────────────────────────────────
+
+	private static PendingToolCall pendingTool(String kind, String callId, String name, String arguments) {
+		PendingToolCall pending = pending(kind);
+		pending.setToolCallId(callId);
+		pending.setName(name);
+		pending.setArguments(arguments);
+		return pending;
+	}
+
+	private static PendingToolCall continuationCreatePending(String callId, long continuationTaskId) {
+		return pendingTool(PendingToolCall.KIND_CONFIRM, callId, AiToolNames.CREATE_TASK,
+			"{\"taskType\":\"EXPORT\",\"continuationOfTaskId\":" + continuationTaskId + "}");
+	}
+
+	private static PendingToolCall preflightPending(String kind, String callId, String name, String arguments,
+	                                                long targetTaskId) {
+		PendingToolCall pending = pendingTool(kind, callId, name, arguments);
+		Map<String, Object> target = new LinkedHashMap<>();
+		target.put("taskId", targetTaskId);
+		Map<String, Object> preflight = new LinkedHashMap<>();
+		preflight.put("target", target);
+		pending.setPreflight(preflight);
+		return pending;
+	}
+
+	private static PendingToolCall reviewPending(String callId, long reviewTaskId) {
+		PendingToolCall pending = pendingTool(PendingToolCall.KIND_CONFIRM, callId, AiToolNames.START_REVIEW, "{}");
+		Map<String, Object> review = new LinkedHashMap<>();
+		review.put("taskId", String.valueOf(reviewTaskId));
+		review.put("precheckJobId", "9");
+		review.put("options", List.of());
+		Map<String, Object> target = new LinkedHashMap<>();
+		target.put("review", review);
+		Map<String, Object> preflight = new LinkedHashMap<>();
+		preflight.put("target", target);
+		pending.setPreflight(preflight);
+		return pending;
+	}
+
+	private static AiChatRequest.Context tasksContext() {
+		return new AiChatRequest.Context("tasks", null, null, null, null,
+				Map.of("pageId", "tasks", "selectedDefs", List.of(), "selectionSynced", false));
 	}
 
 	private static PendingToolCall navigatePending(String kind, String callId, long targetTaskId) {

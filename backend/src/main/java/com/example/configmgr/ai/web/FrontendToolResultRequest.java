@@ -22,8 +22,9 @@ import java.util.regex.Pattern;
  * @param code       前端自报的机器码（批 A additive；{@code UI_*} 闭集，可空 = 旧客户端）。
  *                   入口只认 {@code ^UI_[A-Z_]{2,40}$}，<b>非法值丢弃不报 400</b>；码随条目持久化，
  *                   供 {@code tool_result} 帧 / 台账 / 卡面同源取码，且<b>永不写进用户可见文案</b>。
- * @param context    挂起期的最新工作区上下文（<b>可选</b>；旧客户端不带 = 不更新快照）：
- *                   与 {@code /confirm} 同一口径（同一套 {@code ContextFieldGate} 消毒），续跑前据它更新快照并重算槽位。
+ * @param context    当前工作区上下文（<b>PENDING 条目必填</b>）：与 {@code /confirm} 同一口径
+ *                   （同一套 {@code ContextFieldGate} 消毒），缺失、空 page 或非法 context 按 400
+ *                   失败关闭且不执行；非 PENDING 的重复请求保持幂等语义、不校验 context。
  */
 public record FrontendToolResultRequest(@JsonProperty("runId") String runId,
                                         @JsonProperty("toolCallId") String toolCallId,

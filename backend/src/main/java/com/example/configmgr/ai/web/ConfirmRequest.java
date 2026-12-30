@@ -11,9 +11,10 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * @param toolCallId       待决工具调用 id
  * @param approved         true=放行（执行），false=拒绝（不执行、原因回填）
  * @param reason           拒绝原因（放行时可空），经输入归一化后回填给模型
- * @param context          挂起期的最新工作区上下文（<b>可选</b>；旧客户端不带 = 不更新快照）：
- *                         用户在挂起期间可能已在向导里改了步骤/勾选，续跑前按它更新快照，
- *                         由 {@code TaskSlotResolver} 重算槽位。同一套 {@code ContextFieldGate} 消毒。
+ * @param context          当前工作区上下文（<b>PENDING 条目必填</b>）：用户在挂起期间可能已改页面/
+ *                         步骤/勾选，续跑前按它更新快照并由 {@code TaskSlotResolver} 重算槽位；
+ *                         缺失、空 page 或非法 context 按 400 失败关闭且不执行。非 PENDING 的重复
+ *                         请求保持幂等语义、不校验 context。同一套 {@code ContextFieldGate} 消毒。
  * @param input            start_export 确认时用户刚编辑的完整任务配置、筛选值、revision 与指纹；
  *                         由确认门对照服务端 pending/草案复核，不作为直接授权依据。
  * @param importSubmission 仅批准 {@code start_precheck} 时携带的导入准备白名单元数据；

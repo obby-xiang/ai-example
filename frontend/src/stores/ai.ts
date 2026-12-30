@@ -157,7 +157,6 @@ import {
     saveFormDraft,
     scheduleFormDraft
 } from '@/utils/form-draft'
-import {workspaceOwnerEvidence} from '@/utils/workspace-owner'
 import {
     DEFINITION_DISPLAY_SNAPSHOT_KEY,
     parseFormSchema,
@@ -10828,8 +10827,6 @@ export const useAiStore = defineStore('ai', {
                 isStillSameRound(roundAtDecision, this.sessionId, runId)
                 && isSameIdentity(identityAtDecision, this.sessionIdentity)
             const targetPart = host ? findToolPart(host, toolCallId) : null
-            const recovery = recoveryEntriesByRun.get(runId)
-            const ownerEvidence = workspaceOwnerEvidence(recovery?.context, recovery?.byToolCallId.get(toolCallId), targetPart)
             const exportInput = name === 'start_export' && input ? input as ExportJobInput : null
             const importSubmission = name === 'start_precheck' && approved ? parseImportPrepareSubmission(input) : null
             // 复核人只由宿主表单选择并作为 reviewSubmission 提交；模型工具参数不携带复核人。
@@ -10859,7 +10856,7 @@ export const useAiStore = defineStore('ai', {
                         ...(reviewSubmission ? {reviewSubmission} : {})
                     },
                     // R7：身份头显式随请求发出（拦截器在微任务里跑，点击后立刻切身份时它读到的是新身份）。
-                    {headers: identityHeaders(identityAtDecision), workspaceOwnerEvidence: ownerEvidence}
+                    {headers: identityHeaders(identityAtDecision)}
                 )
                 if (reviewSync !== null) {
                     // 200 accepted 只代表批准受理，start_review 仍可能在异步真实分配中：
@@ -11104,10 +11101,7 @@ export const useAiStore = defineStore('ai', {
                 return {ok: false}
             }
             // 自动工具-only 恢复不置 suspended，但快照与 parked 连接同样证明本轮在等这次回灌。
-            const recovery = recoveryEntriesByRun.get(targetRunId)
-            const recoveryEntry = recovery?.byToolCallId.get(toolCallId)
-            const hostPart = this.messages.map((message) => findToolPart(message, toolCallId)).find((part) => part !== null)
-            const ownerEvidence = workspaceOwnerEvidence(recovery?.context, recoveryEntry, hostPart)
+            const recoveryEntry = recoveryEntriesByRun.get(targetRunId)?.byToolCallId.get(toolCallId)
             const parkedAtDecision = this.suspended
                 || (this.activeStreamRunId === targetRunId && this.activeStreamParked)
                 || (recoveryEntry !== undefined && isAwaitingClientEntry(recoveryEntry))
@@ -11141,7 +11135,7 @@ export const useAiStore = defineStore('ai', {
                             ...(code !== undefined ? {code} : {})
                         },
                     // R7：身份头显式随请求发出（拦截器在微任务里跑，提交后立刻切身份时它读到的是新身份）。
-                    {headers: identityHeaders(identityAtSubmit), workspaceOwnerEvidence: ownerEvidence}
+                    {headers: identityHeaders(identityAtSubmit)}
                 )
                 if (!isStillLive()) {
                     // 请求本身已被后端受理；只是本地轮次已不在场（停止 / 换轮）⇒ 不做续跑/补卡，

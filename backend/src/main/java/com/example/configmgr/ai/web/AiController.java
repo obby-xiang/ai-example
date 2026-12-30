@@ -1036,19 +1036,29 @@ public class AiController {
     // ── 外部输入：确认门 / 前端工具 ────────────────────────────────────────
 
     /**
+     * 上下文任务豁免的结构化工具名：下载与 Excel 只读前端工具不做任务业务写入。
+     */
+    private static final List<String> READ_ONLY_CONTEXT_EXEMPT_TOOLS = List.of(
+            AiToolNames.DOWNLOAD_EXPORT_FILES, AiToolNames.EXCEL_NAVIGATE,
+            AiToolNames.EXCEL_STATE, AiToolNames.EXCEL_FIND);
+
+    /**
      * 挂起期工作区上下文的校验与回写口（{@code /confirm} 与 {@code /frontend-tool-result} 共用）。
      *
-     * <p>同任务/合法 {@code navigate_to} 才写回快照；确定的任务不一致只返回结构化信号，由端点复用
-     * {@link ConfirmGate} 结算为未执行结果，不写回请求任务 B。存储读取异常不得伪装成跨任务：
-     * {@code AiStateUnavailableException} 原样上抛，其它读取异常失败关闭交由上层异常出口；
-     * 非法证据或 snapshot/pending 内部任务证据冲突按 400 {@code BAD_REQUEST} 校验失败处理且不结算。
-     * 写回失败只 WARN（续跑退回旧上下文，不影响决策）。
+     * <p>顺序固定：entry/kind/status 幂等守卫先于一切 raw 校验（非 PENDING 不进入上下文校验、快照读取与写回）；
+     * 仅 PENDING 条目进入 DTO 消毒，raw 缺失、空 page 或非法 context 按 400 失败关闭且不执行。
+     * 消毒后再判断结构化豁免：{@code download_export_files}、Excel 只读工具与无结构化续接任务号的
+     * 纯新建 {@code create_task} 跳过任务不一致拒绝，纯页面 {@code navigate_to} 仅在 entry 与当前 context
+     * 都无 taskId 时放行；续接型 {@code create_task} 按原任务走普通一致性判定。豁免路径不把不同任务
+     * current context 写回 run 快照（无原归属的纯新建 create_task 沿用既有采纳）。
+     * 明确不一致只返回结构化信号，由端点复用 {@link ConfirmGate} 结算为未执行结果，不写回请求任务 B。
+     * 存储读取异常不得伪装成跨任务：{@code AiStateUnavailableException} 原样上抛，其它读取异常失败关闭
+     * 交由上层异常出口；非法证据或 snapshot/pending 内部任务证据冲突按 400 {@code BAD_REQUEST}
+     * 校验失败处理且不结算。写回失败只 WARN（续跑退回旧上下文，不影响决策）。
      */
     private WorkspaceContextOutcome applyWorkspaceContext(String runId, AiChatRequest.Context raw,
                                                           PendingToolCall entry, String expectedKind) {
-        if (raw == null || entry == null || expectedKind == null
-                || (entry.getKind() != null && ObjectUtils.notEqual(expectedKind, entry.getKind()))
-                || !PendingToolCall.PENDING.equals(entry.getStatus())) {
+        if (!isPendingEntry(entry, expectedKind)) {
             return WorkspaceContextOutcome.none();
         }
         AiChatRequest.Context effective;
@@ -1061,7 +1071,9 @@ public class AiController {
             return validationRejected(runId);
         }
         if (effective == null || StringUtils.isBlank(effective.page())) {
-            return WorkspaceContextOutcome.none();
+            log.warn("workspace context missing or blank page runId={} toolCallId={}",
+                    runId, entry.getToolCallId());
+            return validationRejected(runId);
         }
         RunSnapshot snapshot;
         try {
@@ -1077,19 +1089,27 @@ public class AiController {
             return WorkspaceContextOutcome.none();
         }
         AiContext server;
-        ContextMismatch mismatch;
+        WorkspaceResolution resolution;
         try {
             server = AiContext.fromMap(snapshot.getContext());
-            mismatch = resolveWorkspaceTaskMismatch(server, entry, effective, expectedKind);
+            resolution = resolveWorkspaceContext(server, entry, effective, expectedKind);
         } catch (RuntimeException ex) {
             log.warn("workspace context validation failed runId={}", runId, ex);
             return validationRejected(runId);
         }
-        if (mismatch != null) {
-            return WorkspaceContextOutcome.mismatch(mismatch);
+        if (resolution.mismatch() != null) {
+            return WorkspaceContextOutcome.mismatch(resolution.mismatch());
         }
-        writeWorkspaceContextBack(runId, snapshot, server, effective);
+        if (resolution.shouldWriteBack()) {
+            writeWorkspaceContextBack(runId, snapshot, server, effective);
+        }
         return WorkspaceContextOutcome.none();
+    }
+
+    private static boolean isPendingEntry(PendingToolCall entry, String expectedKind) {
+        return entry != null && expectedKind != null
+                && PendingToolCall.PENDING.equals(entry.getStatus())
+                && (entry.getKind() == null || Objects.equals(expectedKind, entry.getKind()));
     }
 
     private WorkspaceContextOutcome validationRejected(String runId) {
@@ -1122,27 +1142,65 @@ public class AiController {
     }
 
     /**
-     * 任务一致性判定：只有前端通道的 navigate_to、且 entry 目标与本次 context 目标一致时，
-     * 才允许“旧快照任务 A → 导航目标 B”；snapshot 与 entry 内部证据冲突按校验失败拒绝，
-     * 其余原任务与请求任务不一致形成结构化不一致信号。
+     * 任务一致性判定：原任务由 run 快照与结构化 pending 证据决定；snapshot/pending 内部证据冲突按校验失败
+     * 拒绝。结构化豁免（纯页面 navigate_to、只读 download/Excel、无续接目标号的纯新建 create_task）
+     * 跳过任务不一致信号，且只在任务归属一致时写回上下文；续接 create_task 与其余不一致形成结构化
+     * mismatch 信号。
      */
-    private ContextMismatch resolveWorkspaceTaskMismatch(AiContext server, PendingToolCall entry,
-                                                         AiChatRequest.Context effective, String expectedKind) {
+    private WorkspaceResolution resolveWorkspaceContext(AiContext server, PendingToolCall entry,
+                                                        AiChatRequest.Context effective, String expectedKind) {
         Long snapshotTaskId = server.getTaskId();
         Long entryTaskId = pendingTaskId(entry);
         boolean intendedNavigation = isIntendedNavigateSwitch(expectedKind, entry, entryTaskId, effective);
+        rejectConflictingOwnership(snapshotTaskId, entryTaskId, intendedNavigation);
+        if (isPurePageNavigation(expectedKind, entry, entryTaskId, effective)) {
+            return WorkspaceResolution.allowedWithoutWriteBack();
+        }
+        if (isReadOnlyContextExempt(expectedKind, entry)) {
+            return new WorkspaceResolution(null, Objects.equals(snapshotTaskId, effective.taskId()));
+        }
+        if (isCreateTaskExempt(expectedKind, entry, entryTaskId)) {
+            boolean sameOrNoOriginalTask = snapshotTaskId == null
+                    || Objects.equals(snapshotTaskId, effective.taskId());
+            return new WorkspaceResolution(null, sameOrNoOriginalTask);
+        }
+        Long originalTaskId = intendedNavigation ? entryTaskId
+                : snapshotTaskId != null ? snapshotTaskId : entryTaskId;
+        if (originalTaskId == null || ObjectUtils.notEqual(originalTaskId, effective.taskId())) {
+            return new WorkspaceResolution(new ContextMismatch(originalTaskId, effective.taskId()), false);
+        }
+        return new WorkspaceResolution(null, true);
+    }
+
+    private static void rejectConflictingOwnership(Long snapshotTaskId, Long entryTaskId,
+                                                   boolean intendedNavigation) {
         if (!intendedNavigation && snapshotTaskId != null && entryTaskId != null
                 && ObjectUtils.notEqual(snapshotTaskId, entryTaskId)) {
             throw new IllegalStateException("snapshot task #" + snapshotTaskId + " conflicts with pending task #"
                     + entryTaskId);
         }
-        Long originalTaskId = intendedNavigation ? entryTaskId
-                : snapshotTaskId != null ? snapshotTaskId : entryTaskId;
-        if (originalTaskId == null && !AiToolNames.CREATE_TASK.equals(entry.getName())
-                || originalTaskId != null && ObjectUtils.notEqual(originalTaskId, effective.taskId())) {
-            return new ContextMismatch(originalTaskId, effective.taskId());
-        }
-        return null;
+    }
+
+    private static boolean isPurePageNavigation(String expectedKind, PendingToolCall entry, Long entryTaskId,
+                                                AiChatRequest.Context effective) {
+        return PendingToolCall.KIND_FRONTEND.equals(expectedKind)
+                && PendingToolCall.KIND_FRONTEND.equals(entry.getKind())
+                && AiToolNames.NAVIGATE_TO.equals(entry.getName())
+                && entryTaskId == null
+                && effective.taskId() == null;
+    }
+
+    private static boolean isReadOnlyContextExempt(String expectedKind, PendingToolCall entry) {
+        return PendingToolCall.KIND_FRONTEND.equals(expectedKind)
+                && PendingToolCall.KIND_FRONTEND.equals(entry.getKind())
+                && READ_ONLY_CONTEXT_EXEMPT_TOOLS.contains(entry.getName());
+    }
+
+    private static boolean isCreateTaskExempt(String expectedKind, PendingToolCall entry, Long entryTaskId) {
+        return entryTaskId == null
+                && PendingToolCall.KIND_CONFIRM.equals(expectedKind)
+                && PendingToolCall.KIND_CONFIRM.equals(entry.getKind())
+                && AiToolNames.CREATE_TASK.equals(entry.getName());
     }
 
     private static boolean isIntendedNavigateSwitch(String expectedKind, PendingToolCall entry,
@@ -1174,6 +1232,14 @@ public class AiController {
     }
 
     private record ContextMismatch(Long originalTaskId, Long currentTaskId) {
+    }
+
+    private record WorkspaceResolution(ContextMismatch mismatch, boolean shouldWriteBack) {
+
+        private static WorkspaceResolution allowedWithoutWriteBack() {
+            return new WorkspaceResolution(null, false);
+        }
+
     }
 
     private record WorkspaceContextOutcome(ContextMismatch mismatch, ResponseEntity<?> rejection) {
@@ -1210,19 +1276,19 @@ public class AiController {
             throw new IllegalStateException("pending tool arguments are not a JSON object");
         }
         Long taskId = argumentTaskId(arguments, "taskId");
-        return taskId != null ? taskId : argumentTaskId(arguments, "draftTaskId");
+        if (taskId != null) {
+            return taskId;
+        }
+        Long draftTaskId = argumentTaskId(arguments, "draftTaskId");
+        return draftTaskId != null ? draftTaskId : argumentTaskId(arguments, "continuationOfTaskId");
     }
 
     private static Long argumentTaskId(JsonNode arguments, String field) {
         JsonNode value = arguments.get(field);
-        if (value == null) {
+        if (value == null || value.isNull()) {
             return null;
         }
-        Long taskId = JsonValues.longValueExact(value);
-        if (taskId == null || taskId.longValue() <= 0L) {
-            throw new IllegalStateException("pending tool " + field + " is not a positive integer");
-        }
-        return taskId;
+        return positiveTaskId(value, "pending tool " + field);
     }
 
     private static Long preflightTaskId(Map<String, Object> preflight) {
@@ -1233,13 +1299,28 @@ public class AiController {
         if (!(targetValue instanceof Map<?, ?> target)) {
             throw new IllegalStateException("pending tool preflight target is not an object");
         }
-        Object raw = target.get("taskId");
+        Long taskId = positiveTaskId(target.get("taskId"), "pending tool preflight taskId");
+        return taskId != null ? taskId : reviewPreflightTaskId(target.get("review"));
+    }
+
+    private static Long reviewPreflightTaskId(Object reviewValue) {
+        if (reviewValue == null) {
+            return null;
+        }
+        if (!(reviewValue instanceof Map<?, ?> review)) {
+            throw new IllegalStateException("pending tool preflight review target is not an object");
+        }
+        return positiveTaskId(review.get("taskId"), "pending tool preflight review taskId");
+    }
+
+    private static Long positiveTaskId(Object raw, String field) {
         if (raw == null) {
             return null;
         }
-        Long taskId = JsonValues.longValueExact(raw);
+        Long taskId = raw instanceof JsonNode node ? JsonValues.longValueExact(node)
+                : JsonValues.longValueExact(raw);
         if (taskId == null || taskId.longValue() <= 0L) {
-            throw new IllegalStateException("pending tool preflight taskId is not a positive integer");
+            throw new IllegalStateException(field + " is not a positive integer");
         }
         return taskId;
     }
