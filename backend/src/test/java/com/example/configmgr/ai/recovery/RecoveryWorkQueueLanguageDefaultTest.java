@@ -247,7 +247,7 @@ class RecoveryWorkQueueLanguageDefaultTest {
         ResumeNotifyTrigger trigger = (runId, woke, fromNotify) -> triggerObservations.add(observe());
         ResumeNotifyListener listener = new ResumeNotifyListener(bus, truth, trigger);
         ResumeService versionService = mock(ResumeService.class);
-        when(versionService.isConversationVersionCurrent(anyString(), anyLong(), anyLong())).thenReturn(true);
+        when(versionService.conversationVersionStatus(anyString(), anyLong(), anyLong())).thenReturn("CURRENT");
         ReflectionTestUtils.setField(listener, "resumeServiceForTest", versionService);
         listener.setRecoveryWorkQueue(queue);
         RecoveryChain chain = RecoveryChain.notifyVerify(TENANT_ID, USER_ID, RUN_ID, NOTIFY_OWNER, NOTIFY_EPOCH,

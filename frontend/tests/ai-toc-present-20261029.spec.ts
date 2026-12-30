@@ -363,61 +363,35 @@ describe('4 · 失效确认卡禁用批准与拒绝', () => {
     )
   }
 
-  it('本轮运行态已失效 ⇒ 批准与拒绝一并禁用；未失效时两钮可用', async () => {
+  it('运行寿命锚点（runExpiry 到期）不渲染过期提示、不驱动确认卡禁用：两钮仍在且可用', async () => {
     const store = useAiStore()
     store.activeRunId = 'run-x'
     store.runExpiry = { runId: 'run-x', remainingMs: 1_000, expiresAt: null, receivedAtMs: Date.now() - 5_000 }
     const wrapper = await mountPanel([pendingGate()])
 
-    expect(wrapper.find('[data-testid="run-expiry-expired"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="run-expiry-expired"]').exists()).toBe(false)
     const buttons = wrapper.find('[data-testid="gate-actions"]').findAll('button')
     expect(buttons).toHaveLength(2)
     for (const button of buttons) {
-      expect(button.attributes('disabled')).toBeDefined()
-    }
-    wrapper.unmount()
-
-    // 负例：同一张卡，寿命未到时两钮可用
-    const store2 = useAiStore()
-    store2.activeRunId = 'run-y'
-    store2.runExpiry = { runId: 'run-y', remainingMs: 600_000, expiresAt: null, receivedAtMs: Date.now() }
-    const wrapper2 = await mountPanel([pendingGate()])
-    const live = wrapper2.find('[data-testid="gate-actions"]').findAll('button')
-    for (const button of live) {
       expect(button.attributes('disabled')).toBeUndefined()
     }
-    wrapper2.unmount()
+    wrapper.unmount()
   })
 
-  it('失效门卡保持过期只读：失效说明与刷新出口在位，未失效时按钮照常可用', async () => {
+  it('会话失效（sessionExpiryState=expired）⇒ 确认卡操作入口撤销、进入会话只读，且无过期横幅/刷新出口', async () => {
     const store = useAiStore()
     store.activeRunId = 'run-expired'
-    store.runExpiry = { runId: 'run-expired', remainingMs: 1_000, expiresAt: null, receivedAtMs: Date.now() - 5_000 }
+    store.sessionExpiryState = 'expired'
     const msg = buildMessage(
       [{ kind: 'tool', seg: 0, toolCallId: 'c9', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":3}', requiresAction: true }],
       { toolCallId: 'c9', name: 'start_export', kind: 'CONFIRM', args: { taskId: 3 }, rawArgs: '{"taskId":3}', status: 'pending' }
     )
     const wrapper = await mountPanel([msg])
-    // 必要出口仍在：失效说明 + 刷新状态 / 新建会话
-    expect(wrapper.find('[data-testid="run-expiry-expired"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="run-expiry-reload"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="session-expired-readonly"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="run-expiry-expired"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="run-expiry-reload"]').exists()).toBe(false)
     wrapper.unmount()
-
-    // 负例：未失效的确认卡两钮照常可用
-    const store2 = useAiStore()
-    store2.activeRunId = 'run-live'
-    store2.runExpiry = { runId: 'run-live', remainingMs: 600_000, expiresAt: null, receivedAtMs: Date.now() }
-    const msg2 = buildMessage(
-      [{ kind: 'tool', seg: 0, toolCallId: 'c10', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":3}', requiresAction: true }],
-      { toolCallId: 'c10', name: 'start_export', kind: 'CONFIRM', args: { taskId: 3 }, rawArgs: '{"taskId":3}', status: 'pending' }
-    )
-    const wrapper2 = await mountPanel([msg2])
-    const live = wrapper2.find('[data-testid="gate-actions"]').findAll('button')
-    expect(live).toHaveLength(2)
-    for (const button of live) {
-      expect(button.attributes('disabled')).toBeUndefined()
-    }
-    wrapper2.unmount()
   })
 })
 
@@ -483,7 +457,7 @@ describe('5 · 确认卡展开按本轮未终态', () => {
 })
 
 describe('6 · 不可提交表单字段只读', () => {
-  it('本轮运行态已失效 ⇒ 表单控件只读、提交禁用、取消仍可用', async () => {
+  it('runExpiry 到期不锁表单：控件与提交/取消均可操作，无 gf-locked-hint / run-expiry-expired', async () => {
     const store = useAiStore()
     const part: ToolPart = {
       kind: 'tool',
@@ -504,13 +478,12 @@ describe('6 · 不可提交表单字段只读', () => {
     const wrapper = await mountPanel([msg], { realForm: true })
     const form = wrapper.find('[data-testid="gf-form-g1"]')
     expect(form.exists()).toBe(true)
-    const select = form.find('select')
-    expect(select.attributes('disabled')).toBeDefined()
-    expect(form.find('input[type="text"]').attributes('disabled')).toBeDefined()
-    expect(form.find('[data-testid="gf-submit"]').attributes('disabled')).toBeDefined()
-    expect(form.find('[data-testid="gf-locked-hint"]').exists()).toBe(true)
-    // 取消是本地收口出口，不随失效一起锁死
+    expect(form.find('select').attributes('disabled')).toBeUndefined()
+    expect(form.find('input[type="text"]').attributes('disabled')).toBeUndefined()
+    expect(form.find('[data-testid="gf-submit"]').attributes('disabled')).toBeUndefined()
     expect(form.find('[data-testid="gf-cancel"]').attributes('disabled')).toBeUndefined()
+    expect(form.find('[data-testid="gf-locked-hint"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="run-expiry-expired"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })
@@ -584,6 +557,29 @@ describe('7 · 技术词不上首屏（诊断载体已退役）', () => {
       const en = read(enUS, key)
       for (const word of ['suspended-run', 'pool', 'capacity', '{size}']) {
         expect(en.toLowerCase(), `${key} 的 en 文案`).not.toContain(word)
+      }
+    }
+  })
+
+  it('sessionPurged 四键双语齐全且与 sessionExpired 文案区分', () => {
+    const read = (tree: unknown, key: string): string => {
+      let cur: unknown = tree
+      for (const part of key.split('.')) {
+        cur = (cur as Record<string, unknown>)[part]
+      }
+      return cur as string
+    }
+    for (const field of ['title', 'message', 'newChat', 'readOnly']) {
+      const zh = read(zhCN, `ai.panel.sessionPurged.${field}`)
+      const en = read(enUS, `ai.panel.sessionPurged.${field}`)
+      expect(typeof zh, `zh ${field}`).toBe('string')
+      expect(zh.trim().length, `zh ${field} 非空`).toBeGreaterThan(0)
+      expect(typeof en, `en ${field}`).toBe('string')
+      expect(en.trim().length, `en ${field} 非空`).toBeGreaterThan(0)
+      expect(en, `en ${field} 不夹中文`).not.toMatch(/[\u4e00-\u9fa5]/)
+      if (field !== 'newChat') {
+        expect(zh, `zh ${field} 与过期区分`).not.toBe(read(zhCN, `ai.panel.sessionExpired.${field}`))
+        expect(en, `en ${field} 与过期区分`).not.toBe(read(enUS, `ai.panel.sessionExpired.${field}`))
       }
     }
   })

@@ -130,7 +130,9 @@
       <span class="flex-[0_0_14px] w-[14px] h-[14px] rounded-[50%] border-solid border-[1.3px] border-[#c0392b] text-[#c0392b] text-[9px] font-bold flex items-center justify-center"
             aria-hidden="true">!</span>
       <span class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{{
-          t(ai.versionStopped ? 'ai.panel.conversationVersionStopped' : 'ai.panel.sessionExpired.readOnly')
+          t(ai.versionStopped
+            ? 'ai.panel.conversationVersionStopped'
+            : sessionExpiryCopy(ai.sessionExpiryState === 'purged' ? 'purged' : 'expired', 'readOnly'))
         }}</span>
     </div>
 
@@ -4630,6 +4632,11 @@ const isNoticeCoveredByAlert = computed(() => (ai.poolSaturated !== null
         && (ai.noticeCode === 'ai.notice.poolSaturated' || ai.noticeCode === 'ai.notice.poolSaturatedWithSize'))
     || (shouldBlockSendByHealth.value && ai.noticeCode === 'ai.notice.aiDisabled'))
 
+/** 会话过期/销毁按状态选择对应文案键，避免 PURGED 复用 EXPIRED 文案。 */
+function sessionExpiryCopy(expiry: 'expired' | 'purged', field: 'title' | 'message' | 'newChat' | 'readOnly'): string {
+  return `ai.panel.${expiry === 'purged' ? 'sessionPurged' : 'sessionExpired'}.${field}`
+}
+
 /** 自动恢复通知静默；最终恢复失败由 isRecoveryErrorVisible 单独呈现。 */
 const isSessionExpiredReadOnly = computed(() => ai.isSessionReadOnly)
 const isNoticeBarVisible = computed(() => ai.notice !== null
@@ -5068,14 +5075,15 @@ async function shouldConfirmSessionAliveBeforeSend(): Promise<boolean> {
   if (state !== 'EXPIRED' && state !== 'PURGED') {
     return true
   }
-  ai.applySessionExpiry(state === 'PURGED' ? 'purged' : 'expired')
+  const expiry = state === 'PURGED' ? 'purged' : 'expired'
+  ai.applySessionExpiry(expiry)
   try {
     await ElMessageBox.confirm(
-      t('ai.panel.sessionExpired.message'),
-      t('ai.panel.sessionExpired.title'),
+      t(sessionExpiryCopy(expiry, 'message')),
+      t(sessionExpiryCopy(expiry, 'title')),
       {
         type: 'warning',
-        confirmButtonText: t('ai.panel.sessionExpired.newChat'),
+        confirmButtonText: t(sessionExpiryCopy(expiry, 'newChat')),
         cancelButtonText: t('common.action.cancel')
       }
     )
@@ -5348,7 +5356,7 @@ async function launchExportFilter(toolCallId: string, input: ExportJobInput): Pr
     }
     throw new Error(t(ai.versionStopped
         ? 'ai.notice.conversationVersionStopped'
-        : 'ai.panel.sessionExpired.readOnly'))
+        : sessionExpiryCopy(ai.sessionExpiryState === 'purged' ? 'purged' : 'expired', 'readOnly')))
   }
   await decide(true, toolCallId, input)
 }

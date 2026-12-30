@@ -530,6 +530,12 @@
         "newChat": "新建对话（保留草稿）",
         "readOnly": "本次对话已过期，以下内容仅本机可见（只读）；发送与继续会话操作已暂停。"
       },
+      "sessionPurged": {
+        "title": "对话已失效",
+        "message": "本次对话已失效，消息未发送；新建对话会保留输入草稿。",
+        "newChat": "新建对话（保留草稿）",
+        "readOnly": "本次对话已失效，以下内容仅本机可见（只读）；发送与继续会话操作已暂停。"
+      },
       "conversationVersionStopped": "此对话版本已停止，请新建对话。",
       "sendNotSentInline": "（这条消息没有发出去：{message}）",
       "degradeUnknown": "未检测到 AI 可用性，请稍后重试或联系管理员。",

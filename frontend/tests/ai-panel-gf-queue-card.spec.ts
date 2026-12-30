@@ -175,11 +175,11 @@ describe('GF 排队卡（AR-07 卡面）', () => {
     wrapper.unmount()
   })
 
-  it('运行态到期提示与排队卡共存：到期说明仍出，排队卡仍可取消（不出现无说明死卡）', async () => {
+  it('runExpiry 到期不渲染过期提示，排队卡与自有取消入口仍保留（不出现无说明死卡）', async () => {
     const store = useAiStore()
     const host = messageWithThreeForms()
     store.activeRunId = 'run-1'
-    // 已到期锚点（剩余 0）：面板出「本轮运行态已失效」提示，排队卡的自有说明与取消入口同时保留
+    // 已到期锚点（剩余 0）：runExpiry 不驱动界面/禁用，排队卡的自有说明与取消入口原样保留
     store.runExpiry = { runId: 'run-1', remainingMs: 0, expiresAt: Date.now() - 1_000, receivedAtMs: Date.now() }
     store.activeForm = {
       toolCallId: 'call-1',
@@ -197,7 +197,7 @@ describe('GF 排队卡（AR-07 卡面）', () => {
 
     const wrapper = await mountPanel([host])
 
-    expect(wrapper.find('[data-testid="run-expiry-expired"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="run-expiry-expired"]').exists()).toBe(false)
     const queued = wrapper.findAll('[data-testid="gf-queue-card"]')
     expect(queued.length).toBeGreaterThan(0)
     expect(wrapper.findAll('[data-testid="gf-queue-cancel"]').length).toBe(queued.length)

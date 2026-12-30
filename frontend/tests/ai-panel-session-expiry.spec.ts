@@ -83,9 +83,30 @@ describe('2026-12-08 · 发送前过期保护', () => {
     await typeAndSend(wrapper, '还没发出去的消息')
 
     expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(confirmMock.mock.calls[0]?.[0]).toBe('本次对话已过期，消息未发送；新建对话会保留输入草稿。')
+    expect(confirmMock.mock.calls[0]?.[1]).toBe('对话已过期')
+    expect(confirmMock.mock.calls[0]?.[2]).toMatchObject({ confirmButtonText: '新建对话（保留草稿）' })
     expect(api.chat).not.toHaveBeenCalled()
     expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value)
       .toBe('还没发出去的消息')
+    wrapper.unmount()
+  })
+
+  it('PURGED + 取消：确认框使用已失效独立文案，不发送不清输入且不新建会话', async () => {
+    const wrapper = await mountPanel()
+    api.sessionStatus.mockResolvedValue('PURGED')
+    confirmMock.mockRejectedValueOnce('cancel')
+
+    await typeAndSend(wrapper, '已销毁会话草稿')
+
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(confirmMock.mock.calls[0]?.[0]).toBe('本次对话已失效，消息未发送；新建对话会保留输入草稿。')
+    expect(confirmMock.mock.calls[0]?.[1]).toBe('对话已失效')
+    expect(confirmMock.mock.calls[0]?.[2]).toMatchObject({ confirmButtonText: '新建对话（保留草稿）' })
+    expect(api.chat).not.toHaveBeenCalled()
+    expect(api.createSession).not.toHaveBeenCalled()
+    expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value)
+      .toBe('已销毁会话草稿')
     wrapper.unmount()
   })
 })
@@ -135,6 +156,25 @@ describe('2026-12-08 · 被动过期检查', () => {
     expect(wrapper.findAll('[data-testid="notice-bar"]')).toHaveLength(1)
     wrapper.unmount()
   })
+
+  it('打开面板：PURGED 显示已失效通知与只读横幅，不残留过期文案', async () => {
+    api.sessionStatus.mockResolvedValue('PURGED')
+    const wrapper = await mountPanel()
+    await flushPromises()
+
+    const notice = wrapper.find('[data-testid="notice-bar"]')
+    expect(notice.text()).toContain('本次对话已失效')
+    expect(notice.text()).not.toContain('本次对话已过期')
+    const banner = wrapper.find('[data-testid="session-expired-readonly"]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('本次对话已失效，以下内容仅本机可见（只读）')
+    expect(banner.text()).not.toContain('本次对话已过期')
+    window.dispatchEvent(new Event('pageshow'))
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="notice-bar"]')).toHaveLength(1)
+    expect(api.createSession).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
 })
 
 describe('2026-12-08 · 旧内容只读标识', () => {
@@ -143,7 +183,9 @@ describe('2026-12-08 · 旧内容只读标识', () => {
     const wrapper = await mountPanel()
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="session-expired-readonly"]').exists()).toBe(true)
+    const banner = wrapper.find('[data-testid="session-expired-readonly"]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('本次对话已过期，以下内容仅本机可见（只读）')
     wrapper.unmount()
   })
 })

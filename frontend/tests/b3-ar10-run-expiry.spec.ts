@@ -79,7 +79,7 @@ beforeEach(() => {
 })
 
 describe('AR-10 · 运行态保留期（界面倒计时已退役，只留 store 锚点与到期通知）', () => {
-  it('恢复快照落入 runExpiry 锚点；到期由权威对账发 runExpired 通知，卡不静默消失', async () => {
+  it('恢复快照落入 runExpiry 锚点；到期锚点归零且不重复发通知，卡不静默消失', async () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2026-10-26T08:00:00Z'))
@@ -123,11 +123,11 @@ describe('AR-10 · 运行态保留期（界面倒计时已退役，只留 store 
       // 挂起卡本身仍在（卡不因保留期口径退役而消失）
       expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(true)
 
-      // 到期：下一次权威对账给 found=false ⇒ 只发一次 runExpired 通知，锚点归零；卡不静默消失
+      // 到期：下一次权威对账给 found=false ⇒ 锚点归零且不重复发顶部通知；卡不静默消失
       vi.advanceTimersByTime(121_000)
       api.runsCurrent.mockResolvedValue({ found: false })
       await ai.restoreSuspendedSnapshot(() => true)
-      expect(ai.noticeCode).toBe('ai.notice.runExpired')
+      expect(ai.noticeCode).toBeNull()
       expect(ai.runExpiry?.remainingMs).toBe(0)
       expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(true)
       wrapper.unmount()

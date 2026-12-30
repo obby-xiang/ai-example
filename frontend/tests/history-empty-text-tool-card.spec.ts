@@ -347,7 +347,11 @@ describe('start_review 空正文刷新恢复（text 缺失/null/空）', () => {
         const select = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
         expect(select.value).toBe('102')
         expect(select.disabled).toBe(true)
-        expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
+        expect(wrapper.find('form').exists()).toBe(true)
+        expect(wrapper.find('[data-testid="start-review-reviewer-label"]').exists()).toBe(true)
+        expect(wrapper.find('[data-testid="start-review-actions"]').exists()).toBe(false)
+        expect(wrapper.find('[data-testid="start-review-submit"]').exists()).toBe(false)
+        expect(wrapper.find('[data-testid="start-review-cancel"]').exists()).toBe(false)
         wrapper.unmount()
       })
 
@@ -377,7 +381,11 @@ describe('start_review 空正文刷新恢复（text 缺失/null/空）', () => {
         const select = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
         expect(select.value).toBe('')
         expect(select.disabled).toBe(true)
-        expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
+        expect(wrapper.find('form').exists()).toBe(true)
+        expect(wrapper.find('[data-testid="start-review-reviewer-label"]').exists()).toBe(true)
+        expect(wrapper.find('[data-testid="start-review-actions"]').exists()).toBe(false)
+        expect(wrapper.find('[data-testid="start-review-submit"]').exists()).toBe(false)
+        expect(wrapper.find('[data-testid="start-review-cancel"]').exists()).toBe(false)
         wrapper.unmount()
       })
 

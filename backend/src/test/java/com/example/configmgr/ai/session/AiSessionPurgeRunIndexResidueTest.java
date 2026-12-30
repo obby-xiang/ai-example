@@ -349,16 +349,25 @@ class AiSessionPurgeRunIndexResidueTest {
 
 	@Test
 	void malformedCurrentAndRecordValuesAreNotTreatedAsPrefixCollisions() {
-		// 记录值损坏：guard 读锚点失败关闭（不再以“前缀碰撞”为由跳过），一个键都不删。
+		// 记录值损坏：仅 purge arm 重建最小锚点，删除完成后锚点移除；pending 转入一次性复核并最终清理。
 		String recordKey = AiSessionService.keyFor("1004");
 		this.fake.strings.put(recordKey, "{malformed-record");
 
 		AiSessionPurgeService.PurgeResult recordResult = this.service.purge("1004", "test");
 
-		assertThat(recordResult.phase()).as("损坏 record 在 guard 装载阶段失败关闭").isEqualTo("guard");
-		assertThat(recordResult.complete()).isFalse();
+		assertThat(recordResult.complete()).as("损坏 record 在 arm 阶段被重建后完成删除").isTrue();
+		assertThat(recordResult.phase()).isNull();
+		assertThat(recordResult.errors()).isEmpty();
 		assertThat(recordResult.warnings()).noneMatch(warning -> warning.contains("前缀碰撞"));
-		assertThat(this.fake.strings).as("失败关闭不得误删").containsKey(recordKey);
+		assertThat(this.fake.strings).as("重建后的锚点随销毁完成删除").doesNotContainKey(recordKey);
+		SessionPurgePendingStore.Pending pending = this.pendingStore.current("1004");
+		assertThat(pending).as("完成后保留一次性记忆复核台账").isNotNull();
+		assertThat(pending.verifyAtMs()).isNotNull();
+		AiSessionPurgeService.MemoryVerify verify = this.service.verifyMemoryOnly("1004", recordResult.purgeId());
+		assertThat(verify.verified()).as("坏锚点清理后一次性复核可完成并移除 pending").isTrue();
+		assertThat(this.pendingStore.current("1004")).as("复核成功 pending 最终清理").isNull();
+		assertThat(this.fake.strings).containsKey(this.guard.keyFor("1004"));
+		assertThat(this.fake.ttls).containsKey(this.guard.keyFor("1004"));
 
 		// current 值不是 runId：枚举阶段失败关闭，不得误删本会话记录。
 		String currentKey = this.store.sessionCurrentKey("1005");
@@ -386,6 +395,18 @@ class AiSessionPurgeRunIndexResidueTest {
 			.doesNotContainKey(this.store.sessionCurrentKey("1006"))
 			.doesNotContainKey(this.store.sessionRunsKey("1006"))
 			.doesNotContainKey(this.store.sessionActiveKey("1006"));
+	}
+
+	@Test
+	void nonObjectRecordAnchorIsRebuiltAndPurged() {
+		String recordKey = AiSessionService.keyFor("1008");
+		this.fake.strings.put(recordKey, "[\"not-object\"]");
+
+		AiSessionPurgeService.PurgeResult result = this.service.purge("1008", "test");
+
+		assertThat(result.complete()).as("非对象 record 锚点在 arm 阶段被重建后完成删除").isTrue();
+		assertThat(result.errors()).isEmpty();
+		assertThat(this.fake.strings).doesNotContainKey(recordKey);
 	}
 
 	@Test

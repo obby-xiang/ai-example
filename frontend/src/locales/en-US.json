@@ -530,6 +530,12 @@
         "newChat": "New conversation (keep draft)",
         "readOnly": "This conversation has expired. The content below is visible only on this device (read-only); sending and continuing actions are paused."
       },
+      "sessionPurged": {
+        "title": "Conversation no longer available",
+        "message": "This conversation is no longer available and the message was not sent. Starting a new conversation keeps your draft.",
+        "newChat": "New conversation (keep draft)",
+        "readOnly": "This conversation is no longer available. The content below is visible only on this device (read-only); sending and continuing actions are paused."
+      },
       "conversationVersionStopped": "This conversation's version is no longer supported. Start a new conversation.",
       "sendNotSentInline": "(this message was not sent: {message})",
       "degradeUnknown": "AI availability has not been detected yet. Try again later or contact your administrator.",

@@ -13851,7 +13851,7 @@ export const useAiStore = defineStore('ai', {
                     // ALIVE：清掉当前会话的去重键，之后的再次过期可以重新提示一次。
                     const identity = this.identity
                     const key = `${sessionId}\0${identity?.tenantId ?? ''}:${identity?.userId ?? ''}`
-                    this.sessionExpiryPrompted = this.sessionExpiryPrompted.filter((item) => item !== key)
+                    this.sessionExpiryPrompted = this.sessionExpiryPrompted.filter((item) => item !== key && !item.startsWith(`${key}\0`))
                     return state
                 }
                 if (state === 'PURGED') {
@@ -13880,14 +13880,15 @@ export const useAiStore = defineStore('ai', {
         clearSessionExpiryState(): void {
             this.sessionExpiryState = 'unknown'
             this.sessionExpiryPrompted = []
-            if (this.noticeCode === 'ai.notice.sessionExpired') {
+            if (this.noticeCode === 'ai.notice.sessionExpired' || this.noticeCode === 'ai.notice.sessionPurged') {
                 clearNotice(this)
             }
         },
 
         noteSessionExpiredOnce(): void {
             const identity = this.identity
-            const key = `${this.sessionId}\0${identity?.tenantId ?? ''}:${identity?.userId ?? ''}`
+            const status = this.sessionExpiryState === 'purged' ? 'purged' : 'expired'
+            const key = `${this.sessionId}\0${identity?.tenantId ?? ''}:${identity?.userId ?? ''}\0${status}`
             if (this.sessionExpiryPrompted.includes(key)) {
                 return
             }
@@ -13895,7 +13896,7 @@ export const useAiStore = defineStore('ai', {
                 this.sessionExpiryPrompted.shift()
             }
             this.sessionExpiryPrompted.push(key)
-            setNotice(this, 'ai.notice.sessionExpired')
+            setNotice(this, status === 'purged' ? 'ai.notice.sessionPurged' : 'ai.notice.sessionExpired')
         },
 
         async ensureSession(): Promise<string> {

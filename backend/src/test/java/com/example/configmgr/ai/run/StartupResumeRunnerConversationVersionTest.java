@@ -1,5 +1,9 @@
 package com.example.configmgr.ai.run;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
@@ -12,13 +16,17 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.common.AiStateUnavailableException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -63,9 +71,117 @@ class StartupResumeRunnerConversationVersionTest {
         return new StartupResumeRunner(this.resumeService, this.store, this.properties, this.availability);
     }
 
+    @Test
+    void missingOrInvalidSnapshotExpiryCandidatesSkipDebugWithoutWarnOrBudgetExhaustion() {
+        when(this.availability.isAvailable()).thenReturn(true);
+        when(this.store.instanceId()).thenReturn("inst-missing");
+        when(this.store.leaseService()).thenReturn(null);
+        String validRunId = "run-valid-after-missing";
+        when(this.store.get(validRunId, TENANT, USER)).thenReturn(snapshot(validRunId, RunSnapshot.SUSPENDED));
+        RunSnapshot invalidContext = snapshot("run-missing-token", RunSnapshot.SUSPENDED);
+        invalidContext.setLanguage(null);
+        when(this.store.get("run-missing-token", TENANT, USER)).thenReturn(invalidContext);
+        List<RunStore.RecoveryCandidate> missing = new ArrayList<>();
+        IntStream.range(0, 19).forEach(index -> missing.add(new RunStore.RecoveryCandidate(
+                new RunKeyScope.IndexRef(TENANT, USER, "run-missing-" + index), 500L + index,
+                RunKeyScope.indexMember(TENANT, USER, "run-missing-" + index))));
+        missing.add(new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(TENANT, USER, "run-missing-token"),
+                900L, RunKeyScope.indexMember(TENANT, USER, "run-missing-token")));
+        when(this.store.recoveryDueRecordsAfter(anyLong(), anyLong(), any(), anyInt())).thenReturn(missing);
+        when(this.resumeService.listRunsForRecoveryAfter(anyInt(), anyLong(), any()))
+                .thenReturn(List.of(candidate(validRunId, RunSnapshot.SUSPENDED, false)));
+        when(this.resumeService.resume(eq(validRunId), anyBoolean())).thenReturn(
+                new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED,
+                        Map.of("runId", validRunId, "resumed", true)));
+        StartupResumeRunner runner = new StartupResumeRunner(this.resumeService, this.store, this.properties,
+                this.availability);
+        ConfirmGate confirmGate = mock(ConfirmGate.class);
+        ReflectionTestUtils.setField(runner, "confirmGate", confirmGate);
+        ListAppender<ILoggingEvent> logs = attachRunnerLogs();
+        try {
+            Map<String, Object> report = runner.scan(true);
+
+            verify(confirmGate, never()).convergeExpiredParkedFrontend(anyString());
+            verify(this.store, org.mockito.Mockito.atLeastOnce())
+                    .requireCurrentConversationVersion(SESSION, TENANT, USER);
+            verify(this.store, never()).isRecoveryCandidateRemoved(anyString(), anyLong(), anyLong(), anyLong());
+            verify(this.store, never()).isRecoveryCandidateDeferred(anyString(), anyLong(), anyLong(), anyLong(),
+                    anyLong());
+            verify(this.store, never()).ensureIdentityRecoveryDueBestEffort(anyString(), anyLong(), anyLong(),
+                    anyLong());
+            verify(this.store, never()).advanceSuspendedRecoveryDueBestEffort(anyString(), anyLong(), anyLong());
+            verify(this.resumeService).resume(eq(validRunId), eq(false));
+            assertThat((List<?>) report.get("resumed")).hasSize(1);
+            List<ILoggingEvent> events = List.copyOf(logs.list);
+            List<String> messages = events.stream().map(ILoggingEvent::getFormattedMessage).toList();
+            assertThat(events).noneMatch(event -> event.getLevel() == Level.WARN
+                    && event.getFormattedMessage().contains("startup park expiry convergence failed"));
+            assertThat(messages).noneMatch(message ->
+                    message.contains("Recovery candidate snapshot context is missing or invalid"));
+            assertThat(events).filteredOn(event -> event.getLevel() == Level.DEBUG
+                    && event.getFormattedMessage().contains("startup park expiry candidate skipped")).hasSize(20);
+            assertThat(messages).anyMatch(message -> message.contains("run-missing-0")
+                    && message.contains("snapshot missing or invalid"));
+            assertThat(messages).anyMatch(message -> message.contains("run-missing-token")
+                    && message.contains("snapshot missing or invalid"));
+        } finally {
+            detachRunnerLogs(logs);
+            runner.destroyRuntimeSweep();
+        }
+    }
+
+    @Test
+    void snapshotReadFailureDuringStartupExpiryStillWarnsAndFailsClosed() {
+        when(this.availability.isAvailable()).thenReturn(true);
+        when(this.store.instanceId()).thenReturn("inst-read-failure");
+        when(this.store.leaseService()).thenReturn(null);
+        when(this.store.get(RUN_ID, TENANT, USER)).thenThrow(new AiStateUnavailableException("redis down"));
+        when(this.store.recoveryDueRecordsAfter(anyLong(), anyLong(), any(), anyInt()))
+                .thenReturn(List.of(new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(TENANT, USER, RUN_ID),
+                        500L, RunKeyScope.indexMember(TENANT, USER, RUN_ID))));
+        when(this.resumeService.listRunsForRecoveryAfter(anyInt(), anyLong(), any())).thenReturn(List.of());
+        StartupResumeRunner runner = new StartupResumeRunner(this.resumeService, this.store, this.properties,
+                this.availability);
+        ConfirmGate confirmGate = mock(ConfirmGate.class);
+        ReflectionTestUtils.setField(runner, "confirmGate", confirmGate);
+        ListAppender<ILoggingEvent> logs = attachRunnerLogs();
+        try {
+            runner.scan(true);
+
+            verify(confirmGate, never()).convergeExpiredParkedFrontend(anyString());
+            assertThat(logs.list).anyMatch(event -> event.getLevel() == Level.WARN
+                    && event.getFormattedMessage().contains("startup park expiry convergence failed for one run runId=" + RUN_ID)
+                    && event.getThrowableProxy() != null
+                    && event.getThrowableProxy().getClassName().equals(AiStateUnavailableException.class.getName()));
+        } finally {
+            detachRunnerLogs(logs);
+            runner.destroyRuntimeSweep();
+        }
+    }
+
+    private static ListAppender<ILoggingEvent> attachRunnerLogs() {
+        Logger logger = (Logger) LoggerFactory.getLogger(StartupResumeRunner.class);
+        logger.setLevel(Level.DEBUG);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        return logs;
+    }
+
+    private static void detachRunnerLogs(ListAppender<ILoggingEvent> logs) {
+        Logger logger = (Logger) LoggerFactory.getLogger(StartupResumeRunner.class);
+        logger.detachAppender(logs);
+        logs.stop();
+        logger.setLevel(null);
+    }
+
     private static RunSnapshot snapshot(String status) {
+        return snapshot(RUN_ID, status);
+    }
+
+    private static RunSnapshot snapshot(String runId, String status) {
         RunSnapshot snapshot = new RunSnapshot();
-        snapshot.setRunId(RUN_ID);
+        snapshot.setRunId(runId);
         snapshot.setSessionId(SESSION);
         snapshot.setTenantId(TENANT);
         snapshot.setUserId(USER);
@@ -76,8 +192,12 @@ class StartupResumeRunnerConversationVersionTest {
     }
 
     private static Map<String, Object> candidate(String status, boolean cancelled) {
+        return candidate(RUN_ID, status, cancelled);
+    }
+
+    private static Map<String, Object> candidate(String runId, String status, boolean cancelled) {
         Map<String, Object> run = new LinkedHashMap<>();
-        run.put("runId", RUN_ID);
+        run.put("runId", runId);
         run.put("tenantId", TENANT);
         run.put("userId", USER);
         run.put("sessionId", SESSION);

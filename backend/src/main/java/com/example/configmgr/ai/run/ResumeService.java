@@ -1545,17 +1545,25 @@ public class ResumeService {
      * 按记录身份读取快照并判定会话主版本；读取失败/缺失一律 false。
      */
     public boolean isConversationVersionCurrent(String runId, long tenantId, long userId) {
+        return "CURRENT".equals(conversationVersionStatus(runId, tenantId, userId));
+    }
+
+    /**
+     * 按记录身份读取快照并返回结构化版本状态：CURRENT 或 SNAPSHOT_MISSING / VERSION_* / SESSION_* / READ_FAILED。
+     */
+    public String conversationVersionStatus(String runId, long tenantId, long userId) {
         if (StringUtils.isBlank(runId)) {
-            return false;
+            return "SNAPSHOT_MISSING";
         }
         RunSnapshot snapshot;
         try {
             snapshot = this.store.get(runId, tenantId, userId);
         } catch (RuntimeException ex) {
             log.warn("background conversation version snapshot read failed runId={} (skip all writes)", runId, ex);
-            return false;
+            return "READ_FAILED";
         }
-        return isConversationVersionCurrent(snapshot);
+        String skipCode = conversationVersionSkipCode(snapshot);
+        return ObjectUtils.defaultIfNull(skipCode, "CURRENT");
     }
 
     /**

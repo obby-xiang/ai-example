@@ -73,7 +73,7 @@ describe('R06 · sessionExpiryPrompted 的 state 归属', () => {
     expect(store.sessionExpiryPrompted).toHaveLength(1)
   })
 
-  it('重连 PURGED 只提示一次', async () => {
+  it('重连 PURGED 只提示一次且使用 PURGED 独立通知', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     api.sessionStatus.mockResolvedValue('PURGED')
@@ -83,9 +83,29 @@ describe('R06 · sessionExpiryPrompted 的 state 归属', () => {
 
     expect(api.sessionStatus).toHaveBeenCalledTimes(2)
     expect(store.sessionExpiryState).toBe('purged')
-    expect(store.noticeCode).toBe('ai.notice.sessionExpired')
-    expect(store.notice).not.toBeNull()
+    expect(store.noticeCode).toBe('ai.notice.sessionPurged')
+    expect(store.notice).toBe('本次对话已失效，旧内容仅本机可见；发送已暂停。可新建对话，输入草稿会保留。')
     expect(store.sessionExpiryPrompted).toHaveLength(1)
+  })
+
+  it('expired → purged 更新通知文案且不残留过期通知', async () => {
+    const { useAiStore } = await import('@/stores/ai')
+    const store = useAiStore()
+    store.sessionId = '7001'
+    store.sessionExpiryState = 'expired'
+    store.noteSessionExpiredOnce()
+    expect(store.noticeCode).toBe('ai.notice.sessionExpired')
+    expect(store.notice).toBe('本次对话已过期，旧内容仅本机可见；发送已暂停。可新建对话，输入草稿会保留。')
+
+    store.sessionExpiryState = 'purged'
+    store.noteSessionExpiredOnce()
+    expect(store.noticeCode).toBe('ai.notice.sessionPurged')
+    expect(store.notice).toBe('本次对话已失效，旧内容仅本机可见；发送已暂停。可新建对话，输入草稿会保留。')
+    expect(store.notice).not.toContain('已过期')
+    expect(store.sessionExpiryPrompted).toHaveLength(2)
+
+    store.noteSessionExpiredOnce()
+    expect(store.sessionExpiryPrompted).toHaveLength(2)
   })
 
   it('clearSessionExpiryState 清空去重键后可再次提示', async () => {
@@ -106,5 +126,22 @@ describe('R06 · sessionExpiryPrompted 的 state 归属', () => {
     expect(store.sessionExpiryState).toBe('expired')
     expect(store.noticeCode).toBe('ai.notice.sessionExpired')
     expect(store.notice).not.toBeNull()
+  })
+
+  it('clearSessionExpiryState 同时清理 sessionPurged 通知与去重键', async () => {
+    const { useAiStore } = await import('@/stores/ai')
+    const store = useAiStore()
+    store.sessionId = '7001'
+    store.sessionExpiryState = 'purged'
+    store.noteSessionExpiredOnce()
+    expect(store.noticeCode).toBe('ai.notice.sessionPurged')
+    expect(store.sessionExpiryPrompted).toHaveLength(1)
+
+    store.clearSessionExpiryState()
+
+    expect(store.sessionExpiryState).toBe('unknown')
+    expect(store.sessionExpiryPrompted).toHaveLength(0)
+    expect(store.noticeCode).toBeNull()
+    expect(store.notice).toBeNull()
   })
 })

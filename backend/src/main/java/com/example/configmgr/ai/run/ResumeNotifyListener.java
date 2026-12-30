@@ -133,17 +133,26 @@ public class ResumeNotifyListener {
         }
     }
 
-    private boolean isConversationVersionCurrent(RegistrationKey key) {
+    private String conversationVersionStatus(RegistrationKey key) {
         if (key == null) {
-            return false;
+            return null;
         }
         ResumeService service = resolveResumeService();
         if (service == null) {
             log.warn("resume notify skipped: resume service unavailable for conversation version check runId={} owner={} epoch={}",
                     key.runId(), key.owner(), key.epoch());
-            return false;
+            return null;
         }
-        return service.isConversationVersionCurrent(key.runId(), key.tenantId(), key.userId());
+        String status = service.conversationVersionStatus(key.runId(), key.tenantId(), key.userId());
+        if ("SNAPSHOT_MISSING".equals(status) && log.isDebugEnabled()) {
+            log.debug("resume notify skipped: snapshot missing runId={} owner={} epoch={}",
+                    key.runId(), key.owner(), key.epoch());
+        }
+        return status;
+    }
+
+    private boolean isConversationVersionCurrent(RegistrationKey key) {
+        return "CURRENT".equals(conversationVersionStatus(key));
     }
 
     private void reconcileTerminalFrameSafely(RegistrationKey key, String reason) {
@@ -218,11 +227,13 @@ public class ResumeNotifyListener {
         }
         long now = System.currentTimeMillis();
         long dueAtMs = triggerResumePending ? now : now + verificationDelay().toMillis();
-        RecoveryOfferResult offered = offerVerification(key, dueAtMs, 0, 0, triggerResumePending,
+        VerificationOffer offer = offerVerification(key, dueAtMs, 0, 0, triggerResumePending,
                 !triggerResumePending);
-        if (!offered.isAccepted()) {
-            log.warn("resume notify registration pending: verification offer rejected runId={} owner={} epoch={} triggerResumePending={} status={}",
-                    key.runId(), key.owner(), key.epoch(), triggerResumePending, offered.status());
+        if (!offer.result().isAccepted()) {
+            if (!offer.snapshotMissing()) {
+                log.warn("resume notify registration pending: verification offer rejected runId={} owner={} epoch={} triggerResumePending={} status={}",
+                        key.runId(), key.owner(), key.epoch(), triggerResumePending, offer.result().status());
+            }
             return false;
         }
         return isMarkedEstablished(key, entry);
@@ -374,8 +385,11 @@ public class ResumeNotifyListener {
             }
             return;
         }
-        RecoveryOfferResult offered = offerVerification(key, System.currentTimeMillis(), 0, 0, true, false);
-        if (!offered.isAccepted()) {
+        VerificationOffer offer = offerVerification(key, System.currentTimeMillis(), 0, 0, true, false);
+        if (!offer.result().isAccepted()) {
+            if (offer.snapshotMissing()) {
+                return;
+            }
             boolean replayPending = false;
             synchronized (this.lock) {
                 if (!this.closed && this.registrations.get(key) == current) {
@@ -384,7 +398,7 @@ public class ResumeNotifyListener {
                 }
             }
             log.warn("resume notify work offer rejected runId={} owner={} epoch={} status={} (triggerResumePending={})",
-                    key.runId(), key.owner(), key.epoch(), offered.status(), replayPending);
+                    key.runId(), key.owner(), key.epoch(), offer.result().status(), replayPending);
             reconcileTerminalFrameSafely(key, "notification-lost");
             return;
         }
@@ -418,14 +432,20 @@ public class ResumeNotifyListener {
         this.trigger.triggerResume(key.runId(), false, true);
     }
 
-    private RecoveryOfferResult offerVerification(RegistrationKey key, long dueAtMs, int attempt, int failureCount,
-                                                  boolean triggerResume, boolean onlyIfAbsent) {
+    private VerificationOffer offerVerification(RegistrationKey key, long dueAtMs, int attempt, int failureCount,
+                                                boolean triggerResume, boolean onlyIfAbsent) {
         if (this.recoveryWorkQueue == null) {
-            return RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_INVALID, "no queue");
+            return new VerificationOffer(RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_INVALID,
+                    "no queue"), false);
         }
-        if (!isConversationVersionCurrent(key)) {
-            return RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_CHAINS,
-                    "conversation version not current");
+        String versionStatus = conversationVersionStatus(key);
+        if ("SNAPSHOT_MISSING".equals(versionStatus)) {
+            return new VerificationOffer(RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_CHAINS,
+                    "snapshot missing"), true);
+        }
+        if (!"CURRENT".equals(versionStatus)) {
+            return new VerificationOffer(RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_CHAINS,
+                    "conversation version not current"), false);
         }
         RecoveryChain chain = RecoveryChain.notifyVerify(key.tenantId(), key.userId(), key.runId(), key.owner(),
                 key.epoch(), dueAtMs, attempt, failureCount, triggerResume);
@@ -437,7 +457,7 @@ public class ResumeNotifyListener {
             log.warn("resume notify verification offer rejected runId={} owner={} epoch={} status={} detail={}",
                     key.runId(), key.owner(), key.epoch(), result.status(), result.detail());
         }
-        return result;
+        return new VerificationOffer(result, false);
     }
 
     private void handleNotifyWork(RecoveryWorkContext context) {
@@ -731,6 +751,9 @@ public class ResumeNotifyListener {
     }
 
     private record RegistrationKey(long tenantId, long userId, String runId, String owner, long epoch) {
+    }
+
+    private record VerificationOffer(RecoveryOfferResult result, boolean snapshotMissing) {
     }
 
     private record PendingClose(ResumeNotifyBus.Subscription subscription, RegistrationKey key, int attempts) {

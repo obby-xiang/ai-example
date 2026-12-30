@@ -1,8 +1,8 @@
 /**
  * start_review 连续刷新恢复矩阵：
  * - 已受理（running APPROVED）但无 tool_result：连续 3 次恢复/整页刷新仍保留最终复核人 102，零重复 confirm/chat；
- * - 成功：连续 3 次刷新原只读表单布局保留 102，零重复 confirm/chat；
- * - 取消：不保存业务数据，连续 3 次刷新表单布局保留只读非空白、按钮禁用，候选可为空；
+ * - 成功：连续 3 次刷新原只读表单布局保留 102，操作区与按钮不存在，零重复 confirm/chat；
+ * - 取消/停止：不保存业务数据，连续 3 次刷新表单布局保留只读非空白、操作区与按钮不存在，候选可为空；
  * - PRECHECK_FAILED：连续 3 次刷新仍是普通失败卡，不复活交互卡；
  * - 待决无 submission 绝不预填，模型 arguments 始终不参与。
  */
@@ -153,6 +153,15 @@ function cancelledHistory(): Record<string, unknown> {
   }, '已拒绝，本次未执行。')
 }
 
+function cancelledStopHistory(): Record<string, unknown> {
+  return reviewHistoryMessage({
+    status: 'CANCELLED',
+    outcome: 'cancelled',
+    decision: 'cancel',
+    preflight: preflightSummary({ submission: { reviewerId: '102' } })
+  }, '已停止，本次未执行。')
+}
+
 function precheckFailedHistory(): Record<string, unknown> {
   return reviewHistoryMessage({
     status: 'PRECHECK_FAILED',
@@ -257,7 +266,9 @@ describe('start_review 连续刷新恢复矩阵', () => {
       const select = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
       expect(select.value, `round ${round}`).toBe('102')
       expect(select.disabled).toBe(true)
-      expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
+      const submit = wrapper.get('[data-testid="start-review-submit"]')
+      expect(submit.text(), `round ${round}`).toContain('提交中')
+      expect((submit.element as HTMLButtonElement).disabled).toBe(true)
       expect((wrapper.get('[data-testid="start-review-cancel"]').element as HTMLButtonElement).disabled).toBe(true)
       expect(store.messages.filter((message) => message.role === 'assistant')).toHaveLength(1)
       wrapper.unmount()
@@ -287,7 +298,7 @@ describe('start_review 连续刷新恢复矩阵', () => {
     zeroSideEffects()
   })
 
-  it('成功后连续 3 次刷新：原只读表单布局保留 102、按钮禁用、零重复 confirm/chat', async () => {
+  it('成功后连续 3 次刷新：原只读表单布局保留 102、操作区与按钮不存在、零重复 confirm/chat', async () => {
     for (let round = 1; round <= 3; round += 1) {
       const store = await fullReload(succeededHistory())
       const part = findPart(store)
@@ -303,14 +314,15 @@ describe('start_review 连续刷新恢复矩阵', () => {
       const select = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
       expect(select.value, `round ${round}`).toBe('102')
       expect(select.disabled).toBe(true)
-      expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
-      expect((wrapper.get('[data-testid="start-review-cancel"]').element as HTMLButtonElement).disabled).toBe(true)
+      expect(wrapper.find('[data-testid="start-review-actions"]').exists(), `round ${round}`).toBe(false)
+      expect(wrapper.find('[data-testid="start-review-submit"]').exists(), `round ${round}`).toBe(false)
+      expect(wrapper.find('[data-testid="start-review-cancel"]').exists(), `round ${round}`).toBe(false)
       wrapper.unmount()
     }
     zeroSideEffects()
   })
 
-  it('取消后连续 3 次刷新：不保存业务数据、表单布局保留只读非空白、按钮禁用、候选可为空、不复活', async () => {
+  it('取消后连续 3 次刷新：不保存业务数据、表单布局保留只读非空白、操作区与按钮不存在、候选可为空、不复活', async () => {
     for (let round = 1; round <= 3; round += 1) {
       const store = await fullReload(cancelledHistory())
       const part = findPart(store)
@@ -328,8 +340,34 @@ describe('start_review 连续刷新恢复矩阵', () => {
       expect(select.value, `round ${round}`).toBe('')
       expect(select.disabled).toBe(true)
       expect(wrapper.findAll('[data-testid^="start-review-option-"]')).toHaveLength(0)
-      expect((wrapper.get('[data-testid="start-review-submit"]').element as HTMLButtonElement).disabled).toBe(true)
-      expect((wrapper.get('[data-testid="start-review-cancel"]').element as HTMLButtonElement).disabled).toBe(true)
+      expect(wrapper.find('[data-testid="start-review-actions"]').exists(), `round ${round}`).toBe(false)
+      expect(wrapper.find('[data-testid="start-review-submit"]').exists(), `round ${round}`).toBe(false)
+      expect(wrapper.find('[data-testid="start-review-cancel"]').exists(), `round ${round}`).toBe(false)
+      expect(wrapper.text().trim()).not.toBe('')
+      expect(wrapper.find('[data-testid="pending-card-' + TOOL_ID + '"]').exists()).toBe(false)
+      wrapper.unmount()
+    }
+    zeroSideEffects()
+  })
+
+  it('停止取消后连续 3 次刷新：cancelled/cancel 保持只读表单与禁用 select，操作区和按钮不存在、不复活', async () => {
+    for (let round = 1; round <= 3; round += 1) {
+      const store = await fullReload(cancelledStopHistory())
+      const part = findPart(store)
+      expect(part, `round ${round}`).toMatchObject({
+        name: 'start_review', status: 'cancelled', decision: 'cancel', requiresAction: false
+      })
+      expect(part?.submittedValues).toBeUndefined()
+
+      const wrapper = await mountPanel()
+      expect(wrapper.findAll('[data-testid="start-review-card"]'), `round ${round}`).toHaveLength(1)
+      expect(wrapper.find('form').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="start-review-reviewer-label"]').exists()).toBe(true)
+      const select = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+      expect(select.disabled).toBe(true)
+      expect(wrapper.find('[data-testid="start-review-actions"]').exists(), `round ${round}`).toBe(false)
+      expect(wrapper.find('[data-testid="start-review-submit"]').exists(), `round ${round}`).toBe(false)
+      expect(wrapper.find('[data-testid="start-review-cancel"]').exists(), `round ${round}`).toBe(false)
       expect(wrapper.text().trim()).not.toBe('')
       expect(wrapper.find('[data-testid="pending-card-' + TOOL_ID + '"]').exists()).toBe(false)
       wrapper.unmount()
@@ -354,6 +392,32 @@ describe('start_review 连续刷新恢复矩阵', () => {
       expect(wrapper.find('[data-testid="start-review-cancel"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="tool-card-' + TOOL_ID + '"]').exists()).toBe(true)
       expect(wrapper.text()).toContain('本次操作未执行，请先完成以下准备：')
+      wrapper.unmount()
+    }
+    zeroSideEffects()
+  })
+
+  it('已决 approved/rejected/cancelled/cancel 历史刷新均仅保留只读表单与禁用 select，操作区和按钮不存在', async () => {
+    const cases: Array<[string, Record<string, unknown>, string, string]> = [
+      ['approved', succeededHistory(), 'succeeded', 'approved'],
+      ['rejected', cancelledHistory(), 'rejected', 'rejected'],
+      ['cancelled/cancel', cancelledStopHistory(), 'cancelled', 'cancel']
+    ]
+    for (const [label, history, expectedStatus, expectedDecision] of cases) {
+      const store = await fullReload(history)
+      const part = findPart(store)
+      expect(part, label).toMatchObject({
+        name: 'start_review', status: expectedStatus, decision: expectedDecision, requiresAction: false
+      })
+      const wrapper = await mountPanel()
+      expect(wrapper.findAll('[data-testid="start-review-card"]'), label).toHaveLength(1)
+      expect(wrapper.find('form').exists(), label).toBe(true)
+      expect(wrapper.find('[data-testid="start-review-reviewer-label"]').exists(), label).toBe(true)
+      const select = wrapper.get('[data-testid="start-review-options"]').element as HTMLSelectElement
+      expect(select.disabled, label).toBe(true)
+      expect(wrapper.find('[data-testid="start-review-actions"]').exists(), label).toBe(false)
+      expect(wrapper.find('[data-testid="start-review-submit"]').exists(), label).toBe(false)
+      expect(wrapper.find('[data-testid="start-review-cancel"]').exists(), label).toBe(false)
       wrapper.unmount()
     }
     zeroSideEffects()

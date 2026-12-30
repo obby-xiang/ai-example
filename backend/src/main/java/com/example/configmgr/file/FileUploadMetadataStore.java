@@ -124,6 +124,15 @@ public class FileUploadMetadataStore {
             return 'RELEASED'
             """, String.class);
 
+    private static final RedisScript<Long> REPAIR_INDEX_SCRIPT = new DefaultRedisScript<>("""
+            -- UPLOAD_INDEX_REPAIR
+            if not redis.call('ZSCORE', KEYS[1], ARGV[1]) then
+              redis.call('ZADD', KEYS[1], ARGV[2], ARGV[1])
+              return 1
+            end
+            return 0
+            """, Long.class);
+
     private static final RedisScript<Long> REMOVE_INDEX_SCRIPT = new DefaultRedisScript<>("""
             redis.call('ZREM', KEYS[1], ARGV[1])
             if redis.call('ZCARD', KEYS[1]) == 0 then
@@ -489,11 +498,14 @@ public class FileUploadMetadataStore {
             return;
         }
         String member = indexMember(owner.tenantId(), owner.userId(), fileId);
-        this.redis.opsForZSet().add(INDEX_KEY, member, System.currentTimeMillis() + remaining);
+        Long repaired = this.redis.execute(REPAIR_INDEX_SCRIPT, List.of(INDEX_KEY), member,
+                String.valueOf(System.currentTimeMillis() + remaining));
         this.redis.opsForValue().set(ownerKey(fileId), owner.tenantId() + ":" + owner.userId(),
                 Duration.ofMillis(remaining));
-        log.warn("Repaired missing upload index entry tenantId={} userId={} fileId={}", owner.tenantId(),
-                owner.userId(), fileId);
+        if (repaired != null && Long.compare(repaired, 0L) > 0) {
+            log.warn("Repaired missing upload index entry tenantId={} userId={} fileId={}", owner.tenantId(),
+                    owner.userId(), fileId);
+        }
     }
 
     private void removeIndexAndOwner(String member, String ownerKey) {

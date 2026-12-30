@@ -1,0 +1,1282 @@
+{
+  "version": 1,
+  "date": "2026-12-29",
+  "reviews": [
+    {
+      "fingerprint": "sha256:777318201bd16f2fc335a67182db71031c92c8e56ab596e23e7ed8964186449a",
+      "status": "reviewed",
+      "reason": "本批为 start_review 复核卡规格修复与重复分配状态收敛（worktree start-review-card-consistency，HEAD 038034ba）最终暂存逐文件逐 hunk 审查：3 个后端 Java 删除 isIdempotentAssignment/AssignmentStatus.IDEMPOTENT 成功分支、仅 READY 预检并同步 ConfirmGate javadoc；StartReviewCard 删除独立只读摘要模板、复用同一 form 只读、成功以权威 reviewerId 回填同一 select、取消保持当次选择、去可见星号但保留 required/aria-required 与 sr-only 必填；AiPanel 接入点击当次同步提交中（isGateSubmitting || isStartToolSubmitting）、onSubmitStartReview 返回 decide Promise 给 Vue 事件链、取消仅记录前端选择并由既有 decide(false) 发送 approved:false 控制载荷且不携带 reviewerId/reviewSubmission/业务表单值；locale 按钮改提交/Submit；docs/cases 同步取消措辞；同时执行 2026-12-28 日账本归档（13 条原样移入 archive/2026-12-28.json，索引追加 count 13）并追加本 2026-12-29 记录。IDEA Reformat 对 3 个后端 Java（optimizeImports=false）返回 ok 无 diff；同最终源码 diff 的 post038 证据为 clean compile 413 源文件成功、后端 116/116、前端 card 40/40/pending 16/16/panel 8/8，真实浏览器/模型未跑；提交前重新执行 standards 与完整 pre-commit，未使用 AI_SECRETS_ALLOW。指纹 sha256:777318201bd16f2fc335a67182db71031c92c8e56ab596e23e7ed8964186449a 由当前暂存区实算。",
+      "reviewedAt": "2026-12-29T00:07:00+08:00",
+      "reviewer": "agent-2118（DeepSeek/deepseek-flash）提交执行者，对最终暂存区 11 个纳管文件逐文件逐 hunk 复核",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "仅 javadoc hunk（2234-2239）：把旧 READY/IDEMPOTENT 描述改为仅接受 READY 首次可分配状态、已分配等重复提交按 REVIEW_STATE_INVALID 等既有冲突码拒绝且不幂等成功；保留白名单 reviewerId 校验、基线核对、批准时预检写回与业务拒绝未消费说明，运行时代码零变化，IDEA Reformat 无 diff。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "两处 hunk：992-997 javadoc 删除 READY/IDEMPOTENT 同指纹表述改为仅 READY 通过且业务冲突保留真实错误码；1137-1143 reviewImpact 删除 IDEMPOTENT 幂等返回分支只保留提交后分配复核人说明；inspectStartReviewConfirmation 对 inspectAssignment 冲突继续转失败报告与真实 errorCode，无新增异常/日志。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/ReviewService.java",
+          "status": "checked",
+          "reason": "删除 isIdempotentAssignment 私有方法、AssignmentStatus.IDEMPOTENT 枚举值与 inspectAssignment/assignReviewer 幂等提前返回；重复 PENDING_REVIEW/APPROVED 等在任何 saveAndFlush 前由 assertAssignableTaskState 抛 REVIEW_STATE_INVALID 且 version 不变；保留首次 READY 的候选/自提名/行锁/最新 PRECHECK/快照漂移校验与 javadoc 同步；复用既有 ConflictException/ErrorCodes/Objects/Optional/record。"
+        },
+        {
+          "path": "docs/delivery/development-standards-review-archive/2026-12-28.json",
+          "status": "checked",
+          "reason": "2026-12-29 首次提交前日归档：将原当前账本 13 条 reviewedAt 均为 2026-12-28 的 review 记录原样移入独立归档（version 1/date 2026-12-28/reviews 13 条），逐项与父账本 reviews JSON 深度比对一致，顺序、fingerprint 和内容未改；归档不可变且索引仅追加该日期 count=13。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-27-start-review-action-tool.md",
+          "status": "checked",
+          "reason": "同步 start_review 计划措辞：删除既有 IDEMPOTENT/幂等成功/READY-IDEMPOTENT 描述，改为仅 READY 首次可分配、已分配按 REVIEW_STATE_INVALID 拒绝且不重写库；补充复核卡同一表单只读、无可见星号保留 required、按钮提交/Submit、立即提交中、权威 reviewerId 回填及取消不保存业务表单数据但保留既有拒绝控制链。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-27-start-review-action-tool-design.md",
+          "status": "checked",
+          "reason": "同步 start_review 设计规格：目标与状态/恢复约束改为重复分配冲突拒绝、无幂等成功；参数与交互裁决补充同一 form 只读、取消不保存业务表单数据但保留拒绝控制链、成功回填权威 reviewerId、无可见星号保留 sr-only/required/aria-required、按钮提交/Submit 与点击同步提交中；接口节改为仅 READY 首次可分配。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "仅更新 start_review 用例行：start-review-host-form-only 的预期由 READY/IDEMPOTENT 改已分配重复提交按 REVIEW_STATE_INVALID 拒绝且不重写任务，并更新对应测试方法名；新增 start-review-card-readonly-consistency 行记录同一表单只读、选择保留、无可见星号保留 required/aria-required、按钮提交/Submit、同步提交中及取消不保存业务表单数据但保留既有拒绝控制链；未改其他用例。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "仅 start_review 相关 hunk：只读分支与待决分支向 StartReviewCard 传 selected-reviewer-id；待决 submitting 改 isGateSubmitting || isStartToolSubmitting 以点击同步显示提交中；reviewSelectionSnapshots 仅在提交/取消时记录用户当前选择并按 sessionId/toolCallId 清理；onSubmitStartReview 返回 Promise<void> 接入 Vue 事件链避免未处理 rejection；onCancelStartReview 记录选择后仅 decide(false, toolCallId) 不携带业务表单值；未改其他卡片逻辑。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/StartReviewCard.vue",
+          "status": "checked",
+          "reason": "删除独立只读摘要模板及 summaryRows/localizedOr/fact testid，所有状态复用同一 form；只读 controlsDisabled=readonly||submitting||businessWriteBlocked 禁用 select/提交/取消并保留原布局；标签删可见星号保留 sr-only 必填，select 保留 required/aria-required 与 options 白名单；成功以 parseReviewAssignmentResult(part.submittedValues)?.reviewerId 回填同一 select；取消 emit reviewerId；selectedReviewerId 仅承接用户当次选择，不读取 args/preflight 预填；错误/只读原因复用同一消息区。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "仅 ai.startReview 块：submit 文案由 Submit for review 改为 Submit；删除只读摘要移除后无消费者的 reviewerName/currentStep/reviewStatus/steps/statuses 键；保留 reviewerLabel/reviewerRequired/reviewerPlaceholder/submitting/cancel/noCandidates/invalidReviewer 供必填与空候选交互使用。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "仅 ai.startReview 块：submit 文案由提交复核改为提交；同步删除旧摘要无消费者键 reviewerName/currentStep/reviewStatus/steps/statuses；保留 reviewerLabel/reviewerRequired/reviewerPlaceholder/submitting/cancel/noCandidates/invalidReviewer，未改其他工具文案。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批未修改 pom.xml、package.json、锁文件或 import 依赖：后端仅删除幂等方法/枚举/分支并同步 javadoc 复用既有 ConflictException、ErrorCodes、Objects、Optional；前端复用既有 Vue ref/watch、lodash isEmpty/trim、parseReviewAssignmentResult 与 decide/confirm 链，无新增依赖或平行工具实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 ReviewService/ToolPreflightService/ConfirmGate：删除 isIdempotentAssignment 与 IDEMPOTENT 枚举值后 AssignmentStatus 仅 READY，record/Objects.equals/Optional 与校验顺序保持；ConfirmGate javadoc 同步 READY/REVIEW_STATE_INVALID 行为；三后端生产文件 IDEA Reformat（optimizeImports=false）返回 ok 无 diff；post038 clean compile 实际编译 413 源文件 BUILD SUCCESS（EXIT_CODE=0）。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch、吞错或日志文案：onSubmitStartReview 由 void 改为返回 decide Promise，R2 B3 测试证明旧 void 产生 Unhandled Rejection、新实现经 Vue errorHandler 传播且卡回退 pending 可重试；ToolPreflightService/ConfirmGate 既有业务冲突 WARN 日志与错误码保留；GREEN 日志 loadContext TypeError 来自既有测试桩 getContext 返回 null/undefined，已按堆栈与 RED 对照分类为测试桩噪声。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核对卡片与文案：StartReviewCard 提交/取消后保持同一 form 只读并保留当次选择，成功回填权威 reviewerId；取消不保存业务表单数据（实际测试断言 approved:false、固定 reason、无 reviewSubmission）但保留既有拒绝控制链；label 无可见星号保留 sr-only 必填与 required/aria-required；按钮提交/Submit，点击当次同步提交中；card 40/40、pending 16/16、panel start_review 8/8 通过。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "后端 ReviewService 对 PENDING_REVIEW/APPROVED/取消/已发布重复分配均在任何写库前冲突拒绝且任务版本不变，不返回 IDEMPOTENT 成功；ToolPreflightService 仅 READY 通过确认预检；取消请求仅含 approved:false 控制载荷无业务值，不触发分配或 syncReview；未修改 Redis 键/TTL/SSE 帧协议或线程/集群逻辑。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批修改仅涉及 Java 删除分支与 javadoc、Vue 表单/事件处理、i18n JSON 文案和文档行；未改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧、JSON 解析实现或流式二次转码逻辑，locale JSON 文案保持 UTF-8 且角色/必填语义未变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 diff 逐 hunk 复核并核对批准证据：post038 clean compile 实际编译 413 源文件成功；后端主目标 116/116（ConfirmGate 12、ToolPreflight 81、ReviewService 23）与相邻类通过（AiToolsInvocationTest 2 既有无关失败与 start_review 单方法 1/1 通过）；前端 card 40/40、pending 16/16、panel 定向 8/8、typecheck/lint/build EXIT_CODE=0；IDEA Reformat 三 Java 返回 ok 且前后哈希不变；git diff --check 退出 0；归档记录与父 ledger 逐项一致；真实浏览器/模型为 NOT_RUN，未把未执行项写成通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:110ef2d88baa7a773751cb513123b75ef3bbef6d315b7f6d25ff79d79bde2014",
+      "status": "reviewed",
+      "reason": "本批为复核卡刷新恢复与 PRECHECK_FAILED 展示根修（worktree start-review-refresh-regression-worktree，BASE/HEAD 730e8f7d）最终暂存逐文件逐 hunk 审查：纳管非测试代码仅 2 个前端生产文件。AiPanel.vue isBlockExpanded 仅在 manual 展开状态与 unknown 特例之后增加 part.name==='start_review' && isReadOnlyCard(part) 默认展开，使提交成功、取消/拒绝、停止 cancelled 与历史/刷新恢复保持原同构只读表单可见且全部控件禁用，手动收起仍优先，其他卡仍走 isBusinessCardDefaultExpanded；blocks.ts isReadOnlyCard 在 start_review 分支增加 part.status==='failed' && part.decision===undefined 返回 false，使 PRECHECK_FAILED（历史映射 failed 无 decision、实时 tool_result failed 无 confirm_decision）改走普通失败卡显示真实预检摘要，不渲染 StartReviewCard 表单，已批准后失败/拒绝/取消/成功仍只读。测试文件 blocks.spec.ts、start-review-card.spec.ts 按 v4 规则排除，不纳入 files 与指纹。证据：RED 5 failed/102 passed，GREEN 三文件 123/123 与 start_review 定向 8/8，ai-panel 全文件 93 failed/141 passed 失败名单无 start_review 且与既有 BASE 名单一致；typecheck/lint/build 退出 0；真实浏览器复跑 bounds all 4/4(85/85)、empty 1/1(11/11)、failed 9/9、cancelled 15/15、negative-inflight 7/7、park-failed 9/9、review-stale、review-task-refresh main 17/17/refresh 18/18、newturn-import、new26 三例 20/20/20/25 全通过；原始后端日志 30 WARN/0 ERROR（真实复跑报告写 20 为文书计数差异，已按原始日志纠正并逐类分析）。IDEA Reformat 仅适用后端且本批未改后端；前端沿用既有工具链。当前 reviewedAt 与既有 2026-12-29 记录同日期，无需新增日期归档。指纹 sha256:110ef2d88baa7a773751cb513123b75ef3bbef6d315b7f6d25ff79d79bde2014 由当前暂存区实算；提交前执行 check-d6-sync --standards 与完整 pre-commit，未使用 AI_SECRETS_ALLOW。",
+      "reviewedAt": "2026-12-29T08:04:29+08:00",
+      "reviewer": "agent-2119（DeepSeek/deepseek-flash）提交执行者，对最终暂存区 2 个纳管前端生产文件逐文件逐 hunk 复核（K3.1 Pro 终审 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "单 hunk（3739-3743）：isBlockExpanded 在 manual 优先与 unknown 特例之后、isBusinessCardDefaultExpanded 之前新增 part.name==='start_review' && isReadOnlyCard(part) 默认展开；覆盖提交成功、取消/拒绝、停止 cancelled 与历史刷新恢复，保留原同构只读表单可见且控件禁用，用户手动收起仍优先，其他卡默认折叠矩阵不变；中文注释同步当前行为。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "单 hunk（981-984）：isReadOnlyCard 的 start_review 分支新增 part.status==='failed' && part.decision===undefined 返回 false，使 PRECHECK_FAILED 无用户决策不再判只读确认卡而走普通失败卡显示真实预检摘要；成功权威结果、批准后失败、拒绝、取消与通用 CONFIRM/GF 判据不变；注释同步当前行为。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批未修改 package.json、锁文件、pom 或 import 依赖；复用既有 isReadOnlyCard、isBusinessCardDefaultExpanded、StartReviewCard、toolResultText/preflightResultText 与 locale，未引入新依赖或平行工具实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅前端 Vue/TS 两处条件分支各 4 行（含中文注释，3740-3743 与 981-984），沿用既有函数、布尔判据命名与空格缩进；vue-tsc --noEmit 与 eslint src 退出 0，build ✓ built in 27.04s；未改后端 Java，IDEA Reformat 不适用。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch、日志、异常处理、降级或异步路径；PRECHECK_FAILED 失败摘要仍由既有 toolResultText/preflightResultText 展示且不输出敏感信息；真实复跑原始后端日志 30 WARN/0 ERROR（纠正报告 20 条文书差异），均已归类为预期业务拒绝、SSE 断连、重启回收或容器初始化提示。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核对卡片渲染：start_review 成功、取消/拒绝、停止与历史刷新默认展开原同构只读表单（成功回填权威选择、取消空选择非空白、控件禁用、无旧摘要）；PRECHECK_FAILED 无 decision 改走普通 tool-card 失败状态并显示真实失败摘要，不出现禁用完整表单；手动展开优先与其他卡折叠规则不变，未恢复旧摘要模板或 IDEMPOTENT。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 SSE 帧协议、store 状态机、confirm/取消幂等、Redis 或并发逻辑；仅修正前端只读判据与默认展开呈现，既有 409 幂等、防重、待决恢复与提交中测试继续通过。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未改 UTF-8、代理对/字素簇截断、SSE 分帧、JSON 解析或二次转码实现；失败摘要使用既有中文 locale 文案，未新增解析逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按当前暂存逐 hunk 核对 2 个纳管生产文件与 K3 终审批准一致，diff SHA-256 de4da28e… 与 start-review-refresh-fix.diff 一致；RED 5 failed/102 passed、GREEN 3 文件 123/123、start_review 定向 8/8、ai-panel 全文件 93 BASE failed/141 passed（失败名单无 start_review）、typecheck/lint/build 退出 0、真实复跑全部通过且原始日志 30 WARN/0 ERROR；git diff --check 退出 0；本轮提交未重复启动真实服务/浏览器，沿用已有真实复跑证据，未把 NOT_RUN 写成通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:0e618d4ecac7dfbe3df8733e03b14dbbd5dd5866e726c6a9701386800696a649",
+      "status": "reviewed",
+      "reason": "本批为导入准备卡阻塞操作与上传中断修复（worktree import-prepare-blocked-fix-worktree，BASE/HEAD ded25512）最终暂存逐文件逐 hunk 审查：纳管非测试代码仅 1 个前端生产文件 ImportPrepareCard.vue；测试文件 import-prepare-card.spec.ts 按 v4 规则排除，不纳入 files 与指纹。核心变化：cardOperationLocked 统一纳入 businessWriteBlocked、busy、validation.uploading、downloadingFileKey 与 filesState loading，使取消按钮及 cancel/submit/模板/选文件/模式/移除/下载在恢复/业务阻塞、提交中、上传中、对账中与初始核对时整卡禁用；禁用态点击零请求零事件，cancel 守卫先于 invalidateOperations 与 emit，避免本地状态清理；解除阻塞后取消恢复并真实 emit cancel（父级既有 decide(false) 未改）；上传抽出 applyUploadSuccess/applyUploadFailure，只读/停止通过 settleInterruptedUploads 将 UPLOADING 收口为 UNKNOWN，迟到成功/失败仅在 operationToken===null 时按实际上传结果/任务状态收口且不覆盖新操作，不永久停留上传中。证据：RED 8 failed/68 passed（76），GREEN 76/76；ai-import-flow 9/9，ai-panel-parts-render 93 与 export-filter-ai-panel 3 为 BASE 同名单既有失败（BASE 对照 96 failed 名单一致）；typecheck/lint/build 退出 0，git diff --check 退出 0；独立 DeepSeek 审查与 K3.1 Pro 终审均 APPROVED；真实浏览器统一验收为 NOT_RUN。当前 reviewedAt 与既有 2026-12-29 记录同日期，无需新增日期归档。指纹由当前暂存区实算；提交前执行 check-d6-sync --standards 与完整 pre-commit，未使用 AI_SECRETS_ALLOW。",
+      "reviewedAt": "2026-12-29T09:51:00+08:00",
+      "reviewer": "agent-2118（DeepSeek/deepseek-flash）提交执行者，对最终暂存区 1 个纳管前端生产文件逐文件逐 hunk 复核（DeepSeek 独立审查与 K3.1 Pro 终审 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 9 处：模板取消按钮 :disabled 由 busy==='submit'||!isTaskActive 改为 cancelDisabled；新增 UploadResult 类型别名复用 tasksApi.uploadFile 返回类型；新增 cardOperationLocked 统一覆盖 businessWriteBlocked、busy、validation.uploading、downloadingFileKey 与 filesState==='loading'；chooseDisabled/modeLocked/canSubmit/templateDisabled/canRemove/downloadDisabled 改引用 cardOperationLocked 并新增 cancelDisabled；onFilesPicked/setMode/downloadTemplate/downloadUploadedFile/cancel 改为按对应 disabled 计算或守卫提前返回，防止禁用路径发请求、emit 或调用 invalidateOperations；uploadPendingTargets 抽出 applyUploadSuccess/applyUploadFailure 并保留 onFileId/迟到响应守卫，仅 operationToken===null 时按上传结果或失败状态收口；新增 settleInterruptedUploads 将 UPLOADING 本地文件置 UNKNOWN/uploadUnknown 并清 errorDetail/unmatchedFiles；watch readonly 为 true 时在 invalidateOperations、busy/downloading 清理后调用 settleInterruptedUploads 再 applySubmission。未改其他组件/卡片/后端。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未修改 package.json、锁文件或 import；UploadResult 复用既有 tasksApi.uploadFile 推导返回类型，applyUploadSuccess/applyUploadFailure 复用既有 failureStateOf、backendErrorDetailOf、ApiError 与 uniq/trim 工具，cardOperationLocked 复用既有 busy、validation、downloadingFileKey、filesState 状态，无新增依赖或平行实现。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅修改前端 Vue/TypeScript 单文件 ImportPrepareCard.vue，未改 Java/TS 公共接口或后端；按前端既有工具链验证，vue-tsc --noEmit 与 eslint src 退出 0，build 日志 ✓ built in 31.67s；IDEA Reformat 按规范禁用于前端。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "uploadPendingTargets 的 catch 在正常与迟到失败路径均复用 logCaughtError(error, 'ImportPrepareCard:upload') 记录异常后再收口状态；迟到失败仅在 mounted 且 item 仍在 localFiles 且 operationToken===null 时应用 applyUploadFailure，不覆盖新操作也不吞异常；无新增静默 catch、无敏感信息输出。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "恢复/业务阻塞、提交中、上传中、对账中与初始核对时整卡操作与取消统一禁用，禁用路径点击零请求、零事件、零本地清理且不显示可点后静默 return；阻塞解除后取消恢复并真实 emit cancel，父级既有 @cancel=decide(false) 接线未改；只读/停止时 settleInterruptedUploads 立即结束上传中显示，迟到成功/失败按上传结果或权威状态收口；新增与更新的 import-prepare-card 76/76 覆盖零请求、零清理、解除后取消与迟到中断。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未修改后端协议、Redis、上传接口或 SSE；前端保留 OperationOwner/operationToken/isCurrent 代次守卫语义，迟到响应仅在 operationToken===null 时收口而不覆盖新操作；上传失败仍按既有 failureStateOf/409 语义分流，对账与提交仍以服务端权威结果为准，无新增并发请求。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧、JSON 或流式解析实现；仅修改 Vue 组件卡片状态计算、上传回包收口与对应前端测试，中文注释与错误码沿用既有 UTF-8 文案。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按最终暂存逐 hunk 核对 ImportPrepareCard.vue 与批准 diff（SHA-256 0d237fe5… 与 import-prepare-blocked-fix.diff 一致）；import-prepare-card 新测试 RED 8 failed/68 passed（76），GREEN 76/76；引用 ImportPrepareCard 的另外 3 个测试文件 ai-import-flow 9/9 通过，ai-panel-parts-render 93 与 export-filter-ai-panel 3 失败已由 BASE 临时 worktree 复跑确认同名单既有失败；vue-tsc --noEmit、eslint src、build 退出 0，git diff --check 退出 0；独立 DeepSeek 审查与 K3.1 Pro 终审均 APPROVED；真实浏览器/服务统一验收为 NOT_RUN，未把未执行项写成通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:3292c34d297f43b40644a920e67c1c84022a4a21b8ff8707a49d6cc7bdb464b7",
+      "status": "reviewed",
+      "reason": "提交前逐文件逐 hunk 复核当前暂存 5 文件（v4 covered=2：AiTools.java、docs/test-cases/ai-conversation-create-task.md；3 个 backend/src/test 明文测试文件按 v4 排除）并追加工件记录：AiTools.java 仅 Javadoc 与 @Tool 描述两处文本 hunk（startReview 方法体与全部运行时逻辑零改动）——Javadoc 删除旧“真实分配（或既有幂等返回）”表述，明确只有宿主表单提交后真实分配成功才返回权威结果，重复分配/已受理状态按 REVIEW_STATE_INVALID 等冲突拒绝、不做幂等成功；@Tool 描述删除“同提交人、同复核人、同绑定预检的既有幂等分配才返回权威结果”，改为“只有宿主表单提交后真实分配成功才返回权威结果；重复提交（任务已分配、已受理或不允许当前操作的状态）按任务状态失败关闭（REVIEW_STATE_INVALID 等），不重复执行分配”，其余无参数/宿主复核人/空候选/非法输入/锁定/取消/已发布/预检失效/在途冲突/快照漂移失败关闭文案保持；docs/test-cases/ai-conversation-create-task.md:220 仅将“成功或幂等才返回权威结果”改为“分配成功才返回权威结果；重复提交/已分配状态按任务状态 REVIEW_STATE_INVALID 等拒绝，不做幂等成功”，与 §38 当前规格一致。测试文件配套更新 ToolDefinitionConvergenceTest 的 start_review desc 基线（5ed8e14a… → 1ce0d53066474da499306b8ee06f2726fa70a8965cea8cf67006540103a98bfd，其余 16 个工具 desc/schema/scope/risk/channel/category 全部未变）以及 AiToolsToolSchemaTest/AiToolsInvocationTest 的描述禁词与真实成功/重复失败关闭契约断言。只读核对 ReviewService.assignReviewer/inspectAssignment 对已分配任务确实抛 REVIEW_STATE_INVALID、无幂等成功分支，生产行为不变。验证：RED 16 跑 4 失败（2 个新契约断言因旧描述含幂等禁词失败 + 2 个既有 BASE 失败 listConfigDefsReturnsGlmCatalog/workspaceStateHintsWhenNoTask，对照既有基线日志同名同点）；定向 GREEN 5/5（ToolDefinitionConvergenceTest 3/3、AiToolsInvocationTest 与 AiToolsToolSchemaTest 定向各 1/1）；相关类全量 19 跑 17 过 2 个既有 BASE 失败（如实保留，未改断言掩盖）；后端 clean compile 413 源文件 BUILD SUCCESS；IDEA Reformat(optimizeImports=false) 返回 ok 且 AiTools.java SHA-256 不变；git diff --check HEAD RC=0。合并前已唯一 stash 后 ff-only 对齐 main 728d33f4 并精确 pop，post-pop 暂存 diff/status 与批准证据逐字节一致；当前暂存指纹 sha256:3292c34d297f43b40644a920e67c1c84022a4a21b8ff8707a49d6cc7bdb464b7 由 check-d6-sync --standards 实算匹配；完整 pre-commit 提交前实际执行，未绕过。",
+      "reviewedAt": "2026-12-29T09:59:50+08:00",
+      "reviewer": "agent-2117（DeepSeek/deepseek-flash）提交执行者，对 start-review 工具旧文案修正暂存区逐文件逐 hunk 复核",
+      "specChanges": [
+        {
+          "change": "模型可见 start_review @Tool 描述、Javadoc 与当前用例文档第 10 节导语去除“既有幂等返回/既有幂等分配才返回权威结果”表述：只有宿主表单提交后真实分配成功才返回权威结果；重复提交（任务已分配/已受理或不允许当前操作状态）按任务状态失败关闭（REVIEW_STATE_INVALID 等），不重复执行分配。",
+          "reason": "与 ReviewService.assignReviewer/inspectAssignment 当前对已分配状态直接拒绝的真实语义对齐，避免模型/维护者被旧文案误导为重复提交可幂等成功；生产运行逻辑不变。",
+          "impact": "仅模型可见工具描述、Javadoc 与当前用例文档导语；start_review 参数 schema、执行链、返回 JSON、错误码与测试契约更新（描述哈希 1ce0d530…），其他 16 个工具描述/schema 哈希与前端/后端行为均不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 2 处文本变化：Javadoc（453-458）由“真实分配（或既有幂等返回）”改为“真实分配。只有宿主表单提交后真实分配成功才返回权威结果；重复分配或任务已受理状态按 REVIEW_STATE_INVALID 等冲突拒绝，不做幂等成功；任务号只取当前权威任务上下文”；@Tool 描述（459-463）删除既有幂等分配成功措辞并明确重复提交按任务状态失败关闭、不重复执行分配。startReview 方法体（465-493）未改，无语句/异常/日志/import/依赖变更；IDEA Reformat(optimizeImports=false) 返回 ok 且文件 SHA-256 不变；真实 clean compile 413 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "仅第 220 行 §10 导语 1 处文本更新：真实 ReviewService.assignReviewer 分配成功才返回权威结果；重复提交/已分配状态按任务状态 REVIEW_STATE_INVALID 等拒绝，不做幂等成功。与本文档 §38 start-review-host-form-only（同任务同复核人再次提交按任务状态拒绝且不做幂等成功）一致；其余用例行、章节编号、历史记录与 NOT_RUN 边界未改；git diff --check HEAD RC=0。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改 AiTools.java 的 Javadoc 与 @Tool 描述文本及 1 行当前用例文档导语；未新增/升级任何依赖、未改 pom/锁文件/import，也未新增、删除或替换任何工具类；测试沿用既有 JUnit/AssertJ 与 Spring AI ToolCallback，不涉及 Commons/Guava/Spring/lodash 复用选择。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对生产 Java 仅 2 处注释/注解字符串文本变化（无代码语句）：Javadoc 多行块同步当前行为、无 Tab/UTF-8 正常，方法体 465-493 与签名/注解元数据未改，无集合/空值/Boolean/Optional/方法 50 行/复杂度/import/JSON 变化；IDEA Reformat(optimizeImports=false) 返回 ok 无磁盘改动；后端 clean compile 413 源文件 BUILD SUCCESS；ToolDefinitionConvergenceTest 全文描述哈希与其余 16 工具哈希均通过。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改任何 catch、日志、异常类型、错误码或用户可见运行时文案；startReview 仍按既有 ReviewService/ConflictException 抛出 REVIEW_STATE_INVALID 等业务错误，描述与 Javadoc 仅说明该既有失败关闭语义，不改变日志内容与异常传播。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "仅模型可见 start_review 工具说明与 Javadoc/当前用例文档导语去除重复提交可幂等成功的承诺，明确重复分配按任务状态失败关闭；未改前端组件、i18n、ToC 卡片/滚动/选择交互或模型参数 schema，不引入模型意图识别或场景特判。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE、Redis、锁、幂等键、并发状态机或任何执行代码；ReviewService 行锁与已分配/锁定/取消/发布状态冲突拒绝行为原样保留，本批仅让描述/Javadoc 与用例文档对既有行为的表述一致。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、代理对/字素簇截断、流式解析或 SSE 分帧；新增/替换的中文描述文本 UTF-8 哈希 1ce0d53066474da499306b8ee06f2726fa70a8965cea8cf67006540103a98bfd 已由 ToolDefinitionConvergenceTest 与独立复算验证，其他 16 工具描述哈希不变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存 5 文件（+13/-8）：v4 covered=2（AiTools.java、docs/test-cases/ai-conversation-create-task.md），3 个测试文件按 v4 排除；git diff --binary HEAD SHA-256 7d7d53a2… 与批准 diff 逐字节一致，status 5 行与 pre728 一致；RED 16 跑 4 失败（2 个新描述契约失败 + 2 个既有 BASE 失败已对照基线日志）、定向 GREEN 5/5、相关类 19 跑 17 过 2 个既有 BASE 失败（未掩盖）、clean compile 413 源文件 BUILD SUCCESS；IDEA Reformat(optimizeImports=false) ok 无改动；对齐 728d33f4 无损 stash/pop 日志留存；check-d6-sync --standards 实算指纹 sha256:3292c34d297f43b40644a920e67c1c84022a4a21b8ff8707a49d6cc7bdb464b7 匹配，完整 pre-commit 提交前实际执行无绕过；真实浏览器/服务、全量测试与前端验证 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:25fdee7ed17fe2d4112f3b2bf294b6aca7b0a33135bff72a0212f9fc0eb9917f",
+      "status": "reviewed",
+      "reason": "本批为会话过期只读收口与 /chat 410 SESSION_PURGED 边界修复最终暂存逐文件逐 hunk 审查：worktree session-expiry-runtime-fix-worktree，BASE/HEAD 351bec28；暂存 10 文件（5 个前端生产文件纳入 v4 covered，5 个测试文件按 v4 排除）。核心变化：新增 store.applySessionExpiry('expired'|'purged') 统一收敛运行态、待决卡、表单单例与流式消息，保留历史正文、镜像、输入草稿并将待决卡置 expired/requiresAction=false；canSend 与 send/confirm/submitGenerativeForm/submitFrontendToolResult/cancelGenerativeForm/cancelQueuedForm/stop 在 expired/purged 零请求返回，handleFrame 丢弃迟到帧，/chat SESSION_EXPIRED、/chat SESSION_PURGED、confirm 410、SSE SESSION_EXPIRED、checkSessionStatus/checkSessionExpiryOnReconnect 统一收口；/chat SESSION_PURGED 不再调用 clearTaskSessionMappingsForSession/adoptFreshSession/ensureSession/canStartAutoRecovery，不自动创建会话或换 sessionId，仅用户显式 resetSession/newChat 才走正常 createSession 与旧会话销毁；面板隐藏过期态 stop-btn/park-waiting/loading-breath 与通用门卡、GF 队列取消、StartReviewCard 操作行，导出筛选内联卡传 readonly/business-write-blocked 且 launchExportFilter 过期拒绝不产生假 confirmed；sessionPurged 中英文文案同步为不自动更新、由用户新建。证据：DeepSeek R2 与 K3 R2 均 APPROVED；对齐前 saved diff/stat 与批准 session-expiry-fix-r2.diff 逐字节一致，after stash/ff-only/pop 无冲突且 post-rebase diff 仍逐字节一致；RED 2 文件 6 failed | 6 passed (12)，GREEN 直接相关 11 文件 180 passed (180)，广域 16 文件 12 项 BASE 既有失败 + 228 通过（start-review-card 44/44 在直接批与单独重跑通过，长批偶发时序失败已如实记录）；vue-tsc --noEmit、eslint src、node scripts/build.mjs 均退出 0，git diff --check HEAD 退出 0；未提交推送前执行 check-d6-sync --standards 与完整 pre-commit，未绕过；真实浏览器/服务/全量测试/后端编译 NOT_RUN。",
+      "reviewedAt": "2026-12-29T10:25:53+08:00",
+      "reviewer": "agent-2119（DeepSeek/deepseek-flash）提交执行者，对最终暂存区 5 个纳管前端生产文件逐文件逐 hunk 复核（DeepSeek 独立审查与 K3.1 Pro 终审 APPROVED）",
+      "specChanges": [
+        {
+          "change": "/chat 410 SESSION_PURGED 与过期态统一为只读零请求：不再自动换 sessionId 或创建新会话，保留旧历史/镜像/草稿；仅用户显式 resetSession/newChat 才创建新会话并销毁旧会话。",
+          "reason": "用户明确规格与 K3 R2 批准：清除后历史只读、不自动建会话、不自动续发；旧自动 adoptFreshSession 行为与规格相反。",
+          "impact": "前端会话过期状态机与面板操作入口；提示文案改为不自动更新；正常 ALIVE/UNKNOWN 会话、主动新建流程及其他卡片正常路径保持不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：历史只读 start_review 在 session 过期且段为 expired/pending/running 时传 hide-actions；通用 gate-actions 与 GF 队列取消容器在 isSessionExpiredReadOnly 时不渲染，GF 取消按钮仅保留 business-write-blocked；内联导出筛选卡传 readonly、read-only-reason、business-write-blocked 并改用 launchExportFilter，过期时抛出本地只读错误而不把空返回当 confirmed；StartReviewCard 过期传 hide-actions；stop-btn 过期隐藏；移除 composerRestoreSessionKey 回稿例外及不再使用的 identityFingerprint import；isWaitingForAction/isBreathing/canShowContinue 过期返回 false；shouldConfirmSessionAliveBeforeSend 与 checkPassiveSessionExpiry 对 EXPIRED/PURGED 幂等调用 applySessionExpiry；decide/launchExportFilter/onFormSubmit/onFormCancel/onQueuedFormCancel 过期前置返回或拒绝，不发送确认/取消/回灌请求；未改正常 ALIVE/UNKNOWN 渲染与操作路径。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/StartReviewCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增可选 hideActions prop（默认 false），仅以 v-if=!props.hideActions 控制 start-review-actions 操作行渲染；原有只读/提交中/业务阻塞按钮禁用逻辑与正常只读同构表单展示不变，无其他模板或脚本改动。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对：仅 ai.notice.sessionPurged 英文文案由自动更新改为会话不可用、旧内容仅本机可见、发送暂停、可新建对话并保留草稿，与不自动建会话行为一致；JSON 结构、key 与其他文案未改。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对：仅 ai.notice.sessionPurged 中文文案由自动更新改为本次对话已失效、旧内容仅本机可见、发送已暂停、可新建对话并保留输入草稿，与不自动建会话行为一致；JSON 结构、key 与其他文案未改。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 applySessionExpiry('expired'|'purged')，置过期态、递增 roundEpoch、清 pendingAttachRunId/中止并清 currentAbort、清运行与挂起/自动恢复/前端工具链/恢复操作/压缩与准备态、封口流式消息、expireResidueToolParts 将待决段转 expired 并清决策/提交值/原因/结果、重算派生投影、clearGateSubmissions、cleanupTerminalInteractionState(true) 保留表单草稿（无身份环境走等价内存清理），不发起任何请求；canSend 过期/清除为 false；send/confirm/submitGenerativeForm/submitFrontendToolResult/cancelGenerativeForm/cancelQueuedForm/stop 入口在 expired/purged 幂等收口并零请求返回；/chat SESSION_EXPIRED 与 SESSION_PURGED 分支均先 handleChatError 再 applySessionExpiry，PURGED 分支删除 clearTaskSessionMappingsForSession/adoptFreshSession/ensureSession/canStartAutoRecovery，保留旧 sessionId/历史/镜像/草稿，局部 purgedFailure 保持 outcome=error 供面板回稿；删除 AiSendResult.composerRestoreSessionKey 及返回值字段；confirm 410、submitFrontendToolResult 410、SSE SESSION_EXPIRED、checkSessionStatus、checkSessionExpiryOnReconnect 统一调用 applySessionExpiry；handleFrame 过期/清除后丢弃迟到帧；同步 adoptFreshSession 过期注释。未改后端协议、Redis 或正常会话轮次逻辑。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改前端现有 store、面板组件、locale 与测试；未改 package.json/锁文件/import 依赖（仅删除不再使用的 identityFingerprint import），复用既有 lodash、Vue/Pinia、expireResidueToolParts/cleanupTerminalInteractionState 等既有能力，未新增依赖或平行实现。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅前端生产文件与前端测试，无 Java/后端 API 修改；前端按既有工具链验证 vue-tsc --noEmit、eslint src、node scripts/build.mjs 均退出 0；IDEA Reformat 按规范不用于前端。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "applySessionExpiry 中止当前连接时的 catch 复用 logCaughtError(error, 'stores/ai.ts:13549') 并保留异常对象；launchExportFilter 过期时有意抛出本地化只读错误供既有调用链失败关闭，不伪造 confirmed；未新增静默 catch、未输出敏感信息或完整后端响应，既有错误收口与日志上下文保持。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "过期/清除后统一收口为只读：隐藏 stop-btn/park-waiting/loading-breath 与待决卡取消/提交操作行，历史与输入草稿保留，后续发送/确认/表单/前端工具回灌/取消/停止全部零请求且不出现假成功；多卡 410 全部待决段转 expired/requiresAction=false；PURGED 不自动创建会话，仅显式新建对话 resetSession 才走正常创建与旧会话销毁；ALIVE/UNKNOWN 正常交互不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未修改后端协议、Redis、锁、SSE 契约或数据库；前端统一收口通过 roundEpoch/currentAbort/迟到帧守卫及写入口拦截，确保过期后零 chat/confirm/frontend-tool-result/cancel 请求，不新增并发请求或自动重试；PURGED 禁止自动 ensureSession/createSession，避免并发发号与新会话副作用。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧、JSON 或流式解析实现；仅新增过期/清除状态守卫与既有消息封口调用，中英文 locale 文案为合法 UTF-8 文本，sessionPurged key 与结构不变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存 10 文件（+789/-138，5 个纳管前端生产文件 + 5 个测试文件按 v4 排除）；对齐前保存 diff/stat 与批准 session-expiry-fix-r2.diff 逐字节一致，唯一 stash 39b902e9 后 ff-only 351bec28 并精确 pop 无冲突，post-rebase 暂存 diff 仍与批准 diff 逐字节一致；RED 2 文件 6 failed | 6 passed (12)，GREEN 直接相关 11 文件 180 passed (180)，广域 16 文件 12 项 BASE 既有失败 + 228 通过（b6b-session-handoff 1、form-lifecycle-refresh 11 与 BASE 一致）；start-review-card 44/44 直接批与单独重跑通过，长批偶发时序失败已如实记录；vue-tsc --noEmit、eslint src、build 退出 0，git diff --check HEAD 退出 0；DeepSeek R2 与 K3 R2 均 APPROVED；check-d6-sync --standards 实算指纹 sha256:25fdee7ed17fe2d4112f3b2bf294b6aca7b0a33135bff72a0212f9fc0eb9917f 匹配，提交前执行完整 pre-commit 未绕过；真实浏览器/服务/全量测试/后端编译 NOT_RUN，未把未执行项写成通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:4c0a373f9ca14dc8bf477249fab267a80bbf506b5a2d737f0b92b0159c831acf",
+      "status": "reviewed",
+      "reason": "本批为 start_review 连续刷新恢复与历史投影最终暂存逐文件逐 hunk 审查：worktree refresh-recovery-matrix-worktree，BASE/HEAD 844d0ba7676c3e83e25c173e82bfab5c69e9d918（ff-only 自 351bec28 对齐后唯一 stash 0814dfeb 精确 pop 无冲突）。暂存 13 文件（+943/-91）：v4 covered=7（backend 3 个生产 Java、frontend/src 3 个生产文件、docs/test-cases 当前用例文档），6 个测试文件按 v4 排除。核心变化：后端 TranscriptEntries.displayPreflight 改为显式 (toolName, preflight)，仅 AiToolNames.START_REVIEW 时通过 ReviewAssignmentForm 解析合法十进制 reviewerId 并白名单投影 submission={reviewerId}，其他工具/空值同形不投影，删除无生产消费者的 carryPreflight/carryPreflightState 与单参入口；ConversationTranscriptStore 的 Lua APPEND_SCRIPT carryPreflight 白名单加入 'submission'，APPROVED/running/终态写入缺 preflight 时保留既有 submission；SseChatEmitter.toolResult 改传 pending.getName() 与历史同源；前端 StartReviewCard 待决态保持默认空且不读模型参数或载荷预填，提交受理后按权威 result.reviewerId → 当前会话选择快照 → pending.preflight.submission.reviewerId 回退，submissionApplicable 限定 readonly/submitting/decision=approved/status=running，只读空候选仍渲染禁用原表单布局，取消不保存业务数据；types/sse.ts 补 submission 说明；AiPanel.vue 仅注释状态化；当前用例文档同步待决不预填、受理后恢复链、取消只读空候选口径并新增 start-review-refresh-recovery-matrix 行。证据：DeepSeek R3 与 K3 R2 均 APPROVED；RED 日志 Tests run 61、Failures 3（真实 Redis 合并、死分支反射、null toolName），GREEN 61/61、相关类 102/102，前端 4 文件 129/129（另一既有 start-review-card 并行时序抖动单独 44/44 通过并如实记录），typecheck/lint/build 均退出 0，后端 compile BUILD SUCCESS，真实 Playwright 4 passed (35.8s)（history=4、写请求 0、0 ERROR/2 既有 WARN、无监听端口）；IDEA Reformat(optimizeImports=false) 3 个生产 Java 文件 ok 且 SHA-256 不变；对齐后 r3.diff 7a1fc724… 与 prealign/批准 3bb90200… 仅 base 行号与 index 哈希差异、0 内容 hunk 差异，stat 一致 ef08e12b…；git diff --check HEAD 退出 0；check-d6-sync --standards 实算指纹 sha256:4c0a373f9ca14dc8bf477249fab267a80bbf506b5a2d737f0b92b0159c831acf 匹配，提交前执行完整 pre-commit 未绕过；真实模型、全量测试、IDEA Inspect NOT_RUN。",
+      "reviewedAt": "2026-12-29T11:14:21+08:00",
+      "reviewer": "agent-2118（DeepSeek/deepseek-flash）提交执行者，对 final 暂存区 7 个纳管文件逐文件逐 hunk 复核（DeepSeek R3 与 K3 R2 均 APPROVED）",
+      "specChanges": [
+        {
+          "change": "start_review 刷新恢复：已受理（running/批准后）但尚无 tool_result 时，服务端展示摘要仅对 start_review 白名单投影 submission={reviewerId}，前端只读形态据此恢复 102；待决卡仍默认空且不读取模型参数或载荷预填；取消不保存业务数据，但保持只读表单布局（跨刷新候选可为空）。",
+          "reason": "用户规格与 DeepSeek R3 / K3 R2 批准要求连续刷新后已受理复核卡仍显示已选复核人，同时禁止待决不预填与模型参数参与；取消后不复活待决、不保存业务数据。",
+          "impact": "后端 TranscriptEntries 展示投影、Redis 合并脚本、SSE toolResult 帧与前端 StartReviewCard 回退链；其他工具不投影 submission，正常待决/成功/失败/取消与历史只读路径保持。"
+        },
+        {
+          "change": "展示摘要与 Redis 合并同源：Lua APPEND_SCRIPT 的 carryPreflight 白名单加入 'submission'，使 APPROVED→APPROVED 或 APPROVED→EXECUTED 后写缺 preflight 时保留既有 submission；删除无生产消费者的 carryPreflight/carryPreflightState 与单参 displayPreflight(Map)。",
+          "reason": "避免刷新重放时后写条目丢失已受理宿主选择，并遵循硬约束删除无生产消费者死代码与旧入口。",
+          "impact": "ConversationTranscriptStore Lua 合并、TranscriptEntries 静态投影入口、SseChatEmitter 调用点；不新增 Redis 命令、扫描或跨槽行为，不改变其他展示键。"
+        },
+        {
+          "change": "当前 AI 对话测试用例文档 docs/test-cases/ai-conversation-create-task.md 状态化 start_review 口径，并新增 start-review-refresh-recovery-matrix 用例行（连续 3 次刷新恢复矩阵）。",
+          "reason": "文档须与当前实现契约同步：待决不预填、受理后仅从权威 result/会话快照/pending.preflight.submission 恢复、取消只读且候选可为空。",
+          "impact": "仅当前测试文档 §11、§38 相关表述与用例表；不修改其他旧测试文档，不改变既有用例结论。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 1 行：Lua APPEND_SCRIPT 的 carryPreflight 白名单 ipairs 加入 'submission'，在 APPROVED/running/终态后写缺少 preflight 时继承 previous.preflight.submission；未改键结构、分支条件或其他白名单键，不新增 Redis 命令/扫描；真实 Redis 6379 合并测试验证 APPROVED→APPROVED 与 APPROVED→EXECUTED 后仍读回 reviewerId 102。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：import ReviewAssignmentForm；唯一投影入口 displayPreflight(String toolName, Map preflight) 保留原 target/impact/configSummary/conditionSummary/publishMode 白名单与空 target 返回空 Map 语义，仅当 AiToolNames.START_REVIEW.equals(toolName) 时调用 reviewSubmissionDisplay 投影 submission；reviewSubmissionDisplay 仅接受 Map 内 ReviewAssignmentForm.FIELD_KEY 为 String 且 ReviewAssignmentForm.parseReviewerId 合法十进制，输出规范 submissionMap/reviewerId，非法或额外字段丢弃；其他工具与 null toolName 不投影 submission；删除无生产消费者的 carryPreflight/carryPreflightState 与单参 displayPreflight(Map) 死链；Javadoc 合并为当前投影状态说明，所有调用点已同步（SseChatEmitter 与 state 组装）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅注释与调用各 1 行：注释补充 start_review 另带白名单 submission 的当前口径；toolResult 处 displayPreflight 调用改传 pending.getName() 与 pending.getPreflight()，与 TranscriptEntries 历史投影同源；未改帧形状、key 条件或发送逻辑，无预检工具仍不产 preflight 键。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对 7 处编辑：§11 导语与 2026-12-28 修订段改为待决默认空/不读模型参数或载荷预填，受理后仅从权威 result.reviewerId、当前会话选择快照或服务端 pending.preflight.submission.reviewerId 恢复，取消不保存业务数据但保持只读表单布局且跨刷新候选可为空；§11.1/§38 表格口径同步；新增 start-review-refresh-recovery-matrix 行描述连续 3 次刷新/整页恢复矩阵与零写请求断言；未改旧用例编号与其他文档。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 1 处注释改写（4 行），说明服务端候选闭集、待决不预填、受理后从权威 result/会话快照/pending.preflight.submission 恢复、取消只读布局及 reviewSubmission decide/confirm 接线；模板属性、脚本与运行逻辑零改动。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/StartReviewCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：模板 start-review-empty 仅在 options.length===0 && !props.readonly 时渲染，只读空候选恢复被禁用的原表单布局；头部注释状态化为待决默认空/不预填与受理后回退链；新增 submissionApplicable（readonly||submitting||decision==='approved'||status==='running'）与 submissionReviewerId（仅对象且 reviewerId 为正整数十进制字符串，否则空），待决可填卡不预填；selectionForSync 在权威 result.reviewerId 与 selectedReviewerId 之后按 isOption 才采纳 submissionReviewerId；watch 观察键加入 submissionReviewerId 以重同步；模型 arguments 始终不参与，未改提交/取消请求映射。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅新增 ToolPreflightSummary.submission?: unknown 字段及 Javadoc：说明仅 start_review 已受理时由后端白名单投影为 {reviewerId}，待决未批准、取消/失败或其他工具不带此键，仅用于刷新后只读选择回退且不来自模型参数；不改变既有字段类型或协议结构。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未修改 package.json/锁文件/pom 或新增依赖；后端复用既有 ReviewAssignmentForm.FIELD_KEY/parseReviewerId/submissionMap、MapUtils、AiToolNames、Existing 展示白名单，前端复用既有 isOption/result/selectedReviewerId 回退与既有 Vue computed/watch，未新增平行解析器或重复提交实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "3 个生产 Java 文件按规范执行 IDEA Reformat(optimizeImports=false) 返回 ok，字节 SHA-256 均不变（ConversationTranscriptStore 5603b49f…、TranscriptEntries 31e9eade…、SseChatEmitter 89a6dc3b…）；displayPreflight 收紧为显式 toolName 参数并删除死方法，Javadoc 多行块注释与当前行为同步、无 Tab、无新增公共 API；后端编译 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改 catch、日志、异常类型或用户可见错误码；displayPreflight/reviewSubmissionDisplay 对缺失或非法 submission 返回空 Map 做失败关闭投影而非抛异常，真实 Redis 测试与既有错误收口路径保持，不输出模型参数或完整载荷。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "刷新恢复后只读复核卡从权威 result、当前会话选择快照或服务端 pending.preflight.submission 恢复选择，不复活待决操作行；待决卡保持默认空且模型参数不参与；只读空候选不再显示空态摘要而保留禁用原表单布局；取消不保存业务数据、跨刷新候选可为空但仍只读；零重复 chat/confirm/frontend-tool-result 请求由矩阵用例与 Playwright 断言覆盖。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Redis 仅扩展既有 Lua APPEND_SCRIPT carryPreflight 白名单保留 submission，不改键、TTL、原子脚本结构、扫描或锁；真实 Redis 6379 合并测试覆盖 APPROVED→APPROVED 缺 submission 与 APPROVED→EXECUTED 缺 submission 后读回 102；SSE toolResult 与历史投影同源使用显式工具名白名单，不新增并发写或重试，不做拓扑判断或本地状态事实源。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧、JSON reader/writer 或流式解析；仅新增 reviewerId 十进制字符串白名单校验与展示投影，注释和文档为合法 UTF-8 文本。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存 13 文件（+943/-91，v4 covered=7、测试排除 6）；对齐前保存 diff/stat（prealign 3bb90200…）与批准 r3 一致，唯一 stash 0814dfeb 后 ff-only 844d0ba7 并 pop 无冲突，postalign diff 7a1fc724… 与 prealign 仅 base 行号/index 哈希差异、0 内容 hunk 差异，stat 一致 ef08e12b…；RED 后端日志 refresh-recovery-matrix-r2-red-backend.log Tests run 61、Failures 3（Redis 合并、死分支反射、null toolName），GREEN r2-green-backend.log 61/61、r2-backend-related.log 相关 102/102，前端 r2-frontend-tests.log 4 文件 129/129（另一次既有 start-review-card 并行时序抖动单独 44/44 通过 r2-start-review-card-only.log），typecheck/lint 退出 0、build ✓ built in 26.31s、后端 compile BUILD SUCCESS；真实 Playwright 4 passed (35.8s)（refresh-recovery-matrix-browser-logs/，report.md 记录 history=4、写请求 0、0 ERROR/2 既有 WARN、无监听端口）；IDEA Reformat(optimizeImports=false) 3 文件 ok 前后 SHA 一致；git diff --check HEAD 退出 0；DeepSeek R3 与 K3 R2 均 APPROVED；check-d6-sync --standards 实算指纹 sha256:4c0a373f9ca14dc8bf477249fab267a80bbf506b5a2d737f0b92b0159c831acf 匹配，提交前执行完整 pre-commit 未绕过；真实模型、全量测试、IDEA Inspect NOT_RUN，未把未执行项写成通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:694e6d1bb7e6c0336a7fef695d5782475062f0a42c3fa72dfda93ff9f65ab3b5",
+      "status": "reviewed",
+      "reason": "本批为历史次级显示修复最终暂存逐文件逐 hunk 审查：worktree history-secondary-display-worktree，BASE/HEAD dc85a24b50950da5d9629d6318d5d60d49fe115f，主仓同 BASE 且干净，最终 diff 与批准 history-secondary-display.diff/stat 一致。暂存 6 文件：5 个纳管前端生产文件（AiPanel.vue、zh-CN/en-US locale、stores/ai.ts、utils/tool-summaries.ts）与新增测试按 v4 排除；实现包含合法 taskId 仍走 ImportPrepareCard 原专用卡、start_precheck 缺/空 arguments/空对象/缺 taskId/非法 JSON 显示现有标题的只读或降级卡与真实摘要、工具名缺失由 stores/ai.ts 保留空名并由显示层显示“未识别的操作”通用诊断卡与真实 args/result、非法 JSON 不解析不伪造业务字段；未改 confirm/submit 业务状态/后端/依赖/其他卡结构。DeepSeek history-secondary-display-deepseek-review.md APPROVED 与 K3 history-secondary-display-k3-review.md APPROVED 均通过。证据：RED 8 例 7 failed/1 passed、GREEN 10 passed、ai-import-flow 9/9、定向 precheck 4/4、定向 panel 3/3、related 3 failed/41 passed 的失败与未修改主仓全文件同一 3 失败一致；vue-tsc、eslint、build 退出 0，git diff --check HEAD 退出 0；真实浏览器/模型/服务/全量测试/后端编译 NOT_RUN，未把未执行项写成通过。",
+      "reviewedAt": "2026-12-29T12:05:00+08:00",
+      "reviewer": "提交执行者 agent-2119（DeepSeek/deepseek-flash）对最终暂存 6 文件逐文件逐 hunk 自检；DeepSeek history-secondary-display-deepseek-review.md 与 K3 history-secondary-display-k3-review.md 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "start_precheck 缺 arguments、空串、空对象、缺 taskId 或非法 JSON 时不再因无 locale 标题被隐藏，新增 tool.start_precheck.title/summary/withTask 与三类 ai.panel 降级提示，按现有“上传配置并开始预检”标题显示只读或通用降级卡；合法 taskId 仍经 importPreparePending 走既有 ImportPrepareCard 专用只读/待决卡，非法 JSON 不解析不伪造任务或配置字段。",
+          "reason": "合法缺字段历史不得静默消失，展示层需以现有标题和真实摘要呈现并区分无效参数，同时保持既有专用卡与业务提交逻辑不变。",
+          "impact": "仅前端显示层 AiPanel.vue、tool-summaries.ts 与中英文 locale；合法 start_precheck 卡片结构、confirm/submit、业务状态、后端与 SSE 不变。"
+        },
+        {
+          "change": "历史 toolCalls[].name 缺失时 stores/ai.ts 不再填充“未知工具”字面量，改保留空名；显示层以“未识别的操作”通用诊断卡和“工具名称缺失”提示展示并保留真实 args/result，已有名称但未登记的工具仍按既有规则过滤隐藏。",
+          "reason": "工具名缺失属于合法缺字段历史，不能因标题为空而整张卡静默消失，也不能伪造工具名或影响未登记命名工具的既有产品规则。",
+          "impact": "仅历史展示投影与 AiPanel 缺名卡片标题/提示；ToolPart 业务字段、复制资格、工具状态、提交逻辑与其他卡结构不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 处模板提示块（:530-538、:616-624、:701-709，分别覆盖只读、通用与待决门卡）、import toolArgsOf、isMissingToolName/shouldShowToolPart（:3708-3716，仅对缺名豁免标题过滤）、cardTitle 缺名分支（:4265-4269）、toolLabel 空名短路与 isStartPrecheckDegraded/startPrecheckDegradedText（:4575-4598）；复用 isBlankText/toolArgsOf/importPreparePending 与既有 Tailwind 样式，未改提交或状态逻辑。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "核对新增 6 个 ai.panel 缺名/缺参提示键与 tool.start_precheck.title/summary/withTask（:612-616、:938-942），标题与既有 ai.importPrepare.title 逐字一致，JSON 合法且未改其他键。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "核对与 zh-CN 对应的 6 个 ai.panel 键及 tool.start_precheck.title/summary/withTask 英文文案（:612-616、:938-942），与中文键结构一致，JSON 合法且未改其他键。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 :6601 一行：历史 calls.map 中 call.name 缺失时由 '未知工具' 改为空串，作为展示层缺名诊断判据；未改 toolCallId、status、state、result、segments 或业务状态逻辑。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅新增 start_precheck case（:94-95）复用既有 withTask 与 optional 机制，真实 taskId 存在才拼任务号，缺失回落 tool.start_precheck.summary；未改其他工具摘要映射。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批前端生产文件复用既有 isBlankText/argRows 同源 toolArgsOf/importPreparePending/isEmpty、lodash 与 Tailwind 卡片样式；未修改 package.json、锁文件或新增依赖，未另写 JSON 解析器或平行状态实现。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅前端 Vue/TypeScript/JSON 与前端测试，无 Java/后端 API 修改；前端沿用既有工具链并按报告记录 vue-tsc --noEmit、eslint src、node scripts/build.mjs 退出 0，IDEA Reformat 按规范不用于前端。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch 或日志；非法 JSON 继续经既有 toolArgsOf/parseArgObject 的 logCaughtError 记录，展示层只输出本地化降级文案，不上屏原始 JSON/异常文本，不改变既有错误收口与敏感信息边界。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "缺参 start_precheck 显示现有标题与降级摘要、合法 taskId 保持 ImportPrepareCard 专用卡、工具名缺失显示通用诊断卡并保留真实参数/结果；非法 JSON 不编造业务字段，未登记命名工具仍隐藏；前端交互文案中英文同步，卡片交互结构未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批未修改 API/SSE 帧、ConfirmGate/confirm/submit、Redis、锁、数据库或并发语义；stores/ai.ts 仅改历史展示 name 默认值，tool-summaries 仅增摘要展示映射。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析；新增 locale 与诊断文案均为合法 UTF-8 文本且未改变文本截断逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 6 文件（5 个 covered 前端生产文件 + 1 个 v4 排除测试），与批准 history-secondary-display.diff/stat 一致；git diff --check HEAD 退出 0；RED log 7 failed/1 passed (8)，GREEN log 10 passed (10)，ai-import-flow 9/9，定向 precheck 4/4，定向 panel 3/3，related 3 failed/41 passed 与主仓 BASE 同一 3 failed 对照；typecheck/lint 空输出 exit 0，build log:89 ✓ built in 28.15s；DeepSeek/K3 均 APPROVED；真实浏览器、真实模型、服务、全量测试、后端编译均为 NOT_RUN，未将未执行项写成通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:8380f2edab4f39c7996d26895cbf4bff29094886b77da18ad07af833c2015d53",
+      "status": "reviewed",
+      "reason": "本批为历史空正文工具卡恢复最终暂存逐文件逐 hunk 审查：worktree history-empty-text-tool-card-worktree 先保存 pre-align diff/stat/status，唯一 stash 8bb3eeb5 后 ff-only 对齐 41813883 并 pop 无冲突，上游 41813883 的 frontend/src/stores/ai.ts 保留 call.name??空串改动未被覆盖；当前暂存 4 文件，v4 covered 2（frontend/src/stores/ai.ts、docs/test-cases/ai-conversation-create-task.md），排除测试 2（frontend/tests/history-empty-text-tool-card.spec.ts、frontend/tests/parts-residue-cleanup.spec.ts）。生产仅改历史投影：缺 text/null/非字符串段按空串并保留 seq/kind/toolCallId 校验；缺/空/非法 segments 回退 legacyParts 保留单一正文模板与全部工具段并重排 seg；blank-drop 以 message.parts 为准；实时 SSE、后端业务与协议未改。DeepSeek R2 与 K3 均 APPROVED；RED 49 failed|17 passed(66)，GREEN 66 passed(66)，R2 R-150 专项 6 failed|4 passed|47 skipped(57) 且目标用例 passed，9 文件回归 19 failed|215 passed(234) 的 19 条失败集合与 BASE 完全一致（新增红 0、BASE 转绿 9）；vue-tsc/lint/build RC=0，暂存 git diff --check RC=0；standards 实算指纹 sha256:8380f2edab4f39c7996d26895cbf4bff29094886b77da18ad07af833c2015d53 匹配；真实浏览器/真实模型/全量测试/后端编译/IDEA 均为 NOT_RUN（IDEA 按规范仅前端不适用），未把未执行项写成通过。",
+      "reviewedAt": "2026-12-29T12:11:00+08:00",
+      "reviewer": "提交执行者 agent-2117（DeepSeek/deepseek-flash）对最终暂存 4 文件逐文件逐 hunk 自检；DeepSeek history-empty-text-tool-card-deepseek-review-r2.md 与 K3 history-empty-text-tool-card-k3-review.md 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "buildHistoryMessages 历史投影对合法空正文/缺 text 段与工具卡恢复：text/reasoning 段缺 text、null 或非字符串时按空串处理并保留 seq/kind/toolCallId 身份校验；缺 segments、空 segments 或非法 seq/重复 toolCallId/未知 kind 时 orderedHistoryParts 返回 null 并回退 legacyParts，保留正文模板与全部合法工具段；后置 blank-drop 以构建后的 message.parts 为准。",
+          "reason": "服务端 history 完整但模型无可见正文导致 text 段无 text 字段时，前端原 orderedHistoryParts 返回 null 且仅文本/思考兜底无法保留工具段，整条 assistant 被 suppressedHistoryIndexes 抑制；刷新后 start_review 等工具卡消失，需在历史展示投影安全恢复且保持非法段序失败关闭。",
+          "impact": "仅前端历史展示投影（frontend/src/stores/ai.ts）；实时 SSE 帧处理、confirm/chat/frontend_tool_result 写请求、后端、协议和业务状态不变；新增测试覆盖 start_review 待决/成功/取消/PRECHECK_FAILED、其他工具、缺/空 segments、混排、blank-drop、非法段序降级。"
+        },
+        {
+          "change": "R-150 ⑦ 既有测试期望按既定“仅同非空 runId 的连续 ASSISTANT 合并”语义修正为无 runId 不合并（3 条消息、全部合法 parts 保留、镜像回读深度相等），不修改生产合并规则。",
+          "reason": "旧用例在 BASE 因空正文工具段被旧缺陷吞掉而偶然满足 toHaveLength(2)，属于假绿；修复工具卡保留后真实产出 3 条消息暴露旧期望，需要按当前契约更新断言而非恢复吞段。",
+          "impact": "仅 frontend/tests/parts-residue-cleanup.spec.ts 一处测试期望；生产合并规则、其他 R-150 既有失败与产品行为不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅追加 §40 共 6 条用例口径（历史空正文/缺 text 段与工具卡恢复：start_review 四状态、其他工具、缺/空 segments/仅工具、连续混排、blank-drop 按 parts、非法历史安全降级），每条实际证据标注 Vitest 与真实浏览器/真实模型 NOT_RUN；未改写既有 §1-§39 内容。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对 5 处历史投影改动：orderedHistoryParts 注释与空 segments 返回 null（:4602-4606）、缺/null/非字符串 text 归空串并保留 seq/kind/toolCallId 校验（:4641-4651）、buildHistoryMessages 段序回退注释（:6553-6555）、legacyParts 保留单一正文模板与全部工具段并重排 seg（:6711-6725）、blank-drop 改以 message.parts 判定（:6803-6813）；中间 41813883 的 call.name??空串改动保持，未改实时 SSE、confirm/chat 写路径、后端或状态机。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批前端生产改动复用既有 isBlankText/legacyParts/MessagePart 投影结构，未修改 package.json、锁文件或新增依赖，未另写解析器或第二套状态机；R-150 测试仅使用既有 store.loadHistory 与镜像存储 helper。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅修改前端 TypeScript 历史投影与测试/用例文档，无 Java 或后端文件；前端按既有工具链记录 vue-tsc --noEmit、eslint src、node scripts/build.mjs 均 RC=0，IDEA Format 按规范不用于前端。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改 catch、日志、异常类型与用户可见错误码；orderedHistoryParts 非法输入仍返回 null 由既有安全路径降级而不抛异常，不改变日志脱敏与异常收口。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "历史刷新后空正文/缺 text 的 assistant 不再被抑制，保留既有 StartReviewCard 只读/待决展示与选择 102 提交、成功只读 102、取消只读空候选、PRECHECK_FAILED 普通失败卡及其他工具既有卡片；未改 AiPanel 模板、文案、卡片状态机或前端交互结构。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改后端、API/SSE 帧、前端实时帧处理、Redis、锁、并发或 confirm/chat/frontend_tool_result 写请求；仅修复 loadHistory 的本地历史投影，R-150 测试验证无 runId 不合并而合并规则未改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析；缺 text 规范为空串只作用于历史展示段对象，不改变文本截断与协议流。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 4 文件（v4 covered 2 + 排除测试 2），standards 实算指纹 sha256:8380f2edab4f39c7996d26895cbf4bff29094886b77da18ad07af833c2015d53；对齐 pre-align diff/stat/status 已保存、唯一 stash 8bb3eeb5 后 ff-only 41813883 并 pop 无冲突；RED 49 failed|17 passed(66)、GREEN 66 passed(66)、R-150 专项 6 failed|4 passed|47 skipped(57) 含 ⑦ passed、9 文件回归 19 failed|215 passed(234) 且 19 失败集合与 BASE 完全一致（新增红 0、BASE 转绿 9）；typecheck/lint/build RC=0，git diff --check 暂存 RC=0；DeepSeek R2 与 K3 均 APPROVED；提交前执行完整 pre-commit 未绕过；真实浏览器/真实模型/全量测试/后端编译/IDEA 均 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:12743cd3a00fd4defc24498f97afb47379f1c1b35aa97f5bf9b78d65c337ddd4",
+      "status": "reviewed",
+      "reason": "本批为等号比较开发规范最终暂存逐文件逐 hunk 审查：worktree equality-standards-worktree 先保存 pre-align diff/stat/status，唯一 stash b7f9f3ae 后 ff-only 对齐 4d3f7e35 并 pop 无冲突，diff SHA-256 520b3e51… 与批准 equality-standards.diff 一致；当前暂存 2 文件均为 covered 文档（AGENTS.md、docs/delivery/development-standards.md），无测试/生产/依赖变更。规范补齐 String 相等/不等/忽略大小写、两侧包装对象比较、原始类型与单侧拆箱 NPE、不同包装类型、身份/枚举/Class 例外、record 组件值语义及数组组件、测试类型/非 interned/缓存外/null 口径；明确 B1 文案纠正：String 相等 Objects.equals/Strings.CS.equals、不等 ObjectUtils.notEqual、禁止 != 改写为 == 加 Objects.equals/!Objects.equals；B2 文案纠正：忽略大小写统一 Strings.CI.equals，需要不等时对该 API 结果取反，不得使用大小写敏感的 ObjectUtils.notEqual 替代，并注明符合正向方法无等效正向方法例外；AGENTS 摘要同步 String/包装比较与 record/Lombok 禁令边界。DeepSeek R3 与 K3 R2 均 APPROVED；全文件复核无剩余 String 比较口径冲突；git diff --cached --check RC=0；standards 实算指纹 sha256:12743cd3a00fd4defc24498f97afb47379f1c1b35aa97f5bf9b78d65c337ddd4 匹配；仅文档，不执行 IDEA/测试/构建，真实服务/浏览器/模型亦 NOT_RUN，未把未执行项写成通过。",
+      "reviewedAt": "2026-12-29T12:20:30+08:00",
+      "reviewer": "提交执行者 agent-2117（DeepSeek/deepseek-flash）对最终暂存 2 文件逐文件逐 hunk 自检；DeepSeek equality-standards-deepseek-review-r3.md 与 K3 equality-standards-k3-review-r2.md 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "开发规范 §2.1 增加 `==`/`!=` 比较边界与身份/测试口径：String 相等使用 Objects.equals 或 Strings.CS.equals、不等使用 ObjectUtils.notEqual、忽略大小写统一 Strings.CI.equals（需要不等语义时对该 API 结果取反，不得使用大小写敏感的 ObjectUtils.notEqual 替代，符合无等效正向方法例外）；两侧包装对象禁止 `==`/`!=` 并使用 Objects.equals/ObjectUtils.notEqual（Boolean 三态仍 BooleanUtils）；两侧原始类型允许按值比较，一侧原始一侧包装在包装侧确认非 null 后按值比较、未判空拆箱 NPE 禁止；不同包装类型不以 Objects.equals 当数值相等；枚举/Class/哨兵/锁租约/CAS/Cycle/bucket/代次与明确引用身份必须 `==`/`!=`；测试显式声明两侧类型并使用非 interned/缓存区间外实例与 null 边界。",
+          "reason": "原规范已有 Objects.equals/Strings.CS.equals/BooleanUtils 主框架，但缺 String `==` 明确禁令、包装/原始/单侧拆箱比较矩阵、身份例外与测试断言口径；按批准方案最小补充并保持既有正向方法条款。",
+          "impact": "仅开发规范与 AGENTS 摘要文档；无生产、测试、配置或依赖变化；既有 BooleanUtils、废弃 StringUtils 迁移、Lombok 与其他规范不变。"
+        },
+        {
+          "change": "§3.4 补充 Java record 语言级 equals/hashCode 按组件值比较（非引用身份）、数组组件按数组引用、需要按内容比较必须显式覆写 equals/hashCode 保持契约一致、身份令牌不得改为 record 值相等语义；明确 Lombok/IDE 自动生成禁令不约束 record 语言生成，并同步 AGENTS 摘要。",
+          "reason": "避免“禁止隐式 equals/hashCode”被误解为禁用 Java record 正确语言语义，同时明确组件值/数组引用与身份令牌边界。",
+          "impact": "仅文档口径；record 优先规则、敏感 toString 与生产代码不变。"
+        },
+        {
+          "change": "纠正 B1/B2 两处规范文案：String 区分大小写相等/不等分别对应 Objects.equals/Strings.CS.equals 与 ObjectUtils.notEqual，禁止把 `!=` 机械改写为 `==` 加 Objects.equals 或 `!Objects.equals`；忽略大小写统一 Strings.CI.equals，需要不等时对结果取反且不得使用大小写敏感的 ObjectUtils.notEqual 替代。",
+          "reason": "K3 终审 B1 与 DeepSeek R2 B2 分别指出普通 String 不等与忽略大小写不等原表述冲突/语义错误；按批准返修最小修正并全文件复核。",
+          "impact": "仅两份文档文案，保持既有正向方法等条款与其他规范不变，无生产行为变化。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅改两处摘要：:44 补充 String 值比较与两侧包装对象禁止 `==`/`!=`、String 相等 Objects.equals/Strings.CS.equals、不等 ObjectUtils.notEqual、两侧包装用 Objects.equals/ObjectUtils.notEqual、原始及单侧非空拆箱按值、枚举/Class/身份保留 `==`/`!=` 与 BooleanUtils 三态；:49 明确 Lombok/IDE 隐式 equals/hashCode 禁令不适用于 Java record 语言生成按组件值比较语义、数组组件按引用、需内容比较显式覆写；未改其他条目。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对 5 处：:45 明确基本类型/枚举常量/Class/身份可直接 `==`/`!=` 无需逐处说明依据并保留框架重写契约官方语义；:53 新增 `==`/`!=` 完整边界（String 相等/不等/忽略大小写、包装矩阵、原始与单侧拆箱 NPE、不同包装类型）；:54 新增身份/枚举/Class/哨兵/锁租约/CAS/Cycle/bucket/代次必须 `==`/`!=`；:55 新增测试类型/非 interned/缓存外/null 口径；:243 新增 record 组件值与数组引用语义及 Lombok/IDE 界限；:264 §3.5 加 §2.1 交叉引用；全文件复核 43/46/49/52/53/54/243/264 无 String 比较口径冲突，B1/B2 已关闭。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未修改依赖清单、pom 或锁文件；文档规范新增比较边界复用既有 JDK Objects 与 Apache Commons Lang Strings.ObjectUtils/BooleanUtils 等既有能力，未引入新依赖、平行工具库或手写替代，与既有工具映射 :43/:49 一致。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本批直接修订 java-api-style 相等/包装/record 规则，逐条核对与既有 BooleanUtils 三态、Optional 非容器单值、Lombok 禁令、50 行/复杂度等条款无冲突；仅文档，无 Java 源文件变更，IDEA Format 与编译均不适用并 NOT_RUN。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改 catch、日志、异常类型、错误码或脱敏实现；仅开发规范比较规则与 AGENTS 摘要文档，不涉及日志异常运行路径。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批未修改前端组件、用户文案、i18n、卡片或交互行为；仅开发规范与 AGENTS 摘要文档。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批未修改 API/SSE、Redis、并发、锁、状态机或模型调用逻辑；文档比较规则不改变协议或运行期状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析；仅比较规范文档，不改变文本编码或截断语义。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 2 文件均为 v4 covered 文档（AGENTS.md、docs/delivery/development-standards.md），standards 实算指纹 sha256:12743cd3a00fd4defc24498f97afb47379f1c1b35aa97f5bf9b78d65c337ddd4；对齐 pre-align diff/stat/status 已保存、唯一 stash b7f9f3ae 后 ff-only 4d3f7e35 并 pop 无冲突，diff SHA-256 520b3e51… 与批准一致；全文件复核无剩余 String 比较口径冲突；git diff --cached --check RC=0；DeepSeek R3 与 K3 R2 均 APPROVED；提交前执行完整 pre-commit 未绕过；仅文档不执行测试/构建，真实服务/浏览器/模型 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:250d340c62e05030f809328a41e61a7d4465f024ee367fd1168ddc2c28ba89b0",
+      "status": "reviewed",
+      "reason": "本批为包装严格比较规范最终暂存逐文件逐 hunk 审查：worktree equality-wrapper-strict-worktree BASE/HEAD d9ec9b0f79f6f92dd5852b7d067cbb4df95eae86，主仓与远端 main 同为 d9ec9b0f 且主仓 status 0 行；批准 equality-wrapper-strict.diff SHA-256 1997567ce8f67ed957e7e43978791affc1c05388dcb5f4a96904658a7e7459e7 与实际 diff 一致；当前暂存 2 文件均为 v4 covered 文档（AGENTS.md、docs/delivery/development-standards.md），无测试/生产/依赖变更。规范按用户新裁决收紧：凡包装对象参与值比较，无论另一侧为包装对象还是原始类型，禁止 ==/!= 或隐式拆箱，统一使用 Objects.equals/ObjectUtils.notEqual 避免隐式拆箱与 NPE，移除了单侧原始-包装确认非空后允许 ==/!= 的旧例外；保留原始类型之间 ==/!=、Boolean 三态 BooleanUtils、BigDecimal 按 compareTo、枚举/Class/CAS/哨兵/锁租约/Cycle/bucket/代次身份 ==/!=、String 相等 Objects.equals/Strings.CS.equals、不等 ObjectUtils.notEqual、忽略大小写 Strings.CI.equals（不等结果取反符合无等效正向方法例外）、record 语言级组件值语义和 Lombok 自动生成禁令边界；测试口径新增包装对象与包装对象、包装对象与原始类型及 null 边界。DeepSeek 与 K3 审查均 APPROVED；全文件复核无旧非空拆箱例外残留；staged git diff --cached --check RC=0；standards 实算指纹 sha256:250d340c62e05030f809328a41e61a7d4465f024ee367fd1168ddc2c28ba89b0 匹配；仅文档，不执行 IDEA/测试/构建/真实服务，NOT_RUN 已如实记录。",
+      "reviewedAt": "2026-12-29T14:54:10+08:00",
+      "reviewer": "提交执行者 agent-2117（DeepSeek/deepseek-flash）对最终暂存 2 文件逐文件逐 hunk 自检；DeepSeek equality-wrapper-strict-deepseek-review.md 与 K3 equality-wrapper-strict-k3-review.md 均 APPROVED",
+      "specChanges": [
+        {
+          "change": "开发规范 §2.1（:53）与 §3.5（:264）收紧包装类型值比较：凡包装对象参与值比较，无论另一侧是包装对象还是原始类型，禁止使用 `==`/`!=` 或隐式拆箱，统一使用 Objects.equals/ObjectUtils.notEqual，避免隐式拆箱与 NPE；移除原“一侧原始一侧包装在包装侧确认非 null 后允许按值比较”的例外；补充 BigDecimal 数值比较按 compareTo；保留原始类型之间 `==`/`!=`、Boolean 三态 BooleanUtils、枚举/Class/哨兵/锁租约/CAS/Cycle/bucket/代次身份 `==`/`!=`、不同包装类型不以 Objects.equals 作数值相等及 String 相等/不等/忽略大小写口径。",
+          "reason": "用户新裁决要求凡涉及包装对象的值比较统一使用 equals 系列方法，不再允许非空后拆箱 `==`/`!=` 例外，以统一规范并降低隐式拆箱 NPE 风险。",
+          "impact": "仅开发规范与 AGENTS 摘要文档；无生产代码、测试、配置或依赖改动；既有 String、枚举/Class/身份、record、BooleanUtils 与其他规范条款保持。"
+        },
+        {
+          "change": "开发规范 §2.1 比较规则测试口径（:55）补充覆盖包装对象与包装对象、包装对象与原始类型及 null 边界；AGENTS.md:44 摘要同步包装对象参与值比较统一 Objects.equals/ObjectUtils.notEqual、避免隐式拆箱与 NPE、BigDecimal 按 compareTo 与原始/身份例外，移除单侧非空拆箱按值比较表述。",
+          "reason": "使测试证据与 AGENTS 摘要同新规范口径一致，避免摘要继续残留旧例外或测试漏覆盖单侧包装-原始组合。",
+          "impact": "仅文档测试口径与 AGENTS 摘要；不改变其他规范章节或生产行为。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅改 :44 一处摘要：Boolean 三态使用 BooleanUtils；String 值比较与凡包装对象参与的值比较禁止 `==`/`!=`（String 相等 Objects.equals/Strings.CS.equals、不等 ObjectUtils.notEqual；包装对象参与值比较统一 Objects.equals/ObjectUtils.notEqual，避免隐式拆箱与 NPE；BigDecimal 按 compareTo）；原始类型之间保留 `==`/`!=`，枚举/Class/明确引用身份保留 `==`/`!=`，禁止未判空拆箱与未知静默伪造成确定布尔值；未改其他摘要。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 处：:53 将包装比较改为凡包装对象参与值比较（无论另一侧包装或原始类型）禁止 `==`/`!=` 或隐式拆箱、统一 Objects.equals/ObjectUtils.notEqual 并补充 BigDecimal compareTo，保留 String 相等/不等/忽略大小写、BooleanUtils、原始类型允许 `==`/`!=`、不同包装类型比较及身份例外；:55 测试口径新增包装-包装、包装-原始及 null 边界；:264 §3.5 同步包装值比较 equals 系列与 NPE 避免并保留拆箱 null 前置；:54 身份/枚举/Class、:243 record 语义、:242 Lombok 禁令及其他条款未改；全文件复核无已删除的非空拆箱例外残留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未修改依赖清单、pom 或锁文件；规范新增口径复用既有 JDK Objects、Apache Commons Lang Strings/ObjectUtils/BooleanUtils 及 BigDecimal.compareTo，不引入新依赖或平行工具库，与既有工具映射 :43/:49 一致。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本批直接修订 java-api-style 包装比较与测试口径，逐条核对与 BooleanUtils 三态、String 相等/不等/忽略大小写、身份/枚举/Class/record/Lombok 规则无冲突；仅文档，无 Java 源文件改动，IDEA Format 与编译均不适用并 NOT_RUN。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改 catch、日志、异常类型、错误码或脱敏实现；仅开发规范比较规则与 AGENTS 摘要文档，不涉及日志异常路径。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批未修改前端组件、用户文案、i18n、卡片或交互行为；仅开发规范与 AGENTS 摘要文档。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批未修改 API/SSE、Redis、并发、锁、状态机或模型调用逻辑；文档比较规则不改变协议或运行期状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析；仅比较规范文档，不改变文本编码或截断语义。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 2 文件均为 v4 covered 文档（AGENTS.md、docs/delivery/development-standards.md），standards 实算指纹 sha256:250d340c62e05030f809328a41e61a7d4465f024ee367fd1168ddc2c28ba89b0；工作树 BASE/主仓/远端 main 均 d9ec9b0f，批准 diff SHA-256 1997567c… 与实际一致；全文件复核无旧非空拆箱例外残留、无前后矛盾；staged git diff --cached --check RC=0；DeepSeek 与 K3 审查均 APPROVED；提交前执行完整 pre-commit 未绕过；仅文档不执行测试/构建/IDEA/真实服务，NOT_RUN 已如实记录。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:d83f9d9085681caabafa81abeaa5868549ac62fc0b2b0053d0c28605d5683191",
+      "status": "reviewed",
+      "reason": "本批为三处 RunSnapshot 可空包装身份字段拆箱 NPE 修复的最终暂存逐文件逐 hunk 审查：worktree wrapper-npe-fix-worktree 已从 BASE d9ec9b0f 唯一 stash e76ff3a9 后 ff-only 对齐主仓 21cd13de 并精确 pop 无冲突，对齐前后含新测试 diff SHA-256 均为 09c58880…。暂存 4 文件（+133/-3）：v4 covered=3 个后端生产 Java，新增测试 WrapperIdentityComparisonNullSafetyTest.java 按 v4 排除。核心变更仅三处身份比较：AiSessionPurgeService.isBelongsToCurrentIdentity 由 Long==long 拆箱改为 Objects.equals（新增 java.util.Objects import）；ResilientChatService.hasTerminalRecoveryIdentity 由原始与 Long== 拆箱改为 Objects.equals；ResumeService.isCrossIdentityTerminalRecovery 由 != 拆箱改为正向 ObjectUtils.notEqual（保留 DONE 与 identity != null 前置）。null 身份字段语义为 purge 不归属 false、terminal recovery 不匹配 false、resume 跨身份 true，消除 Long.longValue NPE，非 null 同身份/不同身份结果与既有一致，未改其他业务分支/日志/协议/配置/依赖。测试使用缓存区间外 Long（TENANT=1001L、USER=1002L、不同身份 2001L/2002L）符合现行 §2.1 测试口径，三处 null NPE、同/不同身份、无上下文、非 DONE 断言不变。证据：DeepSeek R2 与 K3 R2 均 APPROVED；IDEA Reformat(optimizeImports=false) 返回 ok 且三生产文件 SHA-256 不变（44aef180…/0ac3e095…/0ae94192…）；RED 3 跑 3 Errors 均为 Long.longValue NPE（wrapper-npe-fix-red.log）；R2 GREEN 3/3（wrapper-npe-fix-r2-green.log）、相关 132/132（wrapper-npe-fix-r2-related.log）；clean compile 413 文件 BUILD SUCCESS 与最终 compile BUILD SUCCESS；扩展 149 测试 4 失败 6 错误均在四个既有测试类并于主仓 clean 当前 HEAD 复现同名同因；git diff --check HEAD RC=0；standards 实算指纹 sha256:d83f9d90… 匹配，提交前执行完整 pre-commit 未绕过；全量测试/真实服务/浏览器/模型 NOT_RUN。",
+      "reviewedAt": "2026-12-29T15:19:20+08:00",
+      "reviewer": "agent-2118（DeepSeek/deepseek-flash）提交执行者，对最终暂存 3 个纳管生产 Java 文件逐文件逐 hunk 复核（DeepSeek R2 与 K3 R2 均 APPROVED）",
+      "specChanges": [
+        {
+          "change": "RunSnapshot 的可空 Long 身份字段（getTenantId/getUserId）与 TenantUser 原始 long 的三处身份值比较改用 Objects.equals/ObjectUtils.notEqual：AiSessionPurgeService.isBelongsToCurrentIdentity、ResilientChatService.hasTerminalRecoveryIdentity、ResumeService.isCrossIdentityTerminalRecovery；消除隐式拆箱 NPE，非法/缺失身份按不等处理且不伪造成功或归属。",
+          "reason": "主源码审计确认这三处 RunSnapshot 身份字段可空却直接拆箱比较，规范要求包装对象值比较统一 equals 系列；避免缺失身份时 NPE 并保持既有身份匹配/不匹配语义。",
+          "impact": "仅三处身份判据：purge 对 null/不匹配身份不归属不删（false），terminal recovery 对 null/不匹配身份不允许恢复（false），resume 对 null/不匹配身份在 DONE 时判定跨身份（true）；非 null 相等/不匹配、snapshot==null、identity==null、DONE 前置与其他调用链分支保持。"
+        },
+        {
+          "change": "新增聚焦测试 WrapperIdentityComparisonNullSafetyTest 使用缓存区间外 Long 身份值（1001/1002/2001/2002），覆盖三处 tenantId/userId=null 的 NPE 复现与同/不同身份、无上下文、非 DONE 值语义。",
+          "reason": "按开发规范比较规则测试口径，包装类型需使用缓存区间外实例且不得以字面量/缓存内实例相等结果作为合规证据。",
+          "impact": "仅测试代码与证据，不改变生产行为、协议或配置。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 hasTerminalRecoveryIdentity 一处：identity != null && Objects.equals(identity.tenantId(), snapshot.getTenantId()) && Objects.equals(identity.userId(), snapshot.getUserId())，替代原原始 long 与可空 Long 的 == 拆箱；identity==null 仍短路 false，snapshot 身份任一 null 时 Objects.equals 返回 false（不恢复），同身份 true、不同身份 false；未改其他分支、日志、恢复或流处理逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 isCrossIdentityTerminalRecovery 一处：在 RunSnapshot.DONE.equals(snapshot.getStatus()) && identity != null 前置内，将 identity.tenantId() != snapshot.getTenantId() || identity.userId() != snapshot.getUserId() 改为正向 ObjectUtils.notEqual(...) || ObjectUtils.notEqual(...)（未用 !Objects.equals）；snapshot 身份任一 null 时按不等返回跨身份 true，同身份 false、不同身份 true，非 DONE/无身份 false；不删应用 DONE/identity 前置及其他 resume 分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对两处：新增 java.util.Objects import（按既有字母序置于 Map 后）；isBelongsToCurrentIdentity 保留 snapshot==null 返回 false 与 RequestContextUtils.require() 后，将 snapshot.getTenantId() == identity.tenantId() && snapshot.getUserId() == identity.userId() 改为 Objects.equals(...) && Objects.equals(...)；snapshot 身份任一 null 返回 false（不归属不删），非 null 相等 true、不匹配 false；未改调用方 warning/跳过/删除分支或其他逻辑。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未改 pom/依赖清单；复用既有 JDK Objects.equals、Apache Commons Lang ObjectUtils.notEqual（ResumeService/AiSessionPurgeService 已依赖），无新依赖或平行工具类；未手写判空比较模板。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "3 个纳管 Java 文件执行 IDEA Reformat(optimizeImports=false) 返回 ok，字节 SHA-256 均不变（44aef180…/0ac3e095…/0ae94192…）；遵循现行包装比较规范（Objects.equals 相等、ObjectUtils.notEqual 不等正向方法、未用 !Objects.equals）；clean compile 413 源文件与最终 compile 均 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改 catch、日志文案、异常类型或错误码；三处由隐式拆箱 NPE 改为确定性布尔结果（null 身份按不等处理）符合既有 fail-closed 语义，不吞异常、不输出身份明文或敏感数据，既有 WARN（如 purge 跳过）保持。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "仅后端身份比较逻辑，未修改前端组件、i18n、卡片、ToC 或用户交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE、Redis 键/脚本/锁/租约、并发状态机或模型调用；仅将三处身份值比较改为 equals 系列并避免拆箱，同/不同身份分支与调用链保持。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、字素/代理对截断、SSE 分帧或流式解析；仅三处 Long 身份比较 API 替换。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 4 文件（+133/-3）：v4 covered=3 生产 Java、排除 1 新测试；align 唯一 stash e76ff3a9 后 ff-only 21cd13de 并 pop 无冲突，对齐前后完整 diff SHA-256 均为 09c58880… 与批准 wrapper-npe-fix.diff 一致；RED 3 跑 3 Errors 为 Long.longValue NPE（wrapper-npe-fix-red.log）；R2 GREEN 3/3（wrapper-npe-fix-r2-green.log）、相关 132/132（wrapper-npe-fix-r2-related.log）；测试值使用缓存区间外 Long 符合 §2.1；扩展 149 测试 4 failures/6 errors 与主仓 clean HEAD 21cd13de 同四类同名同因；clean compile 413 文件 BUILD SUCCESS 与最终 compile BUILD SUCCESS；IDEA Reformat ok 三文件哈希不变；git diff --check HEAD RC=0；DeepSeek R2 与 K3 R2 均 APPROVED；check-d6-sync --standards 实算指纹 sha256:d83f9d9085681caabafa81abeaa5868549ac62fc0b2b0053d0c28605d5683191 匹配，提交前执行完整 pre-commit 未绕过；全量测试/真实服务/浏览器/模型 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:240eefd9424caf66217607a881ee2715e9ec154b2301de0d83b86e4a11d2d61c",
+      "status": "reviewed",
+      "reason": "本批为 AI 包装对象比较统一最终暂存逐文件逐 hunk 审查：worktree wrapper-style-fix-worktree，先暂存本批源码与测试并将 worktree fast-forward 对齐 origin/main 3bad8e7d2d7508010736801df05104583d6c81ef 后重新应用（stash pop 无冲突），原批准 diff 内容 hunk 仅 index 行因新 BASE 变化。当前暂存 21 文件（20 个纳管后端生产 Java、1 个 v4 排除新测试 WrapperValueComparisonStyleTest），20 个生产文件 37 insertions/30 deletions + 测试 274 行。最终口径为 31 个普通包装比较 + 1 个 RunStore Double = 32 个替换，另有 RedisChatMemoryRepository 两处 CAS/哨兵 applied != null && applied == CAS_SUPERSEDED 保留 ==（文件无 diff）；替换均使用 Objects.equals/ObjectUtils.notEqual，原 null 短路和数值/分支语义不变，Double 使用 compareTo；测试使用缓存区间外 400/401/503、200/201、1000/2000/2001 与 null 边界、精确逐操作计数和 CAS 正向/代次失效用例。IDEA Reformat 通过临时 junction 对 20 个生产 Java 执行 optimizeImports=false 返回 ok，前后 SHA-256 全一致，junction 已删除且主仓干净；clean compile 在当前 worktree 实际编译 413 生产源文件 BUILD SUCCESS（exit 0），GREEN 6/6，RED 于干净 BASE 临时 worktree 6 run/1 fail（exit 1），related 292 与 baseline 81 的 8 failures+2 errors 一致。DeepSeek R3 与 K3 R3 均 APPROVED。真实服务/浏览器/全量测试/前端 NOT_RUN，未把未执行项写成通过。",
+      "reviewedAt": "2026-12-29T16:02:00+08:00",
+      "reviewer": "提交执行者 agent-2119（DeepSeek/deepseek-flash）对最终暂存 21 文件逐文件逐 hunk 自检；DeepSeek R3 wrapper-style-fix-deepseek-review-r3.md 与 K3 R3 wrapper-style-fix-k3-review-r3.md 均 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 2 处：dbVersion Long 对 snap.version primitive 改 ObjectUtils.notEqual，loaded.version primitive 对 after Long 改 Objects.equals；保留 dbVersion != null 与 after != null 前置，配置重载版本比较语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextBreakdownService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对补 java.util.Objects import 与 1 处 MapUtils.getInteger(categories, INPUT, 0) == 0 改 Objects.equals(..., 0)；默认 0 与 inputTokens 兜底分支不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 处 Long 对 primitive long 的 != 改 ObjectUtils.notEqual（createdTaskId/createdInBatch、idTask/taskId、argTask/taskId）；原 == null 短路与创建/导航匹配分支不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 4 处：current tenantId/userId 与 snapshot Long 比较改 ObjectUtils.notEqual，pendingInput/input taskId 与 taskId 比较改 ObjectUtils.notEqual；snapshot/current 与 taskId null 前置保留，revision primitive long 比较未动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/HostLaunchFinalFactFactory.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 job.getTaskId Long 对 frozenInput.taskId primitive 的 != 改 ObjectUtils.notEqual；frozenInput null 与正数校验顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 continuationTaskId != null && continuationTaskId == taskId 改 Objects.equals(continuationTaskId, taskId)；null 短路与续接判断不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 frozenInput.taskId primitive 对 job.getTaskId Long 的 == 改 Objects.equals；expectedType != EXPORT 与 frozenInput != null 短路优先级保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对补 ObjectUtils import 与 1 处 context.getTaskId() != null && context.getTaskId() != taskId 改 ObjectUtils.notEqual；context/taskId null 前置与 Verdict 分支不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/SettlementObservationStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 claimed == null || claimed != 0L 改 claimed == null || ObjectUtils.notEqual(claimed, 0L)；null 表示观察与 Lua 返回语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/AiTaskCreationStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 4 处 result != null && result == 1L 改 result != null && Objects.equals(result, 1L)（bind/renew/abort/release）；null 前置与脚本结果成功判定不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 applied != null && applied == 1L 改 applied != null && Objects.equals(applied, 1L)；CAS_DRAFT 重试和成功状态判断不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 :4583 一处 unresolved.get(end) == unresolved.get(end - 1) + 1 改 Objects.equals(..., unresolved.get(end - 1).intValue() + 1)；显式 intValue 保留相邻整数分组，范围外 NPE 专项 :4764 保持基线已修内容未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 score != tieScore 改 Double.valueOf(score).compareTo(tieScore) != 0；tieScore == null 前置保留，ZSet 毫秒整数分数域数值语义与分组不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对补 java.util.Objects import 与 1 处 total == 0L 改 Objects.equals(total, 0L)；total == null 失败关闭前置与分页计算不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 value != rawSeq 改 ObjectUtils.notEqual(value, rawSeq)；value == null || value <= 0L 短路顺序与 transcript seq 校验不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对补 java.util.Objects import 与 2 处 identity.tenantId()/userId() 对 Long tenantId/userId 改 Objects.equals；identity != null、RunContextScope.isUsable 前置与身份匹配不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UpstreamErrorClassifier.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对补 java.util.Objects import 与 1 处 status == 400 改 Objects.equals(status, 400)；status != null 前置与越窗 400 优先分类不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 2 处 renewed != 1L 改 ObjectUtils.notEqual(renewed, 1L)、result == 1L 改 Objects.equals(result, 1L)；renewed == null 与 result == null 前置及锁三态返回不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 1 处 pending.executionEpoch() != execution.epoch() 改 ObjectUtils.notEqual；pending.executionEpoch() == null 前置与 ownedPending 拒绝旧执行分支不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 2 处 current.tenantId()/userId() != envelope.tenantId()/userId() 改 ObjectUtils.notEqual；envelope/current null 前置与评审身份校验分支不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 JDK Objects.equals、Apache Commons Lang ObjectUtils.notEqual 与 Double.compareTo，未新增依赖、未改 package/pom/锁文件，未手写比较工具类。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "31 个普通包装比较与 1 个 Double 比较均按类型选择 equals/notEqual/compareTo，原 null 前置与短路保持；两处 Redis CAS/哨兵保留 ==，原始类型/枚举/Class/身份比较未改；IDEA Reformat optimizeImports=false 对 20 个生产 Java 返回 ok 且 SHA-256 前后一致，clean compile 实际编译 413 生产源文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改 catch、日志、异常类型、错误码或脱敏逻辑；比较替换保留原判空与异常出口，不新增静默吞错或日志内容。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅修改后端 AI 包数值/身份比较方式，不修改前端文案、卡片、i18n 或用户交互行为。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "RedisChatMemoryRepository 两处 CAS_SUPERSEDED 哨兵保持 == 且 Lua/代次/重试逻辑未改（文件无 diff）；其余包装比较替换不改变 API/SSE、锁、Redis 命令、并发或幂等语义。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析；仅 Java 比较 API 替换与对应测试。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终暂存 21 文件（20 covered 生产 Java + 1 排除测试），standards 实算指纹 sha256:240eefd9424caf66217607a881ee2715e9ec154b2301de0d83b86e4a11d2d61c；worktree 对齐 3bad8e7d 前后 diff 内容一致、git diff --check HEAD RC=0；RED 干净 BASE 6 run/1 fail、GREEN 6/6、clean compile 413 生产源 BUILD SUCCESS、related 292 与 baseline 81 同 10 失败对照均含完整命令与 exit_code；IDEA Reformat ok 20 文件哈希不变；DeepSeek R3/K3 R3 APPROVED；真实服务/浏览器/全量测试/前端 NOT_RUN，未把未执行项写成通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:ce17c0c9b58130842cb7c7df71bf13edd2cd5be70f8e01567a4614b41ddeaea8",
+      "status": "reviewed",
+      "reason": "发布缓存版本隔离提交门禁逐文件逐 hunk 自检：当前暂存包含 5 个 covered 项（4 个生产 Java：新建 AiReleaseCacheVersion.java、修改 AiModelCatalog.java、AiProperties.java 仅 Javadoc、KbCache.java；1 个计划文档 docs/superpowers/plans/2026-12-29-ai-release-cache-version.md）与本 ledger；AiModelCatalogTest.java、KbCacheTest.java 按 v4 规则为测试代码不计入指纹与 files，实际暂存共 7 文件。暂存最终 diff 与独立审查批准的 final.diff（6 文件 48+/22- 加计划文档新增）一致，计划文档单独纳管未混入功能 diff。4 个生产 Java 已执行 IDEA Reformat Code 2026.3.1（format.bat -allowDefaults，IDEA_PROPERTIES 指向仓外隔离临时配置，optimizeImports=false 不优化 imports），4/4 返回 OK 且格式化前后 SHA-256 完全一致无格式差异；Maven 离线 compile 实际编译 414 生产源文件 BUILD SUCCESS。测试证据：RED 16 tests 2F/1E、direct-green 16/16（AiModelCatalogTest 11 + KbCacheTest 5）、related 30 tests 1F 为 CachedKbSourceTest.noOpManifestSyncFencesOffOlderManifestWrite 在 BASE 同样失败的既有问题非本批回归，均如实保留日志。独立 DeepSeek 最终 APPROVED、独立 K3.1 Pro 终审 APPROVED 0 阻断；真实 Redis Cluster/服务/模型/浏览器/全量测试 NOT_RUN，未冒充通过。",
+      "reviewedAt": "2026-12-29T17:26:00+08:00",
+      "reviewer": "agent-301 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek deepseek-review-final.md 与独立 K3.1 Pro k31-final-review.md 均 APPROVED（阻断项 0）",
+      "specChanges": [
+        {
+          "change": "远端模型清单 Redis 缓存 Key 命名空间由 ai:cfg:models:<providerId> 切换为 ai:cfg:models:v1:<providerId>，版本段取自唯一常量 AiReleaseCacheVersion.CURRENT=\"v1\"；AiModelCatalog 读写仍共用 CACHE_KEY_PREFIX + providerId，AiProperties 仅同步 Javadoc 占位说明。",
+          "reason": "发包时通过代码内发布版本号切换模型清单缓存命名空间，新实例从权威上游重建，旧 Key 沿用既有 TTL 自然过期；不读取 Redis 全局版本、不清库、不扫描删除。",
+          "impact": "仅影响模型清单缓存 Redis Key 命名空间与对应注释；缓存值格式、10min TTL、缓存命中/强制刷新/上游失败不写缓存、key 不可解短路、坏缓存降级及 API 契约均不变；旧 Key 及新 Key 冷启动行为由 AiModelCatalogTest 11 项与真实 Maven 编译覆盖。"
+        },
+        {
+          "change": "知识库缓存五类 Key 统一加版本段：kb:cache:v1:doc:<id>、kb:cache:v1:docs、kb:cache:v1:manifest、kb:cache:v1:manifest:generation、kb:cache:v1:{kb:cache:v1:manifest}:refresh:lock，共用 AiReleaseCacheVersion.CURRENT 生成；lock hash tag 仍等于版本化 MANIFEST_KEY。",
+          "reason": "同一发布版本常量同时驱动知识库缓存刷新命名空间；保留 manifest 与刷新锁的 Redis Cluster 同槽约束，旧 Key 由既有 TTL 自然回收。",
+          "impact": "仅影响 KB 缓存 Key 前缀与注释；正文/索引/manifest/generation 30 分钟 TTL、lock 30s TTL、Lua 双键发布/代次 fencing/续租/解锁、刷新重建与降级逻辑均不变；未触碰 AI 对话/会话/运行数据、未新增依赖或 Redis 命令。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java",
+          "status": "checked",
+          "reason": "hunk 1 Javadoc 键示例由 ai:cfg:models:<providerId> 改为通用占位 ai:cfg:models:<releaseVersion>:<providerId> 并说明 releaseVersion 取 AiReleaseCacheVersion.CURRENT；hunk 2 CACHE_KEY_PREFIX 由 \"ai:cfg:models:\" 改为 \"ai:cfg:models:\" + AiReleaseCacheVersion.CURRENT + \":\"；读写方法 readCache/writeCache 未改且仍共用同一前缀；IDEA Reformat 哈希不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "仅 modelsCacheTtl 的 Javadoc 缓存键示例改为 ai:cfg:models:<releaseVersion>:<providerId> 并说明取自 AiReleaseCacheVersion.CURRENT；未改字段、默认值 10min、校验或任何逻辑；IDEA Reformat 哈希不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiReleaseCacheVersion.java",
+          "status": "checked",
+          "reason": "新增 final 常量类，仅含 public static final String CURRENT = \"v1\" 与私有构造器；多行 Javadoc 明确发版刷新模型清单和知识库缓存时递增、不要加入对话数据、旧 Key 按既有 TTL 过期；无依赖、无逻辑；IDEA Reformat 哈希不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbCache.java",
+          "status": "checked",
+          "reason": "新增 AiReleaseCacheVersion import 与私有 KEY_PREFIX=\"kb:cache:\"+CURRENT+\":\"；DOC_PREFIX、DOC_IDS_KEY、MANIFEST_KEY、GENERATION_KEY、LOCK_KEY 统一经 KEY_PREFIX 生成，LOCK_KEY 花括号内仍为 MANIFEST_KEY 保持 Cluster 同槽；类 Javadoc 键族与下线回收说明改为通用 <releaseVersion> 占位；方法、Lua 引用、TTL 与逻辑未改；IDEA Reformat 哈希不变。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-29-ai-release-cache-version.md",
+          "status": "checked",
+          "reason": "纳管已批准实施计划：Goal/Architecture/Global Constraints 与 Task 1 步骤同已批准范围一致（唯一常量 v1、模型前缀与五个 KB Key、同槽约束、禁止清库/扫描/全局版本读取、TDD 与审查提交顺序），未包含本批代码实现或未批准扩展。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级任何依赖；Redis 缓存 Key 仅通过 JDK 字符串拼接复用唯一常量 AiReleaseCacheVersion.CURRENT 生成，无新工具类、无平行实现、未改 pom/锁文件。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新常量类为 final 且私有构造器，Javadoc 为多行块注释；三个 Key 注释使用 <releaseVersion> 占位避免写死版本；无新增集合/判空/布尔/JSON/Lombok/异常控制流，无方法签名或 API 变更，方法规模与复杂度未变；IDEA Reformat Code 4 文件返回 OK 且 SHA-256 前后一致，Maven compile 414 生产源 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "本批未新增或修改任何日志、catch、异常类型、错误码或脱敏路径；模型清单与 KB 既有缓存失败 WARN 与降级路径保持原样，仅 Key 字符串变化。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅变更后端 Redis 缓存 Key 命名空间及 Javadoc，不涉及前端、用户文案、i18n、卡片、导航或交互流程。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "模型清单读写 Key 同源版本化；KB 正文/索引/manifest/generation/lock 五类 Key 全部版本化，LOCK_KEY 的 hash tag 经 KbCacheTest 断言等于版本化 MANIFEST_KEY，保持 Cluster 双键 Lua 同槽；未改 TTL、Lua、fencing、租约、刷新重建、API/SSE 契约，未引入 FLUSHDB/FLUSHALL/KEYS/SCAN、主动批量删除或全局 Redis 版本读取。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅改 Redis Key 常量字符串与 Javadoc，不涉及 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交前实算指纹 sha256:ce17c0c9b58130842cb7c7df71bf13edd2cd5be70f8e01567a4614b41ddeaea8 覆盖 5 项；暂存 diff 与批准的 final.diff 一致、git diff --check rc=0；RED 16（2F/1E/0S）、direct-green 16（0F/0E/0S，BUILD SUCCESS）、related 30（1F/0E/0S，失败 CachedKbSourceTest.noOpManifestSyncFencesOffOlderManifestWrite 在 BASE 同样失败为既有问题）；IDEA Reformat 4/4 OK 无差异，Maven compile 414 源 BUILD SUCCESS；DeepSeek 与 K3.1 Pro 均 APPROVED；未重跑真实服务/Redis Cluster/模型/浏览器/全量测试，NOT_RUN 边界如实保留。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:a65679e3b85950097cdefe0a19acdebb9865cacf1295e04fbcb32182bd2a5efd",
+      "status": "reviewed",
+      "reason": "AI 对话主版本停止写入（V4）整批交付提交门禁逐文件逐 hunk 审查：当前暂存 76 文件 = 29 个 v4 纳管非测试文件（19 个后端生产 Java、2 个 messages properties、3 个设计/计划/用例文档、5 个前端源文件）+ 47 个测试文件按 v4 排除 + 本 ledger 自身。核心行为：AiConversationVersionGuard 以锚点 conversationVersion 与 CURRENT=1L 唯一事实提供六态；用户写入口与后台候选在首个副作用前拒绝非 CURRENT；直接读取 history/context/runs-current 对 INVALID=503 AI_CONVERSATION_VERSION_INVALID、UNAVAILABLE=503 AI_REDIS_UNAVAILABLE，UNSUPPORTED 200 只读、NOT_FOUND/PURGING 沿用读语义且混合 runs 列表不扩展整表 503；后端后台零写入与旧已 claim work 本地丢弃，purge 例外保持；前端独立 versionStopped/集中只读/status-first 共用准入与显式新建；删除无生产消费者的 checkSessionExpiryOnReconnect 并等价恢复两个重连测试。worktree 初始与批准 final.diff 逐字节一致；19 个后端生产 Java 执行 IDEA Reformat Code 2026.3.1（format.bat -allowDefaults，IDEA_PROPERTIES 指向仓外隔离配置，optimizeImports=false）19/19 OK，仅 AiController.java 两处 catch 续行缩进机械差异且忽略空白后无行为差异；计划文档与 §41 用例中两处仓库盘符绝对路径按 DC-08 改为 <WORKTREE>/<EVIDENCE> 尖括号占位符以通过敏感扫描；Maven clean compile 实际编译 416 生产源文件 BUILD SUCCESS（EXIT_CODE=0）。验证：final/logs/k31-fix-green.log 260 tests/0F/0E/0S/BUILD SUCCESS/EXIT_CODE=0；k31-fix-related-base.log RunStoreContextEventsTest 3 tests/1F 为 BASE 既有 contextEventAppendIsOneAtomicScriptWithBoundTtlAndEventIdDedupe 同名同因；前端受影响 3 spec 26/26、typecheck/eslint EXIT_CODE=0。独立 DeepSeek 最终审查与 K3.1 返修复核 APPROVED，独立 K3.1 Pro 最终复审 k31-rereview.md APPROVED 阻断 0；无主仓改动、无范围外文件；git diff --cached --check rc=0；真实 Redis/Cluster/多实例/滚动混跑/服务启动/真实模型/浏览器/全量测试/IDEA Inspect NOT_RUN，滚动混跑窗口不承诺零写入，均未冒称通过。",
+      "reviewedAt": "2026-12-29T20:41:10+08:00",
+      "reviewer": "agent-297 (DeepSeek/deepseek-flash) 提交门禁逐文件逐 hunk 自检；独立 DeepSeek 审查 agent-301（final/deepseek-final.md、final/deepseek-k31-fix-review.md）与独立 K3.1 Pro 终审 agent-2215（final/k31-rereview.md）均 APPROVED（阻断项 0）",
+      "specChanges": [
+        {
+          "change": "新增会话锚点唯一整数主版本事实 conversationVersion 与 CURRENT=1L 六态 Guard（CURRENT/UNSUPPORTED/INVALID/NOT_FOUND/UNAVAILABLE/PURGING）：受控新建 SET NX 写入整数版本，撞号 EXISTED 不覆盖不续期，存在性读取不隐式登记；status 与用户写入口对合法旧版返回 409 AI_CONVERSATION_VERSION_UNSUPPORTED、对版本缺失/非整数/不可解析返回 503 AI_CONVERSATION_VERSION_INVALID、对 Redis 不可知返回 503；用户入口与后台候选在首个副作用前门控且零业务写入，旧版已 claim work 本地有界丢弃不写 complete/handoff/retry/release；版本不复制到 RunSnapshot/pending/transcript/frame/memory/索引或前端协议。",
+          "reason": "按已批准 V4 设计将主版本准入放在用户请求、服务入口、后台候选与只读副作用边界，用明确六态替代布尔折叠，既不新增 Redis 全局版本/发布状态机/滚动协调，也不在共享 purge 低层重复加门。",
+          "impact": "新锚点均带 CURRENT；旧版会话保留只读历史与手动新建但拒绝继续对话和后台业务写入；并发/幂等/租约/取消/恢复队列既有 CURRENT 路径保持不变；真实 Redis Cluster/Lua 与滚动混跑窗口不在本批验证范围。"
+        },
+        {
+          "change": "直接会话读取 history、context、runs/current 区分六态：INVALID 返回 503 AI_CONVERSATION_VERSION_INVALID，UNAVAILABLE 返回 503 AI_REDIS_UNAVAILABLE，不再返回成功投影；合法 UNSUPPORTED 保留 200 只读且零续期/零清理，NOT_FOUND 与 PURGING 沿用既定读语义；混合 runs 列表仍只跳过不可判定项清理、不扩展整表 503。",
+          "reason": "修复终审阻断，使直接会话读取符合设计 §4 与统一用例 §41 的 503 契约，同时保留合法旧版只读投影与混合列表设计许可语义。",
+          "impact": "history/context/runs-current 在版本不可判定时提前失败关闭且不产生 Redis/TTL/索引写；CURRENT 读取与续期、旧版只读、NOT_FOUND/PURGING 读语义及混合列表行为由 Guard/Controller/存储版本测试覆盖；Redis 不可用不冒充旧版或过期。"
+        },
+        {
+          "change": "滚动部署与新旧实例混跑接受边界：支持滚动部署但不处理混跑期间一致性问题，不承诺混跑窗口内旧二进制不写旧会话；不增加 Redis 全局版本、发布状态机、滚动协调、动态 CAS 或停实例要求；新版本实例自身仍须拒绝所有旧版本用户/后台写入，全部实例更新后旧会话自然只读停写。",
+          "reason": "按用户已确认的发布口径记录可接受边界，避免以停实例或额外存储校验扩大方案，同时不退让新版本实例的入口与后台门禁。",
+          "impact": "交付与验收针对新版本实例；混跑窗口的写入风险如实列为接受边界而非通过承诺，真实多实例/Cluster/滚动环境为 NOT_RUN。"
+        },
+        {
+          "change": "purge 为唯一清理例外：DELETE /session/{id} 与自动 purge/retry 允许完整执行 pending/guard、取消旗标、终态收敛、memory/transcript/run/context/session 删除、索引清理、锁释放与验证；SessionPurgeGuard.arm/disarm 合并锚点保留 conversationVersion，PURGING 优先于版本判定；普通 cancel/finalizer 拒绝旧版，purge 直接调用 ResumeService.cancelConfirmed 不经过 finalizer 版本门且不新增通用 bypass 参数。",
+          "reason": "保留旧版会话可被用户删除或 TTL 后自动清理的既有语义，同时避免共享低层被加门或出现通用旁路。",
+          "impact": "普通取消与最终化对旧版零写入且不重排；显式删除与自动 purge 完整执行；arm 合并不丢版本字段，purge 直通由专用测试与 AiSessionPurgeServiceTest 覆盖。"
+        },
+        {
+          "change": "前端新增独立不持久化 versionStopped 与集中 isSessionReadOnly/isBusinessWriteBlocked/canSend；loadHistory/enterIdentity 持久指针/重试/认领/reattach/reconnect/resume 共用 admitSessionAccess 执行 status-first；仅精确 409+AI_CONVERSATION_VERSION_UNSUPPORTED 进入版本停止，chat/confirm/frontend-tool-result 直接 409 同样收敛；所有写动作、自动恢复与迟到帧短路；历史镜像/草稿/新建按钮保留，独立文案「此对话版本已停止，请新建对话。」，仅显式 resetSession/newChat 新建且不自动清 sessionStorage/purge/重发。",
+          "reason": "确保前端所有恢复路径先等待版本检查且不 fire-and-forget，不把 503/网络错误误判为版本停止，不自动新建或重发旧输入。",
+          "impact": "版本停止只影响写操作与恢复入口，保留历史展示和用户显式新建；过期/销毁既有语义不变；两个原重连测试场景已改为经 reattachActive→admitSessionAccess→checkSessionStatus 的等价覆盖，受影响 3 spec 26/26 通过。"
+        },
+        {
+          "change": "删除无生产消费者的 checkSessionExpiryOnReconnect 死代码，并保留 EXPIRED/PURGED 重连提示去重与 clearSessionExpiryState 后再提示的等价测试；Guard JSON 解析异常补充英文 WARN（含 sessionId 与原始 Throwable、不记录锚点原文），缺字段/类型不符仍直接 INVALID。",
+          "reason": "遵循项目禁止无生产消费者死代码与异常日志规范，同时按主控 Ruling 保留原回归覆盖强度并避免记录敏感锚点内容。",
+          "impact": "无业务行为回退；仅移除未调用方法、将测试改走新准入链并新增 WARN 可观测性；Guard 日志测试断言 WARN/上下文/无原文，现有正常解析路径不新增异常日志。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：移除 @RequiredArgsConstructor 改显式构造并创建 final AiConversationVersionGuard；readStrict/readEvents 在读取数据前调用 requireDirectReadAllowed，INVALID/UNAVAILABLE 抛 503 异常且零写入，仅 CURRENT 执行 touchQuietly/activityRenewal；readEvents 对 CodedIllegalArgumentException 原样重抛、其余读异常兜底不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 isConversationVersionCurrent 与 conversationVersionTriggerRejection；scheduleParkedFrontendExpiry/convergeExpiredParkedFrontend/submitDecision/submitFrontendResult/公开 triggerResume/triggerResumeForParked 首个副作用前判 CURRENT，非 CURRENT 返回 rejected 或 skipped 且不写 pending/offer/lease；内部 maybeTriggerResume 走私有重载不重复判，缺失快照保留原只读拒绝。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：构造器建立 final AiConversationVersionGuard；readPage 在 TTL 早退与 READ_PAGE_SCRIPT 前调用 requireDirectReadAllowed(sessionId,tenantId,userId)，INVALID/UNAVAILABLE 零 Redis/续期写并抛 503 异常，仅 CURRENT 调用 activityRenewal；删除旧 isConversationRenewalAllowed。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RedisRecoveryWorkQueue.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：isConversationVersionCurrent 校验身份快照并委托 RunStore；doOffer/claimRun/complete/handoff/retry/isClaimReleased/runHandler/reconcile 各写前判定，非 CURRENT 拒绝或返回 false；executeClaimed 对旧版已 claim work 本地丢弃 preserveClaim 且不写 complete/handoff/retry/release，HandlerOutcome 新增 discarded；CURRENT 既有路径保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：runAttempt 在解析 ResumeService 后、cancelConfirmed 前调用 isConversationVersionCurrent，非 CURRENT 记录 WARN 并 finish，不写取消结果且不排重试；purge 直通路径不经过该门。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：chat 首行新增 store.requireCurrentConversationVersion(request.sessionId())，位于 beginDrive/会话 ensure/memory clear/run 创建前；文件其余逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyListener.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 isConversationVersionCurrent(key) 且 service 缺失 fail-closed；reconcileTerminalFrameSafely/dispatchTrigger/offerVerification/通知 handler 在 verifyLease/trigger/offer/重试前判定，非 CURRENT 直接跳过不写队列与租约。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 isConversationVersionCurrent 与 conversationVersionSkipCode 委托 RunStore；appendDiscovered 在 recoveryRun 前逐候选判定，非 CURRENT/缺快照 skipped 不补帧不清理；resumeWithReason/resumeInternal preflight 位于 lease/续租/loadResume 前；purge 直通 cancelConfirmed 不加门；全限定异常名整理为 import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 private final AiConversationVersionGuard 并在唯一构造创建；requireCurrentConversationVersion 双重载与 requireReadableConversationVersion 仅委托 Guard；副作用谓词仅 evaluate==CURRENT；isActiveRunTouched/run-list 清理/recovery prune-defer-advance-ensure 等写前跳过非 CURRENT；删除无调用 removeDeadRunListMember；共享 save/cancelConfirmed 未加门。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：构造创建 final Guard；renewActivity 在 purge guard 后、throttle SET NX 前判定非 CURRENT 返回 SKIPPED；非法 sessionId 既有前置校验与其他续期流程保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 isConversationVersionCurrent 与 conversationVersionSkipItem；convergeStartupExpiry/processPipelineCandidate/handleSkippedDiscovery/scheduleLeaseHeldFollowUp/offerStartupWork/handleStartupWork/resume/cancel/expire 入口首个业务写前判定，非 CURRENT skipped 或返回且不 settle；全局 scan 租约逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiConversationVersionException.java",
+          "status": "checked",
+          "reason": "新增异常类逐 hunk 核对：不可变 code/httpStatus/cause；unsupported 构造 409 AI_CONVERSATION_VERSION_UNSUPPORTED、invalid 构造 503 AI_CONVERSATION_VERSION_INVALID；仅复用 ErrorCodes 与 HttpStatus，无 Redis 写、无依赖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiConversationVersionGuard.java",
+          "status": "checked",
+          "reason": "新增 Guard 逐 hunk 核对：唯一 CURRENT=1L 与六态枚举；evaluate 只读锚点、purge guard/pending 优先、缺字段/非整数/坏 JSON INVALID、异常 UNAVAILABLE、hasKey null fail-closed；requireCurrent 映射 409/503/410；requireDirectReadAllowed 仅拒 INVALID/UNAVAILABLE；versionOf(sessionId,raw) 解析异常英文 WARN 带 sessionId/Throwable 不记原文。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：构造创建 Guard；valueOf 写入不可变整数 conversationVersion；registerInternal 已有锚点直接 EXISTED 不覆盖不续期；hasExistingSession/hasSession 只读不隐式登记不续期；status 调 Guard 映射 ALIVE/EXPIRED/PURGED 与 409/503；refreshUserActivity 仅 CURRENT 续期且移除号形早退；Javadoc 同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅更新 arm 合并锚点 Javadoc：保留既有 conversationVersion 字段且 purge guard/pending 优先于版本判定；disarm Lua 与 CAS 行为未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 conversationVersionRejection/ForRun/Failure/UnknownRun 与 directReadVersionRejection；chat/confirm/frontend-tool-result/resume/cancel/cancel-client-request/非probe events 首个业务副作用前委托 RunStore；resume 捕获服务内版本异常；history/context/runs-current 对 INVALID/UNAVAILABLE 返回正确 503 且 history 特定 catch 保留错误码；混合 runs 列表未改；两处 IDEA Reformat catch 续行缩进为机械空白差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiSessionController.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：status 捕获 AiConversationVersionException 返回 ex.httpStatus 与 ApiResponse.error(code,message)，保留非法会话 400、AiStateUnavailable 503 及只读不续期路径。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ErrorCodes.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 AI_CONVERSATION_VERSION_UNSUPPORTED 与 AI_CONVERSATION_VERSION_INVALID 两常量及 Javadoc，与异常类及前端 api.ts 镜像一致；未改其他错误码。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/GlobalExceptionHandler.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 @ExceptionHandler(AiConversationVersionException) 经 respond(httpStatus, code, message) 输出 409/503；无新写操作或状态机。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_en.properties",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 error.AI_CONVERSATION_VERSION_UNSUPPORTED 与 error.AI_CONVERSATION_VERSION_INVALID 英文文案，键名与 ErrorCodes 一致，无其他资源键变化。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_zh.properties",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 error.AI_CONVERSATION_VERSION_UNSUPPORTED 与 error.AI_CONVERSATION_VERSION_INVALID 中文文案，键名与 ErrorCodes 一致，无其他资源键变化。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-29-ai-conversation-version.md",
+          "status": "checked",
+          "reason": "纳管已批准实施计划：Goal/Architecture/Global Constraints/Task1-6 与批准方案一致，Task6 Files 明确包含 checkSessionExpiryOnReconnect 删除及两个前端测试等价恢复；未包含未批准扩展。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-29-ai-conversation-version-design.md",
+          "status": "checked",
+          "reason": "纳管已批准 V4 设计：唯一 CURRENT、六态、用户/后台准入门、读取 503 与零副作用、purge 例外、前端只读/新建、滚动混跑不承诺零写入、验收 1-8 与不做边界齐全。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "新增 §41 主版本停写用例 12 项，覆盖 CURRENT/合法旧版/首版无版本 INVALID 503/存储未知 UNAVAILABLE 503/用户后台零写/直接读取零副作用与混合列表不整表 503/purge/前端只读刷新/共用 status-first/手动新建/滚动混跑不承诺/NOT_RUN，证据引用 k31-fix-green 与 Task1-5。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 核对：只读判断复用 ai.isSessionReadOnly，版本停止展示独立 testid 与文案并保留过期原 testid；重试/继续/停止/返回进行中/导出筛选/发送前 UNSUPPORTED 短路；新建按钮保留，未修改子表单内部实现。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 ai.notice 与 ai.panel conversationVersionStopped 英文独立文案，不复用 sessionExpired/sessionPurged 文案。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 核对新增 ai.notice 与 ai.panel conversationVersionStopped 中文「此对话版本已停止，请新建对话。」，不复用过期/销毁文案。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增独立 versionStopped/isSessionReadOnly/isBusinessWriteBlocked/canSend 与精确 409 版本判断；admitSessionAccess status-first 覆盖 loadHistory/enterIdentity/重试/reattach/resume/reconnect/自动恢复；直接 chat/confirm/frontend-tool-result 409 收敛、写动作与迟到帧短路、保留镜像/草稿/显式新建；删除 checkSessionExpiryOnReconnect 死代码；前端等价重连测试覆盖不降低。"
+        },
+        {
+          "path": "frontend/src/types/api.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对 ErrorCode 增加 AI_CONVERSATION_VERSION_UNSUPPORTED(409) 与 AI_CONVERSATION_VERSION_INVALID(503)，顺序/名称与后端 ErrorCodes 一致，无其他类型变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未修改 pom/package/lock 文件、未引入新依赖；后端复用既有 ErrorCodes/AiJsonUtils/StringRedisTemplate/Commons/Guava，前端复用 Vue/Pinia/lodash 现有模式，无新工具类、无新 mapper 或平行实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "19 个后端生产 Java 执行 IDEA Reformat Code 2026.3.1（optimizeImports=false）19/19 OK，仅 AiController.java 两处 catch 续行缩进机械差异且忽略空白后无行为差异；Maven clean compile 实际编译 416 生产源 BUILD SUCCESS；新增 Guard/Exception 方法短小、布尔前缀、Javadoc 多行块、无 Tab/通配静态 import、无新增 Optional 容器返回或包装拆箱。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 Guard JSON 解析 catch 使用英文 WARN 并保留 sessionId 与原 Throwable、不记录锚点原文；新增其他 catch 均保留/重抛原异常或 WARN+Throwable，既有读/写异常边界不静默吞错；版本 409/503 与 Redis 503 映射清晰，无敏感日志或原文回显。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 核对前端只读横幅使用独立版本停止文案与 testid，发送/HITL/表单/继续/停止/取消/重试/返回进行中/自动恢复全部短路；历史镜像、草稿、新建按钮保留，显式新建沿用 resetSession/newChat 且不自动清 sessionStorage/purge/重发。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对唯一版本事实 CURRENT=1L 与六态，未新增 Redis 全局版本/发布状态机/滚动协调/动态 CAS/停实例要求；版本不复制到 RunSnapshot/pending/transcript/frame/memory/索引；用户/后台入口首个副作用前门控，旧已 claim work 本地丢弃不写 complete/handoff/retry/release；读副作用仅 CURRENT；purge 保留 conversationVersion 且优先；滚动混跑窗口按用户接受不承诺零写入。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未修改 UTF-8 编解码、代理对/字素簇截断或 SSE 分帧/流式解析；新增中英文独立文案与 Guard 错误码日志保持 UTF-8，异常日志不输出锚点原文，未新增流解析路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存 76 文件（29 covered + 47 测试排除 + ledger 自身），指纹 sha256:a65679e3b85950097cdefe0a19acdebb9865cacf1295e04fbcb32182bd2a5efd；worktree 初始与批准 final.diff 逐字节一致，计划/用例两处盘符路径改为 <WORKTREE>/<EVIDENCE> 占位符，IDEA Reformat 19/19 OK 仅 AiController 两处机械续行缩进；Maven clean compile 416 生产源 BUILD SUCCESS；k31-fix-green.log 260/0/0/0/EXIT_CODE=0，k31-fix-related-base.log RunStoreContextEventsTest 3/1F 与 BASE 同名同因；前端 3 spec 26/26、typecheck/eslint EXIT_CODE=0；DeepSeek final/deepseek-final.md、deepseek-k31-fix-review.md 与 K3.1 Pro final/k31-rereview.md 均 APPROVED；git diff --cached --check rc=0；真实 Redis/Cluster/多实例/滚动混跑/服务/模型/浏览器/全量/IDEA Inspect NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:8d418a4bedd8842624c64c38e534848083448ccfe736bb50c328656f3bdc613c",
+      "status": "reviewed",
+      "reason": "AI 查询优化批次（Task1-3）提交门禁逐文件逐 hunk 复核：暂存 32 文件 = 10 个 v4 纳管项（8 个后端生产 Java + 2 个设计/计划文档）+ 21 个后端测试文件按 v4 排除 + development-standards-review.json 自身。生产改动覆盖 Z4 chat/续跑同操作 TaskLookup 复用与读取异常边界、Z6 ExportStartForm 挂起操作复用选择写回后 readyTask 且 fresh inspect 独立新读、D-1 两快照消费类失败关闭及摘要/标签二次吞异常删除；8 个生产文件逐 hunk 核对无范围外修改，ExportFilterSchemaService.java 与 JobController 无 diff，最新 main 会话主版本门禁与 Task1 复用双方保留；ResumeService.refreshRunContextAfterBatch 经 K3.1 Pro BLOCKER-1 返修抽取 refreshBatchEntry helper（主方法 37 行、helper 30 行，均 ≤50 非注释非空行），catch 顺序/WARN/继续条目/UNAVAILABLE 回退/草案 lookup 语义不变。提交前工作区累计 diff 与批准 final.diff cmp 0；IDEA Reformat Code 8/8 OK（optimizeImports=false，未执行 import 优化），仅 ResumeService 参数续行缩进 +1 空格与 ContextBuilder 单行 Javadoc 展开为多行块两处机械格式差异，忽略空白前后无行为差异；计划文档本机绝对路径按 DC-08 改为 <WORKTREE> 占位符以通过敏感扫描。Maven clean compile 实际编译 416 生产源 BUILD SUCCESS（EXIT_CODE=0）。DeepSeek 独立审查 final/deepseek-review.md、final/deepseek-k31-fix-review.md 与 K3.1 Pro 最终复审 final/k31-rereview.md 均 APPROVED、阻断 0；git diff --cached --check rc=0；Task1 53/53、Task2 126/126、Task3 165/165 直接 green 与历史 related/BASE 失败边界见总报告（同步后 broader related、全量、前端、真实服务/模型/浏览器/对象存储均 NOT_RUN，未冒称通过）。",
+      "reviewedAt": "2026-12-29T22:49:00+08:00",
+      "reviewer": "agent-301 (DeepSeek/deepseek-flash) 提交官逐文件逐 hunk 自检；独立 DeepSeek 审查 agent-297（final/deepseek-review.md、final/deepseek-k31-fix-review.md）与独立 K3.1 Pro 终审 agent-2223（final/k31-rereview.md）均 APPROVED（阻断 0）",
+      "specChanges": [
+        {
+          "change": "Z4：chat 与 ResumeService/RunContextRefresher 续跑在同一操作内仅读取一次 Task，并通过显式 TaskLookup/Task 参数贯穿槽位富化、ContextBuilder 完整 SYSTEM/工作区重建、fallback 与续跑批刷新；无任务不读取，读取异常在读取边界以 TaskReadException/AiStateUnavailableException 保留抛出，不再转成任务不存在或空任务。",
+          "reason": "按已批准设计方案消除同操作重复任务查询，并按审查返修固定无需读取/成功/不存在/异常四态与多条目批一致性。",
+          "impact": "每操作 Task 读取次数收敛为一次，任务不存在沿用原回退语义，读取异常直抛上层边界；提示词分段、语言、槽位与 extra 键面不变，跨操作/独立操作仍各自实时读取，不引入缓存/ThreadLocal/持久化 extra。"
+        },
+        {
+          "change": "Z6：ExportStartForm 挂起操作复用选择写回后的同一 readyTask，通过 ToolPreflightService.prepareExport/inspect 新重载传递，挂起路径仅读一次 Task；原签名仍自行 findTask，ConfirmGate/SpToolCallingManager 不改，批准执行前 fresh inspect 始终独立新读。",
+          "reason": "按批准范围只合并 ExportStartForm 挂起操作内重复读取，并保持其他操作与执行前复核的实时性。",
+          "impact": "挂起准备与预检使用同一 readyTask 实例，原通用入口与 verifyApprovedReport fresh inspect 读取语义和 reportHash 口径不变；其他操作不扩并、无跨请求缓存。"
+        },
+        {
+          "change": "D-1：ToolPreflightService 与 ExportFilterConditionValidator 删除 snapshot 读取异常的 catch→null→单参逐码查询回退及 declaredFieldsOrEmpty 吞异常；快照异常在读取处保留抛出，由预检/执行/超时对账/续跑落草案各自统一边界承接；configSummaryPart 与 conditionFieldLabel 删除二次吞异常；装配缺失 guard 与配置项不存在正常缺失语义保留，ExportFilterSchemaService 三个单参方法因 JobController 仍消费而原样保留。",
+          "reason": "按批准 D-1 失败关闭设计根治目录读取失败后的逐码全量查询放大，并修复摘要/标签二次吞异常。",
+          "impact": "目录快照读取失败时由降级硬撑改为直接阻断：预检失败关闭不进入确认门，prepareExport 包装草案写失败阻断，执行启动与续跑草案失败关闭，超时对账保持未知；正常快照路径结果/摘要/报告 hash 不变，失败后零单参逐码查询。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：挂起准备将选择写回后的同一 readyTask 传入 ToolPreflightService.prepareExport/inspect 新重载（schemaContext 双分支同步），不改变原 findById 与宿主调用路径；无其他行为改动，Task2 42/42 直接测试覆盖一次读取与传递同一实例。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增 TaskLookup 读写与 apply 结果供 chat/续跑复用，同任务 UNAVAILABLE 直接抛 TaskReadException 不重查，草案写失败异常携带已读 lookup；读异常边界区分任务不存在与基础设施异常；D-1 快照失败在 buildDraftItemsForBatch 包装到草案写失败边界；无提示词或槽位语义变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：Task2 新增接收 readyTask 的 prepareExport/inspect 重载且原签名回落 findTask；Task3 删除 snapshotOrNull catch 与私有 schemaFor/displayNameFor/levelFor null→单参回退、SchemaSnapshotContext 仅成功后 loaded、configSummaryPart/conditionFieldLabel 删除二次 catch、exportDraftConditionCheck 先读快照再进入表单校验 catch；装配缺失 guard 与配置缺失语义保留，inspect 39 行/addInFlightCheck 17 行未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：Task1 chat 首轮只做一次 TaskLookup 读取并同时供 enrichWithTask 与完整 SYSTEM/工作区文本使用，无 taskId 不读、异常原边界抛出；保留最新 main 的 chat 入口 requireCurrentConversationVersion 行，未覆盖合并对方逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：Task1 在同操作复用 TaskLookup 贯穿续跑读任务、SYSTEM 重建/动态段/fallback/批刷新/handoff，区分读取失败与任务不存在；K3.1 Pro BLOCKER-1 返修仅抽取 refreshBatchEntry 私有 helper 与 BatchEntryRefresh record（主方法 37 行、helper 30 行），逐字保留三类 catch 顺序、WARN 文案与 Throwable、同任务 UNAVAILABLE 回退、其他任务不覆盖、草案 lookup 携带与最终返回 before 语义；最新 main 的 conversationVersionPreflight/isConversationVersionCurrent 保留；IDEA Reformat 仅参数续行缩进 +1 空格机械差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：TaskLookup 四态（notRequired/found/notFound/unavailable）与 readTask 读取异常边界；enrichWithTask 只消费显式 lookup 不重读，旧单参 enrich 仍自行读取一次；槽位结果与缺省行为不变，无缓存或跨请求状态。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：新增显式 TaskLookup 的 buildContextMessage 重载供同操作复用，旧单参入口仍自行读取一次，提示词分段/语言/槽位渲染口径不变；IDEA Reformat 将 completeDelimitedField 单行 Javadoc 展开为多行块（机械格式，无代码 token 或文本语义变化）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：snapshotOrNull catch→null 改为 snapshot() 直接读取抛异常，六个公共入口改走快照；私有 schemaFor/levelFor 删除 null→单参回退；declaredFieldsOrEmpty 删除 catch 空 Map 降级；requiredLevelFor/levelsForBatch 既有层级失败语义保留；无单参调用、无 ExportFilterSchemaService 改动。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-29-ai-query-efficiency.md",
+          "status": "checked",
+          "reason": "纳管已批准实施计划：Goal/Architecture/Task1-4 与 D-1/Z4/Z6 范围一致；仅将 BASE 说明中的本机工作区盘符绝对路径改为 <WORKTREE> 占位符以通过 pre-commit 敏感路径扫描（DC-08），任务范围与步骤未改。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-29-ai-query-efficiency-design.md",
+          "status": "checked",
+          "reason": "纳管已批准设计：Z4 显式 Task 复用与读取异常不混淆、Z6 仅 ExportStartForm 复用与 fresh inspect 独立新读、D-1 两类失败关闭及单参保留/不做清单与审查 APPROVED 内容一致，无批准外扩展。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未新增或修改 pom/package/lock 依赖；后端复用既有 Spring/Commons/Lombok/AiJsonUtils/既有服务与 TaskLookup record，未新建通用工具、mapper、缓存或平行实现；IDEA 格式化未执行 optimizeImports。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对新增方法与 helper 均 ≤50 非注释非空行（refreshRunContextAfterBatch 37、refreshBatchEntry 30、inspect 39、addInFlightCheck 17），圈复杂度均 ≤20；集合不返回 null，Optional 仅承载单值，Objects.equals 值比较，布尔方法前缀与显式大括号保留；生产 Java 无 Tab/CRLF；8 个后端生产 Java 经 IDEA Reformat Code 8/8 OK（optimizeImports=false），仅 ResumeService 参数续行缩进与 ContextBuilder 单行 Javadoc 展开两处机械差异，Maven clean compile 416 生产源 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对每条 catch 均保留原异常链并以英文 WARN+Throwable 或上层统一边界重抛：新增 refreshBatchEntry 保留 TaskReadException/ExportFilterDraftWriteException/RuntimeException 三类 catch 顺序与原 WARN 文案；D-1 仅删除吞异常降级，快照读取失败由预检/执行/超时/续跑边界承接；配置前后摘要标签不再二次吞异常；日志不输出原始模型响应或完整 Prompt，保留既有脱敏口径。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅改后端查询复用、挂起预检任务传递与目录快照失败关闭，不改前端组件、ToC 卡片渲染、动态字段、i18n 文案或流式恢复交互；暂存文件无 frontend/ 源文件。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对未新增跨请求缓存、持久化 extra、ThreadLocal 或 Redis 状态，只做单操作内显式 TaskLookup/Task 传递；fresh inspect 保持独立新读，其他操作不扩并；预检/执行/超时/续跑边界在快照读取失败时失败关闭，不重试、不降级、不伪造成功；不涉及 Redis 命令/键/并发拓扑变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未改 UTF-8 编解码、代理对/字素簇截断、SSE 分帧或流式解析；上下文提示词文本保持原字符内容，IDEA 格式化仅 Javadoc 布局与参数续行，无文本截断或二次转码逻辑变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前暂存 32 文件（10 covered、21 测试排除、ledger 自身），指纹 sha256:8d418a4bedd8842624c64c38e534848083448ccfe736bb50c328656f3bdc613c；提交前 worktree 累计 diff 与已批准 final.diff 逐字节一致（cmp 0）；IDEA Reformat 8/8 OK 仅两处机械格式差，计划文档盘符路径改为 <WORKTREE> 占位符；Maven clean compile 416 生产源 BUILD SUCCESS（EXIT_CODE=0）；final/logs/task1-green.log 53/0/0、task2-green.log 126/0/0、task3-green.log 165/0/0 均 exit 0，历史 related 与 BASE 失败边界见 implementation-report.md，同步后 broader related/全量/前端/真实服务与基础设施均 NOT_RUN；DeepSeek final/deepseek-review.md 与 deepseek-k31-fix-review.md、K3.1 Pro final/k31-rereview.md 均 APPROVED；git diff --cached --check rc=0。"
+        }
+      }
+    }
+  ]
+}

@@ -784,8 +784,24 @@ public class StartupResumeRunner {
                                 result.expired()), budget.limit());
                 break;
             }
+            RunSnapshot snapshot;
+            try {
+                snapshot = this.store.get(ref.runId(), ref.tenantId(), ref.userId());
+            } catch (RuntimeException ex) {
+                budget.attempts++;
+                log.warn("startup park expiry convergence failed for one run runId={} (startup recovery continues)",
+                        ref.runId(), ex);
+                continue;
+            }
+            if (!RunStore.isSnapshotContextValid(snapshot)) {
+                if (log.isDebugEnabled()) {
+                    log.debug("startup park expiry candidate skipped: snapshot missing or invalid runId={} tenantId={} userId={}",
+                            ref.runId(), ref.tenantId(), ref.userId());
+                }
+                continue;
+            }
             budget.attempts++;
-            int count = convergeStartupExpiry(ref);
+            int count = convergeStartupExpiry(ref, snapshot);
             if (count > 0) {
                 converged.add(RunKeyScope.indexMember(ref.tenantId(), ref.userId(), ref.runId()));
                 result.expired().add(startupExpiredItem(ref, count));
@@ -809,9 +825,8 @@ public class StartupResumeRunner {
         return item;
     }
 
-    private int convergeStartupExpiry(RunKeyScope.IndexRef ref) {
+    private int convergeStartupExpiry(RunKeyScope.IndexRef ref, RunSnapshot snapshot) {
         try {
-            RunSnapshot snapshot = requireSnapshotContext(ref.runId(), ref.tenantId(), ref.userId());
             if (!isConversationVersionCurrent(snapshot)) {
                 return 0;
             }

@@ -35,6 +35,7 @@ import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.dao.DataIntegrityViolationException;
 
+import java.nio.file.NoSuchFileException;
 import java.sql.SQLException;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -330,6 +331,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<?> handleNotFound(ResourceNotFoundException e, HttpServletRequest request) {
         return respond(HttpStatus.NOT_FOUND, e.getCode(), e.getMessage(), null, request);
+    }
+
+    /**
+     * 物理文件缺失按资源不存在返回，不暴露物理路径或异常原文。
+     */
+    @ExceptionHandler(NoSuchFileException.class)
+    public ResponseEntity<?> handleNoSuchFile(NoSuchFileException e, HttpServletRequest request) {
+        return respond(HttpStatus.NOT_FOUND, ErrorCodes.RESOURCE_NOT_FOUND, "请求的资源不存在", null, request);
     }
 
     /**

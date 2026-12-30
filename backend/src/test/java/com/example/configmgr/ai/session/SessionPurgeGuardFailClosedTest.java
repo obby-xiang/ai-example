@@ -1,10 +1,13 @@
 package com.example.configmgr.ai.session;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.data.redis.core.ValueOperations;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -95,6 +98,53 @@ class SessionPurgeGuardFailClosedTest {
 
 		assertThat(guard.disarmQuietly("s-1", "p-new")).isTrue();
 		assertThat(fake.strings).doesNotContainKey(SessionPurgeGuard.KEY_PREFIX + "s-1");
+	}
+
+	@Test
+	void malformedAndNonObjectAnchorsFailClosedForReadsButArmRebuildsMinimalAnchor() throws Exception {
+		PurgeFakeRedis fake = new PurgeFakeRedis();
+		SessionPurgeGuard guard = new SessionPurgeGuard(fake.redis);
+		String anchorKey = AiSessionService.keyFor("s-1", 1L, 101L);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			fake.strings.put(anchorKey, "{malformed");
+			assertThatThrownBy(() -> guard.isArmed("s-1"))
+				.as("普通读取对坏 JSON 保持失败关闭")
+				.isInstanceOf(AiStateUnavailableException.class);
+
+			guard.arm("s-1", "p-new|tester", Duration.ofHours(1));
+
+			JsonNode anchor = AiJsonUtils.OBJECT_MAPPER.readTree(fake.strings.get(anchorKey));
+			assertThat(anchor.path("sessionId").asText()).isEqualTo("s-1");
+			assertThat(anchor.path("tenantId").asText()).isEqualTo("1");
+			assertThat(anchor.path("userId").asText()).isEqualTo("101");
+			assertThat(anchor.path("purging").asBoolean()).isTrue();
+			assertThat(anchor.path("purgingOwner").asText()).isEqualTo("p-new|");
+			assertThat(fake.strings.get("ai:purge:guard:1:101:s-1")).isEqualTo("p-new|tester");
+
+			String nonObjectKey = AiSessionService.keyFor("s-2", 1L, 101L);
+			fake.strings.put(nonObjectKey, "[\"not-object\"]");
+			assertThatThrownBy(() -> guard.isArmed("s-2"))
+				.as("非对象锚点普通读取同样失败关闭")
+				.isInstanceOf(AiStateUnavailableException.class);
+			guard.arm("s-2", "p-next|tester", Duration.ofHours(1));
+			JsonNode rebuilt = AiJsonUtils.OBJECT_MAPPER.readTree(fake.strings.get(nonObjectKey));
+			assertThat(rebuilt.isObject()).isTrue();
+			assertThat(rebuilt.path("purgingOwner").asText()).isEqualTo("p-next|");
+		}
+	}
+
+	@Test
+	void armStillThrowsWhenRedisReadFails() {
+		StringRedisTemplate redis = mock(StringRedisTemplate.class);
+		ValueOperations<String, String> values = mock(ValueOperations.class);
+		when(redis.opsForValue()).thenReturn(values);
+		when(values.get(anyString())).thenThrow(new IllegalStateException("Redis 抖动"));
+		SessionPurgeGuard guard = new SessionPurgeGuard(redis);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			assertThatThrownBy(() -> guard.arm("s-1", "p-1|tester", Duration.ofHours(1)))
+				.as("Redis 读取异常不得被坏锚点容忍逻辑吞掉")
+				.isInstanceOf(AiStateUnavailableException.class);
+		}
 	}
 
 }

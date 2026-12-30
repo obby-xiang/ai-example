@@ -5,6 +5,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
@@ -37,7 +38,8 @@ import java.util.concurrent.TimeUnit;
  * <h2>Redis 有限 TTL 与锚点 purging 标记</h2>
  * Redis guard/pending 使用 {@code app.ai.session-ttl}（默认 24h），承担写回拦截窗口和重试调度。
  * arm 先把会话锚点合并为 {@code purging=true}、{@code purgingOwner=<purgeId>|} 并按原剩余 TTL 写回，
- * 再写 guard；无锚点时创建只含身份、sessionId 和这两个标记的有限 TTL 锚点。合并只增删 purge 标记，
+ * 再写 guard；无锚点时创建只含身份、sessionId 和这两个标记的有限 TTL 锚点。arm 遇到坏 JSON 或非对象
+ * 锚点时记录 WARN 并按当前身份重建最小 purge 锚点，Redis 读取异常仍失败关闭。合并只增删 purge 标记，
  * 既有 {@code conversationVersion} 等字段原样保留（purge guard/pending 优先于版本判定）。isArmed 只读取
  * purging 布尔值，正常会话的数据键不再被误判为半删除残留。锚点不存在或没有 purging 一律放行；
  * 非法 JSON、非布尔标记和读取异常均 fail-closed。回滚通过单键 Lua CAS，仅在 purgingOwner 与本次
@@ -158,12 +160,13 @@ public class SessionPurgeGuard {
     /**
      * 装守卫（销毁流程在删除任何数据之前调用）。先把锚点合并为 purging=true 并记录 purgingOwner，
      * 再写 {@code purgeId|requestedBy}；锚点写失败不会写 guard，guard 写失败时锚点仍 fail-closed。
+     * 仅本入口容忍坏 JSON/非对象锚点并重建最小锚点；Redis 读取失败仍抛 {@link AiStateUnavailableException}。
      */
     public void arm(String sessionId, String purgeId, Duration ttl) {
         Duration effective = AiSessionService.boundedSessionDataTtl(ttl);
         TenantUser identity = RequestContextUtils.require();
         String anchorKey = AiSessionService.keyFor(sessionId, identity);
-        ObjectNode anchor = readAnchor(anchorKey, sessionId);
+        ObjectNode anchor = readAnchorForArm(anchorKey, sessionId);
         if (anchor == null) {
             anchor = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
             anchor.put("sessionId", sessionId);
@@ -195,6 +198,29 @@ public class SessionPurgeGuard {
             throw new AiStateUnavailableException(
                     "Cannot read session anchor sessionId=" + sessionId, ex);
         }
+    }
+
+    private ObjectNode readAnchorForArm(String key, String sessionId) {
+        String raw;
+        try {
+            raw = this.redis.opsForValue().get(key);
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException(
+                    "Cannot read session anchor sessionId=" + sessionId, ex);
+        }
+        if (raw == null) {
+            return null;
+        }
+        try {
+            JsonNode parsed = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
+            if (parsed instanceof ObjectNode anchor) {
+                return anchor;
+            }
+            log.warn("Session anchor is not a JSON object; rebuilding purge anchor sessionId={}", sessionId);
+        } catch (JsonProcessingException ex) {
+            log.warn("Session anchor contains invalid JSON; rebuilding purge anchor sessionId={}", sessionId, ex);
+        }
+        return null;
     }
 
     private Duration remainingTtl(String key, Duration fallback) {

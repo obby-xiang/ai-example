@@ -13,6 +13,7 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -24,11 +25,14 @@ import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.i18n.AcceptHeaderLocaleResolver;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.NoSuchFileException;
 import java.util.Locale;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -147,6 +151,26 @@ class WebExceptionFamilyMappingTest {
         assertEquals(404, response.getStatusCode().value());
         ApiResponse<?> body = assertInstanceOf(ApiResponse.class, response.getBody());
         assertEquals(ErrorCodes.RESOURCE_NOT_FOUND, body.getCode());
+    }
+
+    @Test
+    void missingFileIs404WithoutPhysicalPathOrExceptionBody() throws Exception {
+        MvcResult result = this.mockMvc.perform(get("/api/test/missing-file"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(ErrorCodes.RESOURCE_NOT_FOUND))
+                .andExpect(jsonPath("$.message").value("请求的资源不存在"))
+                .andReturn();
+
+        String body = result.getResponse().getContentAsString();
+        assertFalse(body.contains("private/secret.xlsx"));
+        assertFalse(body.contains("NoSuchFileException"));
+    }
+
+    @Test
+    void otherIoExceptionStillFallsToGeneral500() throws Exception {
+        this.mockMvc.perform(get("/api/test/io-failure"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value(ErrorCodes.INTERNAL_ERROR));
     }
 
     // ── ResponseStatusException：状态透出、reason 不透出 ──────────────────
@@ -294,6 +318,16 @@ class WebExceptionFamilyMappingTest {
         @GetMapping("/api/test/conflict-status")
         String conflictStatus() {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "已经存在");
+        }
+
+        @GetMapping("/api/test/missing-file")
+        String missingFile() throws NoSuchFileException {
+            throw new NoSuchFileException("/private/secret.xlsx");
+        }
+
+        @GetMapping("/api/test/io-failure")
+        String ioFailure() throws IOException {
+            throw new IOException("disk failure");
         }
     }
 }

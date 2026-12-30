@@ -49,7 +49,7 @@
           data-testid="start-review-error"
       >{{ messageText }}
       </div>
-      <div v-if="!props.hideActions" class="flex flex-wrap items-center gap-[8px] pt-[10px]" data-testid="start-review-actions">
+      <div v-if="!props.hideActions && !props.readonly" class="flex flex-wrap items-center gap-[8px] pt-[10px]" data-testid="start-review-actions">
         <span class="ml-auto flex flex-none items-center gap-[8px] whitespace-nowrap">
           <button
               type="button"
@@ -84,7 +84,8 @@
  * 审核人只能由用户在宿主表单选择并提交：待决态默认空、不读取模型参数或载荷预填、候选为服务端闭集、
  * 空候选禁提交但可取消；提交经宿主 CONFIRM decide/confirm 链映射 reviewSubmission；
  * 提交后仅从权威 result.reviewerId、当前会话选择快照或服务端 pending.preflight.submission.reviewerId
- * 恢复最终选择；取消不保存业务数据，表单保持只读布局（跨刷新候选可为空），模型 arguments 始终不参与。
+ * 恢复最终选择；取消/停止不保存业务数据，表单保持只读布局且操作区与按钮不渲染（跨刷新候选可为空），
+ * 模型 arguments 始终不参与。
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'

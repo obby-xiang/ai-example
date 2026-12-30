@@ -15,6 +15,8 @@ import { ApiError } from '@/api/http'
 import { ErrorCode } from '@/types/api'
 import { useAiStore } from '@/stores/ai'
 import { sessionIdStorageKey } from '@/utils/ai-identity'
+import { applyLocale } from '@/locales'
+import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
@@ -453,6 +455,30 @@ describe('会话过期运行态统一收口', () => {
     expect(store.messages).toHaveLength(0)
     expect(store.composerDraft).toBe('保留的草稿')
     expect(wrapper.text()).not.toContain('旧历史正文')
+    wrapper.unmount()
+  })
+
+  it('内联筛选卡启动（launchExportFilter）：purged/expired 抛对应只读文案、通知码正确、零 confirm 请求', async () => {
+    applyLocale('zh-CN')
+    armRichExpiredScenario()
+    const store = useAiStore()
+    const wrapper = await mountPanel()
+    const launchHandler = wrapper.findComponent(ExportFilterLaunchDialog).props('launchHandler') as
+      (input: unknown) => Promise<void>
+
+    store.sessionExpiryState = 'purged'
+    await flushPromises()
+    await expect(launchHandler({})).rejects.toThrow(
+      '本次对话已失效，以下内容仅本机可见（只读）；发送与继续会话操作已暂停。')
+    expect(store.noticeCode).toBe('ai.notice.sessionPurged')
+
+    store.sessionExpiryState = 'expired'
+    await flushPromises()
+    await expect(launchHandler({})).rejects.toThrow(
+      '本次对话已过期，以下内容仅本机可见（只读）；发送与继续会话操作已暂停。')
+    expect(store.noticeCode).toBe('ai.notice.sessionExpired')
+
+    expect(api.confirm).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

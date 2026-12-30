@@ -1,11 +1,15 @@
 package com.example.configmgr.file;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.TestPropertySource;
@@ -17,6 +21,10 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -153,6 +161,87 @@ class FileUploadCleanupRedisTest {
         assertThat(this.fileStorage.resolve(fileId)).exists();
         assertThat(this.redis.opsForZSet().score(FileUploadMetadataStore.INDEX_KEY, member))
                 .as("元数据仍有效时补回缺失索引").isNotNull();
+    }
+
+    @Test
+    void existingIndexRenewsOwnerTtlWithoutRewritingOrWarn() throws Exception {
+        String fileId = storeFile("existing-index.xlsx");
+        ageFile(fileId);
+        this.savedFileId = fileId;
+        this.metadataStore.save(metadata(fileId));
+        String member = this.tenantId + ":101:" + fileId;
+        long sentinelScore = System.currentTimeMillis() + 3_600_000L;
+        this.redis.opsForZSet().add(FileUploadMetadataStore.INDEX_KEY, member, sentinelScore);
+        String ownerKey = FileUploadMetadataStore.ownerKey(fileId);
+        this.redis.expire(ownerKey, Duration.ofSeconds(30));
+        Logger logger = (Logger) LoggerFactory.getLogger(FileUploadMetadataStore.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            assertThat(cleanup().cleanupOnceIfLeader()).isTrue();
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertThat(this.redis.opsForZSet().score(FileUploadMetadataStore.INDEX_KEY, member))
+                .as("已存在索引不得重复 ZADD").isEqualTo((double) sentinelScore);
+        assertThat(this.redis.getExpire(ownerKey, TimeUnit.SECONDS))
+                .as("已存在索引时仍必须续齐 owner TTL").isNotNull()
+                .isGreaterThan(FileUploadMetadataStore.METADATA_TTL.toSeconds() / 2);
+        assertThat(appender.list)
+                .noneMatch(event -> event.getFormattedMessage().contains("Repaired missing upload index entry"));
+    }
+
+    @Test
+    void missingIndexRepairHasSingleConcurrentRepairerAndRenewsOwnerTtl() throws Exception {
+        String fileId = storeFile("concurrent-repair.xlsx");
+        ageFile(fileId);
+        this.savedFileId = fileId;
+        this.metadataStore.save(metadata(fileId));
+        String member = this.tenantId + ":101:" + fileId;
+        this.redis.opsForZSet().remove(FileUploadMetadataStore.INDEX_KEY, member);
+        String ownerKey = FileUploadMetadataStore.ownerKey(fileId);
+        this.redis.expire(ownerKey, Duration.ofSeconds(30));
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        java.util.function.Predicate<String> barrier = key -> {
+            ready.countDown();
+            try {
+                start.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted while waiting for concurrent repair", ex);
+            }
+            return false;
+        };
+        Logger logger = (Logger) LoggerFactory.getLogger(FileUploadMetadataStore.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> left = pool.submit(
+                    () -> this.metadataStore.reconcileOrphans(this.fileStorage, barrier, 10));
+            Future<Integer> right = pool.submit(
+                    () -> this.metadataStore.reconcileOrphans(this.fileStorage, barrier, 10));
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            assertThat(left.get(10, TimeUnit.SECONDS)).isZero();
+            assertThat(right.get(10, TimeUnit.SECONDS)).isZero();
+        } finally {
+            pool.shutdownNow();
+            logger.detachAppender(appender);
+        }
+
+        assertThat(this.redis.opsForZSet().score(FileUploadMetadataStore.INDEX_KEY, member)).isNotNull();
+        assertThat(this.redis.getExpire(ownerKey, TimeUnit.SECONDS))
+                .as("真实修复仍按元数据剩余 TTL 续齐 owner").isNotNull()
+                .isGreaterThan(FileUploadMetadataStore.METADATA_TTL.toSeconds() / 2);
+        long repairs = appender.list.stream()
+                .filter(event -> event.getFormattedMessage().contains("Repaired missing upload index entry"))
+                .count();
+        assertThat(repairs).as("并发修复只允许实际修复者写 WARN").isEqualTo(1L);
     }
 
     @Test

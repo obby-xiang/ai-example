@@ -4422,9 +4422,26 @@ public class SseChatEmitter {
                 LockSupport.parkNanos(TRANSCRIPT_ARCHIVE_RETRY_NANOS);
             }
         }
-        log.warn("transcript archive timeline unavailable after {} attempts runId={} lastGeneration={} lastFrames={} reason=generation_changed",
-                TRANSCRIPT_ARCHIVE_ATTEMPTS, this.runId, lastGeneration, lastFrameCount);
-        return Optional.empty();
+        // 能走到这里说明五次 attempt 全部是真实 generation 变化（其余失败均为 terminal 立即返回）。
+        ArchivedTimeline local = localTranscriptTimelineSnapshot();
+        if (log.isDebugEnabled()) {
+            log.debug("transcript archive timeline generation churn exhausted; using local transcript snapshot runId={} attempts={} lastGeneration={} lastFrames={} localSegments={}",
+                    this.runId, TRANSCRIPT_ARCHIVE_ATTEMPTS, lastGeneration, lastFrameCount, CollectionUtils.size(local.segments()));
+        }
+        return Optional.of(local);
+    }
+
+    /**
+     * 五次真实 generation 竞争耗尽后的本地兜底：在 emitLock 内深拷贝全部可变字段与 StringBuilder。
+     */
+    private ArchivedTimeline localTranscriptTimelineSnapshot() {
+        synchronized (this.emitLock) {
+            List<TranscriptSegment> copy = new ArrayList<>(CollectionUtils.size(this.transcriptTimeline));
+            for (TranscriptSegment segment : this.transcriptTimeline) {
+                copy.add(segment.copy());
+            }
+            return new ArchivedTimeline(copy);
+        }
     }
 
     private ArchiveAttempt archivedTranscriptAttempt(int attempt) {
@@ -5503,6 +5520,16 @@ public class SseChatEmitter {
             this.toolCallId = toolCallId;
             this.seq = seq;
             this.entryId = entryId;
+        }
+
+        private TranscriptSegment copy() {
+            TranscriptSegment copy = new TranscriptSegment(this.kind, Objects.toString(this.text, null),
+                    this.toolCallId, this.seq, this.entryId);
+            copy.startedAt = this.startedAt;
+            copy.endedAt = this.endedAt;
+            copy.lastFrameAt = this.lastFrameAt;
+            copy.messageBoundary = this.messageBoundary;
+            return copy;
         }
 
     }

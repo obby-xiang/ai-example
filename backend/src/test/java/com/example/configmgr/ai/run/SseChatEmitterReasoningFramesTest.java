@@ -322,20 +322,19 @@ class SseChatEmitterReasoningFramesTest {
 	}
 
 	@Test
-	void archiveTimelineExhaustsFiveGenerationChangesAndWarnsOnlyAtExhaustion() {
-		String expectedReasoning = "r".repeat(311);
+	void archiveTimelineExhaustsFiveGenerationChangesAndUsesLocalSnapshotWithoutWarn() {
 		ControllableFrameStore controlled = new ControllableFrameStore();
-		controlled.seed(RUN_ID,
-				frame(Map.of("type", "delta", "kind", "reasoning", "text", expectedReasoning, "seq", 1L)),
-				frame(Map.of("type", "tool_start", "toolCallId", "call-exhaust", "name", "create_task", "seq", 2L)));
 		SseChatEmitter emitter = newEmitter(controlled);
+		emitter.isTextStarted();
+		emitter.delta("正文");
 		java.util.concurrent.atomic.AtomicInteger churn = new java.util.concurrent.atomic.AtomicInteger();
 		Runnable[] hook = new Runnable[1];
 		hook[0] = () -> {
 			int call = churn.incrementAndGet();
 			if (call <= 5) {
 				org.springframework.test.util.ReflectionTestUtils.invokeMethod(emitter, "recordTranscriptFrame",
-						frame(Map.of("type", "delta", "text", "churn" + call, "seq", 100L + call)), 100L + call);
+						frame(Map.of("type", "tool_start", "toolCallId", "churn-" + call, "name", "create_task",
+								"seq", 100L + call)), 100L + call);
 				controlled.onNextRead(hook[0]);
 			}
 		};
@@ -345,12 +344,15 @@ class SseChatEmitterReasoningFramesTest {
 		List<String> messages;
 		List<ch.qos.logback.classic.spi.ILoggingEvent> events;
 		try (CapturedEmitterLogs captured = new CapturedEmitterLogs()) {
-			segments = emitter.transcriptSegments("entry-exhaust", toolCalls("call-exhaust"), "", expectedReasoning);
+			segments = emitter.transcriptSegments("entry-exhaust", List.of(), "正文", "");
 			messages = captured.messages();
 			events = captured.events();
 		}
 
-		assertThat(segments).isNull();
+		assertThat(segments).isNotNull();
+		assertThat(segments).hasSize(1);
+		assertThat(segments.getFirst().kind()).isEqualTo("text");
+		assertThat(segments.getFirst().text()).isEqualTo("正文");
 		assertThat(churn.get()).isEqualTo(5);
 		assertThat(controlled.statusReads()).isEqualTo(5);
 		assertThat(messages).filteredOn(message -> message.contains("transcript archive read runId=" + RUN_ID))
@@ -359,9 +361,95 @@ class SseChatEmitterReasoningFramesTest {
 				.hasSize(5);
 		assertThat(messages).noneMatch(message -> message.contains("transcript archive timeline accepted"));
 		assertThat(events).filteredOn(event -> event.getLevel() == ch.qos.logback.classic.Level.WARN
-				&& event.getFormattedMessage().contains("transcript archive")).hasSize(1);
-		assertThat(messages).anyMatch(message -> message
-				.contains("transcript archive timeline unavailable after 5 attempts runId=" + RUN_ID));
+				&& event.getFormattedMessage().contains("transcript archive")).isEmpty();
+		assertThat(messages).anyMatch(message -> message.contains("using local transcript snapshot")
+				&& message.contains("runId=" + RUN_ID) && message.contains("attempts=5"));
+		List<?> localTimeline = (List<?>) org.springframework.test.util.ReflectionTestUtils.getField(emitter,
+				"transcriptTimeline");
+		assertThat(localTimeline).hasSize(6);
+	}
+
+	@Test
+	void archiveTimelineLocalSnapshotCopiesMutableFieldsAndTextBuilders() throws Exception {
+		ControllableFrameStore controlled = new ControllableFrameStore();
+		SseChatEmitter emitter = newEmitter(controlled);
+		emitter.isTextStarted();
+		emitter.delta("正文");
+		java.util.concurrent.atomic.AtomicInteger churn = new java.util.concurrent.atomic.AtomicInteger();
+		Runnable[] hook = new Runnable[1];
+		hook[0] = () -> {
+			int call = churn.incrementAndGet();
+			if (call <= 5) {
+				org.springframework.test.util.ReflectionTestUtils.invokeMethod(emitter, "recordTranscriptFrame",
+						frame(Map.of("type", "tool_start", "toolCallId", "churn-" + call, "name", "create_task",
+								"seq", 100L + call)), 100L + call);
+				controlled.onNextRead(hook[0]);
+			}
+		};
+		controlled.onNextRead(hook[0]);
+
+		java.util.Optional<?> result = (java.util.Optional<?>) org.springframework.test.util.ReflectionTestUtils
+				.invokeMethod(emitter, "archivedTranscriptTimeline");
+		assertThat(result).isPresent();
+		Object archived = result.orElseThrow();
+		java.lang.reflect.Method segmentsMethod = archived.getClass().getDeclaredMethod("segments");
+		segmentsMethod.setAccessible(true);
+		List<?> snapshot = (List<?>) segmentsMethod.invoke(archived);
+		List<?> local = (List<?>) org.springframework.test.util.ReflectionTestUtils.getField(emitter,
+				"transcriptTimeline");
+		assertThat(snapshot).hasSize(6);
+		for (int index = 0; index < snapshot.size(); index++) {
+			Object copied = snapshot.get(index);
+			Object original = local.get(index);
+			assertThat(copied).isNotSameAs(original);
+			Object copiedText = org.springframework.test.util.ReflectionTestUtils.getField(copied, "text");
+			Object originalText = org.springframework.test.util.ReflectionTestUtils.getField(original, "text");
+			if (originalText != null) {
+				assertThat(copiedText).isNotSameAs(originalText);
+				assertThat(((StringBuilder) copiedText).toString())
+						.isEqualTo(((StringBuilder) originalText).toString());
+			}
+			assertThat(org.springframework.test.util.ReflectionTestUtils.getField(copied, "startedAt"))
+					.isEqualTo(org.springframework.test.util.ReflectionTestUtils.getField(original, "startedAt"));
+			assertThat(org.springframework.test.util.ReflectionTestUtils.getField(copied, "lastFrameAt"))
+					.isEqualTo(org.springframework.test.util.ReflectionTestUtils.getField(original, "lastFrameAt"));
+		}
+		Object copiedText = org.springframework.test.util.ReflectionTestUtils.getField(snapshot.getFirst(), "text");
+		((StringBuilder) copiedText).append("-mutated");
+		org.springframework.test.util.ReflectionTestUtils.setField(snapshot.getFirst(), "entryId", "mutated");
+		org.springframework.test.util.ReflectionTestUtils.setField(snapshot.getFirst(), "messageBoundary", true);
+		assertThat(((StringBuilder) org.springframework.test.util.ReflectionTestUtils.getField(local.getFirst(),
+				"text")).toString()).isEqualTo("正文");
+		assertThat(org.springframework.test.util.ReflectionTestUtils.getField(local.getFirst(), "entryId")).isNull();
+		assertThat(org.springframework.test.util.ReflectionTestUtils.getField(local.getFirst(), "messageBoundary"))
+				.isEqualTo(false);
+		assertThat(churn.get()).isEqualTo(5);
+	}
+
+	@Test
+	void archiveTimelineNonGenerationFailureDoesNotFallbackToLocalSnapshot() {
+		ControllableFrameStore controlled = new ControllableFrameStore();
+		controlled.respond(() -> new FrameStore.ReadResult(archivedReasoningAndTool("call-degraded-local"), true,
+				false, 0L, 0L));
+		SseChatEmitter emitter = newEmitter(controlled);
+		emitter.reasoningDelta("r".repeat(311));
+		emitter.isTextStarted();
+		emitter.delta("正文");
+
+		String archivedFullText;
+		List<String> messages;
+		try (CapturedEmitterLogs captured = new CapturedEmitterLogs()) {
+			archivedFullText = emitter.archivedTranscriptFullText();
+			messages = captured.messages();
+		}
+
+		assertThat(archivedFullText).isNull();
+		assertThat(controlled.statusReads()).isEqualTo(1);
+		assertThat(messages).anyMatch(message -> message.contains("transcript timeline archive metadata incomplete")
+				&& message.contains("degraded=true") && message.contains("truncated=false"));
+		assertThat(messages).noneMatch(message -> message.contains("using local transcript snapshot")
+				|| message.contains("transcript archive timeline generation changed")
+				|| message.contains("transcript archive timeline accepted"));
 	}
 
 	@Test

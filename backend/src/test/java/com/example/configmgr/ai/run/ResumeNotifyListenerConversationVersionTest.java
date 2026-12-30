@@ -1,5 +1,9 @@
 package com.example.configmgr.ai.run;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
@@ -15,10 +19,14 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.SessionPurgedException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -52,6 +60,43 @@ class ResumeNotifyListenerConversationVersionTest {
         public void requireCurrentConversationVersion(String sessionId, long tenantId, long userId) {
             throw AiConversationVersionException.unsupported(sessionId);
         }
+    }
+
+    private static final class FailingReadStore extends InMemoryRunStore {
+
+        @Override
+        public RunSnapshot get(String runId, long tenantId, long userId) {
+            throw new AiStateUnavailableException("redis down");
+        }
+    }
+
+    private static final class PurgedStore extends InMemoryRunStore {
+
+        @Override
+        public void requireCurrentConversationVersion(String sessionId, long tenantId, long userId) {
+            throw new SessionPurgedException(sessionId);
+        }
+    }
+
+    private static RecoveryWorkQueue offeringQueue() {
+        RecoveryWorkQueue queue = mock(RecoveryWorkQueue.class);
+        when(queue.offerIfAbsent(any(), anyString(), any())).thenReturn(RecoveryOfferResult.offered());
+        when(queue.offer(any(), anyString(), any())).thenReturn(RecoveryOfferResult.offered());
+        return queue;
+    }
+
+    private static ListAppender<ILoggingEvent> attachLogs(Logger logger) {
+        logger.setLevel(Level.DEBUG);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        return logs;
+    }
+
+    private static void detachLogs(Logger logger, ListAppender<ILoggingEvent> logs) {
+        logger.detachAppender(logs);
+        logs.stop();
+        logger.setLevel(null);
     }
 
     private static ResumeService service(RunStore store) {
@@ -91,17 +136,98 @@ class ResumeNotifyListenerConversationVersionTest {
         ResumeNotifyListener listener = new ResumeNotifyListener(bus, mock(ResumeNotifyTruth.class),
                 mock(ResumeNotifyTrigger.class));
         listener.setResumeServiceForTest(service(store));
-        RecoveryWorkQueue queue = mock(RecoveryWorkQueue.class);
-        when(queue.offerIfAbsent(any(), anyString(), any())).thenReturn(
-                RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_CHAINS, "version"));
-        when(queue.offer(any(), anyString(), any())).thenReturn(
-                RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_CHAINS, "version"));
+        RecoveryWorkQueue queue = offeringQueue();
         listener.setRecoveryWorkQueueForTest(queue);
-
-        listener.isRegistered(IDENTITY, RUN_ID, OWNER, EPOCH);
+        Logger logger = (Logger) LoggerFactory.getLogger(ResumeNotifyListener.class);
+        ListAppender<ILoggingEvent> logs = attachLogs(logger);
+        try {
+            assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, EPOCH)).isFalse();
+        } finally {
+            detachLogs(logger, logs);
+        }
 
         verify(queue, never()).offerIfAbsent(any(), anyString(), any());
         verify(queue, never()).offer(any(), anyString(), any());
+        assertThat(logs.list).anyMatch(event -> event.getLevel() == Level.WARN
+                && event.getFormattedMessage().contains("resume notify registration pending: verification offer rejected"));
+    }
+
+    @Test
+    void missingSnapshotRegistrationUsesDebugWithoutOfferOrWarn() {
+        InMemoryRunStore store = new InMemoryRunStore();
+        AtomicReference<Consumer<String>> callback = new AtomicReference<>();
+        ResumeNotifyTruth truth = mock(ResumeNotifyTruth.class);
+        ResumeNotifyTrigger trigger = mock(ResumeNotifyTrigger.class);
+        ResumeNotifyListener listener = new ResumeNotifyListener(bus(callback), truth, trigger);
+        listener.setResumeServiceForTest(service(store));
+        RecoveryWorkQueue queue = offeringQueue();
+        listener.setRecoveryWorkQueueForTest(queue);
+        Logger logger = (Logger) LoggerFactory.getLogger(ResumeNotifyListener.class);
+        ListAppender<ILoggingEvent> logs = attachLogs(logger);
+        try {
+            assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, EPOCH)).isFalse();
+            assertThat(callback.get()).isNotNull();
+            callback.get().accept(RUN_ID);
+
+            verify(queue, never()).offerIfAbsent(any(), anyString(), any());
+            verify(queue, never()).offer(any(), anyString(), any());
+            verifyNoInteractions(truth, trigger);
+            assertThat(logs.list).noneMatch(event -> event.getLevel() == Level.WARN);
+            assertThat(logs.list).anyMatch(event -> event.getLevel() == Level.DEBUG
+                    && event.getFormattedMessage().contains("snapshot missing"));
+        } finally {
+            detachLogs(logger, logs);
+        }
+    }
+
+    @Test
+    void snapshotReadFailureRegistrationKeepsWarnAndDoesNotOffer() {
+        FailingReadStore store = new FailingReadStore();
+        ResumeNotifyListener listener = new ResumeNotifyListener(bus(new AtomicReference<>()),
+                mock(ResumeNotifyTruth.class), mock(ResumeNotifyTrigger.class));
+        listener.setResumeServiceForTest(service(store));
+        RecoveryWorkQueue queue = offeringQueue();
+        listener.setRecoveryWorkQueueForTest(queue);
+        Logger listenerLogger = (Logger) LoggerFactory.getLogger(ResumeNotifyListener.class);
+        Logger serviceLogger = (Logger) LoggerFactory.getLogger(ResumeService.class);
+        ListAppender<ILoggingEvent> listenerLogs = attachLogs(listenerLogger);
+        ListAppender<ILoggingEvent> serviceLogs = attachLogs(serviceLogger);
+        try {
+            assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, EPOCH)).isFalse();
+
+            verify(queue, never()).offerIfAbsent(any(), anyString(), any());
+            verify(queue, never()).offer(any(), anyString(), any());
+            assertThat(serviceLogs.list).anyMatch(event -> event.getLevel() == Level.WARN
+                    && event.getFormattedMessage().contains("background conversation version snapshot read failed runId=" + RUN_ID));
+            assertThat(listenerLogs.list).anyMatch(event -> event.getLevel() == Level.WARN
+                    && event.getFormattedMessage().contains("resume notify registration pending: verification offer rejected"));
+        } finally {
+            detachLogs(listenerLogger, listenerLogs);
+            detachLogs(serviceLogger, serviceLogs);
+        }
+    }
+
+    @Test
+    void purgedSessionRegistrationKeepsWarnAndDoesNotOffer() {
+        PurgedStore store = new PurgedStore();
+        seeded(store);
+        ResumeNotifyListener listener = new ResumeNotifyListener(bus(new AtomicReference<>()),
+                mock(ResumeNotifyTruth.class), mock(ResumeNotifyTrigger.class));
+        listener.setResumeServiceForTest(service(store));
+        RecoveryWorkQueue queue = offeringQueue();
+        listener.setRecoveryWorkQueueForTest(queue);
+        Logger logger = (Logger) LoggerFactory.getLogger(ResumeNotifyListener.class);
+        ListAppender<ILoggingEvent> logs = attachLogs(logger);
+        try {
+            assertThat(listener.isRegistered(IDENTITY, RUN_ID, OWNER, EPOCH)).isFalse();
+
+            verify(queue, never()).offerIfAbsent(any(), anyString(), any());
+            verify(queue, never()).offer(any(), anyString(), any());
+            assertThat(logs.list).anyMatch(event -> event.getLevel() == Level.WARN
+                    && event.getFormattedMessage().contains("resume notify registration pending: verification offer rejected"));
+        } finally {
+            detachLogs(logger, logs);
+        }
     }
 
     @Test

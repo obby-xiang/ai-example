@@ -62,7 +62,7 @@ class ResumeNotifyListenerTest {
 
     @BeforeEach
     void allowCurrentConversationVersion() {
-        when(this.versionService.isConversationVersionCurrent(anyString(), anyLong(), anyLong())).thenReturn(true);
+        when(this.versionService.conversationVersionStatus(anyString(), anyLong(), anyLong())).thenReturn("CURRENT");
     }
 
     private ResumeNotifyListener newListener(ResumeNotifyBus targetBus, ResumeNotifyTruth targetTruth,
