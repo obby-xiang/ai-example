@@ -1490,3 +1490,48 @@
 - 真实模型 `deepseek/deepseek-flash` 回归：**NOT_RUN**；不得用本批定向单测外推真实回归通过。
 - 既有未修复基线不计入本批通过：后端相邻 `GenerativeFormGateTest` 10 项失败、`RunStoreSlidingTtlTest` 1 项错误；前端 `parts-reducer.spec.ts` 4 项失败与宽泛面板套件 94 项既有失败；本批未修改这些失败路径。
 - 未绑定临时文件手动删除/替换后的回收依赖后端 TTL 与孤儿扫描，本批未改 TTL/清理实现；真实回收时序 **NOT_RUN**。
+
+## 55. 导入数据边界真实模型 + Chromium 回归（ai-submission-data-boundary，2026-12-31）
+
+本节登记提交 `81ef7b65277135d9217e7da214c30844f389bb82` 后的真实模型 + 真实 Chromium（Playwright）回归结果；证据目录 `<EVIDENCE>/real-browser/`，详见 `report.md`、`summary.json`、`logs/`、`rounds/<轮次>/result.json`、`oracle.json`、`history.json`、`*-sse-capture.json` 及逐连接原始 SSE `*-conn-*.txt` 与截图。`<EVIDENCE>/real-browser/k3-evidence-review.md` 要求收窄计数口径，本节与仓外 `report.md` 均按“7/7 场景 PASS，共 137 项检查 = 136 项 PASS + 1 项 NOTE（空 events 重连观察），未发现产品缺陷”登记；原始 oracle 未修改。
+
+### 55.1 环境与启动证据
+
+- 身份自证：`agentId/usageAgentId=agent-301`、`modelAlias/usageModel=DeepSeek/deepseek-flash`、`usageTime=1798692453753`（本机 2026-12-31 12:47:35 +0800）。
+- 真实环境：worktree `ai-submission-data-boundary`（HEAD `81ef7b65`、clean），用当前 HEAD 构建 worktree `backend/target/config-mgr.jar`（IDEA Maven `-o -q -s maven-settings.xml -DskipTests package`，未 clean）；按历史启动脚本加载 `model.env`（未读取/打印/复制其内容），`PREVIEW_DB_URL` 显式指向固定 htax 库 `backend/data/config_mgr_db_htax_20261203_0021_v1`（worktree 缺该库文件，实际连接主仓固定库，应用正常写入）；后端 8081、前端 5202、Redis 6379、DeepSeek `deepseek` / `deepseek-flash`、`keyRef=ENV`。本回归只验证，不改生产/测试代码、不提交、不手工改 DB/Redis、不用 CU/子 agent。
+- 启动日志 `<EVIDENCE>/real-browser/logs/backend-final-regression.log`（2030 行）：默认 profile；Hikari/Flyway `jdbc:h2:file:...config_mgr_db_htax_20261203_0021_v1`；`Successfully validated 12 migrations`、`Current version of schema "PUBLIC": 12`、`Schema "PUBLIC" is up to date`；`Tomcat started on port 8081 (http)`；`Started ConfigMgrApplication`；`AI provider runtime assembled provider=deepseek model=deepseek-flash`；无 `FlywayException`、Schema-validation 失败、`AI_KEY_MISSING`、`Connection refused`。
+- 健康检查 `logs/health.json` 与 `logs/health-final.json`：`available:true`、`code:AI_AVAILABLE`、`model:deepseek-flash`、provider `deepseek`、`keyRef=ENV`、`redis.available:true`；`http://127.0.0.1:5202/` 与代理 `/api/ai/tools` 均 200。前端日志 `logs/frontend-final-regression.log`（11 行）：`VITE v6.4.4 ready`、`Local: http://localhost:5202/`，无 Vite/代理错误。
+
+### 55.2 正式轮次结果（7/7 场景 PASS）
+
+| 轮次 | 场景 | 任务/run | 结果摘要 | 证据 |
+| --- | --- | --- | --- | --- |
+| CORE-1 | 5 选 1 部分 ZIP→删除替换完整 5 文件 ZIP | task #2310 / run `2983f371-91e4-46bb-b1f6-fcb69f286535` | 27/27 PASS；部分 ZIP confirm 400、卡可编辑、pending PENDING/run SUSPENDED、无 done、无正式文件/submittedValues；完整 ZIP 200 受理、5 正式文件、快照 serverFiles=5、预检 job **#1827 COMPLETED errorCount 0**；attempt `e050e711...`→`069dd36b...` | `rounds/CORE-1/` |
+| CORE-2 | 同上 | task #2311 / run `15cc651f-4464-4ca7-9df4-069428d3f574` | 27/27 PASS；部分 400→完整 200；attempt `ae361c5b...`→`e68bc4e0...`；job **#1828 COMPLETED errorCount 0** | `rounds/CORE-2/` |
+| CORE-3 | 同上 | task #2312 / run `7f68579b-c833-467c-a054-53789f837fc5` | 27/27 PASS；部分 400→完整 200；attempt `0e964e0f...`→`6afb4d05...`；job **#1829 COMPLETED errorCount 0** | `rounds/CORE-3/` |
+| BOUNDARY-CANCEL | 部分 ZIP 400 后取消 | task #2313 / run `9f615621-9e8d-4e34-b326-c91fd16e0e3c` | 12/12 PASS；cancel `/api/ai/confirm approved=false` 200 `REJECTED`；pending `REJECTED/outcome=rejected/executed=false`；part rejected 无 submittedValues；只读卡 0 文件；无任务文件/作业；临时 candidate key 不存在、存储无新增；done(cancelled=true) | `rounds/BOUNDARY-CANCEL/` |
+| BOUNDARY-STOP | 部分 ZIP 400 后停止 | task #2314 / run `d965f61b-2e79-45e3-a0ea-9546f375e8dd` | 13/13 PASS；stop 按钮可见可用；`/api/ai/cancel/<runId>` 200 `cancelled:true`；pending `CANCELLED/outcome=cancelled/executed=false`；part cancelled 无 submittedValues；只读卡 0 文件；无任务文件/作业；临时 candidate key 不存在、存储无新增 | `rounds/BOUNDARY-STOP/` |
+| BOUNDARY-REFRESH | 部分 ZIP 400 后 F5 刷新再重选 | task #2317 / run `6f5b16fe-3d7f-4bc4-95ef-bdfc54e3c16b` | **18 PASS + 1 NOTE（空 events 重连观察）**；刷新后卡可编辑 0/5 空草稿、pending `PENDING`、run `SUSPENDED`、part pending/requiresAction 无 submittedValues、无正式文件/快照、临时 key 不存在；切 ZIP 重选完整 5 文件 ZIP 后 200 受理、5 正式文件、快照 serverFiles=5、job **#1832 COMPLETED errorCount 0**；done | `rounds/BOUNDARY-REFRESH/` |
+| BOUNDARY-ACCEPTED-EXEC-FAIL | 完整覆盖 ZIP 受理后预检执行失败 | task #2319 / run `75f82160-14c4-4a05-9b3e-908f38a00a00` | 12/12 PASS；无效工作簿 ZIP 覆盖 5 项被 200 受理；5 正式文件；预检 job **#1834 FAILED errorCount 5**；只读卡保留 1 文件 `full-5-badexec.zip`（已上传）；`submittedValues.serverFiles=5`、pending `preflight.submission.serverFiles=5`、history 含 serverFiles；无提交/取消按钮；done | `rounds/BOUNDARY-ACCEPTED-EXEC-FAIL/` |
+
+- 计数口径（K3 证据审核修正）：正式 **7/7 场景 PASS**；共 **137 项检查 = 136 项 PASS + 1 项 NOTE**（27×3 + 12 + 13 + 18 + 12 = 136 PASS；`BOUNDARY-REFRESH` 的 1 项为 `sseEvidenceComplete:NOTE(conn-8-events:empty-body...)`，对应刷新后 1 条 `events?lastSeq=82` 空重连流：status 200、complete=true、约 2ms、无回放帧，属于正常重连/采集注记，不计为 PASS，不是产品断言失败）；**未发现产品缺陷**。
+- 核心 3 轮共同验证：真实模型（`deepseek/deepseek-flash`）创建导入任务并选择 5 个配置项 `MERP_HTAX_SS_010/020/030/040/115`；真实 file input 选择仅含 1 个匹配 Excel 的部分 ZIP，`POST /api/files` 后 `POST /api/ai/confirm` 返回 400（`BAD_REQUEST`，后端 WARN `Import candidate rejected ... The ZIP archive must cover every selected configuration code`）；卡片可编辑（文件状态“待上传”、全局“请求参数不合法”、submit/cancel/remove 可用）、pending 条目 `PENDING`、pending API `status=PENDING`、run `SUSPENDED`、part `pending/requiresAction=true` 且无 `submittedValues`、无 `done` 帧；正式任务文件 0、无 `preflight.submission`、confirmed 无新增；临时 candidate key 清理、存储无新增。删除并重选完整 5 文件 ZIP 后新 attempt、候选无 `serverFiles` 且只含临时 fileId；确认 200 `accepted:true`，受理后 pending `preflight.submission.serverFiles=5`、正式任务文件 5 行，最终 done、预检作业 COMPLETED/errorCount 0、`submittedValues.serverFiles=5`、history 含 serverFiles 且不含临时 fileId。
+- 边界 4 轮：取消（task 2313）与停止（task 2314）均清空本地草稿并进入只读/取消收口，pending 分别 `REJECTED`/`CANCELLED`、part 无 submittedValues、无正式文件/作业、临时 key 不存在、存储无新增；F5 刷新（task 2317）恢复为空可编辑 `0/5`、pending/run 保持 `PENDING`/`SUSPENDED`、无提交值，重选完整 ZIP 后 200 受理并成功进入预检；受理后执行失败（task 2319）以无效工作簿字节构造完整覆盖 ZIP 自然触发，受理后 5 正式文件、预检 job #1834 `FAILED/errorCount=5`，但 `submittedValues.serverFiles=5`、pending `preflight.submission.serverFiles=5`、history 含 serverFiles，只读快照完整保留（只读卡显示归档文件 `full-5-badexec.zip` 已上传，无提交/取消按钮）。
+- 调试/探针边界：#2305–#2309 为探针/驱动调试（其中 #2308 暴露的是驱动断言取错 `runs/current` 与等待过短），#2315/#2316 为 F5 采集复跑，#2318 为执行失败首次脚本断言误期望只读卡显示 5 个 server 行（实际按设计显示归档 ZIP 1 行，快照 serverFiles 仍 5）；均不计入正式 7 轮，未修改生产/测试代码。
+
+### 55.3 运行日志与错误分类
+
+- 后端全量 2030 行：**WARN 20 条、ERROR 10 条**（另有启动 JVM `WARNING: Using incubator modules` 1 行，非业务告警）：
+  - WARN 10 条 `ImportSubmissionService : Import candidate rejected ...`：部分 ZIP 400 预期拒绝，根因 `CodedIllegalArgumentException: The ZIP archive must cover every selected configuration code`（覆盖全部正式/调试 400 提交）；
+  - WARN 10 条 `org.apache.poi...ZipPackage : Error in zip file ...xlsx` + ERROR 10 条 `PrecheckJobRunner : Precheck item failed defCode=...`：均为“受理后执行失败”自然场景的无效工作簿（2 次尝试 × 5 个配置项，根因 `NotOfficeXmlFileException` / `Caused by: ZipException: Cannot find zip signature within the file`），其中最终正式轮次 task #2319/job #1834；
+  - 其余 0 ERROR；`FlywayException`、`AI_KEY_MISSING`、`Connection refused` 均 0 命中。
+- 浏览器：7 个正式轮次 `pageerror=0`；含部分 ZIP 400 的 6 轮 console error 各 3 条，均为预期 `Failed to load resource ... 400` 与 `[ui] caught error ApiError ... BAD_REQUEST status: 400`；受理后执行失败轮次 console=0。每轮 SSE 原始连接、history、pending/run、任务文件状态、截图与模型最终回复均已保存到 `rounds/<轮次>/`。
+- 服务清理：回归结束已停止本批前后端，`netstat -ano` 确认 8081/5202 无 LISTEN；worktree `git status --short` 为空、HEAD 仍 `81ef7b65`；未手工修改 DB/Redis。
+
+**NOT_RUN（§55）**：
+- 真实 MySQL/业务库（本回归使用历史固定 H2 htax 库）：**NOT_RUN**。
+- 真实 Redis Cluster / 多实例随机路由 / 滚动部署 / 实例扩缩容：**NOT_RUN**。
+- 进程崩溃、强杀、租约过期接管、后端重启恢复与真实调度崩溃恢复：**NOT_RUN**。
+- 全量前后端测试、lint、build、E2E、GitHub Workflow/CI：**NOT_RUN**；非 Chromium 浏览器：**NOT_RUN**。
+- 手动删除/替换未绑定临时文件的真实 TTL/孤儿扫描回收时序：**NOT_RUN**。
+- 以上定向真实回归结果不外推为全量、真实 MySQL、Cluster、多实例、崩溃恢复或 CI 通过。

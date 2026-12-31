@@ -786,6 +786,51 @@
           "reason": "提交官逐文件逐 hunk 复核最终暂存区 41 文件（30 v4 covered 文件+11 测试文件排除），范围与 task1/task2 独立审查及 K3 终审 APPROVED 一致；后端 fix3b-final-targeted.log 82/82（0F/0E/0S BUILD SUCCESS exit_code=0）、fix3b-metadata-cleanup-related.log 16/16、前端 task2-cleanup-final-targeted.log 135/135（24+84+13+14）、task2-cleanup-typecheck.log exit_code=0、commit-compile.log 422 源文件 BUILD SUCCESS exit_code=0；IDEA Formatter 20 文件扫描/格式化且 4 文件仅空白缩进变化、主仓哈希不变；真实浏览器/HTTP/SSE/MySQL/崩溃恢复/Cluster/多实例/全量测试/IDEA Inspect/CI 均 NOT_RUN 且未外推通过；ledger 末尾追加 1 条且指纹与最终暂存一致（sha256:1e214de3...）。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:bc424b0be94eb82d56ab4f802c914d062929c25212cdedbf682eb4a2987f263e",
+      "status": "reviewed",
+      "reason": "提交官 agent-301（DeepSeek/deepseek-flash）逐行复核暂存区唯一 covered 文件 docs/test-cases/ai-conversation-create-task.md：仅末尾追加 §55（+45 行、0 删除，§1-§54 未改），记录 81ef7b65 后真实模型 + Chromium 回归；按 <EVIDENCE>/real-browser/k3-evidence-review.md 收窄计数为 7/7 场景 PASS、137 项检查=136 PASS+1 NOTE（空 events 重连观察）、未发现产品缺陷，未写 137/137 全部 PASS；仓外 real-browser/report.md 同步修正计数措辞且原始 oracle 未改；文档包含核心 3 轮、取消/停止/F5/执行失败 4 轮、预检作业 #1827-#1829/#1832/#1834、WARN20/ERROR10 预期分类、pageerror0、健康与端口清理及真实 MySQL/Cluster/崩溃/全量/CI/TTL 等 NOT_RUN；本批仅文档，无生产/测试代码/配置变更。",
+      "reviewedAt": "2026-12-31T13:06:30+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐行复核唯一 hunk @@ -1490,3 +1490,48 @@：仅末尾追加 §55（45 行、0 删除、0 改旧行），§1-§54 未变；§55.1 登记身份、环境与启动证据（默认 profile、固定 htax JDBC、Flyway 12/up to date、Tomcat 8081、Started、provider deepseek/deepseek-flash、健康 available/keyRef ENV/redis、前端与代理 200）；§55.2 登记 CORE-1/2/3 与 BOUNDARY-CANCEL/STOP/REFRESH/ACCEPTED-EXEC-FAIL 七轮结果与任务/run/预检 job 编号，明确 7/7 场景 PASS、137 项检查=136 PASS+1 NOTE（BOUNDARY-REFRESH 空 events 重连观察，不计 PASS）、未发现产品缺陷，并保留调试/探针轮次边界；§55.3 登记 WARN20（10 Import candidate rejected 400 预期 + 10 ZipPackage 无效工作簿）与 ERROR10（PrecheckJobRunner 两次失败×5 项）分类、pageerror0、预期 400 console、端口 8081/5202 清理与 worktree clean；NOT_RUN 覆盖真实 MySQL、Redis Cluster/多实例/滚动、崩溃恢复、全量测试/lint/build/CI、非 Chromium 浏览器与真实 TTL/孤儿扫描；使用 <EVIDENCE> 占位与仓内相对路径，无本机绝对路径或用户名。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅追加测试文档 §55 与 ledger，未改 pom.xml、package.json、锁文件或任何源码，无新增/升级依赖；§55 登记的真实回归复用既有 Playwright/Chromium、固定 htax 库、Redis 6379 与既有前后端链路，未引入新库或替代实现。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无 Java 源码变更，不涉及方法规模、命名、注解、格式化或编译状态；§55 仅登记既有后端导入受理/预检失败行为与日志证据，未改任何 Java 文件，无需 IDEA Reformat 或编译门禁。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "无生产日志、异常处理或配置代码变更；§55.3 如实记录 backend-final-regression.log 的 WARN20（部分 ZIP 400 的 Import candidate rejected 与无效工作簿 ZipPackage）与 ERROR10（两次自然失败预检 PrecheckJobRunner 各 5 项）、无 FlywayException/AI_KEY_MISSING/Connection refused、前端 pageerror0 与预期 400 console，未修改生产日志或异常分支。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无前端组件、文案或交互代码变更；§55 仅记录真实 Chromium 中既有导入准备卡在部分 ZIP 400 后可编辑、取消/停止清草稿、F5 刷新后空草稿可重选、受理后失败保留只读快照等验收结果，未修改卡面、导出或已决卡提示。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "无协议、SSE、Redis 或并发实现变更；§55 登记真实触发下 pending/run 的 PENDING/SUSPENDED、取消 REJECTED、停止 CANCELLED、受理后快照与预检失败保留，以及临时 candidate key 清理只读检查；真实 Redis Cluster、多实例、滚动部署与崩溃恢复均明确 NOT_RUN，未修改协议或并发代码。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无 UTF-8 编解码、SSE 帧解析或截断实现变更；§55 为 UTF-8 中文文档且使用 <EVIDENCE> 占位与仓内相对路径，无本机绝对路径或用户名；记录原始 SSE 连接完整性并把 F5 空 events 重连流如实计为 NOTE，未修改流解析、代理对或字素处理实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官逐 hunk 复核最终暂存区唯一文档 §55（+45 行、0 删除）及 ledger 末尾追加 1 条；按 <EVIDENCE>/real-browser/k3-evidence-review.md 要求将计数从原表述收窄为 7/7 场景 PASS、137 项检查=136 PASS+1 NOTE（空 events 重连观察）、未发现产品缺陷（27×3+12+13+18+12=136 PASS，BOUNDARY-REFRESH 1 项 NOTE），并同步修正仓外 report.md 的同类表述、原始 oracle 未改；核对真实回归核心 3 轮、取消/停止/F5/执行失败 4 轮、预检 job #1827/#1828/#1829/#1832/#1834、WARN20/ERROR10 预期分类、pageerror0、健康与端口 8081/5202 无 LISTEN；真实 MySQL/Cluster/崩溃/全量/CI/TTL 等 NOT_RUN 如实保留；ledger 指纹与最终暂存一致（sha256:bc424b0b...）；本批无代码/测试/配置变化，无规格变化。"
+        }
+      }
     }
   ]
 }
