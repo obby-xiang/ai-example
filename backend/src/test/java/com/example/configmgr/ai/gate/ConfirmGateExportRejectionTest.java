@@ -41,6 +41,8 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -87,13 +89,8 @@ class ConfirmGateExportRejectionTest {
         when(this.cancellations.cancelState(anyString()))
                 .thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
         when(this.draftStore.read(SESSION_ID, RUN_ID)).thenReturn(this.current);
-        when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID))
-                .thenReturn(new ExportFilterDraftStore.Draft(this.current.items(), 5L));
         when(this.preflight.inspect(anyString(), anyString(), any(), any())).thenReturn(
                 new ToolPreflightService.PreflightReport(true, Map.of(), List.of(), "valid", null, "", null, "valid"));
-        when(this.draftStore.write(org.mockito.ArgumentMatchers.eq(SESSION_ID),
-                org.mockito.ArgumentMatchers.eq(RUN_ID), org.mockito.ArgumentMatchers.anyList()))
-                .thenAnswer(invocation -> new ExportFilterDraftStore.Draft(invocation.getArgument(2), 5L));
         doAnswer(invocation -> {
             PendingToolCall target = invocation.getArgument(0);
             ExportFilterDraftStore.Draft draft = invocation.getArgument(2);
@@ -117,10 +114,6 @@ class ConfirmGateExportRejectionTest {
         PendingToolCall pending = this.store.pending(RUN_ID, TOOL_CALL_ID);
         pending.setArguments(arguments(List.of(), 4L));
         this.store.putPending(RUN_ID, pending);
-        when(this.draftStore.write(SESSION_ID, RUN_ID, List.of()))
-                .thenReturn(new ExportFilterDraftStore.Draft(List.of(), 5L));
-        when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID))
-                .thenReturn(new ExportFilterDraftStore.Draft(List.of(), 5L));
         when(this.preflight.inspect(anyString(), anyString(), any(), any())).thenReturn(
                 new ToolPreflightService.PreflightReport(true, Map.of(), List.of(), "valid", null, "", null, "valid"));
         ExportJobInput empty = new ExportJobInput(TASK_ID, List.of(), 4L,
@@ -129,8 +122,9 @@ class ConfirmGateExportRejectionTest {
         ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准", empty);
 
         assertThat(submission.outcome()).as("双方空表 ⇒ 合法明确不筛选").isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        verify(this.draftStore).write(SESSION_ID, RUN_ID, List.of());
-        verify(this.draftStore).confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID);
+        assertNoDraftStoreWrite();
+        assertThat(this.store.lastExportDraft).isEqualTo(new ExportFilterDraftStore.Draft(List.of(), 5L));
+        assertNoEarlyConfirmInvocation();
         assertThat(this.store.exportDecisionCalls).as("EXPORT 批准必须走五键原子决策").isEqualTo(1);
         assertThat(this.store.genericDecisionCalls).isZero();
     }
@@ -152,7 +146,7 @@ class ConfirmGateExportRejectionTest {
                 .isInstanceOf(RunContextRefresher.ExportFilterDraftWriteException.class)
                 .hasCauseInstanceOf(IllegalArgumentException.class);
         verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
-        verify(this.draftStore, never()).confirm(anyString(), anyString(), anyString());
+        assertNoEarlyConfirmInvocation();
         assertThat(this.store.exportDecisionCalls).isZero();
     }
 
@@ -166,7 +160,7 @@ class ConfirmGateExportRejectionTest {
                 .isInstanceOf(RunContextRefresher.ExportFilterDraftWriteException.class)
                 .hasCauseInstanceOf(IllegalArgumentException.class);
         verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
-        verify(this.draftStore, never()).confirm(anyString(), anyString(), anyString());
+        assertNoEarlyConfirmInvocation();
         assertThat(this.store.exportDecisionCalls).isZero();
     }
 
@@ -192,8 +186,6 @@ class ConfirmGateExportRejectionTest {
                 ToolPreflightService.exportFingerprint(TASK_ID, currency));
         when(this.preflight.inspect(anyString(), anyString(), any(), any())).thenReturn(
                 new ToolPreflightService.PreflightReport(true, Map.of(), List.of(), "valid", null, "", null, "valid"));
-        when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID))
-                .thenReturn(new ExportFilterDraftStore.Draft(currency, 5L));
         assertThat(this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准", same).outcome())
                 .as("同长同 defCode ⇒ 正常进入批准路径")
                 .isEqualTo(ConfirmGate.Outcome.ACCEPTED);
@@ -238,8 +230,6 @@ class ConfirmGateExportRejectionTest {
         real.setExportFilterOptionService(optionService);
         real.setExportFilterDraftStore(this.draftStore);
         this.gate.setPreflight(real);
-        when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID))
-                .thenReturn(new ExportFilterDraftStore.Draft(this.current.items(), 5L));
         ExportJobInput input = new ExportJobInput(TASK_ID, this.current.items(), this.current.revision(),
                 ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
 
@@ -268,7 +258,7 @@ class ConfirmGateExportRejectionTest {
         assertThat(rejected.getArguments()).isEqualTo(original);
         verify(this.draftStore, never()).read(anyString(), anyString());
         verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
-        verify(this.draftStore, never()).confirm(anyString(), anyString(), anyString());
+        assertNoEarlyConfirmInvocation();
         assertThat(this.store.exportDecisionCalls).isZero();
         assertThat(this.store.genericDecisionCalls).isEqualTo(1);
     }
@@ -286,7 +276,7 @@ class ConfirmGateExportRejectionTest {
         assertThat(rejected.getArguments()).isEqualTo(original);
         verify(this.draftStore, never()).read(anyString(), anyString());
         verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
-        verify(this.draftStore, never()).confirm(anyString(), anyString(), anyString());
+        assertNoEarlyConfirmInvocation();
     }
 
     @Test
@@ -306,17 +296,15 @@ class ConfirmGateExportRejectionTest {
         assertThat(rejected.getArguments()).isEqualTo(original);
         verify(this.draftStore, never()).read(anyString(), anyString());
         verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
-        verify(this.draftStore, never()).confirm(anyString(), anyString(), anyString());
+        assertNoEarlyConfirmInvocation();
     }
 
     @Test
-    void approvalStillConfirmsTheWrittenDraft() throws Exception {
+    void approvalWritesDraftAndPassesValidatedPayloadToAtomicDecision() throws Exception {
         List<ExportJobInput.Item> edited = List.of(new ExportJobInput.Item("CURRENCY",
                 Map.of("code", "EUR", "name", "欧元")));
         ExportJobInput input = new ExportJobInput(TASK_ID, edited, this.current.revision(),
                 ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
-        ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(edited, 5L);
-        when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID)).thenReturn(confirmed);
         when(this.preflight.inspect(anyString(), anyString(), any(), any())).thenReturn(
                 new ToolPreflightService.PreflightReport(true, Map.of(), List.of(), "valid", null, "", null, "valid"));
 
@@ -326,8 +314,9 @@ class ConfirmGateExportRejectionTest {
         PendingToolCall approved = this.store.pending(RUN_ID, TOOL_CALL_ID);
         assertThat(approved.getStatus()).isEqualTo(PendingToolCall.APPROVED);
         assertThat(this.mapper.readTree(approved.getArguments()).path("revision").asLong()).isEqualTo(5L);
-        verify(this.draftStore).write(SESSION_ID, RUN_ID, edited);
-        verify(this.draftStore).confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID);
+        assertNoDraftStoreWrite();
+        assertThat(this.store.lastExportDraft).isEqualTo(new ExportFilterDraftStore.Draft(edited, 5L));
+        assertNoEarlyConfirmInvocation();
         assertThat(this.store.exportDecisionCalls).isEqualTo(1);
         assertThat(this.store.genericDecisionCalls).isZero();
     }
@@ -345,16 +334,6 @@ class ConfirmGateExportRejectionTest {
         ToolPreflightService.PreflightReport valid = new ToolPreflightService.PreflightReport(true, Map.of(),
                 List.of(), "valid", null, "", null, "valid");
         when(this.draftStore.read(SESSION_ID, RUN_ID)).thenAnswer(invocation -> this.current);
-        when(this.draftStore.write(org.mockito.ArgumentMatchers.eq(SESSION_ID),
-                org.mockito.ArgumentMatchers.eq(RUN_ID), org.mockito.ArgumentMatchers.anyList()))
-                .thenAnswer(invocation -> {
-                    this.current = new ExportFilterDraftStore.Draft(invocation.getArgument(2),
-                            this.current.revision() + 1L);
-                    return this.current;
-                });
-        when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID))
-                .thenAnswer(invocation -> new ExportFilterDraftStore.Draft(this.current.items(),
-                        this.current.revision()));
         when(this.preflight.inspect(anyString(), anyString(), any(), any())).thenReturn(invalid);
         doAnswer(invocation -> {
             PendingToolCall target = invocation.getArgument(0);
@@ -375,17 +354,22 @@ class ConfirmGateExportRejectionTest {
         assertThat(this.current.revision()).isEqualTo(4L);
         assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
         assertThat(pending.getArguments()).isEqualTo(originalArguments);
+        assertThat(this.store.exportDecisionCalls).isZero();
+        assertNoEarlyConfirmInvocation();
+        assertNoDraftStoreWrite();
 
         when(this.preflight.inspect(anyString(), anyString(), any(), any())).thenReturn(valid);
         ConfirmGate.Submission retry = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input);
 
         assertThat(retry.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        assertThat(this.current.revision()).isEqualTo(5L);
+        assertThat(this.current.revision()).isEqualTo(4L);
         PendingToolCall approved = this.store.pending(RUN_ID, TOOL_CALL_ID);
         assertThat(approved.getStatus()).isEqualTo(PendingToolCall.APPROVED);
         assertThat(this.mapper.readTree(approved.getArguments()).path("revision").asLong()).isEqualTo(5L);
-        verify(this.draftStore).write(SESSION_ID, RUN_ID, edited);
-        verify(this.draftStore).confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID);
+        assertThat(this.store.lastExportDraft).isEqualTo(new ExportFilterDraftStore.Draft(edited, 5L));
+        assertNoEarlyConfirmInvocation();
+        assertNoDraftStoreWrite();
+        assertThat(this.store.exportDecisionCalls).isEqualTo(1);
     }
 
     @Test
@@ -394,6 +378,8 @@ class ConfirmGateExportRejectionTest {
                 Map.of("code", "EUR", "name", "欧元")));
         ExportJobInput input = new ExportJobInput(TASK_ID, edited, this.current.revision(),
                 ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+        doThrow(new IllegalStateException("Confirmed export preflight failed"))
+                .when(this.preflight).refreshConfirmedExport(any(PendingToolCall.class), any(), any(), any());
 
         assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input))
                 .isInstanceOf(RunContextRefresher.ExportFilterDraftWriteException.class);
@@ -408,8 +394,6 @@ class ConfirmGateExportRejectionTest {
     void claimNullTestDoubleStillAcceptsWithoutExportPublish() throws Exception {
         ExportJobInput input = new ExportJobInput(TASK_ID, this.current.items(), this.current.revision(),
                 ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
-        when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID))
-                .thenReturn(new ExportFilterDraftStore.Draft(this.current.items(), 5L));
         this.store.returnNullClaim = true;
 
         ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准", input);
@@ -423,14 +407,12 @@ class ConfirmGateExportRejectionTest {
     void guardLostConvergesToRecordedDecisionWithoutReceipt() throws Exception {
         ExportJobInput input = new ExportJobInput(TASK_ID, this.current.items(), this.current.revision(),
                 ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
-        when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID))
-                .thenReturn(new ExportFilterDraftStore.Draft(this.current.items(), 5L));
         this.store.tryRecordDecision(RUN_ID, TOOL_CALL_ID, PendingToolCall.REJECTED);
 
         ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准", input);
 
         assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
-        verify(this.draftStore).confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID);
+        assertNoEarlyConfirmInvocation();
         assertThat(this.store.exportDecisionCalls).isEqualTo(1);
         assertThat(this.store.genericDecisionCalls).isZero();
         PendingToolCall converged = this.store.pendingRaw(RUN_ID, TOOL_CALL_ID);
@@ -443,8 +425,6 @@ class ConfirmGateExportRejectionTest {
     void guardExceptionDoesNotSendReceiptOrReturnAccepted() throws Exception {
         ExportJobInput input = new ExportJobInput(TASK_ID, this.current.items(), this.current.revision(),
                 ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
-        when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID))
-                .thenReturn(new ExportFilterDraftStore.Draft(this.current.items(), 5L));
         this.store.decisionFailure = new AiStateUnavailableException("decision guard unavailable");
 
         assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准", input))
@@ -458,8 +438,6 @@ class ConfirmGateExportRejectionTest {
     void exportDecisionUnavailableDoesNotSendReceiptOrWritePartialPending() throws Exception {
         ExportJobInput input = new ExportJobInput(TASK_ID, this.current.items(), this.current.revision(),
                 ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
-        when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID))
-                .thenReturn(new ExportFilterDraftStore.Draft(this.current.items(), 5L));
         this.store.decisionFailure = new AiStateUnavailableException("redis unavailable");
 
         assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准", input))
@@ -468,6 +446,148 @@ class ConfirmGateExportRejectionTest {
         assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).isExecuted()).isFalse();
         assertThat(this.store.exportDecisionCalls).isEqualTo(1);
         verify(this.emitter, never()).confirmDecision(any(PendingToolCall.class), anyString(), any(), anyLong());
+    }
+
+    @Test
+    void refreshPhaseValidationFailureDoesNotWriteConfirmedOrLatest() throws Exception {
+        List<ExportJobInput.Item> edited = List.of(new ExportJobInput.Item("CURRENCY",
+                Map.of("code", "EUR", "name", "欧元")));
+        ExportJobInput input = new ExportJobInput(TASK_ID, edited, this.current.revision(),
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+        doThrow(new IllegalStateException("Confirmed export preflight failed"))
+                .when(this.preflight).refreshConfirmedExport(any(PendingToolCall.class), any(), any(), any());
+
+        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input))
+                .isInstanceOf(RunContextRefresher.ExportFilterDraftWriteException.class)
+                .hasCauseInstanceOf(IllegalStateException.class);
+
+        assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(this.store.exportDecisionCalls).isZero();
+        assertThat(this.store.genericDecisionCalls).isZero();
+        assertNoEarlyConfirmInvocation();
+        assertNoDraftStoreWrite();
+        assertThat(this.current.revision()).isEqualTo(4L);
+    }
+
+    @Test
+    void approvalUsesInMemoryDraftWithoutWritingDraftBeforeDecision() throws Exception {
+        List<ExportJobInput.Item> edited = List.of(new ExportJobInput.Item("CURRENCY",
+                Map.of("code", "EUR", "name", "欧元")));
+        ExportJobInput input = new ExportJobInput(TASK_ID, edited, this.current.revision(),
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+
+        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        assertThat(this.store.lastExportDraft).isEqualTo(new ExportFilterDraftStore.Draft(edited, 5L));
+        assertNoDraftStoreWrite();
+    }
+
+    @Test
+    void guardLostDoesNotWriteDraftAndPreservesDraftRevision() throws Exception {
+        ExportJobInput input = new ExportJobInput(TASK_ID, this.current.items(), this.current.revision(),
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+        this.store.tryRecordDecision(RUN_ID, TOOL_CALL_ID, PendingToolCall.REJECTED);
+
+        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
+        assertNoDraftStoreWrite();
+        assertThat(this.current.revision()).isEqualTo(4L);
+    }
+
+    @Test
+    void decisionFailureLeavesDraftUnchangedAndSameRevisionRetrySucceeds() throws Exception {
+        List<ExportJobInput.Item> edited = List.of(new ExportJobInput.Item("CURRENCY",
+                Map.of("code", "EUR", "name", "欧元")));
+        ExportJobInput input = new ExportJobInput(TASK_ID, edited, this.current.revision(),
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+        this.store.decisionFailure = new AiStateUnavailableException("redis unavailable");
+
+        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input))
+                .isInstanceOf(AiStateUnavailableException.class);
+        assertNoDraftStoreWrite();
+        assertThat(this.current).isEqualTo(new ExportFilterDraftStore.Draft(this.current.items(), 4L));
+
+        this.store.decisionFailure = null;
+        ConfirmGate.Submission retry = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input);
+
+        assertThat(retry.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        assertNoDraftStoreWrite();
+        assertThat(this.current.revision()).isEqualTo(4L);
+        assertThat(this.store.lastExportDraft).isEqualTo(new ExportFilterDraftStore.Draft(edited, 5L));
+        PendingToolCall approved = this.store.pending(RUN_ID, TOOL_CALL_ID);
+        assertThat(approved.getStatus()).isEqualTo(PendingToolCall.APPROVED);
+        assertThat(this.mapper.readTree(approved.getArguments()).path("revision").asLong()).isEqualTo(5L);
+    }
+
+    @Test
+    void decisionFailureThenCancelOrStopLeavesDraftUnchanged() throws Exception {
+        ExportJobInput input = new ExportJobInput(TASK_ID, this.current.items(), this.current.revision(),
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+        this.store.decisionFailure = new AiStateUnavailableException("redis unavailable");
+        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input))
+                .isInstanceOf(AiStateUnavailableException.class);
+        this.store.cancelPendings(RUN_ID);
+
+        assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).getStatus()).isEqualTo(PendingToolCall.CANCELLED);
+        assertNoDraftStoreWrite();
+        assertThat(this.current.revision()).isEqualTo(4L);
+    }
+
+    @Test
+    void decisionFailureDoesNotWriteConfirmedOrLatest() throws Exception {
+        ExportJobInput input = new ExportJobInput(TASK_ID, this.current.items(), this.current.revision(),
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+        this.store.decisionFailure = new AiStateUnavailableException("redis unavailable");
+
+        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input))
+                .isInstanceOf(AiStateUnavailableException.class);
+
+        assertThat(this.store.exportDecisionCalls).isEqualTo(1);
+        assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).isExecuted()).isFalse();
+        assertNoEarlyConfirmInvocation();
+    }
+
+    @Test
+    void guardLostDuplicateDoesNotWriteConfirmedOrLatest() throws Exception {
+        ExportJobInput input = new ExportJobInput(TASK_ID, this.current.items(), this.current.revision(),
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+        this.store.tryRecordDecision(RUN_ID, TOOL_CALL_ID, PendingToolCall.REJECTED);
+
+        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
+        assertThat(this.store.exportDecisionCalls).isEqualTo(1);
+        assertThat(this.store.genericDecisionCalls).isZero();
+        assertNoEarlyConfirmInvocation();
+    }
+
+    @Test
+    void decisionFailureThenCancelOrStopLeavesNoConfirmedOrLatest() throws Exception {
+        ExportJobInput input = new ExportJobInput(TASK_ID, this.current.items(), this.current.revision(),
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+        this.store.decisionFailure = new AiStateUnavailableException("redis unavailable");
+
+        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input))
+                .isInstanceOf(AiStateUnavailableException.class);
+        this.store.cancelPendings(RUN_ID);
+
+        assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).getStatus()).isEqualTo(PendingToolCall.CANCELLED);
+        assertNoEarlyConfirmInvocation();
+    }
+
+    private void assertNoEarlyConfirmInvocation() {
+        assertThat(mockingDetails(this.draftStore).getInvocations())
+                .as("confirmed/latest 必须与批准决策同脚本原子写，校验/冲突/失败路径不得提前 confirm")
+                .noneMatch(invocation -> "confirm".equals(invocation.getMethod().getName()));
+    }
+
+    private void assertNoDraftStoreWrite() {
+        assertThat(mockingDetails(this.draftStore).getInvocations())
+                .as("draft 必须由批准决策脚本原子写，guard-lost/失败路径不得提前推进 draft revision")
+                .noneMatch(invocation -> "write".equals(invocation.getMethod().getName()));
     }
 
     private String arguments(List<ExportJobInput.Item> items, long revision) throws Exception {
@@ -487,6 +607,8 @@ class ConfirmGateExportRejectionTest {
 
         private int exportDecisionCalls;
 
+        private ExportFilterDraftStore.Draft lastExportDraft;
+
         private ToggleRunStore() {
             super(true);
         }
@@ -504,16 +626,17 @@ class ConfirmGateExportRejectionTest {
         }
 
         @Override
-        public DecisionClaim tryApplyExportDecision(String runId, PendingToolCall pending, String confirmedKey,
-                String latestKey) {
+        public DecisionClaim tryApplyExportDecision(String runId, PendingToolCall pending,
+                ExportFilterDraftStore.Draft draft, String draftKey, String confirmedKey, String latestKey) {
             this.exportDecisionCalls++;
+            this.lastExportDraft = draft;
             if (this.returnNullClaim) {
                 return null;
             }
             if (this.decisionFailure != null) {
                 throw this.decisionFailure;
             }
-            return super.tryApplyExportDecision(runId, pending, confirmedKey, latestKey);
+            return super.tryApplyExportDecision(runId, pending, draft, draftKey, confirmedKey, latestKey);
         }
     }
 }

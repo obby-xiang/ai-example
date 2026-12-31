@@ -22,6 +22,7 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.GraphemeText;
 import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -1280,11 +1281,12 @@ public class RunStore {
     /**
      * EXPORT 批准五键原子决策：pending/decided/claim/confirmed/latest 同槽。
      *
-     * <p>KEYS：pending / decided / claim / confirmed / latest；ARGV：field、完整 pending JSON、
-     * decidedValue、ttlMs、runId。复用 DECIDE_PENDING 的 PENDING 状态、执行证据与唯一 guard 判定；
-     * confirmed 缺失、损坏或无有效 TTL 时整个脚本不写任何键。guard 获胜后才从 confirmed 复制
-     * items/revision 写 latest，owner 取本次 runId/toolCallId，sequence 从现有 latest 递增（缺失从 1），
-     * latest TTL 取 {@code PTTL confirmed}。
+     * <p>KEYS：pending / decided / claim / draft / confirmed / latest；ARGV：field、完整 pending JSON、
+     * decidedValue、ttlMs、runId、已校验 draft payload。复用 DECIDE_PENDING 的 PENDING 状态、执行证据与
+     * 唯一 guard 判定；只有 guard 获胜才在同一脚本写 draft（校验 revision 为现有 draft+1）、confirmed（同一
+     * draft payload）、latest（owner 取本次 runId/toolCallId、sequence 从现有 latest 递增，缺失从 1）以及
+     * pending/decided。draft 无效/版本冲突、现有 latest 损坏或任一写失败时整体回滚，不留下本次
+     * draft/confirmed/latest/pending/decided 变更。
      */
     /**
      * EXPORT 决策/认领脚本共用的严格 JSON 与写后恢复辅助。
@@ -1566,8 +1568,8 @@ public class RunStore {
 
     private static final RedisScript<List> EXPORT_DECIDE_PENDING_SCRIPT = new DefaultRedisScript<>("""
             -- EXPORT_DECIDE_ATOMIC
-            -- KEYS: pending, decided, claim, confirmed, latest
-            -- ARGV: field, fullPendingJson, decidedValue, ttlMs, runId
+            -- KEYS: pending, decided, claim, draft, confirmed, latest
+            -- ARGV: field, fullPendingJson, decidedValue, ttlMs, runId, validatedDraftJson
             """ + EXPORT_JSON_LUA + """
             local field = ARGV[1]
             local raw = redis.call('HGET', KEYS[1], field)
@@ -1585,18 +1587,36 @@ public class RunStore {
             if redis.call('HEXISTS', KEYS[3], field) == 1 or evidence then
               return {0, '', 'CONFLICT_CLAIMED'}
             end
-            local confirmedRaw = redis.call('GET', KEYS[4])
-            if not confirmedRaw then return {0, '', 'CONFIRMED_MISSING'} end
-            local confirmedNode = json_parse_node(confirmedRaw)
-            local okc, confirmed = pcall(cjson.decode, confirmedRaw)
-            if confirmedNode == nil or not okc or type(confirmed) ~= 'table'
-                or not json_validate_draft(confirmedNode, confirmed) then
-              return {0, '', 'CONFIRMED_INVALID'}
+            local draftRaw = ARGV[6]
+            if type(draftRaw) ~= 'string' or draftRaw == '' then return {0, '', 'DRAFT_INVALID'} end
+            local draftNode = json_parse_node(draftRaw)
+            local okd, draft = pcall(cjson.decode, draftRaw)
+            if draftNode == nil or not okd or type(draft) ~= 'table'
+                or not json_validate_draft(draftNode, draft) then
+              return {0, '', 'DRAFT_INVALID'}
             end
-            local confirmedPttl = redis.call('PTTL', KEYS[4])
-            if confirmedPttl <= 0 then return {0, '', 'CONFIRMED_EXPIRED'} end
+            local draftRev = tonumber(draftNode.fields['revision'].value)
+            if draftRev == nil or draftRev < 1 or draftRev % 1 ~= 0 then
+              return {0, '', 'DRAFT_INVALID'}
+            end
+            local oldDraft = redis.call('GET', KEYS[4])
+            local draftPttl = redis.call('PTTL', KEYS[4])
+            if oldDraft then
+              local oldDraftNode = json_parse_node(oldDraft)
+              local okod, oldDraftDec = pcall(cjson.decode, oldDraft)
+              if oldDraftNode == nil or not okod or type(oldDraftDec) ~= 'table'
+                  or not json_validate_draft(oldDraftNode, oldDraftDec) then
+                return {0, '', 'DRAFT_INVALID'}
+              end
+              local oldRev = tonumber(oldDraftNode.fields['revision'].value)
+              if oldRev == nil or oldRev < 1 or oldRev % 1 ~= 0 or draftRev ~= oldRev + 1 then
+                return {0, '', 'DRAFT_CONFLICT'}
+              end
+            elseif draftRev ~= 1 then
+              return {0, '', 'DRAFT_CONFLICT'}
+            end
             local nextSequence = 1
-            local latestRaw = redis.call('GET', KEYS[5])
+            local latestRaw = redis.call('GET', KEYS[6])
             if latestRaw then
               local latestNode = json_parse_node(latestRaw)
               local okl, latestDec = pcall(cjson.decode, latestRaw)
@@ -1606,22 +1626,40 @@ public class RunStore {
               end
               nextSequence = latestNode.fields['sequence'].value + 1
             end
-            local body = string.match(confirmedRaw, '^(.*)}%s*$')
-            if not body then return {0, '', 'CONFIRMED_INVALID'} end
+            local body = string.match(draftRaw, '^(.*)}%s*$')
+            if not body then return {0, '', 'DRAFT_INVALID'} end
             local latestJson = body .. ',"ownerRunId":' .. cjson.encode(ARGV[5])
                 .. ',"ownerToolCallId":' .. cjson.encode(field)
                 .. ',"sequence":' .. tostring(nextSequence) .. '}'
+            local oldConfirmed = redis.call('GET', KEYS[5])
+            local confirmedPttl = redis.call('PTTL', KEYS[5])
             local pendingPttl = redis.call('PTTL', KEYS[1])
             local decidedPttl = redis.call('PTTL', KEYS[2])
-            local latestPttl = redis.call('PTTL', KEYS[5])
+            local latestPttl = redis.call('PTTL', KEYS[6])
+            local wroteDraft = false
+            local wroteConfirmed = false
             local wroteLatest = false
             local wrotePending = false
             local wroteDecided = false
             local writeFailed = false
-            if not redis_ok(redis.pcall('SET', KEYS[5], latestJson, 'PX', confirmedPttl)) then
+            if not redis_ok(redis.pcall('SET', KEYS[4], draftRaw, 'PX', ARGV[4])) then
               writeFailed = true
             else
-              wroteLatest = true
+              wroteDraft = true
+            end
+            if not writeFailed then
+              if not redis_ok(redis.pcall('SET', KEYS[5], draftRaw, 'PX', ARGV[4])) then
+                writeFailed = true
+              else
+                wroteConfirmed = true
+              end
+            end
+            if not writeFailed then
+              if not redis_ok(redis.pcall('SET', KEYS[6], latestJson, 'PX', ARGV[4])) then
+                writeFailed = true
+              else
+                wroteLatest = true
+              end
             end
             if not writeFailed then
               if not redis_ok(redis.pcall('HSET', KEYS[1], field, ARGV[2])) then
@@ -1655,7 +1693,13 @@ public class RunStore {
               if not restore_hash_field(KEYS[1], field, raw, pendingPttl) then rollbackOk = false end
             end
             if wroteLatest then
-              if not restore_string(KEYS[5], latestRaw, latestPttl) then rollbackOk = false end
+              if not restore_string(KEYS[6], latestRaw, latestPttl) then rollbackOk = false end
+            end
+            if wroteConfirmed then
+              if not restore_string(KEYS[5], oldConfirmed, confirmedPttl) then rollbackOk = false end
+            end
+            if wroteDraft then
+              if not restore_string(KEYS[4], oldDraft, draftPttl) then rollbackOk = false end
             end
             if not rollbackOk then return {0, '', 'ROLLBACK_FAILED'} end
             return {0, '', 'WRITE_FAILED'}
@@ -7858,31 +7902,38 @@ public class RunStore {
     }
 
     /**
-     * EXPORT 批准的五键同槽原子决策：guard、pending 与 task latest 一次成功或失败。
+     * EXPORT 批准六键同槽原子决策：guard、pending、draft、confirmed 与 task latest 一次成功或失败。
      *
-     * <p>guard 获胜才从 confirmed 读取并写 latest；confirmed 缺失/损坏/过期或 Redis 异常抛
-     * {@link AiStateUnavailableException}，guard/pending/latest 均不写。其余状态/guard/claim 冲突沿用
-     * {@link DecisionClaim} 返回（不写 latest）。
+     * <p>调用方只传入内存构造的已校验 draft payload；脚本仅在 guard 获胜时同一次执行中写入
+     * draft/confirmed/latest/pending/decided。guard 获胜且全部写入成功才提交；draft 非法/版本冲突、现有
+     * latest 损坏或 Redis 写失败抛 {@link AiStateUnavailableException}，本次不留下
+     * draft/confirmed/latest/pending/decided 变更且旧 draft 保持原 raw/PTTL。其余状态/guard/claim 冲突沿用
+     * {@link DecisionClaim} 返回（不写任何键）。
      */
-    public DecisionClaim tryApplyExportDecision(String runId, PendingToolCall pending, String confirmedKey,
-                                                String latestKey) {
-        if (StringUtils.isBlank(confirmedKey) || StringUtils.isBlank(latestKey)) {
-            throw new IllegalArgumentException("Export decision requires confirmed and latest keys");
+    public DecisionClaim tryApplyExportDecision(String runId, PendingToolCall pending,
+                                                ExportFilterDraftStore.Draft draft, String draftKey,
+                                                String confirmedKey, String latestKey) {
+        if (StringUtils.isBlank(draftKey) || StringUtils.isBlank(confirmedKey) || StringUtils.isBlank(latestKey)) {
+            throw new IllegalArgumentException("Export decision requires draft, confirmed and latest keys");
+        }
+        if (draft == null) {
+            throw new IllegalArgumentException("Export decision requires a validated draft payload");
         }
         String value = pending.getStatus() + "|" + System.currentTimeMillis() + "|" + this.instanceId;
         try {
             List<?> result = this.redis.execute(EXPORT_DECIDE_PENDING_SCRIPT,
-                    List.of(pendingKey(runId), decidedKey(runId), claimKey(runId), confirmedKey, latestKey),
+                    List.of(pendingKey(runId), decidedKey(runId), claimKey(runId), draftKey, confirmedKey, latestKey),
                     pending.getToolCallId(), AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending), value,
-                    String.valueOf(ttlFor(runId).toMillis()), runId);
+                    String.valueOf(ttlFor(runId).toMillis()), runId,
+                    AiJsonUtils.OBJECT_MAPPER.writeValueAsString(draft));
             if (result == null || CollectionUtils.size(result) < 2) {
                 throw new AiStateUnavailableException("Export decision script returned null " + pending.getToolCallId());
             }
             String outcome = CollectionUtils.size(result) < 3 ? "" : String.valueOf(result.get(2));
-            if ("CONFIRMED_MISSING".equals(outcome) || "CONFIRMED_INVALID".equals(outcome)
-                    || "CONFIRMED_EXPIRED".equals(outcome) || "LATEST_INVALID".equals(outcome)
-                    || "WRITE_FAILED".equals(outcome) || "ROLLBACK_FAILED".equals(outcome)) {
-                throw new AiStateUnavailableException("Export filter confirmation is unavailable before decision: "
+            if ("DRAFT_INVALID".equals(outcome) || "DRAFT_CONFLICT".equals(outcome)
+                    || "LATEST_INVALID".equals(outcome) || "WRITE_FAILED".equals(outcome)
+                    || "ROLLBACK_FAILED".equals(outcome)) {
+                throw new AiStateUnavailableException("Export filter decision is unavailable: "
                         + outcome + " " + pending.getToolCallId());
             }
             String recorded = String.valueOf(result.get(1));

@@ -21,12 +21,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * EXPORT 批准五键原子决策：pending/decided/claim/confirmed/latest 同槽。
+ * EXPORT 批准六键原子决策：pending/decided/claim/draft/confirmed/latest 同槽；
+ * 已校验 draft payload 仅在 guard 获胜时与决策同脚本写入，旧 draft 纳入回滚。
  */
 class RunStoreExportAtomicDecisionTest {
 
     private static final String RUN_ID = "run-export-decision";
     private static final String OTHER_RUN = "run-export-decision-b";
+    private static final String SESSION_ID = "session-export-decision";
     private static final String TOOL = "call-export-decision";
     private static final String OTHER_TOOL = "call-export-decision-b";
     private static final long TASK_ID = 7L;
@@ -44,6 +46,7 @@ class RunStoreExportAtomicDecisionTest {
     void setUp() {
         this.identity = RequestContextUtils.useContext(1L, 101L);
         this.fake.enableClusterMode();
+        this.properties.setSessionTtl(Duration.ofMinutes(35));
     }
 
     @AfterEach
@@ -52,20 +55,26 @@ class RunStoreExportAtomicDecisionTest {
     }
 
     @Test
-    void approveAtomicallyWritesGuardPendingAndLatestWithSequenceFromOneAndConfirmedPttl() throws Exception {
+    void approveAtomicallyWritesDraftConfirmedLatestGuardPendingAndDecidedInOneScript() throws Exception {
         PendingToolCall pending = putPending(PendingToolCall.PENDING, TOOL);
+        String draftKey = draftKeyOf(RUN_ID);
         String confirmedKey = ExportFilterDraftStore.confirmedKey(RUN_ID, TOOL);
         String latestKey = ExportFilterDraftStore.latestKey(TASK_ID);
-        Duration ttl = Duration.ofMinutes(37);
-        this.fake.seedString(confirmedKey, draftJson(firstItems, 2L), ttl);
+        seedDraft(RUN_ID, firstItems, 1L);
+        ExportFilterDraftStore.Draft draft = new ExportFilterDraftStore.Draft(firstItems, 2L);
 
-        RunStore.DecisionClaim claim = this.store.tryApplyExportDecision(RUN_ID,
-                approved(pending), confirmedKey, latestKey);
+        RunStore.DecisionClaim claim = this.store.tryApplyExportDecision(RUN_ID, approved(pending), draft,
+                draftKey, confirmedKey, latestKey);
 
         assertThat(claim.won()).isTrue();
         assertThat(claim.recorded()).startsWith(PendingToolCall.APPROVED + "|");
         assertThat(this.store.pendingRaw(RUN_ID, TOOL).getStatus()).isEqualTo(PendingToolCall.APPROVED);
         assertThat(this.store.decisionOf(RUN_ID, TOOL)).isEqualTo(claim.recorded());
+        JsonNode draftNode = AiJsonUtils.OBJECT_MAPPER.readTree(this.fake.string(draftKey));
+        assertThat(draftNode.path("items")).isEqualTo(AiJsonUtils.OBJECT_MAPPER.valueToTree(firstItems));
+        assertThat(draftNode.path("revision").asText()).isEqualTo("2");
+        JsonNode confirmed = AiJsonUtils.OBJECT_MAPPER.readTree(this.fake.string(confirmedKey));
+        assertThat(confirmed).isEqualTo(draftNode);
         JsonNode latest = AiJsonUtils.OBJECT_MAPPER.readTree(this.fake.string(latestKey));
         assertThat(latest.path("items")).isEqualTo(AiJsonUtils.OBJECT_MAPPER.valueToTree(firstItems));
         assertThat(latest.path("revision").asText()).isEqualTo("2");
@@ -73,26 +82,29 @@ class RunStoreExportAtomicDecisionTest {
         assertThat(latest.path("ownerToolCallId").asText()).isEqualTo(TOOL);
         assertThat(latest.path("sequence").asLong()).isEqualTo(1L);
         assertThat(latest.has("confirmationFence")).isFalse();
+        assertThat(this.fake.expiry(draftKey)).isEqualTo(this.properties.getEffectiveSessionContentTtl());
+        assertThat(this.fake.expiry(confirmedKey)).isEqualTo(this.properties.getEffectiveSessionContentTtl());
         assertThat(this.fake.expiry(latestKey)).isEqualTo(this.fake.expiry(confirmedKey));
-        assertThat(this.fake.expiry(latestKey)).isEqualTo(ttl);
         assertThat(this.fake.lastScriptKeys).containsExactly(
                 this.store.pendingKey(RUN_ID), this.store.decidedKey(RUN_ID), this.store.claimKey(RUN_ID),
-                confirmedKey, latestKey);
+                draftKey, confirmedKey, latestKey);
         assertThat(this.fake.lastScriptSlots).containsOnly(this.fake.lastScriptSlots.getFirst());
     }
 
     @Test
-    void secondApprovalIncrementsSequenceAndReplacesOwnerAndItems() throws Exception {
+    void secondApprovalIncrementsSequenceAndReplacesOwnerAndItemsWhileKeepingOldConfirmed() throws Exception {
         String latestKey = ExportFilterDraftStore.latestKey(TASK_ID);
         String confirmedA = ExportFilterDraftStore.confirmedKey(RUN_ID, TOOL);
-        this.fake.seedString(confirmedA, draftJson(firstItems, 2L), Duration.ofMinutes(37));
+        seedDraft(RUN_ID, firstItems, 1L);
         assertThat(this.store.tryApplyExportDecision(RUN_ID, approved(putPending(PendingToolCall.PENDING, TOOL)),
-                confirmedA, latestKey).won()).isTrue();
+                new ExportFilterDraftStore.Draft(firstItems, 2L), draftKeyOf(RUN_ID), confirmedA, latestKey).won())
+                .isTrue();
 
         String confirmedB = ExportFilterDraftStore.confirmedKey(OTHER_RUN, OTHER_TOOL);
-        this.fake.seedString(confirmedB, draftJson(secondItems, 3L), Duration.ofMinutes(20));
+        seedDraft(OTHER_RUN, secondItems, 2L);
         RunStore.DecisionClaim second = this.store.tryApplyExportDecision(OTHER_RUN,
-                approved(putPending(OTHER_RUN, PendingToolCall.PENDING, OTHER_TOOL)), confirmedB, latestKey);
+                approved(putPending(OTHER_RUN, PendingToolCall.PENDING, OTHER_TOOL)),
+                new ExportFilterDraftStore.Draft(secondItems, 3L), draftKeyOf(OTHER_RUN), confirmedB, latestKey);
 
         assertThat(second.won()).isTrue();
         JsonNode latest = AiJsonUtils.OBJECT_MAPPER.readTree(this.fake.string(latestKey));
@@ -102,130 +114,172 @@ class RunStoreExportAtomicDecisionTest {
         assertThat(latest.path("items")).isEqualTo(AiJsonUtils.OBJECT_MAPPER.valueToTree(secondItems));
         assertThat(latest.path("revision").asText()).isEqualTo("3");
         assertThat(this.fake.string(confirmedA)).isNotBlank();
+        assertThat(this.fake.string(confirmedB)).isNotBlank();
     }
 
     @Test
-    void guardLostReturnsExistingGuardAndNeverWritesLatest() throws Exception {
+    void guardLostReturnsExistingGuardAndLeavesDraftConfirmedLatestUntouched() throws Exception {
         PendingToolCall pending = putPending(PendingToolCall.PENDING, TOOL);
+        String draftKey = draftKeyOf(RUN_ID);
         String confirmedKey = ExportFilterDraftStore.confirmedKey(RUN_ID, TOOL);
         String latestKey = ExportFilterDraftStore.latestKey(TASK_ID);
-        this.fake.seedString(confirmedKey, draftJson(firstItems, 2L), Duration.ofMinutes(37));
+        seedDraft(RUN_ID, firstItems, 1L);
+        String draftBefore = this.fake.string(draftKey);
         String existing = PendingToolCall.APPROVED + "|1|inst-other";
         this.fake.table(this.store.decidedKey(RUN_ID)).put(TOOL, existing);
 
-        RunStore.DecisionClaim claim = this.store.tryApplyExportDecision(RUN_ID,
-                approved(pending), confirmedKey, latestKey);
+        RunStore.DecisionClaim claim = this.store.tryApplyExportDecision(RUN_ID, approved(pending),
+                new ExportFilterDraftStore.Draft(secondItems, 2L), draftKey, confirmedKey, latestKey);
 
         assertThat(claim.won()).isFalse();
         assertThat(claim.recorded()).isEqualTo(existing);
+        assertThat(this.fake.string(draftKey)).isEqualTo(draftBefore);
+        assertThat(this.fake.string(confirmedKey)).isNull();
         assertThat(this.fake.string(latestKey)).isNull();
         assertThat(this.store.pendingRaw(RUN_ID, TOOL).getStatus()).isEqualTo(PendingToolCall.PENDING);
     }
 
     @Test
-    void statusAndClaimConflictsReturnNotWonWithoutLatestWrite() throws Exception {
+    void statusAndClaimConflictsReturnNotWonWithoutDraftConfirmedOrLatestWrite() throws Exception {
+        String draftKey = draftKeyOf(RUN_ID);
         String latestKey = ExportFilterDraftStore.latestKey(TASK_ID);
         String confirmedKey = ExportFilterDraftStore.confirmedKey(RUN_ID, TOOL);
-        this.fake.seedString(confirmedKey, draftJson(firstItems, 2L), Duration.ofMinutes(37));
+        seedDraft(RUN_ID, firstItems, 1L);
+        String draftBefore = this.fake.string(draftKey);
         PendingToolCall alreadyApproved = putPending(PendingToolCall.APPROVED, TOOL);
+        ExportFilterDraftStore.Draft draft = new ExportFilterDraftStore.Draft(secondItems, 2L);
 
         RunStore.DecisionClaim statusConflict = this.store.tryApplyExportDecision(RUN_ID,
-                approved(alreadyApproved), confirmedKey, latestKey);
+                approved(alreadyApproved), draft, draftKey, confirmedKey, latestKey);
         assertThat(statusConflict.won()).isFalse();
+        assertThat(this.fake.string(draftKey)).isEqualTo(draftBefore);
+        assertThat(this.fake.string(confirmedKey)).isNull();
         assertThat(this.fake.string(latestKey)).isNull();
 
         PendingToolCall claimed = putPending(PendingToolCall.PENDING, TOOL);
         this.fake.table(this.store.claimKey(RUN_ID)).put(TOOL, "0|other-instance");
         RunStore.DecisionClaim claimConflict = this.store.tryApplyExportDecision(RUN_ID,
-                approved(claimed), confirmedKey, latestKey);
+                approved(claimed), draft, draftKey, confirmedKey, latestKey);
         assertThat(claimConflict.won()).isFalse();
+        assertThat(this.fake.string(draftKey)).isEqualTo(draftBefore);
+        assertThat(this.fake.string(confirmedKey)).isNull();
         assertThat(this.fake.string(latestKey)).isNull();
         assertThat(this.store.pendingRaw(RUN_ID, TOOL).getStatus()).isEqualTo(PendingToolCall.PENDING);
     }
 
     @Test
-    void confirmedMissingCorruptOrExpiredFailsClosedWithoutAnyPartialWrite() throws Exception {
-        String latestKey = ExportFilterDraftStore.latestKey(TASK_ID);
-        String latestBefore = latestJson(firstItems, 1L, "owner-run", "owner-tool", 4L);
-        this.fake.seedString(latestKey, latestBefore, Duration.ofMinutes(50));
-        PendingToolCall pending = putPending(PendingToolCall.PENDING, TOOL);
+    void duplicateRequestDoesNotIncreaseDraftConfirmedRevisionOrLatestSequence() throws Exception {
+        String draftKey = draftKeyOf(RUN_ID);
         String confirmedKey = ExportFilterDraftStore.confirmedKey(RUN_ID, TOOL);
+        String latestKey = ExportFilterDraftStore.latestKey(TASK_ID);
+        seedDraft(RUN_ID, firstItems, 1L);
+        PendingToolCall pending = putPending(PendingToolCall.PENDING, TOOL);
+        ExportFilterDraftStore.Draft draft = new ExportFilterDraftStore.Draft(firstItems, 2L);
+        RunStore.DecisionClaim first = this.store.tryApplyExportDecision(RUN_ID, approved(pending), draft,
+                draftKey, confirmedKey, latestKey);
+        String draftAfterFirst = this.fake.string(draftKey);
+        String confirmedAfterFirst = this.fake.string(confirmedKey);
+        String latestAfterFirst = this.fake.string(latestKey);
 
-        assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending),
-                confirmedKey, latestKey))
-                .isInstanceOf(AiStateUnavailableException.class);
-        assertUntouched(latestKey, latestBefore);
+        RunStore.DecisionClaim duplicate = this.store.tryApplyExportDecision(RUN_ID, approved(pending),
+                new ExportFilterDraftStore.Draft(secondItems, 9L), draftKey, confirmedKey, latestKey);
 
-        this.fake.seedString(confirmedKey, "not-json", Duration.ofMinutes(37));
-        assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending),
-                confirmedKey, latestKey))
-                .isInstanceOf(AiStateUnavailableException.class);
-        assertUntouched(latestKey, latestBefore);
-
-        this.fake.seedStringWithoutTtl(confirmedKey, draftJson(firstItems, 2L));
-        assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending),
-                confirmedKey, latestKey))
-                .isInstanceOf(AiStateUnavailableException.class);
-        assertUntouched(latestKey, latestBefore);
-
-        this.fake.expireKey(confirmedKey);
-        assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending),
-                confirmedKey, latestKey))
-                .isInstanceOf(AiStateUnavailableException.class);
-        assertUntouched(latestKey, latestBefore);
+        assertThat(first.won()).isTrue();
+        assertThat(duplicate.won()).isFalse();
+        assertThat(this.fake.string(draftKey)).isEqualTo(draftAfterFirst);
+        assertThat(this.fake.string(confirmedKey)).isEqualTo(confirmedAfterFirst);
+        assertThat(this.fake.string(latestKey)).isEqualTo(latestAfterFirst);
+        assertThat(AiJsonUtils.OBJECT_MAPPER.readTree(this.fake.string(latestKey)).path("sequence").asLong())
+                .isEqualTo(1L);
+        assertThat(AiJsonUtils.OBJECT_MAPPER.readTree(this.fake.string(confirmedKey)).path("revision").asText())
+                .isEqualTo("2");
     }
 
     @Test
-    void corruptLatestFailsClosedWithoutAnyPartialWrite() throws Exception {
-        PendingToolCall pending = putPending(PendingToolCall.PENDING, TOOL);
+    void invalidDraftPayloadFailsClosedWithoutPartialWriteAndKeepsOldDraftHistoricalValues() throws Exception {
+        String draftKey = draftKeyOf(RUN_ID);
         String confirmedKey = ExportFilterDraftStore.confirmedKey(RUN_ID, TOOL);
         String latestKey = ExportFilterDraftStore.latestKey(TASK_ID);
-        this.fake.seedString(confirmedKey, draftJson(firstItems, 2L), Duration.ofMinutes(37));
+        seedDraft(RUN_ID, firstItems, 1L);
+        String oldDraft = this.fake.string(draftKey);
+        String oldConfirmed = draftJson(secondItems, 5L);
+        String oldLatest = latestJson(firstItems, 1L, "owner-run", "owner-tool", 4L);
+        this.fake.seedString(confirmedKey, oldConfirmed, Duration.ofMinutes(37));
+        this.fake.seedString(latestKey, oldLatest, Duration.ofMinutes(40));
+        PendingToolCall pending = putPending(PendingToolCall.PENDING, TOOL);
 
-        this.fake.seedString(latestKey, "{\"items\":[]}", Duration.ofMinutes(50));
-        assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending),
-                confirmedKey, latestKey))
-                .isInstanceOf(AiStateUnavailableException.class);
-        assertThat(this.fake.string(latestKey)).isEqualTo("{\"items\":[]}");
+        assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending), null,
+                draftKey, confirmedKey, latestKey))
+                .isInstanceOf(IllegalArgumentException.class);
+        for (ExportFilterDraftStore.Draft invalid : List.of(
+                new ExportFilterDraftStore.Draft(firstItems, 0L),
+                new ExportFilterDraftStore.Draft(List.of(new ExportJobInput.Item("", Map.of())), 2L))) {
+            assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending), invalid,
+                    draftKey, confirmedKey, latestKey))
+                    .isInstanceOf(AiStateUnavailableException.class);
+            assertUntouched(draftKey, oldDraft, confirmedKey, latestKey, oldConfirmed, oldLatest);
+        }
+    }
 
-        this.fake.seedString(latestKey, "{\"items\":[],\"revision\":\"1\",\"sequence\":0}", Duration.ofMinutes(50));
+    @Test
+    void wrongDraftRevisionFailsClosedWithoutWrites() throws Exception {
+        String draftKey = draftKeyOf(RUN_ID);
+        String confirmedKey = ExportFilterDraftStore.confirmedKey(RUN_ID, TOOL);
+        String latestKey = ExportFilterDraftStore.latestKey(TASK_ID);
+        seedDraft(RUN_ID, firstItems, 1L);
+        String oldDraft = this.fake.string(draftKey);
+        PendingToolCall pending = putPending(PendingToolCall.PENDING, TOOL);
+
         assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending),
-                confirmedKey, latestKey))
+                new ExportFilterDraftStore.Draft(secondItems, 3L), draftKey, confirmedKey, latestKey))
                 .isInstanceOf(AiStateUnavailableException.class);
+
+        assertThat(this.fake.string(draftKey)).isEqualTo(oldDraft);
+        assertThat(this.fake.string(confirmedKey)).isNull();
+        assertThat(this.fake.string(latestKey)).isNull();
         assertThat(this.store.pendingRaw(RUN_ID, TOOL).getStatus()).isEqualTo(PendingToolCall.PENDING);
         assertThat(this.fake.table(this.store.decidedKey(RUN_ID))).doesNotContainKey(TOOL);
     }
 
     @Test
-    void schemaInvalidConfirmedFailsClosedWithoutPartialWrite() throws Exception {
+    void corruptExistingLatestFailsClosedWithoutPartialWriteAndKeepsOldDraftConfirmed() throws Exception {
+        PendingToolCall pending = putPending(PendingToolCall.PENDING, TOOL);
+        String draftKey = draftKeyOf(RUN_ID);
         String confirmedKey = ExportFilterDraftStore.confirmedKey(RUN_ID, TOOL);
         String latestKey = ExportFilterDraftStore.latestKey(TASK_ID);
-        PendingToolCall pending = putPending(PendingToolCall.PENDING, TOOL);
-        List<String> invalidConfirmed = List.of(
-                "{\"items\":{},\"revision\":\"1\"}",
-                "{\"items\":[{\"defCode\":\"MERP_HTAX_SS_030\",\"conditions\":[]}],\"revision\":\"1\"}",
-                "{\"items\":[{\"defCode\":\"\",\"conditions\":{}}],\"revision\":\"1\"}",
-                "{\"items\":[{\"defCode\":\"MERP_HTAX_SS_030\",\"conditions\":{}}],\"revision\":\"0\"}",
-                "{\"items\":[{\"defCode\":7,\"conditions\":{}}],\"revision\":\"1\"}");
-        for (String raw : invalidConfirmed) {
-            this.fake.seedString(confirmedKey, raw, Duration.ofMinutes(37));
-            assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending),
-                    confirmedKey, latestKey))
-                    .as("schema-invalid confirmed must fail closed: " + raw)
-                    .isInstanceOf(AiStateUnavailableException.class);
-            assertThat(this.fake.string(latestKey)).isNull();
-            assertThat(this.fake.string(confirmedKey)).isEqualTo(raw);
-            assertThat(this.store.pendingRaw(RUN_ID, TOOL).getStatus()).isEqualTo(PendingToolCall.PENDING);
-            assertThat(this.fake.table(this.store.decidedKey(RUN_ID))).doesNotContainKey(TOOL);
-        }
+        seedDraft(RUN_ID, firstItems, 1L);
+        String oldDraft = this.fake.string(draftKey);
+        String oldConfirmed = draftJson(secondItems, 5L);
+        this.fake.seedString(confirmedKey, oldConfirmed, Duration.ofMinutes(37));
+
+        this.fake.seedString(latestKey, "{\"items\":[]}", Duration.ofMinutes(50));
+        assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending),
+                new ExportFilterDraftStore.Draft(secondItems, 2L), draftKey, confirmedKey, latestKey))
+                .isInstanceOf(AiStateUnavailableException.class);
+        assertThat(this.fake.string(latestKey)).isEqualTo("{\"items\":[]}");
+        assertThat(this.fake.string(confirmedKey)).isEqualTo(oldConfirmed);
+        assertThat(this.fake.string(draftKey)).isEqualTo(oldDraft);
+        assertThat(this.store.pendingRaw(RUN_ID, TOOL).getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(this.fake.table(this.store.decidedKey(RUN_ID))).doesNotContainKey(TOOL);
+
+        this.fake.seedString(latestKey, "{\"items\":[],\"revision\":\"1\",\"sequence\":0}", Duration.ofMinutes(50));
+        assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending),
+                new ExportFilterDraftStore.Draft(secondItems, 2L), draftKey, confirmedKey, latestKey))
+                .isInstanceOf(AiStateUnavailableException.class);
+        assertThat(this.fake.string(confirmedKey)).isEqualTo(oldConfirmed);
+        assertThat(this.fake.string(draftKey)).isEqualTo(oldDraft);
+        assertThat(this.store.pendingRaw(RUN_ID, TOOL).getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(this.fake.table(this.store.decidedKey(RUN_ID))).doesNotContainKey(TOOL);
     }
 
     @Test
     void schemaInvalidExistingLatestFailsClosedWithoutPartialWrite() throws Exception {
+        String draftKey = draftKeyOf(RUN_ID);
         String confirmedKey = ExportFilterDraftStore.confirmedKey(RUN_ID, TOOL);
         String latestKey = ExportFilterDraftStore.latestKey(TASK_ID);
+        seedDraft(RUN_ID, firstItems, 1L);
+        String oldDraft = this.fake.string(draftKey);
         PendingToolCall pending = putPending(PendingToolCall.PENDING, TOOL);
-        this.fake.seedString(confirmedKey, draftJson(firstItems, 2L), Duration.ofMinutes(37));
         List<String> invalidLatest = List.of(
                 "{\"items\":{},\"revision\":\"1\",\"sequence\":1,\"ownerRunId\":\"r\",\"ownerToolCallId\":\"t\"}",
                 "{\"items\":[],\"revision\":\"0\",\"sequence\":1,\"ownerRunId\":\"r\",\"ownerToolCallId\":\"t\"}",
@@ -233,68 +287,71 @@ class RunStoreExportAtomicDecisionTest {
         for (String raw : invalidLatest) {
             this.fake.seedString(latestKey, raw, Duration.ofMinutes(50));
             assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending),
-                    confirmedKey, latestKey))
+                    new ExportFilterDraftStore.Draft(secondItems, 2L), draftKey, confirmedKey, latestKey))
                     .as("schema-invalid latest must fail closed: " + raw)
                     .isInstanceOf(AiStateUnavailableException.class);
             assertThat(this.fake.string(latestKey)).isEqualTo(raw);
+            assertThat(this.fake.string(confirmedKey)).isNull();
+            assertThat(this.fake.string(draftKey)).isEqualTo(oldDraft);
             assertThat(this.store.pendingRaw(RUN_ID, TOOL).getStatus()).isEqualTo(PendingToolCall.PENDING);
             assertThat(this.fake.table(this.store.decidedKey(RUN_ID))).doesNotContainKey(TOOL);
         }
     }
 
     @Test
-    void writeFailureOutcomesAreInfrastructureErrorsWithoutPartialWrite() throws Exception {
+    void writeFailureOutcomesAreInfrastructureErrorsWithoutPartialWriteAndKeepOldDraftHistoricalValues()
+            throws Exception {
+        String draftKey = draftKeyOf(RUN_ID);
         String confirmedKey = ExportFilterDraftStore.confirmedKey(RUN_ID, TOOL);
         String latestKey = ExportFilterDraftStore.latestKey(TASK_ID);
+        seedDraft(RUN_ID, firstItems, 1L);
         PendingToolCall pending = putPending(PendingToolCall.PENDING, TOOL);
-        this.fake.seedString(confirmedKey, draftJson(firstItems, 2L), Duration.ofMinutes(37));
+        String oldDraft = this.fake.string(draftKey);
+        String oldConfirmed = draftJson(secondItems, 5L);
         String oldLatest = latestJson(firstItems, 2L, OTHER_RUN, OTHER_TOOL, 4L);
+        this.fake.seedString(confirmedKey, oldConfirmed, Duration.ofMinutes(37));
         this.fake.seedString(latestKey, oldLatest, Duration.ofMinutes(50));
         for (String outcome : List.of("WRITE_FAILED", "ROLLBACK_FAILED")) {
             this.fake.failExportDecisionWith(outcome);
             assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending),
-                    confirmedKey, latestKey))
+                    new ExportFilterDraftStore.Draft(secondItems, 2L), draftKey, confirmedKey, latestKey))
                     .as("decision failure outcome must be infrastructure error: " + outcome)
                     .isInstanceOf(AiStateUnavailableException.class);
             assertThat(this.fake.string(latestKey)).isEqualTo(oldLatest);
+            assertThat(this.fake.string(confirmedKey)).isEqualTo(oldConfirmed);
+            assertThat(this.fake.string(draftKey)).isEqualTo(oldDraft);
             assertThat(this.store.pendingRaw(RUN_ID, TOOL).getStatus()).isEqualTo(PendingToolCall.PENDING);
             assertThat(this.fake.table(this.store.decidedKey(RUN_ID))).doesNotContainKey(TOOL);
         }
     }
 
     @Test
-    void confirmedWithServerOwnedFieldsIsRejectedWithoutPartialWrite() throws Exception {
+    void failedDecisionThenCancelLeavesNoConfirmedLatestAndKeepsDraftUnchanged() throws Exception {
+        String draftKey = draftKeyOf(RUN_ID);
         String confirmedKey = ExportFilterDraftStore.confirmedKey(RUN_ID, TOOL);
         String latestKey = ExportFilterDraftStore.latestKey(TASK_ID);
+        seedDraft(RUN_ID, firstItems, 1L);
+        String oldDraft = this.fake.string(draftKey);
         PendingToolCall pending = putPending(PendingToolCall.PENDING, TOOL);
-        String oldLatest = latestJson(firstItems, 2L, OTHER_RUN, OTHER_TOOL, 4L);
-        List<String> invalidConfirmed = List.of(
-                "{\"items\":[],\"revision\":\"1\",\"ownerRunId\":\"preset-owner\"}",
-                "{\"items\":[],\"revision\":\"1\",\"ownerToolCallId\":\"preset-tool\"}",
-                "{\"items\":[],\"revision\":\"1\",\"sequence\":0}",
-                "{\"items\":[],\"revision\":\"1\",\"sequence\":null}",
-                "{\"items\":[{\"defCode\":\"MERP_HTAX_SS_030\",\"conditions\":{}}],\"revision\":\"1\","
-                        + "\"ownerRunId\":\"preset-owner\",\"ownerToolCallId\":\"preset-tool\",\"sequence\":9}",
-                "{\"items\":[],\"revision\":\"1\",\"sequence\":1,\"sequence\":2}");
-        for (String raw : invalidConfirmed) {
-            this.fake.seedString(confirmedKey, raw, Duration.ofMinutes(37));
-            this.fake.seedString(latestKey, oldLatest, Duration.ofMinutes(50));
-            Duration latestTtl = this.fake.expiry(latestKey);
-            String pendingBefore = this.store.pendingRaw(RUN_ID, TOOL).getStatus();
-            assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending),
-                    confirmedKey, latestKey))
-                    .as("confirmed must not predefine server-owned fields: " + raw)
-                    .isInstanceOf(AiStateUnavailableException.class);
-            assertThat(this.fake.string(latestKey)).isEqualTo(oldLatest);
-            assertThat(this.fake.expiry(latestKey)).isEqualTo(latestTtl);
-            assertThat(this.store.pendingRaw(RUN_ID, TOOL).getStatus()).isEqualTo(pendingBefore);
-            assertThat(this.fake.table(this.store.decidedKey(RUN_ID))).doesNotContainKey(TOOL);
-            assertThat(this.fake.table(this.store.claimKey(RUN_ID))).doesNotContainKey(TOOL);
-        }
+        this.fake.failExportDecisionWith("WRITE_FAILED");
+
+        assertThatThrownBy(() -> this.store.tryApplyExportDecision(RUN_ID, approved(pending),
+                new ExportFilterDraftStore.Draft(secondItems, 2L), draftKey, confirmedKey, latestKey))
+                .isInstanceOf(AiStateUnavailableException.class);
+        this.store.cancelPendings(RUN_ID);
+
+        assertThat(this.store.pendingRaw(RUN_ID, TOOL).getStatus()).isEqualTo(PendingToolCall.CANCELLED);
+        assertThat(this.fake.string(confirmedKey)).isNull();
+        assertThat(this.fake.string(latestKey)).isNull();
+        assertThat(this.fake.string(draftKey)).isEqualTo(oldDraft);
+        assertThat(this.fake.table(this.store.decidedKey(RUN_ID))).containsKey(TOOL);
     }
 
-    private void assertUntouched(String latestKey, String latestBefore) {
-        assertThat(this.fake.string(latestKey)).isEqualTo(latestBefore);
+    private void assertUntouched(String draftKey, String oldDraft, String confirmedKey, String latestKey,
+                                 String oldConfirmed, String oldLatest) {
+        assertThat(this.fake.string(draftKey)).isEqualTo(oldDraft);
+        assertThat(this.fake.string(confirmedKey)).isEqualTo(oldConfirmed);
+        assertThat(this.fake.string(latestKey)).isEqualTo(oldLatest);
         assertThat(this.store.pendingRaw(RUN_ID, TOOL).getStatus()).isEqualTo(PendingToolCall.PENDING);
         assertThat(this.fake.table(this.store.decidedKey(RUN_ID))).doesNotContainKey(TOOL);
     }
@@ -323,6 +380,15 @@ class RunStoreExportAtomicDecisionTest {
         approved.setReason("用户批准");
         approved.setArguments(pending.getArguments());
         return approved;
+    }
+
+    private static String draftKeyOf(String runId) {
+        return ExportFilterDraftStore.draftKey(SESSION_ID, runId);
+    }
+
+    private void seedDraft(String runId, List<ExportJobInput.Item> items, long revision) throws Exception {
+        this.fake.seedString(draftKeyOf(runId), draftJson(items, revision),
+                Duration.ofMinutes(35).plusMinutes(2));
     }
 
     private static String draftJson(List<ExportJobInput.Item> items, long revision) throws Exception {

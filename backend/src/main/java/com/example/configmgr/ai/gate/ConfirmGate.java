@@ -2230,7 +2230,8 @@ public class ConfirmGate {
     private RunStore.DecisionClaim applyDecisionClaim(String runId, PendingToolCall pending,
                                                       ExportSubmission exportSubmission) {
         if (exportSubmission != null) {
-            return this.store.tryApplyExportDecision(runId, pending,
+            return this.store.tryApplyExportDecision(runId, pending, exportSubmission.written(),
+                    ExportFilterDraftStore.draftKey(exportSubmission.sessionId(), runId),
                     ExportFilterDraftStore.confirmedKey(runId, pending.getToolCallId()),
                     ExportFilterDraftStore.latestKey(exportSubmission.taskId()));
         }
@@ -2370,10 +2371,7 @@ public class ConfirmGate {
             ToolPreflightService.SchemaSnapshotContext schemaContext = this.preflight == null ? null
                     : this.preflight.newSchemaSnapshotContext();
             ExportSubmission prepared = writeExportSubmission(runId, pending, input, schemaContext);
-            ExportFilterDraftStore.Draft confirmed = this.exportFilterDraftStore.confirm(prepared.sessionId(), runId,
-                    pending.getToolCallId());
-            assertConfirmedDraft(prepared.taskId(), prepared.written(), confirmed);
-            refreshExportDraft(runId, pending, confirmed, schemaContext);
+            refreshExportDraft(runId, pending, prepared.written(), schemaContext);
             return prepared;
         } catch (RuntimeException ex) {
             RunSnapshot snapshot = null;
@@ -2584,8 +2582,9 @@ public class ConfirmGate {
         ExportJobInput pendingInput = ToolPreflightService.readExportInput(pending.getArguments());
         assertExportSubmission(taskId, current, input, pendingInput);
         validateExportSubmission(runId, pending, input, schemaContext);
-        ExportFilterDraftStore.Draft written = this.exportFilterDraftStore.write(sessionId, runId, input.items());
-        if (written == null || written.revision() != current.revision() + 1L
+        ExportFilterDraftStore.Draft written = new ExportFilterDraftStore.Draft(input.items(),
+                current.revision() + 1L);
+        if (written.revision() != current.revision() + 1L
                 || !hasSameDefinitions(current.items(), written.items())) {
             throw new IllegalStateException("Export filter draft revision changed during confirmation");
         }
@@ -2651,15 +2650,6 @@ public class ConfirmGate {
                 || !ToolPreflightService.exportFingerprint(taskId, current.items())
                 .equals(input.fingerprint())) {
             throw new IllegalArgumentException("Export filter submission does not match the pending draft");
-        }
-    }
-
-    private static void assertConfirmedDraft(long taskId, ExportFilterDraftStore.Draft written,
-                                             ExportFilterDraftStore.Draft confirmed) {
-        if (confirmed == null || confirmed.revision() != written.revision()
-                || !ToolPreflightService.exportFingerprint(taskId, written.items())
-                .equals(ToolPreflightService.exportFingerprint(taskId, confirmed.items()))) {
-            throw new IllegalStateException("Confirmed export filter draft does not match the submitted values");
         }
     }
 

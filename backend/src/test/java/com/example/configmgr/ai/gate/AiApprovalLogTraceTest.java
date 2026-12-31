@@ -123,8 +123,6 @@ class AiApprovalLogTraceTest {
 		when(this.draftStore.read(SESSION_ID, RUN_ID)).thenReturn(current);
 		when(this.draftStore.write(eq(SESSION_ID), eq(RUN_ID), anyList()))
 			.thenAnswer(invocation -> new ExportFilterDraftStore.Draft(invocation.getArgument(2), REVISION + 1L));
-		when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID))
-			.thenReturn(new ExportFilterDraftStore.Draft(EXPORT_ITEMS, REVISION + 1L));
 		when(this.preflight.inspect(anyString(), anyString(), any(), any())).thenReturn(
 			new ToolPreflightService.PreflightReport(true, Map.of(), List.of(), "valid", null, "", null, "valid"));
 		doAnswer(invocation -> {

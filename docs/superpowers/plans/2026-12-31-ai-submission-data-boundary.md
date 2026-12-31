@@ -96,8 +96,8 @@
 - Produces: 只有批准受理后才出现用户 confirmed/latest 与 submittedValues；预检技术快照语义不变。
 
 - [ ] 先写失败测试：校验失败、拒绝、取消、停止时无用户 confirmed/latest；批准后存在且与 pending 同一 Redis 原子边界。
-- [ ] 删除脚本外提前 `confirm()`。`tryApplyExportDecision`/`EXPORT_DECIDE_PENDING_SCRIPT` 改为接收已校验的用户 draft payload，在同一 Redis 脚本中写 confirmed、latest、pending 和 decided guard；revision、latest sequence、ownerRunId/ownerToolCallId 的生成与校验留在该路径，不再依赖 `CONFIRMED_MISSING` 前置键。
-- [ ] 400/拒绝/取消/停止/决策失败不得新增或改写本次 confirmed/latest，历史已受理值不得误删；重复请求不得增加 revision/sequence，受理后执行失败继续保留 confirmed/latest 与 submittedValues。
+- [ ] 删除脚本外提前 `confirm()` 和 `draftStore.write`。`writeExportSubmission` 仅在内存构造下一 revision 的用户 Draft，并将 draftKey/payload 传入 `tryApplyExportDecision`；`EXPORT_DECIDE_PENDING_SCRIPT` 仅在 guard 获胜时原子写 draft、confirmed、latest、pending 和 decided guard，revision、latest sequence、ownerRunId/ownerToolCallId 的生成与校验留在该路径。
+- [ ] draft、confirmed、latest 的原文/PTTL 均纳入快照和回滚。400/拒绝/取消/停止/决策失败不得新增或改写本次用户值，历史已受理值不得误删；失败后同 revision 同值可直接重试，重复请求不得增加 revision/sequence，受理后执行失败继续保留 confirmed/latest 与 submittedValues。
 - [ ] 覆盖决策失败、重复请求、换任务清理、脚本 Redis 失败和已受理后执行失败，运行定向导出与 RunStore 测试。
 
 ### Task 4: 文档、独立审查与真实回归

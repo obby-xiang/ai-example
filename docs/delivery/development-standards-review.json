@@ -831,6 +831,92 @@
           "reason": "提交官逐 hunk 复核最终暂存区唯一文档 §55（+45 行、0 删除）及 ledger 末尾追加 1 条；按 <EVIDENCE>/real-browser/k3-evidence-review.md 要求将计数从原表述收窄为 7/7 场景 PASS、137 项检查=136 PASS+1 NOTE（空 events 重连观察）、未发现产品缺陷（27×3+12+13+18+12=136 PASS，BOUNDARY-REFRESH 1 项 NOTE），并同步修正仓外 report.md 的同类表述、原始 oracle 未改；核对真实回归核心 3 轮、取消/停止/F5/执行失败 4 轮、预检 job #1827/#1828/#1829/#1832/#1834、WARN20/ERROR10 预期分类、pageerror0、健康与端口 8081/5202 无 LISTEN；真实 MySQL/Cluster/崩溃/全量/CI/TTL 等 NOT_RUN 如实保留；ledger 指纹与最终暂存一致（sha256:bc424b0b...）；本批无代码/测试/配置变化，无规格变化。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:aa6dcc21393fb9d65f9f8e0df1ebdff5fa7e096c6b55819545a5a425058ebab2",
+      "status": "reviewed",
+      "reason": "提交官 agent-301（DeepSeek/deepseek-flash）对最终暂存区逐文件逐 hunk 复核：6 个 v4 covered 文件（3 个后端生产 ConfirmGate/RunStore/ExportFilterDraftStore + 方案/设计文档 + 统一测试文档 §56），7 个后端测试/测试替身文件按规则排除；与 task3/re-review.md、task3/k3-final-review.md 均 APPROVED 一致。批准前不再 draftStore.write/confirm，仅在内存构造 current+1 Draft 并传 draftKey/confirmedKey/latestKey；EXPORT_DECIDE_PENDING_SCRIPT 改为 pending/decided/claim/draft/confirmed/latest 六键同槽，仅 guard 获胜按 draft→confirmed→latest→pending→decided 原子写，脚本内校验旧 draft revision/latest、生成 revision/sequence/owner，draft/confirmed/latest/pending/decided 旧 raw/PTTL 纳入回滚；guard-lost、Redis 失败、失败后取消/停止保持旧 draft 且同 revision 同输入可直接重试；保留 ToolPreflightService 技术 prepareExport 草稿路径，旧 confirm/CONFIRM_SCRIPT 无残留。证据：task3/red-fix1.log 5 tests/5 Failures、green-fix1-1.log 70/0/0/0、final-export.log 199/199（0F/0E/0S BUILD SUCCESS，含真实 standalone Redis ExportDecisionBoundaryRedisTest 9/9）、final-import-adjacent.log 82/82（0F/0E/0S BUILD SUCCESS）；commit-task3/idea-format.log 3 文件 IDEA Formatter scanned/formatted 且 --ignore-all-space 为空、哈希不变；IDEA Maven compile 422 源文件 BUILD SUCCESS exit_code=0；真实模型/浏览器/HTTP/SSE/MySQL/Cluster/多实例/崩溃恢复/全量测试/IDEA Inspect/CI 等 NOT_RUN 如实登记；ledger 指纹与最终暂存一致（sha256:aa6dcc21...）。",
+      "reviewedAt": "2026-12-31T13:46:00+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）",
+      "specChanges": [
+        {
+          "change": "导出筛选确认不再在批准前调用 draftStore.write/confirm 持久化用户 Draft；ConfirmGate 校验提交值与预检后仅在内存构造下一 revision Draft，并把 draftKey/confirmedKey/latestKey 交由六键决策脚本原子写入。",
+          "reason": "未受理/校验失败/guard-lost/Redis 失败/取消时不得提前持久化用户确认值并推进 draft revision，否则 pending 与 draft 版本不一致且原值无法直接重试。",
+          "impact": "影响 AI 导出筛选确认（start_export）的受理写入路径；保留 ToolPreflightService.prepareExport 技术草稿与预检技术快照语义，导入、已决卡与前端不变。"
+        },
+        {
+          "change": "EXPORT_DECIDE_PENDING_SCRIPT 扩为六键同槽：pending/decided/claim/draft/confirmed/latest；仅 guard 获胜后按 draft→confirmed→latest→pending→decided 原子写，校验传入 draft 与旧 draft revision（存在 old+1、缺失 1）及现有 latest，脚本内生成 latest owner/sequence；旧 draft/confirmed/latest/pending/decided 的 raw/PTTL 纳入快照与失败回滚，DRAFT_INVALID/DRAFT_CONFLICT/LATEST_INVALID/WRITE_FAILED/ROLLBACK_FAILED 全部 fail-closed。",
+          "reason": "使用户 draft、confirmed/latest 与批准决定处于同一 Redis 原子边界，Redis 失败不留部分写入且不破坏历史已受理值。",
+          "impact": "影响 RUN Store 导出批准决策脚本、Java 结果码映射及测试替身；执行认领脚本与导入/其他确认类型决策不变。"
+        },
+        {
+          "change": "统一 AI 测试文档末尾追加 §56，记录六键原子、失败回滚、guard-lost/失败后同 revision 重试、真实 standalone Redis 9/9、199/199 与导入相邻 82/82、IDEA 格式化/编译门禁，以及真实模型/浏览器/HTTP/SSE/MySQL/Cluster 等 NOT_RUN。",
+          "reason": "按统一测试文档规则登记本批行为契约、定向验证证据与未执行边界，不将定向单测外推为真实回归或全量通过。",
+          "impact": "仅追加 docs/test-cases/ai-conversation-create-task.md §56（§1-§55 未改）及同步方案/设计文档；不改变产品行为与运行时配置。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：applyDecisionClaim 向 tryApplyExportDecision 传入内存 written Draft 与 draftKey；prepareExportConfirmation 删除 confirm()/assertConfirmedDraft 提前写，仅保留 refreshExportDraft(written)；writeExportSubmission 删除 draftStore.write，改为构造 Draft(input.items(), current.revision()+1) 并保留校验；删除旧 assertConfirmedDraft；未改导入/预检/其他确认类型逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 ExportFilterDraftStore import；EXPORT_DECIDE_PENDING_SCRIPT 注释/KEYS/ARGV/校验/写入/回滚改为六键同槽（draft/confirmed/latest/pending/decided），旧 draft/confirmed/latest/PTTL 纳入快照与恢复，DRAFT_INVALID/DRAFT_CONFLICT/LATEST_INVALID/WRITE_FAILED/ROLLBACK_FAILED 全 fail-closed；tryApplyExportDecision 六参并校验 non-blank keys 与 draft 非空；未改执行认领、导入决策、其他脚本逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDraftStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：删除 CONFIRM_SCRIPT 与 confirm() 旧批准前置复制实现；保留 draftKey/confirmedKey/latestKey/readConfirmed/readLatestConfirmed/deleteConfirmed 与既有 write/read 技术路径；无死代码或第二批准写入链残留。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-31-ai-submission-data-boundary.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Task3 计划两条更新为：删除脚本外提前 confirm 和 draftStore.write，writeExportSubmission 仅内存构造下一 revision 并传 draftKey/payload；六键脚本仅 guard 获胜原子写 draft/confirmed/latest/pending/decided，draft/confirmed/latest 原文/PTTL 纳入回滚且失败后同 revision 可重试；与已批准设计/实现/报告一致。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-31-ai-submission-data-boundary-design.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核导出筛选边界句更新为：用户 draft、confirmed/latest 与批准决策同一 Redis 原子边界，确认前仅内存构造下一 revision，guard 获胜才写 draft/confirmed/latest/pending/decided，相关原文/PTTL 纳入回滚，校验失败/拒绝/取消不产生提交事实且原技术草稿不变，同 revision 可直接重试；与实现/计划一致。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅末尾追加 §56（§1-§55 未改）：登记 Task3 六键原子受理、guard-lost/Redis 失败不改旧 draft、失败后同 revision 重试、draft/confirmed/latest 回滚、真实 standalone Redis 9/9、199/199 与导入相邻 82/82、RED/GREEN 证据、IDEA Formatter 3 文件/compile 422 源文件及真实模型/浏览器/HTTP/SSE/MySQL/Cluster/全栈与 CI 等 NOT_RUN；使用 <EVIDENCE> 占位与相对路径，无本机绝对路径或用户名。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "逐 hunk 复核未改 pom.xml/锁文件或引入新依赖；复用既有 Spring Redis 脚本、AiJsonUtils、Commons/Spring 工具与既有 ExportFilterDraftStore 键族，无新 ObjectMapper/线程池/存储；测试仅扩展既有 JUnit/AssertJ/RedisTemplate 与真实 Redis 测试。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 Java 改动沿用 record/显式大括号/StringUtils 判空与既有命名；tryApplyExportDecision 六参及脚本注释与 KEYS 顺序一致；IDEA Formatter 3 生产文件 scanned/formatted 且 --ignore-all-space 差异为空、哈希不变；IDEA Maven compile 422 源文件 BUILD SUCCESS exit_code=0。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 复核新失败面 DRAFT_INVALID/DRAFT_CONFLICT/LATEST_INVALID/WRITE_FAILED/ROLLBACK_FAILED 全部抛 AiStateUnavailableException fail-closed，不吞错/不伪装成功，脚本失败整体回滚不写部分键；无新增敏感日志或降低日志级别。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无前端组件、文案或交互变更；导出确认卡行为由后端受理边界保证，仍按既有 pending/confirmed 投影，不新增技术话术或改导出/已决卡提示。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 复核六键同槽 Lua（pending/decided/claim/draft/confirmed/latest）仅 guard 获胜后按 draft→confirmed→latest→pending→decided 原子写；校验旧 draft revision 关系与 latest schema，旧 draft/confirmed/latest/PTTL 纳入快照与失败恢复；guard-lost、状态/claim 冲突、取消/停止不写任何键，失败后同 revision 直接重试；真实 standalone Redis 9/9 覆盖；真实 Cluster/多实例/崩溃恢复/滚动部署 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 编解码、SSE 帧解析、代理对或字素簇处理；导出 draft JSON 沿用既有一致性序列化，测试文档 §56 为 UTF-8 中文且使用 <EVIDENCE> 占位与相对路径，无本机绝对路径或用户名。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官逐文件逐 hunk 复核最终暂存区 14 文件（6 v4 covered + 7 测试排除 + ledger）：3 生产与已批准复审/终审 APPROVED 一致，测试与方案/设计/§56 一致；核对 red-fix1.log 5/5、green-fix1-1.log 70/0/0/0、final-export.log 199/0/0/0 BUILD SUCCESS（含真实 Redis 9/9）、final-import-adjacent.log 82/0/0/0 BUILD SUCCESS；IDEA Formatter 3 文件、IDEA Maven compile 422 源文件 exit_code=0；真实模型/浏览器/HTTP/SSE/MySQL/Cluster/多实例/崩溃恢复/全量测试/IDEA Inspect/CI 等 NOT_RUN 保留；ledger 指纹与最终暂存一致（sha256:aa6dcc21...）。"
+        }
+      }
     }
   ]
 }

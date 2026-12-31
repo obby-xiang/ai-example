@@ -56,21 +56,6 @@ public class ExportFilterDraftStore {
             return revision
             """, Long.class);
 
-    private static final RedisScript<String> CONFIRM_SCRIPT = new DefaultRedisScript<>("""
-            -- EXPORT_DRAFT_CONFIRM
-            local source = redis.call('GET', KEYS[1])
-            if not source then
-              return nil
-            end
-            local ok, draft = pcall(cjson.decode, source)
-            if not ok or type(draft) ~= 'table' or draft.items == nil or draft.revision == nil then
-              return nil
-            end
-            redis.call('SET', KEYS[2], source, 'PX', ARGV[1])
-            redis.call('PEXPIRE', KEYS[1], ARGV[1])
-            return source
-            """, String.class);
-
     private static final RedisScript<Long> DELETE_CONFIRMED_SCRIPT = new DefaultRedisScript<>("""
             -- EXPORT_DRAFT_DELETE_CONFIRMED
             local removed = 0
@@ -117,17 +102,6 @@ public class ExportFilterDraftStore {
             raw = this.redis.opsForValue().get(key);
         } catch (RuntimeException ex) {
             throw new IllegalStateException("Failed to read export filter draft", ex);
-        }
-        return raw == null ? null : readValue(raw, Draft.class, "export filter draft");
-    }
-
-    public Draft confirm(String sessionId, String runId, String toolCallId) {
-        List<String> keys = List.of(draftKey(sessionId, runId), confirmedKey(runId, toolCallId));
-        String raw;
-        try {
-            raw = this.redis.execute(CONFIRM_SCRIPT, keys, Long.toString(this.ttl.toMillis()));
-        } catch (RuntimeException ex) {
-            throw new IllegalStateException("Failed to confirm export filter draft", ex);
         }
         return raw == null ? null : readValue(raw, Draft.class, "export filter draft");
     }

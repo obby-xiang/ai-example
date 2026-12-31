@@ -1275,13 +1275,15 @@ public final class FakeLeaseRedis {
 		String pendingKey = str(keys.get(0));
 		String decidedKey = str(keys.get(1));
 		String claimKey = str(keys.get(2));
-		String confirmedKey = str(keys.get(3));
-		String latestKey = str(keys.get(4));
+		String draftKey = str(keys.get(3));
+		String confirmedKey = str(keys.get(4));
+		String latestKey = str(keys.get(5));
 		String field = str(args.get(0));
 		String fullPendingJson = str(args.get(1));
 		String decidedValue = str(args.get(2));
 		Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(3))));
 		String runId = str(args.get(4));
+		String draftRaw = args.size() > 5 ? str(args.get(5)) : "";
 		Map<String, String> pending = table(pendingKey);
 		String raw = pending.get(field);
 		if (raw == null) {
@@ -1308,17 +1310,39 @@ public final class FakeLeaseRedis {
 		if ((claim != null && claim.containsKey(field)) || evidence) {
 			return List.of(0L, "", "CONFLICT_CLAIMED");
 		}
-		String confirmedRaw = this.strings.get(confirmedKey);
-		if (confirmedRaw == null) {
-			return List.of(0L, "", "CONFIRMED_MISSING");
+		if (draftRaw == null || draftRaw.isEmpty()) {
+			return List.of(0L, "", "DRAFT_INVALID");
 		}
-		JsonNode confirmed = readStrictTree(confirmedRaw);
-		if (confirmed == null || !validDraftNode(confirmed)) {
-			return List.of(0L, "", "CONFIRMED_INVALID");
+		JsonNode draft = readStrictTree(draftRaw);
+		if (draft == null || !validDraftNode(draft)) {
+			return List.of(0L, "", "DRAFT_INVALID");
 		}
-		long confirmedPttl = pttlMs(confirmedKey);
-		if (confirmedPttl <= 0L) {
-			return List.of(0L, "", "CONFIRMED_EXPIRED");
+		long draftRev;
+		try {
+			draftRev = Long.parseLong(revisionKey(draft.get("revision")));
+		}
+		catch (NumberFormatException ex) {
+			return List.of(0L, "", "DRAFT_INVALID");
+		}
+		String oldDraftRaw = this.strings.get(draftKey);
+		if (oldDraftRaw != null) {
+			JsonNode oldDraft = readStrictTree(oldDraftRaw);
+			if (oldDraft == null || !validDraftNode(oldDraft)) {
+				return List.of(0L, "", "DRAFT_INVALID");
+			}
+			long oldRev;
+			try {
+				oldRev = Long.parseLong(revisionKey(oldDraft.get("revision")));
+			}
+			catch (NumberFormatException ex) {
+				return List.of(0L, "", "DRAFT_INVALID");
+			}
+			if (draftRev != oldRev + 1L) {
+				return List.of(0L, "", "DRAFT_CONFLICT");
+			}
+		}
+		else if (draftRev != 1L) {
+			return List.of(0L, "", "DRAFT_CONFLICT");
 		}
 		long nextSequence = 1L;
 		String latestRaw = this.strings.get(latestKey);
@@ -1332,13 +1356,17 @@ public final class FakeLeaseRedis {
 		if (this.exportDecisionFailureOutcome != null) {
 			return List.of(0L, "", this.exportDecisionFailureOutcome);
 		}
-		ObjectNode latest = ((ObjectNode) confirmed).deepCopy();
+		ObjectNode latest = ((ObjectNode) draft).deepCopy();
 		latest.put("ownerRunId", runId);
 		latest.put("ownerToolCallId", field);
 		latest.put("sequence", nextSequence);
 		try {
+			this.strings.put(draftKey, draftRaw);
+			touchTtl(draftKey, ttl);
+			this.strings.put(confirmedKey, draftRaw);
+			touchTtl(confirmedKey, ttl);
 			this.strings.put(latestKey, MAPPER.writeValueAsString(latest));
-			touchTtl(latestKey, Duration.ofMillis(confirmedPttl));
+			touchTtl(latestKey, ttl);
 		}
 		catch (Exception ex) {
 			throw new IllegalStateException(ex);

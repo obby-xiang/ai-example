@@ -17,7 +17,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -80,46 +79,21 @@ class ExportFilterDraftStoreTest {
     }
 
     @Test
-    void confirmCopiesDraftToConfirmedWithSameTenantUserTagAndNoFence() throws Exception {
+    void confirmedPayloadWithTenantUserTagIsReadableAndCarriesNoFence() throws Exception {
         ExportFilterRedisFake fake = new ExportFilterRedisFake();
-        AiProperties properties = new AiProperties();
-        properties.setSessionTtl(Duration.ofMinutes(5));
-        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, properties);
+        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new AiProperties());
         List<ExportJobInput.Item> items = List.of(item("CURRENCY", "CNY"));
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-            store.write("session-1", "run-1", items);
-            ExportFilterDraftStore.Draft confirmed = store.confirm("session-1", "run-1", "tool-1");
-
-            assertThat(confirmed).isEqualTo(new ExportFilterDraftStore.Draft(items, 1L));
-            assertThat(store.readConfirmed("run-1", "tool-1")).isEqualTo(confirmed);
+            String confirmedKey = ExportFilterDraftStore.confirmedKey("run-1", "tool-1");
+            fake.seedString(confirmedKey, draftJson(items, 1L), Duration.ofMinutes(125));
+            assertThat(store.readConfirmed("run-1", "tool-1"))
+                    .isEqualTo(new ExportFilterDraftStore.Draft(items, 1L));
             assertThat(store.readLatestConfirmed(7L)).isNull();
-            assertThat(fake.ttls)
-                    .containsEntry(ExportFilterDraftStore.draftKey("session-1", "run-1"), Duration.ofMinutes(125))
-                    .containsEntry(ExportFilterDraftStore.confirmedKey("run-1", "tool-1"), Duration.ofMinutes(125))
-                    .doesNotContainKey(ExportFilterDraftStore.latestKey(7L));
-            List<String> keys = fake.confirmScriptKeys.getFirst();
-            assertThat(keys).containsExactly(
-                    ExportFilterDraftStore.draftKey("session-1", "run-1"),
-                    ExportFilterDraftStore.confirmedKey("run-1", "tool-1"));
-            assertThat(keys).allSatisfy(key -> assertThat(hashTag(key)).isEqualTo("{1:101}"));
-            JsonNode confirmedNode = AiJsonUtils.OBJECT_MAPPER.readTree(fake.strings.get(keys.get(1)));
+            assertThat(hashTag(confirmedKey)).isEqualTo("{1:101}");
+            JsonNode confirmedNode = AiJsonUtils.OBJECT_MAPPER.readTree(fake.strings.get(confirmedKey));
             assertThat(confirmedNode.has("confirmationFence")).isFalse();
             assertThat(fake.permanentKeys()).isEmpty();
-        }
-    }
-
-    @Test
-    void confirmReturnsNullWhenDraftIsMissingOrUnreadable() {
-        ExportFilterRedisFake fake = new ExportFilterRedisFake();
-        ExportFilterDraftStore store = new ExportFilterDraftStore(fake.redis, new AiProperties());
-
-        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-            assertThat(store.confirm("session-1", "run-1", "tool-1")).isNull();
-
-            fake.seedString(ExportFilterDraftStore.draftKey("session-1", "run-1"), "not-json", Duration.ofMinutes(10));
-            assertThat(store.confirm("session-1", "run-1", "tool-1")).isNull();
-            assertThat(fake.strings).doesNotContainKey(ExportFilterDraftStore.confirmedKey("run-1", "tool-1"));
         }
     }
 
@@ -183,7 +157,8 @@ class ExportFilterDraftStoreTest {
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             store.write("session-1", "run-1", List.of(item("CURRENCY", "CNY")));
-            store.confirm("session-1", "run-1", "tool-1");
+            fake.seedString(ExportFilterDraftStore.confirmedKey("run-1", "tool-1"),
+                    draftJson(List.of(item("CURRENCY", "CNY")), 1L), Duration.ofMinutes(125));
             fake.seedString(ExportFilterDraftStore.latestKey(7L),
                     latestJson(List.of(item("CURRENCY", "CNY")), 1L, "run-1", "tool-1", 1L), Duration.ofMinutes(30));
             assertThat(ExportFilterDraftStore.draftKey("session-1", "run-1")).contains("{1:101}");
@@ -209,11 +184,14 @@ class ExportFilterDraftStoreTest {
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             store.write("session-1", "run-1", samePayload);
-            store.confirm("session-1", "run-1", "tool-1");
+            fake.seedString(ExportFilterDraftStore.confirmedKey("run-1", "tool-1"),
+                    draftJson(samePayload, 1L), Duration.ofMinutes(125));
             store.write("session-1", "run-2", samePayload);
-            store.confirm("session-1", "run-2", "tool-2");
+            fake.seedString(ExportFilterDraftStore.confirmedKey("run-2", "tool-2"),
+                    draftJson(samePayload, 1L), Duration.ofMinutes(125));
             store.write("session-1", "run-3", samePayload);
-            store.confirm("session-1", "run-3", "tool-3");
+            fake.seedString(ExportFilterDraftStore.confirmedKey("run-3", "tool-3"),
+                    draftJson(samePayload, 1L), Duration.ofMinutes(125));
             fake.seedString(ExportFilterDraftStore.latestKey(7L),
                     latestJson(samePayload, 1L, "run-2", "tool-2", 2L), Duration.ofMinutes(30));
             fake.seedString(ExportFilterDraftStore.latestKey(8L),
@@ -247,7 +225,8 @@ class ExportFilterDraftStoreTest {
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             store.write("session-1", "run-1", List.of(item("CURRENCY", "CNY")));
-            store.confirm("session-1", "run-1", "tool-1");
+            fake.seedString(ExportFilterDraftStore.confirmedKey("run-1", "tool-1"),
+                    draftJson(List.of(item("CURRENCY", "CNY")), 1L), Duration.ofMinutes(125));
             fake.seedString(ExportFilterDraftStore.latestKey(7L),
                     latestJson(List.of(item("CURRENCY", "CNY")), 1L, "run-1", "tool-1", 1L), Duration.ofMinutes(30));
 
@@ -275,7 +254,8 @@ class ExportFilterDraftStoreTest {
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             store.write("session-1", "run-1", items);
-            store.confirm("session-1", "run-1", "tool-1");
+            fake.seedString(ExportFilterDraftStore.confirmedKey("run-1", "tool-1"),
+                    draftJson(items, 1L), Duration.ofMinutes(125));
             fake.seedString(ExportFilterDraftStore.latestKey(7L),
                     latestJson(items, 1L, "run-1", "tool-1", 1L), Duration.ofMinutes(125));
 
@@ -298,7 +278,8 @@ class ExportFilterDraftStoreTest {
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             store.write("session-1", "run-1", List.of(item("CURRENCY", "CNY")));
-            store.confirm("session-1", "run-1", "tool-1");
+            fake.seedString(ExportFilterDraftStore.confirmedKey("run-1", "tool-1"),
+                    draftJson(List.of(item("CURRENCY", "CNY")), 1L), Duration.ofMinutes(125));
             fake.seedString(ExportFilterDraftStore.latestKey(7L),
                     latestJson(List.of(item("CURRENCY", "CNY")), 1L, "run-1", "tool-1", 1L), Duration.ofMinutes(30));
             fake.goDown();
@@ -312,9 +293,6 @@ class ExportFilterDraftStoreTest {
             assertThatThrownBy(() -> store.readLatestConfirmed(7L))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("Failed to read latest confirmed export filter draft");
-            assertThatThrownBy(() -> store.confirm("session-1", "run-1", "tool-1"))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("Failed to confirm export filter draft");
 
             fake.heal();
             fake.corruptAll("null");
@@ -327,6 +305,14 @@ class ExportFilterDraftStoreTest {
             assertThatThrownBy(() -> store.readLatestConfirmed(7L))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("Cannot parse latest confirmed export filter draft");
+        }
+    }
+
+    private static String draftJson(List<ExportJobInput.Item> items, long revision) {
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(new ExportFilterDraftStore.Draft(items, revision));
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
         }
     }
 
@@ -371,10 +357,6 @@ final class ExportFilterRedisFake {
     final Map<String, String> strings = new ConcurrentHashMap<>();
 
     final Map<String, Duration> ttls = new ConcurrentHashMap<>();
-
-    final AtomicLong confirmScriptCalls = new AtomicLong();
-
-    final List<List<String>> confirmScriptKeys = new CopyOnWriteArrayList<>();
 
     private final Map<String, Long> deadlines = new ConcurrentHashMap<>();
 
@@ -450,11 +432,6 @@ final class ExportFilterRedisFake {
         checkAlive();
         String body = script.getScriptAsString();
         Object[] args = java.util.Arrays.copyOfRange(invocationArgs, 2, invocationArgs.length);
-        if (body.contains("EXPORT_DRAFT_CONFIRM")) {
-            this.confirmScriptCalls.incrementAndGet();
-            this.confirmScriptKeys.add(List.copyOf(keys));
-            return confirm(keys, args);
-        }
         if (body.contains("EXPORT_DRAFT_DELETE_CONFIRMED")) {
             return deleteConfirmed(keys, args);
         }
@@ -479,27 +456,6 @@ final class ExportFilterRedisFake {
             return revision;
         }
         throw new IllegalArgumentException("Unsupported script: " + body);
-    }
-
-    private Object confirm(List<String> keys, Object[] args) throws Exception {
-        String source = live(keys.get(0));
-        if (source == null) {
-            return null;
-        }
-        JsonNode draft;
-        try {
-            draft = MAPPER.readTree(source);
-        } catch (Exception ex) {
-            return null;
-        }
-        if (draft == null || !draft.isObject() || !draft.hasNonNull("items") || !draft.hasNonNull("revision")) {
-            return null;
-        }
-        Duration ttl = Duration.ofMillis(Long.parseLong(String.valueOf(args[0])));
-        put(keys.get(1), source, ttl);
-        this.ttls.put(keys.get(0), ttl);
-        this.deadlines.put(keys.get(0), this.clockMs.get() + ttl.toMillis());
-        return source;
     }
 
     private Object deleteConfirmed(List<String> keys, Object[] args) throws Exception {

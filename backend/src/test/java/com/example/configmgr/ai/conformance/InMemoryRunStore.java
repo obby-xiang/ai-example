@@ -816,8 +816,9 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	@Override
-	public DecisionClaim tryApplyExportDecision(String runId, PendingToolCall pending, String confirmedKey,
-			String latestKey) {
+	public DecisionClaim tryApplyExportDecision(String runId, PendingToolCall pending,
+			com.example.configmgr.export.filter.ExportFilterDraftStore.Draft draft, String draftKey,
+			String confirmedKey, String latestKey) {
 		return applyDecisionInMemory(runId, pending, null);
 	}
 
