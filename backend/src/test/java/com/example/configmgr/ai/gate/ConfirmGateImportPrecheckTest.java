@@ -44,7 +44,11 @@ class ConfirmGateImportPrecheckTest {
 
     private final RunRegistry registry = mock(RunRegistry.class);
 
+    private final SseChatEmitter emitter = mock(SseChatEmitter.class);
+
     private final ToolPreflightService preflight = mock(ToolPreflightService.class);
+
+    private final ImportSubmissionService importSubmissions = mock(ImportSubmissionService.class);
 
     private ConfirmGate gate;
 
@@ -53,10 +57,11 @@ class ConfirmGateImportPrecheckTest {
     @BeforeEach
     void setUp() {
         this.identity = RequestContextUtils.useContext(1L, 101L);
-        when(this.registry.of(RUN_ID)).thenReturn(mock(SseChatEmitter.class));
+        when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
         this.gate = new ConfirmGate(this.store, this.registry, new AiProperties(),
                 mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), List.of(), null, null);
         this.gate.setPreflight(this.preflight);
+        this.gate.setImportSubmissionService(this.importSubmissions);
         RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
         snapshot.setTenantId(1L);
         snapshot.setUserId(101L);
@@ -86,141 +91,119 @@ class ConfirmGateImportPrecheckTest {
         assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null))
                 .isInstanceOf(IllegalArgumentException.class);
 
-        PendingToolCall pending = this.store.pending(RUN_ID, TOOL_CALL_ID);
-        assertThat(pending.getStatus()).as("无候选必须拒绝、零决策").isEqualTo(PendingToolCall.PENDING);
-        assertThat(pending.getPreflight()).containsEntry("reportHash", "prep-old")
-                .doesNotContainKey("submission");
-        assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).as("未写决策 guard").isNull();
+        assertUnchangedPending();
+        verify(this.importSubmissions, never()).accept(anyString(), any(), any());
+        verify(this.importSubmissions, never()).cleanupRejectedSubmission(anyString(), anyString(), any());
         verify(this.preflight, never()).inspectStartPrecheckPreparation(anyString(), any(AiContext.class));
-        verify(this.preflight, never()).inspectStartPrecheckLaunch(anyString(), any(AiContext.class));
-        verify(this.preflight, never()).inspectStartPrecheckLaunch(anyString(), any(AiContext.class),
-                any(ImportPrepareSubmission.class));
     }
 
     @Test
-    void approvalIsRefusedWhenImportPreparationBaselineChanged() {
+    void approvalIsRefusedWhenImportPreparationBaselineChangedAndCandidateIsCleaned() {
         when(this.preflight.inspectStartPrecheckPreparation(anyString(), any(AiContext.class)))
                 .thenReturn(report("prep-new", true));
+        ImportPrepareSubmission candidate = submission();
 
-        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null, null,
-                submission("upload-1", "COUNTRY.xlsx")))
+        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null, null, candidate))
                 .isInstanceOf(IllegalArgumentException.class);
 
-        assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
-        verify(this.preflight, never()).inspectStartPrecheckLaunch(anyString(), any(AiContext.class),
-                any(ImportPrepareSubmission.class));
+        assertUnchangedPending();
+        verify(this.importSubmissions).cleanupRejectedSubmission(RUN_ID, TOOL_CALL_ID, candidate);
+        verify(this.importSubmissions, never()).accept(anyString(), any(), any());
     }
 
     @Test
-    void approvalIsRefusedWhenImportLaunchPrecheckFails() {
+    void acceptanceFailureWritesNoApprovalOrSubmission() {
         when(this.preflight.inspectStartPrecheckPreparation(anyString(), any(AiContext.class)))
                 .thenReturn(report("prep-old", true));
-        when(this.preflight.inspectStartPrecheckLaunch(anyString(), any(AiContext.class), any(ImportPrepareSubmission.class)))
-                .thenReturn(new ToolPreflightService.ImportLaunchInspection(report("launch-fail", false), null));
+        ImportPrepareSubmission candidate = submission();
+        when(this.importSubmissions.accept(eq(RUN_ID), any(PendingToolCall.class), eq(candidate)))
+                .thenThrow(new IllegalArgumentException("Import launch precheck failed; confirmation must be refreshed"));
 
-        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null, null,
-                submission("upload-1", "COUNTRY.xlsx")))
+        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null, null, candidate))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
-        assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).getPreflight())
-                .containsEntry("reportHash", "prep-old").doesNotContainKey("submission");
+
+        assertUnchangedPending();
+        verify(this.importSubmissions).accept(eq(RUN_ID), any(PendingToolCall.class), eq(candidate));
     }
 
     @Test
-    void approvalRecordsLaunchFactsHashAndCompleteSubmissionOnSamePending() {
+    void committedAcceptanceEmitsSingleReceiptAndReturnsAccepted() {
         when(this.preflight.inspectStartPrecheckPreparation(anyString(), any(AiContext.class)))
                 .thenReturn(report("prep-old", true));
-        ImportPrepareSubmission normalized = submission("upload-1", "COUNTRY.xlsx");
-        when(this.preflight.inspectStartPrecheckLaunch(anyString(), any(AiContext.class), any(ImportPrepareSubmission.class)))
-                .thenReturn(new ToolPreflightService.ImportLaunchInspection(report("launch-new", true), normalized));
+        ImportPrepareSubmission candidate = submission();
+        when(this.importSubmissions.accept(eq(RUN_ID), any(PendingToolCall.class), eq(candidate)))
+                .thenAnswer(invocation -> {
+                    PendingToolCall pending = this.store.pendingRaw(RUN_ID, TOOL_CALL_ID);
+                    pending.setStatus(PendingToolCall.APPROVED);
+                    pending.setAcceptance(PendingToolCall.ACCEPTANCE_COMMITTING);
+                    pending.setAcceptanceAttempt("attempt-1");
+                    pending.setReason("用户在确认门中批准");
+                    pending.setOutcome(null);
+                    pending.setCode(null);
+                    Map<String, Object> stored = new java.util.LinkedHashMap<>(pending.getPreflight());
+                    stored.put("submission", candidate.toWhitelistMap());
+                    pending.setPreflight(stored);
+                    this.store.putPending(RUN_ID, pending);
+                    return new ImportSubmissionService.AcceptResult(ImportSubmissionService.Outcome.COMMITTED, pending,
+                            "attempt-1");
+                });
 
-        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null, null,
-                normalized);
-
-        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        PendingToolCall approved = this.store.pending(RUN_ID, TOOL_CALL_ID);
-        assertThat(approved.getStatus()).isEqualTo(PendingToolCall.APPROVED);
-        assertThat(approved.getPreflight())
-                .as("批准时把完整启动报告/launchFactsHash 与规范化 submission 写入同一 pending.preflight")
-                .containsEntry("reportHash", "launch-new")
-                .containsEntry("submission", normalized.toWhitelistMap());
-    }
-
-    @Test
-    void approvalPersistsNormalizedSubmissionOnPendingPreflightAndKeepsLaunchHash() {
-        when(this.preflight.inspectStartPrecheckPreparation(anyString(), any(AiContext.class)))
-                .thenReturn(report("prep-old", true));
-        ImportPrepareSubmission candidate = submission("upload-1", "COUNTRY.xlsx");
-        when(this.preflight.inspectStartPrecheckLaunch(anyString(), any(AiContext.class), any(ImportPrepareSubmission.class)))
-                .thenReturn(new ToolPreflightService.ImportLaunchInspection(report("launch-new", true),
-                        submission("upload-1", "COUNTRY.xlsx")));
-
-        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null, null,
+        ConfirmGate.Submission result = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null, null,
                 candidate);
 
-        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        PendingToolCall approved = this.store.pending(RUN_ID, TOOL_CALL_ID);
-        assertThat(approved.getStatus()).isEqualTo(PendingToolCall.APPROVED);
-        assertThat(approved.getPreflight())
-                .as("报告指纹仍取本次 launch facts（展示型提交值不参与哈希）")
-                .containsEntry("reportHash", "launch-new");
-        Object stored = approved.getPreflight().get("submission");
-        assertThat(stored).isInstanceOf(Map.class);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> submissionMap = (Map<String, Object>) stored;
-        assertThat(submissionMap.keySet()).containsExactly("mode", "defCodes", "files", "serverFiles");
-        assertThat(submissionMap).containsEntry("mode", "EXCEL");
-        assertThat(submissionMap.get("defCodes")).isEqualTo(List.of("COUNTRY"));
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> files = (List<Map<String, Object>>) submissionMap.get("files");
-        assertThat(files).hasSize(1);
-        assertThat(files.getFirst()).containsEntry("uploadFileId", "upload-1")
-                .containsEntry("fileName", "COUNTRY.xlsx")
-                .containsEntry("type", "xlsx");
-        assertThat(files.getFirst().get("size")).as("展示型大小保持数值类型").isEqualTo(12);
-        assertThat(files.getFirst().get("coveredDefCodes")).isEqualTo(List.of("COUNTRY"));
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> serverFiles = (List<Map<String, Object>>) submissionMap.get("serverFiles");
-        assertThat(serverFiles).hasSize(1);
-        assertThat(serverFiles.getFirst()).containsEntry("defCode", "COUNTRY")
-                .containsEntry("fileName", "COUNTRY.xlsx")
-                .containsEntry("fileType", "UPLOAD")
-                .containsEntry("storageKey", "storage-country");
+        assertThat(result.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        assertThat(this.store.pendingRaw(RUN_ID, TOOL_CALL_ID).getStatus()).isEqualTo(PendingToolCall.APPROVED);
+        verify(this.emitter).confirmDecision(any(PendingToolCall.class), eq("approve"), anyString(), eq(0L));
     }
 
     @Test
-    void failedPreparationWritesNoSubmissionAndKeepsPendingUntouched() {
-        when(this.preflight.inspectStartPrecheckPreparation(anyString(), any(AiContext.class)))
-                .thenReturn(report("prep-new", true));
-
-        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null, null,
-                submission("upload-1", "COUNTRY.xlsx")))
-                .isInstanceOf(IllegalArgumentException.class);
-
-        PendingToolCall pending = this.store.pending(RUN_ID, TOOL_CALL_ID);
-        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
-        assertThat(pending.getPreflight()).as("失败不改写原 preflight").containsEntry("reportHash", "prep-old")
-                .doesNotContainKey("submission");
-        assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).as("未写决策 guard").isNull();
-        verify(this.preflight, never()).inspectStartPrecheckLaunch(anyString(), any(AiContext.class));
-    }
-
-    @Test
-    void failedSubmissionCheckWritesNoApprovalOrSubmission() {
+    void idempotentAcceptanceReturnsAcceptedWithoutSecondReceipt() {
         when(this.preflight.inspectStartPrecheckPreparation(anyString(), any(AiContext.class)))
                 .thenReturn(report("prep-old", true));
-        when(this.preflight.inspectStartPrecheckLaunch(anyString(), any(AiContext.class), any(ImportPrepareSubmission.class)))
-                .thenReturn(new ToolPreflightService.ImportLaunchInspection(report("launch-fail", false), null));
+        PendingToolCall approved = this.store.pendingRaw(RUN_ID, TOOL_CALL_ID);
+        approved.setStatus(PendingToolCall.APPROVED);
+        when(this.importSubmissions.accept(eq(RUN_ID), any(PendingToolCall.class), any(ImportPrepareSubmission.class)))
+                .thenReturn(new ImportSubmissionService.AcceptResult(ImportSubmissionService.Outcome.IDEMPOTENT,
+                        approved, "attempt-1"));
 
-        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null, null,
-                submission("upload-1", "COUNTRY.xlsx")))
-                .isInstanceOf(IllegalArgumentException.class);
+        ConfirmGate.Submission result = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null, null,
+                submission());
 
-        PendingToolCall pending = this.store.pending(RUN_ID, TOOL_CALL_ID);
-        assertThat(pending.getStatus()).as("失败不出现“批准已写但快照缺失”").isEqualTo(PendingToolCall.PENDING);
-        assertThat(pending.getPreflight()).containsEntry("reportHash", "prep-old")
-                .doesNotContainKey("submission");
-        assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).isNull();
+        assertThat(result.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        verify(this.emitter, never()).confirmDecision(any(), anyString(), any(), eq(0L));
+    }
+
+    @Test
+    void pendingCommittingAcceptanceReturnsDuplicateWithoutWake() {
+        when(this.preflight.inspectStartPrecheckPreparation(anyString(), any(AiContext.class)))
+                .thenReturn(report("prep-old", true));
+        when(this.importSubmissions.accept(eq(RUN_ID), any(PendingToolCall.class), any(ImportPrepareSubmission.class)))
+                .thenReturn(new ImportSubmissionService.AcceptResult(
+                        ImportSubmissionService.Outcome.PENDING_COMMITTING,
+                        this.store.pendingRaw(RUN_ID, TOOL_CALL_ID), "attempt-1"));
+
+        ConfirmGate.Submission result = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null, null,
+                submission());
+
+        assertThat(result.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
+        verify(this.emitter, never()).confirmDecision(any(), anyString(), any(), eq(0L));
+    }
+
+    @Test
+    void existingCommittingPendingIsDelegatedBeforeDuplicateStatusCheck() {
+        PendingToolCall committing = this.store.pendingRaw(RUN_ID, TOOL_CALL_ID);
+        committing.setStatus(PendingToolCall.APPROVED);
+        committing.setAcceptance(PendingToolCall.ACCEPTANCE_COMMITTING);
+        committing.setAcceptanceAttempt("attempt-existing");
+        this.store.putPending(RUN_ID, committing);
+        when(this.importSubmissions.accept(eq(RUN_ID), any(PendingToolCall.class), any()))
+                .thenReturn(new ImportSubmissionService.AcceptResult(ImportSubmissionService.Outcome.IDEMPOTENT,
+                        committing, "attempt-existing"));
+
+        ConfirmGate.Submission result = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null, null, null);
+
+        assertThat(result.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        verify(this.importSubmissions).accept(eq(RUN_ID), any(PendingToolCall.class), eq(null));
     }
 
     @Test
@@ -229,11 +212,9 @@ class ConfirmGateImportPrecheckTest {
                 .thenReturn(report("prep-old", true));
 
         assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, false, "不要了", null,
-                submission("upload-1", "COUNTRY.xlsx")))
+                submission()))
                 .as("拒绝不得携带 importSubmission").isInstanceOf(IllegalArgumentException.class);
-        PendingToolCall afterReject = this.store.pending(RUN_ID, TOOL_CALL_ID);
-        assertThat(afterReject.getStatus()).isEqualTo(PendingToolCall.PENDING);
-        assertThat(afterReject.getPreflight()).doesNotContainKey("submission");
+        assertUnchangedPending();
 
         String otherCallId = "call-create-task";
         PendingToolCall other = new PendingToolCall();
@@ -248,99 +229,36 @@ class ConfirmGateImportPrecheckTest {
         this.store.putPending(RUN_ID, other);
 
         assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, otherCallId, true, null, null,
-                submission("upload-1", "COUNTRY.xlsx")))
+                submission()))
                 .as("其它工具不得消费 importSubmission").isInstanceOf(IllegalArgumentException.class);
-        PendingToolCall untouched = this.store.pending(RUN_ID, otherCallId);
+        PendingToolCall untouched = this.store.pendingRaw(RUN_ID, otherCallId);
         assertThat(untouched.getStatus()).isEqualTo(PendingToolCall.PENDING);
         assertThat(untouched.getPreflight()).doesNotContainKey("submission");
     }
 
     @Test
-    void concurrentApprovalsWithSameSubmissionKeepSingleWinnerAndFirstValue() throws Exception {
-        when(this.preflight.inspectStartPrecheckPreparation(anyString(), any(AiContext.class)))
-                .thenReturn(report("prep-old", true));
-        when(this.preflight.inspectStartPrecheckLaunch(anyString(), any(AiContext.class), any(ImportPrepareSubmission.class)))
-                .thenReturn(new ToolPreflightService.ImportLaunchInspection(report("launch-new", true),
-                        submission("upload-1", "COUNTRY.xlsx")));
+    void rejectionCleansCandidatesAndWritesDecision() {
+        ConfirmGate.Submission result = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, false, "不要了");
 
-        List<ConfirmGate.Submission> outcomes = runConcurrently(
-                submission("upload-1", "COUNTRY.xlsx"), submission("upload-1", "COUNTRY.xlsx"));
-
-        assertThat(outcomes).extracting(ConfirmGate.Submission::outcome)
-                .containsExactlyInAnyOrder(ConfirmGate.Outcome.ACCEPTED, ConfirmGate.Outcome.DUPLICATE);
-        PendingToolCall approved = this.store.pending(RUN_ID, TOOL_CALL_ID);
-        assertThat(approved.getStatus()).isEqualTo(PendingToolCall.APPROVED);
-        assertThat(storedUploadFileId(approved)).isEqualTo("upload-1");
+        assertThat(result.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        PendingToolCall rejected = this.store.pendingRaw(RUN_ID, TOOL_CALL_ID);
+        assertThat(rejected.getStatus()).isEqualTo(PendingToolCall.REJECTED);
+        verify(this.importSubmissions).cleanupToolCandidates(RUN_ID, TOOL_CALL_ID);
+        verify(this.emitter).confirmDecision(any(PendingToolCall.class), eq("reject"), anyString(), eq(0L));
     }
 
-    @Test
-    void concurrentApprovalsWithDifferentSubmissionsKeepSingleWinnerAndWinnerContent() throws Exception {
-        when(this.preflight.inspectStartPrecheckPreparation(anyString(), any(AiContext.class)))
-                .thenReturn(report("prep-old", true));
-        when(this.preflight.inspectStartPrecheckLaunch(anyString(), any(AiContext.class), any(ImportPrepareSubmission.class)))
-                .thenAnswer(invocation -> {
-                    ImportPrepareSubmission candidate = invocation.getArgument(2);
-                    return new ToolPreflightService.ImportLaunchInspection(report("launch-new", true), candidate);
-                });
-
-        List<ConfirmGate.Submission> outcomes = runConcurrently(
-                submission("upload-1", "COUNTRY.xlsx"), submission("upload-2", "OTHER.xlsx"));
-
-        ConfirmGate.Submission winner = outcomes.stream()
-                .filter(item -> item.outcome() == ConfirmGate.Outcome.ACCEPTED).findFirst().orElseThrow();
-        ConfirmGate.Submission loser = outcomes.stream()
-                .filter(item -> item.outcome() != ConfirmGate.Outcome.ACCEPTED).findFirst().orElseThrow();
-        assertThat(winner.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        assertThat(loser.outcome()).as("后到（异内容）不得覆盖首个 PENDING 决策").isEqualTo(ConfirmGate.Outcome.DUPLICATE);
-        PendingToolCall approved = this.store.pending(RUN_ID, TOOL_CALL_ID);
-        assertThat(approved.getStatus()).isEqualTo(PendingToolCall.APPROVED);
-        String storedId = storedUploadFileId(approved);
-        assertThat(storedId).isIn("upload-1", "upload-2");
-        String winnerFile = outcomes.indexOf(winner) == 0 ? "COUNTRY.xlsx" : "OTHER.xlsx";
-        assertThat(storedId).as("落库提交值必须来自抢到首写的那个请求").isEqualTo(
-                "COUNTRY.xlsx".equals(winnerFile) ? "upload-1" : "upload-2");
+    private void assertUnchangedPending() {
+        PendingToolCall pending = this.store.pendingRaw(RUN_ID, TOOL_CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(pending.getPreflight()).containsEntry("reportHash", "prep-old")
+                .doesNotContainKey("submission");
+        assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).isNull();
     }
 
-    private List<ConfirmGate.Submission> runConcurrently(ImportPrepareSubmission first,
-                                                         ImportPrepareSubmission second) throws Exception {
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
-        try {
-            java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
-            List<java.util.concurrent.Future<ConfirmGate.Submission>> futures = new java.util.ArrayList<>();
-            for (ImportPrepareSubmission candidate : List.of(first, second)) {
-                futures.add(pool.submit(() -> {
-                    start.await();
-                    return this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, null, null, candidate);
-                }));
-            }
-            start.countDown();
-            List<ConfirmGate.Submission> results = new java.util.ArrayList<>();
-            for (java.util.concurrent.Future<ConfirmGate.Submission> future : futures) {
-                results.add(future.get(10, java.util.concurrent.TimeUnit.SECONDS));
-            }
-            return results;
-        } finally {
-            pool.shutdownNow();
-        }
-    }
-
-    private static String storedUploadFileId(PendingToolCall pending) {
-        Object submission = pending.getPreflight().get("submission");
-        if (!(submission instanceof Map<?, ?> map)) {
-            return null;
-        }
-        Object files = map.get("files");
-        if (!(files instanceof List<?> list) || list.isEmpty() || !(list.getFirst() instanceof Map<?, ?> file)) {
-            return null;
-        }
-        Object uploadFileId = file.get("uploadFileId");
-        return uploadFileId == null ? null : String.valueOf(uploadFileId);
-    }
-
-    private static ImportPrepareSubmission submission(String uploadFileId, String fileName) {
-        return new ImportPrepareSubmission("EXCEL", List.of("COUNTRY"),
-                List.of(new ImportPrepareSubmission.File(uploadFileId, fileName, 12L, "xlsx", List.of("COUNTRY"))),
-                List.of(new ImportPrepareSubmission.ServerFile("COUNTRY", fileName, "UPLOAD", "storage-country")));
+    private static ImportPrepareSubmission submission() {
+        return new ImportPrepareSubmission("attempt-1", "EXCEL", List.of("COUNTRY"),
+                List.of(new ImportPrepareSubmission.File("upload-1", "COUNTRY.xlsx", 12L, "xlsx",
+                        List.of("COUNTRY"))), List.of());
     }
 
     private static ToolPreflightService.PreflightReport report(String hash, boolean pass) {

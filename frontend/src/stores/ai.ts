@@ -135,7 +135,7 @@ import {
     type FrontendToolResultAck,
     type GateStaleCode,
     type GateSubmission,
-    type ImportPrepareSubmission,
+    type ImportPrepareCandidate,
     type MessagePart,
     type MessageTruncationFields,
     type PendingToolCall,
@@ -147,7 +147,7 @@ import {
 } from '@/types/ai'
 import type {FormSpec, FormValueIssue} from '@/types/form-schema'
 import type {ExportFilterItemInput, ExportJobInput} from '@/types/export-filter'
-import {parseImportPrepareSubmission} from '@/utils/import-prepare-submission'
+import {parseImportPrepareCandidate} from '@/utils/import-prepare-submission'
 import {
     FORM_DRAFT_PREFIX,
     clearFormDraft,
@@ -10843,7 +10843,7 @@ export const useAiStore = defineStore('ai', {
          * （既有调用方的兼容路径）。
          */
         async confirm(approved: boolean, reason?: string, toolCallId?: string,
-                      input?: ExportJobInput | ImportPrepareSubmission | ReviewSubmission,
+                      input?: ExportJobInput | ImportPrepareCandidate | ReviewSubmission,
                       options?: ConfirmCallOptions): Promise<void> {
             if (this.isBusinessWriteBlocked) {
                 return
@@ -10916,7 +10916,7 @@ export const useAiStore = defineStore('ai', {
                 && isSameIdentity(identityAtDecision, this.sessionIdentity)
             const targetPart = host ? findToolPart(host, toolCallId) : null
             const exportInput = name === 'start_export' && input ? input as ExportJobInput : null
-            const importSubmission = name === 'start_precheck' && approved ? parseImportPrepareSubmission(input) : null
+            const importSubmission = name === 'start_precheck' && approved ? parseImportPrepareCandidate(input) : null
             // 复核人只由宿主表单选择并作为 reviewSubmission 提交；模型工具参数不携带复核人。
             const reviewSubmission = name === 'start_review' && approved ? parseReviewSubmission(input) : null
             const reviewSync = name === 'start_review' && approved
@@ -10963,10 +10963,6 @@ export const useAiStore = defineStore('ai', {
                         fingerprint: exportInput.fingerprint
                     }, false)
                 }
-                if (approved && importSubmission) {
-                    this.writeSubmittedValues(toolCallId,
-                        importSubmission as unknown as Record<string, unknown>, false)
-                }
                 if (host) {
                     const accepted = findToolPart(host, toolCallId)
                     if (accepted && (accepted.status === 'pending' || accepted.status === 'running')) {
@@ -10991,6 +10987,10 @@ export const useAiStore = defineStore('ai', {
                 if (!approved) {
                     delete this.unsubmittedFormValues[toolCallId]
                     clearFormDraft(toolCallId)
+                }
+                if (importSubmission) {
+                    // 临时引用候选不是权威提交快照：仅从服务端受理后的 preflight.submission 恢复只读快照。
+                    await this.refreshAcceptedImportSnapshot(toolCallId)
                 }
                 // 决策送达 ⇒ 带 lastSeq 重连收流（挂起期连接已被服务端收掉）。
                 // 顺序先于 clearSuspendedIfNoOtherConfirms：后者在多卡批次里可能把 suspended 置 false，
@@ -12082,6 +12082,40 @@ export const useAiStore = defineStore('ai', {
                 if (canWriteSubmittedValuesToMessage(item, toolCallId, values, {overwrite, decidedAt})) {
                     deriveProjections(item)
                 }
+            }
+        },
+
+        /**
+         * 导入候选受理后从权威 runs/current 的 preflight.submission 恢复已受理只读快照。
+         * 临时引用候选本身绝不写入 submittedValues；查询失败不改变受理事实，也不伪造快照。
+         */
+        async refreshAcceptedImportSnapshot(toolCallId: string): Promise<void> {
+            try {
+                const sid = this.sessionId
+                if (sid === '') {
+                    return
+                }
+                const roundAtRefresh = captureRound(sid, this.activeRunId ?? null)
+                const identityAtRefresh = this.sessionIdentity
+                const isStillLive = (): boolean =>
+                    isStillSameRound(roundAtRefresh, this.sessionId, this.activeRunId ?? null)
+                    && isSameIdentity(identityAtRefresh, this.sessionIdentity)
+                const current = await aiApi.runsCurrent(sid)
+                if (!isStillLive()) {
+                    return
+                }
+                const entry = Array.isArray(current?.pendingEntries)
+                    ? current.pendingEntries.find((item) => item.toolCallId === toolCallId)
+                    : undefined
+                if (!entry?.preflight) {
+                    return
+                }
+                const snapshot = startLaunchSubmissionOf('start_precheck', undefined, entry.arguments, entry.preflight)
+                if (snapshot !== null) {
+                    this.writeSubmittedValues(toolCallId, snapshot, false)
+                }
+            } catch (error) {
+                logCaughtError(error, 'stores/ai.ts:importAcceptedSnapshot')
             }
         },
 

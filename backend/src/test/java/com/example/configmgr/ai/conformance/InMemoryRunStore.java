@@ -8,7 +8,9 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.commons.lang3.StringUtils;
 
 import org.springframework.ai.chat.messages.Message;
 
@@ -92,6 +94,12 @@ public class InMemoryRunStore extends RunStore {
 
 	/** B23L1 批②a：{@code ai:decided:<runId>}（field=toolCallId, value={@code status|atMs|instanceId}）。 */
 	private final Map<String, Map<String, String>> decided = new ConcurrentHashMap<>();
+
+	/** 导入受理 guarded undo 的进程内替身：{@code ai:importundo:<runId>}。 */
+	private final Map<String, Map<String, String>> importUndoes = new ConcurrentHashMap<>();
+
+	/** 导入提交短期租约的进程内替身：{@code ai:importcommit:<runId>}（toolCallId → payload JSON）。 */
+	private final Map<String, Map<String, String>> importCommitLeases = new ConcurrentHashMap<>();
 
 	/** B23L1 批②a：续跑权租约的进程内替身（key = {@code ai:lease:run:<runId>} → epoch）。 */
 	private final Map<String, Long> heldEpochs = new ConcurrentHashMap<>();
@@ -855,6 +863,232 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	@Override
+	public DecisionClaim tryApplyImportCommittingDecision(String runId, PendingToolCall pending, String attempt,
+			String originalPendingJson) {
+		synchronized (runLock(runId)) {
+			String field = pending.getToolCallId();
+			PendingToolCall current = pendingTable(runId).get(field);
+			if (current == null || !PendingToolCall.PENDING.equals(current.getStatus())) {
+				return new DecisionClaim(false, null);
+			}
+			String prev = decidedTable(runId).get(field);
+			if (prev != null) {
+				return new DecisionClaim(false, prev);
+			}
+			if (importUndoTable(runId).containsKey(field)) {
+				return new DecisionClaim(false, null);
+			}
+			boolean evidence = current.isExecuted() || current.getClaimedAtMs() > 0L
+					|| current.getClaimedEpoch() > 0L || current.getExecutedAtMs() > 0L
+					|| current.getExecutedBy() != null;
+			if (evidence || claimTable(runId).containsKey(field)) {
+				return new DecisionClaim(false, null);
+			}
+			pendingTable(runId).put(field, pending);
+			String value = pending.getStatus() + "|" + System.currentTimeMillis() + "|" + instanceId();
+			decidedTable(runId).put(field, value);
+			importUndoTable(runId).put(field, "{\"attempt\":\"" + attempt + "\",\"pendingJson\":"
+					+ quoteJson(originalPendingJson) + "}");
+			return new DecisionClaim(true, value);
+		}
+	}
+
+	@Override
+	public boolean clearImportCommittingUndo(String runId, String toolCallId, String attempt) {
+		synchronized (runLock(runId)) {
+			String raw = importUndoTable(runId).get(toolCallId);
+			if (raw != null) {
+				try {
+					JsonNode node = JSON.readTree(raw);
+					if (!attempt.equals(node.path("attempt").asText())) {
+						return false;
+					}
+				} catch (Exception ex) {
+					return false;
+				}
+			}
+			PendingToolCall pending = pendingTable(runId).get(toolCallId);
+			if (pending != null && pending.isCommitting()) {
+				if (!attempt.equals(pending.getAcceptanceAttempt())) {
+					return false;
+				}
+				pending.setAcceptance(null);
+				pendingTable(runId).put(toolCallId, pending);
+			}
+			importUndoTable(runId).remove(toolCallId);
+			return true;
+		}
+	}
+
+	@Override
+	public boolean undoImportCommitting(String runId, String toolCallId, String attempt) {
+		synchronized (runLock(runId)) {
+			String raw = importUndoTable(runId).get(toolCallId);
+			if (raw == null) {
+				return false;
+			}
+			try {
+				JsonNode node = JSON.readTree(raw);
+				if (!attempt.equals(node.path("attempt").asText())) {
+					return false;
+				}
+				PendingToolCall current = pendingTable(runId).get(toolCallId);
+				if (current == null || !current.isCommitting()
+						|| !attempt.equals(current.getAcceptanceAttempt())) {
+					return false;
+				}
+				if (decidedTable(runId).get(toolCallId) == null) {
+					return false;
+				}
+				PendingToolCall original = JSON.readValue(node.path("pendingJson").asText(), PendingToolCall.class);
+				pendingTable(runId).put(toolCallId, original);
+				decidedTable(runId).remove(toolCallId);
+				importUndoTable(runId).remove(toolCallId);
+				return true;
+			} catch (Exception ex) {
+				return false;
+			}
+		}
+	}
+
+	@Override
+	public String importUndoRaw(String runId, String toolCallId) {
+		return importUndoTable(runId).get(toolCallId);
+	}
+
+	@Override
+	public ImportCommitLease tryAcquireImportCommitLease(String runId, String toolCallId, String attempt,
+			List<String> fileIds, String token) {
+		if (leaseService() != null) {
+			return super.tryAcquireImportCommitLease(runId, toolCallId, attempt, fileIds, token);
+		}
+		synchronized (runLock(runId)) {
+			long now = System.currentTimeMillis();
+			long expiresAtMs = now + 60_000L;
+			Map<String, String> leases = importCommitLeaseTable(runId);
+			String existing = leases.get(toolCallId);
+			if (existing != null) {
+				try {
+					JsonNode node = JSON.readTree(existing);
+					long existingExpiry = node.path("expiresAtMs").asLong(0L);
+					if (existingExpiry > now) {
+						return parseLease(existing, false);
+					}
+				} catch (Exception ex) {
+					throw new IllegalStateException("导入提交租约读取失败", ex);
+				}
+			}
+			Map<String, Object> payload = new LinkedHashMap<>();
+			payload.put("token", token);
+			payload.put("attempt", StringUtils.defaultString(attempt));
+			payload.put("fileIds", new ArrayList<>(fileIds == null ? List.of() : fileIds));
+			payload.put("expiresAtMs", expiresAtMs);
+			try {
+				String raw = JSON.writeValueAsString(payload);
+				leases.put(toolCallId, raw);
+				return new ImportCommitLease(true, token, attempt, List.copyOf(fileIds == null ? List.of() : fileIds),
+						raw);
+			} catch (Exception ex) {
+				throw new IllegalStateException("导入提交租约写入失败", ex);
+			}
+		}
+	}
+
+	@Override
+	public boolean releaseImportCommitLease(String runId, String toolCallId, String token) {
+		if (leaseService() != null) {
+			return super.releaseImportCommitLease(runId, toolCallId, token);
+		}
+		synchronized (runLock(runId)) {
+			String raw = importCommitLeaseTable(runId).get(toolCallId);
+			if (raw == null) {
+				return false;
+			}
+			try {
+				JsonNode node = JSON.readTree(raw);
+				if (!token.equals(node.path("token").asText())) {
+					return false;
+				}
+			} catch (Exception ex) {
+				return false;
+			}
+			importCommitLeaseTable(runId).remove(toolCallId);
+			return true;
+		}
+	}
+
+	@Override
+	public String importCommitLeaseRaw(String runId, String toolCallId) {
+		if (leaseService() != null) {
+			return super.importCommitLeaseRaw(runId, toolCallId);
+		}
+		return importCommitLeaseTable(runId).get(toolCallId);
+	}
+
+	@Override
+	public boolean hasActiveImportCommitLease(String runId, String toolCallId) {
+		if (leaseService() != null) {
+			return super.hasActiveImportCommitLease(runId, toolCallId);
+		}
+		String raw = importCommitLeaseRaw(runId, toolCallId);
+		if (raw == null) {
+			return false;
+		}
+		try {
+			JsonNode node = JSON.readTree(raw);
+			return node.path("expiresAtMs").asLong(0L) > System.currentTimeMillis();
+		} catch (Exception ex) {
+			return true;
+		}
+	}
+
+	private Map<String, String> importCommitLeaseTable(String runId) {
+		return this.importCommitLeases.computeIfAbsent(runId, key -> new ConcurrentHashMap<>());
+	}
+
+	private ImportCommitLease parseLease(String raw, boolean acquired) {
+		try {
+			JsonNode node = JSON.readTree(raw);
+			List<String> fileIds = new ArrayList<>();
+			JsonNode files = node.get("fileIds");
+			if (files != null && files.isArray()) {
+				for (JsonNode item : files) {
+					fileIds.add(item.asText());
+				}
+			}
+			return new ImportCommitLease(acquired, acquired ? node.path("token").asText() : null,
+					node.path("attempt").asText(null), List.copyOf(fileIds), raw);
+		} catch (Exception ex) {
+			return new ImportCommitLease(acquired, null, null, List.of(), raw);
+		}
+	}
+
+	@Override
+	public List<PendingToolCall> pendingRawEntries(String runId) {
+		List<PendingToolCall> out = new ArrayList<>();
+		for (PendingToolCall stored : pendingTable(runId).values()) {
+			try {
+				out.add(JSON.readValue(JSON.writeValueAsString(stored), PendingToolCall.class));
+			} catch (Exception ex) {
+				throw new IllegalStateException("待决条目往返序列化失败：" + stored.getToolCallId(), ex);
+			}
+		}
+		return out;
+	}
+
+	private Map<String, String> importUndoTable(String runId) {
+		return this.importUndoes.computeIfAbsent(runId, key -> new ConcurrentHashMap<>());
+	}
+
+	private static String quoteJson(String raw) {
+		try {
+			return JSON.writeValueAsString(raw);
+		} catch (Exception ex) {
+			throw new IllegalStateException("JSON 序列化失败", ex);
+		}
+	}
+
+	@Override
 	public String decisionOf(String runId, String toolCallId) {
 		return decidedTable(runId).get(toolCallId);
 	}
@@ -1095,9 +1329,18 @@ public class InMemoryRunStore extends RunStore {
 	public List<PendingToolCall> pendings(String runId) {
 		List<PendingToolCall> out = new ArrayList<>();
 		for (PendingToolCall item : pendingTable(runId).values()) {
-			applyRequestMarker(runId, item);
-			applyDecisionMarker(runId, item);
-			out.add(item);
+			PendingToolCall view = item;
+			if (this.deepCopyPending) {
+				try {
+					view = JSON.readValue(JSON.writeValueAsString(item), PendingToolCall.class);
+				} catch (Exception ex) {
+					throw new IllegalStateException("待决条目往返序列化失败：" + item.getToolCallId(), ex);
+				}
+			}
+			applyRequestMarker(runId, view);
+			applyDecisionMarker(runId, view);
+			applyAcceptanceProjection(view);
+			out.add(view);
 		}
 		return out;
 	}
@@ -1207,6 +1450,7 @@ public class InMemoryRunStore extends RunStore {
 		}
 		applyRequestMarker(runId, view);
 		applyDecisionMarker(runId, view);
+		applyAcceptanceProjection(view);
 		return view;
 	}
 
@@ -1380,6 +1624,9 @@ public class InMemoryRunStore extends RunStore {
 	public int cancelPendings(String runId) {
 		int changed = 0;
 		for (PendingToolCall pending : pendings(runId)) {
+			if (isRawImportCommitting(runId, pending.getToolCallId())) {
+				continue;
+			}
 			// 与生产同判据（R1）：PENDING，或 APPROVED 且可证明未认领未执行。
 			if (!isCancellableBeforeExecution(runId, pending)) {
 				continue;
@@ -1393,18 +1640,27 @@ public class InMemoryRunStore extends RunStore {
 			pending.setResultText("本轮对话已被用户取消，该工具未执行。");
 			putPending(runId, pending);
 			changed++;
+			cleanupCancelledImportCandidate(runId, pending);
 		}
 		return changed;
 	}
 
 	@Override
 	public boolean isPendingCancelled(String runId, PendingToolCall pending) {
+		if (isRawImportCommitting(runId, pending.getToolCallId())) {
+			return false;
+		}
 		PendingToolCall stored = pendingLenient(runId, pending.getToolCallId());
 		if (!isCancellableBeforeExecution(runId, stored)) {
 			return false;
 		}
 		putPending(runId, pending);
 		return true;
+	}
+
+	private boolean isRawImportCommitting(String runId, String toolCallId) {
+		PendingToolCall stored = pendingTable(runId).get(toolCallId);
+		return stored != null && PendingToolCall.ACCEPTANCE_COMMITTING.equals(stored.getAcceptance());
 	}
 
 	// ── 帧归档（心跳不落档 + 末帧取号 + 发放序号登记，与真实实现同语义） ──

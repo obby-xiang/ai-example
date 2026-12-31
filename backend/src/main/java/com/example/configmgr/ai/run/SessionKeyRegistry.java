@@ -181,6 +181,9 @@ public final class SessionKeyRegistry {
                 List.of(Renewal.READ), "请求帧已发位（L0 契约位）"));
         keys.add(new RunKey(RunStore.DECIDED_PREFIX, runId -> RunStore.runScopedKey(RunStore.DECIDED_PREFIX, runId),
                 List.of(Renewal.READ), "决策 guard / WAL"));
+        keys.add(new RunKey(RunStore.IMPORT_UNDO_PREFIX,
+                runId -> RunStore.runScopedKey(RunStore.IMPORT_UNDO_PREFIX, runId),
+                List.of(Renewal.READ), "导入受理 COMMITTING 的 guarded undo 记录"));
         keys.add(new RunKey(RunStore.FENCE_RUN_PREFIX,
                 runId -> RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, runId), List.of(Renewal.READ),
                 "fence 号（与快照同寿、同槽，防号被推回）"));

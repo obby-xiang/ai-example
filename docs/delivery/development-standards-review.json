@@ -575,6 +575,217 @@
           "reason": "提交官逐文件逐 hunk 复核最终暂存区仅 2 文件（文档 §53 唯一 hunk + ledger 末尾追加 1 条），与独立 DeepSeek 审查 doc-deepseek-review.md 及 K3.1 Pro 终审 doc-k3-review-r2.md 均 APPROVED 一致；核对 §53 登记 D 两轮真实 409 精确终态与零写入、3 次 reload、assistant/done、4 连接原文与各 17 项 oracle PASS，continuation /confirm 409 NOT_RUN，后端 WARN 6/ERROR 0、前端启动窗口 17 条 proxy、pageerror 0、服务清理，以及 F/FORM 两码/BACKEND unknown 与全量/IDEA/Redis Cluster 等 NOT_RUN，未把失败尝试或未执行项写成通过；ledger 仅末尾追加且指纹与最终暂存内容一致（sha256:69f3240b7bc1e9f58250b9b8841c83d9ab42f1a74b9d109a5f55adf32a4d667f）；本批无生产/测试代码/配置修改，无规格变化，无功能逻辑变化。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:1e214de355b5f081536962ead7e7e07ca05e3b6c792cbf9616ea356163fa9160",
+      "status": "reviewed",
+      "reason": "提交官 agent-301（DeepSeek/deepseek-flash）对最终暂存区 41 文件逐文件逐 hunk 复核：30 个 v4 covered（21 后端生产+6 前端生产+docs/test-cases §54+2 方案/设计文档），11 个测试文件按规则排除；与 task1/re-review-r3b.md、task1/k3-final-review.md、task2/independent-review.md、task2/k3-final-review.md 均 APPROVED 一致。Task1 导入确认只收 attempt+临时 fileId、服务端按元数据/原始字节推导覆盖、DB commit 受理+COMMITTING/guarded undo/补偿恢复+清理；Task2 导入卡切临时引用、attempt 重试/ZIP 替换/Excel 即时校验/权威快照恢复与旧会话防写回；未改导出/已决卡/公共上传/GitHub Workflow。后端 fix3b-final-targeted.log 82/82（9+14+29+3+9+10+8）、fix3b-metadata-cleanup-related.log 16/16、前端 task2-cleanup-final-targeted.log 135/135（24+84+13+14）、task2-cleanup-typecheck.log exit_code=0；IDEA Formatter 20 文件扫描/格式化且仅 4 文件空白缩进变化、IDEA Maven compile 422 源文件 BUILD SUCCESS exit_code=0；真实浏览器/HTTP/SSE/MySQL/崩溃恢复/Cluster/全量测试/NOT_RUN 已在 §54 与提交报告如实登记。",
+      "reviewedAt": "2026-12-31T12:43:30+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）",
+      "specChanges": [
+        {
+          "change": "导入 /api/ai/confirm 的 importSubmission 契约由携带 serverFiles 的正式任务文件候选改为可选 attempt + 通用 /api/files 临时 fileId 候选；服务端从上传元数据与原始字节只读校验并推导覆盖，忽略前端 fileName/size/type/coveredDefCodes 声明，拒绝混入旧正式候选。",
+          "reason": "未受理前不得写入正式任务文件，且后端必须权威校验临时上传归属与覆盖关系，避免信任前端声明和旧正式行复用。",
+          "impact": "影响 AI 导入确认（start_precheck）候选校验与受理路径；公共 /api/files、/api/tasks/{id}/files/upload 契约及其他消费者不变。"
+        },
+        {
+          "change": "导入审批受理时序改为事务内锁任务、消费临时引用、写正式 TaskFile、按实际行与物理字节复核 launch hash，再以同槽 Lua 写 guarded undo + APPROVED/COMMITTING + decided guard，DB commit 后清除 COMMITTING/undo；新增失败补偿、三态 CommitVerifier 恢复、COMMITTING 外部投影 PENDING（剥离 submission）与拒绝/替换/取消/停止临时候选清理，删除旧 ImportSubmissionRules 链。",
+          "reason": "以 DB commit 为唯一对外受理点并保证跨 Redis/DB 失败可回滚、可恢复且不提前暴露已受理快照或正式业务数据。",
+          "impact": "影响导入预检确认的受理、重复确认、取消/拒绝/停止清理、RunStore 投影/WAL/恢复与 SessionKeyRegistry 键族；其他确认类型（export/review/create/gf/excel）与执行前 hash 复核语义不变。"
+        },
+        {
+          "change": "前端导入卡提交链由 tasksApi.uploadFile 正式落库上传改为 tasksApi.uploadToFileStorage 临时 fileId，并提交 attempt+mode+defCodes+临时引用候选（无 serverFiles）；ZIP 可删除/替换且旧服务端行仅展示不占名额，Excel 多文件与错名/重复覆盖即时 invalidRequirements，400 保持 attempt 清临时引用重提，取消/停止/只读清本地草稿；store 不把候选写 submittedValues，受理后仅从 runs/current preflight.submission 恢复快照并按 sessionId/sessionIdentity/轮次防旧写回。",
+          "reason": "支撑未受理可替换/重试与本地草稿，同时严格隔离临时引用候选与权威提交快照，避免旧会话迟到响应写回。",
+          "impact": "影响 AI 导入准备卡交互、导入确认候选解析、store 提交值恢复与只读快照展示；tasksApi.uploadFile 契约、其他上传消费者、导出与已决卡提示不变。"
+        },
+        {
+          "change": "统一 AI 测试文档末尾追加 §54，登记本批 Task1/Task2 范围、82/82+16/16 后端与 135/135 前端定向测试、typecheck、实际编译与真实浏览器/HTTP/MySQL/崩溃恢复/Cluster/全量测试等 NOT_RUN 边界。",
+          "reason": "按项目测试用例统一维护规则记录本批真实用例、证据与未执行边界，不将定向单测外推为真实回归通过。",
+          "impact": "仅追加 docs/test-cases/ai-conversation-create-task.md §54（原有 §1-§53 未改），不改变产品行为、接口或运行时配置。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ImportPrepareSubmission.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 attempt 可选字段/校验与规范化输出（+22 行）；保持 mode/defCodes/files/serverFiles 既有白名单与校验语义，仅允许临时引用候选携带 attempt；IDEA Formatter 后内容哈希不变；Maven compile 实际编译 422 源文件 BUILD SUCCESS。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核导入决策接线：handleImportDecision/submitImportApproval/resolveImportCommitting/emitImportCommitted 与 reject/verify baseline 清理逻辑接入 ImportSubmissionService，删除旧 verifyImportPrecheckConfirmation 候选校验，保持非导入确认类型、receipt/park 结算与锁顺序；IDEA Formatter 仅行缩进空白变化（--ignore-all-space 为空），编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ImportCandidateCleanerImpl.java",
+          "status": "checked",
+          "reason": "新增 40 行清理实现，逐 hunk 复核仅委托 FileUploadService 按 toolCall 清理临时候选并保留已受理正式文件；方法短小、显式大括号、异常由既有服务日志记录；IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ImportCommitVerifier.java",
+          "status": "checked",
+          "reason": "新增 204 行严格三态校验器，逐 hunk 复核按 attempt 校验正式 TaskFile 行与物理字节 hash，区分 COMMITTED/NOT_COMMITTED/UNAVAILABLE 且读取失败 fail-closed 收集 readFailures；无新依赖/日志降级，IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ImportPrecheckFacts.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 launch/hash 复核复用 ImportCommitVerifier 三态结果，保留既有 inspectStartPrecheckLaunch 行为与失败关闭语义；IDEA Formatter 仅参数续行缩进 1 处空白变化，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ImportSubmissionRules.java",
+          "status": "checked",
+          "reason": "删除旧 326 行导入候选/正式行规则类（整文件删除），确认无残留引用且新链只在 ImportSubmissionService/ImportCommitVerifier/FileUploadService 实现权威校验；无兼容分支保留，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ImportSubmissionService.java",
+          "status": "checked",
+          "reason": "新增 810 行受理服务，逐 hunk 复核 DB 事务锁任务/消费临时引用/写正式行/复核 launch hash、同槽 Lua 写 guarded undo+COMMITTING+decided guard、commit 后清状态、Redis/DB 失败补偿与恢复清理、重复确认核对；catch 保留日志与异常语义，IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅移除旧 candidate 重载/ImportLaunchInspection/未用 CheckCode，保留 StartPrecheck 预检与执行前 launch 复核；IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅将 COMMITTING 排除在已受理投影之外，防止未提交条目进入历史 submittedValues；其他历史投影/状态判断未改，IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ImportAcceptanceProjection.java",
+          "status": "checked",
+          "reason": "新增 12 行导入受理投影辅助类，逐 hunk 复核只封装 COMMITTING 投影/剥离 submission 的共享语义，无状态存储或新依赖；IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ImportAcceptanceRecovery.java",
+          "status": "checked",
+          "reason": "新增 9 行恢复入口辅助类，逐 hunk 复核仅调用既有恢复流程并保持 attempt/租约边界，不新增定时器/线程池/存储键；IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ImportCandidateCleaner.java",
+          "status": "checked",
+          "reason": "新增 9 行清理接口，逐 hunk 复核方法签名只暴露按 run/toolCall 清理临时候选职责，供 ConfirmGate/ImportSubmissionService/RunStore 注入使用；IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核租约续期覆盖导入受理提交/恢复过程及 attempt/lease 校验，保留既有 TTL/fence 语义与异常处理；IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 acceptance/acceptanceAttempt 字段与 isCommitting 判断、JSON 显式字段名/序列化白名单，不泄露敏感信息且保持既有状态字段；IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeRecoveryPolicy.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅将 COMMITTING 计入未决外部项，保留既有恢复策略与取消/终态判断；IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核恢复发现/加载入口调用 ImportAcceptanceRecovery，按 attempt 与正式行/hash 核验后清理或撤销，保留既有恢复边界与日志；IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 import 受理 Lua/undo/decided guard/attempt guard、COMMITTING 投影 PENDING（剥离 submission）、pending/pendings/pendingLenient 读口、取消清理 hook、deleteRun 与 SessionKeyRegistry 键登记；未新增无 TTL 键或跨槽操作；IDEA Formatter 仅 1 处续行缩进空白变化，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核登记 import undo 键到续期/删除键族，保持统一 TTL/同槽边界与既有键族语义；IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/file/FileUploadMetadataStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 consumeForImport（AVAILABLE 或同目标 CONSUMING 重试）与 discard 同槽 Lua，保留原 consume/release/settleAndDelete/cleanupExpired/reconcileOrphans 行为与 TTL；IDEA Formatter 仅行缩进空白变化，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/file/FileUploadService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 validateTempImport 从元数据/原始字节推导覆盖与摘要、忽略前端声明、临时绑定/消费/正式化/settle/清理及既有正式文件不删边界；公共上传方法签名/契约保持不变；IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/file/ImportUploadCandidateStore.java",
+          "status": "checked",
+          "reason": "新增 346 行候选归属存储，逐 hunk 复核按租户+用户+run/toolCall+attempt+fileIds 绑定、同槽索引与有界 TTL、清理/替换/取消路径，无永久键或无界扫描；IDEA Formatter 后哈希不变，编译通过。"
+        },
+        {
+          "path": "frontend/src/api/tasks.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅在 tasksApi 对象暴露既有 uploadToFileStorage（1 行），未改 uploadFile 实现、签名或公共接口；类型检查 exit_code=0。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅类型导入扩展 ImportPrepareCandidate 并纳入 decide input union，未改其他卡片、已决卡提示或组件逻辑；类型检查 exit_code=0。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核提交链仅调用 uploadToFileStorage、候选 attempt+临时引用无 serverFiles、ZIP 替换/删除、Excel 多文件与错名/重复覆盖即时 invalidRequirements、400 清临时引用同 attempt 重试、取消/停止/只读清草稿、删除不可达 reconcileLocalItems/markLocalItemUploaded 保留 serverOnlyUnits 展示；类型检查 exit_code=0、定向 84 tests 通过。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 confirm 使用 parseImportPrepareCandidate、不把临时候选写入 submittedValues、受理后 refreshAcceptedImportSnapshot 从 runs/current preflight.submission 恢复并在 await 前后按 sessionId+sessionIdentity+轮次复核；类型检查 exit_code=0、定向契约测试通过。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 ImportPrepareCandidate（attempt/mode/defCodes/files）并切换 ConfirmRequest.importSubmission 类型，保留 ImportPrepareSubmission 含 serverFiles 的权威快照类型；类型检查 exit_code=0。"
+        },
+        {
+          "path": "frontend/src/utils/import-prepare-submission.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 parseImportPrepareCandidate 白名单/attempt 正则/文件字段解析/coveredDefCodes 覆盖与去重一致性（ZIP 单文件覆盖=defCodes，EXCEL 每文件恰一码并集=defCodes 无重复），保持 parseImportPrepareSubmission 严格权威快照解析；类型检查 exit_code=0、135 tests 通过。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-31-ai-submission-data-boundary.md",
+          "status": "checked",
+          "reason": "既有未跟踪方案文档随本批纳入提交，逐 hunk 复核内容为已批准方案（Task1/Task2 边界、步骤与验收），仅按 pre-commit 敏感信息规则将 2 处本机绝对路径替换为 <EVIDENCE> 占位，未夹带实现外改动；文档为 UTF-8 中文且无本机绝对路径。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-31-ai-submission-data-boundary-design.md",
+          "status": "checked",
+          "reason": "既有未跟踪设计文档随本批原样纳入提交，逐 hunk 复核内容为导入临时引用/受理/重试数据边界设计，与实现及审查报告一致；文档为 UTF-8 中文且无本机绝对路径。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅末尾追加 §54（+30 行，0 删除，§1-§53 未改）：登记方案/设计/施工/审查 APPROVED、Task1/Task2 范围、82/82+16/16 后端、135/135 前端、typecheck exit_code=0、422 源文件编译、IDEA Formatter 4 文件空白缩进变化，以及真实浏览器/HTTP/SSE/MySQL/崩溃恢复/Cluster/全量测试等 NOT_RUN；使用仓内相对路径与 <EVIDENCE> 占位，无本机绝对路径或用户名。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 复核本批未改 pom.xml、package.json 或锁文件，无新增/升级依赖：后端复用既有 Commons/Spring/AiJsonUtils/Redis 同槽 Lua 与 FileUploadService 类型，无新 ObjectMapper/线程池/存储；前端复用既有 tasksApi.uploadToFileStorage、matchDefCode、startLaunchSubmissionOf、lodash 与 Vue computed/watch，无手搓替代已有能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核新增/修改 Java 使用显式大括号、正向判空/Objects/Strings 工具、record/既有 DTO 与显式 JSON 字段，未新增废弃引用/Tab/通配 import；方法保持短小（受理服务按职责拆分，既有超长 ConfirmGate 仅收敛决策编排）；IDEA Formatter 对 20 个生产文件实际执行且仅 4 文件空白缩进变化（--ignore-all-space 为空），IDEA Maven compile 422 源文件 BUILD SUCCESS、exit_code=0。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 复核后端操作失败/回滚/恢复异常均记录 WARN+ 并保留 Throwable 与上下文，cleanup/恢复路径失败不伪装成功且 Unknown 状态 fail-closed；前端 catch 通过 logCaughtError 记录且不伪造成功，无敏感字段/原始响应体日志；未降低既有日志级别或吞错，测试日志仅作为定向单测证据且真实回归 WARN/ERROR NOT_RUN。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 复核前端导入卡仅呈现既有待上传/上传中/已上传与资源错误/已失效只读状态；Excel 错名/重复覆盖即时展示文件不符合要求与本地不合规，400/取消/停止/只读清草稿不伪造已提交，临时引用不展示为权威提交值；未新增技术话术、未改导出/已决卡提示或公共上传交互，i18n 键沿用既有词条。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 API 契约变化（importSubmission attempt+临时引用、拒绝 serverFiles）与 DB commit 唯一受理点、同槽 Lua guarded undo/COMMITTING/decided guard/attempt guard、TTL 与 SessionKeyRegistry 键族、COMMITTING 投影 PENDING、取消/拒绝/替换清理与恢复幂等；前端仅在确认后按权威快照恢复并做 sessionId/sessionIdentity/轮次防写回；真实 Cluster/多实例/崩溃恢复/滚动部署 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "逐 hunk 复核未改 UTF-8 编解码、SSE 帧切分/流式增量、代理对或字素簇截断逻辑；前端候选解析与后端导入校验按结构化 JSON/字符串白名单，不新增文本/HTML 过滤或二次转码；新增测试文档 §54 为 UTF-8 中文且无本机绝对路径或用户名。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官逐文件逐 hunk 复核最终暂存区 41 文件（30 v4 covered 文件+11 测试文件排除），范围与 task1/task2 独立审查及 K3 终审 APPROVED 一致；后端 fix3b-final-targeted.log 82/82（0F/0E/0S BUILD SUCCESS exit_code=0）、fix3b-metadata-cleanup-related.log 16/16、前端 task2-cleanup-final-targeted.log 135/135（24+84+13+14）、task2-cleanup-typecheck.log exit_code=0、commit-compile.log 422 源文件 BUILD SUCCESS exit_code=0；IDEA Formatter 20 文件扫描/格式化且 4 文件仅空白缩进变化、主仓哈希不变；真实浏览器/HTTP/SSE/MySQL/崩溃恢复/Cluster/多实例/全量测试/IDEA Inspect/CI 均 NOT_RUN 且未外推通过；ledger 末尾追加 1 条且指纹与最终暂存一致（sha256:1e214de3...）。"
+        }
+      }
     }
   ]
 }

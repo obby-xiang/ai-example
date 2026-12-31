@@ -1101,6 +1101,25 @@ public class LeaseService {
         return Optional.ofNullable(key == null ? null : this.held.get(viewKey(key, owner(owner))));
     }
 
+    /**
+     * 读取键上当前租约（对着 Redis 真值，不走进程内视图；不存在返回 empty；设施故障上抛）。
+     */
+    public Optional<Lease> currentLease(String key) {
+        if (key == null) {
+            return Optional.empty();
+        }
+        String raw = this.redis.opsForValue().get(key);
+        this.facilityHealthy = true;
+        if (raw == null) {
+            return Optional.empty();
+        }
+        Lease current = parse(key, raw);
+        if (current == null) {
+            log.warn("lease current value malformed key={} (treating as held elsewhere)", key);
+        }
+        return Optional.ofNullable(current);
+    }
+
     // ── 写权限的权威判定（续租 fencing 收口批） ─────────────────────────────
 
     /**

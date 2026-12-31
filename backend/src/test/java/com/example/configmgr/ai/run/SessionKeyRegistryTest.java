@@ -24,16 +24,16 @@ class SessionKeyRegistryTest {
 
 	@Test
 	void registryCoversRunAndSessionScopesWithoutGaps() {
-		assertThat(SessionKeyRegistry.entries()).hasSize(24);
+		assertThat(SessionKeyRegistry.entries()).hasSize(25);
 		assertThat(SessionKeyRegistry.entries()).filteredOn(e -> e.scope() == SessionKeyRegistry.Scope.RUN)
-			.as("run 级 18 条（含轻量状态键、claim、xtrim 低水位、per-run 取号计数器、create_task 创建槽与业务活动锚点）")
-			.hasSize(18);
+			.as("run 级 19 条（含轻量状态键、claim、xtrim 低水位、per-run 取号计数器、create_task 创建槽、导入 undo 与业务活动锚点）")
+			.hasSize(19);
 		assertThat(SessionKeyRegistry.entries()).filteredOn(e -> e.scope() == SessionKeyRegistry.Scope.SESSION)
 			.as("session 级 6 条（session:current + ctx 两件套 + safety + create_task 草案 + 活动续期游标）")
 			.hasSize(6);
 		assertThat(SessionKeyRegistry.entries()).extracting(SessionKeyRegistry.Entry::prefix)
 			.contains("ai:run:", "ai:runstate:", "ai:pending:", "ai:seq:", "ai:xevents:", "ai:xtrim:", "ai:req:",
-					"ai:decided:", "ai:fence:run:", "ai:lease:epoch:", "ai:cancel:", "ai:task:create:", "ai:beat:",
+					"ai:decided:", "ai:importundo:", "ai:fence:run:", "ai:lease:epoch:", "ai:cancel:", "ai:task:create:", "ai:beat:",
 					"ai:activity:",
 					"ai:ledger:", "ai:idem:", "ai:claim:", "ai:observed:", "ai:session:current:", "ai:ctx:",
 					"ai:ctx:ledger:", "ai:safety:", "ai:ctdraft:", "ai:session:user-activity-shard:")
@@ -52,14 +52,15 @@ class SessionKeyRegistryTest {
 	@Test
 	void readFaceAddsTheContractSlotsTheCancelSignalAndTheEpochCounter() {
 		assertThat(SessionKeyRegistry.renewalPrefixes(SessionKeyRegistry.Renewal.READ)).containsExactly(
-				"ai:req:", "ai:decided:", "ai:fence:run:", "ai:lease:epoch:", "ai:cancel:", "ai:task:create:");
+				"ai:req:", "ai:decided:", "ai:importundo:", "ai:fence:run:", "ai:lease:epoch:", "ai:cancel:",
+				"ai:task:create:");
 	}
 
 	@Test
 	void heartbeatAndReadFacesTogetherCoverTheTwelveTouchKeys() {
 		// touchActiveRun = 心跳 6（含 xtrim）+ 读侧 6（含取号计数器与 create_task 创建槽）
 		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT)).hasSize(6);
-		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ)).hasSize(6);
+		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ)).hasSize(7);
 	}
 
 	@Test
@@ -75,8 +76,8 @@ class SessionKeyRegistryTest {
 				this.properties);
 		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ))
 			.extracting(builder -> builder.apply("r1"))
-			.containsExactly(store.reqKey("r1"), store.decidedKey("r1"), store.fenceKey("r1"),
-					store.runLeaseEpochKey("r1"), CancellationRegistry.cancelKey("r1"),
+			.containsExactly(store.reqKey("r1"), store.decidedKey("r1"), store.importUndoKey("r1"),
+					store.fenceKey("r1"), store.runLeaseEpochKey("r1"), CancellationRegistry.cancelKey("r1"),
 					AiTaskCreationStore.runSlotKey("r1"));
 		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT))
 			.extracting(builder -> builder.apply("r1"))

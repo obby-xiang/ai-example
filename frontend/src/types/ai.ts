@@ -135,6 +135,17 @@ export interface ImportPrepareSubmission {
   serverFiles: ImportPrepareSubmissionServerFile[]
 }
 
+/**
+ * 导入准备卡提交候选（/api/ai/confirm 的 importSubmission）：只携带通用临时文件引用，
+ * attempt 重试保持、替换生成新 attempt；serverFiles 由服务端受理后生成，不随请求提交。
+ */
+export interface ImportPrepareCandidate {
+  attempt: string
+  mode: 'EXCEL' | 'ZIP'
+  defCodes: string[]
+  files: ImportPrepareSubmissionFile[]
+}
+
 /** start_review 批准时随 /api/ai/confirm 携带的复核人白名单提交值。 */
 export interface ReviewSubmission {
   reviewerId: string
@@ -160,8 +171,8 @@ export interface ConfirmRequest {
   reason?: string | null
   /** start_export 批准时提交用户刚编辑的完整配置、筛选值与草案身份。 */
   input?: ExportJobInput
-  /** 仅批准 start_precheck 时携带的导入准备白名单元数据；拒绝/取消及其它工具不得携带。 */
-  importSubmission?: ImportPrepareSubmission
+  /** 仅批准 start_precheck 时携带的导入临时引用候选；拒绝/取消及其它工具不得携带。 */
+  importSubmission?: ImportPrepareCandidate
   /** 仅批准 start_review 时携带的复核人白名单提交值；拒绝/取消及其它工具不得携带。 */
   reviewSubmission?: ReviewSubmission
 }

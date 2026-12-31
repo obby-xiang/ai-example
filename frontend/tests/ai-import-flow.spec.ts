@@ -51,6 +51,7 @@ const tasks = vi.hoisted(() => ({
   cancelJob: vi.fn(),
   getJob: vi.fn(),
   uploadFile: vi.fn(),
+  uploadToFileStorage: vi.fn(),
   downloadTemplates: vi.fn(),
   downloadFile: vi.fn(),
   downloadUploadFile: vi.fn(),
@@ -311,6 +312,10 @@ beforeEach(() => {
   tasks.getTask.mockImplementation(async () => buildTask())
   tasks.getFiles.mockImplementation(async () => [...flow.uploaded])
   tasks.getJob.mockResolvedValue(makeJob(88, 'PRECHECK', 'RUNNING'))
+  tasks.uploadToFileStorage.mockImplementation(async (file: File) => {
+    const base = file.name.replace(/\.xlsx$/i, '')
+    return `upload-${base}`
+  })
   tasks.uploadFile.mockImplementation(async (_taskId: number | string, file: File, defCodes: readonly string[]) => {
     const base = file.name.replace(/\.xlsx$/i, '')
     if (!defCodes.includes(base)) {
@@ -529,25 +534,56 @@ async function runFullImportFlow(knownDefaults: boolean): Promise<{
   expect(wrapper.get('[data-testid="import-prepare-count"]').text()).toBe(`${defaults.length}/${defaults.length}`)
   expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeUndefined()
 
-  // ⑤ 提交才逐文件上传并 getFiles 对账，全部满足后同一 toolCallId 走既有 decide/ai.confirm
+  // ⑤ 提交只上传通用临时 fileId，候选携带 attempt+临时引用（不含 serverFiles），再走同一 toolCallId 确认
+  const acceptedSubmission = {
+    mode: 'EXCEL',
+    defCodes: defaults,
+    files: defaults.map((code) => ({
+      uploadFileId: `upload-${code}`,
+      fileName: `${code}.xlsx`,
+      size: 1,
+      type: 'xlsx',
+      coveredDefCodes: [code]
+    })),
+    serverFiles: defaults.map((code) => ({
+      defCode: code,
+      fileName: `${code}.xlsx`,
+      fileType: 'UPLOAD',
+      storageKey: `storage-${code}`
+    }))
+  }
+  api.runsCurrent.mockResolvedValue({
+    found: true,
+    runId: 'run-import',
+    snapshotStatus: 'SUSPENDED',
+    pendingEntries: [{
+      toolCallId: 'precheck-1',
+      entryStatus: 'APPROVED',
+      kind: 'CONFIRM',
+      name: 'start_precheck',
+      arguments: JSON.stringify({taskId: '7'}),
+      preflight: {target: {taskId: '7'}, submission: acceptedSubmission}
+    }],
+    unresolvedExternal: [],
+    awaitingExternal: false,
+    archiveMaxSeq: '2'
+  } as never)
+  const getFilesCallsBeforeSubmit = tasks.getFiles.mock.calls.length
   await wrapper.get('[data-testid="import-prepare-submit"]').trigger('click')
   await waitUntil(() => api.confirm.mock.calls.length === 2)
-  await waitUntil(() => flow.uploaded.length === defaults.length)
-  expect(tasks.uploadFile).toHaveBeenCalledTimes(defaults.length)
-  expect(tasks.getFiles.mock.calls.length).toBeGreaterThanOrEqual(2)
+  await waitUntil(() => tasks.uploadToFileStorage.mock.calls.length === defaults.length)
+  expect(tasks.uploadFile).not.toHaveBeenCalled()
+  expect(tasks.uploadToFileStorage).toHaveBeenCalledTimes(defaults.length)
+  expect(tasks.getFiles.mock.calls.length).toBe(getFilesCallsBeforeSubmit)
   expect(api.confirm.mock.calls[1]?.[0]).toMatchObject({toolCallId: 'precheck-1', approved: true})
   expect(api.confirm.mock.calls[1]?.[0]?.input).toBeUndefined()
-  const importSubmission = api.confirm.mock.calls[1]?.[0]?.importSubmission as {
-    mode: string
-    defCodes: string[]
-    files: Array<{uploadFileId?: string}>
-    serverFiles: Array<{fileType: string; storageKey?: string}>
+  const importSubmission = api.confirm.mock.calls[1]?.[0]?.importSubmission as Record<string, unknown> & {
+    files: Array<{uploadFileId?: string; coveredDefCodes?: string[]}>
   } | undefined
-  expect(importSubmission).toMatchObject({mode: 'EXCEL', defCodes: defaults})
+  expect(importSubmission).toMatchObject({mode: 'EXCEL', defCodes: defaults, attempt: expect.any(String)})
+  expect(importSubmission).not.toHaveProperty('serverFiles')
   expect(importSubmission?.files).toHaveLength(defaults.length)
-  expect(importSubmission?.serverFiles).toHaveLength(defaults.length)
   expect(importSubmission?.files.every((file) => typeof file.uploadFileId === 'string' && file.uploadFileId !== '')).toBe(true)
-  expect(importSubmission?.serverFiles.every((file) => file.fileType === 'UPLOAD' && String(file.storageKey).startsWith('storage-'))).toBe(true)
 
   // ⑥ 后端受理快照 PENDING + createdJobId（88）→ START_JOB_SYNC → import.syncJob
   store.handleFrame({
@@ -597,7 +633,7 @@ describe('AI 导入配置完整链路（创建→导航→选择→准备卡→�
 
     // 无状态轮询：AI 侧不调用 chat / 不查作业状态 / 不拉任务列表；页面 watcher 只登记一次
     expect(api.chat).not.toHaveBeenCalled()
-    expect(api.runsCurrent).not.toHaveBeenCalled()
+    expect(api.runsCurrent).toHaveBeenCalledTimes(1)
     expect(tasks.listTasks).not.toHaveBeenCalled()
     expect(tasks.getJob).toHaveBeenCalledTimes(1)
     expect(watchState.watchJob).toHaveBeenCalledTimes(1)
@@ -961,7 +997,7 @@ describe('start_precheck 候选缺失/非法：不静默省略 importSubmission'
     }]
 
     await store.confirm(true, undefined, 'precheck-invalid',
-      {mode: 'EXCEL', defCodes: [], files: [], serverFiles: []})
+      {attempt: 'bad attempt!', mode: 'EXCEL', defCodes: [], files: []})
 
     expect(api.confirm).not.toHaveBeenCalled()
     const part = findToolPartOf(store, 'precheck-invalid')
@@ -1069,5 +1105,229 @@ describe('start_precheck 浏览器未知：保留原交互卡实例、localFiles
     await flushPromises()
     expect(wrapper.find('[data-testid="import-prepare-readonly"]').exists()).toBe(true)
     expect(wrapper.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(0)
+  })
+})
+
+describe('Task 2 · 导入卡临时引用、未受理/取消/停止边界', () => {
+  async function mountPendingPrecheck(toolCallId: string, sessionId: string) {
+    const store = useAiStore()
+    const workspace = useWorkspaceStore()
+    workspace.enterPage({pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId: 7})
+    store.historyLoaded = true
+    store.sessionId = sessionId
+    store.activeRunId = 'run-import'
+    store.messages = [{
+      id: `m-${toolCallId}`,
+      role: 'assistant',
+      content: '',
+      parts: [],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: false
+    }]
+    const wrapper = mount(AiPanel, {attachTo: document.body, global: {plugins: [ElementPlus]}})
+    await flushPromises()
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId,
+      name: 'start_precheck',
+      args: JSON.stringify({taskId: '7'}),
+      runId: 'run-import',
+      seq: nextSeq()
+    } as never)
+    await waitUntil(() => wrapper.find('[data-testid="import-prepare-card"]').exists())
+    await waitUntil(() => wrapper.find('[data-testid="import-prepare-file"]').exists()
+      && !(wrapper.get('[data-testid="import-prepare-file"]').element as HTMLInputElement).disabled)
+    return {store, wrapper}
+  }
+
+  it('400 未受理保持 pending+requiresAction+SUSPENDED、不写 submittedValues；重试沿用同一 attempt', async () => {
+    flow.selectedCodes = ['COUNTRY']
+    const toolCallId = 'precheck-task2-400'
+    const {store, wrapper} = await mountPendingPrecheck(toolCallId, 'sess-task2-400')
+    const input = wrapper.get('[data-testid="import-prepare-file"]')
+    Object.defineProperty(input.element, 'files', {value: [new File(['x'], 'COUNTRY.xlsx')], configurable: true})
+    await input.trigger('change')
+    await flushPromises()
+
+    api.confirm.mockRejectedValueOnce(new ApiError('confirm failed', 400, 'BAD_REQUEST',
+      {message: '临时上传校验失败'}))
+    await wrapper.get('[data-testid="import-prepare-submit"]').trigger('click')
+    await waitUntil(() => api.confirm.mock.calls.length === 1)
+    await flushPromises()
+    await flushPromises()
+
+    expect(store.suspended).toBe(true)
+    expect(findToolPartOf(store, toolCallId)).toMatchObject({status: 'pending', requiresAction: true})
+    expect(findToolPartOf(store, toolCallId)?.submittedValues).toBeUndefined()
+    expect(store.gateSubmissionOf(toolCallId)).toBeNull()
+    expect(wrapper.find('[data-testid="import-prepare-readonly"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="import-prepare-file-card"]').text()).toContain('COUNTRY.xlsx')
+    const first = api.confirm.mock.calls[0]?.[0]?.importSubmission as
+      {attempt: string; files: Array<{uploadFileId?: string}>; serverFiles?: unknown} | undefined
+    expect(first?.attempt).toEqual(expect.any(String))
+    expect(first).not.toHaveProperty('serverFiles')
+    expect(first?.files).toHaveLength(1)
+    expect(tasks.uploadFile).not.toHaveBeenCalled()
+
+    api.confirm.mockResolvedValueOnce({
+      accepted: true, duplicate: false, runId: 'run-import', toolCallId, status: 'APPROVED', approved: true
+    } as never)
+    await wrapper.get('[data-testid="import-prepare-submit"]').trigger('click')
+    await waitUntil(() => api.confirm.mock.calls.length === 2)
+    await flushPromises()
+    const second = api.confirm.mock.calls[1]?.[0]?.importSubmission as {attempt: string; files: Array<{uploadFileId?: string}>} | undefined
+    expect(second?.attempt).toBe(first?.attempt)
+    expect(second?.files).toHaveLength(1)
+    expect(tasks.uploadFile).not.toHaveBeenCalled()
+    expect(tasks.uploadToFileStorage).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('取消清理本地未提交草稿与临时引用，不写 submittedValues/不显示为权威值/零存储写入', async () => {
+    flow.selectedCodes = ['COUNTRY']
+    const toolCallId = 'precheck-task2-cancel'
+    const sessionBefore = storageKeysOf(sessionStorage)
+    const localBefore = storageKeysOf(localStorage)
+    const {store, wrapper} = await mountPendingPrecheck(toolCallId, 'sess-task2-cancel')
+    const input = wrapper.get('[data-testid="import-prepare-file"]')
+    Object.defineProperty(input.element, 'files', {value: [new File(['x'], 'COUNTRY.xlsx')], configurable: true})
+    await input.trigger('change')
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(1)
+
+    api.confirm.mockResolvedValue({} as never)
+    await wrapper.get('[data-testid="import-prepare-cancel"]').trigger('click')
+    await waitUntil(() => findToolPartOf(store, toolCallId)?.status === 'rejected')
+    await flushPromises()
+
+    expect(api.confirm.mock.calls[0]?.[0]).toMatchObject({toolCallId, approved: false})
+    expect(tasks.uploadFile).not.toHaveBeenCalled()
+    expect(tasks.uploadToFileStorage).not.toHaveBeenCalled()
+    expect(findToolPartOf(store, toolCallId)?.submittedValues).toBeUndefined()
+    expect(wrapper.find('[data-testid="import-prepare-readonly"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(0)
+    expect(storageKeysOf(sessionStorage)
+      .some((key) => /import|draft|prepare|precheck/i.test(key))).toBe(false)
+    expect(storageKeysOf(localStorage)).toEqual(localBefore)
+    expect(storageKeysOf(sessionStorage).filter((key) => !sessionBefore.includes(key)))
+      .toEqual(['ai-tab-page-id'])
+    wrapper.unmount()
+  })
+
+  it('停止清理本地未提交导入草稿与临时引用：卡收口取消、不写 submittedValues', async () => {
+    flow.selectedCodes = ['COUNTRY']
+    const toolCallId = 'precheck-task2-stop'
+    const {store, wrapper} = await mountPendingPrecheck(toolCallId, 'sess-task2-stop')
+    const input = wrapper.get('[data-testid="import-prepare-file"]')
+    Object.defineProperty(input.element, 'files', {value: [new File(['x'], 'COUNTRY.xlsx')], configurable: true})
+    await input.trigger('change')
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(1)
+
+    api.cancel.mockResolvedValue({cancelled: true, alreadyCancelled: false} as never)
+    store.loading = true
+    await store.stop()
+    await flushPromises()
+
+    expect(findToolPartOf(store, toolCallId)).toMatchObject({status: 'cancelled'})
+    expect(findToolPartOf(store, toolCallId)?.submittedValues).toBeUndefined()
+    expect(wrapper.findAll('[data-testid="import-prepare-file-card"]')).toHaveLength(0)
+    expect(tasks.uploadFile).not.toHaveBeenCalled()
+    expect(tasks.uploadToFileStorage).not.toHaveBeenCalled()
+    expect(storageKeysOf(sessionStorage)
+      .some((key) => /import|draft|prepare|precheck/i.test(key))).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+function storageKeysOf(storage: Storage): string[] {
+  const keys: string[] = []
+  for (let index = 0; index < storage.length; index += 1) {
+    const key = storage.key(index)
+    if (key !== null) {
+      keys.push(key)
+    }
+  }
+  return keys
+}
+
+describe('Task 2 清理 · 受理后权威快照恢复按会话/身份/轮次防写回', () => {
+  it('runsCurrent await 后身份已切换：迟到响应不写回 submittedValues', async () => {
+    const store = useAiStore()
+    const toolCallId = 'precheck-refresh-stale-identity'
+    store.historyLoaded = true
+    store.sessionId = 'sess-refresh-stale'
+    store.sessionIdentity = {tenantId: 7, userId: 71}
+    store.activeRunId = 'run-refresh-stale'
+    store.messages = [{
+      id: 'm-refresh-stale',
+      role: 'assistant',
+      content: '',
+      parts: [{
+        kind: 'tool',
+        seg: 0,
+        toolCallId,
+        name: 'start_precheck',
+        kind2: 'CONFIRM',
+        status: 'running',
+        decision: 'approved',
+        args: JSON.stringify({taskId: '7'}),
+        requiresAction: false
+      }],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      streaming: false,
+      done: false
+    }]
+    let resolveCurrent!: (value: unknown) => void
+    api.runsCurrent.mockReturnValueOnce(new Promise((resolve) => {
+      resolveCurrent = resolve
+    }))
+    const pending = store.refreshAcceptedImportSnapshot(toolCallId)
+    store.sessionIdentity = {tenantId: 7, userId: 72}
+    resolveCurrent({
+      found: true,
+      runId: 'run-refresh-stale',
+      snapshotStatus: 'SUSPENDED',
+      pendingEntries: [{
+        toolCallId,
+        entryStatus: 'APPROVED',
+        kind: 'CONFIRM',
+        name: 'start_precheck',
+        arguments: JSON.stringify({taskId: '7'}),
+        preflight: {
+          target: {taskId: '7'},
+          submission: {
+            mode: 'EXCEL',
+            defCodes: ['COUNTRY'],
+            files: [{
+              uploadFileId: 'temp-country',
+              fileName: 'COUNTRY.xlsx',
+              size: 1,
+              type: 'xlsx',
+              coveredDefCodes: ['COUNTRY']
+            }],
+            serverFiles: [{
+              defCode: 'COUNTRY',
+              fileName: 'COUNTRY.xlsx',
+              fileType: 'UPLOAD',
+              storageKey: 'storage-COUNTRY'
+            }]
+          }
+        }
+      }],
+      unresolvedExternal: [],
+      awaitingExternal: false,
+      archiveMaxSeq: '2'
+    })
+    await flushPromises()
+    await pending
+
+    expect(findToolPartOf(store, toolCallId)?.submittedValues).toBeUndefined()
   })
 })

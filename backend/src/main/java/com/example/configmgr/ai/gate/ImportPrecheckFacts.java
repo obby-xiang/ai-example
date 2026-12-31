@@ -61,8 +61,19 @@ public final class ImportPrecheckFacts {
         }
     }
 
+    public record LaunchEvaluation(LaunchSnapshot snapshot, List<Throwable> readFailures) {
+
+        public LaunchEvaluation {
+            readFailures = List.copyOf(CollectionUtils.emptyIfNull(readFailures));
+        }
+
+        public boolean readable() {
+            return readFailures.isEmpty();
+        }
+    }
+
     public static PreparationSnapshot preparation(long taskId, Task task, boolean inFlightConflict,
-                                                   boolean runnerConflict, boolean finalizedConflict) {
+                                                  boolean runnerConflict, boolean finalizedConflict) {
         if (task == null) {
             return new PreparationSnapshot(taskId, null, null, null, List.of(), false, inFlightConflict,
                     runnerConflict, finalizedConflict);
@@ -100,6 +111,14 @@ public final class ImportPrecheckFacts {
 
     public static LaunchSnapshot launch(long taskId, List<String> selectedDefCodes, List<TaskFile> uploads,
                                         FileStorageService storage) {
+        return evaluateLaunch(taskId, selectedDefCodes, uploads, storage).snapshot();
+    }
+
+    /**
+     * 计算 launch facts 并保留文件读取/摘要异常，供需要区分“未提交”与“无法校验”的恢复路径 fail-closed。
+     */
+    public static LaunchEvaluation evaluateLaunch(long taskId, List<String> selectedDefCodes,
+                                                  List<TaskFile> uploads, FileStorageService storage) {
         List<String> defCodes = CollectionUtils.emptyIfNull(selectedDefCodes).stream()
                 .filter(StringUtils::isNotBlank).distinct().sorted().toList();
         Map<String, List<TaskFile>> byCode = new LinkedHashMap<>();
@@ -112,6 +131,7 @@ public final class ImportPrecheckFacts {
         List<String> missing = new ArrayList<>();
         List<String> duplicates = new ArrayList<>();
         List<String> invalid = new ArrayList<>();
+        List<Throwable> readFailures = new ArrayList<>();
         List<LaunchFact> facts = new ArrayList<>();
         for (String defCode : defCodes) {
             List<TaskFile> rows = byCode.getOrDefault(defCode, List.of());
@@ -123,16 +143,18 @@ public final class ImportPrecheckFacts {
                 duplicates.add(defCode);
                 continue;
             }
-            LaunchFact fact = factOf(defCode, rows.getFirst(), storage, invalid);
+            LaunchFact fact = factOf(defCode, rows.getFirst(), storage, invalid, readFailures);
             if (fact != null) {
                 facts.add(fact);
             }
         }
         facts.sort(Comparator.comparing(LaunchFact::defCode));
-        return new LaunchSnapshot(taskId, facts, missing, duplicates, invalid);
+        return new LaunchEvaluation(new LaunchSnapshot(taskId, facts, missing, duplicates, invalid),
+                readFailures);
     }
 
-    private static LaunchFact factOf(String defCode, TaskFile row, FileStorageService storage, List<String> invalid) {
+    private static LaunchFact factOf(String defCode, TaskFile row, FileStorageService storage, List<String> invalid,
+                                     List<Throwable> readFailures) {
         String storageKey = StringUtils.trimToNull(row.getStorageKey());
         Long version = row.getVersion();
         if (StringUtils.isBlank(storageKey) || version == null || storage == null) {
@@ -144,6 +166,10 @@ public final class ImportPrecheckFacts {
         try {
             FileStorageService.FileDigest digest = storage.digest(storageKey);
             if (digest == null || StringUtils.isBlank(digest.sha256()) || digest.size() < 0L) {
+                log.warn("Invalid upload file digest for launch facts defCode={} storageKey={}", defCode,
+                        storageKey);
+                readFailures.add(new IllegalStateException(
+                        "Upload file digest invalid for launch facts defCode=" + defCode));
                 invalid.add(defCode);
                 return null;
             }
@@ -151,6 +177,7 @@ public final class ImportPrecheckFacts {
         } catch (IOException | RuntimeException ex) {
             log.warn("Upload file facts unavailable for launch facts defCode={} storageKey={}", defCode,
                     storageKey, ex);
+            readFailures.add(ex);
             invalid.add(defCode);
             return null;
         }

@@ -524,7 +524,8 @@ public final class TranscriptEntries {
      * 但取消、拒绝、mismatch 优先排除；预批准 PENDING/BLOCKED 不构成受理证据。
      */
     private static boolean isAcceptedConfirm(PendingToolCall pending, String status) {
-        if (!PendingToolCall.KIND_CONFIRM.equals(pending.getKind()) || isCancelRejectOrMismatch(pending, status)) {
+        if (!PendingToolCall.KIND_CONFIRM.equals(pending.getKind()) || pending.isCommitting()
+                || isCancelRejectOrMismatch(pending, status)) {
             return false;
         }
         return PendingToolCall.APPROVED.equals(pending.getStatus())

@@ -1,6 +1,7 @@
 package com.example.configmgr.file;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.form.ImportPrepareSubmission;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.CodedIllegalArgumentException;
@@ -121,6 +122,300 @@ public class FileUploadService {
                 ? planZip(taskId, identity, ids.getFirst(), codes)
                 : planExcel(taskId, identity, ids, codes);
         return applyPlan(task, normalizedKind, codes, plan);
+    }
+
+    /**
+     * AI 导入临时引用只读校验：从通用上传元数据与原始字节推导覆盖/摘要，不写 TaskFile/决策/submission。
+     * ZIP 必须完整覆盖全部选中 defCodes、无重复/非 Excel/未匹配条目；EXCEL 必须按服务端文件名匹配且恰好覆盖。
+     */
+    public TempImportPlan validateTempImport(TenantUser identity, String modeRaw, List<String> defCodesRaw,
+                                             List<ImportPrepareSubmission.File> candidateFiles) throws IOException {
+        String mode = normalizeImportMode(modeRaw);
+        List<String> selected = normalizeImportCodes(defCodesRaw);
+        if (CollectionUtils.isEmpty(candidateFiles)) {
+            throw importRejected("Import submission files are required");
+        }
+        List<String> fileIds = importFileIds(candidateFiles);
+        if (KIND_ZIP.equals(mode)) {
+            if (fileIds.size() != 1) {
+                throw importRejected("ZIP upload requires exactly one temporary file reference");
+            }
+            return validateZipTempImport(identity, selected, fileIds.getFirst());
+        }
+        if (fileIds.size() != selected.size()) {
+            throw importRejected("EXCEL upload requires exactly one temporary file per selected configuration");
+        }
+        return validateExcelTempImport(identity, selected, fileIds);
+    }
+
+    private TempImportPlan validateExcelTempImport(TenantUser identity, List<String> selected, List<String> fileIds)
+            throws IOException {
+        Map<String, FileUploadMetadataStore.FileUploadMetadata> metadataByCode = new LinkedHashMap<>();
+        Set<String> seenIds = new LinkedHashSet<>();
+        for (String fileId : fileIds) {
+            if (!seenIds.add(fileId)) {
+                throw importRejected("Duplicate temporary file reference");
+            }
+            FileUploadMetadataStore.FileUploadMetadata metadata = requireTempMetadata(identity, fileId);
+            requireExtension(metadata.originalName(), ".xlsx", KIND_EXCEL);
+            verifyBytes(metadata);
+            String defCode = matchDefCode(selected, metadata.originalName());
+            if (defCode == null) {
+                throw importRejected("Temporary Excel file name does not match any selected configuration code");
+            }
+            if (metadataByCode.putIfAbsent(defCode, metadata) != null) {
+                throw importRejected("Multiple temporary files match the same configuration code");
+            }
+        }
+        if (!metadataByCode.keySet().equals(new LinkedHashSet<>(selected))) {
+            throw importRejected("Temporary Excel files must cover every selected configuration code");
+        }
+        List<TempImportFile> files = new ArrayList<>();
+        List<ImportPrepareSubmission.File> submissionFiles = new ArrayList<>();
+        List<ImportPrepareSubmission.ServerFile> serverFiles = new ArrayList<>();
+        for (String code : selected) {
+            FileUploadMetadataStore.FileUploadMetadata metadata = metadataByCode.get(code);
+            files.add(new TempImportFile(code, metadata.originalName(), metadata.fileId(), metadata.fileId(),
+                    metadata));
+            submissionFiles.add(new ImportPrepareSubmission.File(metadata.fileId(), metadata.originalName(),
+                    metadata.size(), "xlsx", List.of(code)));
+            serverFiles.add(new ImportPrepareSubmission.ServerFile(code, metadata.originalName(), UPLOAD,
+                    metadata.fileId()));
+        }
+        ImportPrepareSubmission submission = new ImportPrepareSubmission(KIND_EXCEL, selected, submissionFiles,
+                serverFiles);
+        return new TempImportPlan(KIND_EXCEL, selected, files, List.copyOf(seenIds), List.of(), submission);
+    }
+
+    private TempImportPlan validateZipTempImport(TenantUser identity, List<String> selected, String fileId)
+            throws IOException {
+        FileUploadMetadataStore.FileUploadMetadata metadata = requireTempMetadata(identity, fileId);
+        requireExtension(metadata.originalName(), ".zip", KIND_ZIP);
+        verifyBytes(metadata);
+        List<ZipEntryData> entries = readZipEntries(this.fileStorage.read(fileId));
+        if (CollectionUtils.isEmpty(entries)) {
+            throw importRejected("The ZIP archive is empty");
+        }
+        Map<String, ZipEntryData> byCode = new LinkedHashMap<>();
+        for (ZipEntryData entry : entries) {
+            if (!Strings.CS.endsWith(StringUtils.lowerCase(entry.name(), Locale.ROOT), ".xlsx")) {
+                throw importRejected("The ZIP archive contains non-Excel entries");
+            }
+            String defCode = matchDefCode(selected, entry.name());
+            if (defCode == null) {
+                throw importRejected("The ZIP archive contains an entry that matches no selected configuration code");
+            }
+            if (byCode.putIfAbsent(defCode, entry) != null) {
+                throw importRejected("Multiple ZIP entries match the same configuration code");
+            }
+        }
+        if (!byCode.keySet().equals(new LinkedHashSet<>(selected))) {
+            throw importRejected("The ZIP archive must cover every selected configuration code");
+        }
+        List<TempImportFile> files = new ArrayList<>();
+        List<String> derivedKeys = new ArrayList<>();
+        List<ImportPrepareSubmission.ServerFile> serverFiles = new ArrayList<>();
+        try {
+            for (String code : selected) {
+                ZipEntryData entry = byCode.get(code);
+                StoredFile stored = this.fileStorage.store(new ByteArrayInputStream(entry.content()), entry.name());
+                derivedKeys.add(stored.key());
+                files.add(new TempImportFile(code, entry.name(), stored.key(), fileId, metadata));
+                serverFiles.add(new ImportPrepareSubmission.ServerFile(code, entry.name(), UPLOAD, stored.key()));
+            }
+        } catch (IOException | RuntimeException ex) {
+            derivedKeys.forEach(this.fileStorage::delete);
+            throw ex;
+        }
+        ImportPrepareSubmission.File submissionFile = new ImportPrepareSubmission.File(fileId, metadata.originalName(),
+                metadata.size(), "zip", selected);
+        ImportPrepareSubmission submission = new ImportPrepareSubmission(KIND_ZIP, selected,
+                List.of(submissionFile), serverFiles);
+        return new TempImportPlan(KIND_ZIP, selected, files, List.of(fileId), List.copyOf(derivedKeys), submission);
+    }
+
+    private FileUploadMetadataStore.FileUploadMetadata requireTempMetadata(TenantUser identity, String fileId)
+            throws IOException {
+        Optional<FileUploadMetadataStore.FileUploadMetadata> found = this.metadataStore.find(identity.tenantId(),
+                identity.userId(), fileId);
+        if (found.isEmpty()) {
+            throw importRejected("Unknown or expired temporary file reference");
+        }
+        FileUploadMetadataStore.FileUploadMetadata metadata = found.get();
+        if (metadata.tenantId() != identity.tenantId() || metadata.userId() != identity.userId()
+                || ObjectUtils.notEqual(fileId, metadata.fileId())) {
+            throw importRejected("Temporary file reference does not belong to the current identity");
+        }
+        if (!FileUploadMetadataStore.STATUS_AVAILABLE.equals(metadata.status())
+                && !FileUploadMetadataStore.STATUS_CONSUMING.equals(metadata.status())) {
+            throw importRejected("Temporary file reference is not consumable");
+        }
+        return metadata;
+    }
+
+    private List<String> importFileIds(List<ImportPrepareSubmission.File> candidateFiles) {
+        List<String> fileIds = new ArrayList<>();
+        for (ImportPrepareSubmission.File file : candidateFiles) {
+            if (file == null) {
+                throw importRejected("Import submission file reference is missing");
+            }
+            String fileId = StringUtils.trimToNull(file.getFileId());
+            String uploadFileId = StringUtils.trimToNull(file.getUploadFileId());
+            if (fileId != null && uploadFileId != null && !Strings.CS.equals(fileId, uploadFileId)) {
+                throw importRejected("Import submission file reference conflicts");
+            }
+            String resolved = fileId != null ? fileId : uploadFileId;
+            if (resolved == null) {
+                throw importRejected("Import submission file reference is missing");
+            }
+            if (fileIds.contains(resolved)) {
+                throw importRejected("Duplicate temporary file reference");
+            }
+            fileIds.add(resolved);
+        }
+        return fileIds;
+    }
+
+    private static String normalizeImportMode(String raw) {
+        String mode = StringUtils.upperCase(StringUtils.trimToEmpty(raw), Locale.ROOT);
+        if (!KIND_EXCEL.equals(mode) && !KIND_ZIP.equals(mode)) {
+            throw importRejected("Upload mode must be EXCEL or ZIP");
+        }
+        return mode;
+    }
+
+    private static List<String> normalizeImportCodes(List<String> rawCodes) {
+        if (CollectionUtils.isEmpty(rawCodes)) {
+            throw importRejected("defCodes is required");
+        }
+        Set<String> codes = new LinkedHashSet<>();
+        for (String raw : rawCodes) {
+            String code = StringUtils.trimToNull(raw);
+            if (code == null) {
+                throw importRejected("defCodes must not contain blank configuration codes");
+            }
+            codes.add(code);
+        }
+        List<String> sorted = new ArrayList<>(codes);
+        sorted.sort(String::compareTo);
+        return sorted;
+    }
+
+    private static CodedIllegalArgumentException importRejected(String message) {
+        return new CodedIllegalArgumentException(ErrorCodes.BAD_REQUEST, message);
+    }
+
+    /**
+     * 事务内消费当前临时引用并复核原始字节未变化；AVAILABLE 或同目标 CONSUMING 可被接管。
+     */
+    public List<ConsumedTemp> consumeTempImport(TenantUser identity, TempImportPlan plan, long taskId,
+                                                String batchId) {
+        List<ConsumedTemp> consumed = new ArrayList<>();
+        Set<String> handled = new LinkedHashSet<>();
+        for (TempImportFile file : plan.files()) {
+            String originalId = file.originalPath();
+            String defKey = KIND_ZIP.equals(plan.mode()) ? StringUtils.join(plan.defCodes(), ",") : file.defCode();
+            String key = originalId + "|" + defKey;
+            if (!handled.add(key)) {
+                continue;
+            }
+            FileUploadMetadataStore.FileUploadMetadata metadata;
+            try {
+                metadata = requireTempMetadata(identity, originalId);
+                verifyBytes(metadata);
+            } catch (IOException ex) {
+                log.warn("Temporary upload bytes unavailable before formal persistence fileId={}", originalId, ex);
+                throw importRejected("Temporary upload bytes are unavailable");
+            }
+            FileUploadMetadataStore.ConsumeResult result = this.metadataStore.consumeForImport(metadata, taskId,
+                    defKey, plan.mode(), batchId);
+            if (result.outcome() != FileUploadMetadataStore.ConsumeResult.Outcome.CONSUMED) {
+                throw new ConflictException(ErrorCodes.BAD_REQUEST,
+                        "Temporary upload reference is unavailable or used by another target");
+            }
+            consumed.add(new ConsumedTemp(metadata, defKey));
+        }
+        return consumed;
+    }
+
+    /**
+     * 事务内写正式 TaskFile：旧 storageKey 仅在提交后删除；新临时/派生文件回滚时删除。
+     */
+    public void writeTempTaskFiles(TempImportPlan plan, long taskId) {
+        String unmatchedJson = KIND_ZIP.equals(plan.mode()) ? unmatchedJson(List.of()) : null;
+        for (TempImportFile file : plan.files()) {
+            Optional<TaskFile> existing = this.taskFileRepository
+                    .findByTaskIdAndDefCodeAndFileType(taskId, file.defCode(), UPLOAD);
+            TaskFile taskFile = existing.orElseGet(TaskFile::new);
+            String previousKey = existing.map(TaskFile::getStoragePath).orElse(null);
+            taskFile.setTaskId(taskId);
+            taskFile.setDefCode(file.defCode());
+            taskFile.setFileType(UPLOAD);
+            taskFile.setStoragePath(file.storageKey());
+            taskFile.setOriginalPath(file.originalPath());
+            taskFile.setFileName(file.fileName());
+            taskFile.setUnmatchedFilesJson(unmatchedJson);
+            this.taskFileRepository.saveAndFlush(taskFile);
+            if (ObjectUtils.notEqual(previousKey, file.storageKey())) {
+                this.fileStorage.deleteAfterRollback(file.storageKey());
+            }
+            if (previousKey != null && ObjectUtils.notEqual(previousKey, file.storageKey())) {
+                this.fileStorage.deleteAfterCommit(previousKey);
+            }
+        }
+    }
+
+    /**
+     * 提交成功后结算临时元数据（保留已接管正式字节）并删除 ZIP 原始临时文件。
+     */
+    public void registerTempSettlement(TempImportPlan plan, List<ConsumedTemp> consumed, long taskId,
+                                       String batchId) {
+        Runnable commit = () -> {
+            for (ConsumedTemp item : consumed) {
+                try {
+                    this.metadataStore.settleAndDelete(item.metadata(), taskId, item.defKey(), batchId);
+                } catch (RuntimeException ex) {
+                    log.warn("Import temporary metadata settlement failed after commit fileId={} defKey={} (TTL fallback)",
+                            item.metadata().fileId(), item.defKey(), ex);
+                }
+            }
+            if (KIND_ZIP.equals(plan.mode())) {
+                try {
+                    this.fileStorage.delete(plan.originalFileIds().getFirst());
+                } catch (RuntimeException ex) {
+                    log.warn("Import ZIP temporary file cleanup failed after commit fileId={} (TTL/orphan fallback)",
+                            plan.originalFileIds().getFirst(), ex);
+                }
+            }
+        };
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            commit.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                commit.run();
+            }
+        });
+    }
+
+    public void releaseTempConsumed(List<ConsumedTemp> consumed, long taskId, String batchId) {
+        for (ConsumedTemp item : consumed) {
+            this.metadataStore.release(item.metadata(), taskId, batchId);
+        }
+    }
+
+    public record TempImportFile(String defCode, String fileName, String storageKey, String originalPath,
+                                 FileUploadMetadataStore.FileUploadMetadata metadata) {
+    }
+
+    public record TempImportPlan(String mode, List<String> defCodes, List<TempImportFile> files,
+                                 List<String> originalFileIds, List<String> derivedKeys,
+                                 ImportPrepareSubmission submission) {
+    }
+
+    public record ConsumedTemp(FileUploadMetadataStore.FileUploadMetadata metadata, String defKey) {
     }
 
     private UploadPlan planExcel(long taskId, TenantUser identity, List<String> ids, List<String> codes)

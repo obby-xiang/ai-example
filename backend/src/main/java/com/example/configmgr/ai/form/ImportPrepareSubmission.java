@@ -29,6 +29,12 @@ public final class ImportPrepareSubmission {
     @JsonProperty("mode")
     private String mode;
 
+    /**
+     * 临时上传候选的调用方幂等/替换标识（仅技术候选使用，不写入提交值快照）。
+     */
+    @JsonProperty("attempt")
+    private String attempt;
+
     @JsonProperty("defCodes")
     private List<String> defCodes = List.of();
 
@@ -46,6 +52,12 @@ public final class ImportPrepareSubmission {
 
     public ImportPrepareSubmission(String mode, List<String> defCodes, List<File> files,
                                    List<ServerFile> serverFiles) {
+        this(null, mode, defCodes, files, serverFiles);
+    }
+
+    public ImportPrepareSubmission(String attempt, String mode, List<String> defCodes, List<File> files,
+                                   List<ServerFile> serverFiles) {
+        this.attempt = attempt;
         this.mode = mode;
         this.defCodes = List.copyOf(ListUtils.emptyIfNull(defCodes));
         this.files = List.copyOf(ListUtils.emptyIfNull(files));
@@ -60,6 +72,16 @@ public final class ImportPrepareSubmission {
     @JsonProperty("mode")
     public void setMode(String mode) {
         this.mode = mode;
+    }
+
+    @JsonProperty("attempt")
+    public String getAttempt() {
+        return this.attempt;
+    }
+
+    @JsonProperty("attempt")
+    public void setAttempt(String attempt) {
+        this.attempt = attempt;
     }
 
     @JsonProperty("defCodes")

@@ -236,10 +236,11 @@ import {definitionsApi} from '@/api/definitions'
 import {tasksApi} from '@/api/tasks'
 import {checkUploadFile, uploadExtensionOf} from '@/constants/upload'
 import {useAiStore} from '@/stores/ai'
-import {downloadBlob, xlsxFileName} from '@/utils/excel'
+import {downloadBlob, matchDefCode, xlsxFileName} from '@/utils/excel'
 import {logCaughtError} from '@/utils/log-caught-error'
 import type {Task, TaskFile} from '@/types/task'
 import type {
+  ImportPrepareCandidate,
   ImportPrepareSubmission,
   ImportPrepareSubmissionFile
 } from '@/types/ai'
@@ -254,7 +255,6 @@ type GlobalErrorKey = 'loadFailed' | 'errorTooManyFiles' | 'errorModeMismatch' |
   | 'errorMissingDefCodes'
 type FileErrorKey = 'fileErrorUnsupportedType' | 'fileErrorSizeExceeded' | 'fileErrorEmptyFile'
   | 'fileErrorModeMismatch' | 'fileErrorRequirements' | 'fileErrorUploadFailed'
-type UploadResult = Awaited<ReturnType<typeof tasksApi.uploadFile>>
 
 interface LocalFile {
   localId: string
@@ -344,7 +344,7 @@ const props = withDefaults(defineProps<{
   taskId: string
   toolCallId: string
   /** 唯一提交出口（宿主传入同一 toolCallId 的 decide/ai.confirm）；必需契约，无本地回退出口。 */
-  submitHandler: (submission: ImportPrepareSubmission) => Promise<unknown>
+  submitHandler: (submission: ImportPrepareCandidate) => Promise<unknown>
   defCodes?: string[]
   /** 只读卡恢复用提交值（来自段上的 submittedValues 严格解析）；无快照保持中性展示。 */
   submission?: ImportPrepareSubmission | null
@@ -474,7 +474,15 @@ const fileInputRef = ref<HTMLInputElement | null>(null)
 
 /** 只读卡从提交值恢复：直接应用解析后的白名单快照（不读任务列表/新 API）。 */
 function applySubmission(source: ImportPrepareSubmission | null): void {
-  if (source === null || !props.readonly) {
+  if (!props.readonly) {
+    return
+  }
+  if (source === null) {
+    submissionRestored.value = false
+    files.value = []
+    localFiles.value = []
+    resetImportAttempt()
+    filesState.value = 'known'
     return
   }
   submissionRestored.value = true
@@ -482,11 +490,33 @@ function applySubmission(source: ImportPrepareSubmission | null): void {
   cachedDefCodes.value = [...source.defCodes]
   files.value = submissionTaskFiles(source)
   localFiles.value = submissionLocalFiles(source)
+  resetImportAttempt()
   filesState.value = 'known'
 }
 
 let mounted = false
 let localSeq = 0
+/** 导入提交候选 attempt：同一候选重试保持，文件/模式替换后重置生成新 attempt。 */
+let importAttempt: string | null = null
+
+function newImportAttempt(): string {
+  const cryptoApi = globalThis.crypto as (Crypto & {randomUUID?: () => string}) | undefined
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    return cryptoApi.randomUUID()
+  }
+  return `attempt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function ensureImportAttempt(): string {
+  if (importAttempt === null) {
+    importAttempt = newImportAttempt()
+  }
+  return importAttempt
+}
+
+function resetImportAttempt(): void {
+  importAttempt = null
+}
 /** 代次：切任务 / 重新加载 / 卸载 / 新主操作都会推进，旧代次的 await 结果一律丢弃。 */
 let generation = 0
 /** 当前唯一在途主操作 token（加载/提交/文件下载）；新主操作直接替换它（旧操作随即作废）。 */
@@ -675,6 +705,33 @@ const duplicateLocalIds = computed(() => {
   return duplicates
 })
 
+const excelRequirementIssues = computed<Set<string>>(() => {
+  const issues = new Set<string>()
+  if (mode.value !== 'EXCEL') {
+    return issues
+  }
+  const matched = localFiles.value.flatMap((item) => {
+    const fileSize = item.size
+    if (fileSize === null || fileSize <= 0 || item.name.length > MAX_FILE_NAME_LENGTH
+        || !isModeMatch(item.name, 'EXCEL') || checkUploadFile({name: item.name, size: fileSize}) !== null) {
+      return []
+    }
+    return [{item, code: matchDefCode(item.name, defCodes.value)}]
+  })
+  const counts = new Map<string, number>()
+  for (const entry of matched) {
+    if (entry.code !== null) {
+      counts.set(entry.code, (counts.get(entry.code) ?? 0) + 1)
+    }
+  }
+  for (const entry of matched) {
+    if (entry.code === null || (counts.get(entry.code) ?? 0) > 1) {
+      issues.add(entry.item.localId)
+    }
+  }
+  return issues
+})
+
 const validation = computed(() => {
   const duplicates = duplicateLocalIds.value
   const localViews = displayFiles.value.filter((file) => file.isLocal)
@@ -688,13 +745,14 @@ const validation = computed(() => {
       || fileSize === 0
       || file.name.length > MAX_FILE_NAME_LENGTH
       || (file.localId !== null && duplicates.has(file.localId))
+      || (file.localId !== null && excelRequirementIssues.value.has(file.localId))
       || file.errorKey === 'invalidRequirements'
       || file.unmatchedFiles.length > 0
   })
   return {
     mismatched,
     localInvalid,
-    overLimit: displayFiles.value.length > maxFiles.value,
+    overLimit: localFiles.value.length > maxFiles.value,
     failed: localViews.some((file) => file.status === 'FAILED' || file.status === 'UNKNOWN'),
     uploading: localViews.some((file) => file.status === 'UPLOADING'),
     retryable: localViews.some((file) => file.status === 'SELECTED' || file.status === 'FAILED' || file.status === 'UNKNOWN')
@@ -709,15 +767,36 @@ const submitting = computed(() => busy.value === 'upload' || busy.value === 'sub
 const cardOperationLocked = computed(() => props.businessWriteBlocked || props.browserUnknown || busy.value !== null
   || validation.value.uploading || downloadingFileKey.value !== null || filesState.value === 'loading')
 
-const uploadedDefCodes = computed<string[]>(() => uniq(files.value
-  .filter((file) => file.fileType === 'UPLOAD' && trim(String(file.defCode ?? '')) !== '')
-  .map((file) => trim(String(file.defCode ?? '')))))
+const localCoveredDefCodes = computed<string[]>(() => {
+  const covered = new Set<string>()
+  for (const item of localFiles.value) {
+    if (item.status === 'UPLOADED') {
+      for (const code of item.coveredDefCodes) {
+        covered.add(code)
+      }
+    } else if (mode.value === 'ZIP') {
+      for (const code of defCodes.value) {
+        covered.add(code)
+      }
+    } else {
+      const matched = matchDefCode(item.name, defCodes.value)
+      if (matched !== null) {
+        covered.add(matched)
+      }
+    }
+  }
+  return [...covered]
+})
+
+const localCountReady = computed(() => mode.value === 'ZIP'
+  ? localFiles.value.length === maxFiles.value
+  : localFiles.value.length === defCodes.value.length)
 
 const missingDefCodes = computed(() => {
   if (filesState.value !== 'known') {
     return []
   }
-  return defCodes.value.filter((code) => !includes(uploadedDefCodes.value, code))
+  return defCodes.value.filter((code) => !includes(localCoveredDefCodes.value, code))
 })
 
 const defsSummary = computed(() => join(defCodes.value.map((code) => {
@@ -739,13 +818,14 @@ const showNoDefs = computed(() => filesState.value === 'known' && isEmpty(defCod
 const selectedCountText = computed(() => readonlyWithoutSnapshot.value
   ? '—'
   : t('ai.importPrepare.selectedCount', {
-    selected: displayFiles.value.length,
+    selected: props.readonly ? displayFiles.value.length : localFiles.value.length,
     max: maxFiles.value
   }))
 
 const canChooseMore = computed(() => !props.readonly && !submitted.value
   && !props.businessWriteBlocked && filesState.value === 'known' && !isEmpty(defCodes.value)
-  && !hasInFlight.value && !validation.value.overLimit && displayFiles.value.length < maxFiles.value
+  && !hasInFlight.value && !validation.value.overLimit
+  && (mode.value === 'ZIP' ? localFiles.value.length <= maxFiles.value : localFiles.value.length < maxFiles.value)
   && !hasMismatch.value && !hasLocalInvalid.value)
 
 const chooseDisabled = computed(() => props.readonly || submitted.value
@@ -756,7 +836,7 @@ const modeLocked = computed(() => props.readonly || submitted.value
 
 const canSubmit = computed(() => !props.readonly && !submitted.value
   && !cardOperationLocked.value && filesState.value === 'known' && !isEmpty(defCodes.value)
-  && displayFiles.value.length > 0
+  && localFiles.value.length > 0
   && !validation.value.overLimit && !hasMismatch.value && !hasLocalInvalid.value
   && (missingDefCodes.value.length === 0 || validation.value.retryable))
 
@@ -867,6 +947,7 @@ function fileErrorKeyOf(file: DisplayFile): FileErrorKey | null {
   }
   if (file.name.length > MAX_FILE_NAME_LENGTH
       || (file.localId !== null && duplicateLocalIds.value.has(file.localId))
+      || (file.localId !== null && excelRequirementIssues.value.has(file.localId))
       || file.errorKey === 'invalidRequirements'
       || file.unmatchedFiles.length > 0) {
     return FILE_ERROR_KEY_BY_KIND.fileErrorRequirements
@@ -916,73 +997,8 @@ function downloadDisabled(file: DisplayFile): boolean {
   return cardOperationLocked.value || file.downloadDefCode === null
 }
 
-function markLocalItemUploaded(item: LocalFile, matched: TaskFile[], usedDefCodes: Set<string>): void {
-  const matchedCodes = uniq(matched
-    .map((file) => trim(String(file.defCode ?? '')))
-    .filter((code) => code !== ''))
-  if (isEmpty(matchedCodes)) {
-    return
-  }
-  item.status = 'UPLOADED'
-  item.errorKey = null
-  item.errorDetail = null
-  item.unmatchedFiles = []
-  item.coveredDefCodes = matchedCodes
-  const matchedUploadIds = uniq(matched
-    .map((file) => trim(String(file.uploadFileId ?? '')))
-    .filter((uploadFileId) => uploadFileId !== ''))
-  if (matchedUploadIds.length === 1) {
-    item.uploadFileId = head(matchedUploadIds) ?? item.uploadFileId
-  }
-  for (const code of matchedCodes) {
-    usedDefCodes.add(code)
-  }
-}
-
-/**
- * 对账以服务端为准：本地 UNKNOWN/FAILED 行按「来源上传文件 id + 覆盖配置项」权威组收口为已上传
- * （同一上传的 UPLOAD 行共享 uploadFileId，其 defCode 集合即覆盖集合，ZIP 尤其不能靠猜剩余项）；
- * 缺少来源 id 时只按同名行匹配，服务端未确认的真正未知/失败项保持待上传与错误。
- */
-function reconcileLocalItems(serverFiles: TaskFile[]): void {
-  const uploadFiles = serverFiles.filter((file) => (
-    file.fileType === 'UPLOAD' && trim(String(file.defCode ?? '')) !== ''
-  ))
-  if (isEmpty(uploadFiles)) {
-    return
-  }
-  const usedDefCodes = new Set<string>()
-  for (const item of localFiles.value) {
-    if (item.status === 'UPLOADED') {
-      for (const code of item.coveredDefCodes) {
-        usedDefCodes.add(code)
-      }
-    }
-  }
-  const unresolved = localFiles.value.filter((item) => (
-    (item.status === 'UNKNOWN' && item.errorKey === 'uploadUnknown')
-    || (item.status === 'FAILED' && item.errorKey === 'uploadFailed')
-  ))
-  for (const item of unresolved) {
-    const byAuthority = item.uploadFileId === null
-      ? []
-      : uploadFiles.filter((file) => trim(String(file.uploadFileId ?? '')) === item.uploadFileId)
-    const matched = !isEmpty(byAuthority)
-      ? byAuthority
-      : uploadFiles.filter((file) => (
-        !usedDefCodes.has(trim(String(file.defCode ?? '')))
-        && trim(String(file.fileName ?? '')) === item.name
-      ))
-    if (!isEmpty(matched)) {
-      markLocalItemUploaded(item, matched, usedDefCodes)
-    }
-  }
-}
-
 function applyFiles(next: TaskFile[]): void {
-  const nextFiles = Array.isArray(next) ? next : []
-  files.value = nextFiles
-  reconcileLocalItems(nextFiles)
+  files.value = Array.isArray(next) ? next : []
   filesState.value = 'known'
   loadFailed.value = false
 }
@@ -1046,25 +1062,6 @@ async function loadDefinitionNames(owner: OperationOwner, taskId: string): Promi
   }
 }
 
-async function reconcileFiles(owner: OperationOwner): Promise<void> {
-  filesState.value = 'loading'
-  try {
-    const loadedFiles = await tasksApi.getFiles(owner.taskId)
-    if (!isCurrent(owner)) {
-      return
-    }
-    applyFiles(loadedFiles)
-  } catch (error) {
-    if (!isCurrent(owner)) {
-      return
-    }
-    logCaughtError(error, 'ImportPrepareCard:reconcile')
-    // 对账失败保持“结果未知”：不得写成未上传 / 失败 / 成功
-    filesState.value = 'unknown'
-    loadFailed.value = false
-  }
-}
-
 function openFilePicker(): void {
   if (chooseDisabled.value) {
     return
@@ -1091,7 +1088,10 @@ async function onFilesPicked(event: Event): Promise<void> {
   precheckFailed.value = false
   precheckErrorDetail.value = null
   emptyPick.value = false
-  const room = Math.max(0, maxFiles.value - displayFiles.value.length)
+  if (mode.value === 'ZIP') {
+    localFiles.value = []
+  }
+  const room = Math.max(0, maxFiles.value - localFiles.value.length)
   const accepted = take(picked, room)
   for (const file of accepted) {
     localFiles.value.push({
@@ -1107,6 +1107,9 @@ async function onFilesPicked(event: Event): Promise<void> {
       coveredDefCodes: []
     })
   }
+  if (size(accepted) > 0) {
+    resetImportAttempt()
+  }
   if (size(picked) > size(accepted)) {
     ElMessage.warning({
       message: t('ai.importPrepare.errorTooManyFiles'),
@@ -1121,6 +1124,7 @@ function removeFile(file: DisplayFile): void {
     return
   }
   localFiles.value = localFiles.value.filter((item) => item.localId !== file.localId)
+  resetImportAttempt()
   precheckFailed.value = false
   precheckErrorDetail.value = null
   emptyPick.value = false
@@ -1131,6 +1135,7 @@ function setMode(next: UploadMode): void {
     return
   }
   mode.value = next
+  resetImportAttempt()
   precheckFailed.value = false
   precheckErrorDetail.value = null
   emptyPick.value = false
@@ -1214,24 +1219,20 @@ async function uploadPendingTargets(owner: OperationOwner, codes: string[]): Pro
       continue
     }
     try {
-      const result = await tasksApi.uploadFile(owner.taskId, file, codes, {}, {
-        onFileId: (fileId) => {
-          if (isCurrent(owner)
-              || (mounted && localFiles.value.includes(item) && operationToken === null)) {
-            item.uploadFileId = fileId
-          }
-        }
-      })
+      const fileId = trim(String(await tasksApi.uploadToFileStorage(file)))
       if (!mounted || !localFiles.value.includes(item)) {
         return hadUploadFailure
       }
       if (!isCurrent(owner)) {
         if (operationToken === null) {
-          applyUploadSuccess(item, result)
+          applyTempUploadSuccess(item, fileId, codes)
         }
         return hadUploadFailure
       }
-      applyUploadSuccess(item, result)
+      if (fileId === '') {
+        throw new Error('Upload service returned no file id')
+      }
+      applyTempUploadSuccess(item, fileId, codes)
     } catch (error) {
       if (!mounted || !localFiles.value.includes(item)) {
         return hadUploadFailure
@@ -1251,26 +1252,17 @@ async function uploadPendingTargets(owner: OperationOwner, codes: string[]): Pro
   return hadUploadFailure
 }
 
-function applyUploadSuccess(item: LocalFile, result: UploadResult): void {
-  const resultFileId = trim(String(result?.fileId ?? ''))
-  if (resultFileId !== '') {
-    item.uploadFileId = resultFileId
-  }
-  const matchedDefCodes = uniq((result?.matchedFiles ?? [])
-    .map((matched) => trim(String(matched?.defCode ?? '')))
-    .filter((code) => code !== ''))
-  const unmatched = uniq((result?.unmatchedFiles ?? [])
-    .map((name) => trim(String(name ?? '')))
-    .filter((name) => name !== ''))
+function applyTempUploadSuccess(item: LocalFile, fileId: string, codes: string[]): void {
+  item.uploadFileId = fileId
   item.status = 'UPLOADED'
+  item.errorKey = null
   item.errorDetail = null
-  item.coveredDefCodes = matchedDefCodes
-  if (matchedDefCodes.length === 0 || !isEmpty(unmatched)) {
-    item.errorKey = 'invalidRequirements'
-    item.unmatchedFiles = unmatched
+  item.unmatchedFiles = []
+  if (mode.value === 'ZIP') {
+    item.coveredDefCodes = [...codes]
   } else {
-    item.errorKey = null
-    item.unmatchedFiles = []
+    const matched = matchDefCode(item.name, codes)
+    item.coveredDefCodes = matched === null ? [] : [matched]
   }
 }
 
@@ -1301,76 +1293,17 @@ function submissionFileTypeOf(name: string): string {
   return uploadExtensionOf(name) === '.zip' ? 'zip' : 'xlsx'
 }
 
-function serverOnlySubmissionFile(row: TaskFile): ImportPrepareSubmissionFile | null {
-  const defCode = trim(String(row.defCode ?? ''))
-  const fileName = trim(String(row.fileName ?? ''))
-  const uploadFileId = trim(String(row.uploadFileId ?? ''))
-  if (defCode === '' || fileName === '' || uploadFileId === '') {
-    return null
-  }
-  return {
-    uploadFileId,
-    fileName,
-    type: submissionFileTypeOf(fileName),
-    coveredDefCodes: [defCode]
-  }
-}
-
 /**
- * ZIP 模式的 server-only 权威候选：同一 uploadFileId 的多条 UPLOAD 行聚合为一个来源包，
- * coveredDefCodes 取组内有序去重并集；缺来源身份、混合上传组或未覆盖全部配置项返回 null（不猜测）。
+ * 点击提交时的临时引用候选：仅当前本地已上传到通用临时存储的文件；不携带 serverFiles，
+ * 不合并既有正式 UPLOAD 行。attempt 同一候选重试保持、替换后由调用方重置生成新值。
  */
-function serverOnlyZipSubmissionFile(): ImportPrepareSubmissionFile | null {
-  const rows = serverOnlyFiles.value
-  if (isEmpty(rows)) {
-    return null
-  }
-  const uploadIds: string[] = []
-  for (const row of rows) {
-    const uploadFileId = trim(String(row.uploadFileId ?? ''))
-    if (uploadFileId === '') {
-      return null
-    }
-    uploadIds.push(uploadFileId)
-  }
-  const distinctUploadIds = uniq(uploadIds)
-  const uploadFileId = head(distinctUploadIds) ?? ''
-  if (size(distinctUploadIds) !== 1 || uploadFileId === '') {
-    return null
-  }
-  const covered = uniq(rows
-    .map((row) => trim(String(row.defCode ?? '')))
-    .filter((code) => code !== ''))
-  if (isEmpty(covered) || size(covered) !== size(defCodes.value)
-      || covered.some((code) => !includes(defCodes.value, code))) {
-    return null
-  }
-  const fileName = serverUnitFileName(rows, uploadFileId)
-  if (fileName === null) {
-    return null
-  }
-  return {
-    uploadFileId,
-    fileName,
-    type: 'zip',
-    coveredDefCodes: covered
-  }
-}
-
-/**
- * 点击提交时的白名单候选：本地已上传文件 + 服务端已有 UPLOAD 行（权威元数据）。
- * 提交前不写任何存储，仅提交时随同一 /api/ai/confirm 发出；缺来源身份时返回 null（不提交假候选）。
- */
-function buildSubmissionCandidate(): ImportPrepareSubmission | null {
-  const submissionFiles: ImportPrepareSubmissionFile[] = []
+function buildSubmissionCandidate(): ImportPrepareCandidate | null {
+  const files: ImportPrepareSubmissionFile[] = []
   for (const item of localFiles.value) {
-    if (item.status !== 'UPLOADED' || item.errorKey === 'invalidRequirements' || !isEmpty(item.unmatchedFiles)) {
-      continue
-    }
-    if (item.uploadFileId === null) {
+    if (item.status !== 'UPLOADED' || item.uploadFileId === null) {
       return null
     }
-    submissionFiles.push({
+    files.push({
       uploadFileId: item.uploadFileId,
       fileName: item.name,
       ...(item.size !== null ? {size: item.size} : {}),
@@ -1378,33 +1311,21 @@ function buildSubmissionCandidate(): ImportPrepareSubmission | null {
       coveredDefCodes: [...item.coveredDefCodes]
     })
   }
-  if (mode.value === 'ZIP' && !isEmpty(serverOnlyFiles.value)) {
-    const zipEntry = serverOnlyZipSubmissionFile()
-    if (zipEntry === null) {
-      return null
-    }
-    submissionFiles.push(zipEntry)
-  } else {
-    for (const row of serverOnlyFiles.value) {
-      const entry = serverOnlySubmissionFile(row)
-      if (entry === null) {
-        return null
-      }
-      submissionFiles.push(entry)
-    }
-  }
-  const serverFiles = files.value
-    .filter((file) => file.fileType === 'UPLOAD' && trim(String(file.defCode ?? '')) !== '')
-    .map((file) => ({
-      defCode: trim(String(file.defCode ?? '')),
-      fileName: trim(String(file.fileName ?? '')),
-      fileType: 'UPLOAD',
-      storageKey: trim(String(file.storageKey ?? ''))
-    }))
-  if (isEmpty(submissionFiles) || isEmpty(serverFiles) || serverFiles.some((file) => file.storageKey === '')) {
+  if (files.length === 0) {
     return null
   }
-  return {mode: mode.value, defCodes: [...defCodes.value], files: submissionFiles, serverFiles}
+  return {attempt: ensureImportAttempt(), mode: mode.value, defCodes: [...defCodes.value], files}
+}
+
+function invalidateTemporaryReferences(): void {
+  for (const item of localFiles.value) {
+    if (item.status !== 'UPLOADED') {
+      continue
+    }
+    item.status = 'SELECTED'
+    item.uploadFileId = null
+    item.coveredDefCodes = []
+  }
 }
 
 async function submit(): Promise<void> {
@@ -1422,19 +1343,16 @@ async function submit(): Promise<void> {
     if (!isCurrent(owner)) {
       return
     }
-    await reconcileFiles(owner)
-    if (!isCurrent(owner)) {
-      return
-    }
     if (hadUploadFailure) {
-      // 本轮上传响应失败/未知：即使对账确认服务端已收口，也不在同一轮直接批准；由用户看到“已上传”后显式重试提交。
+      // 本轮上传响应失败/未知：不提交，保留本地文件与错误，显式重试。
       return
     }
     const allUploadedLocally = localFiles.value.every((item) => (
-      item.status === 'UPLOADED' && item.errorKey !== 'invalidRequirements' && isEmpty(item.unmatchedFiles)
+      item.status === 'UPLOADED' && item.uploadFileId !== null && item.errorKey === null
     ))
-    if (!allUploadedLocally || filesState.value !== 'known' || missingDefCodes.value.length > 0
-        || isEmpty(defCodes.value) || props.readonly || props.businessWriteBlocked) {
+    if (!allUploadedLocally || !localCountReady.value || missingDefCodes.value.length > 0
+        || filesState.value !== 'known' || isEmpty(defCodes.value)
+        || props.readonly || props.businessWriteBlocked) {
       return
     }
     const submission = buildSubmissionCandidate()
@@ -1464,6 +1382,11 @@ async function submit(): Promise<void> {
         return
       }
       logCaughtError(error, 'ImportPrepareCard:submit')
+      // 确定未受理的 4xx：后端已清理本次临时候选，旧临时引用失效但不占名额；保留本地文件与 attempt，
+      // 下次重试重新上传临时引用；未知结局不改本地草稿，交由权威对账。
+      if (failureStateOf(error) === 'failed') {
+        invalidateTemporaryReferences()
+      }
       precheckFailed.value = true
       precheckErrorDetail.value = backendErrorDetailOf(error)
     }
@@ -1481,6 +1404,11 @@ function cancel(): void {
   invalidateOperations()
   busy.value = null
   downloadingFileKey.value = null
+  localFiles.value = []
+  resetImportAttempt()
+  precheckFailed.value = false
+  precheckErrorDetail.value = null
+  emptyPick.value = false
   emit('cancel')
 }
 
@@ -1508,6 +1436,7 @@ watch(() => props.taskId, () => {
   names.value = {}
   cachedDefCodes.value = []
   localFiles.value = []
+  resetImportAttempt()
   submitted.value = false
   loadFailed.value = false
   precheckFailed.value = false
@@ -1529,6 +1458,7 @@ watch(() => props.toolCallId, () => {
   names.value = {}
   cachedDefCodes.value = []
   localFiles.value = []
+  resetImportAttempt()
   submitted.value = false
   loadFailed.value = false
   precheckFailed.value = false

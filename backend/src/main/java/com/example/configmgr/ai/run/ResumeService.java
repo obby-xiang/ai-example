@@ -823,8 +823,27 @@ public class ResumeService {
      * {@code pendingUnresolved}/{@code unresolvedExternal}（未决外部项）、
      * {@code activeAtMs}（业务活动锚点）与 {@code zombieRunning}（超龄 RUNNING）都在。
      */
+    private ImportAcceptanceRecovery importAcceptanceRecovery;
+
+    @Autowired(required = false)
+    public void setImportAcceptanceRecovery(ImportAcceptanceRecovery recovery) {
+        this.importAcceptanceRecovery = recovery;
+    }
+
+    private void recoverImportCommitting(String runId, long tenantId, long userId) {
+        if (this.importAcceptanceRecovery == null) {
+            return;
+        }
+        try {
+            this.importAcceptanceRecovery.recoverRun(runId, tenantId, userId);
+        } catch (RuntimeException ex) {
+            log.warn("import acceptance recovery failed runId={} (will retry next scan)", runId, ex);
+        }
+    }
+
     private Optional<RunListItem> recoveryRun(String runId, long tenantId, long userId, long expectedDueAtMs,
                                               String recoveryMember, RunSnapshot snapshot) {
+        recoverImportCommitting(runId, tenantId, userId);
         List<PendingToolCall> pendings;
         boolean pendingUnknown = false;
         try {
@@ -1638,6 +1657,9 @@ public class ResumeService {
                 state.snapshot.getLanguage());
         AiTrace.bind(state.runId, state.sessionId);
         AiTrace.markResumeReason(state.resumeReason);
+        if (state.snapshot != null && state.snapshot.getTenantId() != null && state.snapshot.getUserId() != null) {
+            recoverImportCommitting(state.runId, state.snapshot.getTenantId(), state.snapshot.getUserId());
+        }
         try {
             state.pendings = this.store.pendings(state.runId);
         } catch (RuntimeException ex) {

@@ -21,7 +21,7 @@ import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import { useAiStore } from '@/stores/ai'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { isBrowserUnknownPart } from '@/utils/blocks'
-import type { AiHistoryMessage, ConfirmRequest, ImportPrepareSubmission, ToolPart } from '@/types/ai'
+import type { AiHistoryMessage, ConfirmRequest, ImportPrepareCandidate, ImportPrepareSubmission, ToolPart } from '@/types/ai'
 import type { ExportJobInput } from '@/types/export-filter'
 import { installIdentityFixture } from './ai-identity-fixture'
 
@@ -131,6 +131,18 @@ const IMPORT_SUBMISSION: ImportPrepareSubmission = {
     storageKey: 'storage-1'
   }]
 }
+const IMPORT_CANDIDATE: ImportPrepareCandidate = {
+  attempt: 'attempt-accepted',
+  mode: 'EXCEL',
+  defCodes: ['CURRENCY'],
+  files: [{
+    uploadFileId: 'upload-1',
+    fileName: 'CURRENCY.xlsx',
+    size: 12,
+    type: 'UPLOAD',
+    coveredDefCodes: ['CURRENCY']
+  }]
+}
 const PRECHECK_ARGS = JSON.stringify({ taskId: '7', defCodes: ['CURRENCY'] })
 const PRECHECK_PREFLIGHT = {
   target: { taskId: '7' },
@@ -161,7 +173,7 @@ const CARD_META: Record<CardKey, {
   args: string
   preflight: Record<string, unknown> | null
   preflightAccepted: Record<string, unknown> | null
-  input?: ExportJobInput | ImportPrepareSubmission | { reviewerId: string }
+  input?: ExportJobInput | ImportPrepareCandidate | { reviewerId: string }
   submittedValues?: Record<string, unknown>
   historyStatus: (outcome: Outcome) => string
   badge: (outcome: Outcome) => string
@@ -193,7 +205,7 @@ const CARD_META: Record<CardKey, {
     args: PRECHECK_ARGS,
     preflight: PRECHECK_PREFLIGHT,
     preflightAccepted: PRECHECK_PREFLIGHT,
-    input: IMPORT_SUBMISSION,
+    input: IMPORT_CANDIDATE,
     submittedValues: IMPORT_SUBMISSION as unknown as Record<string, unknown>,
     historyStatus: (outcome) => outcome === 'blocked' ? 'BLOCKED' : 'EXECUTED',
     badge: (outcome) => outcome === 'failed' ? '执行失败' : outcome === 'blocked' ? '未执行' : '已提交'
@@ -282,6 +294,24 @@ async function armLive(
   api.confirm.mockResolvedValueOnce({
     accepted: true, duplicate: false, runId, toolCallId, status: 'APPROVED', approved: true
   })
+  if (card === 'START_PRECHECK') {
+    api.runsCurrent.mockResolvedValueOnce({
+      found: true,
+      runId,
+      snapshotStatus: 'SUSPENDED',
+      pendingEntries: [{
+        toolCallId,
+        entryStatus: 'APPROVED',
+        kind: 'CONFIRM',
+        name: 'start_precheck',
+        arguments: PRECHECK_ARGS,
+        preflight: {...PRECHECK_PREFLIGHT, submission: IMPORT_SUBMISSION}
+      }],
+      unresolvedExternal: [],
+      awaitingExternal: false,
+      archiveMaxSeq: '2'
+    } as never)
+  }
   vi.spyOn(store, 'reconnectSuspendedRun').mockResolvedValue(undefined)
   await store.confirm(true, undefined, toolCallId, meta.input as never)
   expect(api.confirm).toHaveBeenCalledTimes(1)

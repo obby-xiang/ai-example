@@ -187,6 +187,7 @@ export const tasksApi = {
   setImportMode,
   getFiles,
   uploadFile,
+  uploadToFileStorage,
   downloadFile,
   saveFile,
   downloadUploadFile,

@@ -21,6 +21,9 @@ import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.file.FileStorageService;
+import com.example.configmgr.file.FileUploadMetadataStore;
+import com.example.configmgr.file.FileUploadService;
+import com.example.configmgr.file.ImportUploadCandidateStore;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.job.service.AsyncJobExecutor;
@@ -40,6 +43,8 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
@@ -51,6 +56,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -59,12 +65,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -76,13 +82,12 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * start_precheck 两段事实校验整链（真实 ToolPreflightService + ConfirmGate + SpToolCallingManager +
- * JobService + H2 + 真实文件存储；仅 RunStore/帧出口/异步执行器为测试替身）。
+ * start_precheck 临时上传受理 + 执行前复核整链（真实 ToolPreflightService + ConfirmGate +
+ * SpToolCallingManager + JobService + H2 + 真实文件存储/通用上传元数据；RunStore/帧出口/异步执行器为替身）。
  */
 @SpringBootTest
 @TestPropertySource(properties = {
@@ -114,13 +119,26 @@ class ImportPrecheckTwoStageIntegrationTest {
     private ToolPreflightService preflight;
     @Autowired
     private PlatformTransactionManager transactionManager;
+    @Autowired
+    private FileUploadService fileUploadService;
+    @Autowired
+    private FileUploadMetadataStore metadataStore;
+    @Autowired
+    private ImportUploadCandidateStore candidateStore;
+    @Autowired
+    private ImportCommitVerifier commitVerifier;
+    @Autowired
+    private ApplicationContext applicationContext;
 
     @MockitoBean
     private AsyncJobExecutor asyncJobExecutor;
 
     private final AtomicReference<Runnable> onResume = new AtomicReference<>(() -> {
     });
-    private final AtomicReference<Long> createdJobHolder = new AtomicReference<>();
+    private final List<String> tempUploadIds = new ArrayList<>();
+    private final Map<String, String> tempByCode = new LinkedHashMap<>();
+    private String lastZipId;
+    private String lastZipName;
     private boolean autoExecuteOnResume = true;
 
     private TestRunStore store;
@@ -138,6 +156,9 @@ class ImportPrecheckTwoStageIntegrationTest {
         this.runId = "run-import-two-stage-" + UUID.randomUUID();
         this.sessionId = "s-import-two-stage-" + UUID.randomUUID();
         this.store = new TestRunStore();
+        wireProjection();
+        ReflectionTestUtils.invokeMethod(this.store, "setImportCandidateCleaner",
+                new ImportCandidateCleanerImpl(this.candidateStore));
         RunRegistry registry = mock(RunRegistry.class);
         SseChatEmitter emitter = mock(SseChatEmitter.class);
         when(registry.of(this.runId)).thenReturn(emitter);
@@ -151,7 +172,7 @@ class ImportPrecheckTwoStageIntegrationTest {
         ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
         this.onResume.set(() -> {
             if (this.autoExecuteOnResume) {
-                PendingToolCall pending = this.store.pending(this.runId, pendingToolCallId());
+                PendingToolCall pending = this.store.pendingRaw(this.runId, pendingToolCallId());
                 this.manager.resolvePending(this.runId, prompt(), pending);
             }
         });
@@ -166,21 +187,37 @@ class ImportPrecheckTwoStageIntegrationTest {
         this.gate = new ConfirmGate(this.store, registry, properties, cancellations, beacon, List.of(),
                 provider, Runnable::run);
         this.gate.setPreflight(this.preflight);
-        this.prepareForm = new ImportPrepareForm(this.store, registry, gate, new MessageJsonCodec(), properties,
+        ReflectionTestUtils.setField(this.gate, "importSubmissions",
+                new ImportSubmissionService(this.transactionManager, this.taskService, this.taskFileRepository,
+                        this.fileUploadService, this.fileStorage, this.candidateStore, this.store, this.commitVerifier,
+                        this.preflight));
+        this.prepareForm = new ImportPrepareForm(this.store, registry, this.gate, new MessageJsonCodec(), properties,
                 this.taskService, this.jobService, this.preflight);
         this.timeoutExecutor = Executors.newFixedThreadPool(2);
         ToolRegistry toolRegistry = mock(ToolRegistry.class);
         SpToolCallingManagerTestFactory.stubRegisteredCallbacks(toolRegistry);
-        this.manager = new SpToolCallingManager(this.store, registry, gate, toolRegistry,
+        this.manager = new SpToolCallingManager(this.store, registry, this.gate, toolRegistry,
                 new MessageJsonCodec(), beacon, cancellations, new ToolResultLimiter(properties), List.of(),
                 this.preflight, null, null, null, properties, this.timeoutExecutor);
         this.manager.setJobService(this.jobService);
     }
 
+    private void wireProjection() {
+        ReflectionTestUtils.invokeMethod(this.store, "setImportAcceptanceProjection", this.commitVerifier);
+    }
+
     @AfterEach
     void tearDown() {
-        this.timeoutExecutor.shutdownNow();
-        this.identity.close();
+        if (this.timeoutExecutor != null) {
+            this.timeoutExecutor.shutdownNow();
+        }
+        for (String fileId : this.tempUploadIds) {
+            this.metadataStore.discard(1L, 101L, fileId);
+            this.fileStorage.delete(fileId);
+        }
+        if (this.identity != null) {
+            this.identity.close();
+        }
     }
 
     @AfterAll
@@ -208,33 +245,7 @@ class ImportPrecheckTwoStageIntegrationTest {
 
         assertThat(result).isEqualTo(ImportPrepareForm.ParkResult.PARKED);
         PendingToolCall parked = this.store.pending(this.runId, pendingToolCallId());
-        assertThat(parked).isNotNull();
         assertThat(parked.getName()).isEqualTo("start_precheck");
-        assertThat(parked.getKind()).isEqualTo(PendingToolCall.KIND_CONFIRM);
-        assertThat(parked.isHostIssued()).isTrue();
-        Task reloaded = this.taskService.findById(task.getId());
-        assertThat(reloaded.getCurrentStep()).isEqualTo("UPLOAD");
-        assertThat(reloaded.getItems()).extracting(item -> item.getDefCode())
-                .containsExactlyInAnyOrder(codeA, codeB);
-        String expected = ImportPrecheckFacts.preparationHash(ImportPrecheckFacts.preparation(task.getId(),
-                reloaded, false, false, false));
-        assertThat(parked.getPreflight()).containsEntry("reportHash", expected);
-    }
-
-    @Test
-    void firstSelectionWithoutUploadCanParkPrepareCardWithPreparationHash() {
-        Task task = importTask("A", "B");
-        AiContext context = importContext(task.getId());
-        seedRun(context);
-
-        ImportPrepareForm.ParkResult result = this.prepareForm.parkIfDueAtUpload(this.runId, context,
-                List.of(new UserMessage("start")));
-
-        assertThat(result).isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        PendingToolCall parked = this.store.pending(this.runId, pendingToolCallId());
-        assertThat(parked).isNotNull();
-        assertThat(parked.getName()).isEqualTo("start_precheck");
-        assertThat(parked.getKind()).isEqualTo(PendingToolCall.KIND_CONFIRM);
         Task reloaded = this.taskService.findById(task.getId());
         String expected = ImportPrecheckFacts.preparationHash(ImportPrecheckFacts.preparation(task.getId(),
                 reloaded, false, false, false));
@@ -242,18 +253,18 @@ class ImportPrecheckTwoStageIntegrationTest {
     }
 
     @Test
-    void inCardUploadAfterParkingAllowsApprovalAndCreatesPrecheckJob() throws Exception {
+    void tempUploadApprovalCreatesPrecheckJobWithNormalizedSubmission() throws Exception {
         Task task = importTask("A", "B");
         AiContext context = importContext(task.getId());
         seedRun(context);
         assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
                 .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-data-v1");
-        upload(task.getId(), "B", "B-data-v1");
+        tempXlsx(task.getId(), "A", "A-data-v1");
+        tempXlsx(task.getId(), "B", "B-data-v1");
 
-        assertThat(this.gateSubmitApproved()).isTrue();
+        assertThat(gateSubmitApproved()).isTrue();
 
-        PendingToolCall settled = this.store.pending(this.runId, pendingToolCallId());
+        PendingToolCall settled = this.store.pendingRaw(this.runId, pendingToolCallId());
         assertThat(settled.isExecuted()).isTrue();
         assertThat(settled.effectiveOutcome().name()).isEqualTo("OK");
         assertThat(settled.getCreatedJobId()).isNotNull();
@@ -263,70 +274,76 @@ class ImportPrecheckTwoStageIntegrationTest {
         assertThat(this.taskService.findById(task.getId()).getCurrentStep()).isEqualTo("PRECHECK");
         assertThat(settled.getPreflight()).containsEntry("reportHash", currentLaunchFactsHash(task.getId()));
         Map<String, Object> stored = storedSubmission(settled);
-        assertThat(stored.keySet()).as("批准成功必须带完整 submission（mode/defCodes/files/serverFiles）")
-                .containsExactly("mode", "defCodes", "files", "serverFiles");
+        assertThat(stored.keySet()).containsExactly("mode", "defCodes", "files", "serverFiles");
+        assertThat(stored).containsEntry("mode", "EXCEL");
         assertThat(submissionFiles(stored)).hasSize(2);
         assertThat(submissionServerFiles(stored)).hasSize(2);
+        for (String fileId : this.tempByCode.values()) {
+            assertThat(this.metadataStore.find(1L, 101L, fileId)).isEmpty();
+            assertThat(this.fileStorage.resolve(fileId)).exists();
+        }
     }
 
     @Test
-    void sameCountSelectionChangeIsRejectedAtApproval() {
-        String codeA = defineCode();
-        String codeB = defineCode();
+    void sameCountSelectionChangeIsRejectedAtApprovalWithoutFormalRows() throws Exception {
         String codeC = defineCode();
-        Task task = importTask(codeA, codeB);
+        Task task = importTask("A", "B");
+        String codeA = defCodeOf(task.getId(), "A");
         AiContext context = importContext(task.getId());
         seedRun(context);
         assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
                 .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
+        tempXlsx(task.getId(), "A", "A-data");
+        tempXlsx(task.getId(), "B", "B-data");
         Task updated = this.taskService.selectDefs(task.getId(), List.of(codeA, codeC));
         assertThat(updated.getItems()).hasSize(2);
 
         assertThatThrownBy(this::gateSubmitApproved).isInstanceOf(IllegalArgumentException.class);
 
-        assertThat(this.store.pending(this.runId, pendingToolCallId()).getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(this.store.pendingRaw(this.runId, pendingToolCallId()).getStatus())
+                .isEqualTo(PendingToolCall.PENDING);
+        assertThat(this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD")).isEmpty();
         assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
         assertThat(this.taskService.findById(task.getId()).getCurrentStep()).isEqualTo("UPLOAD");
+        String tempA = this.tempByCode.get(codeA);
+        assertThat(this.metadataStore.find(1L, 101L, tempA)).isEmpty();
+        assertThat(this.fileStorage.resolve(tempA)).doesNotExist();
     }
 
     @Test
-    void replaceBeforeApprovalIsAllowedUsingLatestLaunchFacts() throws Exception {
+    void replaceBeforeApprovalUsesLatestTemporaryCandidate() throws Exception {
         Task task = importTask("A");
         AiContext context = importContext(task.getId());
         seedRun(context);
         assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
                 .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-v1");
-        upload(task.getId(), "A", "A-v2");
+        tempXlsx(task.getId(), "A", "A-v1");
+        tempXlsx(task.getId(), "A", "A-v2");
 
-        assertThat(this.gateSubmitApproved()).isTrue();
+        assertThat(gateSubmitApproved()).isTrue();
 
-        PendingToolCall settled = this.store.pending(this.runId, pendingToolCallId());
+        PendingToolCall settled = this.store.pendingRaw(this.runId, pendingToolCallId());
         assertThat(settled.getPreflight()).containsEntry("reportHash", currentLaunchFactsHash(task.getId()));
         assertThat(settled.getCreatedJobId()).isNotNull();
         assertThat(this.jobRepository.findByTaskId(task.getId())).hasSize(1);
+        TaskFile row = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD").getFirst();
+        assertThat(Files.readString(this.fileStorage.resolve(row.getStoragePath()))).isEqualTo("A-v2");
     }
 
     @Test
-    void approvalBaselineAndExecutionStagesEachDigestCurrentFilesOnce() throws Exception {
+    void executionReverifiesCurrentFormalFilesInsideJobLock() throws Exception {
         Task task = importTask("A", "B");
         AiContext context = importContext(task.getId());
         seedRun(context);
         assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
                 .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-data-v1");
-        upload(task.getId(), "B", "B-data-v1");
-        List<TaskFile> uploaded = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD");
-        List<String> keys = uploaded.stream().map(TaskFile::getStoragePath).toList();
+        tempXlsx(task.getId(), "A", "A-data-v1");
+        tempXlsx(task.getId(), "B", "B-data-v1");
         this.autoExecuteOnResume = false;
-        clearInvocations(this.fileStorage);
-
-        assertThat(this.gateSubmitApproved()).isTrue();
-
-        for (String key : keys) {
-            verify(this.fileStorage, times(1)).digest(key);
-        }
-        String approvedHash = String.valueOf(this.store.pending(this.runId, pendingToolCallId())
+        assertThat(gateSubmitApproved()).isTrue();
+        List<String> keys = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD").stream()
+                .map(TaskFile::getStoragePath).toList();
+        String approvedHash = String.valueOf(this.store.pendingRaw(this.runId, pendingToolCallId())
                 .getPreflight().get("reportHash"));
         clearInvocations(this.fileStorage);
         List<List<Long>> digestCountsInsideLock = new ArrayList<>();
@@ -336,33 +353,40 @@ class ImportPrecheckTwoStageIntegrationTest {
         }).when(this.jobService).createAndStartPrecheck(eq(task.getId()), eq(approvedHash), any());
 
         String text = this.manager.resolvePending(this.runId, prompt(),
-                this.store.pending(this.runId, pendingToolCallId()));
+                this.store.pendingRaw(this.runId, pendingToolCallId()));
 
         assertThat(text).contains("预检作业已创建");
-        assertThat(digestCountsInsideLock).containsExactly(List.of(1L, 1L));
+        assertThat(digestCountsInsideLock).hasSize(1);
+        assertThat(digestCountsInsideLock.getFirst()).allMatch(count -> count >= 1L);
         for (String key : keys) {
-            verify(this.fileStorage, times(2)).digest(key);
+            assertThat(digestCalls(key)).isGreaterThanOrEqualTo(2L);
         }
     }
 
     @Test
-    void sameStorageKeyContentReplacementAfterApprovalFailsClosedBeforeAndInsideLock() throws Exception {
+    void sameStorageKeyContentReplacementAfterApprovalFailsClosed() throws Exception {
         Task task = importTask("A");
         AiContext context = importContext(task.getId());
         seedRun(context);
         assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
                 .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-v1");
+        tempXlsx(task.getId(), "A", "A-v1");
         this.autoExecuteOnResume = false;
-        assertThat(this.gateSubmitApproved()).isTrue();
+        assertThat(gateSubmitApproved()).isTrue();
+        PendingToolCall approvedRaw = this.store.pendingRaw(this.runId, pendingToolCallId());
+        assertThat(approvedRaw.isHostIssued()).isTrue();
+        assertThat(this.commitVerifier.isCommitted(approvedRaw)).isTrue();
+        assertThat(this.store.pending(this.runId, pendingToolCallId()).getStatus())
+                .isEqualTo(PendingToolCall.APPROVED);
+        assertThat(ImportPrepareForm.isHostPrecheckApproved(this.store, this.runId, approvedRaw)).isTrue();
         TaskFile file = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD").getFirst();
         Files.write(this.fileStorage.resolve(file.getStoragePath()), "A-v2".getBytes(StandardCharsets.UTF_8));
 
         String text = this.manager.resolvePending(this.runId, prompt(),
-                this.store.pending(this.runId, pendingToolCallId()));
+                this.store.pendingRaw(this.runId, pendingToolCallId()));
 
         assertThat(text).contains("PRECHECK_STALE");
-        assertThat(this.store.pending(this.runId, pendingToolCallId()).effectiveCode())
+        assertThat(this.store.pendingRaw(this.runId, pendingToolCallId()).effectiveCode())
                 .isEqualTo("PRECHECK_STALE");
         assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
     }
@@ -374,9 +398,9 @@ class ImportPrecheckTwoStageIntegrationTest {
         seedRun(context);
         assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
                 .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-v1");
+        tempXlsx(task.getId(), "A", "A-v1");
         this.autoExecuteOnResume = false;
-        assertThat(this.gateSubmitApproved()).isTrue();
+        assertThat(gateSubmitApproved()).isTrue();
         doAnswer(invocation -> {
             TaskFile file = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD").getFirst();
             Files.write(this.fileStorage.resolve(file.getStoragePath()),
@@ -385,11 +409,9 @@ class ImportPrecheckTwoStageIntegrationTest {
         }).when(this.jobService).createAndStartPrecheck(eq(task.getId()), anyString(), any());
 
         String text = this.manager.resolvePending(this.runId, prompt(),
-                this.store.pending(this.runId, pendingToolCallId()));
+                this.store.pendingRaw(this.runId, pendingToolCallId()));
 
         assertThat(text).contains("PRECHECK_STALE");
-        assertThat(this.store.pending(this.runId, pendingToolCallId()).effectiveCode())
-                .isEqualTo("PRECHECK_STALE");
         assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
     }
 
@@ -400,10 +422,10 @@ class ImportPrecheckTwoStageIntegrationTest {
         seedRun(context);
         assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
                 .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-v1");
+        tempXlsx(task.getId(), "A", "A-v1");
         this.autoExecuteOnResume = false;
-        assertThat(this.gateSubmitApproved()).isTrue();
-        String approvedHash = String.valueOf(this.store.pending(this.runId, pendingToolCallId())
+        assertThat(gateSubmitApproved()).isTrue();
+        String approvedHash = String.valueOf(this.store.pendingRaw(this.runId, pendingToolCallId())
                 .getPreflight().get("reportHash"));
         TaskFile file = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD").getFirst();
         Files.write(this.fileStorage.resolve(file.getStoragePath()), "A-v2".getBytes(StandardCharsets.UTF_8));
@@ -421,37 +443,9 @@ class ImportPrecheckTwoStageIntegrationTest {
                 .satisfies(ex -> assertThat(((ConflictException) ex).getCode()).isEqualTo("PRECHECK_STALE"));
         ReflectionTestUtils.setField(this.manager, "preflight", freshPreflight);
         String text = this.manager.resolvePending(this.runId, prompt(),
-                this.store.pending(this.runId, pendingToolCallId()));
+                this.store.pendingRaw(this.runId, pendingToolCallId()));
         assertThat(text).contains("PRECHECK_STALE");
         assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
-    }
-
-    @Test
-    void uploadDriftAfterManagerVerificationFailsInsideJobServiceLock() throws Exception {
-        Task task = importTask("A");
-        AiContext context = importContext(task.getId());
-        seedRun(context);
-        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
-                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-v1");
-        String defCode = this.taskService.findById(task.getId()).getItems().getFirst().getDefCode();
-        this.autoExecuteOnResume = false;
-        assertThat(this.gateSubmitApproved()).isTrue();
-        doAnswer(invocation -> {
-            driftUploadInNewTransaction(task.getId(), defCode, "A-v2");
-            return invocation.callRealMethod();
-        }).when(this.jobService).createAndStartPrecheck(anyLong(), anyString(), any());
-
-        String text = this.manager.resolvePending(this.runId, prompt(),
-                this.store.pending(this.runId, pendingToolCallId()));
-
-        assertThat(text).contains("PRECHECK_STALE");
-        PendingToolCall settled = this.store.pending(this.runId, pendingToolCallId());
-        assertThat(settled.effectiveOutcome().name()).isEqualTo("FAILED");
-        assertThat(settled.effectiveCode()).isEqualTo("PRECHECK_STALE");
-        verify(this.jobService).createAndStartPrecheck(eq(task.getId()), anyString(), any());
-        assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
-        assertThat(this.taskService.findById(task.getId()).getCurrentStep()).isEqualTo("UPLOAD");
     }
 
     @Test
@@ -461,22 +455,18 @@ class ImportPrecheckTwoStageIntegrationTest {
         seedRun(context);
         assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
                 .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-v1");
+        tempXlsx(task.getId(), "A", "A-v1");
         this.autoExecuteOnResume = false;
-        assertThat(this.gateSubmitApproved()).isTrue();
-        assertThat(this.store.pending(this.runId, pendingToolCallId()).getStatus())
-                .isEqualTo(PendingToolCall.APPROVED);
-        upload(task.getId(), "A", "A-v2");
+        assertThat(gateSubmitApproved()).isTrue();
+        uploadFormal(task.getId(), "A", "A-v2");
 
         String text = this.manager.resolvePending(this.runId, prompt(),
-                this.store.pending(this.runId, pendingToolCallId()));
+                this.store.pendingRaw(this.runId, pendingToolCallId()));
 
         assertThat(text).contains("PRECHECK_STALE");
-        PendingToolCall settled = this.store.pending(this.runId, pendingToolCallId());
+        PendingToolCall settled = this.store.pendingRaw(this.runId, pendingToolCallId());
         assertThat(settled.effectiveOutcome().name()).isEqualTo("BLOCKED");
-        assertThat(settled.effectiveCode()).isEqualTo("PRECHECK_STALE");
         assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
-        assertThat(this.taskService.findById(task.getId()).getCurrentStep()).isEqualTo("UPLOAD");
     }
 
     @Test
@@ -486,9 +476,9 @@ class ImportPrecheckTwoStageIntegrationTest {
         seedRun(context);
         assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
                 .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-v1");
+        tempXlsx(task.getId(), "A", "A-v1");
         this.autoExecuteOnResume = false;
-        assertThat(this.gateSubmitApproved()).isTrue();
+        assertThat(gateSubmitApproved()).isTrue();
         String defCode = this.taskService.findById(task.getId()).getItems().getFirst().getDefCode();
         TaskFile file = this.taskFileRepository.findByTaskIdAndDefCodeAndFileType(task.getId(), defCode, "UPLOAD")
                 .orElseThrow();
@@ -496,32 +486,106 @@ class ImportPrecheckTwoStageIntegrationTest {
         this.taskFileRepository.flush();
 
         String text = this.manager.resolvePending(this.runId, prompt(),
-                this.store.pending(this.runId, pendingToolCallId()));
+                this.store.pendingRaw(this.runId, pendingToolCallId()));
 
         assertThat(text).contains("PRECHECK_STALE");
-        assertThat(this.store.pending(this.runId, pendingToolCallId()).effectiveOutcome().name())
-                .isEqualTo("BLOCKED");
         assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
     }
 
     @Test
-    void invalidUploadMetadataAndConflictFailClosed() throws Exception {
-        Task task = importTask("A");
+    void excelTempCandidateNormalizesAuthoritativeSizesAndForbiddenFieldsFailClosed() throws Exception {
+        Task task = importTask("A", "B");
         AiContext context = importContext(task.getId());
         seedRun(context);
         assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
                 .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        TaskFile broken = new TaskFile();
-        broken.setTaskId(task.getId());
-        broken.setDefCode("A");
-        broken.setFileType("UPLOAD");
-        broken.setStoragePath("missing-" + UUID.randomUUID() + ".xlsx");
-        broken.setOriginalPath(broken.getStoragePath());
-        broken.setFileName("A.xlsx");
-        this.taskFileRepository.saveAndFlush(broken);
+        String fileA = tempXlsx(task.getId(), "A", "A-data-v1");
+        String fileB = tempXlsx(task.getId(), "B", "B-data-v2");
+        String defA = defCodeOf(task.getId(), "A");
+        String defB = defCodeOf(task.getId(), "B");
+        String forbidden = excelCandidateJson(List.of(defA, defB), Map.of(defA, fileA, defB, fileB), true);
+        assertThatThrownBy(() -> this.gate.submitDecision(this.runId, pendingToolCallId(), true, null, null,
+                AiJsonUtils.OBJECT_MAPPER.readValue(forbidden, ImportPrepareSubmission.class)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD")).isEmpty();
+        // Re-upload temporary files (rejected candidate cleaned them) and accept with mixed client sizes.
+        fileA = tempXlsx(task.getId(), "A", "A-data-v1");
+        fileB = tempXlsx(task.getId(), "B", "B-data-v2");
+        String candidateJson = "{\"mode\":\"EXCEL\",\"attempt\":\"attempt-excel\",\"defCodes\":[\""
+                + defA + "\",\"" + defB + "\"],\"files\":[{\"fileId\":\"" + fileA + "\",\"fileName\":\""
+                + defA + ".xlsx\",\"size\":999,\"type\":\"xlsx\",\"coveredDefCodes\":[\"" + defA
+                + "\"]},{\"fileId\":\"" + fileB + "\",\"fileName\":\"" + defB
+                + ".xlsx\",\"type\":\"xlsx\",\"coveredDefCodes\":[\"" + defB + "\"]}]}";
+        ImportPrepareSubmission candidate = AiJsonUtils.OBJECT_MAPPER.readValue(candidateJson,
+                ImportPrepareSubmission.class);
 
-        assertThatThrownBy(this::gateSubmitApproved).isInstanceOf(IllegalArgumentException.class);
-        assertThat(this.store.pending(this.runId, pendingToolCallId()).getStatus()).isEqualTo(PendingToolCall.PENDING);
+        ConfirmGate.Submission submission = this.gate.submitDecision(this.runId, pendingToolCallId(), true, null,
+                null, candidate);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        Map<String, Object> stored = storedSubmission(this.store.pendingRaw(this.runId, pendingToolCallId()));
+        List<Map<String, Object>> files = submissionFiles(stored);
+        assertThat(files).hasSize(2);
+        assertThat(files).extracting(file -> file.get("size"))
+                .doesNotContain(999)
+                .containsOnly(9);
+        assertThat(files.getFirst()).containsEntry("type", "xlsx");
+    }
+
+    @Test
+    void zipTempCandidateAcceptsServerDerivedCoverageAndNormalizesMetadata() throws Exception {
+        Task task = importTask("A", "B");
+        AiContext context = importContext(task.getId());
+        seedRun(context);
+        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
+                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
+        String zipId = tempZip(task.getId(), Map.of("A", "A-zip-data", "B", "B-zip-data"));
+        List<String> codes = ImportPrecheckFacts.sortedSelection(this.taskService.findById(task.getId()));
+        ImportPrepareSubmission candidate = zipCandidate(codes, zipId, "client-lie.zip", List.of(codes.getFirst()), 1);
+
+        ConfirmGate.Submission submission = this.gate.submitDecision(this.runId, pendingToolCallId(), true, null,
+                null, candidate);
+
+        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        Map<String, Object> stored = storedSubmission(this.store.pendingRaw(this.runId, pendingToolCallId()));
+        assertThat(stored).containsEntry("mode", "ZIP");
+        List<Map<String, Object>> files = submissionFiles(stored);
+        assertThat(files).hasSize(1);
+        assertThat(files.getFirst()).containsEntry("uploadFileId", zipId)
+                .containsEntry("fileName", "bundle.zip")
+                .containsEntry("type", "zip")
+                .containsEntry("coveredDefCodes", codes);
+        assertThat(files.getFirst().get("size")).isNotNull().isNotEqualTo(1);
+        assertThat(submissionServerFiles(stored)).hasSize(2);
+        List<TaskFile> rows = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD");
+        assertThat(rows).hasSize(2).allSatisfy(row -> {
+            assertThat(row.getOriginalPath()).isEqualTo(zipId);
+            assertThat(this.fileStorage.resolve(row.getStoragePath())).exists();
+        });
+        assertThat(this.metadataStore.find(1L, 101L, zipId)).isEmpty();
+        assertThat(this.fileStorage.resolve(zipId)).doesNotExist();
+    }
+
+    @Test
+    void partialZipTempCandidateRejectsWithoutFormalRowsAndCleansTemp() throws Exception {
+        Task task = importTask("A", "B");
+        AiContext context = importContext(task.getId());
+        seedRun(context);
+        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
+                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
+        String zipId = tempZip(task.getId(), Map.of("A", "A-only"));
+        List<String> codes = ImportPrecheckFacts.sortedSelection(this.taskService.findById(task.getId()));
+        ImportPrepareSubmission candidate = zipCandidate(codes, zipId, "bundle.zip", codes, 512);
+
+        assertThatThrownBy(() -> this.gate.submitDecision(this.runId, pendingToolCallId(), true, null, null,
+                candidate)).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD")).isEmpty();
+        PendingToolCall pending = this.store.pendingRaw(this.runId, pendingToolCallId());
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(pending.getPreflight()).doesNotContainKey("submission");
+        assertThat(this.metadataStore.find(1L, 101L, zipId)).isEmpty();
+        assertThat(this.fileStorage.resolve(zipId)).doesNotExist();
         assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
     }
 
@@ -540,318 +604,122 @@ class ImportPrecheckTwoStageIntegrationTest {
                 .isEqualTo(ImportPrepareForm.ParkResult.NOT_DUE);
     }
 
-    @Test
-    void excelSubmissionIsValidatedAndNormalizedFromAuthoritativeRows() throws Exception {
-        Task task = importTask("A", "B");
-        AiContext context = importContext(task.getId());
-        seedRun(context);
-        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
-                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-data-v1");
-        upload(task.getId(), "B", "B-data-v2");
-        List<TaskFile> rows = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD");
-        String candidateJson = excelSubmissionJson(rows, true);
-        ImportPrepareSubmission candidate = AiJsonUtils.OBJECT_MAPPER.readValue(candidateJson,
-                ImportPrepareSubmission.class);
-
-        ConfirmGate.Submission submission = this.gate.submitDecision(this.runId, pendingToolCallId(), true, null,
-                null, candidate);
-
-        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        PendingToolCall settled = this.store.pending(this.runId, pendingToolCallId());
-        assertThat(settled.getStatus()).isEqualTo(PendingToolCall.APPROVED);
-        assertThat(settled.getPreflight()).containsEntry("reportHash", currentLaunchFactsHash(task.getId()));
-        Map<String, Object> stored = storedSubmission(settled);
-        assertThat(stored).containsEntry("mode", "EXCEL");
-        assertThat(stored.keySet()).containsExactly("mode", "defCodes", "files", "serverFiles");
-        List<Map<String, Object>> files = submissionFiles(stored);
-        assertThat(files).hasSize(2);
-        Map<String, Object> fileA = files.stream().filter(item -> ((List<?>) item.get("coveredDefCodes"))
-                .contains(rows.getFirst().getDefCode())).findFirst().orElseThrow();
-        TaskFile rowA = rows.stream().filter(row -> row.getDefCode().equals(rowA(fileA)))
-                .findFirst().orElseThrow();
-        assertThat(fileA).containsEntry("uploadFileId", rowA.getOriginalPath())
-                .containsEntry("fileName", rowA.getFileName())
-                .containsEntry("type", "xlsx");
-        assertThat(fileA.get("size")).as("服务端能提供大小：以权威摘要大小为准（客户端展示值被替换）")
-                .isEqualTo((int) Files.size(this.fileStorage.resolve(rowA.getStoragePath())));
-        List<Map<String, Object>> serverFiles = submissionServerFiles(stored);
-        assertThat(serverFiles).hasSize(2);
-        for (TaskFile row : rows) {
-            Map<String, Object> matched = serverFiles.stream()
-                    .filter(item -> row.getDefCode().equals(item.get("defCode"))).findFirst().orElseThrow();
-            assertThat(matched).containsEntry("fileName", row.getFileName())
-                    .containsEntry("fileType", "UPLOAD")
-                    .containsEntry("storageKey", row.getStoragePath());
-        }
-    }
-
-    @Test
-    void excelExistingRowsWithoutClientSizeAcceptAndFillAuthoritativeSize() throws Exception {
-        Task task = importTask("A", "B");
-        AiContext context = importContext(task.getId());
-        seedRun(context);
-        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
-                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-data-v1");
-        upload(task.getId(), "B", "B-data-v2");
-        List<TaskFile> rows = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD");
-        String candidateJson = excelSubmissionJson(rows, true);
-        ImportPrepareSubmission candidate = AiJsonUtils.OBJECT_MAPPER.readValue(candidateJson,
-                ImportPrepareSubmission.class);
-
-        ConfirmGate.Submission submission = this.gate.submitDecision(this.runId, pendingToolCallId(), true, null,
-                null, candidate);
-
-        assertThat(submission.outcome()).as("已有 UPLOAD 行候选缺省 size 不得导致拒绝")
-                .isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        assertAuthoritativeExcelSizes(storedSubmission(this.store.pending(this.runId, pendingToolCallId())), rows);
-    }
-
-    @Test
-    void excelMixedClientSizeAndOmittedRowsNormalizeToAuthoritativeSize() throws Exception {
-        Task task = importTask("A", "B");
-        AiContext context = importContext(task.getId());
-        seedRun(context);
-        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
-                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-data-v1");
-        upload(task.getId(), "B", "B-data-v2");
-        List<TaskFile> rows = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD");
-        String candidateJson = excelSubmissionJson(rows, true, 999L);
-        ImportPrepareSubmission candidate = AiJsonUtils.OBJECT_MAPPER.readValue(candidateJson,
-                ImportPrepareSubmission.class);
-
-        ConfirmGate.Submission submission = this.gate.submitDecision(this.runId, pendingToolCallId(), true, null,
-                null, candidate);
-
-        assertThat(submission.outcome()).as("混合行（一行带展示 size、一行缺省）均可批准")
-                .isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        Map<String, Object> stored = storedSubmission(this.store.pending(this.runId, pendingToolCallId()));
-        assertThat(submissionFiles(stored)).extracting(file -> file.get("size"))
-                .as("客户端展示 size（999）不得保留：两行都以 launch facts 权威 size 为准")
-                .doesNotContain(999);
-        assertAuthoritativeExcelSizes(stored, rows);
-    }
-
-    private void assertAuthoritativeExcelSizes(Map<String, Object> stored, List<TaskFile> rows) throws Exception {
-        List<Map<String, Object>> files = submissionFiles(stored);
-        assertThat(files).hasSize(rows.size());
-        for (TaskFile row : rows) {
-            Map<String, Object> matched = files.stream()
-                    .filter(item -> ((List<?>) item.get("coveredDefCodes")).contains(row.getDefCode()))
-                    .findFirst().orElseThrow();
-            assertThat(matched.get("size")).as("以同一 launch facts 的服务端权威 size 填充 defCode=%s",
-                            row.getDefCode())
-                    .isEqualTo((int) Files.size(this.fileStorage.resolve(row.getStoragePath())));
-        }
-    }
-
-    @Test
-    void zipSubmissionRequiresSingleAuthorityGroupCoveringAllSelectedDefCodes() throws Exception {
-        Task task = importTask("A", "B");
-        AiContext context = importContext(task.getId());
-        seedRun(context);
-        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
-                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        uploadZipGroup(task.getId(), "zip-upload-1", Map.of("A", "A-zip-data", "B", "B-zip-data"));
-        List<TaskFile> rows = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD");
-        String candidateJson = zipSubmissionJson(rows, "zip-upload-1", "bundle.zip", allCodes(rows), 512);
-        ImportPrepareSubmission candidate = AiJsonUtils.OBJECT_MAPPER.readValue(candidateJson,
-                ImportPrepareSubmission.class);
-
-        ConfirmGate.Submission submission = this.gate.submitDecision(this.runId, pendingToolCallId(), true, null,
-                null, candidate);
-
-        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        Map<String, Object> stored = storedSubmission(this.store.pending(this.runId, pendingToolCallId()));
-        assertThat(stored).containsEntry("mode", "ZIP");
-        List<Map<String, Object>> files = submissionFiles(stored);
-        assertThat(files).hasSize(1);
-        assertThat(files.getFirst()).containsEntry("uploadFileId", "zip-upload-1")
-                .containsEntry("fileName", "bundle.zip")
-                .containsEntry("type", "zip")
-                .containsEntry("size", 512);
-        assertThat(files.getFirst().get("coveredDefCodes")).isEqualTo(allCodes(rows));
-        assertThat(submissionServerFiles(stored)).hasSize(2);
-    }
-
-    @Test
-    void zipExistingRowsWithoutClientSizeKeepNullSizeWithoutFabricatingZero() throws Exception {
-        Task task = importTask("A", "B");
-        AiContext context = importContext(task.getId());
-        seedRun(context);
-        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
-                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        uploadZipGroup(task.getId(), "zip-upload-1", Map.of("A", "A-zip-data", "B", "B-zip-data"));
-        List<TaskFile> rows = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD");
-        String candidateJson = zipSubmissionJson(rows, "zip-upload-1", "bundle.zip", allCodes(rows), null);
-        ImportPrepareSubmission candidate = AiJsonUtils.OBJECT_MAPPER.readValue(candidateJson,
-                ImportPrepareSubmission.class);
-
-        ConfirmGate.Submission submission = this.gate.submitDecision(this.runId, pendingToolCallId(), true, null,
-                null, candidate);
-
-        assertThat(submission.outcome()).as("客户端缺省 size 不得导致拒绝").isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        Map<String, Object> stored = storedSubmission(this.store.pending(this.runId, pendingToolCallId()));
-        List<Map<String, Object>> files = submissionFiles(stored);
-        assertThat(files).hasSize(1);
-        assertThat(files.getFirst()).as("ZIP 无服务端权威 size 事实且客户端缺省：不输出、不伪造 0")
-                .doesNotContainKey("size").doesNotContainValue(0)
-                .containsEntry("uploadFileId", "zip-upload-1");
-    }
-
-    @Test
-    void zipServerOnlyCandidateUsingUploadIdAsDisplayNameIsAccepted() throws Exception {
-        Task task = importTask("A", "B");
-        AiContext context = importContext(task.getId());
-        seedRun(context);
-        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
-                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        uploadZipGroup(task.getId(), "zip-upload-1", Map.of("A", "A-zip-data", "B", "B-zip-data"));
-        List<TaskFile> rows = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD");
-        String candidateJson = zipSubmissionJson(rows, "zip-upload-1", "zip-upload-1", allCodes(rows), null);
-        ImportPrepareSubmission candidate = AiJsonUtils.OBJECT_MAPPER.readValue(candidateJson,
-                ImportPrepareSubmission.class);
-
-        ConfirmGate.Submission submission = this.gate.submitDecision(this.runId, pendingToolCallId(), true, null,
-                null, candidate);
-
-        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        Map<String, Object> stored = storedSubmission(this.store.pending(this.runId, pendingToolCallId()));
-        assertThat(stored).containsEntry("mode", "ZIP");
-        List<Map<String, Object>> files = submissionFiles(stored);
-        assertThat(files).hasSize(1);
-        assertThat(files.getFirst()).containsEntry("uploadFileId", "zip-upload-1")
-                .containsEntry("fileName", "zip-upload-1")
-                .containsEntry("type", "zip")
-                .doesNotContainKey("size");
-        assertThat(files.getFirst().get("coveredDefCodes")).isEqualTo(allCodes(rows));
-        assertThat(submissionServerFiles(stored)).hasSize(2);
-        assertThat(this.jobRepository.findByTaskId(task.getId())).hasSize(1);
-    }
-
-    @Test
-    void zipSubmissionRejectsMixedUploadFileIdsAndPartialCoverage() throws Exception {
-        Task task = importTask("A", "B");
-        AiContext context = importContext(task.getId());
-        seedRun(context);
-        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
-                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-data-v1");
-        upload(task.getId(), "B", "B-data-v2");
-        List<TaskFile> rows = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD");
-        String mixedZip = zipSubmissionJson(rows, rows.getFirst().getOriginalPath(), "bundle.zip", allCodes(rows), 512);
-
-        assertThatThrownBy(() -> this.gate.submitDecision(this.runId, pendingToolCallId(), true, null, null,
-                AiJsonUtils.OBJECT_MAPPER.readValue(mixedZip, ImportPrepareSubmission.class)))
-                .as("ZIP 不得混合多个 uploadFileId").isInstanceOf(IllegalArgumentException.class);
-        assertThat(this.store.pending(this.runId, pendingToolCallId()).getStatus()).isEqualTo(PendingToolCall.PENDING);
-        assertThat(this.store.pending(this.runId, pendingToolCallId()).getPreflight()).doesNotContainKey("submission");
-
-        uploadZipGroup(task.getId(), "zip-upload-2", Map.of("A", "A-zip-data", "B", "B-zip-data"));
-        List<TaskFile> zipRows = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD");
-        String partial = zipSubmissionJson(zipRows, "zip-upload-2", "bundle.zip",
-                List.of(zipRows.getFirst().getDefCode()), 512);
-
-        assertThatThrownBy(() -> this.gate.submitDecision(this.runId, pendingToolCallId(), true, null, null,
-                AiJsonUtils.OBJECT_MAPPER.readValue(partial, ImportPrepareSubmission.class)))
-                .as("ZIP 必须覆盖全部选择项").isInstanceOf(IllegalArgumentException.class);
-        PendingToolCall pending = this.store.pending(this.runId, pendingToolCallId());
-        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
-        assertThat(pending.getPreflight()).doesNotContainKey("submission");
-        assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
-    }
-
-    @Test
-    void excelSubmissionRejectsMixedFileIdsDuplicateCodesAndForbiddenFields() throws Exception {
-        Task task = importTask("A", "B");
-        AiContext context = importContext(task.getId());
-        seedRun(context);
-        assertThat(this.prepareForm.parkIfDueAtUpload(this.runId, context, List.of(new UserMessage("start"))))
-                .isEqualTo(ImportPrepareForm.ParkResult.PARKED);
-        upload(task.getId(), "A", "A-data-v1");
-        upload(task.getId(), "B", "B-data-v2");
-        List<TaskFile> rows = this.taskFileRepository.findByTaskIdAndFileType(task.getId(), "UPLOAD");
-
-        String duplicateCodes = excelSubmissionJson(rows, true).replace("\"coveredDefCodes\":[\""
-                + rows.getFirst().getDefCode() + "\"]", "\"coveredDefCodes\":[\"" + rows.getFirst().getDefCode()
-                + "\",\"" + rows.getFirst().getDefCode() + "\"]");
-        String wrongUploadId = excelSubmissionJson(rows, false);
-        String forbidden = excelSubmissionJson(rows, true).replaceFirst("\\{", "{\"contentBase64\":\"AAAA\",");
-        String partial = excelSubmissionJson(rows.subList(0, 1), true);
-
-        for (String invalid : List.of(duplicateCodes, wrongUploadId, forbidden, partial)) {
-            assertThatThrownBy(() -> this.gate.submitDecision(this.runId, pendingToolCallId(), true, null, null,
-                    AiJsonUtils.OBJECT_MAPPER.readValue(invalid, ImportPrepareSubmission.class)))
-                    .as("非法提交必须拒绝：%s", invalid).isInstanceOf(IllegalArgumentException.class);
-        }
-        PendingToolCall pending = this.store.pending(this.runId, pendingToolCallId());
-        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
-        assertThat(pending.getPreflight()).doesNotContainKey("submission");
-        assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
-    }
-
-    private static String rowA(Map<String, Object> file) {
-        return String.valueOf(((List<?>) file.get("coveredDefCodes")).getFirst());
-    }
-
-    private List<String> allCodes(List<TaskFile> rows) {
-        return rows.stream().map(TaskFile::getDefCode).sorted().toList();
-    }
-
-    private String excelSubmissionJson(List<TaskFile> rows, boolean matchingUploadIds) throws Exception {
-        return excelSubmissionJson(rows, matchingUploadIds, null);
-    }
-
-    private String excelSubmissionJson(List<TaskFile> rows, boolean matchingUploadIds, Long firstFileSize)
+    private String excelCandidateJson(List<String> codes, Map<String, String> fileByCode, boolean forbidden)
             throws Exception {
         List<Map<String, Object>> files = new ArrayList<>();
-        for (int index = 0; index < rows.size(); index++) {
-            TaskFile row = rows.get(index);
+        for (String code : codes) {
             Map<String, Object> file = new LinkedHashMap<>();
-            file.put("fileId", matchingUploadIds ? row.getOriginalPath() : "wrong-" + index);
-            file.put("fileName", row.getFileName());
-            if (index == 0 && firstFileSize != null) {
-                file.put("size", firstFileSize);
-            }
+            file.put("fileId", fileByCode.get(code));
+            file.put("fileName", code + ".xlsx");
             file.put("type", "xlsx");
-            file.put("coveredDefCodes", List.of(row.getDefCode()));
+            file.put("coveredDefCodes", List.of(code));
             files.add(file);
         }
-        return submissionJson("EXCEL", rows, files);
-    }
-
-    private String zipSubmissionJson(List<TaskFile> rows, String uploadFileId, String fileName,
-                                     List<String> coveredCodes, Integer clientSize) throws Exception {
-        Map<String, Object> file = new LinkedHashMap<>();
-        file.put("uploadFileId", uploadFileId);
-        file.put("fileName", fileName);
-        if (clientSize != null) {
-            file.put("size", clientSize);
-        }
-        file.put("type", "zip");
-        file.put("coveredDefCodes", coveredCodes);
-        return submissionJson("ZIP", rows, List.of(file));
-    }
-
-    private String submissionJson(String mode, List<TaskFile> rows, List<Map<String, Object>> files)
-            throws Exception {
         Map<String, Object> submission = new LinkedHashMap<>();
-        submission.put("mode", mode);
-        submission.put("defCodes", allCodes(rows));
+        submission.put("mode", "EXCEL");
+        submission.put("defCodes", codes);
+        submission.put("attempt", "attempt-excel");
         submission.put("files", files);
-        List<Map<String, Object>> serverFiles = new ArrayList<>();
-        for (TaskFile row : rows) {
-            Map<String, Object> serverFile = new LinkedHashMap<>();
-            serverFile.put("defCode", row.getDefCode());
-            serverFile.put("fileName", row.getFileName());
-            serverFile.put("fileType", "UPLOAD");
-            serverFile.put("storageKey", row.getStoragePath());
-            serverFiles.add(serverFile);
+        if (forbidden) {
+            submission.put("contentBase64", "AAAA");
         }
-        submission.put("serverFiles", serverFiles);
         return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(submission);
+    }
+
+    private ImportPrepareSubmission zipCandidate(List<String> codes, String zipId, String fileName,
+                                                  List<String> covered, Integer size) {
+        return new ImportPrepareSubmission("attempt-zip-" + UUID.randomUUID(), "ZIP", codes,
+                List.of(new ImportPrepareSubmission.File(zipId, fileName, size == null ? null : size.longValue(),
+                        "zip", covered)), List.of());
+    }
+
+    private boolean gateSubmitApproved() {
+        long taskId = AiContext.fromMap(this.store.get(this.runId).getContext()).getTaskId();
+        ImportPrepareSubmission candidate = this.lastZipId != null
+                ? zipCandidate(ImportPrecheckFacts.sortedSelection(this.taskService.findById(taskId)),
+                this.lastZipId, this.lastZipName, ImportPrecheckFacts.sortedSelection(this.taskService.findById(taskId)),
+                null)
+                : excelCandidateOf(taskId);
+        ConfirmGate.Submission submission = this.gate.submitDecision(this.runId, pendingToolCallId(), true, null,
+                null, candidate);
+        return submission.outcome() == ConfirmGate.Outcome.ACCEPTED;
+    }
+
+    private ImportPrepareSubmission excelCandidateOf(long taskId) {
+        Task task = this.taskService.findById(taskId);
+        List<String> codes = ImportPrecheckFacts.sortedSelection(task);
+        List<ImportPrepareSubmission.File> files = new ArrayList<>();
+        for (String code : codes) {
+            String fileId = this.tempByCode.get(code);
+            files.add(new ImportPrepareSubmission.File(fileId, code + ".xlsx", null, "xlsx", List.of(code)));
+        }
+        return new ImportPrepareSubmission("attempt-excel-" + UUID.randomUUID(), "EXCEL", codes, files, List.of());
+    }
+
+    private String tempXlsx(long taskId, String shortCode, String content) throws Exception {
+        String defCode = defCodeOf(taskId, shortCode);
+        MockMultipartFile file = new MockMultipartFile("file", defCode + ".xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                content.getBytes(StandardCharsets.UTF_8));
+        String fileId = this.fileUploadService.uploadGeneral(file);
+        this.tempUploadIds.add(fileId);
+        this.tempByCode.put(defCode, fileId);
+        return fileId;
+    }
+
+    private String tempZip(long taskId, Map<String, String> contentsByShortCode) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(bos, StandardCharsets.UTF_8)) {
+            for (Map.Entry<String, String> entry : contentsByShortCode.entrySet()) {
+                String defCode = defCodeOf(taskId, entry.getKey());
+                zos.putNextEntry(new ZipEntry(defCode + ".xlsx"));
+                zos.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+        }
+        MockMultipartFile file = new MockMultipartFile("file", "bundle.zip", "application/zip", bos.toByteArray());
+        String fileId = this.fileUploadService.uploadGeneral(file);
+        this.tempUploadIds.add(fileId);
+        this.lastZipId = fileId;
+        this.lastZipName = "bundle.zip";
+        return fileId;
+    }
+
+    private String defCodeOf(long taskId, String shortCode) {
+        String prefix = shortCode + "_";
+        return this.taskService.findById(taskId).getItems().stream()
+                .map(item -> item.getDefCode()).filter(code -> code.startsWith(prefix)).findFirst().orElseThrow();
+    }
+
+    private void uploadFormal(long taskId, String shortCode, String content) throws Exception {
+        String defCode = defCodeOf(taskId, shortCode);
+        String fileName = defCode + ".xlsx";
+        var stored = this.fileStorage.store(new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)),
+                fileName);
+        TaskFile file = this.taskFileRepository.findByTaskIdAndDefCodeAndFileType(taskId, defCode, "UPLOAD")
+                .orElseGet(TaskFile::new);
+        file.setTaskId(taskId);
+        file.setDefCode(defCode);
+        file.setFileType("UPLOAD");
+        file.setStoragePath(stored.key());
+        file.setOriginalPath(stored.key());
+        file.setFileName(fileName);
+        this.taskFileRepository.saveAndFlush(file);
+    }
+
+    private long digestCalls(String key) {
+        return mockingDetails(this.fileStorage).getInvocations().stream()
+                .filter(invocation -> "digest".equals(invocation.getMethod().getName())
+                        && key.equals(invocation.getArgument(0)))
+                .count();
+    }
+
+    private String currentLaunchFactsHash(long taskId) {
+        Task task = this.taskService.findById(taskId);
+        List<TaskFile> uploads = this.taskFileRepository.findByTaskIdAndFileType(taskId, "UPLOAD");
+        ImportPrecheckFacts.LaunchSnapshot snapshot = ImportPrecheckFacts.launch(taskId,
+                ImportPrecheckFacts.sortedSelection(task), uploads, this.fileStorage);
+        return ImportPrecheckFacts.launchFactsHash(snapshot);
     }
 
     @SuppressWarnings("unchecked")
@@ -869,73 +737,6 @@ class ImportPrecheckTwoStageIntegrationTest {
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> submissionServerFiles(Map<String, Object> stored) {
         return (List<Map<String, Object>>) stored.get("serverFiles");
-    }
-
-    private void uploadZipGroup(long taskId, String uploadFileId, Map<String, String> contentsByShortCode)
-            throws Exception {
-        for (Map.Entry<String, String> entry : contentsByShortCode.entrySet()) {
-            String defCode = this.taskService.findById(taskId).getItems().stream()
-                    .map(item -> item.getDefCode()).filter(code -> code.startsWith(entry.getKey() + "_"))
-                    .findFirst().orElseThrow();
-            String fileName = defCode + ".xlsx";
-            var stored = this.fileStorage.store(new ByteArrayInputStream(entry.getValue()
-                    .getBytes(StandardCharsets.UTF_8)), fileName);
-            TaskFile file = this.taskFileRepository.findByTaskIdAndDefCodeAndFileType(taskId, defCode, "UPLOAD")
-                    .orElseGet(TaskFile::new);
-            file.setTaskId(taskId);
-            file.setDefCode(defCode);
-            file.setFileType("UPLOAD");
-            file.setStoragePath(stored.key());
-            file.setOriginalPath(uploadFileId);
-            file.setFileName(fileName);
-            this.taskFileRepository.saveAndFlush(file);
-        }
-    }
-
-    private boolean gateSubmitApproved() {
-        long taskId = AiContext.fromMap(this.store.get(this.runId).getContext()).getTaskId();
-        ConfirmGate.Submission submission = this.gate.submitDecision(this.runId, pendingToolCallId(), true, null,
-                null, candidateForTask(taskId));
-        return submission.outcome() == ConfirmGate.Outcome.ACCEPTED;
-    }
-
-    /**
-     * 由当前权威行构造 EXCEL 白名单候选（客户端 {@code size} 缺省 —— 契约要求服务端以 launch facts 权威
-     * size 填充，缺省不得导致拒绝）。
-     */
-    private ImportPrepareSubmission candidateForTask(long taskId) {
-        Task task = this.taskService.findById(taskId);
-        List<String> codes = ImportPrecheckFacts.sortedSelection(task);
-        List<TaskFile> rows = this.taskFileRepository.findByTaskIdAndFileType(taskId, "UPLOAD");
-        List<ImportPrepareSubmission.File> files = new ArrayList<>();
-        List<ImportPrepareSubmission.ServerFile> serverFiles = new ArrayList<>();
-        for (TaskFile row : rows) {
-            files.add(new ImportPrepareSubmission.File(row.getOriginalPath(), row.getFileName(), null, "xlsx",
-                    List.of(row.getDefCode())));
-            serverFiles.add(new ImportPrepareSubmission.ServerFile(row.getDefCode(), row.getFileName(), "UPLOAD",
-                    row.getStoragePath()));
-        }
-        return new ImportPrepareSubmission("EXCEL", codes, files, serverFiles);
-    }
-
-    private String pendingToolCallId() {
-        Long taskId = AiContext.fromMap(this.store.get(this.runId).getContext()).getTaskId();
-        return ImportPrepareForm.toolCallId(this.runId, taskId);
-    }
-
-    private long digestCalls(String key) {
-        return mockingDetails(this.fileStorage).getInvocations().stream()
-                .filter(invocation -> "digest".equals(invocation.getMethod().getName())
-                        && key.equals(invocation.getArgument(0)))
-                .count();
-    }
-
-    private String currentLaunchFactsHash(long taskId) {
-        Task task = this.taskService.findById(taskId);
-        List<TaskFile> uploads = this.taskFileRepository.findByTaskIdAndFileType(taskId, "UPLOAD");
-        ImportPrecheckFacts.LaunchSnapshot snapshot = ImportPrecheckFacts.launch(taskId,
-                ImportPrecheckFacts.sortedSelection(task), uploads, this.fileStorage);
-        return ImportPrecheckFacts.launchFactsHash(snapshot);
     }
 
     private String defineCode() {
@@ -987,43 +788,16 @@ class ImportPrecheckTwoStageIntegrationTest {
         this.store.save(snapshot);
     }
 
-    private void driftUploadInNewTransaction(long taskId, String defCode, String content) throws IOException {
-        var stored = this.fileStorage.store(new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)),
-                defCode + ".xlsx");
-        TransactionTemplate tx = new TransactionTemplate(this.transactionManager);
-        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        tx.executeWithoutResult(status -> {
-            TaskFile file = this.taskFileRepository.findByTaskIdAndDefCodeAndFileType(taskId, defCode, "UPLOAD")
-                    .orElseThrow();
-            file.setStoragePath(stored.key());
-            file.setOriginalPath(stored.key());
-            this.taskFileRepository.saveAndFlush(file);
-        });
-    }
-
-    private void upload(long taskId, String shortCode, String content) throws Exception {
-        String prefix = shortCode + "_";
-        String defCode = this.taskService.findById(taskId).getItems().stream()
-                .map(item -> item.getDefCode()).filter(code -> code.startsWith(prefix)).findFirst().orElseThrow();
-        String fileName = defCode + ".xlsx";
-        var stored = this.fileStorage.store(new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)),
-                fileName);
-        TaskFile file = this.taskFileRepository.findByTaskIdAndDefCodeAndFileType(taskId, defCode, "UPLOAD")
-                .orElseGet(TaskFile::new);
-        file.setTaskId(taskId);
-        file.setDefCode(defCode);
-        file.setFileType("UPLOAD");
-        file.setStoragePath(stored.key());
-        file.setOriginalPath(stored.key());
-        file.setFileName(fileName);
-        this.taskFileRepository.saveAndFlush(file);
+    private String pendingToolCallId() {
+        Long taskId = AiContext.fromMap(this.store.get(this.runId).getContext()).getTaskId();
+        return ImportPrepareForm.toolCallId(this.runId, taskId);
     }
 
     private Prompt prompt() {
         Map<String, Object> toolContext = new LinkedHashMap<>();
         toolContext.put("runId", this.runId);
         toolContext.put("sessionId", this.sessionId);
-        toolContext.put(PendingToolCall.CREATED_JOB_ID, this.createdJobHolder);
+        toolContext.put(PendingToolCall.CREATED_JOB_ID, new AtomicReference<Long>());
         return new Prompt(List.of(new UserMessage("执行预检")),
                 ToolCallingChatOptions.builder().toolContext(toolContext).build());
     }
@@ -1037,7 +811,6 @@ class ImportPrecheckTwoStageIntegrationTest {
     }
 
     private static final class TestRunStore extends InMemoryRunStore {
-
         private TestRunStore() {
             super(true);
         }

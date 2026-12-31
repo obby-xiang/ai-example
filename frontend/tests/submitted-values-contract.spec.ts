@@ -662,3 +662,37 @@ describe('批次2 · 已受理提交值兜底与未受理/失效不写值', () =
     expect(toolPart(messages, 'p-pending').submittedValues).toBeUndefined()
   })
 })
+
+describe('Task 2 · 临时引用候选不得恢复为导入提交值', () => {
+  it('带 attempt + 临时 files、无 serverFiles 的候选不会被当作 start_precheck 提交快照恢复', () => {
+    const store = useAiStore()
+    const candidate = {
+      attempt: 'attempt-temp-1',
+      mode: 'EXCEL',
+      defCodes: ['COUNTRY'],
+      files: [{
+        uploadFileId: 'temp-country',
+        fileName: 'COUNTRY.xlsx',
+        size: 12,
+        type: 'xlsx',
+        coveredDefCodes: ['COUNTRY']
+      }]
+    }
+    const messages = store.buildHistoryMessages([
+      ...formHistory({
+        toolCallId: 'p-temp-submitted', kind: 'CONFIRM', name: 'start_precheck',
+        status: 'APPROVED', decision: 'approved',
+        submittedValues: JSON.stringify(candidate), preflight: {submission: candidate},
+        responseData: '预检作业已启动'
+      }),
+      ...formHistory({
+        toolCallId: 'p-temp-failed', kind: 'CONFIRM', name: 'start_precheck',
+        status: 'EXECUTED', outcome: 'failed', decision: 'approved',
+        preflight: {submission: candidate}, responseData: '预检失败'
+      })
+    ])
+
+    expect(toolPart(messages, 'p-temp-submitted').submittedValues).toBeUndefined()
+    expect(toolPart(messages, 'p-temp-failed').submittedValues).toBeUndefined()
+  })
+})

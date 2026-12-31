@@ -94,6 +94,12 @@ public class PendingToolCall {
     public static final String TIMEOUT = "TIMEOUT";
 
     /**
+     * 导入受理的 DB/Redis 跨存储中间态：Redis 决策已按 APPROVED+COMMITTING 原子落入，
+     * 但 DB 正式行尚未提交；对外 AI 投影必须先核对正式行/hash，未提交统一按 PENDING 处理。
+     */
+    public static final String ACCEPTANCE_COMMITTING = "COMMITTING";
+
+    /**
      * 前端工具结果已回灌。
      */
     public static final String FRONTEND_RESULT = "FRONTEND_RESULT";
@@ -207,6 +213,20 @@ public class PendingToolCall {
     @JsonProperty("status")
     @ToString.Include
     private String status = PENDING;
+
+    /**
+     * 导入受理中间态标记；仅 Redis 内部读写使用，不进入外部 asMap/提交值投影。
+     */
+    @JsonProperty("acceptance")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String acceptance;
+
+    /**
+     * 导入受理中间态对应的候选 attempt；决定 guarded undo 与重复确认核对。
+     */
+    @JsonProperty("acceptanceAttempt")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String acceptanceAttempt;
 
     /**
      * 终态转录是否必须存在对应的公开 SSE 工具段。仅系统内部拒绝且无需用户帧的结算写 false；
@@ -392,6 +412,14 @@ public class PendingToolCall {
     @JsonIgnore
     public boolean isResolved() {
         return !PENDING.equals(this.status);
+    }
+
+    /**
+     * 是否处于导入受理的 COMMITTING 中间态（必须核对正式行/hash 后才能对外投影为 APPROVED）。
+     */
+    @JsonIgnore
+    public boolean isCommitting() {
+        return APPROVED.equals(this.status) && ACCEPTANCE_COMMITTING.equals(this.acceptance);
     }
 
     /**

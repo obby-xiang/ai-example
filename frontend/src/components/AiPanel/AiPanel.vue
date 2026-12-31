@@ -1483,6 +1483,7 @@ import {
   type AiLoadErrorView,
   type ChatMessage,
   type ConfirmCallOptions,
+  type ImportPrepareCandidate,
   type ImportPrepareSubmission,
   type MessagePart,
   type ReviewSubmission,
@@ -5401,7 +5402,7 @@ function keepCurrentCardExpanded(toolCallId: string): void {
 }
 
 async function decide(approved: boolean, toolCallId: string,
-                      input?: ExportJobInput | ImportPrepareSubmission | ReviewSubmission,
+                      input?: ExportJobInput | ImportPrepareCandidate | ReviewSubmission,
                       options?: ConfirmCallOptions): Promise<void> {
   if (ai.isBusinessWriteBlocked) {
     return

@@ -28,7 +28,7 @@ public final class ResumeRecoveryPolicy {
         }
         for (PendingToolCall pending : pendings) {
             if (pending != null
-                    && PendingToolCall.PENDING.equals(pending.getStatus())
+                    && (PendingToolCall.PENDING.equals(pending.getStatus()) || pending.isCommitting())
                     && !PendingToolCall.KIND_BACKEND.equals(pending.getKind())) {
                 return true;
             }

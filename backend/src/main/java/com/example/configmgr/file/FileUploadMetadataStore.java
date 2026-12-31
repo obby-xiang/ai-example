@@ -23,7 +23,7 @@ import java.util.function.Predicate;
 
 /**
  * 通用上传元数据（Redis）：键与记录均含 tenantId + userId + fileId，保存原始文件名、大小、摘要、
- * 状态（AVAILABLE/CONSUMING/SETTLED）、taskId/defCode/kind/批次与 TTL。
+ * 状态（AVAILABLE/CONSUMING/SETTLED/DELETING）、taskId/defCode/kind/批次与 TTL。
  *
  * <p>元数据 SET、到期索引 ZSET 与 owner 反向指针在同一个同槽（{@code {upload}} hash tag）Lua 内
  * 原子写入；消费与释放同时续写元数据、owner 与索引成员 score，使可重试期间三者不会提前失效。
@@ -41,6 +41,11 @@ public class FileUploadMetadataStore {
     public static final String STATUS_CONSUMING = "CONSUMING";
 
     public static final String STATUS_SETTLED = "SETTLED";
+
+    /**
+     * 已被受保护的导入临时清理转为删除中：consume/upload 拒绝该状态，物理删除失败时保留记录供有界清理重试。
+     */
+    public static final String STATUS_DELETING = "DELETING";
 
     public static final Duration METADATA_TTL = Duration.ofHours(2);
 
@@ -95,6 +100,7 @@ public class FileUploadMetadataStore {
                       and tostring(m.kind) == ARGV[6] then return 'SAME_TARGET_IN_PROGRESS' end
               return 'CONFLICT'
             end
+            if m.status ~= 'AVAILABLE' then return 'CONFLICT' end
             m.status = 'CONSUMING'
             m.taskId = ARGV[4]
             m.defCode = ARGV[5]
@@ -105,6 +111,84 @@ public class FileUploadMetadataStore {
             redis.call('SET', KEYS[3], ARGV[11], 'PX', ARGV[8])
             return 'CONSUMED'
             """, String.class);
+
+    private static final RedisScript<String> CONSUME_FOR_IMPORT_SCRIPT = new DefaultRedisScript<>("""
+            local raw = redis.call('GET', KEYS[1])
+            if not raw then return 'MISSING' end
+            local ok, m = pcall(cjson.decode, raw)
+            if not ok or type(m) ~= 'table' then return 'MISSING' end
+            if tostring(m.tenantId) ~= ARGV[1] or tostring(m.userId) ~= ARGV[2]
+                    or tostring(m.fileId) ~= ARGV[3] then return 'IDENTITY' end
+            if m.status == 'SETTLED' then return 'CONFLICT' end
+            if m.status == 'CONSUMING' then
+              if tostring(m.taskId) ~= ARGV[4] or tostring(m.defCode) ~= ARGV[5]
+                      or tostring(m.kind) ~= ARGV[6] then return 'CONFLICT' end
+            elseif m.status ~= 'AVAILABLE' then
+              return 'CONFLICT'
+            end
+            m.status = 'CONSUMING'
+            m.taskId = ARGV[4]
+            m.defCode = ARGV[5]
+            m.kind = ARGV[6]
+            m.batchId = ARGV[7]
+            redis.call('SET', KEYS[1], cjson.encode(m), 'PX', ARGV[8])
+            redis.call('ZADD', KEYS[2], ARGV[9], ARGV[10])
+            redis.call('SET', KEYS[3], ARGV[11], 'PX', ARGV[8])
+            return 'CONSUMED'
+            """, String.class);
+
+    private static final RedisScript<String> BEGIN_DELETE_SCRIPT = new DefaultRedisScript<>("""
+            -- UPLOAD_BEGIN_DELETE: 同槽复核元数据状态/目标/owner 后才原子转 DELETING
+            -- KEYS: metadata / index / metadata-owner / candidate-owner-set
+            -- ARGV: tenantId, userId, fileId, ownerValue, taskId, batchId, kind, candidateMember,
+            --       ttlMs, nowScore, indexMember
+            local raw = redis.call('GET', KEYS[1])
+            if not raw then return 'MISSING' end
+            local ok, m = pcall(cjson.decode, raw)
+            if not ok or type(m) ~= 'table' then return 'MISSING' end
+            if tostring(m.tenantId) ~= ARGV[1] or tostring(m.userId) ~= ARGV[2]
+                    or tostring(m.fileId) ~= ARGV[3] then return 'CONFLICT' end
+            if redis.call('GET', KEYS[3]) ~= ARGV[4] then return 'CONFLICT' end
+            if m.status == 'AVAILABLE' then
+              -- AVAILABLE 允许清理
+            elseif m.status == 'CONSUMING' then
+              if tostring(m.taskId) ~= ARGV[5] or tostring(m.batchId) ~= ARGV[6]
+                      or tostring(m.kind) ~= ARGV[7] then return 'CONFLICT' end
+            elseif m.status == 'DELETING' then
+              if m.taskId ~= nil and m.taskId ~= cjson.null and tostring(m.taskId) ~= ARGV[5] then
+                return 'CONFLICT'
+              end
+              if m.batchId ~= nil and m.batchId ~= cjson.null and tostring(m.batchId) ~= ARGV[6] then
+                return 'CONFLICT'
+              end
+              if m.kind ~= nil and m.kind ~= cjson.null and tostring(m.kind) ~= ARGV[7] then
+                return 'CONFLICT'
+              end
+            else
+              return 'CONFLICT'
+            end
+            local count = redis.call('SCARD', KEYS[4])
+            if count > 0 then
+              if count ~= 1 or redis.call('SISMEMBER', KEYS[4], ARGV[8]) == 0 then
+                return 'CONFLICT'
+              end
+            end
+            m.status = 'DELETING'
+            redis.call('SET', KEYS[1], cjson.encode(m), 'PX', ARGV[9])
+            redis.call('ZADD', KEYS[2], ARGV[10], ARGV[11])
+            redis.call('PEXPIRE', KEYS[3], ARGV[9])
+            return 'DELETING'
+            """, String.class);
+
+    private static final RedisScript<Long> DISCARD_SCRIPT = new DefaultRedisScript<>("""
+            redis.call('DEL', KEYS[1])
+            redis.call('ZREM', KEYS[2], ARGV[1])
+            redis.call('DEL', KEYS[3])
+            if redis.call('ZCARD', KEYS[2]) == 0 then
+              redis.call('DEL', KEYS[2])
+            end
+            return 1
+            """, Long.class);
 
     private static final RedisScript<String> RELEASE_SCRIPT = new DefaultRedisScript<>("""
             local raw = redis.call('GET', KEYS[1])
@@ -235,7 +319,7 @@ public class FileUploadMetadataStore {
         String member = indexMember(metadata.tenantId(), metadata.userId(), metadata.fileId());
         String owner = metadata.tenantId() + ":" + metadata.userId();
         this.redis.execute(SAVE_SCRIPT, List.of(key(metadata.tenantId(), metadata.userId(), metadata.fileId()),
-                INDEX_KEY, ownerKey(metadata.fileId())), json, String.valueOf(ttlMs), member,
+                        INDEX_KEY, ownerKey(metadata.fileId())), json, String.valueOf(ttlMs), member,
                 String.valueOf(System.currentTimeMillis() + ttlMs), owner);
     }
 
@@ -250,6 +334,62 @@ public class FileUploadMetadataStore {
             log.warn("File upload metadata could not be parsed fileId={}", fileId, ex);
             return Optional.empty();
         }
+    }
+
+    /**
+     * AI 临时引用消费：AVAILABLE 或同目标 CONSUMING（上次事务崩溃残留）可被当前 attempt 接管消费。
+     */
+    public ConsumeResult consumeForImport(FileUploadMetadata metadata, long taskId, String defCode, String kind,
+                                          String batchId) {
+        long ttlMs = METADATA_TTL.toMillis();
+        String member = indexMember(metadata.tenantId(), metadata.userId(), metadata.fileId());
+        String result = this.redis.execute(CONSUME_FOR_IMPORT_SCRIPT, List.of(
+                        key(metadata.tenantId(), metadata.userId(), metadata.fileId()),
+                        INDEX_KEY, ownerKey(metadata.fileId())),
+                String.valueOf(metadata.tenantId()), String.valueOf(metadata.userId()), metadata.fileId(),
+                String.valueOf(taskId), defCode, kind, batchId, String.valueOf(ttlMs),
+                String.valueOf(System.currentTimeMillis() + ttlMs), member, ownerValue(metadata));
+        return new ConsumeResult(parseOutcome(result), metadata);
+    }
+
+    public enum DeleteGuardOutcome {
+        ALLOWED, CONFLICT, MISSING
+    }
+
+    /**
+     * 同槽 guarded DELETING 转换：复核元数据身份/状态/目标与 owner 后才允许物理删除。
+     */
+    public DeleteGuardOutcome beginDelete(FileUploadMetadata metadata, Long taskId, String batchId, String kind,
+                                          String candidateOwnerKey, String candidateMember) {
+        long ttlMs = METADATA_TTL.toMillis();
+        String member = indexMember(metadata.tenantId(), metadata.userId(), metadata.fileId());
+        String result = this.redis.execute(BEGIN_DELETE_SCRIPT, List.of(
+                        key(metadata.tenantId(), metadata.userId(), metadata.fileId()), INDEX_KEY,
+                        ownerKey(metadata.fileId()), candidateOwnerKey),
+                String.valueOf(metadata.tenantId()), String.valueOf(metadata.userId()), metadata.fileId(),
+                ownerValue(metadata), taskId == null ? "" : String.valueOf(taskId),
+                StringUtils.defaultString(batchId), StringUtils.defaultString(kind),
+                StringUtils.defaultString(candidateMember), String.valueOf(ttlMs),
+                String.valueOf(System.currentTimeMillis()), member);
+        if ("DELETING".equals(result)) {
+            return DeleteGuardOutcome.ALLOWED;
+        }
+        if ("MISSING".equals(result)) {
+            return DeleteGuardOutcome.MISSING;
+        }
+        return DeleteGuardOutcome.CONFLICT;
+    }
+
+    /**
+     * 丢弃未受理临时上传元数据、到期索引与 owner 反向指针；物理文件由调用方在成功后调用。
+     */
+    public void discard(long tenantId, long userId, String fileId) {
+        if (StringUtils.isBlank(fileId)) {
+            return;
+        }
+        String member = indexMember(tenantId, userId, fileId);
+        this.redis.execute(DISCARD_SCRIPT, List.of(key(tenantId, userId, fileId), INDEX_KEY,
+                ownerKey(fileId)), member);
     }
 
     public ConsumeResult consume(FileUploadMetadata metadata, long taskId, String defCode, String kind, String batchId) {
@@ -312,7 +452,7 @@ public class FileUploadMetadataStore {
      * 到期的未消费元数据清理：只删除物理文件不存在 TaskFile 引用的条目（已接管字节不清理）；
      * 物理删除失败保留索引与 owner，下轮重试并记 WARN，不先删索引也不计成功。
      *
-     * @param storage 物理存储
+     * @param storage    物理存储
      * @param referenced 判断存储键是否仍被 TaskFile 引用
      * @return 本次实际删除的物理文件数
      */
@@ -339,6 +479,18 @@ public class FileUploadMetadataStore {
         }
         String metaKey = key(parts.tenantId(), parts.userId(), parts.fileId());
         if (Boolean.TRUE.equals(this.redis.hasKey(metaKey))) {
+            Optional<FileUploadMetadata> found = find(parts.tenantId(), parts.userId(), parts.fileId());
+            if (found.isPresent() && STATUS_DELETING.equals(found.get().status())
+                    && !referenced.test(parts.fileId())) {
+                if (!storage.isDeleted(parts.fileId())) {
+                    log.warn("Deleting upload file delete failed; index retained for retry fileId={}",
+                            parts.fileId());
+                    this.redis.opsForZSet().add(INDEX_KEY, member, System.currentTimeMillis() + RESCHEDULE_DELAY_MS);
+                    return false;
+                }
+                discard(parts.tenantId(), parts.userId(), parts.fileId());
+                return true;
+            }
             this.redis.opsForZSet().add(INDEX_KEY, member, System.currentTimeMillis() + RESCHEDULE_DELAY_MS);
             return false;
         }

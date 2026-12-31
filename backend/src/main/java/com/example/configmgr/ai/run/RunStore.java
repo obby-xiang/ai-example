@@ -34,6 +34,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.primitives.Longs;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -64,6 +65,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -76,7 +78,9 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 /**
  * 挂起态与台账的 Redis 外置存储（S4.2 §2 {@code run/RunStore}，移植自 SP-02 同名实现）。
@@ -348,6 +352,16 @@ public class RunStore {
     public static final String DECIDED_PREFIX = "ai:decided:";
 
     /**
+     * 导入受理 COMMITTING 的 guarded undo 记录前缀（同槽 HASH，field=toolCallId）。
+     */
+    public static final String IMPORT_UNDO_PREFIX = "ai:importundo:";
+
+    /**
+     * 导入提交短期租约前缀（同槽 HASH，field=toolCallId，value=token/attempt/fileIds/expiresAtMs）。
+     */
+    public static final String IMPORT_COMMIT_LEASE_PREFIX = "ai:importcommit:";
+
+    /**
      * 续跑权租约键前缀（值 = {@code <epoch>|<instanceId>}）。
      */
     public static final String LEASE_RUN_PREFIX = "ai:lease:run:";
@@ -560,6 +574,14 @@ public class RunStore {
      * 认领值兜底为 {@code 0|<instanceId>}（E3 红线）。
      */
     private final LeaseService leaseService;
+
+    /**
+     * 本进程持有的导入提交租约句柄（key = run/tool/token）：释放时停止续租并按 epoch|owner 归还。
+     */
+    private final Map<String, ImportCommitLeaseHandle> importCommitLeaseHandles = new ConcurrentHashMap<>();
+
+    private record ImportCommitLeaseHandle(LeaseService.Lease lease, AtomicBoolean alive) {
+    }
 
     private com.example.configmgr.ai.recovery.RecoveryWorkQueue recoveryWorkQueue;
 
@@ -1158,6 +1180,103 @@ public class RunStore {
             return {1, repair and prev or ARGV[3], repair and 'REPAIRED' or 'APPLIED'}
             """, List.class);
 
+    private static final RedisScript<List> IMPORT_DECIDE_COMMITTING_SCRIPT = new DefaultRedisScript<>("""
+            -- IMPORT_DECIDE_COMMITTING: 原 PENDING guarded undo + APPROVED/COMMITTING + decided guard 同槽原子写
+            -- KEYS: pending, decided, claim, undo
+            -- ARGV: field, fullPendingJson, decidedValue, undoJson, ttlMs
+            local field = ARGV[1]
+            local raw = redis.call('HGET', KEYS[1], field)
+            if not raw then return {0, '', 'MISSING'} end
+            local ok, obj = pcall(cjson.decode, raw)
+            if not ok or type(obj) ~= 'table' then return {0, '', 'BAD_PENDING'} end
+            if obj['status'] ~= 'PENDING' then return {0, '', 'CONFLICT_STATUS'} end
+            local prev = redis.call('HGET', KEYS[2], field)
+            if prev then return {0, prev, 'CONFLICT_DECIDED'} end
+            if redis.call('HEXISTS', KEYS[4], field) == 1 then return {0, '', 'CONFLICT_UNDO'} end
+            local evidence = obj['executed'] == true or (tonumber(obj['claimedAtMs']) or 0) > 0
+                or (tonumber(obj['claimedEpoch']) or 0) > 0 or (tonumber(obj['executedAtMs']) or 0) > 0
+            if obj['executedBy'] and obj['executedBy'] ~= cjson.null then evidence = true end
+            if redis.call('HEXISTS', KEYS[3], field) == 1 or evidence then
+              return {0, prev or '', 'CONFLICT_CLAIMED'}
+            end
+            redis.call('HSET', KEYS[1], field, ARGV[2])
+            redis.call('HSET', KEYS[2], field, ARGV[3])
+            redis.call('HSET', KEYS[4], field, ARGV[4])
+            redis.call('PEXPIRE', KEYS[1], ARGV[5])
+            redis.call('PEXPIRE', KEYS[2], ARGV[5])
+            redis.call('PEXPIRE', KEYS[3], ARGV[5])
+            redis.call('PEXPIRE', KEYS[4], ARGV[5])
+            return {1, ARGV[3], 'APPLIED'}
+            """, List.class);
+
+    private static final RedisScript<List> IMPORT_CLEAR_UNDO_SCRIPT = new DefaultRedisScript<>("""
+            -- IMPORT_CLEAR_UNDO: 提交成功后按 attempt 清理 guarded undo 并结束 COMMITTING 中间态
+            -- KEYS: pending, undo / ARGV: field, attempt, ttlMs
+            local field = ARGV[1]
+            local attempt = ARGV[2]
+            local undoRaw = redis.call('HGET', KEYS[2], field)
+            if undoRaw then
+              local okUndo, undo = pcall(cjson.decode, undoRaw)
+              if not okUndo or type(undo) ~= 'table' then return {0, 'BAD_UNDO'} end
+              if tostring(undo['attempt'] or '') ~= attempt then return {0, 'MISMATCH'} end
+            end
+            local raw = redis.call('HGET', KEYS[1], field)
+            if raw then
+              local ok, obj = pcall(cjson.decode, raw)
+              if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING'} end
+              if obj['status'] == 'APPROVED' and obj['acceptance'] == 'COMMITTING' then
+                if tostring(obj['acceptanceAttempt'] or '') ~= attempt then return {0, 'MISMATCH'} end
+                obj['acceptance'] = nil
+                redis.call('HSET', KEYS[1], field, cjson.encode(obj))
+                redis.call('PEXPIRE', KEYS[1], ARGV[3])
+              end
+            end
+            if undoRaw then
+              redis.call('HDEL', KEYS[2], field)
+              if redis.call('HLEN', KEYS[2]) == 0 then
+                redis.call('DEL', KEYS[2])
+              end
+            end
+            return {1, 'CLEARED'}
+            """, List.class);
+
+    private static final RedisScript<List> IMPORT_UNDO_COMMITTING_SCRIPT = new DefaultRedisScript<>("""
+            -- IMPORT_UNDO_COMMITTING: DB 提交失败后按 attempt+guard 恢复原 PENDING 并清 decided guard
+            -- KEYS: pending, decided, undo
+            -- ARGV: field, attempt, expectedGuard
+            local field = ARGV[1]
+            local undoRaw = redis.call('HGET', KEYS[3], field)
+            if not undoRaw then return {0, 'MISSING'} end
+            local okUndo, undo = pcall(cjson.decode, undoRaw)
+            if not okUndo or type(undo) ~= 'table' then return {0, 'BAD_UNDO'} end
+            if tostring(undo['attempt'] or '') ~= ARGV[2] then return {0, 'ATTEMPT_MISMATCH'} end
+            local raw = redis.call('HGET', KEYS[1], field)
+            if not raw then return {0, 'MISSING_PENDING'} end
+            local ok, obj = pcall(cjson.decode, raw)
+            if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING'} end
+            if obj['status'] ~= 'APPROVED' or obj['acceptance'] ~= 'COMMITTING'
+                or tostring(obj['acceptanceAttempt'] or '') ~= ARGV[2] then
+              return {0, 'CONFLICT_STATE'}
+            end
+            local guard = redis.call('HGET', KEYS[2], field)
+            if not guard or guard ~= ARGV[3] then return {0, 'CONFLICT_GUARD'} end
+            local original = undo['pendingJson']
+            if type(original) ~= 'string' or #original == 0 then return {0, 'BAD_UNDO'} end
+            local pttl = redis.call('PTTL', KEYS[1])
+            if pttl <= 0 then pttl = tonumber(ARGV[4]) end
+            redis.call('HSET', KEYS[1], field, original)
+            redis.call('PEXPIRE', KEYS[1], pttl)
+            redis.call('HDEL', KEYS[2], field)
+            redis.call('PEXPIRE', KEYS[2], pttl)
+            redis.call('HDEL', KEYS[3], field)
+            if redis.call('HLEN', KEYS[3]) == 0 then
+              redis.call('DEL', KEYS[3])
+            else
+              redis.call('PEXPIRE', KEYS[3], pttl)
+            end
+            return {1, 'UNDONE'}
+            """, List.class);
+
     /**
      * EXPORT 批准五键原子决策：pending/decided/claim/confirmed/latest 同槽。
      *
@@ -1722,6 +1841,7 @@ public class RunStore {
             local ok, obj = pcall(cjson.decode, raw)
             if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING'} end
             local status = obj['status']
+            if obj['acceptance'] == 'COMMITTING' then return {0, 'CONFLICT_STATUS'} end
             if status ~= 'PENDING' and status ~= 'APPROVED' then return {0, 'CONFLICT_STATUS'} end
             if redis.call('HEXISTS', KEYS[3], field) == 1 then return {0, 'CONFLICT_CLAIMED'} end
             local evidence = obj['executed'] == true or (tonumber(obj['claimedAtMs']) or 0) > 0
@@ -2296,6 +2416,26 @@ public class RunStore {
      */
     public String decidedKey(String runId) {
         return runScopedKey(DECIDED_PREFIX, runId);
+    }
+
+    /**
+     * 导入受理 guarded undo 的 HASH 键名（{@code ai:importundo:{<tenantId>:<userId>}:run:<runId>}）。
+     */
+    public String importUndoKey(String runId) {
+        return runScopedKey(IMPORT_UNDO_PREFIX, runId);
+    }
+
+    /**
+     * 导入提交租约键名（无 hash tag 的单键租约，供 {@link LeaseService} 续租；按身份/run/tool 隔离）。
+     */
+    public String importCommitLeaseKey(String runId, String toolCallId) {
+        RunKeyScope.RunRef ref = RunKeyScope.parseTenantUserScopedKey(IMPORT_COMMIT_LEASE_PREFIX,
+                runScopedKey(IMPORT_COMMIT_LEASE_PREFIX, runId));
+        if (ref == null) {
+            throw new IllegalStateException("Invalid import commit lease key scope for run " + runId);
+        }
+        return IMPORT_COMMIT_LEASE_PREFIX + "lease:" + ref.tenantId() + ":" + ref.userId() + ":run:" + ref.runId()
+                + ":tool:" + DigestUtils.sha256Hex(StringUtils.defaultString(toolCallId));
     }
 
     /**
@@ -4964,8 +5104,8 @@ public class RunStore {
         // 创建槽与 run 同生同死：残留槽会让同 id 的新一轮 create_task 复用/冲突到上一轮。
         this.redis.delete(List.of(runKey(runId), runStateKey(runId), pendingKey(runId), claimKey(runId),
                 ledgerKey(runId), idemKey(runId), seqKey(runId), xeventsKey(runId), runLeaseKey(runId),
-                fenceKey(runId), reqKey(runId), decidedKey(runId), runLeaseEpochKey(runId),
-                AiTaskCreationStore.runSlotKey(runId)));
+                fenceKey(runId), reqKey(runId), decidedKey(runId), importUndoKey(runId),
+                runLeaseEpochKey(runId), AiTaskCreationStore.runSlotKey(runId)));
         // 全局索引成员是复合成员（{@code tenantId/userId/runId}）：只摘<b>本身份这一条</b>，
         // 同 runId 的其它租户/用户成员原样保留。
         // 14 键已经删成功时，索引清理失败<b>不得</b>把整次删除报成失败（会误报"14 键删除失败"并
@@ -5740,9 +5880,53 @@ public class RunStore {
             }
             applyRequestMarker(pending, markers.get(entry.getKey()));
             applyDecisionMarker(pending, decisions.get(entry.getKey()));
+            applyAcceptanceProjection(pending);
             out.add(pending);
         }
         return out;
+    }
+
+    private ImportAcceptanceProjection importAcceptanceProjection;
+
+    @Autowired(required = false)
+    public void setImportAcceptanceProjection(ImportAcceptanceProjection projection) {
+        this.importAcceptanceProjection = projection;
+    }
+
+    private ImportCandidateCleaner importCandidateCleaner;
+
+    @Autowired(required = false)
+    public void setImportCandidateCleaner(ImportCandidateCleaner cleaner) {
+        this.importCandidateCleaner = cleaner;
+    }
+
+    protected void applyAcceptanceProjection(PendingToolCall pending) {
+        if (pending == null || !pending.isCommitting()) {
+            return;
+        }
+        boolean committed = false;
+        if (this.importAcceptanceProjection != null) {
+            try {
+                committed = this.importAcceptanceProjection.isCommitted(pending);
+            } catch (RuntimeException ex) {
+                log.warn("import acceptance projection check failed; treating as PENDING toolCallId={}",
+                        pending.getToolCallId(), ex);
+            }
+        }
+        if (committed) {
+            pending.setAcceptance(null);
+            return;
+        }
+        pending.setStatus(PendingToolCall.PENDING);
+        pending.setAcceptance(null);
+        pending.setAcceptanceAttempt(null);
+        pending.setExecuted(false);
+        pending.setOutcome(null);
+        pending.setCode(null);
+        pending.setResolvedAtMs(0L);
+        Map<String, Object> projected = new LinkedHashMap<>(pending.getPreflight());
+        projected.remove("submission");
+        pending.setPreflight(projected);
     }
 
     public PendingToolCall pending(String runId, String toolCallId) {
@@ -5754,6 +5938,7 @@ public class RunStore {
         // WAL 的读侧收敛（另一次往返）。单条读多一次 HGET 是刻意的 —— 这里回答的是
         // "这张卡现在到底算不算已决"，判错的代价是"已决的卡又被当成待人工输入"。
         applyDecisionMarker(pending, decisionMarker(runId, toolCallId));
+        applyAcceptanceProjection(pending);
         return pending;
     }
 
@@ -5775,6 +5960,7 @@ public class RunStore {
         }
         applyRequestMarker(pending, requestMarker(runId, toolCallId));
         applyDecisionMarker(pending, decisionMarkerLenient(runId, toolCallId));
+        applyAcceptanceProjection(pending);
         return pending;
     }
 
@@ -5804,6 +5990,32 @@ public class RunStore {
             // JSON 损坏是数据错误，不是基础设施故障：保持原 IllegalStateException。
             throw new IllegalStateException("Failed to read pending entry " + toolCallId, ex);
         }
+    }
+
+    /**
+     * 无投影原始条目列表（导入 COMMITTING 恢复/重复核对用）：不做 req/guard 合并与外部投影。
+     */
+    public List<PendingToolCall> pendingRawEntries(String runId) {
+        Map<Object, Object> all;
+        try {
+            all = this.redis.opsForHash().entries(pendingKey(runId));
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("Failed to read raw pending entries " + runId, ex);
+        }
+        List<PendingToolCall> out = new ArrayList<>();
+        for (Map.Entry<Object, Object> entry : all.entrySet()) {
+            try {
+                PendingToolCall pending = AiJsonUtils.OBJECT_MAPPER.readValue(String.valueOf(entry.getValue()),
+                        PendingToolCall.class);
+                if (pending != null && StringUtils.isNotBlank(pending.getName())
+                        && StringUtils.isNotBlank(pending.getToolCallId())) {
+                    out.add(pending);
+                }
+            } catch (Exception ex) {
+                log.warn("skipping unreadable raw pending entry key={} (entry ignored)", entry.getKey(), ex);
+            }
+        }
+        return out;
     }
 
     /**
@@ -7037,6 +7249,9 @@ public class RunStore {
                     && !PendingToolCall.APPROVED.equals(pending.getStatus()))) {
                 continue;
             }
+            if (isImportCommittingForCancel(runId, pending)) {
+                continue;
+            }
             pending.setStatus(PendingToolCall.CANCELLED);
             pending.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.CANCELLED.wire());
             pending.setCode(com.example.configmgr.ai.tool.ToolOutcome.CODE_RUN_CANCELLED);
@@ -7046,9 +7261,39 @@ public class RunStore {
             pending.setResultText("本轮对话已被用户取消，该工具未执行。");
             if (isPendingCancelled(runId, pending)) {
                 changed++;
+                cleanupCancelledImportCandidate(runId, pending);
             }
         }
         return changed;
+    }
+
+    private boolean isImportCommittingForCancel(String runId, PendingToolCall pending) {
+        if (!AiToolNames.START_PRECHECK.equals(pending.getName())) {
+            return false;
+        }
+        if (PendingToolCall.ACCEPTANCE_COMMITTING.equals(pending.getAcceptance())) {
+            return true;
+        }
+        try {
+            PendingToolCall raw = pendingRaw(runId, pending.getToolCallId());
+            return raw != null && PendingToolCall.ACCEPTANCE_COMMITTING.equals(raw.getAcceptance());
+        } catch (RuntimeException ex) {
+            log.warn("import committing cancel guard read failed; skip cancel fail-closed runId={} toolCallId={}",
+                    runId, pending.getToolCallId(), ex);
+            return true;
+        }
+    }
+
+    protected void cleanupCancelledImportCandidate(String runId, PendingToolCall pending) {
+        if (this.importCandidateCleaner == null) {
+            return;
+        }
+        try {
+            this.importCandidateCleaner.cleanupToolCandidates(runId, pending);
+        } catch (RuntimeException ex) {
+            log.warn("import candidate cleanup after cancel failed runId={} toolCallId={}", runId,
+                    pending.getToolCallId(), ex);
+        }
     }
 
     /**
@@ -7679,6 +7924,293 @@ public class RunStore {
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to atomically write decision " + pending.getToolCallId(), ex);
         }
+    }
+
+    /**
+     * 导入受理四键原子决策：原 PENDING 的 guarded undo + APPROVED/COMMITTING pending + decided guard。
+     */
+    public DecisionClaim tryApplyImportCommittingDecision(String runId, PendingToolCall pending, String attempt,
+                                                          String originalPendingJson) {
+        if (StringUtils.isBlank(attempt) || StringUtils.isBlank(originalPendingJson)) {
+            throw new IllegalArgumentException("Import committing decision requires attempt and original pending");
+        }
+        String decidedValue = pending.getStatus() + "|" + System.currentTimeMillis() + "|" + this.instanceId;
+        String undoJson;
+        try {
+            Map<String, Object> undo = new LinkedHashMap<>();
+            undo.put("attempt", attempt);
+            undo.put("pendingJson", originalPendingJson);
+            undoJson = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(undo);
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("Failed to serialize import undo record " + pending.getToolCallId(), ex);
+        }
+        try {
+            List<?> result = this.redis.execute(IMPORT_DECIDE_COMMITTING_SCRIPT,
+                    List.of(pendingKey(runId), decidedKey(runId), claimKey(runId), importUndoKey(runId)),
+                    pending.getToolCallId(), AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending), decidedValue,
+                    undoJson, String.valueOf(ttlFor(runId).toMillis()));
+            if (result == null || result.size() < 2) {
+                throw new AiStateUnavailableException("Import decision script returned null " + pending.getToolCallId());
+            }
+            String recorded = String.valueOf(result.get(1));
+            return new DecisionClaim(((Number) result.getFirst()).longValue() == 1L,
+                    recorded.isEmpty() ? null : recorded);
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.warn("import committing decision script failed runId={} toolCallId={} attempt={}", runId,
+                    pending.getToolCallId(), attempt, ex);
+            throw new AiStateUnavailableException("Failed to atomically apply import decision "
+                    + pending.getToolCallId(), ex);
+        }
+    }
+
+    /**
+     * 提交成功后清除 guarded undo；仅 attempt 匹配才移除，缺失视为已清理。
+     */
+    public boolean clearImportCommittingUndo(String runId, String toolCallId, String attempt) {
+        if (StringUtils.isBlank(attempt)) {
+            return false;
+        }
+        try {
+            List<?> result = this.redis.execute(IMPORT_CLEAR_UNDO_SCRIPT,
+                    List.of(pendingKey(runId), importUndoKey(runId)), toolCallId, attempt,
+                    String.valueOf(ttlFor(runId).toMillis()));
+            if (result == null || result.isEmpty()) {
+                return false;
+            }
+            String outcome = result.size() < 2 ? "" : String.valueOf(result.get(1));
+            return ((Number) result.getFirst()).longValue() == 1L || "MISSING".equals(outcome);
+        } catch (Exception ex) {
+            log.warn("import undo marker clear failed runId={} toolCallId={} attempt={}", runId, toolCallId, attempt,
+                    ex);
+            throw new AiStateUnavailableException("Failed to clear import undo marker " + toolCallId, ex);
+        }
+    }
+
+    /**
+     * DB 提交失败后的 attempt+guard 受保护撤销：恢复原 PENDING 并删除 decided guard/undo。
+     */
+    public boolean undoImportCommitting(String runId, String toolCallId, String attempt) {
+        if (StringUtils.isBlank(attempt)) {
+            return false;
+        }
+        String guard;
+        try {
+            guard = decisionOf(runId, toolCallId);
+        } catch (RuntimeException ex) {
+            log.warn("import undo guard read failed runId={} toolCallId={}", runId, toolCallId, ex);
+            return false;
+        }
+        if (StringUtils.isBlank(guard)) {
+            return false;
+        }
+        try {
+            List<?> result = this.redis.execute(IMPORT_UNDO_COMMITTING_SCRIPT,
+                    List.of(pendingKey(runId), decidedKey(runId), importUndoKey(runId)),
+                    toolCallId, attempt, guard, String.valueOf(ttlFor(runId).toMillis()));
+            boolean undone = CollectionUtils.isNotEmpty(result)
+                    && ((Number) result.getFirst()).longValue() == 1L;
+            if (!undone) {
+                String outcome = CollectionUtils.size(result) < 2 ? "" : String.valueOf(result.get(1));
+                log.warn("import undo guarded script refused runId={} toolCallId={} attempt={} outcome={}",
+                        runId, toolCallId, attempt, outcome);
+            }
+            return undone;
+        } catch (Exception ex) {
+            log.warn("import undo script failed runId={} toolCallId={} attempt={}", runId, toolCallId, attempt, ex);
+            return false;
+        }
+    }
+
+    public String importUndoRaw(String runId, String toolCallId) {
+        Object raw;
+        try {
+            raw = this.redis.opsForHash().get(importUndoKey(runId), toolCallId);
+        } catch (Exception ex) {
+            log.warn("import undo marker read failed runId={} toolCallId={}", runId, toolCallId, ex);
+            throw new AiStateUnavailableException("Failed to read import undo marker " + toolCallId, ex);
+        }
+        return raw == null ? null : String.valueOf(raw);
+    }
+
+    public record ImportCommitLease(boolean acquired, String token, String attempt, List<String> fileIds,
+                                    String raw) {
+    }
+
+    /**
+     * 取得 per-run/tool 导入提交租约（覆盖 prepare→commit/finalize），并交由租约设施持续续约；
+     * 已有有效租约时返回持有者信息（attempt/fileIds）。
+     */
+    public ImportCommitLease tryAcquireImportCommitLease(String runId, String toolCallId, String attempt,
+                                                         List<String> fileIds, String token) {
+        if (StringUtils.isBlank(token)) {
+            throw new IllegalArgumentException("Import commit lease token is required");
+        }
+        LeaseService leases = requireImportCommitLeaseService();
+        Duration ttl = importCommitLeaseTtl();
+        String payload = importCommitLeasePayload(token, attempt, fileIds);
+        LeaseService.AcquireResult result;
+        try {
+            result = leases.acquire(importCommitLeaseKey(runId, toolCallId), ttl,
+                    encodeImportCommitLeaseOwner(payload));
+        } catch (RuntimeException ex) {
+            log.warn("import commit lease acquire failed runId={} toolCallId={} attempt={}", runId, toolCallId,
+                    attempt, ex);
+            throw new AiStateUnavailableException("Failed to acquire import commit lease " + toolCallId, ex);
+        }
+        if (result.outcome() == LeaseService.AcquireOutcome.UNAVAILABLE) {
+            log.warn("import commit lease unavailable runId={} toolCallId={}", runId, toolCallId);
+            throw new AiStateUnavailableException("Import commit lease facility unavailable " + toolCallId);
+        }
+        if (result.outcome() == LeaseService.AcquireOutcome.HELD_ELSEWHERE) {
+            return heldImportCommitLease(runId, toolCallId);
+        }
+        return acquiredImportCommitLease(leases, runId, toolCallId, attempt, fileIds, token, payload,
+                result.lease(), ttl);
+    }
+
+    private ImportCommitLease acquiredImportCommitLease(LeaseService leases, String runId, String toolCallId,
+                                                        String attempt, List<String> fileIds, String token,
+                                                        String payload, LeaseService.Lease lease, Duration ttl) {
+        if (lease == null) {
+            throw new AiStateUnavailableException("Import commit lease acquire returned null " + toolCallId);
+        }
+        AtomicBoolean alive = new AtomicBoolean(true);
+        Thread holder = Thread.currentThread();
+        BooleanSupplier liveness = () -> alive.get() && holder.isAlive();
+        try {
+            leases.markDriving(lease, liveness, RequestContextUtils.currentOrNull(), ttl);
+        } catch (RuntimeException ex) {
+            alive.set(false);
+            leases.isReleased(lease);
+            log.warn("import commit lease renewal start failed runId={} toolCallId={}", runId, toolCallId, ex);
+            throw new AiStateUnavailableException("Failed to start import commit lease renewal " + toolCallId, ex);
+        }
+        this.importCommitLeaseHandles.put(importCommitLeaseHandleKey(runId, toolCallId, token),
+                new ImportCommitLeaseHandle(lease, alive));
+        return new ImportCommitLease(true, token, attempt,
+                List.copyOf(CollectionUtils.emptyIfNull(fileIds)), payload);
+    }
+
+    private ImportCommitLease heldImportCommitLease(String runId, String toolCallId) {
+        String raw = importCommitLeaseRaw(runId, toolCallId);
+        return parseImportCommitLease(raw, false, null, null, List.of());
+    }
+
+    public boolean releaseImportCommitLease(String runId, String toolCallId, String token) {
+        if (StringUtils.isBlank(token)) {
+            return false;
+        }
+        ImportCommitLeaseHandle handle = this.importCommitLeaseHandles.remove(
+                importCommitLeaseHandleKey(runId, toolCallId, token));
+        if (handle == null) {
+            return false;
+        }
+        handle.alive().set(false);
+        try {
+            return requireImportCommitLeaseService().isReleased(handle.lease());
+        } catch (RuntimeException ex) {
+            log.warn("import commit lease release failed runId={} toolCallId={}", runId, toolCallId, ex);
+            return false;
+        }
+    }
+
+    public String importCommitLeaseRaw(String runId, String toolCallId) {
+        LeaseService leases = requireImportCommitLeaseService();
+        try {
+            Optional<LeaseService.Lease> current = leases.currentLease(importCommitLeaseKey(runId, toolCallId));
+            return current.map(lease -> decodeImportCommitLeaseOwner(lease.owner())).orElse(null);
+        } catch (RuntimeException ex) {
+            log.warn("import commit lease read failed runId={} toolCallId={}", runId, toolCallId, ex);
+            throw new AiStateUnavailableException("Failed to read import commit lease " + toolCallId, ex);
+        }
+    }
+
+    public boolean hasActiveImportCommitLease(String runId, String toolCallId) {
+        LeaseService leases = requireImportCommitLeaseService();
+        try {
+            return leases.isHeldStrict(importCommitLeaseKey(runId, toolCallId));
+        } catch (RuntimeException ex) {
+            log.warn("import commit lease liveness read failed runId={} toolCallId={}", runId, toolCallId, ex);
+            throw new AiStateUnavailableException("Failed to read import commit lease " + toolCallId, ex);
+        }
+    }
+
+    private String importCommitLeasePayload(String token, String attempt, List<String> fileIds) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("token", token);
+        payload.put("attempt", StringUtils.defaultString(attempt));
+        payload.put("fileIds", new ArrayList<>(CollectionUtils.emptyIfNull(fileIds)));
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(payload);
+        } catch (Exception ex) {
+            log.warn("import commit lease payload encode failed", ex);
+            throw new AiStateUnavailableException("Failed to encode import commit lease", ex);
+        }
+    }
+
+    private static String encodeImportCommitLeaseOwner(String payload) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(payload.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String decodeImportCommitLeaseOwner(String owner) {
+        if (StringUtils.isBlank(owner)) {
+            return null;
+        }
+        try {
+            return new String(Base64.getUrlDecoder().decode(owner), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException ex) {
+            log.warn("import commit lease owner decode failed", ex);
+            return null;
+        }
+    }
+
+    private ImportCommitLease parseImportCommitLease(String raw, boolean acquired, String token, String attempt,
+                                                     List<String> fileIds) {
+        if (StringUtils.isBlank(raw)) {
+            return new ImportCommitLease(acquired, token, attempt, List.copyOf(CollectionUtils.emptyIfNull(fileIds)),
+                    raw);
+        }
+        try {
+            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
+            String parsedToken = node == null ? null : StringUtils.trimToNull(node.path("token").asText(null));
+            String parsedAttempt = node == null ? null : StringUtils.trimToNull(node.path("attempt").asText(null));
+            List<String> parsedFiles = new ArrayList<>();
+            JsonNode filesNode = node == null ? null : node.get("fileIds");
+            if (filesNode != null && filesNode.isArray()) {
+                for (JsonNode item : filesNode) {
+                    String fileId = StringUtils.trimToNull(item.asText(null));
+                    if (fileId != null) {
+                        parsedFiles.add(fileId);
+                    }
+                }
+            }
+            return new ImportCommitLease(acquired, acquired ? parsedToken : null, parsedAttempt,
+                    List.copyOf(parsedFiles), raw);
+        } catch (Exception ex) {
+            log.warn("import commit lease payload unreadable", ex);
+            return new ImportCommitLease(acquired, acquired ? token : null, attempt,
+                    List.copyOf(CollectionUtils.emptyIfNull(fileIds)), raw);
+        }
+    }
+
+    private LeaseService requireImportCommitLeaseService() {
+        LeaseService leases = leaseService();
+        if (leases == null) {
+            throw new AiStateUnavailableException("Import commit lease service is unavailable");
+        }
+        return leases;
+    }
+
+    private static String importCommitLeaseHandleKey(String runId, String toolCallId, String token) {
+        return runId + "\0" + toolCallId + "\0" + token;
+    }
+
+    protected Duration importCommitLeaseTtl() {
+        Duration ttl = this.properties == null || this.properties.getLease() == null
+                ? null : this.properties.getLease().getResourceTtl();
+        return ttl == null || ttl.isZero() || ttl.isNegative() ? Duration.ofSeconds(60) : ttl;
     }
 
     /**

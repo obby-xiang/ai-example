@@ -442,6 +442,13 @@ public class ConfirmGate {
 
     private ToolPreflightService preflight;
 
+    private ImportSubmissionService importSubmissions;
+
+    @Autowired(required = false)
+    public void setImportSubmissionService(ImportSubmissionService importSubmissions) {
+        this.importSubmissions = importSubmissions;
+    }
+
     @Autowired(required = false)
     public void setPreflight(ToolPreflightService preflight) {
         this.preflight = preflight;
@@ -2141,11 +2148,13 @@ public class ConfirmGate {
         if (isKindMismatch(pending, PendingToolCall.KIND_CONFIRM, "confirm")) {
             return new Submission(Outcome.TOOL_KIND_MISMATCH, pending, false, null);
         }
+        Submission importDecision = handleImportDecision(runId, toolCallId, approved, pending, importSubmission);
+        if (importDecision != null) {
+            return importDecision;
+        }
         if (!PendingToolCall.PENDING.equals(pending.getStatus())) {
             return new Submission(Outcome.DUPLICATE, pending, false, null);
         }
-        // B2：claim 前批准路径加入取消检查 —— 取消已确认的轮次不得再被批准进入 claim/执行；
-        // 已 claim 的作业不回滚、不伪造未启动（claim 点保持既有线性化语义）。
         if (approved && isCancelConfirmed(runId)) {
             log.warn("confirm approval refused: run already cancelled runId={} toolCallId={} (no approve, no claim)",
                     runId, toolCallId);
@@ -2153,40 +2162,84 @@ public class ConfirmGate {
         }
         rejectUnexpectedImportSubmission(runId, pending, approved, importSubmission);
         rejectUnexpectedReviewSubmission(runId, pending, approved, reviewSubmission);
+        rejectReviewExportInput(runId, pending, approved, input);
+        ExportSubmission exportSubmission = prepareExportIfApproved(runId, pending, approved, input);
+        Submission reviewDecision = handleReviewSubmission(runId, pending, approved, reviewSubmission);
+        if (reviewDecision != null) {
+            return reviewDecision;
+        }
+        applyPendingDecision(runId, pending, approved, reason);
+        RunStore.DecisionClaim claim = applyDecisionClaim(runId, pending, exportSubmission);
+        if (claim != null && !claim.won()) {
+            return convergeOnDecided(runId, toolCallId, claim.recorded());
+        }
+        return completeDecision(runId, toolCallId, pending, approved, claim);
+    }
+
+    private Submission handleImportDecision(String runId, String toolCallId, boolean approved,
+                                            PendingToolCall pending, ImportPrepareSubmission importSubmission) {
+        if (!AiToolNames.START_PRECHECK.equals(pending.getName()) || !approved) {
+            return null;
+        }
+        if (pending.isCommitting()) {
+            return resolveImportCommitting(runId, toolCallId, pending, importSubmission);
+        }
+        if (PendingToolCall.APPROVED.equals(pending.getStatus()) && this.importSubmissions != null
+                && importSubmission != null) {
+            ImportSubmissionService.AcceptResult duplicate = this.importSubmissions.accept(runId, pending,
+                    importSubmission);
+            if (duplicate.outcome() == ImportSubmissionService.Outcome.IDEMPOTENT) {
+                return new Submission(Outcome.ACCEPTED, duplicate.pending(), false, null,
+                        maybeTriggerResume(runId, false));
+            }
+            return new Submission(Outcome.DUPLICATE, duplicate.pending(), false, null);
+        }
+        if (!PendingToolCall.PENDING.equals(pending.getStatus())) {
+            return null;
+        }
+        requireImportSubmission(runId, pending, importSubmission);
+        return submitImportApproval(runId, toolCallId, pending, importSubmission);
+    }
+
+    private static void rejectReviewExportInput(String runId, PendingToolCall pending, boolean approved,
+                                                ExportJobInput input) {
         if (approved && AiToolNames.START_REVIEW.equals(pending.getName()) && input != null) {
             log.warn("export input is not accepted for start_review runId={} toolCallId={}", runId,
                     pending.getToolCallId());
             throw new IllegalArgumentException("Export input is not accepted for start_review");
         }
-        ExportSubmission exportSubmission = null;
+    }
+
+    private ExportSubmission prepareExportIfApproved(String runId, PendingToolCall pending, boolean approved,
+                                                     ExportJobInput input) {
         if (approved && AiToolNames.START_EXPORT.equals(pending.getName())) {
-            exportSubmission = prepareExportConfirmation(runId, pending, input);
+            return prepareExportConfirmation(runId, pending, input);
         }
-        if (approved && AiToolNames.START_PRECHECK.equals(pending.getName())) {
-            requireImportSubmission(runId, pending, importSubmission);
-            verifyImportPrecheckConfirmation(runId, pending, importSubmission);
+        return null;
+    }
+
+    private Submission handleReviewSubmission(String runId, PendingToolCall pending, boolean approved,
+                                              ReviewSubmission reviewSubmission) {
+        if (!approved || !AiToolNames.START_REVIEW.equals(pending.getName())) {
+            return null;
         }
-        if (approved && AiToolNames.START_REVIEW.equals(pending.getName())) {
-            FrontendToolGuard.Verdict rejection = prepareStartReviewConfirmation(runId, pending, reviewSubmission);
-            if (rejection != null) {
-                return new Submission(Outcome.REJECTED, pending, false, rejection);
-            }
-        }
-        applyPendingDecision(runId, pending, approved, reason);
-        RunStore.DecisionClaim claim;
+        FrontendToolGuard.Verdict rejection = prepareStartReviewConfirmation(runId, pending, reviewSubmission);
+        return rejection == null ? null : new Submission(Outcome.REJECTED, pending, false, rejection);
+    }
+
+    private RunStore.DecisionClaim applyDecisionClaim(String runId, PendingToolCall pending,
+                                                      ExportSubmission exportSubmission) {
         if (exportSubmission != null) {
-            claim = this.store.tryApplyExportDecision(runId, pending,
+            return this.store.tryApplyExportDecision(runId, pending,
                     ExportFilterDraftStore.confirmedKey(runId, pending.getToolCallId()),
                     ExportFilterDraftStore.latestKey(exportSubmission.taskId()));
-        } else {
-            claim = this.store.tryApplyDecision(runId, pending);
         }
-        if (claim != null && !claim.won()) {
-            return convergeOnDecided(runId, toolCallId, claim.recorded());
-        }
+        return this.store.tryApplyDecision(runId, pending);
+    }
+
+    private Submission completeDecision(String runId, String toolCallId, PendingToolCall pending, boolean approved,
+                                        RunStore.DecisionClaim claim) {
         boolean woke;
-        // S5c-6：落库 → 发回执帧 → 唤醒，一次不可分割（顺序不可交换：唤醒会让等待方立刻产出
-        // "后果帧"，回执若晚于它就变成"工具结局先到、人的决策后到"，极端时晚于 done）。
         synchronized (submitLockFor(runId)) {
             if (claim == null) {
                 this.store.putPending(runId, pending);
@@ -2195,20 +2248,102 @@ public class ConfirmGate {
             woke = isSignalDelivered(runId, toolCallId);
         }
         afterDecisionReceipt(runId);
-        // ===== park 结算：拒绝也是"这张卡的结论" =====
-        // park 开启时整批 tool_start 已前移公布，而首张确认卡在 await 处直接穿出批循环
-        // （RunParkedException）—— 循环末尾的 emitOnce 永远不会执行。用户拒绝落在另一个请求/实例上，
-        // 若这里不结算，这条调用就永久停在"有 start、没有 end"，与"进程死在 start 与 end 之间"
-        // 在日志里不可区分，ai:observed 的对应 field 也永远空着。
-        // ① <b>只拒绝</b>：放行后由续跑的认领胜者（tryClaimExecution）结算，决策侧补会双发；
-        // ② <b>只 park</b>：park 关闭时等待线程在场，它接手后自会结算（同 submitFrontendResult /
-        //    dismiss 的判据）；
-        // ③ 必须在 submitLock <b>之外</b>（锁内不做 Redis 往返，理由同 submitFrontendResult）；
-        // ④ 与批循环/续跑认领的那一条由 ai:observed 的首写者仲裁（决策恰落在交接窗口时只发一条）。
+        if (!approved && AiToolNames.START_PRECHECK.equals(pending.getName())) {
+            cleanupRejectedImport(runId, pending.getToolCallId());
+        }
         if (!approved && canPublishRequestsAheadOfLoop()) {
             settleParkedToolCall(runId, pending, pending.getResultText());
         }
         return new Submission(Outcome.ACCEPTED, pending, woke, null, maybeTriggerResume(runId, woke));
+    }
+
+    private Submission submitImportApproval(String runId, String toolCallId, PendingToolCall pending,
+                                            ImportPrepareSubmission importSubmission) {
+        if (this.importSubmissions == null) {
+            throw new IllegalStateException("Import acceptance service is unavailable");
+        }
+        verifyImportPreparationBaseline(runId, pending, importSubmission);
+        ImportSubmissionService.AcceptResult result;
+        try {
+            result = this.importSubmissions.accept(runId, pending, importSubmission);
+        } catch (RuntimeException ex) {
+            if (!(ex instanceof ImportSubmissionService.ImportDecisionConflictException)) {
+                throw ex;
+            }
+            PendingToolCall current = this.store.pending(runId, toolCallId);
+            return new Submission(Outcome.DUPLICATE, current == null ? pending : current, false, null);
+        }
+        if (result.outcome() == ImportSubmissionService.Outcome.COMMITTED) {
+            return emitImportCommitted(runId, toolCallId, result.pending());
+        }
+        if (result.outcome() == ImportSubmissionService.Outcome.IDEMPOTENT) {
+            return new Submission(Outcome.ACCEPTED, result.pending(), false, null,
+                    maybeTriggerResume(runId, false));
+        }
+        return new Submission(Outcome.DUPLICATE, result.pending(), false, null);
+    }
+
+    private Submission resolveImportCommitting(String runId, String toolCallId, PendingToolCall pending,
+                                               ImportPrepareSubmission importSubmission) {
+        if (this.importSubmissions == null) {
+            throw new IllegalStateException("Import acceptance service is unavailable");
+        }
+        ImportSubmissionService.AcceptResult result = this.importSubmissions.accept(runId, pending,
+                importSubmission);
+        if (result.outcome() == ImportSubmissionService.Outcome.IDEMPOTENT) {
+            return new Submission(Outcome.ACCEPTED, result.pending(), false, null,
+                    maybeTriggerResume(runId, false));
+        }
+        if (result.outcome() == ImportSubmissionService.Outcome.COMMITTED) {
+            return emitImportCommitted(runId, toolCallId, result.pending());
+        }
+        return new Submission(Outcome.DUPLICATE, result.pending(), false, null);
+    }
+
+    private Submission emitImportCommitted(String runId, String toolCallId, PendingToolCall pending) {
+        markDecisionRecoveryDue(runId);
+        boolean woke;
+        synchronized (submitLockFor(runId)) {
+            this.registry.of(runId).confirmDecision(pending, "approve", pending.getReason(), 0L);
+            woke = isSignalDelivered(runId, toolCallId);
+        }
+        afterDecisionReceipt(runId);
+        return new Submission(Outcome.ACCEPTED, pending, woke, null, maybeTriggerResume(runId, woke));
+    }
+
+    private void cleanupRejectedImport(String runId, String toolCallId) {
+        if (this.importSubmissions == null) {
+            return;
+        }
+        try {
+            this.importSubmissions.cleanupToolCandidates(runId, toolCallId);
+        } catch (RuntimeException ex) {
+            log.warn("import candidate cleanup after rejection failed runId={} toolCallId={}", runId, toolCallId,
+                    ex);
+        }
+    }
+
+    private void verifyImportPreparationBaseline(String runId, PendingToolCall pending,
+                                                 ImportPrepareSubmission importSubmission) {
+        if (this.preflight == null) {
+            this.importSubmissions.cleanupRejectedSubmission(runId, pending.getToolCallId(), importSubmission);
+            log.warn("import preflight service is unavailable before approval; confirmation refused runId={} toolCallId={}",
+                    runId, pending.getToolCallId());
+            throw new IllegalArgumentException("Import preflight is unavailable; confirmation refused");
+        }
+        RunSnapshot snapshot = this.store.get(runId);
+        AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
+        Map<String, Object> stored = pending.getPreflight();
+        Object storedHash = stored == null ? null : stored.get("reportHash");
+        ToolPreflightService.PreflightReport preparation = this.preflight.inspectStartPrecheckPreparation(
+                pending.getArguments(), context);
+        if (preparation == null || !preparation.pass() || storedHash == null
+                || ObjectUtils.notEqual(String.valueOf(storedHash), preparation.reportHash())) {
+            this.importSubmissions.cleanupRejectedSubmission(runId, pending.getToolCallId(), importSubmission);
+            log.warn("import preparation baseline changed before approval; confirmation refused runId={} toolCallId={}",
+                    runId, pending.getToolCallId());
+            throw new IllegalArgumentException("Import preparation baseline changed; confirmation must be refreshed");
+        }
     }
 
     private void applyPendingDecision(String runId, PendingToolCall pending, boolean approved, String reason) {
@@ -2438,52 +2573,6 @@ public class ConfirmGate {
         log.warn("import submission is required when approving start_precheck runId={} toolCallId={}",
                 runId, pending.getToolCallId());
         throw new IllegalArgumentException("Import submission is required when approving start_precheck");
-    }
-
-    /**
-     * 导入准备卡的批准前两段复核：先复核准备基线（任务/步骤/排序完整选择集/冲突事实）与挂起时一致；
-     * 再执行完整启动预检（每个 defCode 恰好一个 UPLOAD，读取 storageKey/@Version/sha256/size 计算
-     * launchFactsHash），并在同一次读取内校验/规范化审批随带的 {@code importSubmission}。
-     * 卡内上传/替换合法（不影响准备基线）；两段都通过后把本次 launchFactsHash 与规范化
-     * submission 写入同一 {@code pending.preflight}，供执行前复核、JobService 行锁复核与历史恢复使用。
-     */
-    private void verifyImportPrecheckConfirmation(String runId, PendingToolCall pending,
-                                                  ImportPrepareSubmission importSubmission) {
-        if (this.preflight == null) {
-            log.warn("import preflight service is unavailable before approval; confirmation refused runId={} toolCallId={}",
-                    runId, pending.getToolCallId());
-            throw new IllegalArgumentException("Import preflight is unavailable; confirmation refused");
-        }
-        RunSnapshot snapshot = this.store.get(runId);
-        AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
-        Map<String, Object> stored = pending.getPreflight();
-        Object storedHash = stored == null ? null : stored.get("reportHash");
-        ToolPreflightService.PreflightReport preparation = this.preflight.inspectStartPrecheckPreparation(
-                pending.getArguments(), context);
-        if (preparation == null || !preparation.pass() || storedHash == null
-                || ObjectUtils.notEqual(String.valueOf(storedHash), preparation.reportHash())) {
-            log.warn("import preparation baseline changed before approval; confirmation refused runId={} toolCallId={}",
-                    runId, pending.getToolCallId());
-            throw new IllegalArgumentException("Import preparation baseline changed; confirmation must be refreshed");
-        }
-        ToolPreflightService.ImportLaunchInspection inspection = this.preflight.inspectStartPrecheckLaunch(
-                pending.getArguments(), context, importSubmission);
-        ToolPreflightService.PreflightReport launch = inspection == null ? null : inspection.report();
-        if (launch == null || !launch.pass()) {
-            log.warn("import launch precheck failed before approval; confirmation refused runId={} toolCallId={}",
-                    runId, pending.getToolCallId());
-            throw new IllegalArgumentException("Import launch precheck failed; confirmation must be refreshed");
-        }
-        if (inspection.submission() == null) {
-            log.warn("import submission was not normalized before approval; confirmation refused runId={} toolCallId={}",
-                    runId, pending.getToolCallId());
-            throw new IllegalArgumentException("Import submission could not be normalized; confirmation must be refreshed");
-        }
-        Map<String, Object> storedPreflight = new LinkedHashMap<>(launch.asMap());
-        storedPreflight.put("submission", inspection.submission().toWhitelistMap());
-        pending.setPreflight(storedPreflight);
-        log.info("import launch facts verified and recorded on pending runId={} toolCallId={} launchFactsHash={}",
-                runId, pending.getToolCallId(), launch.reportHash());
     }
 
     private ExportSubmission writeExportSubmission(String runId, PendingToolCall pending, ExportJobInput input,
