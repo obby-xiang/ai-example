@@ -917,6 +917,51 @@
           "reason": "提交官逐文件逐 hunk 复核最终暂存区 14 文件（6 v4 covered + 7 测试排除 + ledger）：3 生产与已批准复审/终审 APPROVED 一致，测试与方案/设计/§56 一致；核对 red-fix1.log 5/5、green-fix1-1.log 70/0/0/0、final-export.log 199/0/0/0 BUILD SUCCESS（含真实 Redis 9/9）、final-import-adjacent.log 82/0/0/0 BUILD SUCCESS；IDEA Formatter 3 文件、IDEA Maven compile 422 源文件 exit_code=0；真实模型/浏览器/HTTP/SSE/MySQL/Cluster/多实例/崩溃恢复/全量测试/IDEA Inspect/CI 等 NOT_RUN 保留；ledger 指纹与最终暂存一致（sha256:aa6dcc21...）。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:361b0cbb080494a73c90940222b659b64b6219a3a30146db76bec6ec1d1f12c5",
+      "status": "reviewed",
+      "reason": "提交官 agent-301（DeepSeek/deepseek-flash）逐 hunk 复核最终暂存区唯一 covered 文件 docs/test-cases/ai-conversation-create-task.md：仅末尾追加 §57（§1-§56 未改、0 删除），记录基线 2adabc07 后真实 DeepSeek 模型 + Chromium 定向回归；按 export-real-browser/k3-evidence-review.md 与 report.md 登记为 6/6 场景 PASS、共 168 项检查 = 167 PASS + 1 NOTE（F5 两条空 events 重连，不计 PASS），未将 NOTE 计为 PASS、未外推全部检查通过；包含 SUCCESS-1/2/3 各 35 PASS、job #1858/#1859/#1860 COMPLETED errorCount 0、draft/confirmed/latest 一致与 revision 1→2/owner/sequence、REJECT 20 PASS、STOP 19 PASS、REFRESH 23 PASS+1 NOTE、后端 WARN 0/ERROR 0、pageerror/console 0、健康与端口清理，以及重复提交/guard-lost/Redis 故障/Cluster/MySQL/崩溃恢复/全量/CI 等 NOT_RUN；本批仅文档与 ledger，无生产/测试代码/配置变更，worktree 在提交前 clean 且未起服务/未用 CU/子 agent。",
+      "reviewedAt": "2026-12-31T14:01:20+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅末尾追加 §57（+35 行、0 删除、0 改旧行），§1-§56 未变；§57.1 登记环境/启动：HEAD jar、固定 H2 htax、8081/5202、Redis 6379、DeepSeek deepseek/deepseek-flash、keyRef ENV、Flyway 12 up to date、Tomcat 8081、provider assembled、健康 available/keyRef/redis、前端与 tools 200、后端 WARN 0/ERROR 0、pageerror/console 0、端口无 LISTEN 与 worktree clean；§57.2 登记正式 6/6 场景 PASS 与 168 项检查=167 PASS+1 NOTE（F5 空 events 重连，不计 PASS），成功三轮 task/run/job #1858/#1859/#1860 COMPLETED errorCount 0、批准前 PENDING/SUSPENDED 与无 confirmed/latest、批准后 draft/confirmed/latest 一致与 revision 1→2、owner/sequence、submittedValues/只读卡/done；REJECT 20/20、STOP 19/19、REFRESH 23/23+1 NOTE 与本地草稿恢复不视为已提交；§57.3 登记重复提交、guard-lost、Redis 故障、崩溃恢复、Cluster/多实例、MySQL、故障注入、非 Chromium、全量测试/lint/build/E2E/CI 等 NOT_RUN 与过程登记；使用 <EVIDENCE> 占位与仓内相对路径，无本机绝对路径或用户名。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅追加测试文档 §57 与 ledger，未改 pom.xml、package.json、锁文件或任何源码，无新增/升级依赖；§57 登记的真实回归复用既有 Playwright/Chromium、deepseek/deepseek-flash 模型、固定 htax 库与 Redis 6379，未引入新库或替代实现。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无 Java 源码变更，不涉及方法规模、命名、注解、格式化或编译状态；本批仅登记既有导出原子受理 6/6 场景与 job #1858/#1859/#1860 结果，未改任何 Java 文件，无需 IDEA Reformat 或编译门禁。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "无生产日志、异常处理或配置代码变更；§57.1 如实记录后端全量 578 行日志 WARN 0/ERROR 0（INFO 560）、无 FlywayException/Schema-validation/AI_KEY_MISSING/Connection refused、前端无 Vite/代理错误、浏览器 pageerror 0/console error 0，未修改生产日志或异常分支。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无前端组件、文案或交互代码变更；§57 仅记录真实 Chromium 中导出筛选卡在批准前编辑但未受理、批准后只读卡与 submittedValues 保留、拒绝/停止/按 F5 后本地未提交草稿恢复且不视为已提交等验收结果，未修改卡面、导出或已决卡提示。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "无协议、SSE、Redis 或并发实现变更；§57 只读核对 draft/confirmed/latest 一致、revision 1→2、latest ownerRunId/ownerToolCallId/sequence、pending/decided、TTL 与拒绝/停止保持 draft 不变；重复提交、真实 guard-lost/Redis 故障、Cluster/多实例与崩溃恢复明确 NOT_RUN，未修改协议或并发代码。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无 UTF-8 编解码、SSE 帧解析或截断实现变更；§57 为 UTF-8 中文文档且使用 <EVIDENCE> 占位与仓内相对路径，无本机绝对路径或用户名；记录原始 SSE 连接与 F5 空 events 重连如实计为 NOTE，未修改流解析、代理对或字素处理实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官逐 hunk 复核最终暂存区唯一 covered 文档 §57（+35 行、0 删除）及 ledger 末尾追加 1 条；依据 export-real-browser/k3-evidence-review.md（APPROVED）与 report.md 将口径固定为 6/6 场景 PASS、168 项检查=167 PASS+1 NOTE（F5 空 events 重连，不计 PASS），未将 NOTE 计为 PASS、未外推全部检查通过，未发现产品缺陷；核对成功三轮 job #1858/#1859/#1860 COMPLETED errorCount 0、REJECT 20/20、STOP 19/19、REFRESH 23/23+1 NOTE、后端 WARN 0/ERROR 0、pageerror/console 0、健康与端口清理；NOT_RUN（重复提交、guard-lost、Redis 故障、崩溃恢复、Cluster/多实例、MySQL、故障注入、非 Chromium、全量测试/lint/build/E2E/CI）如实保留；本批无生产/测试/配置变化，指纹 sha256:361b0cbb... 与最终暂存一致。"
+        }
+      }
     }
   ]
 }

@@ -1565,3 +1565,38 @@
 - 真实 Redis Cluster/多实例随机路由/滚动部署/扩缩容/基础设施故障注入/进程崩溃、强杀、租约过期接管恢复：**NOT_RUN**。
 - 全量前后端测试、前端 lint/build/typecheck/E2E、`mvn clean`：**NOT_RUN**；IDEA Inspect Code、Checkstyle/PMD、GitHub Workflow/CI 状态：**NOT_RUN**。
 - 既有未修复基线 `DefinitionSelectionFormSettlementTest` 3F/1E 未修复、未计入本批通过；其余未运行测试类未纳入本批结论。
+
+
+## 57. 导出原子受理真实模型 + Chromium 回归（ai-submission-data-boundary Task3，2026-12-31）
+
+本节登记基线 `2adabc07620f9ce326b847ae1b69aa9e00fe793b`（提交“重构导出筛选确认值原子受理”）后的真实 DeepSeek 模型 + 真实 Chromium（Playwright headless）定向回归。证据目录 `<EVIDENCE>/export-real-browser/`（`report.md`、`summary.json`、`logs/`、`rounds/`）；施工/审查证据：`<EVIDENCE>/export-real-browser/report.md`、`<EVIDENCE>/export-real-browser/k3-evidence-review.md`（APPROVED）。`<EVIDENCE>` 为仓外证据占位，提交文档不写本机绝对路径。
+
+### 57.1 环境与启动核查
+
+- 按 `AGENTS.md` 与 `docs/delivery/local-real-model.md`：当前 HEAD jar 由 IDEA Maven `-o -q -s maven-settings.xml -DskipTests package` 构建（禁止 clean）；固定 H2 htax 库、后端 8081、前端 5202、Redis 127.0.0.1:6379、真实 DeepSeek `deepseek`/`deepseek-flash`、`keyRef=ENV`。
+- 启动前 8081/5202 无 LISTEN，Redis 6379 由既有进程监听未启停；后端日志 578 行含默认 profile、指定 htax JDBC、`Successfully validated 12 migrations`、`Schema "PUBLIC" is up to date`、`Tomcat started on port 8081`、`Started ConfigMgrApplication`、`AI provider runtime assembled provider=deepseek model=deepseek-flash`；无 `FlywayException`/Schema-validation/`AI_KEY_MISSING`/`Connection refused`。
+- 健康 `available:true`、`code:AI_AVAILABLE`、`model:deepseek-flash`、provider `deepseek`、`keyRef:"ENV"`、`redis.available:true`；前端 `/` 与代理 `/api/ai/tools` 均 200；前端日志 `VITE v6.4.4 ready` 且无 Vite/代理错误。
+- 运行期后端全量日志 **WARN 0、ERROR 0**（INFO 560）；全部正式轮次浏览器 **pageerror 0、console error 0**。
+- 结束时停止本任务后端/前端，经 `netstat` 确认 8081/5202 无 LISTEN；Redis 既有进程未触碰；worktree 保持 clean。
+
+### 57.2 正式轮次结果（6/6 场景 PASS，168 项检查 = 167 PASS + 1 NOTE）
+
+| 轮次 | 场景与任务/run | 结果摘要 | 证据 |
+| --- | --- | --- | --- |
+| SUCCESS-1 | 导出批准成功；task `2339` / run `51806524-1bf7-43e8-bd99-a5630615981f` / toolCall `host-start-export-51806524-1bf7-43e8-bd99-a5630615981f-2339` | **35/35 PASS**；批准前 pending `PENDING`、run `SUSPENDED`、draft revision `1`、无 confirmed/latest；UI 编辑 `0021` 后 Redis draft 与 pending/run 不变；批准 200 后 draft/confirmed/latest 一致、revision `1→2`、latest ownerRunId/ownerToolCallId/sequence `1` 正确、TTL > 0、pending `APPROVED`/outcome `ok`、decided guard `APPROVED|...`；export job **`1858` COMPLETED errorCount 0**；submittedValues 保留、只读卡无 submit/cancel、最终 done | `rounds/SUCCESS-1/` |
+| SUCCESS-2 | task `2340` / run `383962ad-e3df-4807-9c40-73d230717257` | **35/35 PASS**；同口径，export job **`1859` COMPLETED errorCount 0** | `rounds/SUCCESS-2/` |
+| SUCCESS-3 | task `2341` / run `d4dad31f-9824-4b85-ad55-209c93d1ea8d` | **35/35 PASS**；同口径，export job **`1860` COMPLETED errorCount 0** | `rounds/SUCCESS-3/` |
+| BOUNDARY-REJECT | 批准前编辑后点击筛选卡取消（拒绝决策）；task `2342` | **20/20 PASS**；confirm 200 approved=false；pending `REJECTED`/executed false、decided guard `REJECTED|...`；draft raw/revision/items 不变（rev1）；无 confirmed/latest、无 submittedValues、无新导出作业 | `rounds/BOUNDARY-REJECT/` |
+| BOUNDARY-STOP | 批准前编辑后点击停止；task `2344` | **19/19 PASS**；`/api/ai/cancel` 200；pending `CANCELLED`/executed false、decided guard `CANCELLED|...`；draft 不变（rev1）；无 confirmed/latest、无 submittedValues、无新导出作业 | `rounds/BOUNDARY-STOP/` |
+| BOUNDARY-REFRESH | 批准前编辑后 F5 reload，再取消收口；task `2346` | **23/23 PASS + 1 NOTE**；reload 后筛选卡可见可编辑、pending `PENDING`/run `SUSPENDED`、draft rev1 原文/items 不变、无 confirmed/latest/无 submittedValues；本地未提交草稿 `0021` 恢复在可编辑卡中且不视为已提交；取消后 pending `REJECTED`、仍无 confirmed/latest 且 draft 不变 | `rounds/BOUNDARY-REFRESH/` |
+
+- 计数口径（K3 审核确认）：**6/6 场景 PASS，共 168 项检查 = 167 PASS + 1 项 NOTE（F5 两条空 `events` 重连，不计 PASS），未发现产品缺陷**；未将 NOTE 计为 PASS、未外推全部检查通过。各轮 35×3 + 20 + 19 + 23 = 167 PASS，F5 的 1 项 NOTE 对应 `conn-10-events`/`conn-12-events` 空重连流（status 200、complete=true、无回放帧），原始空连接文件与 manifest 保留。
+- 每轮保留只读 Redis/API 快照、作业状态 JSON、history 原文、原始 SSE 连接文件（`*-conn-*.txt`、`*-sse-capture.json`）与截图；顶层汇总 `<EVIDENCE>/export-real-browser/summary.json`。
+
+### 57.3 NOT_RUN 与边界
+
+- 重复提交同一 `toolCallId`：**NOT_RUN**（真实浏览器筛选卡提交后进入只读/提交中状态，每个 `toolCallId` 仅 1 次 `/api/ai/confirm`；未用脚本直接调用 confirm 或改 Redis/guard 伪造）。
+- 真实 guard-lost、真实 Redis 故障、进程崩溃/强杀/租约过期及恢复、真实 Redis Cluster/多实例/随机路由/滚动部署：**NOT_RUN**（未通过改 Redis/guard/DB 伪造）。
+- 真实 MySQL/业务库（本回归使用固定 H2 htax 库）、真实 HTTP/SSE 网络故障注入、非 Chromium 浏览器：**NOT_RUN**。
+- 全量后端/前端测试、lint、build、E2E、GitHub Workflow/CI：**NOT_RUN**；以上定向真实回归结果不外推为全量、Cluster、MySQL 或 CI 通过。
+- 过程登记：验证脚本个别断言/采集口径修正后重跑，最终正式轮次以上述结果为准；固定 htax 库保留测试任务/作业记录，未手工清理 DB/Redis。
