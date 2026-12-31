@@ -1556,4 +1556,113 @@ class TranscriptEntriesTest {
 				PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT, resultText);
 	}
 
+	@Test
+	void acceptedFailedBlockedUnknownMatrixProjectsThroughSettledStatusesAndStatesFrom() throws Exception {
+		List<PendingToolCall> pendings = new ArrayList<>();
+		for (String outcome : List.of(ToolOutcome.FAILED.wire(), ToolOutcome.BLOCKED.wire(),
+				ToolOutcome.UNKNOWN.wire())) {
+			PendingToolCall gf = frontendResult("{\"defCodes\":[\"A\"]}",
+				PendingToolCall.FRONTEND_RESULT, outcome);
+			gf.setToolCallId("gf-" + outcome);
+			pendings.add(gf);
+
+			PendingToolCall export = exportConfirmation(completeExportArguments());
+			export.setToolCallId("export-" + outcome);
+			export.setStatus(PendingToolCall.APPROVED);
+			export.setExecuted(true);
+			export.setOutcome(outcome);
+			pendings.add(export);
+
+			PendingToolCall precheck = importConfirmation(importSubmission());
+			precheck.setToolCallId("precheck-" + outcome);
+			precheck.setStatus(PendingToolCall.APPROVED);
+			precheck.setExecuted(true);
+			precheck.setOutcome(outcome);
+			pendings.add(precheck);
+
+			Map<String, Object> preflight = startReviewPreflight();
+			preflight.put("submission", Map.of("reviewerId", "102"));
+			PendingToolCall review = startReviewConfirmation(preflight);
+			review.setToolCallId("review-" + outcome);
+			review.setStatus(PendingToolCall.APPROVED);
+			review.setExecuted(true);
+			review.setOutcome(outcome);
+			pendings.add(review);
+		}
+
+		Map<String, String> statuses = TranscriptEntries.settledStatuses(pendings, id -> false);
+		Map<String, Object> states = TranscriptEntries.statesFrom(pendings, statuses);
+
+		for (String outcome : List.of(ToolOutcome.FAILED.wire(), ToolOutcome.BLOCKED.wire(),
+				ToolOutcome.UNKNOWN.wire())) {
+			String expectedConfirmStatus = ToolOutcome.BLOCKED.wire().equals(outcome)
+				? PendingToolCall.BLOCKED : PendingToolCall.EXECUTED;
+
+			String gfId = "gf-" + outcome;
+			assertThat(statuses.get(gfId)).isEqualTo(PendingToolCall.FRONTEND_RESULT);
+			Map<String, Object> gfState = castMap(states.get(gfId));
+			assertThat(gfState).containsEntry("status", PendingToolCall.FRONTEND_RESULT)
+				.containsEntry("outcome", outcome)
+				.containsEntry("kind", PendingToolCall.KIND_FRONTEND)
+				.containsEntry("submittedValues", "{\"defCodes\":[\"A\"]}")
+				.containsEntry("transcriptSegmentRequired", true)
+				.doesNotContainKey("decision");
+
+			String exportId = "export-" + outcome;
+			assertThat(statuses.get(exportId)).as("export %s", outcome).isEqualTo(expectedConfirmStatus);
+			Map<String, Object> exportState = castMap(states.get(exportId));
+			assertThat(exportState).containsEntry("status", expectedConfirmStatus)
+				.containsEntry("outcome", outcome)
+				.containsEntry("decision", "approved")
+				.containsKey("submittedValues");
+			assertThat(confirmedProjection(exportState).get("fingerprint").asText()).isEqualTo("sha256:abc");
+
+			String precheckId = "precheck-" + outcome;
+			assertThat(statuses.get(precheckId)).isEqualTo(expectedConfirmStatus);
+			Map<String, Object> precheckState = castMap(states.get(precheckId));
+			assertThat(precheckState).containsEntry("status", expectedConfirmStatus)
+				.containsEntry("outcome", outcome)
+				.containsEntry("decision", "approved")
+				.containsKey("submittedValues");
+			assertThat(confirmedProjection(precheckState).get("mode").asText()).isEqualTo("EXCEL");
+			assertThat(confirmedProjection(precheckState).get("defCodes").get(0).asText()).isEqualTo("COUNTRY");
+
+			String reviewId = "review-" + outcome;
+			assertThat(statuses.get(reviewId)).isEqualTo(expectedConfirmStatus);
+			Map<String, Object> reviewState = castMap(states.get(reviewId));
+			assertThat(reviewState).containsEntry("status", expectedConfirmStatus)
+				.containsEntry("outcome", outcome)
+				.containsEntry("decision", "approved")
+				.doesNotContainKey("submittedValues");
+			assertThat(castMap(reviewState.get("preflight")).get("submission"))
+				.isEqualTo(Map.of("reviewerId", "102"));
+		}
+	}
+
+	@Test
+	void contextMismatchPendingProjectsExactSettledHistoryShapeWithoutVisibleSegment() {
+		PendingToolCall mismatch = importConfirmation(importSubmission());
+		mismatch.setStatus(PendingToolCall.REJECTED_ARGUMENTS);
+		mismatch.setOutcome(ToolOutcome.REJECTED.wire());
+		mismatch.setCode(ErrorCodes.TASK_CONTEXT_MISMATCH);
+		mismatch.setReason(ErrorCodes.TASK_CONTEXT_MISMATCH);
+		mismatch.setTranscriptSegmentRequired(false);
+		mismatch.setExecuted(false);
+		mismatch.setResultText("TASK_CONTEXT_MISMATCH：本次调用未执行");
+
+		Map<String, String> statuses = TranscriptEntries.settledStatuses(List.of(mismatch), id -> false);
+		Map<String, Object> states = TranscriptEntries.statesFrom(List.of(mismatch), statuses);
+
+		assertThat(statuses).containsEntry("host-start-precheck-run-7-7", PendingToolCall.REJECTED_ARGUMENTS);
+		assertThat(TranscriptEntries.isSettledContextMismatch(mismatch)).isTrue();
+		assertThat(mismatch.isExecuted()).isFalse();
+		Map<String, Object> state = castMap(states.get("host-start-precheck-run-7-7"));
+		assertThat(state).containsEntry("status", PendingToolCall.REJECTED_ARGUMENTS)
+			.containsEntry("outcome", ToolOutcome.REJECTED.wire())
+			.containsEntry("code", ErrorCodes.TASK_CONTEXT_MISMATCH)
+			.containsEntry("decision", "rejected")
+			.containsEntry("transcriptSegmentRequired", false)
+			.doesNotContainKey("submittedValues");
+	}
+
 }

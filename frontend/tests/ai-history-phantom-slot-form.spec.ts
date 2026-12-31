@@ -10,19 +10,34 @@
  * <p>判据只认"工具名 + 错误码"：其它拒绝仍要给用户一张"为什么没执行"的卡。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
+import AiPanel from '@/components/AiPanel/AiPanel.vue'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { isSystemRejectPhantom } from '@/utils/parts'
 import type { ToolPart } from '@/types/ai'
 
 const api = vi.hoisted(() => ({
+  health: vi.fn(),
   history: vi.fn(),
   runsCurrent: vi.fn(),
-  getContext: vi.fn()
+  getContext: vi.fn(),
+  confirm: vi.fn(),
+  cancel: vi.fn(),
+  deleteHistory: vi.fn(),
+  frontendToolResult: vi.fn(),
+  chat: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
+
+vi.mock('@/utils/markdown', async (importOriginal) => ({
+  ...(await importOriginal<object>()) as object,
+  renderMermaidSvg: () => Promise.resolve(null),
+  setStreamFlushHandler: () => undefined
+}))
 
 function toolParts(messages: Array<{ parts: Array<{ kind: string }> }>): ToolPart[] {
   return messages.flatMap((message) => message.parts.filter((part): part is ToolPart => part.kind === 'tool'))
@@ -45,6 +60,12 @@ beforeEach(() => {
     archiveMaxSeq: '0'
   })
   api.getContext.mockResolvedValue({ source: 'none' })
+  api.health.mockResolvedValue({ available: true })
+  api.confirm.mockResolvedValue({ accepted: true, duplicate: false })
+  api.cancel.mockResolvedValue({})
+  api.deleteHistory.mockResolvedValue({})
+  api.frontendToolResult.mockResolvedValue({ accepted: true, duplicate: false })
+  api.chat.mockImplementation(() => new Promise(() => {}))
   installIdentityFixture()
 })
 
@@ -244,5 +265,110 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
     expect(parts[0].userTextCode).toBe('TASK_CONTEXT_MISMATCH')
     expect(parts[2].userTextCode).toBe('TASK_CONTEXT_MISMATCH')
     expect(parts[1].result).toBe('已触发下载')
+  })
+})
+
+describe('R2 面板级：FORM 两码 + 正常卡 + 已结算 mismatch 同 fixture 的 AiPanel DOM 对照', () => {
+  const mismatchFormSchema = {
+    purpose: 'SELECT_DEFINITIONS',
+    title: '选择配置项',
+    fields: [{
+      key: 'defCodes',
+      label: '配置项',
+      type: 'multi_select',
+      required: true,
+      options: [{ value: 'A', label: '甲' }, { value: 'B', label: '乙' }],
+      defaultValue: []
+    }]
+  }
+
+  it('按 toolCallId 断言：两码无 DOM 卡、正常卡保留、mismatch 原只读表单布局且无操作按钮', async () => {
+    api.history.mockResolvedValue({
+      sessionId: 'sess-phantom-dom',
+      count: 5,
+      messages: [
+        { type: 'USER', text: '继续当前任务' },
+        {
+          type: 'ASSISTANT',
+          text: '',
+          toolCalls: [
+            { id: 'form-slot-known', name: 'generative_form', arguments: JSON.stringify({ form: mismatchFormSchema }) },
+            { id: 'form-schema-rejected', name: 'generative_form', arguments: '{"form":{"scenario":"REPORT"}}' },
+            { id: 'normal-tool', name: 'download_export_files', arguments: '{"taskId":7,"defCodes":["CURRENCY"]}' },
+            { id: 'mismatch-form', name: 'generative_form', arguments: JSON.stringify({ form: mismatchFormSchema }) }
+          ],
+          toolCallStates: {
+            'form-slot-known': {
+              status: 'REJECTED_ARGUMENTS',
+              outcome: 'rejected',
+              code: 'FORM_SLOTS_ALREADY_KNOWN',
+              kind: 'FRONTEND'
+            },
+            'form-schema-rejected': {
+              status: 'REJECTED_ARGUMENTS',
+              outcome: 'rejected',
+              code: 'FORM_SCHEMA_REJECTED',
+              kind: 'FRONTEND'
+            },
+            'normal-tool': { status: 'FRONTEND_RESULT', outcome: 'ok', kind: 'FRONTEND' },
+            'mismatch-form': {
+              status: 'REJECTED_ARGUMENTS',
+              outcome: 'rejected',
+              code: 'TASK_CONTEXT_MISMATCH',
+              reason: 'TASK_CONTEXT_MISMATCH',
+              kind: 'FRONTEND',
+              transcriptSegmentRequired: false
+            }
+          }
+        },
+        {
+          type: 'TOOL',
+          text: '',
+          toolResponses: [
+            { id: 'form-slot-known', name: 'generative_form', responseData: 'FORM_SLOTS_ALREADY_KNOWN：已确定配置项' },
+            { id: 'form-schema-rejected', name: 'generative_form', responseData: 'FORM_SCHEMA_REJECTED：schema 未过白名单' },
+            { id: 'normal-tool', name: 'download_export_files', responseData: '已触发下载' },
+            { id: 'mismatch-form', name: 'generative_form', responseData: '{"outcome":"rejected","code":"TASK_CONTEXT_MISMATCH","message":"本次未执行"}' }
+          ]
+        }
+      ]
+    })
+
+    const store = useAiStore()
+    store.sessionId = 'sess-phantom-dom'
+    await store.loadHistory()
+    expect(store.historyError).toBeNull()
+    expect(toolParts(store.messages as unknown as Array<{ parts: Array<{ kind: string }> }>).map((part) => part.toolCallId))
+      .toEqual(['normal-tool', 'mismatch-form'])
+
+    const wrapper = mount(AiPanel, { global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    await flushPromises()
+
+    // 两码：DOM 中没有任何对应 toolCallId 的卡或段。
+    expect(wrapper.find('[data-testid*="form-slot-known"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid*="form-schema-rejected"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('FORM_SLOTS_ALREADY_KNOWN')
+    expect(wrapper.text()).not.toContain('FORM_SCHEMA_REJECTED')
+
+    // 正常工具卡保留：卡体与输出非空。
+    expect(wrapper.find('[data-testid="tool-card-normal-tool"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="args-rows-normal-tool"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="args-rows-normal-tool"]').text()).toContain('CURRENCY')
+    expect(wrapper.get('[data-testid="tool-card-normal-tool"] [data-testid="tool-output-text"]').text()).toContain('已触发下载')
+
+    // mismatch：原只读表单布局保留，已失效中性徽标，无交互入口。
+    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="card-title-mismatch-form"]').exists()).toBe(true)
+    const badge = wrapper.get('[data-testid="ro-badge-mismatch-form"]')
+    expect(badge.text()).toContain('已失效')
+    expect(badge.classes()).toContain('text-[#57606a]')
+    expect(wrapper.find('[data-testid="ro-body-mismatch-form"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ro-form-mismatch-form"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gf-cancel"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })

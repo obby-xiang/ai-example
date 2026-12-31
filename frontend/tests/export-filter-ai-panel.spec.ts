@@ -24,7 +24,7 @@ const api = vi.hoisted(() => ({
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
 const taxUnitApi = vi.hoisted(() => ({ list: vi.fn() }))
-const prepareTasksApi = vi.hoisted(() => ({ getTask: vi.fn(), getFiles: vi.fn() }))
+const prepareTasksApi = vi.hoisted(() => ({ getTask: vi.fn(), getFiles: vi.fn(), uploadFile: vi.fn() }))
 const prepareDefinitionsApi = vi.hoisted(() => ({ listDefinitions: vi.fn() }))
 vi.mock('@/api/tasks', () => ({ tasksApi: prepareTasksApi }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: prepareDefinitionsApi }))
@@ -53,6 +53,7 @@ beforeEach(() => {
   taxUnitApi.list.mockReset()
   prepareTasksApi.getTask.mockReset()
   prepareTasksApi.getFiles.mockReset()
+  prepareTasksApi.uploadFile.mockReset()
   prepareDefinitionsApi.listDefinitions.mockReset()
   prepareTasksApi.getTask.mockResolvedValue({ id: 7, items: [{ defCode: 'CURRENCY' }] })
   prepareTasksApi.getFiles.mockResolvedValue([])
@@ -1375,5 +1376,114 @@ describe('批次2返修 · 浏览器未知保留筛选草稿与组件实例', ()
     expect(restoredField.value).toBe('R2')
     expect(restoredField.disabled).toBe(false)
     api.confirm.mockResolvedValue({})
+  })
+})
+
+describe('R2 · D tasks-null 取消 start_precheck：409 TASK_CONTEXT_MISMATCH 精确收口', () => {
+  it('取消只发决策不发上传/输入，409 后原卡片只读布局保留、零上传零业务写入、最终 assistant/done 完整', async () => {
+    api.confirm.mockReset()
+    api.frontendToolResult.mockReset()
+    prepareTasksApi.uploadFile.mockReset()
+    const workspace = useWorkspaceStore()
+    workspace.setTaskId(null)
+    expect(workspace.taskId).toBeNull()
+    const store = useAiStore()
+    const runId = 'run-d-cancel-precheck'
+    const toolCallId = 'precheck-cancel'
+    store.sessionId = 'sess-d-cancel-precheck'
+    store.historyLoaded = true
+    store.handleFrame({ type: 'start', runId, sessionId: store.sessionId, seq: '1' } as never)
+    store.appendAssistantMessage()
+    store.suspended = true
+    store.handleFrame({
+      type: 'confirm_request',
+      runId,
+      toolCallId,
+      name: 'start_precheck',
+      args: PRECHECK_ARGS,
+      preflight: { target: { taskId: '7' } },
+      seq: '2'
+    } as never)
+    api.confirm.mockRejectedValueOnce(new ApiError('当前任务已切换，请返回原任务后再处理', 409, 'TASK_CONTEXT_MISMATCH', {
+      code: 'TASK_CONTEXT_MISMATCH',
+      message: '当前任务已切换，请返回原任务后再处理'
+    }))
+    const reconnect = vi.spyOn(store, 'reconnectSuspendedRun').mockResolvedValue(undefined)
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="import-prepare-card"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="card-title-' + toolCallId + '"]').text()).toBe('上传配置并开始预检')
+    expect(wrapper.find('[data-testid="import-prepare-submit"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="import-prepare-cancel"]').exists()).toBe(true)
+    const readsBefore = {
+      task: prepareTasksApi.getTask.mock.calls.length,
+      files: prepareTasksApi.getFiles.mock.calls.length,
+      defs: prepareDefinitionsApi.listDefinitions.mock.calls.length,
+      upload: prepareTasksApi.uploadFile.mock.calls.length,
+      frontendResult: api.frontendToolResult.mock.calls.length
+    }
+
+    await wrapper.get('[data-testid="import-prepare-cancel"]').trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+    const request = api.confirm.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(request).toMatchObject({
+      runId, toolCallId, approved: false, reason: '用户拒绝执行'
+    })
+    expect('importSubmission' in request).toBe(false)
+    expect('input' in request).toBe(false)
+    expect(reconnect).toHaveBeenCalledTimes(1)
+    expect(reconnect).toHaveBeenCalledWith(runId, toolCallId, true, 0)
+
+    const part = t4FindPart(store, toolCallId)
+    expect(part).toMatchObject({
+      status: 'rejected',
+      decision: 'rejected',
+      requiresAction: false,
+      userTextCode: 'TASK_CONTEXT_MISMATCH'
+    })
+    expect(part?.submittedValues).toBeUndefined()
+    expect(store.gateSubmissions[toolCallId]).toBeUndefined()
+    expect(store.unsubmittedFormValues[toolCallId]).toBeUndefined()
+    expect(store.activeForm).toBeNull()
+    expect(store.suspended).toBe(false)
+    expect(store.notice).toBeNull()
+    expect(store.noticeCode).toBeNull()
+
+    // 原布局只读：同一 ImportPrepareCard 只读体保留，操作区与按钮消失，徽标中性“已失效”。
+    expect(wrapper.find('[data-testid="import-prepare-readonly"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ro-body-' + toolCallId + '"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="import-prepare-submit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="import-prepare-cancel"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="hitl-gate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
+    const badge = wrapper.get('[data-testid="ro-badge-' + toolCallId + '"]')
+    expect(badge.text()).toContain('已失效')
+    expect(badge.classes()).toContain('text-[#57606a]')
+    expect(wrapper.find('[data-testid="import-prepare-defs"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="import-prepare-defs"]').text()).toContain('CURRENCY')
+
+    // 零上传 / 零业务写入：取消只发 confirm 决策，没有上传、回灌或新的任务读写动作。
+    expect(prepareTasksApi.uploadFile.mock.calls.length).toBe(readsBefore.upload)
+    expect(prepareTasksApi.uploadFile).not.toHaveBeenCalled()
+    expect(api.frontendToolResult.mock.calls.length).toBe(readsBefore.frontendResult)
+    expect(prepareTasksApi.getTask.mock.calls.length).toBe(readsBefore.task)
+    expect(prepareTasksApi.getFiles.mock.calls.length).toBe(readsBefore.files)
+    expect(prepareDefinitionsApi.listDefinitions.mock.calls.length).toBe(readsBefore.defs)
+
+    // 最终 assistant/done 完整。
+    store.handleFrame({ type: 'delta', runId, seq: '3', text: '当前任务已切换，本次操作未执行。' } as never)
+    store.handleFrame({ type: 'done', runId, seq: '4' } as never)
+    await flushPromises()
+    const assistants = store.messages.filter((message) => message.role === 'assistant')
+    const lastAssistant = assistants.at(-1)
+    expect(lastAssistant?.done).toBe(true)
+    expect(lastAssistant?.streaming).toBe(false)
+    expect(lastAssistant?.content).toContain('本次操作未执行')
+    wrapper.unmount()
   })
 })

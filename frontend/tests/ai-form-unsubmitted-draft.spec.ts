@@ -278,3 +278,75 @@ describe('批次2返修2 · 普通工具 unknown 与 GF 浏览器未知', () => 
     expect(store.unsubmittedFormValues['call-gf-unknown']).toBeUndefined()
   })
 })
+
+describe('R2 面板级 · 普通 BACKEND unknown 全链（tool_result → handleFrame → store → AiPanel → stop）', () => {
+  it('帧建段→卡体非空无状态标签→停止不误改 cancelled', async () => {
+    const { flushPromises, mount } = await import('@vue/test-utils')
+    const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
+    const { useAiStore } = await import('@/stores/ai')
+    const { aiApi } = await import('@/api/ai')
+    const store = useAiStore()
+    const sessionId = 'sess-backend-unknown-chain'
+    const runId = 'run-backend-unknown-chain'
+    const toolCallId = 'ord-bg-unknown'
+    store.sessionId = sessionId
+    store.historyLoaded = true
+    store.handleFrame({ type: 'start', runId, sessionId, seq: '1' } as never)
+    store.appendAssistantMessage()
+    store.handleFrame({
+      type: 'tool_start',
+      runId,
+      seq: '2',
+      toolCallId,
+      name: 'list_config_defs',
+      kind: 'BACKEND',
+      args: '{"level":"GLOBAL"}'
+    } as never)
+    store.handleFrame({
+      type: 'tool_result',
+      runId,
+      seq: '3',
+      toolCallId,
+      name: 'list_config_defs',
+      kind: 'BACKEND',
+      status: 'EXECUTED',
+      outcome: 'unknown',
+      result: '作业状态查询超时，结局未知'
+    } as never)
+    expect(store.activeRunId).toBe(runId)
+    store.loading = true
+    expect(store.loading).toBe(true)
+
+    const wrapper = mount(AiPanel)
+    await flushPromises()
+    expect(wrapper.find(`[data-testid="tool-card-${toolCallId}"]`).exists()).toBe(true)
+    const card = wrapper.get(`[data-testid="tool-card-${toolCallId}"]`)
+    expect(wrapper.find(`[data-testid="args-rows-${toolCallId}"]`).exists()).toBe(true)
+    expect(wrapper.get(`[data-testid="args-rows-${toolCallId}"]`).text()).toContain('层级')
+    const output = wrapper.get(`[data-testid="tool-card-${toolCallId}"] [data-testid="tool-output-text"]`)
+    expect(output.text()).toContain('作业状态查询超时，结局未知')
+    expect(wrapper.find(`[data-testid="card-status-${toolCallId}"]`).exists()).toBe(false)
+    expect(wrapper.find(`[data-testid="ro-badge-${toolCallId}"]`).exists()).toBe(false)
+    expect(card.text().trim()).not.toBe('')
+
+    ;(aiApi.cancel as unknown as { mockResolvedValue: (v: unknown) => void }).mockResolvedValue({ cancelled: true })
+    await store.stop()
+    await flushPromises()
+
+    const part = store.messages
+      .flatMap((message) => message.parts)
+      .find((item) => item.kind === 'tool' && item.toolCallId === toolCallId) as
+      { status?: string; decision?: string; result?: string | null; requiresAction?: boolean } | undefined
+    expect(part).toMatchObject({
+      status: 'unknown',
+      result: '作业状态查询超时，结局未知',
+      requiresAction: false
+    })
+    expect(part?.decision).toBeUndefined()
+    expect(wrapper.get(`[data-testid="tool-card-${toolCallId}"] [data-testid="tool-output-text"]`).text())
+      .toContain('作业状态查询超时，结局未知')
+    expect(wrapper.find(`[data-testid="card-status-${toolCallId}"]`).exists()).toBe(false)
+    expect(wrapper.find(`[data-testid="ro-badge-${toolCallId}"]`).exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
