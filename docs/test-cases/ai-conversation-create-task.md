@@ -1627,3 +1627,41 @@
 - 后端测试、后端编译/IDEA 门禁：**NOT_RUN**（本批无后端改动）。
 - 前端全量测试、lint、E2E、GitHub Workflow/CI：**NOT_RUN**；宽泛 19 文件既有 120 项基线失败未修复、未计入通过。
 - 真实 MySQL/Redis Cluster/多实例/滚动部署、真实文件选择器手势、`loadHistory` HTTP 历史接口投影：**NOT_RUN**（历史投影使用既有真实 `buildHistoryMessages` 入口；未 mock 该函数）。
+
+
+## 59. 已决卡展示真实模型 + Chromium 回归（ai-resolved-card-presentation Task2，2026-12-31）
+
+本节登记提交 `b2c48d693548870fd6469bec30622c279f561d75` 后的已决卡展示真实 DeepSeek 模型 + 真实 Chromium（Playwright headless）定向回归结果。证据目录 `<EVIDENCE>/real-browser/`（`report.md`、`summary.json`、`logs/`、`rounds/<轮次>/result.json`、`summary.json`、`oracle.json`、`*-history.json`、`*-sse-capture.json`、逐连接 `*-conn-*.txt` 与截图）；证据审核 `<EVIDENCE>/real-browser/k3-evidence-review.md`（APPROVED）。`<EVIDENCE>` 为仓外证据占位，提交文档不写本机绝对路径。
+
+### 59.1 环境与启动核查
+
+- 身份自证：`agentId/usageAgentId=agent-301`、`modelAlias/usageModel=DeepSeek/deepseek-flash`、`usageTime=1798699712841`（本机 2026-12-31 14:48:34 +0800）；对象 worktree HEAD `b2c48d69` 且开工/收尾均 clean；仅验证，不改生产/测试代码、不提交、不手工改 DB/Redis、不用 CU/子 agent。
+- 固定环境：default profile、H2 htax JDBC `jdbc:h2:file:...config_mgr_db_htax_20261203_0021_v1`、后端 8081、前端 5202、Redis 6379（既有 memurai 进程未触碰）、DeepSeek `deepseek/deepseek-flash`、`keyRef=ENV`；当前 HEAD jar 由 IDEA Maven `-o -q -s maven-settings.xml -DskipTests package`（禁止 clean）构建，exit 0。
+- 启动日志 `<EVIDENCE>/real-browser/logs/backend-final-regression.log`：默认 profile；H2 htax JDBC；`Successfully validated 12 migrations`；`Schema "PUBLIC" is up to date. No migration necessary.`；`Tomcat started on port 8081 (http)`；`Started ConfigMgrApplication`；`AI provider runtime assembled provider=deepseek model=deepseek-flash providerId=1797410088738 configVersion=68`；`AI_KEY_MISSING`、`Connection refused`、`FlywayException`、`Schema-validation` 均 0 命中。前端日志 `logs/frontend-final-regression.log` 显示 `VITE v6.4.4 ready`、`Local: http://localhost:5202/`。
+- 最终健康与页面：`logs/health-final.json` 为 `available:true`、`model:deepseek-flash`、`keyRef:"ENV"`、`redis.available:true`；`GET /api/ai/health`、`GET /api/ai/tools`、前端 `GET /` 均 200；证据保存于 `logs/health-final.json`、`logs/tools-final.json`、`logs/frontend-final.html`。
+- 后端全量日志 1058 行：**WARN 11 / ERROR 10 均预期**。WARN 10 条为 Apache POI `Error in zip file ...xlsx`（有意坏 xlsx 的 `full-5-badexec.zip` 两轮，任务 2370/2371）、1 条为 `ImportSubmissionService : Import candidate rejected`（部分 ZIP 任务 2369 的预期 400）；ERROR 10 条为 `PrecheckJobRunner : Precheck item failed`（5 个配置项 × 2 次，均来自上述有意坏执行样本）；21 次 `Exception` 均为这些坏 ZIP/坏 xlsx 的预期异常；无其他 WARN/ERROR。
+- 浏览器：正式轮次 `pageerror=0`；`REVIEW-1/2/3`、`BOUNDARY-ACCEPTED-EXEC-FAIL`、`EXPORT-RESOLVED` 的 console error 均为 0；`BOUNDARY-PARTIAL-CANCEL` 的 console 记录均为部分 ZIP 预期 400 对应的 1 条资源 400 与 2 条 ApiError BAD_REQUEST。每轮原始 SSE、history/pending、任务文件、截图与模型回复均已保存。
+- 端口清理：回归结束停止本批后端 PID 7456、前端 PID 9280（含子进程），`logs/ports-after.txt` 确认 8081/5202 无 LISTEN；Redis 6379 仍由既有 PID 14088 监听且未触碰；worktree `git status --short` 为空、HEAD 仍 `b2c48d69`。
+
+### 59.2 正式轮次结果（6/6 场景 PASS，143/143 断言通过）
+
+| 轮次 | 场景与任务/run | 结果摘要 | 证据 |
+| --- | --- | --- | --- |
+| REVIEW-1 | 提交复核成功；task `2316` / toolCall `call_00_m3t4J8oohF5nbCx5jUnV7224` | **20/20 PASS**；confirm 200；part `succeeded/approved`；`submittedValues` 保留 taskId=2316、reviewerId=102、reviewerName=复核人02、reviewStatus=PENDING_REVIEW、currentStep=REVIEW、reviewPrecheckJobId=1831；任务 reviewStatus=PENDING_REVIEW/reviewerId=102 保留；badge“已提交”；无 `ro-reason`/`ro-consequence`/`gf-readonly-reason`/`import-prepare-readonly-reason`/`start-review-error`/`tool-error`；操作按钮 0；reviewSelect value=102 disabled、复核卡结构保留；**F5 后同规则通过**；pageerror 0 | `rounds/REVIEW-1/` |
+| REVIEW-2 | task `2315` / toolCall `call_00_8CkfoL6H1t6wYUsUgvif0875` | **20/20 PASS**；同口径；reviewerId=102、reviewPrecheckJobId=1830、submittedValues/任务状态保留；无已决提示/操作按钮；Select disabled；**F5 后同规则通过**；pageerror 0 | `rounds/REVIEW-2/` |
+| REVIEW-3 | task `2310` / toolCall `call_00_uekHNUPW5VEB8kkWmSBY2505` | **20/20 PASS**；同口径；reviewerId=102、reviewPrecheckJobId=1827；无已决提示/操作按钮；Select disabled；**F5 后同规则通过**；pageerror 0 | `rounds/REVIEW-3/` |
+| BOUNDARY-PARTIAL-CANCEL | 部分 ZIP 未受理可编辑失败→取消；task `2369` / run `f4b91b22-9b87-456e-a828-263e144b6221` | **22/22 PASS**；`partial-1of5.zip` 提交 400：`import-prepare-error`“请求参数不合法”、卡可编辑、submit/cancel 按钮保留、本地文件“待上传”；pending `PENDING`/run `SUSPENDED`、无 submittedValues/已决提示；取消 confirm 200 approved=false 后 pending `REJECTED`、只读结构保留、0 文件、无未提交数据/提示/按钮、badge“已取消”；**F5 后同无文件/无提示/无按钮/结构保留**；pageerror 0 | `rounds/BOUNDARY-PARTIAL-CANCEL/` |
+| BOUNDARY-ACCEPTED-EXEC-FAIL | 完整 ZIP 受理后预检作业失败；task `2371` / run `03824256-de78-431e-9bd2-c86a25191c2b` / job `1890` | **19/19 PASS**；`full-5-badexec.zip` 提交 200 accepted；`submittedValues.serverFiles=5`、pending `preflight.submission.serverFiles=5`、正式任务文件 5；预检 job **FAILED errorCount=5**；工具 part 实际为 `succeeded/approved`、徽标“已提交”（已受理后预检作业失败，文件与 preflight submission 快照保留）；只读卡保留 `full-5-badexec.zip`“已上传”；无原因提示/错误/操作按钮；**F5 后快照/文件/无提示/无按钮保留**；pageerror 0 | `rounds/BOUNDARY-ACCEPTED-EXEC-FAIL/` |
+| EXPORT-RESOLVED | 创建/导出已决卡+自动工具输出；task `2373` / run `3ea0525f-deae-4e49-bbc5-5e24fccd370d` / job `1892` | **42/42 PASS**；真实模型创建 EXPORT 任务、选择 `MERP_HTAX_SS_030/040`、筛选编辑 `0021` 并批准；导出 job `1892` COMPLETED errorCount 0；create_task 已决 badge“已批准”、业务行保留“任务类型 导出配置 / 配置项 MERP_HTAX_SS_030（计税单元配置）、MERP_HTAX_SS_040（税制配置） / 筛选条件 暂未确定”、影响说明消失、无提示/按钮；start_export 保留内联筛选字段 `0021 - Synthetic Tax Unit 0021`、无 submit/cancel/提示；`navigate_to` 真实输出“已打开任务 #2373。”保留；草稿/confirmed/latest/decidedGuard 一致；pageerror 0；**本轮未执行单独 F5** | `rounds/EXPORT-RESOLVED/` |
+
+- 计数口径：**正式 6/6 场景 PASS，共 143/143 项断言通过**（20+20+20+22+19+42=143），0 FAIL，各轮 `sseFailures: []`。
+- **F5/刷新范围**：仅 `REVIEW-1`、`REVIEW-2`、`REVIEW-3`、`BOUNDARY-PARTIAL-CANCEL`、`BOUNDARY-ACCEPTED-EXEC-FAIL` 共五轮执行 F5/reload；`EXPORT-RESOLVED` 没有单独 F5。
+- 过程登记：task `2317` 的首次 REVIEW 探路被后续正式轮次覆盖；task `2370` 曾因独立测试断言误期望 part failed/失败徽标而失败、仅调整断言（未改产品）；task `2372` 首次导出轮因字段断言选错税制编码而调整；上述与探测消耗的 `2312/2309/2311/2308` 均不计入正式轮次，正式结果以上述任务为准，未手工改 DB/Redis。
+
+### 59.3 NOT_RUN 与探测边界
+
+- accepted unknown（已受理交互卡中性“结果未知”徽标）：**NOT_RUN**。按建议的 Playwright route 先让 `/api/ai/confirm` 被后端真实受理（200 accepted）再中断响应，仅形成浏览器未决 unknown（`status=unknown`、`decision=null`、`submittedValues=null`，无 badge、无成功标签、无原因提示、操作控件保留）；等待 gateSync 重试后出现“确认已提交，暂未同步处理结果，可稍后重新载入查看。”提示，刷新后按权威状态收敛为“已提交”，未出现“结果未知”徽标。探测证据：`rounds/_probe_unknown/`（task 2312）、`rounds/_probe_unknown2/`（task 2309/2311）、`rounds/_probe_unknown3/`（task 2308）；均未改 DB/Redis、未伪造 SSE。浏览器未决 unknown 仅在探测中自然观察、未作为正式轮次计 PASS。
+- 普通自动工具 unknown：**NOT_RUN**（真实流程中 `navigate_to` 等自动工具均形成确定结局并保留真实输出，未能自然形成 unknown，不伪造）。
+- 全量后端/前端测试、lint、build、E2E、GitHub Workflow/CI：**NOT_RUN**；本次仅运行真实模型 + Chromium 定向回归，不外推为全量通过。
+- 真实 MySQL/业务库（本回归使用固定 H2 htax 库）、真实 Redis Cluster/多实例/随机路由/滚动部署/扩缩容、进程崩溃/强杀/租约过期恢复、真实 HTTP/SSE 网络故障注入、非 Chromium 浏览器：**NOT_RUN**。
+- 既有未修复基线问题不计入本批通过；本批未修改生产/测试代码、未复跑或修复既有基线失败。

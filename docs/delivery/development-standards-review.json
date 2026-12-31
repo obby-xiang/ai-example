@@ -1068,6 +1068,51 @@
           "reason": "提交官逐文件逐 hunk 复核 16 文件（9 covered + 6 测试排除 + ledger），与 re-review-history.md、k3-final-review.md 双 APPROVED 一致；t1 report §1/§6/§7 功能清单与 diff 对应；task1/final-targeted.log 13 files/351 tests exit_code=0、resolved 49/49、final-typecheck.log exit_code=0、commit/build.log npm run build exit_code=0、git diff --cached --check exit 0、check-d6-sync --standards 指纹 sha256:c0fa3e51... 匹配；宽泛 19 文件旧日志 120 既有失败与基线集合一致无新增；真实模型/浏览器/后端/全量/lint/E2E/CI NOT_RUN 如实保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:69c98a31070269f235c197c899ab1067376183360f1a9e6ed46af24fad8d111f",
+      "status": "reviewed",
+      "reason": "提交官 agent-301（DeepSeek/deepseek-flash）逐 hunk 复核最终暂存区唯一 covered 文件 docs/test-cases/ai-conversation-create-task.md：仅末尾追加 §59（+38 行、0 删除、§1-§58 未改），记录基线 b2c48d69 后的真实 DeepSeek 模型 + Chromium 定向回归；依据 report.md、summary.json 与 k3-evidence-review.md（APPROVED）登记为正式 6/6 场景 PASS、143/143 项断言通过（20+20+20+22+19+42=143，0 FAIL，SSE failures 空），accepted unknown 与普通自动工具 unknown 均 NOT_RUN；F5/刷新仅在 REVIEW 三轮、PARTIAL-CANCEL、ACCEPTED-EXEC-FAIL 共五轮执行，EXPORT-RESOLVED 没有单独 F5；完整 ZIP 轮次按实际记录为工具 part succeeded/approved、徽标已提交，仅写“已受理后预检作业失败，文件与 preflight submission 快照保留”，未写执行失败 part/失败徽标；登记后端 WARN 11/ERROR 10 预期分类、健康检查、pageerror/console、端口 8081/5202 无 LISTEN、Redis 6379 未触碰与 worktree clean；本批仅文档与 ledger，无生产/测试代码/配置变更，指纹 sha256:69c98a31... 与最终暂存一致。",
+      "reviewedAt": "2026-12-31T15:10:00+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅末尾追加 §59（+38 行、0 删除、0 改旧行），§1-§58 未变；§59.1 登记身份自证、HEAD b2c48d69 clean、固定 H2 htax、8081/5202、Redis 6379 既有进程未触碰、DeepSeek deepseek/deepseek-flash、keyRef ENV、jar 构建、启动日志/健康/tools/前端 200、后端 1058 行 WARN 11/ERROR 10 预期分类（10 条 POI 坏 xlsx + 1 条部分 ZIP 候选拒绝；10 条 PrecheckJobRunner 失败为 5×2 有意坏执行样本；21 次 Exception 均预期）及 pageerror/console/端口清理；§59.2 登记正式 6/6 场景 PASS、143/143 断言，REVIEW-1/2/3 各 20/20（task 2316/2315/2310、confirm 200、复核人/任务/状态保留、无提示/按钮、Select disabled、F5 同规则）、PARTIAL-CANCEL 22/22（task 2369、部分 ZIP 400 可编辑、取消后 REJECTED、无未提交数据、F5 结构保留）、ACCEPTED-EXEC-FAIL 19/19（task 2371、完整 ZIP 受理、job 1890 FAILED errorCount=5、part 实际 succeeded/approved 与徽标已提交、已受理后预检作业失败文件与 preflight submission 快照保留、F5 保留）、EXPORT-RESOLVED 42/42（task 2373、job 1892 COMPLETED、create_task 已批准业务行保留与影响说明消失、start_export 筛选 0021、navigate_to 真实输出保留、未执行单独 F5）；明确 F5 仅五轮、EXPORT-RESOLVED 无单独 F5；§59.3 登记 accepted unknown 与普通自动工具 unknown NOT_RUN（探测只形成浏览器未决 unknown，无伪造/未改 DB/Redis）、全量测试/lint/build/E2E/CI、MySQL/Cluster/崩溃恢复/非 Chromium 等 NOT_RUN 与过程登记；使用 <EVIDENCE> 占位与仓内相对路径，无本机绝对路径或用户名。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅追加测试文档 §59 与 ledger，未改 pom.xml、package.json、锁文件或任何源码，无新增/升级依赖；§59 记录的真实回归复用既有 Playwright/Chromium、deepseek/deepseek-flash 模型、固定 htax 库与 Redis 6379，未引入新库、替代实现或脚本入仓。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无 Java 源码变更，不涉及方法规模、BooleanUtils、Optional、注解或格式化编译；本批只登记既有已决卡展示 6/6 场景与 143/143 断言真实回归结果，未改任何 Java 文件，无需 IDEA Reformat 或后端编译门禁。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "无生产日志、异常处理或配置代码变更；§59.1 如实登记后端 1058 行中 WARN 11/ERROR 10 的预期分类与 21 次预期异常，确认 AI_KEY_MISSING、Connection refused、FlywayException、Schema-validation 均 0 命中，pageerror 0 与部分 ZIP 400 的预期 console 记录；未修改生产日志、异常分支或重试策略。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "无前端组件、文案或交互代码变更；§59.2 仅记录真实 Chromium 验收结果：已决复核卡保留业务结构且无原因/影响/错误提示与操作按钮、Select disabled、F5 稳定；部分 ZIP 未受理保持可编辑错误与按钮、取消后不展示未提交数据；完整 ZIP 受理后预检作业失败仍保留文件与 preflight submission 快照；创建/导出已决卡保留业务字段与筛选 0021，影响说明消失；未改卡面或已决提示。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "无协议、SSE、Redis 或并发实现变更；§59 只读核对 confirm 200、pending/history、preflight submission、任务文件、导出 job 1892 COMPLETED、SSE failures 空与浏览器未决 unknown 的 gateSync 观察；全程未手工改 DB/Redis，Redis 6379 既有进程未触碰；未修改协议、SSE 或并发代码，accepted unknown 与自动工具 unknown 明确 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "无 UTF-8 编解码、SSE 帧解析、代理对或字素簇实现变更；§59 为 UTF-8 中文文档且使用 <EVIDENCE> 占位与仓内相对路径，无本机绝对路径或用户名；仅登记原始 SSE 连接证据完整与 pageerror/console 结果，未修改流解析、读流或截断实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官逐 hunk 复核最终暂存区唯一 covered 文档 §59（+38 行、0 删除）及 ledger 末尾追加 1 条；依据 real-browser/k3-evidence-review.md（APPROVED）与 report.md、summary.json 将口径固定为正式 6/6 场景 PASS、143/143 断言通过（20+20+20+22+19+42=143，0 FAIL，SSE failures 空），accepted unknown 与普通自动工具 unknown 均 NOT_RUN，F5 仅 REVIEW 三轮/PARTIAL-CANCEL/ACCEPTED-EXEC-FAIL 五轮、EXPORT-RESOLVED 无单独 F5，完整 ZIP 轮次 part 实际 succeeded/approved 与徽标已提交并仅写已受理后预检作业失败快照保留；核对 WARN 11/ERROR 10 预期分类、健康与端口清理；本批无生产/测试/配置变化，指纹 sha256:69c98a31... 与最终暂存一致。"
+        }
+      }
     }
   ]
 }
