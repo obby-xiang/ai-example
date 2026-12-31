@@ -496,7 +496,7 @@
                                   :current-values="readonlyFilterCurrentValues(part)"
                                   :revision="exportFilterPending(part)!.revision"
                                   :fingerprint="exportFilterPending(part)!.fingerprint"
-                                  :read-only-reason="readOnlyReasonText(part) || null"
+                                  :read-only-reason="readOnlyHintText(part)"
                                   :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
                               />
                             </template>
@@ -508,8 +508,8 @@
                                   :def-codes="importPreparePending(part)!.defCodes ?? []"
                                   :submission="importPrepareSubmissionOf(part)"
                                   readonly
-                                  :server-error="part.reason"
-                                  :read-only-reason="readOnlyReasonText(part) || null"
+                                  :server-error="readOnlyServerError(part)"
+                                  :read-only-reason="readOnlyHintText(part)"
                                   :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
                                   :submit-handler="readonlyImportPrepareSubmitHandler"
                               />
@@ -522,8 +522,8 @@
                                   :hide-actions="isSessionExpiredReadOnly && (part.status === 'expired' || part.status === 'pending' || part.status === 'running')"
                                   :business-write-blocked="true"
                                   :selected-reviewer-id="readonlyReviewSelectionOf(part)"
-                                  :server-error="part.reason"
-                                  :read-only-reason="readOnlyReasonText(part) || null"
+                                  :server-error="readOnlyServerError(part)"
+                                  :read-only-reason="readOnlyHintText(part)"
                                   :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
                               />
                             </template>
@@ -532,22 +532,22 @@
                                   :class="['flex max-h-[min(280px,35vh)] flex-col gap-[8px] overflow-y-auto', SCROLLBAR_CLASS]">
 
                                 <div
-                                    v-if="isMissingToolName(part)"
+                                    v-if="!isReadOnlyCard(part) && isMissingToolName(part)"
                                     class="rounded-[8px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[10px] py-[7px] text-[11.9px] leading-[1.6] text-[#57606a]"
                                     :data-testid="'tool-name-missing-' + part.toolCallId"
                                 >{{ t('ai.panel.missingToolNameHint') }}</div>
                                 <div
-                                    v-if="startPrecheckDegradedText(part)"
+                                    v-if="!isReadOnlyCard(part) && startPrecheckDegradedText(part)"
                                     class="rounded-[8px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[10px] py-[7px] text-[11.9px] leading-[1.6] text-[#57606a]"
                                     :data-testid="'start-precheck-degraded-' + part.toolCallId"
                                 >{{ startPrecheckDegradedText(part) }}</div>
                                 <div
-                                    v-if="!isEmpty(gateRows(part))"
+                                    v-if="!isEmpty(readOnlyGateRows(part))"
                                     class="rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[10px] py-[2px]"
                                     :data-testid="'ro-rows-' + part.toolCallId"
                                 >
                                   <div
-                                      v-for="row in gateRows(part)"
+                                      v-for="row in readOnlyGateRows(part)"
                                       :key="row.key"
                                       class="flex gap-[10px] border-0 border-b border-solid border-[#eef0f3] py-[7px] text-[13px] leading-[1.5] last:border-b-0"
                                   >
@@ -558,13 +558,13 @@
                                   </div>
                                 </div>
                                 <div
-                                    v-if="part.name !== 'create_task' && gateConsequenceText(part)"
+                                    v-if="!isReadOnlyCard(part) && part.name !== 'create_task' && gateConsequenceText(part)"
                                     class="text-[11.9px] leading-[1.6] text-[#57606a]"
                                     :data-testid="'ro-consequence-' + part.toolCallId"
                                 >{{ gateConsequenceText(part) }}
                                 </div>
                                 <div
-                                    v-if="readOnlyReasonText(part)"
+                                    v-if="!isReadOnlyCard(part) && readOnlyReasonText(part)"
                                     class="rounded-[8px] border border-solid px-[10px] py-[7px] text-[11.9px] leading-[1.6] whitespace-pre-wrap break-words"
                                     :class="diagnosticOf(part) === 'staleGate'
                               ? 'border-[#e3e6ea] bg-[#f6f7f9] text-[#57606a]'
@@ -584,24 +584,25 @@
                                     :error="null"
                                     :initial-values="readOnlyFormValues(part)"
                                     :full-title="formBodyTitle(part)"
-                                    :read-only-reason="readOnlyReasonText(part) || null"
+                                    :read-only-reason="readOnlyHintText(part)"
                                     :read-only-reason-tone="diagnosticOf(part) === 'staleGate' ? 'neutral' : 'error'"
                                 />
                               </div>
                               <div v-else
                                    :class="['flex max-h-[min(320px,45vh)] flex-col gap-[8px] overflow-y-auto', SCROLLBAR_CLASS]">
-
-                                <div class="text-[12.6px] text-[#57606a]">{{ t('ai.panel.formUnavailable') }}</div>
-                                <div
-                                    v-if="readOnlyReasonText(part)"
-                                    class="whitespace-pre-wrap break-words rounded-[8px] border border-solid px-[10px] py-[7px] text-[11.9px] leading-[1.6]"
-                                    :class="diagnosticOf(part) === 'staleGate'
+                                <template v-if="!isReadOnlyCard(part)">
+                                  <div class="text-[12.6px] text-[#57606a]">{{ t('ai.panel.formUnavailable') }}</div>
+                                  <div
+                                      v-if="readOnlyReasonText(part)"
+                                      class="whitespace-pre-wrap break-words rounded-[8px] border border-solid px-[10px] py-[7px] text-[11.9px] leading-[1.6]"
+                                      :class="diagnosticOf(part) === 'staleGate'
                               ? 'border-[#e3e6ea] bg-[#f6f7f9] text-[#57606a]'
                               : 'border-[#f0d5d0] bg-[#fdf1ef] text-[#c0392b]'"
-                                    :data-testid="'ro-reason-' + part.toolCallId"
-                                    :data-diagnostic="diagnosticOf(part) ?? 'none'"
-                                >{{ readOnlyReasonText(part) }}
-                                </div>
+                                      :data-testid="'ro-reason-' + part.toolCallId"
+                                      :data-diagnostic="diagnosticOf(part) ?? 'none'"
+                                  >{{ readOnlyReasonText(part) }}
+                                  </div>
+                                </template>
                               </div>
                             </template>
                           </div>
@@ -663,7 +664,7 @@
                                   >{{ t('ai.panel.truncated') }}</span>
                                   </div>
                                 </div>
-                                <div v-if="faceReasonText(part)"
+                                <div v-if="faceReasonVisible(part)"
                                      class="rounded-[9px] border border-solid border-[#f0d5d0] bg-[#fdf1ef] px-[10px] py-[7px] text-[12.4px] text-[#c0392b]"
                                      data-testid="tool-error" :data-diagnostic="diagnosticOf(part) ?? 'none'">
                                   <span class="block whitespace-pre-wrap break-words">{{
@@ -1439,6 +1440,7 @@ import {
   isBlankText,
   isContextMismatchPart,
   isBrowserUnknownPart,
+  isAcceptedInteractiveUnknown,
   toolArgsOf,
   isFormAwaitingOutcome,
   isReadOnlyCard,
@@ -4373,8 +4375,8 @@ function cardStatusLabel(part: ToolPart): string {
     return t(`ai.uploadHandoff.status.${uploadStatus}`)
   }
   if (cardPresentationStatusKey(part) === 'unknown') {
-    // 结局未知保留在 part.status 供模型/排障使用；卡面不显示未知状态标签或额外提示。
-    return ''
+    // 已受理交互卡显示中性「结果未知」；浏览器未决 unknown 与普通自动工具继续无标签。
+    return isAcceptedInteractiveUnknown(part) ? cardStatusView(part).label : ''
   }
   return cardStatusView(part).label
 }
@@ -4615,6 +4617,19 @@ function readOnlyReasonText(part: ToolPart): string {
   return isBlankText(part.reason) ? '' : displayToolResult(part.reason)
 }
 
+/** 已决只读卡不再传递原因/错误提示；未决或提交在途保留原有提示。 */
+function readOnlyHintText(part: ToolPart): string | null {
+  return isReadOnlyCard(part) ? null : (readOnlyReasonText(part) || null)
+}
+
+function readOnlyServerError(part: ToolPart): string | null {
+  return isReadOnlyCard(part) ? null : (part.reason ?? null)
+}
+
+function readOnlyGateRows(part: ToolPart): FieldRow[] {
+  return gateRows(part).filter((row) => row.key !== 'impact')
+}
+
 function faceReasonText(part: ToolPart): string {
   const kind = diagnosticOf(part)
   if (kind === 'skipped' || kind === 'staleGate') {
@@ -4624,6 +4639,19 @@ function faceReasonText(part: ToolPart): string {
     return t('ai.panel.internalHuman')
   }
   return isBlankText(part.reason) ? '' : displayToolResult(reasonText(part))
+}
+
+/** 自动工具错误行与已展示的真实输出完全重复时不再重复占位；无输出可比对时保留。 */
+function faceReasonVisible(part: ToolPart): boolean {
+  const reason = faceReasonText(part)
+  if (isBlankText(reason)) {
+    return false
+  }
+  const output = toolResultText(part)
+  if (isBlankText(output) || isOutputSupersededByDiagnostics(part)) {
+    return true
+  }
+  return trim(output) !== trim(reason)
 }
 
 /**
@@ -5081,7 +5109,7 @@ function cardFormSpec(part: ToolPart): FormSpec | null {
 
 /** 已受理的提交值优先；未提交的停止/取消保留值只作只读展示回退（不冒充已提交）。 */
 function readOnlyFormValues(part: ToolPart): Record<string, unknown> | null {
-  return readOnlyFormValuesOf(part, cardFormSpec(part), ai.unsubmittedFormValues)
+  return readOnlyFormValuesOf(part, cardFormSpec(part))
 }
 
 /**

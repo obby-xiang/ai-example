@@ -815,7 +815,7 @@ describe('create_task 操作提示只读隐藏与业务影响对照', () => {
     }
   })
 
-  it('IMPORT 创建卡只读无 ro-consequence；Excel 只读仍保留 preflight.impact', async () => {
+  it('IMPORT 创建卡只读无 ro-consequence；Excel 只读移除 preflight.impact 与影响提示', async () => {
     const importId = 'c-import-readonly-consequence'
     const importWrapper = await mountPanel([
       hitlMessage({
@@ -881,7 +881,8 @@ describe('create_task 操作提示只读隐藏与业务影响对照', () => {
       ])
       expect(wrapper.get(`[data-testid="ro-badge-${id}"]`).text(), id).toBe('已批准')
       expect(wrapper.get(`[data-testid="ro-rows-${id}"]`).text(), id).toContain('演示配置 (7:DEMO)')
-      expect(wrapper.get(`[data-testid="ro-consequence-${id}"]`).text(), id).toBe(item.impact)
+      expect(wrapper.find(`[data-testid="ro-consequence-${id}"]`).exists(), id).toBe(false)
+      expect(wrapper.text(), id).not.toContain(item.impact)
       expect(wrapper.text(), id).not.toContain(CONSEQUENCE)
       wrapper.unmount()
     }

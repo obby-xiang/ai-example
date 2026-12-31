@@ -30,10 +30,30 @@ describe('2026-12-08 · 只读卡取值', () => {
     expect(card.submittedValues).toBeUndefined()
   })
 
+  it('已决取消/拒绝筛选卡不展示未提交草稿；GF 取消无快照不展示未提交草稿', () => {
+    const draft = [{ defCode: 'CURRENCY', conditions: { code: 'CNY' } }]
+    const authoritative = [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }]
+    const args = JSON.stringify({
+      taskId: '7', currentValues: authoritative, schema: [], revision: '4', fingerprint: 'fp'
+    })
+    const cancelled = part({
+      name: 'start_export', kind2: 'CONFIRM', status: 'cancelled', decision: 'cancel',
+      requiresAction: false, args, exportFilterDraft: draft
+    })
+    expect(readonlyFilterCurrentValues(cancelled, undefined)).toEqual(authoritative)
+    expect(readOnlyFormValues(part({
+      name: 'generative_form', kind2: 'FRONTEND', status: 'cancelled', decision: 'cancel', requiresAction: false
+    }), null)).toBeNull()
+    expect(readOnlyFormValues(part({
+      name: 'generative_form', kind2: 'FRONTEND', status: 'cancelled', decision: 'cancel', requiresAction: false
+    }), {purpose: 'SELECT_DEFINITIONS', fields: []} as unknown as FormSpec))
+      .toEqual({defCodes: []})
+  })
+
   it('选择卡无任何草稿：显式空选，不落回 defaultValue 全选', () => {
     const spec = { purpose: 'SELECT_DEFINITIONS', fields: [] } as unknown as FormSpec
 
-    expect(readOnlyFormValues(part({}), spec, {})).toEqual({ defCodes: [] })
+    expect(readOnlyFormValues(part({}), spec)).toEqual({ defCodes: [] })
   })
 })
 

@@ -847,7 +847,7 @@ describe('批4④：折叠块渲染与展开态三态承诺', () => {
     wrapper2.unmount()
   })
 
-  it('R-154 改判（S6 修订）：段 reason 非空的卡也默认折叠；已决 GF 的 reason 落只读卡卡面（无需展开）', async () => {
+  it('R-154 改判（S6 修订）：段 reason 非空的卡也默认折叠；已决 GF 不显示原因提示', async () => {
     const wrapper = await mountPanel([
       buildMessage([
         { kind: 'tool', seg: 0, toolCallId: 'x1', name: 'get_workspace_state', kind2: 'BACKEND', status: 'succeeded', result: '任务清单', requiresAction: false },
@@ -858,9 +858,11 @@ describe('批4④：折叠块渲染与展开态三态承诺', () => {
     // R-154：reason 非空不再是默认展开判据 —— 有内容的卡各自独立、均默认折叠
     expect(wrapper.findAll('[data-testid^="tool-card-"]')).toHaveLength(2)
     expect(wrapper.find('[data-testid="block-body-a-1:x1"]').attributes('style')).toContain('display: none')
-    // 已决 GF（cancelled）⇒ 原卡只读态：拒因/失败原因**常驻卡面**（不藏在展开体里，demo 19-b）
+    // 已决 GF（cancelled）⇒ 原卡只读态：不再显示原因/结果提示，原因仍保留在段数据。
     expect(wrapper.findAll('[data-testid="hitl-receipt"]')).toHaveLength(1)
-    expect(wrapper.find('[data-testid="ro-reason-g1"]').text()).toContain('取消回灌未送达（网络异常），后端将在超时后自动收尾')
+    expect(wrapper.find('[data-testid="ro-reason-g1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gf-readonly-reason"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('取消回灌未送达')
     // 有内容的普通卡：点击卡头展开 ⇒ 输出与参数位露出
     await wrapper.find('[data-testid="block-toggle-a-1:x1"]').trigger('click')
     expect(wrapper.find('[data-testid="block-body-a-1:x1"]').attributes('style') ?? '').not.toContain('display: none')
@@ -6153,7 +6155,7 @@ describe('批次6A：诊断分层、空态口径与无障碍（只写不跑，�
 
 
 describe('定稿：拒绝系统 reason 不进入用户卡面', () => {
-  it('实时与只读拒绝卡隐藏系统 reason，模型回执和其他失败原因保留', async () => {
+  it('实时与只读拒绝卡隐藏系统 reason，已决失败/阻止卡同样不显示原因提示且原数据保留', async () => {
     const rejected = buildMessage([
       {
         kind: 'tool', seg: 0, toolCallId: 'rejected-copy', name: 'start_export', kind2: 'CONFIRM',
@@ -6181,11 +6183,14 @@ describe('定稿：拒绝系统 reason 不进入用户卡面', () => {
     expect(wrapper.text()).toContain('已拒绝')
     expect(wrapper.find('[data-testid="ro-badge-rejected-copy"]').text()).toContain('已拒绝')
     expect(wrapper.find('[data-testid="ro-reason-rejected-copy"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="ro-reason-failed-copy"]').text()).toContain('配置校验失败')
-    expect(wrapper.find('[data-testid="ro-reason-blocked-copy"]').text()).toContain('已有作业正在执行')
+    expect(wrapper.find('[data-testid="ro-reason-failed-copy"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="ro-reason-blocked-copy"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('用户拒绝执行')
-    expect(wrapper.text()).toContain('配置校验失败')
+    expect(wrapper.text()).not.toContain('配置校验失败')
+    expect(wrapper.text()).not.toContain('已有作业正在执行')
     expect(rejected.parts[0]).toMatchObject({ reason: '用户拒绝执行', result: '模型侧拒绝与未执行回执' })
+    expect(failed.parts[0]).toMatchObject({ reason: '配置校验失败' })
+    expect(blocked.parts[0]).toMatchObject({ reason: '已有作业正在执行' })
     wrapper.unmount()
   })
 })
@@ -6214,7 +6219,7 @@ describe('定稿：AI 不可用横幅与同义通知去重', () => {
 
 
 describe('定稿：拒绝与取消用户投影', () => {
-  it('实时 SSE 与 history 共用定稿摘要，模型原文留在 part.result', async () => {
+  it('已决拒绝与取消卡不再渲染结果/原因提示，模型原文仍保留在 part.result', async () => {
     const message = buildMessage([
       {
         kind: 'tool', seg: 0, toolCallId: 'copy-rejected', name: 'start_export', kind2: 'BACKEND',
@@ -6238,10 +6243,15 @@ describe('定稿：拒绝与取消用户投影', () => {
     useAiStore().loading = true
     await wrapper.vm.$nextTick()
     const text = wrapper.text()
+    // 自动工具（BACKEND/FRONTEND）保留真实输出投影；确认/表单已决卡不再显示停止/取消原因提示。
     expect(text).toContain('已拒绝，本次未执行。')
-    expect(text).toContain('本轮已停止，该操作未执行。')
     expect(text).toContain('已取消，本次操作未完成。')
-    expect(text).toContain('发布确认已取消，未启动发布作业。')
+    expect(text).not.toContain('本轮已停止，该操作未执行。')
+    expect(text).not.toContain('发布确认已取消，未启动发布作业。')
+    expect(text).not.toContain('模型拒绝原文')
+    expect(text).not.toContain('模型停止原文')
+    expect(text).not.toContain('模型前端取消原文')
+    expect(text).not.toContain('模型发布取消原文')
     expect(message.parts.filter((part) => part.kind === 'tool').map((part) => part.result)).toEqual([
       '模型拒绝原文', '模型停止原文', '模型前端取消原文', '模型发布取消原文'
     ])
@@ -6280,7 +6290,7 @@ describe('定稿：恢复缺口与未确认轮次', () => {
 
 
 describe('定稿：预检用户摘要', () => {
-  it('卡面只显示业务准备列表，模型 failureMessage 与检查明细原值保留', async () => {
+  it('已决失败卡不再渲染准备列表/原因，模型 failureMessage 原值仍保留', async () => {
     const modelText = 'NOT APPROVED: CHECK_HAS_ITEMS / start_export / confirm gate'
     const part: ToolPart = {
       kind: 'tool', seg: 0, toolCallId: 'preflight-copy', name: 'start_export', kind2: 'CONFIRM',
@@ -6290,14 +6300,16 @@ describe('定稿：预检用户摘要', () => {
     }
     const wrapper = await mountPanel([buildMessage([part])])
     const rendered = wrapper.text()
-    expect(rendered).toContain('本次操作未执行，请先完成以下准备：')
+    expect(rendered).not.toContain('本次操作未执行，请先完成以下准备：')
     for (const reason of ['尚未选择配置项', '尚未上传数据文件', '已有作业正在执行', '筛选条件尚未设置', '当前操作的前置条件尚未满足']) {
-      expect(rendered).toContain(reason)
+      expect(rendered).not.toContain(reason)
     }
     for (const internal of ['CHECK_HAS_ITEMS', 'start_export', 'confirm gate']) {
       expect(rendered).not.toContain(internal)
     }
+    expect(wrapper.find('[data-testid="ro-reason-preflight-copy"]').exists()).toBe(false)
     expect(part.result).toBe(modelText)
+    expect(part.userTextArgs).toEqual({ reasons: ['MISSING_ITEMS', 'MISSING_UPLOAD', 'JOB_IN_FLIGHT', 'CONDITIONS_UNDECIDED', 'UNKNOWN'] })
     wrapper.unmount()
   })
 })
@@ -6583,7 +6595,7 @@ describe('P10 门卡字段/后果值域（P-3…P-6）', () => {
  * 2026-12-08：停止后未提交 GF 只读卡 —— DefSelector 表格、草稿选中、无 default 全选、不显示已提交。
  */
 describe('2026-12-08 · 停止后的未提交选择卡', () => {
-  it('停止后只读卡保持表格并显示草稿选中，不显示已提交', async () => {
+  it('停止后只读卡保持表格并恢复空选，不展示未提交草稿也不显示已提交', async () => {
     const message = buildMessage([
       {
         kind: 'tool', seg: 0, toolCallId: 'g-stop', name: 'generative_form', kind2: 'FRONTEND',
@@ -6628,8 +6640,9 @@ describe('2026-12-08 · 停止后的未提交选择卡', () => {
       { code: 'HB', name: '华北' },
       { code: 'HD', name: '华东' }
     ])
-    expect(JSON.parse(selector.attributes('data-value') ?? '[]')).toEqual(['HB'])
+    expect(JSON.parse(selector.attributes('data-value') ?? '[]')).toEqual([])
     expect(selector.attributes('data-disabled')).toBe('true')
+    expect(receipt.find('[data-testid="ro-reason-g-stop"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

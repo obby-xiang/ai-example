@@ -99,10 +99,10 @@ async function mountHistory(entries: AiHistoryMessage[]) {
 
 describe('历史次级显示：start_precheck 缺参降级', () => {
   it.each([
-    ['缺 arguments', undefined, '缺少参数'],
-    ['空 arguments', '', '缺少参数'],
-    ['空对象 arguments', '{}', '缺失或无法解析']
-  ])('%s：仍显示现有标题的只读降级卡与真实摘要', async (_label, args, expected) => {
+    ['缺 arguments', undefined],
+    ['空 arguments', ''],
+    ['空对象 arguments', '{}']
+  ])('%s：已决只读卡保留标题/状态且不显示技术降级提示', async (_label, args) => {
     const { wrapper, store } = await mountHistory([precheckEntry(args)])
 
     const part = toolPartOf(store, 'pre')
@@ -116,14 +116,14 @@ describe('历史次级显示：start_precheck 缺参降级', () => {
     expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="card-title-pre"]').text()).toBe('上传配置并开始预检')
     expect(wrapper.get('[data-testid="ro-badge-pre"]').text()).toBe('已批准')
-    const degraded = wrapper.get('[data-testid="start-precheck-degraded-pre"]')
-    expect(degraded.text()).toContain('准备信息不完整')
-    expect(degraded.text()).toContain(expected)
+    expect(wrapper.find('[data-testid="start-precheck-degraded-pre"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="ro-reason-pre"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('准备信息不完整')
     expect(wrapper.text()).not.toContain('其他操作')
     expect(wrapper.text()).not.toContain('任务 #')
   })
 
-  it('缺 taskId：显示只读降级卡，保留真实参数摘要且不编造任务号', async () => {
+  it('缺 taskId：已决只读卡保留真实参数摘要且不编造任务号、不显示降级提示', async () => {
     const { wrapper, store } = await mountHistory([
       precheckEntry('{"defCodes":["CURRENCY"],"note":"real-note"}')
     ])
@@ -131,21 +131,23 @@ describe('历史次级显示：start_precheck 缺参降级', () => {
     expect(toolSummary(toolPartOf(store, 'pre') as ToolPart)).toBe('上传配置并开始预检')
     expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(0)
     expect(wrapper.get('[data-testid="card-title-pre"]').text()).toBe('上传配置并开始预检')
-    expect(wrapper.get('[data-testid="start-precheck-degraded-pre"]').text()).toContain('缺少有效的任务信息')
+    expect(wrapper.find('[data-testid="start-precheck-degraded-pre"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="ro-rows-pre"]').text()).toContain('CURRENCY')
     expect(wrapper.get('[data-testid="ro-rows-pre"]').text()).toContain('real-note')
+    expect(wrapper.text()).not.toContain('缺少有效的任务信息')
     expect(wrapper.text()).not.toContain('任务 #')
     expect(wrapper.text()).not.toContain('其他操作')
   })
 
-  it('非法 JSON：仍显示降级卡，不解析也不伪造业务字段', async () => {
+  it('非法 JSON：已决只读卡不解析不伪造业务字段，也不显示降级提示', async () => {
     const { wrapper, store } = await mountHistory([precheckEntry('{not-json')])
 
     expect(toolSummary(toolPartOf(store, 'pre') as ToolPart)).toBe('上传配置并开始预检')
     expect(wrapper.get('[data-testid="card-title-pre"]').text()).toBe('上传配置并开始预检')
-    expect(wrapper.get('[data-testid="start-precheck-degraded-pre"]').text()).toContain('缺失或无法解析')
+    expect(wrapper.find('[data-testid="start-precheck-degraded-pre"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="ro-rows-pre"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-testid="import-prepare-card"]')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('缺失或无法解析')
     expect(wrapper.text()).not.toContain('CURRENCY')
     expect(wrapper.text()).not.toContain('任务 #')
     expect(wrapper.text()).not.toContain('其他操作')
@@ -208,7 +210,7 @@ describe('历史次级显示：工具名缺失诊断卡', () => {
     expect(wrapper.text()).not.toContain('其他操作')
   })
 
-  it('缺 name 的已决只读历史：同样显示诊断卡且不伪造参数', async () => {
+  it('缺 name 的已决只读历史：隐藏技术缺失提示且不伪造参数', async () => {
     const { wrapper } = await mountHistory([
       unnamedEntry({
         runId: 'run-un-ro',
@@ -222,7 +224,8 @@ describe('历史次级显示：工具名缺失诊断卡', () => {
     expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="card-title-un-ro"]').text()).toBe('未识别的操作')
     expect(wrapper.get('[data-testid="ro-badge-un-ro"]').text()).toBe('已批准')
-    expect(wrapper.get('[data-testid="tool-name-missing-un-ro"]').text()).toContain('工具名称缺失')
+    expect(wrapper.find('[data-testid="tool-name-missing-un-ro"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('工具名称缺失')
     expect(wrapper.find('[data-testid="ro-rows-un-ro"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('任务 #')
     expect(wrapper.text()).not.toContain('其他操作')

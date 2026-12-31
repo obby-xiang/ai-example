@@ -1600,3 +1600,30 @@
 - 真实 MySQL/业务库（本回归使用固定 H2 htax 库）、真实 HTTP/SSE 网络故障注入、非 Chromium 浏览器：**NOT_RUN**。
 - 全量后端/前端测试、lint、build、E2E、GitHub Workflow/CI：**NOT_RUN**；以上定向真实回归结果不外推为全量、Cluster、MySQL 或 CI 通过。
 - 过程登记：验证脚本个别断言/采集口径修正后重跑，最终正式轮次以上述结果为准；固定 htax 库保留测试任务/作业记录，未手工清理 DB/Redis。
+
+
+## 58. 已决卡提示与交互统一（ai-resolved-card-presentation Task1，2026-12-31）
+
+本节登记基线 `f6acc62dbc3d7337f1c16b7ca40a435f395849db` 后的已决卡展示统一批次；方案 `docs/superpowers/plans/2026-12-31-ai-resolved-card-presentation.md`、设计 `docs/superpowers/specs/2026-12-31-ai-resolved-card-presentation-design.md`、施工报告 `<EVIDENCE>/task1/report.md`、独立复审 `<EVIDENCE>/task1/re-review-history.md` 与终审 `<EVIDENCE>/task1/k3-final-review.md`（均 APPROVED）。`<EVIDENCE>` 为仓外证据目录占位，提交文档不写本机绝对路径。
+
+### 58.1 实现范围与契约
+
+- **共享已决判据**：前端只读分支直接复用 `isReadOnlyCard` 受理语义；已决确认/表单卡隐藏原因/结果/影响/错误/技术提示（`ro-reason`、`ro-consequence`、`gf-readonly-reason`、`import-prepare-readonly-reason`、`start-review-error`、缺失工具名/降级提示），保留原业务结构与状态标签，操作按钮移除；`StartReviewCard` 在 `readonly && isReadOnlyCard(part)` 时不再兜底显示原因。未受理可编辑失败（start_export/start_precheck/GF 待决失败）与 `start_review failed + 无 decision` 继续显示错误与可用操作，未用全局 CSS 隐藏。
+- **unknown 三分支**：新增 `isAcceptedInteractiveUnknown`（仅 `decision==='approved'` 或 `decision===undefined` 时 GF `submittedValues`/启动工具权威快照成立；`decision='rejected'|'cancel'` 明确 false 并交回已拒绝/已取消只读态）；accepted 交互卡显示中性“结果未知”/“Result unknown”（`ai.card.status.resultUnknown`）；浏览器 unknown 无标签保留原交互控件与操作；普通 BACKEND/FRONTEND 自动工具 unknown 无标签并保留 `tool-output-text`；全局 unknown 抑制未移除。
+- **Excel 与自动工具**：待决 Excel 保留 impact 行与 `gate-consequence`；已决 Excel（edit/replace/history）移除 `impact` 行与解释提示，保留工作簿/工作表/Range/action/steps；自动工具仅当真实输出与错误原因重复且输出可见时省略重复 `tool-error`，`tool-output-text` 与诊断详情保留。
+- **草稿/快照与多卡**：`readOnlyFormValues` 仅读已受理 `submittedValues`（无快照选择卡显式空选）；`readonlyFilterCurrentValues` 已决终态不回退本地 draft、使用权威 `currentValues`，已受理快照优先；取消/拒绝/停止不展示未提交数据，已受理失败保留快照，连续多卡不互清。前两批导入/导出数据边界、后端、工作区对账与已决卡其他交互未改。
+
+### 58.2 测试与构建结果
+
+- 最新定向测试 `<EVIDENCE>/task1/final-targeted.log`：同 13 个 spec **13 files / 351 tests passed、exit_code=0**：`resolved-card-presentation` 49、`start-review-card` 49、`accepted-failure-projection` 13、`import-prepare-card` 84、`blocks` 63、`ai-import-flow` 14、`ai-approved-fixes` 12、`ai-form-unsubmitted-draft` 11、`ai-panel-excel-confirm-card` 10、`history-secondary-display` 10、`ai-panel-readonly-values` 8、`submitted-values-contract` 24、`export-filter-submit-hint` 4。
+- `resolved-card-presentation.spec.ts` 49 项覆盖：所有卡型 approved/rejected/cancelled/failed/blocked/expired/mismatch 已决提示隐藏与结构保留；Excel 待决/已决；unknown 三分支（含 accepted 中英文、browser、自动工具）与 8 项直接负例（status=unknown × decision=rejected/cancel × create_task/start_review/start_export/start_precheck）；未受理可编辑失败；取消停止未提交草稿与多卡隔离；5 项真实历史投影（`create_task`、`excel_edit/excel_replace/excel_history`、历史 `unknown×rejected/cancel` 4 组）均经未 mock 的 `useAiStore().buildHistoryMessages(...)` 投影后挂载，非直接写法构造历史段。
+- 历史证据：`task1/history-red.log` 首轮 1 failed/48 passed 为 create_task 历史行测试误期望标题“月报”（既有业务行不显示标题），调整为既有任务类型/配置项业务字段后 `history-green-spec.log` 49/49；无生产代码改动掩盖历史路径。`accepted-failure-projection` 的 4 卡 failed/blocked/unknown live/history 矩阵亦经 `buildHistoryMessages`。
+- 类型检查与构建：`task1/final-typecheck.log`（`vue-tsc --noEmit` 无错误，exit_code=0）；前端标准构建 `npm run build`（`vue-tsc --noEmit && node scripts/build.mjs`）成功，详见提交证据 `commit/build.log`（exit_code=0）。
+- 宽泛 19 文件回归（旧日志 `task1/final-related-19b.log`）：585 passed / 120 failed，失败集合与干净 HEAD 基线 `task1/baseline-related.log` 的 120 项既有失败完全一致、无新增（`ai-multi-card-mixed-resume` 6、`ai-panel-create-task-card` 3、`ai-panel-parts-render` 91、`export-filter-ai-panel` 3、`export-filter-launch-dialog` 6、`form-lifecycle-refresh` 11）；未修复、不计入通过。旧 36/44/49 项过程日志不作为最终计数，最新为 351/351。
+
+### 58.3 NOT_RUN 与边界
+
+- 真实模型 `deepseek/deepseek-flash` + 真实浏览器/Chromium 回归（复核、导入、导出及可编辑失败关键路径）、真实服务启动/日志验收：**NOT_RUN**（本批仅组件/store 定向单测、typecheck、前端标准构建）。
+- 后端测试、后端编译/IDEA 门禁：**NOT_RUN**（本批无后端改动）。
+- 前端全量测试、lint、E2E、GitHub Workflow/CI：**NOT_RUN**；宽泛 19 文件既有 120 项基线失败未修复、未计入通过。
+- 真实 MySQL/Redis Cluster/多实例/滚动部署、真实文件选择器手势、`loadHistory` HTTP 历史接口投影：**NOT_RUN**（历史投影使用既有真实 `buildHistoryMessages` 入口；未 mock 该函数）。

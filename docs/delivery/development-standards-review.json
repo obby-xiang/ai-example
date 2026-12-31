@@ -962,6 +962,112 @@
           "reason": "提交官逐 hunk 复核最终暂存区唯一 covered 文档 §57（+35 行、0 删除）及 ledger 末尾追加 1 条；依据 export-real-browser/k3-evidence-review.md（APPROVED）与 report.md 将口径固定为 6/6 场景 PASS、168 项检查=167 PASS+1 NOTE（F5 空 events 重连，不计 PASS），未将 NOTE 计为 PASS、未外推全部检查通过，未发现产品缺陷；核对成功三轮 job #1858/#1859/#1860 COMPLETED errorCount 0、REJECT 20/20、STOP 19/19、REFRESH 23/23+1 NOTE、后端 WARN 0/ERROR 0、pageerror/console 0、健康与端口清理；NOT_RUN（重复提交、guard-lost、Redis 故障、崩溃恢复、Cluster/多实例、MySQL、故障注入、非 Chromium、全量测试/lint/build/E2E/CI）如实保留；本批无生产/测试/配置变化，指纹 sha256:361b0cbb... 与最终暂存一致。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c0fa3e510d55916b2ad2fa00b29fdf979bdb20576ecce967098d56802941ca35",
+      "status": "reviewed",
+      "reason": "提交官 agent-301（DeepSeek/deepseek-flash）逐文件逐 hunk 复核最终暂存区 16 文件：9 个 v4 covered（6 前端生产 + 2 方案/设计文档 + 统一测试文档 §58），6 个前端测试文件按规则排除，ledger 本身末尾追加 1 条。与 task1/re-review-history.md、task1/k3-final-review.md 均 APPROVED 一致：复用 isReadOnlyCard 隐藏全部已决确认/表单卡原因/结果/影响/错误/技术提示并保留业务结构/状态；start_review failed 无 decision 与 GF/导入/导出可编辑失败保留错误与操作；isAcceptedInteractiveUnknown 仅 approved 或 decision undefined 的权威快照成立，rejected/cancel 交回已拒绝/已取消只读态，accepted unknown 使用中性结果未知/Result unknown，browser/auto unknown 无标签保留；Excel 待决留 impact、已决移除 impact/解释且保留工作簿/工作表/Range/action；自动工具仅去重复错误行并保留 tool-output-text；readOnlyFormValues/readonlyFilterCurrentValues 已决不展示未提交草稿并保留已受理快照与多卡隔离。证据：task1/final-targeted.log 13 files/351 tests passed exit_code=0（resolved-card-presentation 49 含 5 项 buildHistoryMessages 真实历史投影与 8 项直接负例）、final-typecheck.log exit_code=0、commit/build.log npm run build exit_code=0、git diff --cached --check exit 0、check-d6-sync --standards 指纹匹配；宽泛 19 文件旧日志 585P/120F 与基线 120F 集合一致无新增；真实模型/浏览器/后端/全量/lint/E2E/CI 等 NOT_RUN 已登记。",
+      "reviewedAt": "2026-12-31T14:47:00+08:00",
+      "reviewer": "提交官 agent-301（DeepSeek/deepseek-flash）",
+      "specChanges": [
+        {
+          "change": "新增并收敛 accepted unknown 判据：仅 decision==='approved' 或 decision===undefined 且 GF/启动工具存在权威提交快照时视为已受理交互 unknown；rejected/cancel 明确 false 交回已拒绝/已取消只读态；accepted 交互卡 unknown 使用中性“结果未知/Result unknown”，浏览器未决 unknown 与自动工具 unknown 继续无标签。",
+          "reason": "区分已受理结局未知、浏览器未确认与自动工具输出三种语义，避免把已拒绝/已取消卡误显示为结果未知，同时移除全局 unknown 抑制的误解。",
+          "impact": "影响所有确认/表单卡的 unknown 状态标签与判据；不修改后端、数据边界或全局 unknown 抑制机制。"
+        },
+        {
+          "change": "已决确认/表单卡统一复用 isReadOnlyCard 隐藏原因、结果、影响、错误、缺失工具名/降级/表单不可用等技术提示，并移除决策/提交类操作按钮；StartReviewCard 只读已决不再兜底显示 part.reason；未受理可编辑失败与 start_review failed 无 decision 继续显示错误和允许操作。",
+          "reason": "按设计统一已决卡只保留原业务结构、权威已受理值与状态标签，禁止按组件 readonly/终态/文案一刀切。",
+          "impact": "影响 create_task/GF/start_export/start_precheck/start_review 已决与未决展示路径；保留 ImportPrepareCard/FormRenderer/ExportFilterLaunchDialog 未决与独立向导行为。"
+        },
+        {
+          "change": "Excel edit/replace/history 已决移除 impact 行与解释提示并保留工作簿/Sheet/Range/action/steps；自动工具仅当真实输出可见且与错误原因重复时省略 tool-error 并保留 tool-output-text；取消/拒绝/停止不展示未提交草稿，已受理快照与多卡隔离保留。",
+          "reason": "已决卡不展示影响解释，自动工具真实业务结果不得因重复错误行丢失，未提交本地草稿不得冒充提交值。",
+          "impact": "影响 Excel 三类确认卡、自动工具错误输出去重与只读表单/筛选取值；不改前两批导入/导出数据边界、store 状态机或后端。"
+        },
+        {
+          "change": "统一测试文档末尾追加 §58，登记已决卡提示统一、unknown 三分支、Excel/自动工具、草稿快照、真实 buildHistoryMessages 历史投影（create_task/三类 Excel/历史 unknown×rejected/cancel）、351/351、typecheck/build 与 NOT_RUN 边界。",
+          "reason": "按统一测试文档规则留存最终测试证据与未执行边界，避免把旧 36/44/49 项过程日志当作最新结论。",
+          "impact": "仅追加 docs/test-cases/ai-conversation-create-task.md §58 与既有方案/设计文档；不改变产品行为。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 isAcceptedInteractiveUnknown import；已决只读专用卡改传 readOnlyHintText/readOnlyServerError；通用只读分支对缺失工具名、start-precheck-degraded、ro-consequence、ro-reason、formUnavailable 加 !isReadOnlyCard 守卫；只读行改用 readOnlyGateRows 过滤 impact；cardStatusLabel 仅对 accepted unknown 放行 state label；faceReasonVisible 仅在真实输出可见且与 reason 完全相同时隐藏重复 tool-error。保留无 CSS 隐藏、导入导出逻辑与其他交互不变。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/StartReviewCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核：import isReadOnlyCard；messageText 在 props.readonly && isReadOnlyCard(props.part) 时返回空串，不再回退 part.reason；未决/session-expired 等非已决只读路径维持原提示；未改提交/取消逻辑。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 isAcceptedInteractiveUnknown（排除 browser unknown 与自动工具；approved 直接 true；其他已定义 decision 返回 false；仅 decision undefined 保留 GF submittedValues 或 hasStartSubmissionSnapshot）；cardStatusOf 在 context mismatch 后返回中性 resultUnknown，保留既有 readOnlyStateOf 语义；注释同步。"
+        },
+        {
+          "path": "frontend/src/utils/ai-panel-readonly-values.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核：readOnlyFormValues 仅使用 part.submittedValues（选择卡无快照显式空选），删除已不用的 _unsubmitted 参数并同步注释；readonlyFilterCurrentValues 增加 rejected/cancelled/expired/failed/blocked/skipped 或 rejected/cancel decision 的终态守卫，禁用 exportFilterDraft 回退、走权威 currentValues，保留已受理快照和 approved/running 提交在途草稿回退。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 复核：仅在 ai.card.status 下新增 resultUnknown=\"结果未知\"，UTF-8 有效 JSON，无其他文案改动；类型检查/构建通过。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 复核：仅在 ai.card.status 下新增 resultUnknown=\"Result unknown\"，UTF-8 有效 JSON，与中文键对应，无其他文案改动；类型检查/构建通过。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-31-ai-resolved-card-presentation.md",
+          "status": "checked",
+          "reason": "开工前既有未跟踪方案文档，随本批纳入提交；逐 hunk 复核内容为已批准 Task1/Task2 方案（共享已决规则、unknown 三分支、Excel/自动工具、历史投影与审查步骤），仅按 pre-commit 敏感信息规则将 1 处本机绝对路径替换为 <EVIDENCE>/ 占位，未夹带实现外改动；无本机绝对路径或密钥。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-31-ai-resolved-card-presentation-design.md",
+          "status": "checked",
+          "reason": "开工前既有未跟踪设计文档，随本批纳入提交；逐 hunk 复核内容为已批准设计（复用 isReadOnlyCard、提示隐藏、unknown 三分支、Excel impact、草稿/快照与历史/多卡验收），与实现和报告一致，无实现外改动及本机绝对路径。"
+        },
+        {
+          "path": "docs/test-cases/ai-conversation-create-task.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅末尾追加 §58（+27 行、0 删除，§1-§57 未改）：登记已决无提示/可编辑失败/unknown 三分支/Excel impact/自动工具/草稿快照/真实 buildHistoryMessages 历史投影（create_task、三类 Excel、历史 unknown×rejected/cancel）、49 项 resolved 矩阵与 351/351、typecheck/build、既有 120 基线失败与真实模型浏览器等 NOT_RUN；使用 <EVIDENCE> 占位与相对路径，无本机绝对路径或用户名。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 复核未改 package.json/锁文件，无新增或升级依赖；前端复用既有 lodash trim/isEmpty、isReadOnlyCard、工具函数与 Tailwind /ElementPlus 组件；无新存储、ObjectMapper 或第二套工具库。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 源码变更，不涉及 Java 方法规模、BooleanUtils、Optional 或 JSON 显式字段；前端生产改动已由 npm run typecheck（exit_code=0）与 npm run build（exit_code=0）覆盖，前端不适用 IDEA Reformat/编译门禁。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 复核未新增 catch/日志/异常出口，未降低日志级别；仅按 isReadOnlyCard 隐藏已决卡错误提示并保留未受理可编辑失败错误与操作；自动工具重复错误行仅在真实输出可见且同文时去重，tool-output-text/诊断详情保留；前端构建与类型检查通过。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 复核面向用户文案：accepted unknown 新增中英文中性“结果未知/Result unknown”，已决卡隐藏原因/影响/技术提示且保留业务结构与状态，Excel 已决移除 impact 但保留工作簿/Sheet/Range/action，取消拒绝停止不展示未提交值；未新增技术话术、未改其他卡面/导出/导入交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批不改 API、SSE、Redis、store 状态机或并发清理逻辑；仅调整只读展示取值（readOnlyFormValues/readonlyFilterCurrentValues）与 unknown 展示判据；多卡隔离/已受理快照沿用既有按 toolCallId 状态，测试 49 项与 351 项定向覆盖通过。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 帧解析、代理对或字素簇处理；仅新增 UTF-8 中英文 locale 键与文档 §58，历史投影测试使用既有 buildHistoryMessages 不修改流解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "提交官逐文件逐 hunk 复核 16 文件（9 covered + 6 测试排除 + ledger），与 re-review-history.md、k3-final-review.md 双 APPROVED 一致；t1 report §1/§6/§7 功能清单与 diff 对应；task1/final-targeted.log 13 files/351 tests exit_code=0、resolved 49/49、final-typecheck.log exit_code=0、commit/build.log npm run build exit_code=0、git diff --cached --check exit 0、check-d6-sync --standards 指纹 sha256:c0fa3e51... 匹配；宽泛 19 文件旧日志 120 既有失败与基线集合一致无新增；真实模型/浏览器/后端/全量/lint/E2E/CI NOT_RUN 如实保留。"
+        }
+      }
     }
   ]
 }

@@ -186,7 +186,7 @@ const CARD_META: Record<CardKey, {
     preflightAccepted: null,
     submittedValues: GF_SUBMITTED,
     historyStatus: () => 'FRONTEND_RESULT',
-    badge: (outcome) => outcome === 'failed' ? '执行失败' : outcome === 'blocked' ? '未执行' : ''
+    badge: (outcome) => outcome === 'failed' ? '执行失败' : outcome === 'blocked' ? '未执行' : '结果未知'
   },
   START_EXPORT: {
     name: 'start_export',
@@ -197,7 +197,7 @@ const CARD_META: Record<CardKey, {
     input: EXPORT_INPUT,
     submittedValues: EXPORT_SUBMITTED_VALUES,
     historyStatus: (outcome) => outcome === 'blocked' ? 'BLOCKED' : 'EXECUTED',
-    badge: (outcome) => outcome === 'failed' ? '执行失败' : outcome === 'blocked' ? '未执行' : '已提交'
+    badge: (outcome) => outcome === 'failed' ? '执行失败' : outcome === 'blocked' ? '未执行' : '结果未知'
   },
   START_PRECHECK: {
     name: 'start_precheck',
@@ -208,7 +208,7 @@ const CARD_META: Record<CardKey, {
     input: IMPORT_CANDIDATE,
     submittedValues: IMPORT_SUBMISSION as unknown as Record<string, unknown>,
     historyStatus: (outcome) => outcome === 'blocked' ? 'BLOCKED' : 'EXECUTED',
-    badge: (outcome) => outcome === 'failed' ? '执行失败' : outcome === 'blocked' ? '未执行' : '已提交'
+    badge: (outcome) => outcome === 'failed' ? '执行失败' : outcome === 'blocked' ? '未执行' : '结果未知'
   },
   START_REVIEW: {
     name: 'start_review',
@@ -218,7 +218,7 @@ const CARD_META: Record<CardKey, {
     preflightAccepted: REVIEW_PREFLIGHT_ACCEPTED,
     input: { reviewerId: '102' },
     historyStatus: (outcome) => outcome === 'blocked' ? 'BLOCKED' : 'EXECUTED',
-    badge: (outcome) => outcome === 'failed' ? '失败' : outcome === 'blocked' ? '未执行' : '已失效'
+    badge: (outcome) => outcome === 'failed' ? '失败' : outcome === 'blocked' ? '未执行' : '结果未知'
   }
 }
 
@@ -403,6 +403,12 @@ function assertCardDom(wrapper: VueWrapper, card: CardKey, toolCallId: string, o
   expect(wrapper.find('[data-testid="gate-actions"]').exists()).toBe(false)
   expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(false)
   expect(wrapper.find('[data-testid="gf-cancel"]').exists()).toBe(false)
+  expect(wrapper.find(`[data-testid="ro-reason-${toolCallId}"]`).exists()).toBe(false)
+  expect(wrapper.find(`[data-testid="ro-consequence-${toolCallId}"]`).exists()).toBe(false)
+  expect(wrapper.find('[data-testid="gf-readonly-reason"]').exists()).toBe(false)
+  expect(wrapper.find('[data-testid="import-prepare-readonly-reason"]').exists()).toBe(false)
+  expect(wrapper.find('[data-testid="start-review-error"]').exists()).toBe(false)
+  expect(wrapper.find('[data-testid="tool-error"]').exists()).toBe(false)
   if (card === 'GF') {
     expect(wrapper.find(`[data-testid="ro-form-${toolCallId}"]`).exists()).toBe(true)
     const form = wrapper.findComponent(FormRenderer)

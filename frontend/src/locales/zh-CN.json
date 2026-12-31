@@ -30,6 +30,7 @@
         "cancelled": "已取消",
         "skipped": "已跳过",
         "unknown": "需人工核对",
+        "resultUnknown": "结果未知",
         "unrecoverable": "不可恢复",
         "submissionRejected": "提交未通过"
       },

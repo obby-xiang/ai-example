@@ -92,6 +92,7 @@ import { useI18n } from 'vue-i18n'
 import { isEmpty, trim } from 'lodash'
 import type { ReviewAssignmentResult, ReviewSubmission, ToolPart } from '@/types/ai'
 import {
+  isReadOnlyCard,
   parseReviewAssignmentResult,
   reviewTargetOf
 } from '@/utils/blocks'
@@ -191,6 +192,9 @@ watch(
 )
 
 const messageText = computed(() => {
+  if (props.readonly && isReadOnlyCard(props.part)) {
+    return ''
+  }
   const explicit = props.readonly
       ? (props.readOnlyReason ?? props.serverError ?? '')
       : (props.serverError ?? '')

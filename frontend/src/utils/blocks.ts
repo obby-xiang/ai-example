@@ -989,6 +989,26 @@ export function isBrowserUnknownPart(part: ToolPart): boolean {
         && (part.submittedValues === undefined || part.submittedValues === null)
 }
 
+/** 已受理的交互卡结局未知：仅批准事实或权威提交快照成立；rejected/cancel 交回已决只读态。 */
+export function isAcceptedInteractiveUnknown(part: ToolPart): boolean {
+    if (part.status !== 'unknown' || isBrowserUnknownPart(part)) {
+        return false
+    }
+    if (part.kind2 !== 'CONFIRM' && part.name !== GENERATIVE_FORM_TOOL) {
+        return false
+    }
+    if (part.decision === 'approved') {
+        return true
+    }
+    if (part.decision !== undefined) {
+        return false
+    }
+    if (part.name === GENERATIVE_FORM_TOOL) {
+        return part.submittedValues !== undefined && part.submittedValues !== null
+    }
+    return hasStartSubmissionSnapshot(part)
+}
+
 /** 无决定、无提交值时，这些状态仍属于执行侧，不得冒充交互终态。 */
 const NON_INTERACTIVE_STATUSES: ReadonlySet<ToolRunStatus> = new Set(['pending', 'running'])
 
@@ -1309,6 +1329,7 @@ function toolStatusLabelOf(status: Exclude<ToolRunStatus, 'pending'>): string {
 
 /**
  * 卡片状态（key / label / tone）：
+ * - 已受理交互卡 unknown（{@link isAcceptedInteractiveUnknown}）⇒ 中性「结果未知」；
  * - 已决 HITL / GF（{@link isReadOnlyCard}）⇒ key / tone 全由 {@link readOnlyStateOf} 派生，
  *   label 再按类型分工（表单系无批准步骤，`failed` 只说「执行失败」，见 {@link readOnlyLabelKeyOf}）；
  * - GF 提交后在途（{@link isFormAwaitingOutcome}）⇒ **恒定「✓ 已提交」**（与结局成功后的只读态同字，
@@ -1320,6 +1341,9 @@ function toolStatusLabelOf(status: Exclude<ToolRunStatus, 'pending'>): string {
 export function cardStatusOf(part: ToolPart, options: CardStatusOptions = {}): CardStatus {
     if (isContextMismatchPart(part)) {
         return {key: 'expired', label: translate('ai.card.status.expired'), tone: 'neutral'}
+    }
+    if (isAcceptedInteractiveUnknown(part)) {
+        return {key: 'unknown', label: translate('ai.card.status.resultUnknown'), tone: 'neutral'}
     }
     if (part.status === 'unknown' && part.decision === undefined) {
         return {key: 'unknown', label: translate('ai.card.status.unknown'), tone: 'neutral'}

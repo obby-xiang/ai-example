@@ -30,6 +30,7 @@
         "cancelled": "Cancelled",
         "skipped": "Skipped",
         "unknown": "Manual review",
+        "resultUnknown": "Result unknown",
         "unrecoverable": "Unrecoverable",
         "submissionRejected": "Submission rejected"
       },
